@@ -530,7 +530,7 @@ def _valid_mentions(raw: object, body: str) -> bool:
     return True
 
 
-def _valid_chapter(chapter: JsonObject) -> bool:
+def _valid_chapter(chapter: JsonObject, *, stored: bool) -> bool:
     title, body, note = chapter.get("title", ""), chapter.get("body", ""), chapter.get("note", "")
     if not isinstance(title, str) or not isinstance(body, str) or not isinstance(note, str):
         return False
@@ -545,7 +545,8 @@ def _valid_chapter(chapter: JsonObject) -> bool:
         or len(body) > 10_000_000
     ):
         return False
-    if "storyTime" in chapter and not valid_story_time_reference(chapter["storyTime"]):
+    story_time = chapter.get("storyTime")
+    if "storyTime" in chapter and not valid_story_time_reference(story_time, stored=stored):
         return False
     if not _valid_note_references(chapter, "note"):
         return False
@@ -556,9 +557,11 @@ def _valid_chapter(chapter: JsonObject) -> bool:
     return _valid_marks(chapter, body)
 
 
-def _valid_trash_entry(entry: JsonObject, live_ids: list[str], trash_ids: set[str]) -> bool:
+def _valid_trash_entry(
+    entry: JsonObject, live_ids: list[str], trash_ids: set[str], *, stored: bool
+) -> bool:
     chapter = as_object(entry.get("chapter"))
-    if chapter is None or not valid_manuscript({"chapters": [chapter]}):
+    if chapter is None or not valid_manuscript({"chapters": [chapter]}, stored=stored):
         return False
     chapter_id = chapter.get("id")
     if not isinstance(chapter_id, str) or chapter_id in live_ids or chapter_id in trash_ids:
@@ -619,7 +622,9 @@ def _valid_trash_entry(entry: JsonObject, live_ids: list[str], trash_ids: set[st
     )
 
 
-def valid_manuscript(payload: object) -> bool:
+def valid_manuscript(payload: object, *, stored: bool = False) -> bool:
+    """`stored` is for reading what a world already holds; see `valid_story_time_reference`."""
+
     document = as_object(payload)
     chapters = as_array(document.get("chapters")) if document is not None else None
     if document is None or chapters is None:
@@ -645,7 +650,7 @@ def valid_manuscript(payload: object) -> bool:
         chapter_id = chapter.get("id") if chapter is not None else None
         if chapter is None or not isinstance(chapter_id, str) or not chapter_id:
             return False
-        if not _valid_chapter(chapter):
+        if not _valid_chapter(chapter, stored=stored):
             return False
         ids.append(chapter_id)
     if len(ids) != len(set(ids)):
@@ -656,7 +661,7 @@ def valid_manuscript(payload: object) -> bool:
     trash_ids: set[str] = set()
     for item in trash:
         entry = as_object(item)
-        if entry is None or not _valid_trash_entry(entry, ids, trash_ids):
+        if entry is None or not _valid_trash_entry(entry, ids, trash_ids, stored=stored):
             return False
     try:
         structure_or_flat(ids, document.get("structure"))

@@ -16,6 +16,7 @@ from quiltor.application.manuscript_export import (
     InvalidExportContent,
     word_count,
 )
+from quiltor.domain.white_space import trimmed_name
 from quiltor.infrastructure.exporting._manuscript import (
     ExportChapter,
     formatted_runs,
@@ -102,7 +103,7 @@ def _options(
         if not isinstance(value, str):
             raise InvalidExportContent("EPUB export options are invalid.")
     if (
-        not options.title.strip()
+        not trimmed_name(options.title)
         or len(options.title) > 1_000
         or len(options.author) > 1_000
         or len(options.language) > 64

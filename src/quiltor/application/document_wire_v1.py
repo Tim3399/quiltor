@@ -27,6 +27,7 @@ from quiltor.domain.json_values import (
 from quiltor.domain.story_world.profile import normalize_profile
 from quiltor.domain.story_world.validation import valid_figures, valid_manuscript
 from quiltor.domain.storyboard.validation import valid_storyboards
+from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
 
 DocumentKind = Literal["figures", "manuscript", "storyboards"]
 
@@ -104,7 +105,9 @@ class DocumentWireV1:
         return envelope
 
 
-def _validated_payload(kind: DocumentKind, payload: object) -> JsonObject | InvalidDocumentWireV1:
+def _validated_payload(
+    kind: DocumentKind, payload: object, *, stored: bool
+) -> JsonObject | InvalidDocumentWireV1:
     """The payload as an object when it is valid, otherwise the first rule it breaks.
 
     The domain validators judge the whole document, so their failure points at
@@ -115,15 +118,15 @@ def _validated_payload(kind: DocumentKind, payload: object) -> JsonObject | Inva
         return _payload_invalid(reason="payload_number_not_finite")
     document = as_object(payload)
     if kind == "manuscript":
-        if document is None or not valid_manuscript(document):
+        if document is None or not valid_manuscript(document, stored=stored):
             return _payload_invalid()
-        failed = _manuscript_wire_failure(document)
+        failed = _manuscript_wire_failure(document, stored=stored)
     elif kind == "figures":
         if document is None or not valid_figures(document):
             return _payload_invalid()
         failed = _story_world_wire_failure(document)
     else:
-        if document is None or not valid_storyboards(document):
+        if document is None or not valid_storyboards(document, stored=stored):
             return _payload_invalid()
         failed = None
     return document if failed is None else _payload_invalid(failed)
@@ -391,12 +394,13 @@ def _canonical_payload_wire_integers(kind: DocumentKind, payload: object) -> obj
     return document
 
 
-def _manuscript_wire_failure(payload: JsonObject) -> str | None:
+def _manuscript_wire_failure(payload: JsonObject, *, stored: bool = False) -> str | None:
     """The top-level key whose wire rule fails, or None."""
 
-    if "bookLayout" in payload and not _valid_book_layout(payload.get("bookLayout")):
+    if "bookLayout" in payload and not _valid_book_layout(payload.get("bookLayout"), stored=stored):
         return "bookLayout"
-    if "importSource" in payload and not _valid_import_source(payload.get("importSource")):
+    source = payload.get("importSource")
+    if "importSource" in payload and not _valid_import_source(source, stored=stored):
         return "importSource"
     # The German spellings this document used until v3.16 are gone: the world database
     # migrates them once on startup, so nothing on disk carries them any more and nothing
@@ -421,6 +425,15 @@ _IMPORT_WARNING_CODES = {
     "formatting",
 }
 _UTC_IMPORT_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z")
+
+
+def _has_text(value: str, *, stored: bool) -> bool:
+    """Whether trimming the edges leaves anything, as the client's `trim()` judges it.
+
+    `stored` also takes what `str.strip()` left, the rule of releases up to v3.26.3.
+    """
+
+    return bool(value.strip(ECMASCRIPT_WHITESPACE)) or (stored and bool(value.strip()))
 
 
 def _valid_import_counts(value: object) -> bool:
@@ -461,7 +474,7 @@ def _valid_import_warnings(value: object) -> bool:
     return len(codes) == len(set(codes))
 
 
-def _valid_import_source(raw: object) -> bool:
+def _valid_import_source(raw: object, *, stored: bool = False) -> bool:
     value = as_object(raw)
     if value is None:
         return False
@@ -488,7 +501,7 @@ def _valid_import_source(raw: object) -> bool:
         or (version == 1 and format_name != "docx")
         or (version == 2 and format_name not in {"docx", "markdown", "txt"})
         or not isinstance(file_name, str)
-        or not file_name.strip()
+        or not _has_text(file_name, stored=stored)
         or len(file_name) > 1000
         or not isinstance(sha256, str)
         or re.fullmatch(r"[0-9a-f]{64}", sha256) is None
@@ -564,7 +577,7 @@ _BOOK_LAYOUT_REQUIRED = (
 )
 
 
-def _valid_book_layout(raw: object) -> bool:
+def _valid_book_layout(raw: object, *, stored: bool = False) -> bool:
     value = as_object(raw)
     if value is None:
         return False
@@ -594,7 +607,11 @@ def _valid_book_layout(raw: object) -> bool:
         if not isinstance(text, str) or len(text) > 1000:
             return False
     symbol = value.get("sceneSymbol")
-    if not isinstance(symbol, str) or len(symbol) > 32 or (symbol and not symbol.strip()):
+    if (
+        not isinstance(symbol, str)
+        or len(symbol) > 32
+        or (symbol and not _has_text(symbol, stored=stored))
+    ):
         return False
     usable_width = (
         numbers["pageWidthMm"]
@@ -727,8 +744,14 @@ def _story_world_wire_failure(payload: JsonObject) -> str | None:
     return None
 
 
-def decode_document_v1(kind: DocumentKind, value: object) -> DocumentWireV1:
-    """Validate and detach an untrusted runtime value from its transport object."""
+def decode_document_v1(
+    kind: DocumentKind, value: object, *, stored: bool = False
+) -> DocumentWireV1:
+    """Validate and detach an untrusted runtime value from its transport object.
+
+    `stored` is for a value that carries what a world already held, such as a project
+    archive; see `valid_storyboard_document`.
+    """
 
     envelope = as_object(value)
     if envelope is None:
@@ -768,7 +791,7 @@ def decode_document_v1(kind: DocumentKind, value: object) -> DocumentWireV1:
         raise InvalidDocumentWireV1(
             str(error), reason="integer_invalid", field="/payload"
         ) from None
-    validated = _validated_payload(kind, payload)
+    validated = _validated_payload(kind, payload, stored=stored)
     if isinstance(validated, InvalidDocumentWireV1):
         raise validated
     return DocumentWireV1(kind=kind, payload=deepcopy(validated), revision=revision)
@@ -798,6 +821,6 @@ def encode_document_v1(
 
     wire = DocumentWireV1(kind=kind, payload=deepcopy(payload), revision=revision)
     envelope = wire.to_mapping()
-    # Keeping producer and consumer on the same path prevents a server response
-    # from becoming more permissive than the request it accepts.
-    return decode_document_v1(kind, envelope).to_mapping()
+    # Producer and consumer share one path. A response only goes beyond the request the
+    # server accepts where it has to: it hands out what is stored.
+    return decode_document_v1(kind, envelope, stored=True).to_mapping()
