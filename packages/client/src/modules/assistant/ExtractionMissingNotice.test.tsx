@@ -65,6 +65,7 @@ describe("what a world extraction did not read (T-416)", () => {
         entry({ scope: "note", reason: "engine" }),
         entry({ chapterId: "c2", reason: "not_picked_up" }),
         entry({ reason: "too_long" }),
+        entry({ reason: "context_too_large" }),
         entry({ reason: "other" }),
       ]),
     );
@@ -75,12 +76,13 @@ describe("what a world extraction did not read (T-416)", () => {
       "Notiz zu „Der Hafen“ (die KI war nicht erreichbar)",
       "„Der Hafen“, das ganze Kapitel (kein offener Tab hat sie übernommen)",
       "„Der Hafen“, das ganze Kapitel (das Kapitel ist zu lang)",
+      "„Der Hafen“, das ganze Kapitel (zu viel Text auf einmal für diese KI)",
       "„Der Hafen“, das ganze Kapitel (unerwarteter Fehler)",
     ]);
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent(/^Nicht alles wurde gelesen\. ?Es fehlt:/);
     expect(notice).toHaveTextContent(
-      /Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal\. Bei zu langen Kapiteln hilft das nicht\.$/,
+      /Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal\. Bei zu langen Kapiteln hilft das nicht\. Wo der Text zu viel für die KI war, hilft das nicht\.$/,
     );
     expect(within(notice).queryByRole("button")).toBeNull();
   });
@@ -89,14 +91,32 @@ describe("what a world extraction did not read (T-416)", () => {
     [
       "too long",
       ["too_long"],
-      "Ein neuer Start hilft hier nicht.",
-      "Starting again does not help here.",
+      "Teile lange Kapitel in kürzere auf und starte „Welt aktualisieren“ dafür noch einmal.",
+      "Split long chapters into shorter ones and run “Update world” for them once more.",
     ],
     [
       "two of them too long",
       ["too_long", "too_long"],
-      "Ein neuer Start hilft hier nicht.",
-      "Starting again does not help here.",
+      "Teile lange Kapitel in kürzere auf und starte „Welt aktualisieren“ dafür noch einmal.",
+      "Split long chapters into shorter ones and run “Update world” for them once more.",
+    ],
+    [
+      "too much for the AI",
+      ["context_too_large"],
+      "Ein neuer Start hilft hier nicht, eine andere KI vielleicht.",
+      "Starting again does not help here, another AI may.",
+    ],
+    [
+      "one too long, one too much for the AI",
+      ["context_too_large", "too_long"],
+      "Teile lange Kapitel in kürzere auf und starte „Welt aktualisieren“ dafür noch einmal. Wo der Text zu viel für die KI war, hilft das nicht.",
+      "Split long chapters into shorter ones and run “Update world” for them once more. That does not help where the text was too much for the AI.",
+    ],
+    [
+      "too much for the AI beside a timeout",
+      ["context_too_large", "timeout"],
+      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Wo der Text zu viel für die KI war, hilft das nicht.",
+      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help where the text was too much for the AI.",
     ],
     [
       "too long before a timeout",

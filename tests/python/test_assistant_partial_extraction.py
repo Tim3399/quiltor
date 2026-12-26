@@ -308,12 +308,16 @@ class PerFailureTests(unittest.TestCase):
 
     def test_what_is_not_tried_again_and_missing(self):
         cases: list[tuple[str, Callable[[], Exception]]] = [
-            ("too_long", lambda: InferenceContextTooLargeError("window")),
+            ("context_too_large", lambda: InferenceContextTooLargeError("window")),
             ("timeout", lambda: InferenceDeadlineError(1200)),
         ]
         for reason, failure in cases:
             with self.subTest(reason=reason):
                 self.check(failure, 1, reason, stops=False)
+
+    def test_a_browser_whose_window_is_too_small_is_named_like_the_servers(self):
+        failure = ClientEngineFailure("context_too_large", "prompt too long")
+        self.check(lambda: failure, 2, "context_too_large", stops=False)
 
     def test_a_gone_engine_is_tried_once_more_and_ends_the_job(self):
         for failure in (

@@ -209,8 +209,11 @@ export const assistant = {
   extractionMissingRest: "The proposals below cover the rest.",
   extractionMissingUnknown:
     "What is missing could not be determined. Run “Update world” for your selection again.",
-  extractionMissingNoRestart: "Starting again does not help here.",
+  extractionMissingSplit:
+    "Split long chapters into shorter ones and run “Update world” for them once more.",
+  extractionMissingOtherAi: "Starting again does not help here, another AI may.",
   extractionMissingSomeNoRestart: "That does not help with chapters that are too long.",
+  extractionMissingSomeTooMuch: "That does not help where the text was too much for the AI.",
   extractionMissingAgainOne:
     "To catch up on what is missing, run “Update world” for this chapter once more.",
   extractionMissingAgainMany:
@@ -220,6 +223,7 @@ export const assistant = {
   extractionReasonEngine: "the AI could not be reached",
   extractionReasonNotPickedUp: "no open tab took it on",
   extractionReasonTooLong: "the chapter is too long",
+  extractionReasonContextTooLarge: "too much text at once for this AI",
   extractionReasonStopped: "the update ended before that",
   extractionReasonOther: "unexpected error",
   extractionEmpty: "No new reviewable world state was found in the selected chapters.",

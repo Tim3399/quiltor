@@ -86,12 +86,18 @@ def reason_of(exc: Exception) -> str:
     if isinstance(exc, ClientEngineFailure):
         if exc.code == "client_unavailable":
             return "not_picked_up"
+        if exc.code == "context_too_large":
+            return "context_too_large"
         return "engine" if exc.code in {"engine_unavailable", "provider_error"} else "other"
     if isinstance(exc, InferenceUnavailableError):
         return "engine"
     if isinstance(exc, ExtractionIncompleteError):
         return "other"
-    return "too_long" if isinstance(exc, InferenceContextTooLargeError) else "other"
+    # The chapter takes too many parts: splitting it helps. A call that is too much for the
+    # window of the AI is another matter: splitting does not reliably help (T-456).
+    if isinstance(exc, ChapterTooLongError):
+        return "too_long"
+    return "context_too_large" if isinstance(exc, InferenceContextTooLargeError) else "other"
 
 
 def is_expected(exc: BaseException) -> bool:
