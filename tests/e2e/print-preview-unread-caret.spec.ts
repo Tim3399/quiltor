@@ -163,3 +163,26 @@ test("Leaving Text from print preview keeps the caret the author sees", async ({
   await page.keyboard.type("@");
   await expect.poll(() => editor.textContent()).toContain("Star@tpunkt");
 });
+
+test("Leaving Text directly keeps the caret the author sees", async ({ page }, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "wide",
+    "Editor session persistence is independent of viewport width.",
+  );
+  test.setTimeout(90_000);
+  await seedManuscriptWorld(page, "Buchsatzprüfung", manuscript);
+  const editor = page.getByRole("textbox", { name: "Kapiteltext", exact: true });
+  await moveCaretUnread(page, editor, 4);
+
+  await page.getByRole("button", { name: "Figuren", exact: true }).click();
+  await expect(page.getByLabel("Figuren und Beziehungen")).toBeVisible();
+  await releaseSelectionReads(page);
+  await page.getByRole("button", { name: "Text", exact: true }).click();
+  await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();
+
+  await expect(page.getByLabel("Kapiteltitel")).toHaveValue("Ankunft");
+  await expect(editor).toBeFocused();
+  await expectNativeCaret(editor, 4);
+  await page.keyboard.type("@");
+  await expect.poll(() => editor.textContent()).toContain("Star@tpunkt");
+});

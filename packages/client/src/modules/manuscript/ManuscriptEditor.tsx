@@ -608,6 +608,10 @@ export function ManuscriptEditor({
         userEvent: "select",
       });
     };
+    // Leaving the editor is the last moment that selection can still be read: the click that
+    // opens another view takes focus first, and the session saved from the state is what the
+    // return restores.
+    instance.contentDOM.addEventListener("blur", takeUnreadSelection);
     editorRef.current = {
       focus: () => instance.focus(),
       getPosition: () => {
@@ -737,6 +741,8 @@ export function ManuscriptEditor({
       selectionRef.current(null);
       editorRef.current = null;
       view.current = null;
+      // destroy() blurs a focused view; nothing is left then to report to.
+      instance.contentDOM.removeEventListener("blur", takeUnreadSelection);
       instance.destroy();
     };
   }, [editorRef, label, placeholder]);

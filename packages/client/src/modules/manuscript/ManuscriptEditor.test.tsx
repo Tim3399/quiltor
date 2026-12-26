@@ -228,6 +228,21 @@ describe("ManuscriptEditor selection", () => {
     expect(onViewSelectionChange).toHaveBeenLastCalledWith({ anchor: 4, head: 4 });
   });
 
+  it("takes the caret the browser shows when focus leaves the editor (T-570)", () => {
+    const { editor, onViewSelectionChange } = renderEditor();
+    editor.focus();
+    editor.dispatch({ selection: EditorSelection.cursor(3) });
+    const text = requireValue(editor.contentDOM.querySelector(".cm-line")?.firstChild, "line");
+    document.getSelection()?.collapse(text, 4);
+    expect(editor.state.selection.main.head).toBe(3);
+
+    // The event alone: jsdom's own blur() would drop the selection a browser keeps.
+    editor.contentDOM.dispatchEvent(new FocusEvent("blur"));
+
+    expect(editor.state.selection.main).toMatchObject({ anchor: 4, head: 4 });
+    expect(onViewSelectionChange).toHaveBeenLastCalledWith({ anchor: 4, head: 4 });
+  });
+
   it("keeps a caret set while the editor was not focused over the native one left behind", () => {
     const { editor, handle } = renderEditor();
     editor.focus();
