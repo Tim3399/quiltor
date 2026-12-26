@@ -538,6 +538,39 @@ test("Timeline: the toolbar with a custom calendar keeps undo and redo in view w
 });
 
 /*
+ * T-649: the rule of T-148 itself, between 641 and 820px. The tests above only reach it with a
+ * font a few pixels wider than the row, so on Linux they passed without it. Here the calendar's
+ * name alone is made far wider than any row at these widths: the time system select has to give
+ * way, and every button has to keep its place. What the system font measures does not matter.
+ */
+test("Timeline: the time system select gives way between 641 and 820px, whatever its text measures", async ({
+  page,
+}) => {
+  await openWorld(page);
+  await page.getByRole("button", { name: "Timeline", exact: true }).click();
+  const select = page.locator(".timeline-toolbar .timeline-time-system-select");
+  await expect(select).toContainText("Gezeitenrechnung");
+  // Test-only: 16 letters, each 40px wider, so the name alone asks for more than 640px.
+  await page.addStyleTag({
+    content:
+      ".timeline-time-system-select, .timeline-time-system-select * { letter-spacing: 40px !important; }",
+  });
+  const messages: string[] = [];
+  for (const width of [820, 768, 719, 680, 641]) {
+    await page.setViewportSize({ width, height: 900 });
+    await waitForSettledLayout(page);
+    for (const finding of await page.evaluate(toolbarRowFindings, TOLERANCE)) {
+      messages.push(`${width}px: ${finding.message}`);
+    }
+    test.info().annotations.push({
+      type: "select width",
+      description: `${width}px: ${Math.round((await select.boundingBox())?.width ?? 0)}px`,
+    });
+  }
+  expect(messages).toEqual([]);
+});
+
+/*
  * A menu lies on top of whatever it was opened from.
  *
  * The fault behind this could not be seen, only measured: the app bar's overflow menu sat at
