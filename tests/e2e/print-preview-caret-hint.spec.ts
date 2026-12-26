@@ -81,6 +81,22 @@ async function setCaret(page: Page, offset: number) {
   return editor;
 }
 
+/** The browser's own caret as an offset in the chapter text, or null outside it. */
+function nativeCaret(root: Element) {
+  const selection = document.getSelection();
+  if (!selection?.anchorNode || !root.contains(selection.anchorNode)) return null;
+  const range = document.createRange();
+  range.selectNodeContents(root);
+  range.setEnd(selection.anchorNode, selection.anchorOffset);
+  return range.toString().length;
+}
+
+/** What the hint cases are about: no focus, and the redraw moved the caret to the line start. */
+async function expectCaretMovedByRedraw(editor: Locator) {
+  await expect(editor).not.toBeFocused();
+  await expect.poll(() => editor.evaluate(nativeCaret)).toBe(0);
+}
+
 /** Opens the print preview, closes it again and types at the caret that came back. */
 async function typeAfterPreview(page: Page, editor: Locator) {
   await page.getByRole("menuitem", { name: "Druckansicht", exact: true }).click();
@@ -110,6 +126,7 @@ for (const offset of [2, 8, 12]) {
     await page.getByRole("button", { name: "Text prüfen", exact: true }).click();
     await expect(editor.locator(".writing-issue")).toHaveText("Wlt");
     await openToolbarOverflow(page, "Manuskript");
+    await expectCaretMovedByRedraw(editor);
     await typeAfterPreview(page, editor);
     await expect(editor).toHaveText(typedAt(offset));
     expect(errors).toEqual([]);
@@ -128,6 +145,7 @@ for (const offset of [2, 8]) {
     await openToolbarOverflow(page, "Manuskript");
     answer();
     await expect(editor.locator(".writing-issue")).toHaveText("Wlt", { timeout: 30_000 });
+    await expectCaretMovedByRedraw(editor);
     await typeAfterPreview(page, editor);
     await expect(editor).toHaveText(typedAt(offset));
     expect(errors).toEqual([]);
