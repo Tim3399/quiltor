@@ -2003,6 +2003,34 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 ),
                 "desktop group's condition",
             ),
+            "the command commented out and another run": (
+                workflow.replace(
+                    f"        run: {command}\n",
+                    f"        # run: {command}\n        run: echo skipped\n",
+                    1,
+                ),
+                "exactly this command",
+            ),
+            "the failure swallowed": (
+                workflow.replace(command, f"{command} || true", 1),
+                "exactly this command",
+            ),
+            "another suffix": (
+                workflow.replace(command, f"{command}; exit 0", 1),
+                "exactly this command",
+            ),
+            "the variable overridden in the command": (
+                workflow.replace(command, f"QUILTOR_TEST_REQUIRE_PYWEBVIEW=0 {command}", 1),
+                "exactly this command",
+            ),
+            "the whole step commented out": (
+                workflow.replace(step, "".join(f"#{line}\n" for line in step.splitlines()), 1),
+                "exactly this command",
+            ),
+            "the variable commented out": (
+                workflow.replace(f"          {required}\n", f"          # {required}\n", 1),
+                "must not tolerate a skip",
+            ),
             "continuing on error": (
                 workflow.replace(
                     step,
@@ -2021,6 +2049,19 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 mutated[TEST_WORKFLOW] = mutated_workflow
                 with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
                     workflow_contract.validate_desktop_bridge_tests(mutated)
+
+    def test_the_repository_check_runs_the_desktop_bridge_contract(self):
+        """F-644-3: `workflow_contract.py check` must not lose the dispatcher step's contract."""
+        with patch.object(
+            workflow_contract,
+            "validate_desktop_bridge_tests",
+            side_effect=workflow_contract.WorkflowContractError("desktop bridge contract ran"),
+        ) as validator:
+            with self.assertRaisesRegex(
+                workflow_contract.WorkflowContractError, "desktop bridge contract ran"
+            ):
+                workflow_contract.validate_repository()
+        validator.assert_called_once()
 
     def test_browser_worker_defaults_are_bounded_and_overridable(self):
         product = (REPO_ROOT / "playwright.config.ts").read_text(encoding="utf-8")

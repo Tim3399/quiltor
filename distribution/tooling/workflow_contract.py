@@ -2030,6 +2030,29 @@ DESKTOP_BRIDGE_TESTS = (
 DESKTOP_BRIDGE_REQUIRED = 'QUILTOR_TEST_REQUIRE_PYWEBVIEW: "1"'
 
 
+def _step_run(step: str) -> str | None:
+    """The command a step runs, whitespace normalised; None without exactly one `run:` key.
+
+    Read line by line at the step's own indentation, so a commented-out `run:` or one of a
+    nested mapping is not the step's command, and a suffix such as `|| true` stays part of it.
+    """
+
+    lines = step.split("\n")
+    keys = [index for index, line in enumerate(lines) if re.match(r"        run:(?: |$)", line)]
+    if len(keys) != 1:
+        return None
+    (key,) = keys
+    value = lines[key].removeprefix("        run:").strip()
+    if value in ("|", "|-", ">", ">-"):
+        block = []
+        for line in lines[key + 1 :]:
+            if line.strip() and not line.startswith("          "):
+                break
+            block.append(line)
+        value = "\n".join(block)
+    return " ".join(value.split())
+
+
 def validate_desktop_bridge_tests(sources: dict[Path, str]) -> None:
     """
     Core on macOS and Windows runs the sealed bridge's dispatcher tests with pywebview (T-644).
@@ -2046,11 +2069,11 @@ def validate_desktop_bridge_tests(sources: dict[Path, str]) -> None:
     )
     if install is None:
         raise WorkflowContractError("cross-platform-native must install the desktop packages")
-    running = [index for index, step in enumerate(steps) if DESKTOP_BRIDGE_TESTS in step]
+    running = [index for index, step in enumerate(steps) if _step_run(step) == DESKTOP_BRIDGE_TESTS]
     if len(running) != 1:
         raise WorkflowContractError(
-            "cross-platform-native must run the desktop bridge's dispatcher tests once: "
-            f"{DESKTOP_BRIDGE_TESTS}"
+            "cross-platform-native must run the desktop bridge's dispatcher tests once, with "
+            f"exactly this command and nothing around it: {DESKTOP_BRIDGE_TESTS}"
         )
     (index,) = running
     step = steps[index]
@@ -2058,11 +2081,15 @@ def validate_desktop_bridge_tests(sources: dict[Path, str]) -> None:
         raise WorkflowContractError(
             "the desktop bridge's dispatcher tests must run after the desktop packages are installed"
         )
-    if "if: needs.plan.outputs.run_desktop == 'true'" not in step:
+    if not re.search(r"^        if: needs\.plan\.outputs\.run_desktop == 'true'$", step, re.M):
         raise WorkflowContractError(
             "the desktop bridge's dispatcher tests must run under the desktop group's condition"
         )
-    if DESKTOP_BRIDGE_REQUIRED not in step:
+    if not re.search(
+        rf"^        env:\n(?:          .*\n)*          {re.escape(DESKTOP_BRIDGE_REQUIRED)}$",
+        step,
+        re.M,
+    ):
         raise WorkflowContractError(
             "the desktop bridge's dispatcher tests must not tolerate a skip: "
             f"set {DESKTOP_BRIDGE_REQUIRED}"
