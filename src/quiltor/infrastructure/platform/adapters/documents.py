@@ -100,7 +100,8 @@ def _chosen_file(target: Path) -> Path:
 def _this_account() -> int | None:
     """This process's user id; ``None`` where the system names none (Windows), so that no
     link counts as this account's there."""
-    return os.geteuid() if hasattr(os, "geteuid") else None
+    geteuid = getattr(os, "geteuid", None)
+    return None if geteuid is None else geteuid()
 
 
 def _writable_existing(final: Path) -> os.stat_result | None:
@@ -138,16 +139,19 @@ def _fill(handle: int, payload: bytes, existing: os.stat_result | None) -> None:
 def _take_over_access(handle: int, existing: os.stat_result) -> None:
     """Give the temporary file the replaced file's access, never wider. By descriptor only."""
     mode = stat.S_IMODE(existing.st_mode) & 0o777
-    if hasattr(os, "fchown") and os.fstat(handle).st_gid != existing.st_gid:
+    # Looked up when called: Windows has neither.
+    fchown = getattr(os, "fchown", None)
+    fchmod = getattr(os, "fchmod", None)
+    if fchown is not None and os.fstat(handle).st_gid != existing.st_gid:
         with suppress(OSError):
-            os.fchown(handle, -1, existing.st_gid)
+            fchown(handle, -1, existing.st_gid)
         if os.fstat(handle).st_gid != existing.st_gid:
             mode &= ~0o070
     # Windows has no fchmod before Python 3.13 and keeps only a read-only flag, which the
     # trial open has refused already. A file system may refuse; the file then stays 0600.
-    if hasattr(os, "fchmod"):
+    if fchmod is not None:
         with suppress(OSError):
-            os.fchmod(handle, mode)
+            fchmod(handle, mode)
 
 
 def _write_in_place(final: Path, payload: bytes) -> None:

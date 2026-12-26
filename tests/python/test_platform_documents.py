@@ -34,7 +34,7 @@ TEAM = 41003  # a group the author belongs to
 STRANGERS = 41004  # a group the author is not in
 OTHER, OTHER_GROUP = 41002, 41002  # a second account
 
-IS_ROOT = hasattr(os, "geteuid") and os.geteuid() == 0
+IS_ROOT = getattr(os, "geteuid", lambda: 1)() == 0
 NEEDS_ROOT = "needs root to give files to a second account or group; the gate container runs it so"
 NAMES_OWNERS = hasattr(os, "geteuid")
 
@@ -89,7 +89,7 @@ class AtomicWriteTests(unittest.TestCase):
 
     def _own(self, path: Path, uid: int = AUTHOR, gid: int = AUTHOR_GROUP) -> None:
         if IS_ROOT:
-            os.lchown(path, uid, gid)
+            os.chown(path, uid, gid, follow_symlinks=False)
 
     def _folder(self, name: str, mode: int = 0o755, uid: int = AUTHOR, gid: int = AUTHOR_GROUP):
         folder = self.base / name
@@ -244,10 +244,12 @@ class AtomicWriteTests(unittest.TestCase):
         self.assertEqual((target.stat().st_uid, target.stat().st_gid), (OTHER, OTHER_GROUP))
         self.assertEqual(self._listing(shared), ["Buch.pdf"])
 
-    @unittest.skipUnless(hasattr(os, "mkfifo"), "this system has no FIFO")
     def test_a_fifo_is_refused_without_waiting_for_a_reader(self):
+        mkfifo = getattr(os, "mkfifo", None)
+        if mkfifo is None:
+            self.skipTest("this system has no FIFO")
         fifo = self.home / "Buch.pdf"
-        os.mkfifo(fifo)
+        mkfifo(fifo)
         self._own(fifo)
 
         self.assertRefusedBeforeATemporaryFile(self._export(fifo))
