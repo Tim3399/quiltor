@@ -6,6 +6,7 @@ import {
   type WritingAssistanceStatus,
 } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
+import { randomId } from "../../shared/id";
 import type { FigureNode, FigureState } from "../story-world";
 import { writingVocabulary } from "./autocomplete";
 import type { ManuscriptEditorHandle } from "./ManuscriptEditor";
@@ -157,7 +158,7 @@ export function useWritingAssistance({
   const resolveAmbiguous = (candidate: (typeof ambiguousMentions)[number], entity: FigureNode) => {
     if (!current) return;
     const mention = {
-      id: crypto.randomUUID(),
+      id: randomId(),
       elementId: entity.id,
       from: candidate.from,
       to: candidate.to,

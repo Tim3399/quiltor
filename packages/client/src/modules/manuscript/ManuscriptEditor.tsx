@@ -16,6 +16,7 @@ import { createPortal } from "react-dom";
 import { EchoGuard, REPORT_AGAIN_MS } from "../../shared/echoGuard";
 import { editorNavigationKeymap } from "../../shared/editorNavigationKeymap";
 import { useLatest } from "../../shared/hooks/useLatest";
+import { randomId } from "../../shared/id";
 import { pendingSelection, withPendingSelection } from "../../shared/pendingSelection";
 import type { VersionDiffProjection } from "../history";
 import type { FigureNode } from "../story-world";
@@ -440,7 +441,7 @@ export function ManuscriptEditor({
                 if (!next) return false;
                 const mention = next.entity
                   ? {
-                      id: crypto.randomUUID(),
+                      id: randomId(),
                       elementId: next.entity.id,
                       from: next.start,
                       to: next.start + next.word.length,
@@ -640,7 +641,7 @@ export function ManuscriptEditor({
         if (readOnlyRef.current) return;
         const range = instance.state.selection.main;
         const mention = {
-          id: crypto.randomUUID(),
+          id: randomId(),
           elementId: entity.id,
           from: range.from,
           to: range.from + entity.name.length,

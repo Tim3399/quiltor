@@ -1,3 +1,4 @@
+import { randomId } from "../../shared/id";
 import type { WritingAssistanceGateway } from "../application";
 import {
   decodeGrammarCheckV1,
@@ -51,11 +52,5 @@ export const GRAMMAR_TAB_HEADER = "X-Quiltor-Tab";
 // The server lets only the newest check of a session and tab count. Each tab names itself
 // once, in memory only: sessionStorage would be copied into a duplicated tab, which would then
 // share the key again. The id is a key and nothing more; the server trusts nothing about it.
-function newTabId(): string {
-  const random = globalThis.crypto;
-  if (typeof random?.randomUUID === "function") return random.randomUUID();
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-}
-
 /** This tab's id for the grammar check. */
-export const grammarTabId = newTabId();
+export const grammarTabId = randomId();

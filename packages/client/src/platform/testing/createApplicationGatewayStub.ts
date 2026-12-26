@@ -1,3 +1,4 @@
+import { randomId } from "../../shared/id";
 import type {
   ApplicationGateway,
   AssistantGateway,
@@ -44,7 +45,7 @@ function notStubbed(method: string): Promise<never> {
 // A key is made on this side and asks nothing of a server, so the stub makes real ones: a test that
 // stubs only the call itself can still run the code that creates a key (T-431).
 function stubRequestKey(): string {
-  return globalThis.crypto.randomUUID();
+  return randomId();
 }
 
 /** Complete test composition: overrides stay local while new ports fail loudly by default. */
