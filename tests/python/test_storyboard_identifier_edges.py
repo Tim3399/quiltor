@@ -170,11 +170,18 @@ class StoryboardIdentifierEdgeTests(unittest.TestCase):
     def test_the_save_use_case_refuses_an_edge_byte_order_mark(self) -> None:
         manuscript = json.loads(MANUSCRIPT_WIRE.read_text(encoding="utf-8"))["payload"]
         manuscript["chapters"][0]["storyTime"]["startMomentId"] = "\ufeffarrival"
-        for kind, state in (("storyboards", stored_document()), ("manuscript", manuscript)):
+        cases: tuple[tuple[DocumentKind, dict], ...] = (
+            ("storyboards", stored_document()),
+            ("manuscript", manuscript),
+        )
+        for kind, state in cases:
             with self.subTest(kind=kind):
                 use_cases, ports = document_use_cases()
-                with self.assertRaises(InvalidDocumentState):
+                with self.assertRaises(InvalidDocumentState) as refused:
                     use_cases.save_with_status(kind, state, None, MagicMock())
+                # The validator's refusal, not the story-time one that derives from it and
+                # would follow from the mocked counterpart.
+                self.assertIs(type(refused.exception), InvalidDocumentState)
                 ports.save.assert_not_called()
 
     def test_a_stored_world_with_an_id_of_an_earlier_release_stays_readable(self) -> None:
