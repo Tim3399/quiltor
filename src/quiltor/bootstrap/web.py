@@ -397,8 +397,11 @@ def writing_data_installable(app: WebApplication) -> bool:
 
 
 def grammar_installable(app: WebApplication) -> bool:
-    """Whether a request may install LanguageTool (T-101, T-102)."""
-    return app.installable
+    """Whether a request may install LanguageTool (T-101, T-102).
+
+    Without the grammar feature the installed program would check nothing (T-216).
+    """
+    return app.installable and app.capabilities.is_available(Feature.WRITING_ASSISTANCE_GRAMMAR)
 
 
 @dataclass(slots=True)
