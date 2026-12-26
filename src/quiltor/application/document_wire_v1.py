@@ -20,6 +20,7 @@ from quiltor.domain.json_values import JsonObject, as_array, as_object
 from quiltor.domain.story_world.profile import normalize_profile
 from quiltor.domain.story_world.validation import valid_figures, valid_manuscript
 from quiltor.domain.storyboard.validation import valid_storyboards
+from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
 
 DocumentKind = Literal["figures", "manuscript", "storyboards"]
 
@@ -111,9 +112,9 @@ def _validated_payload(
         return _payload_invalid(reason="payload_number_not_finite")
     document = as_object(payload)
     if kind == "manuscript":
-        if document is None or not valid_manuscript(document):
+        if document is None or not valid_manuscript(document, stored=stored):
             return _payload_invalid()
-        failed = _manuscript_wire_failure(document)
+        failed = _manuscript_wire_failure(document, stored=stored)
     elif kind == "figures":
         if document is None or not valid_figures(document):
             return _payload_invalid()
@@ -433,12 +434,13 @@ def _valid_word(value: object) -> bool:
     )
 
 
-def _manuscript_wire_failure(payload: JsonObject) -> str | None:
+def _manuscript_wire_failure(payload: JsonObject, *, stored: bool = False) -> str | None:
     """The top-level key whose wire rule fails, or None."""
 
-    if "bookLayout" in payload and not _valid_book_layout(payload.get("bookLayout")):
+    if "bookLayout" in payload and not _valid_book_layout(payload.get("bookLayout"), stored=stored):
         return "bookLayout"
-    if "importSource" in payload and not _valid_import_source(payload.get("importSource")):
+    source = payload.get("importSource")
+    if "importSource" in payload and not _valid_import_source(source, stored=stored):
         return "importSource"
     if "words" in payload:
         words = as_array(payload.get("words"))
@@ -467,6 +469,15 @@ _IMPORT_WARNING_CODES = {
     "formatting",
 }
 _UTC_IMPORT_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z")
+
+
+def _has_text(value: str, *, stored: bool) -> bool:
+    """Whether trimming the edges leaves anything, as the client's `trim()` judges it.
+
+    `stored` also takes what `str.strip()` left, the rule of releases up to v3.26.3.
+    """
+
+    return bool(value.strip(ECMASCRIPT_WHITESPACE)) or (stored and bool(value.strip()))
 
 
 def _valid_import_counts(value: object) -> bool:
@@ -507,7 +518,7 @@ def _valid_import_warnings(value: object) -> bool:
     return len(codes) == len(set(codes))
 
 
-def _valid_import_source(raw: object) -> bool:
+def _valid_import_source(raw: object, *, stored: bool = False) -> bool:
     value = as_object(raw)
     if value is None:
         return False
@@ -534,7 +545,7 @@ def _valid_import_source(raw: object) -> bool:
         or (version == 1 and format_name != "docx")
         or (version == 2 and format_name not in {"docx", "markdown", "txt"})
         or not isinstance(file_name, str)
-        or not file_name.strip()
+        or not _has_text(file_name, stored=stored)
         or len(file_name) > 1000
         or not isinstance(sha256, str)
         or re.fullmatch(r"[0-9a-f]{64}", sha256) is None
@@ -610,7 +621,7 @@ _BOOK_LAYOUT_REQUIRED = (
 )
 
 
-def _valid_book_layout(raw: object) -> bool:
+def _valid_book_layout(raw: object, *, stored: bool = False) -> bool:
     value = as_object(raw)
     if value is None:
         return False
@@ -640,7 +651,11 @@ def _valid_book_layout(raw: object) -> bool:
         if not isinstance(text, str) or len(text) > 1000:
             return False
     symbol = value.get("sceneSymbol")
-    if not isinstance(symbol, str) or len(symbol) > 32 or (symbol and not symbol.strip()):
+    if (
+        not isinstance(symbol, str)
+        or len(symbol) > 32
+        or (symbol and not _has_text(symbol, stored=stored))
+    ):
         return False
     usable_width = (
         numbers["pageWidthMm"]

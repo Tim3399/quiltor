@@ -118,8 +118,8 @@ def _node_extra(node: dict[str, Any]) -> str:
 
 
 def _sync(state: dict[str, Any], database: sqlite3.Connection) -> None:
-    # New input is judged where it arrives (wire and use case); a revision restore and an
-    # archive import write what a world already held.
+    # New input is judged where it arrives (wire and use case); the project archive import
+    # writes what a world already held.
     if not valid_storyboard_document(state, stored=True):
         raise ValueError("invalid Storyboard document")
 

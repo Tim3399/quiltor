@@ -13,6 +13,7 @@ from typing import Literal, NotRequired, Required, TypedDict, TypeGuard
 
 from quiltor.domain.json_values import JsonObject, as_array, as_object
 from quiltor.domain.notes import valid_note_marks
+from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
 
 DEFAULT_STORYBOARD_ID = "main-storyboard"
 DEFAULT_STORYBOARD_TITLE = "Main Storyboard"
@@ -34,13 +35,6 @@ MAX_EDGES = 200_000
 MAX_ID_LENGTH = 500
 MAX_TITLE_LENGTH = 1_000
 MAX_TEXT_LENGTH = 100_000
-
-# What `\s` and `String.prototype.trim` take as white space in ECMAScript: the set the wire
-# schema and the client refuse at the edges of an id. Python's `str.strip()` has another one.
-_ID_EDGE_WHITESPACE = (
-    "\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007"
-    "\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
-)
 
 
 _IdRule = Callable[[object], TypeGuard[str]]
@@ -330,7 +324,7 @@ def _non_empty_id(value: object) -> TypeGuard[str]:
     return (
         isinstance(value, str)
         and 1 <= len(value) <= MAX_ID_LENGTH
-        and value == value.strip(_ID_EDGE_WHITESPACE)
+        and value == value.strip(ECMASCRIPT_WHITESPACE)
     )
 
 

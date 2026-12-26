@@ -20,8 +20,15 @@ function idOf(row: Row): unknown {
   return row.repeat === undefined ? row.value : row.repeat.repeat(row.count ?? 0);
 }
 
+// The rule the note reference id itself points at, not one picked by name.
+function referenceIdRule(): { minLength: number; maxLength: number; pattern: string } {
+  const field: { $ref?: string } = schema.$defs.noteReference.properties.id;
+  const name = field.$ref?.replace("#/$defs/", "") as keyof typeof schema.$defs;
+  return (schema.$defs[name] ?? field) as ReturnType<typeof referenceIdRule>;
+}
+
 function schemaAccepts(value: unknown): boolean {
-  const { minLength, maxLength, pattern } = schema.$defs.identifier;
+  const { minLength = 0, maxLength = Infinity, pattern = "" } = referenceIdRule();
   if (typeof value !== "string") return false;
   const length = [...value].length;
   return length >= minLength && length <= maxLength && new RegExp(pattern, "u").test(value);
