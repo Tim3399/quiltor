@@ -132,12 +132,13 @@ class ExtractionAnswersWithoutReadToolsTests(unittest.TestCase):
 
     def test_a_broken_answer_is_asked_for_twice_more_then_fails(self):
         from quiltor.modules.assistant.ports import InferenceValidationError
-        from quiltor.modules.assistant.tool_loop import run_tool_loop
+        from quiltor.modules.assistant.tool_loop import INVALID_ANSWER_NOTE, run_tool_loop
 
         calls = []
 
         def invoke(payload, _tokens):
-            calls.append(payload)
+            # The loop goes on writing into the same list.
+            calls.append([message["content"] for message in payload["messages"]])
             raise InferenceValidationError("schema: $.proposals maxItems")
 
         payload = {
@@ -155,7 +156,10 @@ class ExtractionAnswersWithoutReadToolsTests(unittest.TestCase):
                 figures={},
                 answer_only=True,
             )
-        self.assertEqual(len(calls), 3)
+        # The hint goes out with the first repair and stays, once (T-392).
+        self.assertEqual(
+            calls, [["s", "u"], ["s", "u", INVALID_ANSWER_NOTE], ["s", "u", INVALID_ANSWER_NOTE]]
+        )
 
 
 class ExtractionInstructionTests(unittest.TestCase):
