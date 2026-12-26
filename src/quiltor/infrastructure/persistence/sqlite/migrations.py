@@ -442,8 +442,8 @@ def _step_11_default_storyboard(database: sqlite3.Connection) -> None:
 def _step_12_place_map_images(database: sqlite3.Connection) -> None:
     # The bootstrap script already creates the table for every database it
     # opens; repeating it here keeps the step readable on its own and costs
-    # nothing, and the index is what makes the unreferenced-image sweep at
-    # save time a scan of dates rather than of image bytes.
+    # nothing. The index serves the catalog, which lists images by date. The
+    # sweep of unused images runs when a world is opened, never in a save.
     database.execute(
         """
         CREATE TABLE IF NOT EXISTS place_map_images (

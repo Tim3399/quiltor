@@ -14,10 +14,14 @@ from pathlib import Path
 
 from quiltor.application.place_maps import KeptCopyUnreadable
 from quiltor.infrastructure.persistence.sqlite.connection import immutable_uri
+from quiltor.infrastructure.persistence.sqlite.schema import holds_world
 
 _IMAGE_ID = re.compile(r"[0-9a-f]{64}")
 #: The images themselves; every other table may refer to one.
 _IMAGE_TABLE = "place_map_images"
+#: Where a saved document keeps a `mapImageId`. A new holder has to be added here, or a save that
+#: drops its image does not start the 30 days anew; `test_map_image_sweep` compares the list.
+DOCUMENT_TABLES = ("figures", "figure_settings", "manuscript_settings")
 
 
 def _quoted(name: str) -> str:
@@ -48,7 +52,7 @@ def document_ids(database: sqlite3.Connection) -> set[str]:
     carry a reference are read, not the text of the chapters."""
 
     found: set[str] = set()
-    for table in ("figures", "figure_settings", "manuscript_settings"):
+    for table in DOCUMENT_TABLES:
         for row in database.execute(
             f"SELECT extra_json FROM {table} WHERE instr(extra_json,'mapImageId')"  # noqa: S608
         ):
@@ -63,14 +67,11 @@ def ids_in_copy(copy: Path) -> set[str]:
         with closing(sqlite3.connect(immutable_uri(copy), uri=True)) as database:
             if database.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                 raise KeptCopyUnreadable("A kept copy of the world is damaged.")
-            world = database.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('chapters','figures')"
-            ).fetchone()
-            if world is None:
+            if not holds_world(database):
                 raise KeptCopyUnreadable("A kept copy holds no world.")
             return mentioned_ids(database)
     except (OSError, sqlite3.Error) as error:
         raise KeptCopyUnreadable("A kept copy of the world cannot be read.") from error
 
 
-__all__ = ["document_ids", "ids_in_copy", "mentioned_ids"]
+__all__ = ["DOCUMENT_TABLES", "document_ids", "ids_in_copy", "mentioned_ids"]

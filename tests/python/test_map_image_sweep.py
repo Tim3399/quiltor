@@ -175,6 +175,31 @@ class MapImageSweepTests(unittest.TestCase):
         self.open_world()
         self.assertTrue(self.stored())
 
+    def test_no_document_keeps_an_image_outside_the_tables_a_save_looks_at(self) -> None:
+        """A holder missing there would lose its image without the 30 days after the drop."""
+        preview = self.services.example_worlds.open(self.owner, "de")
+        example = self.services.worlds.open(preview["id"], self.owner).paths.documents.database
+        holders = set()
+        with connection(example) as database:
+            tables = [
+                row[0]
+                for row in database.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            ]
+            for table in tables:
+                for row in database.execute(f'SELECT * FROM "{table}"'):
+                    if any(isinstance(value, str) and "mapImageId" in value for value in row):
+                        holders.add(table)
+        self.assertIn("figures", holders)
+        self.assertLessEqual(holders, set(map_image_references.DOCUMENT_TABLES))
+        # A field the example world does not use yet shows in the contracts first.
+        contracts = REPO_ROOT / "contracts" / "application-api"
+        fields = {
+            path.relative_to(contracts).as_posix(): count
+            for path in contracts.rglob("*.json")
+            if (count := path.read_text(encoding="utf-8").count('"mapImageId"'))
+        }
+        self.assertEqual(fields, {"story-world/v1.schema.json": 1})
+
     def test_an_image_mentioned_under_a_name_nobody_thought_of_stays(self) -> None:
         with connection(self.database) as database:
             database.execute(

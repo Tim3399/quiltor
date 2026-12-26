@@ -121,26 +121,21 @@ class PlaceMapUseCases:
             raise MapImageMissing("No map image is stored under that id.")
         return found
 
-    def unreferenced(self, database: Path, *, now: datetime | None = None) -> set[str]:
+    def unreferenced(self, database: Path) -> set[str]:
         """Images the world itself has not referred to for the whole grace period."""
 
-        moment = now or datetime.now(UTC)
-        return self._repository.unreferenced(
-            database, since=moment - UNREFERENCED_GRACE, now=moment
-        )
+        now = datetime.now(UTC)
+        return self._repository.unreferenced(database, since=now - UNREFERENCED_GRACE, now=now)
 
-    def forget_unreferenced(
-        self, candidates: set[str], database: Path, *, now: datetime | None = None
-    ) -> int:
+    def forget_unreferenced(self, candidates: set[str], database: Path) -> int:
         """Remove those of `candidates` the world still does not refer to.
 
         `candidates` are what `unreferenced` named, less what a kept version or backup refers
         to; the world is asked once more, because it may have changed in between.
         """
 
-        moment = now or datetime.now(UTC)
         return self._repository.prune_unreferenced(
-            candidates, database, since=moment - UNREFERENCED_GRACE
+            candidates, database, since=datetime.now(UTC) - UNREFERENCED_GRACE
         )
 
 
