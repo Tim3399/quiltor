@@ -4,18 +4,25 @@ from __future__ import annotations
 
 from typing import Any, Protocol
 
-from quiltor.application.history.types import HistoryContext
+from quiltor.application.history.types import DiffInputs, HistoryContext
 
 
 class HistoryReader(Protocol):
     def history(self, context: HistoryContext, /, limit: int = 40) -> list[dict[str, Any]]: ...
 
-    def diff(
+    def diff_inputs(
         self,
         context: HistoryContext,
         /,
         ref: str,
         text_only: bool = True,
+    ) -> DiffInputs: ...
+
+    def render_diff(
+        self,
+        context: HistoryContext,
+        /,
+        inputs: DiffInputs,
         word_diff: bool = True,
     ) -> dict[str, Any]: ...
 

@@ -1,0 +1,201 @@
+"""A comparison holds off saves and versions only while it reads, not while it renders (T-549)."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import _isolation  # noqa: F401
+
+from quiltor.infrastructure.backup.snapshots import SnapshotStore
+from quiltor.infrastructure.persistence.sqlite import config
+from tests.python.test_example_world_preview import _Server
+
+WAIT = 30
+
+
+class Held:
+    """Holds every call of one method of the store until it is released."""
+
+    def __init__(self, case: unittest.TestCase, name: str) -> None:
+        self.entered = threading.Semaphore(0)
+        self.release = threading.Event()
+        real = getattr(SnapshotStore, name)
+
+        def held(*args, **kwargs):
+            self.entered.release()
+            self.release.wait(WAIT)
+            return real(*args, **kwargs)
+
+        patcher = patch.object(SnapshotStore, name, held)
+        patcher.start()
+        case.addCleanup(patcher.stop)
+        case.addCleanup(self.release.set)
+
+
+class ComparisonBesideSaves(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        environment = patch.dict(
+            os.environ, {"QUILTOR_HOST": "127.0.0.1", "QUILTOR_PUBLIC_URL": ""}
+        )
+        environment.start()
+        self.addCleanup(environment.stop)
+        root = Path(temporary.name).resolve()
+        self.server = _Server(root)
+        self.addCleanup(self.server.close)
+        self.paths = config.SQLitePaths.from_data_directory(root)
+        self.threads: list[threading.Thread] = []
+        self.addCleanup(self._join)
+        status, answer, _ = self.server.json(
+            "POST", "/api/worlds/create", {"title": "Nordhafen", "backupUrl": ""}
+        )
+        self.assertEqual(200, status, answer)
+        self.world = answer["world"]["id"]
+        self._save("Erste Fassung.", "Bleibt gleich.")
+        self._keep_version("eins")
+        self._save("Zweite Fassung.", "Bleibt gleich.")
+
+    def _join(self) -> None:
+        for thread in self.threads:
+            thread.join(WAIT)
+
+    def _save(self, first: str, second: str) -> None:
+        status, envelope, _ = self.server.json("GET", f"/api/manuscript?world={self.world}")
+        self.assertEqual(200, status, envelope)
+        envelope["payload"] = {
+            "chapters": [
+                {"id": "a", "title": "Anfang", "body": first, "note": ""},
+                {"id": "z", "title": "Zweites", "body": second, "note": ""},
+            ]
+        }
+        status, answer, _ = self.server.json(
+            "PUT",
+            f"/api/manuscript?world={self.world}",
+            envelope,
+            {"If-Match": f'"{envelope["revision"]}"'},
+        )
+        self.assertEqual(200, status, answer)
+
+    def _keep_version(self, message: str) -> dict:
+        status, answer, _ = self.server.json(
+            "POST", "/api/backup", {"worldId": self.world, "message": message}
+        )
+        self.assertEqual(200, status, answer)
+        return answer
+
+    def _compare(self, ref: str = "WORK") -> list:
+        """Ask for a comparison on a thread of its own; the list receives status and answer."""
+        box: list = []
+
+        def ask() -> None:
+            status, answer, _ = self.server.json(
+                "GET", f"/api/history/diff?ref={ref}&world={self.world}"
+            )
+            box.extend((status, answer))
+
+        thread = threading.Thread(target=ask, daemon=True)
+        self.threads.append(thread)
+        thread.start()
+        return box
+
+    def test_a_version_and_a_save_go_through_while_a_comparison_renders(self) -> None:
+        held = Held(self, "_render")
+        box = self._compare()
+        self.assertTrue(held.entered.acquire(timeout=WAIT))
+
+        self.assertTrue(self._keep_version("zwei")["created"])
+        self._save("Dritte Fassung.", "Bleibt gleich.")
+        self.assertEqual([], box, "the comparison is still held")
+
+        held.release.set()
+        self._join()
+        self.assertEqual(200, box[0], box)
+        # The state it read: neither the version nor the save made meanwhile.
+        self.assertIn("Zweite", box[1]["diff"])
+        self.assertNotIn("Dritte", box[1]["diff"])
+
+    def test_two_comparisons_run_at_once_and_a_third_waits_without_blocking_saves(self) -> None:
+        held = Held(self, "_render")
+        boxes = [self._compare(), self._compare()]
+        for _ in boxes:
+            self.assertTrue(held.entered.acquire(timeout=WAIT))
+        boxes.append(self._compare())
+        self.assertFalse(held.entered.acquire(timeout=1), "a third comparison rendered")
+
+        self.assertTrue(self._keep_version("zwei")["created"])
+        self._save("Dritte Fassung.", "Bleibt gleich.")
+
+        held.release.set()
+        self._join()
+        self.assertEqual([200, 200, 200], [box[0] for box in boxes])
+
+    def test_a_version_reads_the_world_once(self) -> None:
+        real = SnapshotStore._collect
+        for changed in (True, False):
+            with self.subTest(changed=changed):
+                if changed:
+                    self._save(f"Fassung {changed}.", "Bleibt gleich.")
+                calls = []
+
+                def counted(*args, _calls=calls, **kwargs):
+                    _calls.append(kwargs)
+                    return real(*args, **kwargs)
+
+                with patch.object(SnapshotStore, "_collect", counted):
+                    answer = self._keep_version("zwei")
+                self.assertEqual(changed, answer["created"])
+                self.assertEqual(1, len(calls))
+                self.assertEqual(0, answer["status"]["changeCount"])
+
+    def test_only_what_is_shown_and_differs_is_read(self) -> None:
+        self._keep_version("zwei")
+        _, history, _ = self.server.json("GET", f"/api/history?world={self.world}")
+        newest = history["commits"][0]["hash"]
+        copies = patch.object(
+            SnapshotStore,
+            "world_copy_staging",
+            side_effect=AssertionError("the database was copied"),
+        )
+        with copies:
+            self._compare()
+            self._join()
+        read: list[str] = []
+        real = SnapshotStore._read_blob
+
+        def counted(store, ctx, digest):
+            read.append(digest)
+            return real(store, ctx, digest)
+
+        with copies, patch.object(SnapshotStore, "_read_blob", counted):
+            box = self._compare(newest)
+            self._join()
+        self.assertEqual(200, box[0], box)
+        # The one changed chapter, before and after: not the other one, not the database.
+        self.assertEqual(2, len(read), read)
+
+    def test_a_world_deleted_for_good_meanwhile_is_not_found(self) -> None:
+        _, history, _ = self.server.json("GET", f"/api/history?world={self.world}")
+        first = history["commits"][0]["hash"]
+        held = Held(self, "_read_blob")
+        box = self._compare(first)
+        self.assertTrue(held.entered.acquire(timeout=WAIT))
+
+        for command in ("delete", "purge"):
+            status, answer, _ = self.server.json(
+                "POST", f"/api/worlds/{command}", {"id": self.world}
+            )
+            self.assertEqual(200, status, answer)
+
+        held.release.set()
+        self._join()
+        self.assertEqual(404, box[0], box)
+
+
+if __name__ == "__main__":
+    unittest.main()

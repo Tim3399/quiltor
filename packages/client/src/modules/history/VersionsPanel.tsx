@@ -177,9 +177,12 @@ export function VersionsPanel({
   // biome-ignore lint/correctness/useExhaustiveDependencies: `commits` reruns the comparison after a save or a restore changed what a ref points at.
   useEffect(() => {
     if (!ready) return;
+    // A quick comparison can overtake a slow one: only the one asked for last is shown.
+    let superseded = false;
     void quiltorClient.application.history
       .diff(selected, word, all)
-      .then((value) =>
+      .then((value) => {
+        if (superseded) return;
         setResult({
           diff: value.diff,
           empty: value.diff
@@ -187,9 +190,14 @@ export function VersionsPanel({
             : value.newFiles.length
               ? `${t("newFiles")}:\n${value.newFiles.join("\n")}`
               : t("noChanges"),
-        }),
-      )
-      .catch((error) => setResult({ diff: "", empty: applicationErrorMessage(error) }));
+        });
+      })
+      .catch((error) => {
+        if (!superseded) setResult({ diff: "", empty: applicationErrorMessage(error) });
+      });
+    return () => {
+      superseded = true;
+    };
   }, [selected, word, all, t, ready, commits]);
 
   const segments = useMemo(
