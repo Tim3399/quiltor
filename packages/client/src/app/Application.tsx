@@ -338,9 +338,10 @@ export function App() {
             manuscript,
             figures,
             storyboards,
+            untitled: t("untitled"),
           })
         : new Map(),
-    [figures, manuscript, storyboards],
+    [figures, manuscript, storyboards, t],
   );
   const openNoteReference = useCallback(
     (target: Parameters<typeof workspaceTargetForReference>[0]) => {

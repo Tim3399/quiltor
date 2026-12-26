@@ -389,7 +389,6 @@ def run_batches(
                 run.skip(manuscript, group)
                 continue
             group_titles = ", ".join(titles[cid] for cid in group)
-            label = f"Kapitel {index}/{len(groups)}: {group_titles}"
             count.open_group(group_titles)
             merged_figures = _merge_accumulated(figures, accumulated)
 
@@ -424,7 +423,7 @@ def run_batches(
                     if isinstance(item, dict) and str(item.get("id")) not in known_ids
                 )
                 if result.get("message"):
-                    notes.append(f"{label}: {result['message']}")
+                    notes.append(f"{group_titles}: {result['message']}")
                 trace.extend(
                     [
                         {
@@ -462,7 +461,7 @@ def run_batches(
             accumulated.extend(proposals)
             earlier.append(result)
             if result.get("message"):
-                notes.append(f"{label}: {result['message']}")
+                notes.append(f"{group_titles}: {result['message']}")
             # The parts a chapter of this group was taken in, and what each carried (T-330).
             trace.extend(
                 step

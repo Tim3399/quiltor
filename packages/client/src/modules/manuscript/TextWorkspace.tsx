@@ -110,6 +110,7 @@ export function TextWorkspace({
   const [initialSessionState] = useState(() =>
     targetId || textSearch ? null : (sessionState ?? null),
   );
+  const [titleFocusChapterId, setTitleFocusChapterId] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [lastDeletedId, setLastDeletedId] = useState("");
@@ -294,12 +295,13 @@ export function TextWorkspace({
   const addChapter = () => {
     const chapter = {
       id: uid("c"),
-      title: t("newChapterTitle").replace("{n}", String(chapters.length + 1)),
+      title: "",
       body: "",
       note: "",
     };
     commitStructure(addChapterItem(structure, chapter.id, uid("tree")), [chapter]);
     setCurrentId(chapter.id);
+    setTitleFocusChapterId(chapter.id);
   };
   const removeChapter = () => {
     if (!current) return;
@@ -583,7 +585,6 @@ ${markdownBody(current.body, current.marks)}
                   previousChapter
                     ? {
                         id: previousChapter.id,
-                        number: currentPosition,
                         title: previousChapter.title,
                       }
                     : undefined
@@ -592,11 +593,12 @@ ${markdownBody(current.body, current.marks)}
                   nextChapter
                     ? {
                         id: nextChapter.id,
-                        number: currentPosition + 2,
                         title: nextChapter.title,
                       }
                     : undefined
                 }
+                titleFocusChapterId={titleFocusChapterId}
+                onTitleFocused={() => setTitleFocusChapterId("")}
                 onCreateChapter={addChapter}
                 onNavigateChapter={setCurrentId}
                 onUpdateTitle={(title) => updateCurrent({ title })}
