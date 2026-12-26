@@ -423,6 +423,18 @@ def _module_candidates(file: str, level: int, module: str | None) -> list[str]:
     ]
 
 
+def _import_targets(nodes: Sequence[ast.AST], file: str) -> set[str]:
+    """The files the imports of `nodes` can name, submodules of a `from` import included."""
+    targets: set[str] = set()
+    for node in nodes:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                targets.update(_module_candidates(file, 0, alias.name))
+        elif isinstance(node, ast.ImportFrom):
+            targets.update(_module_candidates(file, node.level, node.module))
+    return targets
+
+
 def _imported(
     nodes: Sequence[ast.AST], file: str, exported: dict[str, dict[str, Entry]]
 ) -> tuple[dict[str, Entry], dict[str, dict[str, Entry]]]:
@@ -503,15 +515,18 @@ def scan(root: Path, files: list[str]) -> list[dict]:
             ]
             raw[file] = _raw_imports(nodes[file])
         exported = _collect(trees, raw)
-        names = {name for entries in exported.values() for name in entries}
-        if not names:
-            break
-        by_name = re.compile(rf"\b(?:{'|'.join(map(re.escape, sorted(names)))})\b")
+        names = sorted({name for entries in exported.values() for name in entries})
+        by_name = re.compile(rf"\b(?:{'|'.join(map(re.escape, names))})\b") if names else None
+        # A tuple of values holds no query word: the modules a parsed file imports from count.
+        imported = {path for file in chosen for path in _import_targets(nodes[file], file)}
         chosen = [
             file
             for file in files
             if file not in trees
-            and (by_name.search(texts[file]) or STAR_IMPORT.search(texts[file]))
+            and (
+                file in imported
+                or (by_name and (by_name.search(texts[file]) or STAR_IMPORT.search(texts[file])))
+            )
         ]
     findings: list[dict] = []
     if not trees:

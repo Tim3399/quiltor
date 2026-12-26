@@ -426,26 +426,29 @@ const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export function scanScripts(root, files, timings = {}) {
   const texts = new Map(files.map((file) => [file, readFileSync(resolve(root, file), "utf8")]));
   const chosen = new Set(files.filter((file) => mayBranch(texts.get(file))));
-  const started = performance.now();
-  const parser = createSourceParser({
-    cwd: root,
-    notParsed: "TypeScript did not parse",
-    syntaxErrors: "TypeScript reported syntax errors in",
-  });
-  timings.typescriptStart = performance.now() - started;
+  const parsers = [];
+  const startParser = () => {
+    const parser = createSourceParser({
+      cwd: root,
+      notParsed: "TypeScript did not parse",
+      syntaxErrors: "TypeScript reported syntax errors in",
+    });
+    parsers.push(parser);
+    return parser;
+  };
   try {
     const parseStarted = performance.now();
-    let sources;
-    let exportedByFile;
-    // Parse, collect the constants, and start over while their names lead to further files.
-    for (let grown = true; grown; ) {
-      const paths = [...chosen];
+    const sources = new Map();
+    const exportedByFile = new Map();
+    let paths = [...chosen];
+    // Parse, collect the constants, and go on while their names lead to further files. Each
+    // round has its own parser: a new snapshot would dispose the trees parsed before.
+    while (paths.length) {
+      const parser = startParser();
       parser.begin(paths.map((file) => resolve(root, file)));
-      sources = new Map(
-        paths.map((file) => [file, parser.parse(resolve(root, file), texts.get(file))]),
-      );
-      exportedByFile = new Map();
-      for (const [file, sourceFile] of sources) {
+      for (const file of paths) {
+        const sourceFile = parser.parse(resolve(root, file), texts.get(file));
+        sources.set(file, sourceFile);
         const direct = scanScriptSource(file, sourceFile, new Map(), new Map());
         const own = moduleConstantsOf(sourceFile, direct);
         if (own.size) exportedByFile.set(file, own);
@@ -462,15 +465,15 @@ export function scanScripts(root, files, timings = {}) {
           }
         }
       }
+      paths = [];
       const names = [...new Set([...exportedByFile.values()].flatMap((map) => [...map.keys()]))];
-      grown = false;
       if (!names.length) break;
       const byName = new RegExp(`(?<![\\w$])(?:${names.map(escapeRegExp).join("|")})(?![\\w$])`);
       for (const file of files) {
         if (chosen.has(file)) continue;
         if (byName.test(texts.get(file)) || STAR_EXPORT.test(texts.get(file))) {
           chosen.add(file);
-          grown = true;
+          paths.push(file);
         }
       }
     }
@@ -490,7 +493,7 @@ export function scanScripts(root, files, timings = {}) {
     }
     return findings;
   } finally {
-    parser.close();
+    for (const parser of parsers) parser.close();
   }
 }
 
