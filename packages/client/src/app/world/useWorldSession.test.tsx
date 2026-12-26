@@ -319,6 +319,52 @@ describe("useWorldSession", () => {
     expect(result.current.world).toBeNull();
   });
 
+  it("keeps the newer world list when the list of an earlier leave answers late", async () => {
+    const stale = deferred<{ ok: boolean; worlds: (typeof firstWorld)[] }>();
+    const list = vi
+      .spyOn(quiltorClient.application.worlds, "list")
+      .mockResolvedValueOnce({ ok: true, worlds: [firstWorld] })
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce({ ok: true, worlds: [secondWorld] });
+    // One callback for every render: a new one would re-run the catalog load on each render.
+    const onDocumentsLoaded = vi.fn();
+    const { result } = renderHook(() => useWorldSession(onDocumentsLoaded));
+    await waitFor(() => expect(result.current.worlds).toEqual([firstWorld]));
+
+    act(() => result.current.close());
+    act(() => result.current.close());
+    await waitFor(() => expect(result.current.worlds).toEqual([secondWorld]));
+    await act(async () => {
+      stale.resolve({ ok: true, worlds: [refreshedWorld] });
+      await stale.promise;
+    });
+
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(result.current.worlds).toEqual([secondWorld]);
+  });
+
+  it("does not show the failed list of an earlier leave after a newer one", async () => {
+    const stale = deferred<{ ok: boolean; worlds: (typeof firstWorld)[] }>();
+    vi.spyOn(quiltorClient.application.worlds, "list")
+      .mockResolvedValueOnce({ ok: true, worlds: [firstWorld] })
+      .mockReturnValueOnce(stale.promise)
+      .mockResolvedValueOnce({ ok: true, worlds: [secondWorld] });
+    // One callback for every render: a new one would re-run the catalog load on each render.
+    const onDocumentsLoaded = vi.fn();
+    const { result } = renderHook(() => useWorldSession(onDocumentsLoaded));
+    await waitFor(() => expect(result.current.worlds).toEqual([firstWorld]));
+
+    act(() => result.current.close());
+    act(() => result.current.close());
+    await waitFor(() => expect(result.current.worlds).toEqual([secondWorld]));
+    await act(async () => {
+      stale.reject(new Error("stale catalog failure"));
+      await stale.promise.catch(() => undefined);
+    });
+
+    expect(result.current.loadError).toBe("");
+  });
+
   it("opens the newly owned imported project without replacing or reopening another world", async () => {
     const imported = { ...firstWorld, id: "new-owned-id", title: "Importierte Welt" };
     vi.spyOn(quiltorClient.application.worlds, "list").mockResolvedValue({

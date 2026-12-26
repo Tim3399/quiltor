@@ -64,6 +64,9 @@ const singleViewportSpecs = [
   "**/storyboard-library-landscape.spec.ts",
   // Sets the phone and desktop size it measures itself (T-452).
   "**/overlay-landmarks.spec.ts",
+  // The preset writes two stored preferences before the page loads and the theme attribute
+  // follows the stored one (T-640): nothing in that path reads the viewport.
+  "**/interface-preset.spec.ts",
 ];
 
 export default defineConfig({

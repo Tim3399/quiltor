@@ -375,7 +375,13 @@ code change) and the optional MLX runtime's pins,
   there. That is intended and needs no extra mechanism.
 
 Exceptions (`osv-scanner.toml` in the root, passed with `--config` so it covers every lock,
-including the Python locks under `distribution/`): none.
+including the Python locks under `distribution/`):
+
+- `GHSA-rr9w-vmjp-9cg9` (Pillow 13.0.0, both desktop locks), until 2027-01-15. No fix is
+  released; it comes with Pillow 13.1.0. The flaw needs `ImageMath` divide or modulo on an
+  untrusted image. Quiltor uses no `ImageMath`: the tray icon and the brand and icon tools
+  open only the project's own images. Moving to 13.1.0 also means updating
+  `generator.excludeNewerPackages.pillow` and `EXPECTED_PACKAGE_EXCEPTIONS`.
 
 ## cargo-deny
 

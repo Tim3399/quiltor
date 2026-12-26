@@ -1,6 +1,6 @@
 {
   "cpus": 2,
   "memory": "4g",
-  "maxRuns": 2,
+  "maxRuns": 3,
   "maxMinutes": 45
 }
