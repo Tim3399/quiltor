@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import base64
 import binascii
+import re
 import threading
+import time
 import webbrowser
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -36,25 +39,24 @@ _FILE_SAVE_FIELDS = {"name", "content", "encoding"}
 _BROWSER_OPEN_FIELDS = {"url"}
 _MAX_URL_LENGTH = 4096
 _OPEN_TIMEOUT_SECONDS = 5.0
+# At most this many launcher starts within the window: a double click passes, a loop does not.
+_OPEN_BURST = 2
+_OPEN_WINDOW_SECONDS = 5.0
+# The address rule of the contract, character for character the pattern of browserOpenPayload
+# (a test compares them): lower-case http(s), a host without credentials, a port from 1 to
+# 65535, and then printable ASCII without space, '"' and backslash. Those two are refused, not
+# encoded, so the opener gets exactly the address that was checked: the macOS opener writes it
+# into an AppleScript string and the Windows one into a command line.
+_ADDRESS = re.compile(
+    r"^https?://(?:\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9._~!$&'()*+,;=%-]+)"
+    r"(?::(?:6553[0-5]|655[0-2][0-9]|65[0-4][0-9]{2}|6[0-4][0-9]{3}|[1-5][0-9]{4}|[1-9][0-9]{0,3}))?"
+    r"(?:[/?#][!#-\[\]-~]*)?$"
+)
 
 
 def is_openable_url(url: Any) -> bool:
-    """Accept only absolute http(s) addresses without credentials or control characters."""
-    if not isinstance(url, str) or not 0 < len(url) <= _MAX_URL_LENGTH:
-        return False
-    if any(ord(c) < 0x20 or ord(c) == 0x7F or c.isspace() for c in url):
-        return False
-    try:
-        parts = urlsplit(url)
-        return (
-            parts.scheme in ("http", "https")
-            and bool(parts.hostname)
-            and parts.username is None
-            and parts.password is None
-            and parts.port != 0
-        )
-    except ValueError:
-        return False
+    """Accept exactly the addresses the contract's schema accepts."""
+    return isinstance(url, str) and len(url) <= _MAX_URL_LENGTH and bool(_ADDRESS.fullmatch(url))
 
 
 def _open_in_system_browser(url: str) -> bool:
@@ -125,6 +127,8 @@ class NativeBridge:
         origin: str | None = None,
     ) -> None:
         self._window: Any = None
+        self._opens: deque[float] = deque()
+        self._opens_lock = threading.Lock()
         self._open_code = open_code
         self._origin = origin
         self._capabilities = capabilities
@@ -227,9 +231,27 @@ class NativeBridge:
         url = payload.get("url")
         if not is_openable_url(url):
             return _failure(request_id, "native_bridge.invalid_request")
+        # As for session.reopen: pywebview hands the bridge to every document the window loads.
+        if self._window is None:
+            return _failure(request_id, "native_bridge.not_ready", retryable=True)
+        if not self._window_is_home():
+            return _failure(request_id, "native_bridge.capability_unavailable")
+        if not self._may_open():
+            return _failure(request_id, "native_bridge.rate_limited", retryable=True)
         if not _open_in_system_browser(str(url)):
             return _failure(request_id, "native_bridge.internal_error", retryable=True)
         return _success(request_id, {"status": "opened"})
+
+    def _may_open(self) -> bool:
+        """Count one launcher start, unless the window already holds the most it may."""
+        now = time.monotonic()
+        with self._opens_lock:
+            while self._opens and now - self._opens[0] >= _OPEN_WINDOW_SECONDS:
+                self._opens.popleft()
+            if len(self._opens) >= _OPEN_BURST:
+                return False
+            self._opens.append(now)
+            return True
 
     def _save_file(self, request_id: str, payload: Any) -> dict[str, Any]:
         if not self._capabilities.is_available(Feature.ARBITRARY_FILE_ACCESS):

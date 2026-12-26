@@ -4,6 +4,7 @@ import ast
 import base64
 import json
 import os
+import re
 import socket
 import threading
 import unittest
@@ -451,17 +452,32 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertEqual(exposed, [INVOKE])
 
 
+HOME = "http://127.0.0.1:8000"
+# Probe addresses, not an envelope: the file is no registered fixture of the contract.
+ADDRESSES = json.loads(
+    (CONTRACTS_ROOT / "fixtures" / "native-bridge" / "browser-open-addresses.v1.json").read_text(
+        encoding="utf-8"
+    )
+)
+
+
 class BrowserOpenTests(unittest.TestCase):
     def setUp(self):
-        self.bridge = NativeBridge(MagicMock())
-        self.bridge.attach(SimpleNamespace())
+        self.bridge = self._bridge(f"{HOME}/")
         patcher = unittest.mock.patch("quiltor.hosts.desktop.bridge.api.webbrowser.open")
         self.opened = patcher.start()
         self.opened.return_value = True
         self.addCleanup(patcher.stop)
 
-    def _open(self, url: Any, request_id: str = "browser-open-test"):
-        return self.bridge.invoke(
+    def _bridge(self, address: str | None) -> NativeBridge:
+        """A bridge whose window shows ``address``; ``None``: no window yet."""
+        bridge = NativeBridge(MagicMock(), origin=HOME)
+        if address is not None:
+            bridge.attach(SimpleNamespace(get_current_url=lambda: address))
+        return bridge
+
+    def _open(self, url: Any, request_id: str = "browser-open-test", bridge=None):
+        return (bridge or self.bridge).invoke(
             {
                 "version": BRIDGE_VERSION,
                 "id": request_id,
@@ -478,37 +494,84 @@ class BrowserOpenTests(unittest.TestCase):
         self.assertEqual(response, _fixture("browser-open-success.v1.json"))
         self.opened.assert_called_once_with(request["payload"]["url"])
 
-    def test_http_and_https_addresses_reach_the_system_browser(self):
-        for url in ("http://localhost:8000/x?a=b", "https://quiltor.app/login?ui_locales=de"):
-            self.opened.reset_mock()
-            self.assertEqual(self._open(url)["result"], {"status": "opened"})
-            self.opened.assert_called_once_with(url)
+    def test_the_schema_and_the_host_accept_and_refuse_the_same_addresses(self):
+        schema = json.loads(
+            (CONTRACTS_ROOT / NATIVE_BRIDGE_CONTRACT["schema"]).read_text(encoding="utf-8")
+        )
+        rule = schema["$defs"]["browserOpenPayload"]["properties"]["url"]
+        longest = "https://example.org/".ljust(rule["maxLength"], "a")
+        probes = [(url, True) for url in (*ADDRESSES["accepted"], longest)]
+        probes += [(url, False) for url in (*ADDRESSES["refused"], longest + "a")]
+        for url, expected in probes:
+            with self.subTest(url=ascii(url[:80])):
+                # fullmatch: ECMAScript's "$" does not match before a final line break.
+                by_schema = (
+                    rule["minLength"] <= len(url) <= rule["maxLength"]
+                    and re.fullmatch(rule["pattern"], url) is not None
+                )
+                self.opened.reset_mock()
+                response = self._open(url, bridge=self._bridge(f"{HOME}/"))
+                self.assertEqual(by_schema, expected, "the schema's verdict")
+                if expected:
+                    self.assertEqual(response.get("result"), {"status": "opened"})
+                    self.opened.assert_called_once_with(url)
+                else:
+                    self.assertEqual(
+                        response.get("error"),
+                        {"code": "native_bridge.invalid_request", "retryable": False},
+                    )
+                    self.assertEqual(response["id"], "browser-open-test")
+                    self.opened.assert_not_called()
 
-    def test_other_schemes_and_malformed_addresses_are_rejected_without_opening(self):
-        rejected = [
-            "javascript:alert(1)",
-            "file:///C:/Windows/win.ini",
-            "data:text/html,x",
-            "ftp://example.org/x",
-            "/login",
-            "//example.org/x",
-            "https://",
-            "https://user:secret@example.org/",
-            "https://user@example.org/",
-            "https://example.org/a\nb",
-            "https://example.org/a b",
-            "https://example.org/" + "a" * 5000,
-            "",
-            42,
-            None,
-        ]
-        for url in rejected:
-            with self.subTest(url=url if isinstance(url, str) else repr(url)):
-                response = self._open(url)
-                self.assertFalse(response["ok"])
-                self.assertEqual(response["error"]["code"], "native_bridge.invalid_request")
-                self.assertEqual(response["id"], "browser-open-test")
+    def test_something_that_is_no_text_is_refused(self):
+        for url in (42, None, ["https://example.org/"]):
+            response = self._open(url)
+            self.assertEqual(response["error"]["code"], "native_bridge.invalid_request")
         self.opened.assert_not_called()
+
+    def test_only_the_apps_own_page_may_open_an_address(self):
+        for address in (
+            "https://foreign.example/page",
+            "http://127.0.0.1:8001/",
+            "http://127.0.0.1:8000.evil.example/",
+            "file:///tmp/x.html",
+            "",
+        ):
+            with self.subTest(address=address):
+                response = self._open("https://quiltor.app/", bridge=self._bridge(address))
+                self.assertEqual(
+                    response.get("error"),
+                    {"code": "native_bridge.capability_unavailable", "retryable": False},
+                )
+        self.opened.assert_not_called()
+
+    def test_nothing_is_opened_while_there_is_no_window(self):
+        response = self._open("https://quiltor.app/", bridge=self._bridge(None))
+
+        self.assertEqual(
+            response.get("error"), {"code": "native_bridge.not_ready", "retryable": True}
+        )
+        self.opened.assert_not_called()
+
+    def test_a_double_click_passes_and_a_loop_is_stopped(self):
+        clock = [100.0]
+        with unittest.mock.patch(
+            "quiltor.hosts.desktop.bridge.api.time.monotonic", lambda: clock[0]
+        ):
+            first, second = (self._open("https://quiltor.app/") for _ in range(2))
+            flood = [self._open("https://quiltor.app/") for _ in range(50)]
+            clock[0] += 4.9
+            early = self._open("https://quiltor.app/")
+            clock[0] += 0.1
+            later = self._open("https://quiltor.app/")
+
+        for response in (first, second, later):
+            self.assertEqual(response.get("result"), {"status": "opened"})
+        for response in (*flood, early):
+            self.assertEqual(
+                response.get("error"), {"code": "native_bridge.rate_limited", "retryable": True}
+            )
+        self.assertEqual(self.opened.call_count, 3)
 
     def test_a_malformed_payload_is_rejected(self):
         request = _fixture("browser-open-request.v1.json")
@@ -526,12 +589,25 @@ class BrowserOpenTests(unittest.TestCase):
         )
 
     def test_a_launcher_that_outlives_the_wait_counts_as_opened(self):
-        release = threading.Event()
-        self.addCleanup(release.set)
-        self.opened.side_effect = lambda url: release.wait(5) and True
+        entered, release = threading.Event(), threading.Event()
+
+        def slow(url):
+            entered.set()
+            return release.wait(5)
+
+        self.opened.side_effect = slow
         with unittest.mock.patch("quiltor.hosts.desktop.bridge.api._OPEN_TIMEOUT_SECONDS", 0.05):
             response = self._open("https://quiltor.app/")
+        # The stand-in stays until the launcher thread is through it: a thread that started
+        # late must never find the real webbrowser.open back in place.
+        inside = entered.wait(30)
+        release.set()
+        for worker in threading.enumerate():
+            if worker.name == "quiltor-browser-open":
+                worker.join(30)
+                self.assertFalse(worker.is_alive())
 
+        self.assertTrue(inside)
         self.assertEqual(response["result"], {"status": "opened"})
 
     def test_a_launcher_that_raises_is_an_error(self):
@@ -540,10 +616,20 @@ class BrowserOpenTests(unittest.TestCase):
             self._open("https://quiltor.app/")["error"]["code"], "native_bridge.internal_error"
         )
 
-    def test_the_address_is_not_logged(self):
+    def test_the_address_is_neither_logged_nor_echoed(self):
+        address = "https://quiltor.app/login?state=secret-state"
+        answers = []
         with self.assertNoLogs(level="DEBUG"):
-            self._open("https://quiltor.app/login?state=secret-state")
-            self._open("javascript:secret-state")
+            answers.append(self._open(address))
+            self.opened.return_value = False
+            answers.append(self._open(address))
+            self.opened.side_effect = OSError("no browser")
+            answers.append(self._open(address, bridge=self._bridge(f"{HOME}/")))
+            answers.append(self._open("javascript:secret-state"))
+            answers.append(self._open(address, bridge=self._bridge("https://foreign.example/")))
+
+        self.assertEqual(self.opened.call_count, 3)
+        self.assertNotIn("secret-state", json.dumps(answers))
 
 
 if __name__ == "__main__":

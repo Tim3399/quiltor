@@ -6,12 +6,12 @@ import {
   parseBrowserOpenResponse,
 } from "./nativeBridgeV1";
 
-function isAbsoluteUrl(url: string): boolean {
+/** The address in its encoded, normal form, or null for one of this server (relative). */
+function absoluteUrl(url: string): string | null {
   try {
-    new URL(url);
-    return true;
+    return new URL(url).href;
   } catch {
-    return false;
+    return null;
   }
 }
 
@@ -19,35 +19,37 @@ function isAbsoluteUrl(url: string): boolean {
  * pywebview's Cocoa backend drops windows opened by script, so in the desktop an
  * external address goes to the system browser through the bridge (T-278). Without a
  * bridge, or for an address of this server (relative), `fallback` keeps the old way.
- * The host rejects anything but http(s); that verdict is not second-guessed here.
+ *
+ * Only the host's `opened` counts as opened; it also says so when the launcher has given no
+ * verdict after 5 seconds. Any refusal, a failed launcher included, is the host's verdict and
+ * answers false: `window.open` would reach the same launcher on Windows and nothing at all on
+ * macOS. A bridge that gives no readable answer is broken: `fallback` still tries, which helps
+ * on Windows only, so the answer is false as well.
  */
 export function desktopExternalNavigation(
   fallback: ExternalNavigationGateway,
   createRequestId: () => string = nextNativeRequestId,
 ): ExternalNavigationGateway {
   return {
-    open(url) {
+    async open(url) {
       const nativeBridge = desktopBridge();
-      if (!nativeBridge || !isAbsoluteUrl(url)) {
-        fallback.open(url);
-        return;
-      }
+      const address = absoluteUrl(url);
+      if (!nativeBridge || address === null) return fallback.open(url);
       const requestId = createRequestId();
-      void Promise.resolve()
-        .then(() => nativeBridge.invoke(browserOpenRequest(requestId, url)))
-        .then((raw) => {
-          // An unreadable answer means the bridge is broken, not that the host said no.
-          const response = parseBrowserOpenResponse(raw, requestId);
-          if (!response) {
-            fallback.open(url);
-          } else if (!response.ok) {
-            // The launcher failed: the author must not be left with a dead click.
-            if (response.error.code === "native_bridge.internal_error") fallback.open(url);
-            // Any other refusal is the host's verdict; say so for developers, never the address.
-            else console.warn(`browser.open refused by the host: ${response.error.code}`);
-          }
-        })
-        .catch(() => fallback.open(url));
+      try {
+        const raw = await nativeBridge.invoke(browserOpenRequest(requestId, address));
+        const response = parseBrowserOpenResponse(raw, requestId);
+        if (response?.ok) return true;
+        if (response) {
+          // For developers: the code, never the address.
+          console.warn(`browser.open refused by the host: ${response.error.code}`);
+          return false;
+        }
+      } catch {
+        // Falls through to the broken bridge.
+      }
+      await fallback.open(url);
+      return false;
     },
   };
 }

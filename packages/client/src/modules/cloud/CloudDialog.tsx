@@ -67,6 +67,7 @@ export function CloudDialog({
   const [targetSaved, setTargetSaved] = useState(false);
   // A sync got no confirmation: what the status says is from before it, until it is read again.
   const [statusOutdated, setStatusOutdated] = useState(false);
+  const [signInNotOpened, setSignInNotOpened] = useState(false);
   const operation = useRef(false);
 
   const load = async () => {
@@ -313,13 +314,16 @@ export function CloudDialog({
             disabled={busy}
             onClick={() =>
               void run(async () => {
+                setSignInNotOpened(false);
                 const result = await quiltorClient.application.backup.beginLogin();
-                quiltorClient.platform.externalNavigation.open(result.authorizeUrl);
+                const { externalNavigation } = quiltorClient.platform;
+                setSignInNotOpened(!(await externalNavigation.open(result.authorizeUrl)));
               })
             }
           >
             {t("backupSignIn")}
           </Button>
+          {signInNotOpened && <p role="alert">{t("backupSignInNotOpened")}</p>}
         </Alert>
       )}
       {status && (

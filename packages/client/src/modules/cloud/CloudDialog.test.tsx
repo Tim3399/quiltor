@@ -129,6 +129,9 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const NOT_OPENED =
+  "Die Anmeldeseite konnte nicht im Browser geöffnet werden. Versuche es noch einmal.";
+
 beforeEach(() => {
   vi.spyOn(quiltorClient.application.backup, "loginStatus").mockResolvedValue({
     ok: true,
@@ -150,7 +153,7 @@ beforeEach(() => {
     status: cloudStatus({ state: "synced", baseGeneration: 2 }),
     reloadRequired: false,
   });
-  vi.spyOn(quiltorClient.platform.externalNavigation, "open").mockImplementation(() => undefined);
+  vi.spyOn(quiltorClient.platform.externalNavigation, "open").mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -427,6 +430,27 @@ describe("CloudDialog", () => {
     );
     expect(quiltorClient.application.synchronization.status).not.toHaveBeenCalled();
     expect(quiltorClient.application.synchronization.synchronize).not.toHaveBeenCalled();
+    expect(screen.queryByText(NOT_OPENED)).toBeNull();
+  });
+
+  it("says that the sign-in page could not be opened, until a click opens it", async () => {
+    vi.mocked(quiltorClient.application.backup.loginStatus).mockResolvedValue({
+      ok: true,
+      configured: true,
+      endpoint: "https://cloud.example.test",
+      signedIn: false,
+    });
+    vi.mocked(quiltorClient.platform.externalNavigation.open).mockResolvedValueOnce(false);
+    renderDialog();
+    const signIn = await screen.findByRole("button", { name: "Bei der Sicherung anmelden" });
+
+    fireEvent.click(signIn);
+    expect((await screen.findByText(NOT_OPENED)).getAttribute("role")).toBe("alert");
+
+    await waitFor(() => expect((signIn as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(signIn);
+    await waitFor(() => expect(screen.queryByText(NOT_OPENED)).toBeNull());
+    expect(quiltorClient.platform.externalNavigation.open).toHaveBeenCalledTimes(2);
   });
 
   describe("signing out", () => {

@@ -23,7 +23,13 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
-from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, INVOKE, NativeBridge
+from quiltor.hosts.desktop.bridge import (
+    BRIDGE_VERSION,
+    BROWSER_OPEN,
+    FILE_SAVE,
+    INVOKE,
+    NativeBridge,
+)
 from quiltor.hosts.desktop.bridge.page import (
     PAGE_FUNCTIONS,
     SealedApi,
@@ -50,6 +56,7 @@ REFUSED_NAMES = (
     "_window",
     "_open_code",
     "_save_file",
+    "_open_browser",
     "_directory",
     "_capabilities",
     "attach",
@@ -121,7 +128,9 @@ class PywebviewDispatcherTests(unittest.TestCase):
 
         capabilities = MagicMock()
         capabilities.is_available.return_value = True
-        self.bridge = NativeBridge(capabilities, directory=self.home)
+        self.bridge = NativeBridge(
+            capabilities, directory=self.home, origin="http://127.0.0.1:8000"
+        )
 
         def window_factory(*args: Any, **kwargs: Any) -> Any:
             return Window("master", *args, **kwargs)
@@ -241,6 +250,31 @@ class PywebviewDispatcherTests(unittest.TestCase):
         )
         self.assertEqual(self.effects, [("bridge.choose_path", ("Kapitel.md",))])
         self.assertEqual(target.read_bytes(), b"# Kapitel\n")
+
+    def test_browser_open_works_through_the_dispatcher(self):
+        self.window.get_current_url = lambda: "http://127.0.0.1:8000/"
+        address = "https://login.example.test/authorize?a=b"
+        with patch(
+            "quiltor.hosts.desktop.bridge.api.webbrowser.open",
+            side_effect=lambda url: not self.effects.append(("webbrowser", (url,))),
+        ):
+            self._page_calls(
+                INVOKE,
+                [
+                    {
+                        "version": BRIDGE_VERSION,
+                        "id": "browser-open-7",
+                        "operation": BROWSER_OPEN,
+                        "payload": {"url": address},
+                    }
+                ],
+            )
+
+        self.assertEqual(
+            self._answer(),
+            {"version": 1, "id": "browser-open-7", "ok": True, "result": {"status": "opened"}},
+        )
+        self.assertEqual(self.effects, [("webbrowser", (address,))])
 
     def test_an_unknown_operation_is_answered_with_a_structured_refusal(self):
         self._page_calls(
