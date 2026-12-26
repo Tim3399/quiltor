@@ -79,6 +79,8 @@ async function expectTouchTargets(page: Page, label: string, minimum: number) {
         if (
           hitTarget instanceof HTMLElement &&
           after.content !== "none" &&
+          after.pointerEvents !== "none" &&
+          after.visibility === "visible" &&
           after.position === "absolute" &&
           getComputedStyle(hitTarget).position !== "static" &&
           hitTarget.offsetWidth > 0
