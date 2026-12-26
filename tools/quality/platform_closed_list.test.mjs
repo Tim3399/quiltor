@@ -862,3 +862,13 @@ test("the enum values the Python scanner knows are those of runtime_target.py", 
     assert.deepEqual(values(known), values(body), name);
   }
 });
+
+test("the committed register lists exactly the extensions the scanner reads", () => {
+  const register = JSON.parse(
+    readFileSync(new URL("../../contracts/platform-branches.json", import.meta.url), "utf8"),
+  );
+  assert.deepEqual(
+    [...register.scope.extensions].sort(),
+    Object.keys(SCANNER_BY_EXTENSION).sort(),
+  );
+});
