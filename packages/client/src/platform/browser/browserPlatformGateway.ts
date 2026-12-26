@@ -51,10 +51,46 @@ export const browserPreferences: PreferenceStore = {
   },
 };
 
+// At a plain http address other than localhost the browser offers no navigator.clipboard
+// (T-685). The older copy command still works there, from a selection made for it.
+function copyThroughSelection(text: string) {
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  // Selecting the field below drops the page's selection; a text control keeps its own.
+  const selection = document.getSelection();
+  const ranges: Range[] = [];
+  if (selection && !focused?.matches("input, textarea")) {
+    for (let index = 0; index < selection.rangeCount; index += 1) {
+      ranges.push(selection.getRangeAt(index).cloneRange());
+    }
+  }
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.readOnly = true;
+  field.style.position = "fixed";
+  field.style.opacity = "0";
+  // Inside an open modal dialog: everything outside it is inert and takes no focus.
+  (focused?.closest("dialog") ?? document.body).append(field);
+  try {
+    field.focus({ preventScroll: true });
+    field.select();
+    if (!document.execCommand?.("copy")) {
+      throw new Error("Clipboard access is unavailable in this host.");
+    }
+  } finally {
+    field.remove();
+    focused?.focus({ preventScroll: true });
+    if (ranges.length) {
+      selection?.removeAllRanges();
+      for (const range of ranges) selection?.addRange(range);
+    }
+  }
+}
+
 export const browserClipboard: ClipboardGateway = {
   async writeText(text) {
     if (!globalThis.navigator.clipboard?.writeText) {
-      throw new Error("Clipboard access is unavailable in this host.");
+      copyThroughSelection(text);
+      return;
     }
     await globalThis.navigator.clipboard.writeText(text);
   },

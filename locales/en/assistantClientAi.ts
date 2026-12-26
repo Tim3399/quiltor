@@ -9,6 +9,8 @@ export const assistantClientAi = {
   assistantEngineNone: "No AI available",
   assistantEngineBrowserUnsupported:
     "The AI in the browser needs WebGPU, which this browser does not offer. A current browser with WebGPU on a device with a graphics chip can run it.",
+  assistantEngineNeedsHttps:
+    "The AI in the browser needs a connection over https. Open Quiltor over https, and a browser with WebGPU can run it.",
   assistantEngineOwnKey: "Own key",
   errorAssistantClientJobRunning:
     "A job on your own AI is already running, perhaps in another tab or browser. If that is closed, the job ends by itself after a few minutes.",

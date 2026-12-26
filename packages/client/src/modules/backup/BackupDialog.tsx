@@ -172,8 +172,8 @@ export function BackupDialog({
     try {
       await quiltorClient.platform.clipboard.writeText(path);
       setCopiedPath(path);
-    } catch (reason) {
-      setError(applicationErrorMessage(reason));
+    } catch {
+      setError(t("copyFailed"));
     }
   };
 

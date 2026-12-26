@@ -10,6 +10,7 @@ export const common = {
   cut: "Cut",
   copy: "Copy",
   clipboardRefused: "The clipboard refused the text — nothing was cut.",
+  copyFailed: "The text could not be copied. Select it and copy it by hand.",
   errorUnauthorized: "Please sign in to continue.",
   errorForbidden: "You are not allowed to perform this action.",
   errorNotFound: "The requested content could not be found.",

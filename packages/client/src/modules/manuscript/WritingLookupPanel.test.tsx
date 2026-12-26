@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { WritingAssistanceStatus } from "../../platform";
+import { quiltorClient, type WritingAssistanceStatus } from "../../platform";
 import { CapabilitiesProvider } from "../../shared/capabilities";
 import { TestProviders } from "./TextWorkspace.testSupport";
 import { WritingLookupPanel } from "./WritingLookupPanel";
@@ -404,4 +404,52 @@ describe("WritingLookupPanel", () => {
       expect(screen.queryByText(hidden)).not.toBeInTheDocument();
     },
   );
+
+  it("says so when a word cannot be copied (T-685)", async () => {
+    const writeText = vi
+      .spyOn(quiltorClient.platform.clipboard, "writeText")
+      .mockRejectedValue(new Error("refused"));
+    render(
+      <TestProviders>
+        <WritingLookupPanel
+          selectionTool="lookup"
+          writingLocale="de-DE"
+          writingQuery="Haus"
+          status={{
+            ok: true,
+            installed: true,
+            stale: false,
+            version: "test",
+            installedSources: [],
+          }}
+          results={[
+            {
+              lemma: "Haus",
+              partOfSpeech: "noun",
+              meaning: "Gebäude",
+              values: [],
+              source: "wiktionary",
+            },
+          ]}
+          phase="idle"
+          replaceTarget={false}
+          onWritingQuery={vi.fn()}
+          onRunLookup={vi.fn()}
+          onChooseTool={vi.fn()}
+          onLocale={vi.fn()}
+          onInstallData={vi.fn()}
+          onApplyValue={vi.fn()}
+        />
+      </TestProviders>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Haus kopieren" }));
+
+    expect(
+      await screen.findByText(
+        "Kopieren war nicht möglich. Markiere den Text und kopiere ihn von Hand.",
+      ),
+    ).toBeVisible();
+    writeText.mockRestore();
+  });
 });

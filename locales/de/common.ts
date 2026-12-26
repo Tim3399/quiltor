@@ -11,6 +11,7 @@ export const common = {
   copy: "Kopieren",
   clipboardRefused:
     "Die Zwischenablage hat den Text nicht angenommen — nichts wurde ausgeschnitten.",
+  copyFailed: "Kopieren war nicht möglich. Markiere den Text und kopiere ihn von Hand.",
   errorUnauthorized: "Bitte melde dich an, um fortzufahren.",
   errorForbidden: "Du darfst diese Aktion nicht ausführen.",
   errorNotFound: "Der angeforderte Inhalt wurde nicht gefunden.",
