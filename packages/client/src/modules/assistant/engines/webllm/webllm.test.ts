@@ -9,7 +9,12 @@ import {
 } from "./gpuReturn";
 import { createModelStore, type ModelStore } from "./modelStore";
 import { GPU_RETURN_LIMIT_MS, type GpuState, probeWebGpu } from "./webgpu";
-import { createWebllmExecutor, GENERATION_LIMIT_MS, webllmRequest } from "./webllmExecutor";
+import {
+  createWebllmExecutor,
+  GENERATION_LIMIT_MS,
+  SILENCE_LIMIT_MS,
+  webllmRequest,
+} from "./webllmExecutor";
 import { CONTEXT_WINDOW_SIZE, createWebllmRuntime, MODEL_ID } from "./webllmRuntime";
 import type {
   WebllmCompletion,
@@ -650,6 +655,8 @@ describe("webllm executor", () => {
   it("ends a silent generation before the server ends its ticket", () => {
     // The server grants a ticket ANSWER_SECONDS = 300 (tickets.py).
     expect(GENERATION_LIMIT_MS).toBeLessThan(300_000);
+    // And keeps it open PROGRESS_SECONDS = 150 after a sign of progress.
+    expect(SILENCE_LIMIT_MS).toBeLessThan(150_000);
   });
 
   it("leaves no timer behind for a generation that answers in time", async () => {
@@ -1778,6 +1785,50 @@ describe("webllm progress", () => {
     expect(onProgress).toHaveBeenCalledTimes(2);
     finish();
     await expect(reply).resolves.toMatchObject({ content: "{}" });
+  });
+
+  it("keeps a slow generation going past the limit for a silent one (T-576)", async () => {
+    const { engine, text, reply, finish } = writing();
+    for (let at = 0; at < 480_000; at += LOOK) {
+      text.now += "x";
+      await vi.advanceTimersByTimeAsync(LOOK);
+    }
+    expect(engine.interruptGenerate).not.toHaveBeenCalled();
+    finish();
+    await expect(reply).resolves.toMatchObject({ content: "{}" });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives up a generation that fell silent after it had written (T-576)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { text, reply } = writing();
+    const outcome = vi.fn();
+    reply.then(outcome, outcome);
+    for (let at = LOOK; at <= 255_000; at += LOOK) {
+      text.now += "x";
+      await vi.advanceTimersByTimeAsync(LOOK);
+    }
+    await vi.advanceTimersByTimeAsync(SILENCE_LIMIT_MS - 1);
+    expect(outcome).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toHaveBeenCalledExactlyOnceWith({
+      error: { code: "engine_unavailable", detail: GPU_SILENT },
+    });
+  });
+
+  it("does not shorten the time of a generation that wrote early (T-576)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { text, onProgress, reply } = writing();
+    const outcome = vi.fn();
+    reply.then(outcome, outcome);
+    await vi.advanceTimersByTimeAsync(LOOK);
+    text.now += "x";
+    await vi.advanceTimersByTimeAsync(LOOK);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(GENERATION_LIMIT_MS - 2 * LOOK - 1);
+    expect(outcome).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toHaveBeenCalledTimes(1);
   });
 
   it("is not asked for any more once the reply is there", async () => {

@@ -130,20 +130,43 @@ function givenUp(found: Awaited<ReturnType<GpuWatch["back"]>>): ClientEngineResu
  */
 export const GENERATION_LIMIT_MS = 270_000;
 
-/** The answer for a generation that got none from the GPU within GENERATION_LIMIT_MS. */
+/**
+ * How long a generation that wrote on may then stay silent, if that is later than
+ * GENERATION_LIMIT_MS (T-585): a slow model is not a silent GPU, and the server keeps its ticket
+ * open too, for PROGRESS_SECONDS = 150 after each sign. Below that, for the same reason as above.
+ */
+export const SILENCE_LIMIT_MS = 120_000;
+
+/** The answer for a generation the GPU left without an answer until its time was up. */
 const GPU_SILENT_RESULT: ClientEngineResult = {
   error: { code: "engine_unavailable", detail: GPU_SILENT },
 };
 
 const NO_ANSWER = Symbol("no answer");
 
-/** The answer, or NO_ANSWER once `ms` have passed; leaves no timer behind. */
-function inTime<T>(answer: Promise<T>, ms: number): Promise<T | typeof NO_ANSWER> {
+/** A time limit that signs of life can move back; `atLeast` never shortens it. */
+function timeLimit(ms: number) {
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let end = Number.NEGATIVE_INFINITY;
+  let expire: () => void = () => {};
   const late = new Promise<typeof NO_ANSWER>((resolve) => {
-    timer = setTimeout(() => resolve(NO_ANSWER), ms);
+    expire = () => resolve(NO_ANSWER);
   });
-  return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+  const atLeast = (more: number) => {
+    const now = performance.now();
+    if (now + more <= end) return;
+    end = now + more;
+    clearTimeout(timer);
+    timer = setTimeout(expire, more);
+  };
+  atLeast(ms);
+  return {
+    atLeast,
+    /** The answer, or NO_ANSWER once the time is up; leaves no timer behind. */
+    inTime<T>(answer: Promise<T>): Promise<T | typeof NO_ANSWER> {
+      return Promise.race([answer, late]).finally(() => clearTimeout(timer));
+    },
+  };
 }
 
 /** Only seen when a fresh engine breaks too, under a ticket that waited for both. */
@@ -299,11 +322,16 @@ export function createWebllmExecutor(
     signal.throwIfAborted();
     const stop = () => engine.interruptGenerate();
     signal.addEventListener("abort", stop, { once: true });
-    const unwatch = onProgress && watchProgress(engine, onProgress);
+    const limit = timeLimit(GENERATION_LIMIT_MS);
+    const unwatch =
+      onProgress &&
+      watchProgress(engine, () => {
+        limit.atLeast(SILENCE_LIMIT_MS);
+        onProgress();
+      });
     try {
-      const reply = await inTime(
+      const reply = await limit.inTime(
         engine.chat.completions.create(webllmRequest(payload, grammar)),
-        GENERATION_LIMIT_MS,
       );
       if (reply === NO_ANSWER) {
         // The call may never return, and an unload on that GPU neither: the engine is given up
