@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from typing import Any
 
+from quiltor.domain.story_world.name_parts import is_shorter_form
 from quiltor.domain.story_world.resolve_before_create import (
     EnsureDecision,
     build_resolution_context,
@@ -35,6 +37,7 @@ class ProposalResolutionResult:
     proposal_decisions: tuple[EnsureDecision | None, ...] = ()
 
 
+_CREATES = frozenset({"create_element", "create_timeline_moment"})
 _PROFILE_KEYS = ("alter", "rolle", "aussehen", "herkunft", "stimme", "notes")
 
 
@@ -303,6 +306,7 @@ def resolve_proposals(
     *,
     world_revision: int = 0,
     keep_ambiguous: bool = False,
+    open_choices: Collection[str] = (),
 ) -> ProposalResolutionResult:
     """Resolve every create-like proposal against persisted and earlier staged state.
 
@@ -312,8 +316,10 @@ def resolve_proposals(
     clarification, as a chat question needs.
 
     The proposals of an extraction's earlier parts stand in ``figures`` under their tempIds. The
-    model numbers each part anew: a tempId used again for something else gets one of its own
-    (T-382), and one used again for another form of the same open name stays that card (T-397)."""
+    model numbers each part anew: a tempId used again gets a number of its own (T-382). Only a
+    shorter form of a name that is still an open choice stays that card (T-397); ``open_choices``
+    holds the tempIds of those. Creates are resolved first, so a proposal may stand before the
+    create it hangs on."""
 
     if not isinstance(value, list):
         return ProposalResolutionResult([], frozenset(), (), None, 0)
@@ -327,8 +333,6 @@ def resolve_proposals(
     staged_moments: list[dict[str, Any]] = []
     staged_presence: list[dict[str, Any]] = []
     seen_temporary: set[str] = set()
-    resolved_temporary_elements: dict[str, str] = {}
-    resolved_temporary_moments: dict[str, str] = {}
     ambiguous: dict[str, list[dict[str, str]]] = {}
     discarded = max(0, len(value) - 20)
     earlier = {
@@ -337,10 +341,34 @@ def resolve_proposals(
         for item in figures.get(collection) or []
         if isinstance(item, dict)
     }
+    created = [
+        raw["tempId"]
+        for raw in value
+        if isinstance(raw, dict)
+        and raw.get("kind") in _CREATES
+        and isinstance(raw.get("tempId"), str)
+    ]
     # What the model itself still uses in this reply is no free id either.
-    taken = earlier | {str(raw.get("tempId")) for raw in value if isinstance(raw, dict)}
+    taken = earlier | set(created)
+    # Fixed before anything is read: when a create is refused, what hangs on it is refused too
+    # and never falls to the earlier part's element.
+    own_ids = {
+        temp_id: _next_free_id(temp_id, taken)
+        for temp_id in dict.fromkeys(created)
+        if temp_id in earlier
+    }
+    resolved_temporary_elements = dict(own_ids)
+    resolved_temporary_moments = dict(own_ids)
+    open_names = {
+        str(node.get("id")): str(node.get("name") or "")
+        for node in figures.get("nodes") or []
+        if isinstance(node, dict) and node.get("id") in open_choices
+    }
+    creates_first = sorted(
+        value[:20], key=lambda raw: not (isinstance(raw, dict) and raw.get("kind") in _CREATES)
+    )
 
-    for index, raw in enumerate(value[:20]):
+    for index, raw in enumerate(creates_first):
         if not isinstance(raw, dict):
             discarded += 1
             continue
@@ -375,21 +403,25 @@ def resolve_proposals(
             if decision.resolved_id is not None:
                 resolved_temporary_elements[temp_id] = decision.resolved_id
             if decision.outcome == "ambiguous" and keep_ambiguous:
-                if temp_id in earlier and temp_id in decision.proof.candidate_ids:
-                    # The same tempId and a name that may be the earlier one's: that card.
+                if temp_id in decision.proof.candidate_ids and is_shorter_form(
+                    candidate["name"], open_names.get(temp_id, "")
+                ):
+                    # That open card: no second one, but the trace keeps what became of it.
                     resolved_temporary_elements[temp_id] = temp_id
                     satisfied.add(kind)
+                    decisions.append(decision)
+                    discarded += 1
                     continue
                 # Nothing is created until the author has chosen; what hangs on the tempId
                 # keeps pointing at it.
-                own_id = _next_free_id(temp_id, taken) if temp_id in earlier else temp_id
+                own_id = own_ids.get(temp_id, temp_id)
                 resolved_temporary_elements[temp_id] = own_id
                 ambiguous[own_id] = _clarification_candidates(
                     context.story_world, decision.proof.candidate_ids
                 )
                 proposal = {"kind": kind, "tempId": own_id, "element": candidate}
             elif decision.outcome == "create" and decision.canonical is not None:
-                own_id = _next_free_id(temp_id, taken) if temp_id in earlier else temp_id
+                own_id = own_ids.get(temp_id, temp_id)
                 resolved_temporary_elements[temp_id] = own_id
                 proposal = {
                     "kind": kind,
@@ -415,7 +447,7 @@ def resolve_proposals(
             if decision.resolved_id is not None:
                 resolved_temporary_moments[temp_id] = decision.resolved_id
             if decision.outcome == "create" and decision.canonical is not None:
-                own_id = _next_free_id(temp_id, taken) if temp_id in earlier else temp_id
+                own_id = own_ids.get(temp_id, temp_id)
                 resolved_temporary_moments[temp_id] = own_id
                 proposal = {
                     "kind": kind,

@@ -9,6 +9,7 @@ elements, section ids mapped in search_manuscript, and a part budget that fits i
 """
 
 import copy
+import json
 import unittest
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from quiltor.modules.assistant.budget import (
     EXTRACTION_PART_PROPOSALS,
     prompt_budget,
 )
+from quiltor.modules.assistant.ports import IncompleteInferenceResponse
 from quiltor.modules.assistant.prompts import (
     EXTRACTION_INSTRUCTION,
     EXTRACTION_REPLY_KEYS,
@@ -250,9 +252,28 @@ class TooManyModel(ReadsFirstModel):
         return {"proposals": people, "citations": [], "message": "Viele."}
 
 
+class AskedAgainModel(TooManyModel):
+    """Its first answer fails the check, the second lists one proposal too many."""
+
+    def invoke(self, payload):
+        reply = super().invoke(payload)
+        if len(self.calls) == 1:
+            return {**reply, "message": 7}
+        return {**reply, "proposals": reply["proposals"][: EXTRACTION_PART_PROPOSALS + 1]}
+
+
+class CutModel(TooManyModel):
+    """Its answer is cut at the output limit, after all twelve proposals."""
+
+    def invoke(self, payload):
+        proposals = json.dumps(super().invoke(payload)["proposals"], ensure_ascii=False)
+        cut = f'{{"proposals": {proposals[:-1]}, {{"kind": "create_el'
+        raise IncompleteInferenceResponse(cut, "length")
+
+
 class OverLongProposalListTests(unittest.TestCase):
-    def extract(self):
-        engine = TooManyModel()
+    def extract(self, model=TooManyModel):
+        engine = model()
         runtime = AssistantRuntime(
             Path("."),
             Path("."),
@@ -286,6 +307,20 @@ class OverLongProposalListTests(unittest.TestCase):
         self.assertEqual(steps["discard"]["proposalReasons"]["over_part_limit"], dropped)
         self.assertEqual(steps["metrics"]["discardedProposals"], dropped)
         self.assertEqual(steps["metrics"]["runtimeCalls"][-1]["trimmedProposals"], dropped)
+
+    def test_only_the_answer_that_was_used_and_a_cut_one_count(self):
+        # An answer asked for again counts nothing; one kept after a cut counts like a whole one.
+        for model, calls, dropped in (
+            (AskedAgainModel, 2, 1),
+            (CutModel, 1, len(TWELVE) - EXTRACTION_PART_PROPOSALS),
+        ):
+            with self.subTest(model=model.__name__):
+                result, engine = self.extract(model)
+                self.assertEqual(len(engine.calls), calls)
+                self.assertEqual(len(result["proposals"]), EXTRACTION_PART_PROPOSALS)
+                steps = {step["step"]: step for step in result["agentTrace"]}
+                self.assertEqual(steps["discard"]["proposalReasons"]["over_part_limit"], dropped)
+                self.assertEqual(steps["metrics"]["discardedProposals"], dropped)
 
 
 if __name__ == "__main__":

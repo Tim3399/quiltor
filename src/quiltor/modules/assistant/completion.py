@@ -7,7 +7,7 @@ import logging
 import math
 import re
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from copy import deepcopy
 from typing import Any, Protocol
 
@@ -174,6 +174,7 @@ def _resolve_proposal_attempt(
     question: str,
     world_revision: int,
     keep_ambiguous: bool = False,
+    open_choices: Collection[str] = (),
 ) -> ProposalResolutionResult:
     first = resolve_proposals(
         value,
@@ -181,6 +182,7 @@ def _resolve_proposal_attempt(
         question,
         world_revision=world_revision,
         keep_ambiguous=keep_ambiguous,
+        open_choices=open_choices,
     )
 
     if first.clarification is not None:
@@ -215,6 +217,7 @@ def _resolve_proposal_attempt(
         question,
         world_revision=world_revision,
         keep_ambiguous=keep_ambiguous,
+        open_choices=open_choices,
     )
     return ProposalResolutionResult(
         [*first.proposals, *final.proposals] if resolve_only_additions else final.proposals,
@@ -555,6 +558,7 @@ def complete_request(
     with the job's ``run`` returns what it managed, ``{}`` for nothing; called without one, this
     is the whole job and reports what is missing itself."""
     parts = mode == WORLD_EXTRACTION_MODE and not run_batches and bool(chapter_ids)
+    job = run if run is not None else ExtractionRun()
 
     def once(current: dict[str, Any], world: dict[str, Any], done: int) -> dict[str, Any]:
         runtime._extraction_context = None
@@ -582,11 +586,11 @@ def complete_request(
                 if parts and on_part is not None
                 else None
             ),
+            open_choices=job.open_choices,
         )
 
     if not parts:
         return once(manuscript, figures, 0)
-    job = run if run is not None else ExtractionRun()
     ids = list(chapter_ids or [])
     positions = start_positions(manuscript, ids)
     origin = original_paragraphs(manuscript, manuscript, ids, positions, {})
@@ -655,6 +659,7 @@ def complete_request(
             job.answered()
             result = _with_original_ids(result, origin)
             results.append(without_open_candidates(result, open_choice_ids(results)))
+            job.open_choices |= open_choice_ids([result])
             break
         carried_positions, left_positions, repeated = split_positions(current, ids, sent, positions)
         rest, left = remaining_manuscript(current, chapter_ids, sent)
@@ -672,6 +677,7 @@ def complete_request(
             result = _with_original_ids(result, origin)
             result = without_open_candidates(result, open_choice_ids(results))
             results.append(_with_sent_step(runtime, result, sent, origin, index))
+            job.open_choices |= open_choice_ids([result])
         if not left:
             break
         if job.stopped or rest == current:
@@ -801,6 +807,7 @@ def _complete_once(
     world_revision: int = 0,
     should_stop: Callable[[], bool] | None = None,
     on_estimate: Callable[[int], None] | None = None,
+    open_choices: Collection[str] = (),
 ) -> dict[str, Any]:
     started_at = time.monotonic()
     runtime._invocation_metrics = []
@@ -1337,6 +1344,7 @@ def _complete_once(
         resolution_question,
         world_revision,
         keep_ambiguous=extraction_mode,
+        open_choices=open_choices,
     )
     if resolution.clarification is not None:
         return _resolution_clarification_reply(resolution, trace, language)
@@ -1361,6 +1369,7 @@ def _complete_once(
             resolution_question,
             world_revision,
             keep_ambiguous=extraction_mode,
+            open_choices=open_choices,
         )
         if deterministic_resolution.clarification is not None:
             return _resolution_clarification_reply(deterministic_resolution, trace, language)
@@ -1405,6 +1414,7 @@ def _complete_once(
                 resolution_question,
                 world_revision,
                 keep_ambiguous=extraction_mode,
+                open_choices=open_choices,
             )
             if repair_resolution.clarification is not None:
                 return _resolution_clarification_reply(repair_resolution, trace, language)
