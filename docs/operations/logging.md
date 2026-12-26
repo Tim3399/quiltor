@@ -72,6 +72,7 @@ grep '"event": "http.error"' quiltor-server.log
 | `storage.failed`                     | the database or the disk failed, with the raw error code                                     |
 | `storage.map_images_removed`         | opening a world removed map images unused for 30 days, with their number                     |
 | `storage.map_images_kept`            | unused map images stay, because a version or backup cannot be read, or on another error      |
+| `sync.baseline_not_saved`            | unused map images went, but the sync state was not saved: the world counts as changed here   |
 | `logging.configured`                 | once at start                                                                                |
 | `assistant.limits_unset`             | no limits file is set (`QUILTOR_ASSISTANT_LIMITS_FILE`), once                                |
 | `assistant.limits_unavailable`       | the limits file is missing or invalid at start, with its path                                |

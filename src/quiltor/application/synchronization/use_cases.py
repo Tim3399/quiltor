@@ -29,6 +29,7 @@ from quiltor.application.document_wire_v1 import (
     encode_document_v1,
 )
 from quiltor.application.documents import DocumentRepository
+from quiltor.application.place_maps import RemovedImages
 from quiltor.application.synchronization.errors import (
     SyncConflict,
     SyncGatewayFailure,
@@ -133,29 +134,47 @@ class SynchronizationUseCases:
         ).encode("utf-8")
         return hashlib.sha256(encoded).hexdigest()
 
-    def removing_images(self, context: WorldBackupContext, remove: Callable[[], int]) -> int:
+    def removing_images(
+        self, context: WorldBackupContext, remove: Callable[[], int]
+    ) -> RemovedImages:
         """Run `remove`, which deletes unused images of the world, without it counting as a
         change of the author's: a world that was in step with the server stays so (D-781).
 
         The images are part of the fingerprint, so a sweep would otherwise turn another
-        device's change into a conflict. Nothing is removed while a transfer is unfinished.
-        The caller holds the local lock.
+        device's change into a conflict. Nothing is removed while a transfer is unfinished or a
+        synchronization is running, which compares fingerprints across its requests; the next
+        opening tries again. The caller holds the local lock, so this never waits.
         """
 
+        lock = self._sync_lock(context.root.name)
+        if not lock.acquire(blocking=False):
+            return RemovedImages(0)
+        try:
+            return self._removing_images(context, remove)
+        finally:
+            lock.release()
+
+    def _removing_images(
+        self, context: WorldBackupContext, remove: Callable[[], int]
+    ) -> RemovedImages:
         world_id = context.root.name
         states = self._state.of_world(world_id)
         if any(state.get("pending") or state.get("pendingPull") for _, _, state in states):
-            return 0
+            return RemovedImages(0)
         before = self.fingerprint(context) if states else None
         removed = remove()
-        if removed and before is not None:
+        if not removed or before is None:
+            return RemovedImages(removed)
+        try:
             after = self.fingerprint(context)
             for endpoint, account_id, state in states:
                 if state.get("baseFingerprint") == before:
                     self._state.save(
                         world_id, endpoint, account_id, {**state, "baseFingerprint": after}
                     )
-        return removed
+        except Exception as error:  # noqa: BLE001 -- the images are gone; the caller says both
+            return RemovedImages(removed, error)
+        return RemovedImages(removed)
 
     @staticmethod
     def _account_id(account: dict[str, Any], owner_sub: str) -> str:

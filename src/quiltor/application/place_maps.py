@@ -18,7 +18,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from quiltor.application.errors import ApplicationNotFound, InvalidApplicationInput
 from quiltor.domain.story_world.place_map_image import (
@@ -40,6 +40,13 @@ class MapImageRejected(InvalidApplicationInput):
 
 class KeptCopyUnreadable(RuntimeError):
     """A kept version or backup cannot say which images it refers to, so none may go."""
+
+
+class RemovedImages(NamedTuple):
+    """What a sweep removed, and what kept the synchronization from taking note of it."""
+
+    count: int
+    sync_error: Exception | None = None
 
 
 class MapImageMissing(ApplicationNotFound):

@@ -9,6 +9,7 @@ from typing import Any
 
 from quiltor.application.backups.types import CopyCheck, RestoreLookup, RestoreRequest
 from quiltor.application.observability import StructuredLogger
+from quiltor.application.place_maps import KeptCopyUnreadable
 from quiltor.domain.manuscript import chapters_in_tree_order
 from quiltor.infrastructure.persistence import mirror
 from quiltor.infrastructure.persistence.mirror_adoption import adopt_mirrors
@@ -70,11 +71,15 @@ class SQLiteBackupRepository:
     def map_images(self, backups: Path, stopped: Callable[[], bool]) -> set[str]:
         """The map images any backup in the rotation refers to; KeptCopyUnreadable when one
         cannot be read. Damaged worlds put aside are not in it and hold their own images."""
+        try:
+            names = restore.backup_names(backups)
+        except OSError as error:
+            raise KeptCopyUnreadable("The local backups cannot be listed.") from error
         found: set[str] = set()
-        for entry in restore.list_backups(backups):
+        for name in names:
             if stopped():
                 break
-            found |= ids_in_copy(backups / entry["name"])
+            found |= ids_in_copy(backups / name)
         return found
 
     def preview_local(self, name: str, backups: Path) -> dict[str, Any]:

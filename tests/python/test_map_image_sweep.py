@@ -3,21 +3,25 @@ refers to it (D-781). Every place that may refer to one has a test of its own he
 
 from __future__ import annotations
 
+import errno
 import http.client
 import json
+import os
 import shutil
 import tempfile
 import threading
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backups import BackupAuthorization
 from quiltor.application.worlds.types import OpenedWorld
 from quiltor.bootstrap import build_identity
 from quiltor.hosts.web import server
+from quiltor.infrastructure.backup.sync_state import JsonSyncStateStore
 from quiltor.infrastructure.persistence.sqlite import map_image_references, place_map_images
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from tests.python.request_timeout import REQUEST_TIMEOUT
@@ -108,10 +112,26 @@ class MapImageSweepTests(unittest.TestCase):
         self.open_world()
         self.assertTrue(self.stored())
 
+    def test_a_preview_is_not_touched(self) -> None:
+        self.world_id = self.services.worlds.create_preview("Vorschau", self.owner).id
+        self.database = self.world().paths.documents.database
+        self.image = self.services.place_maps.store(REAL_PNG.read_bytes(), self.database).id
+        self.age()
+        self.assertTrue(self.world().summary.preview)
+        self.open_world()
+        self.assertTrue(self.stored())
+
     # ------------------------------------------------- every place that may refer to it
+
+    def assert_both_looks_find_it(self) -> None:
+        """The cheap look and the full one each protect it, so each is asked alone."""
+        with connection(self.database) as database:
+            self.assertIn(self.image, map_image_references.document_ids(database))
+            self.assertIn(self.image, map_image_references.mentioned_ids(database))
 
     def test_an_image_a_place_refers_to_stays(self) -> None:
         self.save(self.image)
+        self.assert_both_looks_find_it()
         self.forget_local_backups()
         self.age()
         self.open_world()
@@ -138,6 +158,7 @@ class MapImageSweepTests(unittest.TestCase):
             None,
             self.location,
         )
+        self.assert_both_looks_find_it()
         self.forget_local_backups()
         self.age()
         self.open_world()
@@ -226,7 +247,63 @@ class MapImageSweepTests(unittest.TestCase):
             database.execute("CREATE TABLE other(value TEXT)")
         self.assert_kept_unreadable()
 
+    def unlistable(self, folder: Path):
+        """The folder is there, but the system refuses to list it."""
+
+        def refusing(real):
+            def listing(path="."):
+                if Path(path) == folder:
+                    raise PermissionError(errno.EACCES, "refused", str(folder))
+                return real(path)
+
+            return listing
+
+        return patch.multiple(os, listdir=refusing(os.listdir), scandir=refusing(os.scandir))
+
+    def test_local_backups_that_cannot_be_listed_keep_every_image(self) -> None:
+        self.save(self.image)
+        self.forget_local_backups()
+        self.save()
+        self.assertEqual(len(list(self.location.backups.glob("backup-*.sqlite3"))), 1)
+        with self.unlistable(self.location.backups):
+            self.assert_kept_unreadable()
+
+    def test_a_sync_state_that_cannot_be_listed_keeps_every_image(self) -> None:
+        state = self.services.synchronization._state
+        assert isinstance(state, JsonSyncStateStore)
+        state.save(self.world_id, ENDPOINT, "account", {"pending": {"generation": 2}})
+        self.age()
+        with (
+            self.unlistable(state.root),
+            patch.object(self.app.observability.logger, "event") as event,
+        ):
+            self.open_world()
+        self.assertTrue(self.stored())
+        event.assert_called_once_with(
+            "warning",
+            "storage.map_images_kept",
+            world_id=self.world_id,
+            error_type="PermissionError",
+        )
+
     # ---------------------------------------------------------- the grace period
+
+    def test_the_first_opening_with_an_unused_image_starts_the_clock(self) -> None:
+        """Nothing here writes the row the clock is kept in: the product has to."""
+        started = datetime.now().astimezone()
+        self.open_world()
+        with connection(self.database) as database:
+            row = database.execute(
+                "SELECT value FROM meta WHERE key='map_images_watched_since'"
+            ).fetchone()
+            self.assertIsNotNone(row, "the opening started no clock")
+            self.assertGreaterEqual(datetime.fromisoformat(row[0]).astimezone(), started)
+            database.execute("UPDATE place_map_images SET created_at=?", (_ago(40),))
+            database.execute(
+                "UPDATE meta SET value=? WHERE key='map_images_watched_since'", (_ago(31),)
+            )
+        self.open_world()
+        self.assertFalse(self.stored())
 
     def test_a_save_that_drops_an_image_starts_its_grace_period_and_removes_nothing(self) -> None:
         self.save(self.image)
@@ -274,7 +351,7 @@ class MapImageSweepTests(unittest.TestCase):
         self.assertEqual(unkept, {self.image})
         self.save(self.image)
         self.age()
-        self.assertEqual(sweep.remove(world, unkept), 0)
+        self.assertEqual(sweep.remove(world, unkept).count, 0)
         self.assertTrue(self.stored())
 
     def test_a_sweep_that_is_stopped_removes_nothing(self) -> None:
@@ -319,6 +396,54 @@ class MapImageSweepTests(unittest.TestCase):
             error_type="RuntimeError",
         )
 
+    def test_a_sweep_that_cannot_start_fails_neither_the_opening_nor_the_stop(self) -> None:
+        self.age()
+        sweeps = self.app.map_image_sweeps
+        assert sweeps is not None
+        world = self.world()
+        with (
+            patch.object(threading.Thread, "start", side_effect=RuntimeError("no more threads")),
+            patch.object(self.app.observability.logger, "event") as event,
+            self.app.lock,
+        ):
+            sweeps.opened(world, self.owner)
+        event.assert_called_once_with(
+            "warning",
+            "storage.map_images_kept",
+            world_id=self.world_id,
+            error_type="RuntimeError",
+        )
+        self.assertTrue(self.stored())
+        sweeps.close(1)
+
+    def test_closing_the_application_ends_a_running_sweep(self) -> None:
+        self.age()
+        sweeps = self.app.map_image_sweeps
+        assert sweeps is not None
+        world = self.world()
+        real = self.services.map_image_sweep.unkept
+        reading = threading.Event()
+        given_up = threading.Event()
+        self.addCleanup(given_up.set)
+
+        def read_until_stopped(world, candidates, stopped):
+            reading.set()
+            while not stopped() and not given_up.wait(0.01):
+                pass
+            return real(world, candidates, stopped)
+
+        with patch.object(type(sweeps.sweep), "unkept", side_effect=read_until_stopped):
+            with self.app.lock:
+                sweeps.opened(world, self.owner)
+            self.assertTrue(reading.wait(30))
+            self.app.close()
+            thread = sweeps.running[self.world_id]
+            self.assertFalse(thread.is_alive(), "the sweep outlived the application")
+            with self.app.lock:
+                sweeps.opened(world, self.owner)
+            self.assertIs(sweeps.running[self.world_id], thread, "a sweep began after the stop")
+        self.assertTrue(self.stored())
+
     # ---------------------------------------------------------------- the rest
 
     def test_the_versions_and_backups_keep_their_files(self) -> None:
@@ -361,6 +486,44 @@ class MapImageSweepTests(unittest.TestCase):
         self.assertEqual(
             state.load(self.world_id, ENDPOINT, "changed"), {**base, "baseFingerprint": "other"}
         )
+
+    def test_a_sync_state_that_cannot_be_saved_does_not_hide_the_removal(self) -> None:
+        sync = self.services.synchronization
+        in_step = {"baseGeneration": 1, "baseFingerprint": sync.fingerprint(self.context())}
+        sync._state.save(self.world_id, ENDPOINT, "in-step", in_step)
+        self.age()
+        with (
+            patch.object(type(sync._state), "save", side_effect=OSError(errno.ENOSPC, "full")),
+            patch.object(self.app.observability.logger, "event") as event,
+        ):
+            self.open_world()
+        self.assertFalse(self.stored())
+        self.assertEqual(
+            event.call_args_list,
+            [
+                call("info", "storage.map_images_removed", world_id=self.world_id, removed=1),
+                call(
+                    "warning",
+                    "sync.baseline_not_saved",
+                    world_id=self.world_id,
+                    error_type="OSError",
+                ),
+            ],
+        )
+
+    def test_nothing_goes_while_a_synchronization_runs(self) -> None:
+        """It compares fingerprints across its requests: a sweep would look like a change."""
+        sync = self.services.synchronization
+        self.age()
+        with patch.object(
+            type(sync), "_synchronize", side_effect=lambda *_args, **_kwargs: self.open_world()
+        ):
+            sync.synchronize(
+                self.context(), self.owner, BackupAuthorization(ENDPOINT, "token"), "sync"
+            )
+        self.assertTrue(self.stored())
+        self.open_world()
+        self.assertFalse(self.stored())
 
     def test_nothing_goes_while_a_transfer_is_unfinished(self) -> None:
         for unfinished in ("pending", "pendingPull"):

@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -249,6 +250,18 @@ def list_backups(backups_dir: Path | None = None) -> list[dict[str, Any]]:
     ]
 
 
+def backup_names(backups_dir: Path) -> list[str]:
+    """The backups in the rotation, or the error that keeps the folder from being listed.
+
+    `Path.glob` answers such an error with an empty list, as if there were no backup (T-631).
+    """
+    try:
+        names = os.listdir(backups_dir)
+    except FileNotFoundError:
+        return []
+    return sorted(name for name in names if fnmatchcase(name, "backup-*.sqlite3"))
+
+
 # What the disk says about itself, not about the chosen file (F-538-10, F-538-13): these rise
 # with their storage code. A short read is a file cut off, the file's fault.
 _STORAGE_CODES = frozenset(
@@ -448,6 +461,7 @@ def restore_backup(
 __all__ = [
     "StagedBackup",
     "backup_if_due",
+    "backup_names",
     "keep_damaged_world",
     "list_backups",
     "restore_backup",
