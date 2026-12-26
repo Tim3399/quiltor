@@ -144,7 +144,7 @@ def save_document(
     world in the same transaction: a write that fails or conflicts leaves it a preview. Only
     the server filling a fresh preview passes False.
     """
-    with connection(db_path) as database:
+    with connection(db_path, must_exist=True) as database:
         database.execute("BEGIN IMMEDIATE")
         current = revision(kind, database)
         outcome: Literal["stored", "continued", "repeated"] = "stored"

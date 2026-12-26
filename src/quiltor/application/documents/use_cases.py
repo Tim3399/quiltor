@@ -115,6 +115,9 @@ class DocumentUseCases:
             validator = validators[kind]
             if not validator(state):
                 raise InvalidDocumentState("invalid document state")
+            # Deleted for good while the request waited: a save makes no new file (T-230).
+            if not self._documents.exists(location.database):
+                raise FileNotFoundError("This world does not exist.")
             if kind != "storyboards":
                 counterpart = self._documents.load(
                     "figures" if kind == "manuscript" else "manuscript",
