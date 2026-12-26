@@ -65,9 +65,7 @@ export function FigureRelationshipsPanel({
                 directed: true,
               })
             : false;
-          const directionLabel = t("reverseDirectionTo")
-            .replace("{from}", sourceName)
-            .replace("{to}", targetName);
+          const directionLabel = t("reverseDirectionTo", { from: sourceName, to: targetName });
           return (
             <div key={edge.id} className={!resolved.active ? "outside-moment" : ""}>
               <GraphEdgeInspector
@@ -79,7 +77,7 @@ export function FigureRelationshipsPanel({
                 color={resolved.color ?? (resolved.style === "gold" ? "gold" : "auto")}
                 labels={{
                   title: t("relationship"),
-                  label: t("relationToName").replace("{name}", other?.name || ""),
+                  label: t("relationToName", { name: other?.name || "" }),
                   labelPlaceholder: t("nameRelationship"),
                   directed: t("directed"),
                   reverse: directionLabel,
