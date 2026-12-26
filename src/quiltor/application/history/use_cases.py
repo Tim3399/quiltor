@@ -10,7 +10,6 @@ from typing import Any
 from quiltor.application.history.ports import HistoryReader
 from quiltor.application.history.types import DiffInputs, HistoryContext
 
-
 # A comparison holds the files it compares in memory and renders them in Python: this many at once.
 _COMPARISONS_AT_ONCE = 2
 

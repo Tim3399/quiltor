@@ -921,7 +921,12 @@ class SnapshotStore:
         if push:
             warning = self._push(ctx, entry, authorization, snapshot_created=True)
             log.append("Snapshot uploaded to the backup endpoint.")
-        result = {"ok": True, "created": True, "log": log, "status": self.status(ctx, current=current)}
+        result = {
+            "ok": True,
+            "created": True,
+            "log": log,
+            "status": self.status(ctx, current=current),
+        }
         if push and warning is not None:
             result["warnings"] = [warning]
         return result
