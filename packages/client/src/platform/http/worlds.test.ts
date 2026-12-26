@@ -411,6 +411,17 @@ describe("asking about one world (T-528)", () => {
   };
   const error = (code: string) => ({ ok: false, error: { code, message: "x", retryable: false } });
 
+  it("keeps a world id with reserved characters inside its query value", async () => {
+    const fetch = vi.fn(async () => response({ ok: true }));
+    vi.stubGlobal("fetch", fetch);
+
+    await createWorldsHttpGateway(createHttpApplicationState()).lookUp("a b&world=c#d");
+
+    expect((fetch.mock.calls[0] as unknown[])[0]).toBe(
+      "/api/revisions?world=a%20b%26world%3Dc%23d",
+    );
+  });
+
   it("reads through the server's lookup of that world, and nothing else", async () => {
     const { result, url } = await lookUp(() =>
       response({ ok: true, revisions: { manuscript: 1, figures: 1, storyboards: 1 } }),
