@@ -6,8 +6,8 @@ import json
 import os
 import secrets
 import sys
-import threading
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NoReturn, cast
@@ -566,7 +566,7 @@ def build_assistant_services(
     base: Path,
     data: Path,
     assistant: AssistantAuditUseCases,
-    lock: threading.Lock,
+    lock: AbstractContextManager[bool],
     observability: ObservabilityServices,
     capabilities: FeatureAvailability,
     inference: InferenceEngine | None = None,

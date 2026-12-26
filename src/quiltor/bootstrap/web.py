@@ -8,7 +8,7 @@ import os
 import re
 import threading
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -91,7 +91,7 @@ class WebWorldContext:
 @dataclass(frozen=True, slots=True)
 class WorldRouteServices:
     worlds: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     syncable: bool = True
     example_worlds: Any = None
     # A preview a save is on its way to is not discarded (T-430).
@@ -103,7 +103,7 @@ class WorldRouteServices:
 @dataclass(frozen=True, slots=True)
 class DocumentRouteServices:
     documents: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     render_pdf: Callable[[str], bytes]
     issue_render_token: Callable[[str], str]
     # A preview's first saved change makes it a real world with a title of its own.
@@ -123,7 +123,7 @@ class DocumentRouteServices:
 @dataclass(frozen=True, slots=True)
 class ManuscriptExportRouteServices:
     manuscript_export: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,7 +134,7 @@ class AssistantRouteServices:
     assistant: Any
     assistant_jobs: Any
     assistant_installation: AssistantInstallation
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     identity: Identity
     # None where one person owns the server: the limit only protects a shared one.
     max_open_jobs: int | None
@@ -157,7 +157,7 @@ class BackupRouteServices:
     worlds: Any
     identity: Identity
     observability: ObservabilityServices
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     backup_authorization: BackupAuthorizationSource
     syncable: bool = True
     # After a successful restore: damage met later is new and is logged again (D-536).
@@ -171,7 +171,7 @@ class BackupRouteServices:
 @dataclass(frozen=True, slots=True)
 class SynchronizationRouteServices:
     synchronization: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     backup_authorization: BackupAuthorizationSource
     worlds: Any = None
     default_endpoint: Callable[[], str] = lambda: ""
@@ -181,14 +181,14 @@ class SynchronizationRouteServices:
 class PlaceMapRouteServices:
     place_maps: Any
     observability: ObservabilityServices
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
 
 
 @dataclass(frozen=True, slots=True)
 class ProjectTransferRouteServices:
     project_transfer: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     worlds: Any = None  # the world limit of a hosted account (S268-9)
     syncable: bool = True
 
@@ -196,7 +196,7 @@ class ProjectTransferRouteServices:
 @dataclass(frozen=True, slots=True)
 class ManuscriptImportRouteServices:
     manuscript_import: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     worlds: Any = None  # the world limit of a hosted account (S268-9)
     syncable: bool = True
 
@@ -204,7 +204,7 @@ class ManuscriptImportRouteServices:
 @dataclass(frozen=True, slots=True)
 class HistoryRouteServices:
     history: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     # The one write the history routes have (T-87 B): putting a version back. Only
     # that bound use case, not the whole backups slice, so the routes stay narrow.
     restore_version: Any = None
@@ -415,7 +415,7 @@ class WebApplication:
     version: str
     public_url: str
     bound_to_loopback: bool
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     operation_profile: str = LOCAL
     # How many queued or running assistant jobs one account may have (OIDC only).
     assistant_max_open_jobs: int = DEFAULT_ASSISTANT_MAX_OPEN_JOBS
