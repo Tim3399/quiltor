@@ -311,7 +311,7 @@ def wait_ready(url: str, process: Any, timeout: int = READY_TIMEOUT_SECONDS) -> 
 ASSET_SHA256_ENV = "QUILTOR_LLAMA_ASSET_SHA256"
 # The release this script may fetch without explicit digests: the product's pin when
 # the script was last checked. A bump of the pin is a decision here too (D-204).
-PINNED_RELEASE = "b10218"
+PINNED_RELEASE = "b12360"
 
 
 def parse_asset_digests(pairs: list[str]) -> dict[str, str]:

@@ -18,7 +18,7 @@ REPOSITORY_RE = re.compile(
 # Runtime updates are deliberate code changes, not whatever happened to be the
 # newest executable when a user clicked the button.  Bump this together with the
 # installer tests after checking the upstream release metadata on GitHub.
-LLAMA_CPP_RELEASE = "b12359"
+LLAMA_CPP_RELEASE = "b12360"
 LLAMA_CPP_REPOSITORY = "ggml-org/llama.cpp"
 
 # The SHA-256 of every asset the installer may pick, recorded from the release
@@ -26,12 +26,12 @@ LLAMA_CPP_REPOSITORY = "ggml-org/llama.cpp"
 # time is only compared against this table, never trusted on its own: whoever can
 # replace an asset can also replace the digest next to it.
 LLAMA_CPP_ASSET_SHA256: dict[str, str] = {
-    "llama-b12359-bin-win-cpu-x64.zip": "837c1655e87df3b66989f4be33a792a1399c785bf259038dc75c900096683e69",
-    "llama-b12359-bin-win-cpu-arm64.zip": "d27564c754478d2832789dfcebfc5ace018e36a224c41d810b7cbc1ba8243ec0",
-    "llama-b12359-bin-macos-arm64.tar.gz": "82b00abc740160e1b9980e6cc79c117345fa34af058c80e6c0a69aa8ddccde75",
-    "llama-b12359-bin-macos-x64.tar.gz": "25320d529077ef5a3d16e7b5da26438f221d88c8c0930a32b0c79457f5eede56",
-    "llama-b12359-bin-ubuntu-x64.tar.gz": "0bc1f091e8916102b6d8f2cf944233a620e90a0f856c72d0ce41150c65c2e72e",
-    "llama-b12359-bin-ubuntu-arm64.tar.gz": "dc7aa17a67884619b7223870aca9fd6addbc01717713b04a714add1c31137359",
+    "llama-b12360-bin-win-cpu-x64.zip": "eae1726047e0eaa707b1302929d196c999b96c2f243b21aea6e93bcebacc4e17",
+    "llama-b12360-bin-win-cpu-arm64.zip": "269794d34c6d8f5c827f4558442ee28ae07b03a5daf64da8ce112ea477bef4fc",
+    "llama-b12360-bin-macos-arm64.tar.gz": "e815561e9621c606388d4538101d56fcf317cdec6ce8f2bbd1bf14f0df29925e",
+    "llama-b12360-bin-macos-x64.tar.gz": "ed329ff7f4048dbfbc401909926a6c6f49114fc7cb7860ed9c7976fadcc11a34",
+    "llama-b12360-bin-ubuntu-x64.tar.gz": "b60dc211e4ba206bb04bbc9eb06294364c43d0aab8fc308c44a361477466ba4c",
+    "llama-b12360-bin-ubuntu-arm64.tar.gz": "a8e2783d74e3e77c4f5e31fbe88e6365c98dffbeb203a1031737121764b62a2a",
 }
 
 

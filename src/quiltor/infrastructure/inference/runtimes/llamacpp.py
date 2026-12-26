@@ -75,14 +75,14 @@ def start(
         "-c",
         "8192",
         "--jinja",
-        # Only requests from the sidecar's own loopback origin are let through. From b12359 on
+        # Only requests from the sidecar's own loopback origin are let through. From b12360 on
         # this also turns on llama-server's DNS-rebinding and Origin checks, which stay off
         # while the list is the default "*" (tools/server/server-http.cpp). The Python client
         # sends no Origin and Host 127.0.0.1:<port>, so it passes (T-273, D-204 F1).
         "--cors-origins",
         f"http://127.0.0.1:{port}",
     ]
-    # The key goes into the environment, which llama-server reads as --api-key (b12359,
+    # The key goes into the environment, which llama-server reads as --api-key (b12360,
     # common/arg.cpp: set_env("LLAMA_API_KEY")). Never into argv (T-58 P4).
     env = {"LLAMA_API_KEY": key} if key else None
     # llama-server takes every LLAMA_ARG_* variable as a command-line switch, LLAMA_ARG_CONNECT

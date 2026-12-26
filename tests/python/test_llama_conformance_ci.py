@@ -217,9 +217,9 @@ class PinTests(unittest.TestCase):
         from quiltor.infrastructure.inference import install_manifest
 
         seen = self.run_install(LLAMA_CPP_RELEASE)
-        self.assertEqual(seen["release"], "b10218")
+        self.assertEqual(seen["release"], "b12360")
         self.assertEqual(seen["digests"], install_manifest.LLAMA_CPP_ASSET_SHA256)
-        self.assertTrue(all(name.startswith("llama-b10218-") for name in seen["digests"]))
+        self.assertTrue(all(name.startswith("llama-b12360-") for name in seen["digests"]))
 
     def test_another_release_without_a_digest_stops_before_any_download(self):
         with self.assertRaisesRegex(ValueError, "b12183 has no pinned digest"):
