@@ -12,7 +12,7 @@ import { SyntaxKind } from "typescript/unstable/ast";
 import { createSourceParser } from "./lib/ts_source.mjs";
 import { unwrapExpression, walkWithSymbols } from "./lib/ts_symbols.mjs";
 import { scanLineSource } from "./platform_lines.mjs";
-import { listRegisterFiles } from "./register.mjs";
+import { listRegisterFiles, staleExemptions, trackedFiles } from "./register.mjs";
 
 export const platformBranchKinds = Object.freeze([
   "os",
@@ -558,7 +558,7 @@ function applyKindOverrides(findings, overrides) {
   return { findings: moved, stale };
 }
 
-/** All findings for a tree, the stale overrides, and how long each part took. */
+/** All findings for a tree, the stale register rows, and how long each part took. */
 export async function scanPlatformBranches(root, register) {
   const timings = {};
   let started = performance.now();
@@ -566,7 +566,8 @@ export async function scanPlatformBranches(root, register) {
   if (unknown.length) {
     throw new Error(`scope.extensions lists ${unknown.join(", ")}, which no scanner reads.`);
   }
-  const files = listRegisterFiles(root, register.scope);
+  const tracked = trackedFiles(root);
+  const files = listRegisterFiles(root, register.scope, tracked);
   timings.fileList = performance.now() - started;
   const scannedBy = (language) =>
     files.filter((file) => SCANNER_BY_EXTENSION[extensionOf(file)] === language);
@@ -586,8 +587,10 @@ export async function scanPlatformBranches(root, register) {
   timings.typescript = performance.now() - scriptStarted;
   const lineFindings = scanLines(root, lines);
   const all = [...(await pythonFindings), ...scriptFindings, ...lineFindings];
+  const { findings, stale } = applyKindOverrides(all, register.kindOverrides ?? []);
   return {
-    ...applyKindOverrides(all, register.kindOverrides ?? []),
+    findings,
+    stale: [...stale, ...staleExemptions(root, register.scope.exempt, tracked)],
     timings,
     fileCount: files.length,
   };

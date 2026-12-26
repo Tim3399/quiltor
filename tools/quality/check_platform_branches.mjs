@@ -5,7 +5,7 @@ import {
   platformBranchesRegisterPath,
   scanPlatformBranches,
 } from "./platform_branches.mjs";
-import { formatViolations, reconcileRegister, staleExemptions } from "./register.mjs";
+import { formatViolations, reconcileRegister } from "./register.mjs";
 
 const root = process.cwd();
 const args = process.argv.slice(2);
@@ -16,11 +16,7 @@ async function check() {
   const register = JSON.parse(readFileSync(resolve(root, platformBranchesRegisterPath), "utf8"));
   const { findings, stale, timings, fileCount } = await scanPlatformBranches(root, register);
   const result = reconcileRegister({ findings, register, kinds: platformBranchKinds });
-  const violations = [
-    ...result.violations,
-    ...stale,
-    ...staleExemptions(root, register.scope.exempt),
-  ];
+  const violations = [...result.violations, ...stale];
   if (timed) {
     const total = performance.now() - started;
     const parts = Object.entries(timings)

@@ -190,17 +190,17 @@ function gitFiles(root) {
   return [...new Set(listed)].filter((file) => !deleted.has(file));
 }
 
-function hasGit(root) {
-  return existsSync(resolve(root, ".git"));
+/** Git's files of the tree, or null without a .git; one reading serves a whole check run. */
+export function trackedFiles(root) {
+  return existsSync(resolve(root, ".git")) ? gitFiles(root) : null;
 }
 
 /**
  * Exempt paths that no file matches any more. Only a git tree can tell: the Docker build leaves
  * whole exempt folders out of its context.
  */
-export function staleExemptions(root, exempt) {
-  if (!hasGit(root)) return [];
-  const files = gitFiles(root);
+export function staleExemptions(root, exempt, files = trackedFiles(root)) {
+  if (!files) return [];
   return exempt
     .filter((rule) => !files.some((file) => matchesExempt(file, rule.path)))
     .map((rule) => ({
@@ -213,12 +213,12 @@ export function staleExemptions(root, exempt) {
  * The files a register scans: git's view of the tree when there is a .git (a directory, or a
  * file in a linked worktree); the filesystem only when there is none, as in a Docker build.
  */
-export function listRegisterFiles(root, { extensions, exempt }) {
+export function listRegisterFiles(root, { extensions, exempt }, tracked = trackedFiles(root)) {
   const wanted = (file) =>
     extensions.some((extension) => file.toLowerCase().endsWith(extension)) &&
     !isExempt(file, exempt);
-  if (hasGit(root)) {
-    const files = gitFiles(root).filter(wanted);
+  if (tracked) {
+    const files = tracked.filter(wanted);
     const missing = files.find((file) => !existsSync(resolve(root, file)));
     if (missing) throw new Error(`git lists a file that is not on disk: ${missing}`);
     return files.sort();
