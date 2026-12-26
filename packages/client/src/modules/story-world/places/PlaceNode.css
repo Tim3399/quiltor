@@ -361,14 +361,10 @@
   opacity: 1;
 }
 
-/* On a fitted canvas the card is drawn zoomed out, and its commands shrink with it: a
-   button measured 19px on screen, under the 24px a pointer target needs (WCAG 2.2 AA 2.5.8).
-   The glyph stays as small as it is; the hit area does not. It is centred on the button and
-   as large as 24 screen px takes in card px -- never smaller than the button, so at full
-   zoom it adds nothing -- and it is out of the flow, so the card's layout is unchanged.
-   Of two commands each area grows away from the other (T-301), so neither lies on its
-   neighbour at any zoom. On a touch screen the button itself is larger (below), and this area
-   has nothing left to add. */
+/* On a fitted canvas a command shrinks with its card, under the 24px a pointer target needs
+   (WCAG 2.2 AA 2.5.8). The hit area takes 24 screen px in card px, never less than the button,
+   out of the flow. A single command's area is centred; two grow away from each other (T-301),
+   so neither lies on its neighbour. On a touch screen the button itself is larger (below). */
 .place-node-shell .place-node__enter::after {
   --place-card-target: 24px;
   content: "";
@@ -381,11 +377,9 @@
 }
 
 .place-node-shell .place-node__enter:first-child:not(:only-child)::after {
-  right: 0;
-  left: auto;
-  transform: translateY(-50%);
+  left: 100%;
+  transform: translate(-100%, -50%);
 }
-
 .place-node-shell .place-node__enter:last-child:not(:only-child)::after {
   left: 0;
   transform: translateY(-50%);

@@ -47,7 +47,8 @@ for (const viewport of widths) {
         for (let x = box.right - 60; x < box.right - 6; x += 1) {
           for (let y = box.bottom - 30; y < box.bottom - 1; y += 1) {
             const hit = document.elementFromPoint(x, y);
-            if (!minimap.contains(hit)) others.add(hit?.closest("a, div")?.className.toString() ?? "");
+            if (!minimap.contains(hit))
+              others.add(hit?.closest("a, div")?.className.toString() ?? "");
           }
         }
         return [...others];
@@ -99,7 +100,9 @@ test("the credit's keyboard focus ring encloses the link alone", async ({ page }
   const clip = { x: box.x - 8, y: box.y - 30, width: box.width + 10, height: box.height + 30 };
   const shown = await page.screenshot({ clip, animations: "disabled" });
   // Without any hit area the ring is the link's own; it must look the same.
-  await page.addStyleTag({ content: ".react-flow__attribution a::after { content: none !important }" });
+  await page.addStyleTag({
+    content: ".react-flow__attribution a::after { content: none !important }",
+  });
   const bare = await page.screenshot({ clip, animations: "disabled" });
   expect(shown.equals(bare), "the focus ring reaches beyond the link").toBe(true);
 });
@@ -116,5 +119,7 @@ test("a hairline beside a control is not counted as its width", async ({ page })
   const box = await moment.boundingBox();
   if (!box) throw new Error("The moment has no screen geometry.");
   const [size] = await hitSizes(moment, 400);
-  expect(Math.abs(size.width - box.width), `${size.width} for a box of ${box.width}`).toBeLessThan(2);
+  expect(Math.abs(size.width - box.width), `${size.width} for a box of ${box.width}`).toBeLessThan(
+    2,
+  );
 });

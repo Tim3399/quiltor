@@ -11,7 +11,8 @@ export interface HitSize {
  * the control (its own pseudo-elements included) from its middle, sideways and up and down.
  * What a neighbour covers, or a clipping canvas cuts off, does not count. Each axis is walked
  * along three lines 2px apart and the shortest counts, so a hairline drawn by a pseudo-element
- * adds nothing. Disabled, inert and hidden controls are left out. `reach` ends each walk, per
+ * adds nothing. Disabled, inert and hidden controls, and those taking no pointer, are
+ * left out. `reach` ends each walk, per
  * direction.
  */
 export async function hitSizes(controls: Locator, reach: number): Promise<HitSize[]> {
@@ -29,6 +30,8 @@ export async function hitSizes(controls: Locator, reach: number): Promise<HitSiz
           ? control.closest("label")
           : null;
       const target = wrappingLabel ?? control;
+      // Not a target while it takes no pointer, like the chapter turn before its gesture.
+      if (getComputedStyle(target).pointerEvents === "none") return [];
       const hits = (x: number, y: number) => {
         const hit = document.elementFromPoint(x, y);
         return !!hit && target.contains(hit);

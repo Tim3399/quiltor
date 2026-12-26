@@ -76,7 +76,9 @@ async function expectZoomedOutPlaces(page: Page, label: string) {
     const before = await zoom();
     if (before / 1.2 < 0.34 || !(await zoomOut.isEnabled())) break;
     await zoomOut.click();
-    await expect.poll(zoom, { message: `${label}: the canvas did not zoom out` }).toBeLessThan(before);
+    await expect
+      .poll(zoom, { message: `${label}: the canvas did not zoom out` })
+      .toBeLessThan(before);
   }
   expect(await zoom(), `${label}: the canvas is not zoomed out`).toBeLessThan(0.7);
   await expect(page.locator(".place-node__enter:visible").first()).toBeAttached();
