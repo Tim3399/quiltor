@@ -38,6 +38,7 @@ import {
   groundRect,
   isExpandedMap,
   isPlaceDisplayPin,
+  type LivePositions,
   MEASURE_POINT_PREFIX,
 } from "./placeCanvasModel";
 import { type DragClientPoint, dragClientPoint, placeDropFrame } from "./placeDragModel";
@@ -105,6 +106,8 @@ export type PlaceCanvasController = {
 /** How long the map-edge hint stays before it goes by itself. */
 const MAP_EDGE_HINT_MS = 6000;
 
+const NOTHING_DRAGGED: LivePositions = new Map();
+
 export function usePlaceCanvas({
   state,
   places,
@@ -159,9 +162,7 @@ export function usePlaceCanvas({
   // The crop being dragged, held here until the gesture ends so a run of tiny
   // movements is one edit rather than a hundred.
   const [cropDraft, setCropDraft] = useState<{ id: string; crop: ImageCrop } | null>(null);
-  const [livePosition, setLivePosition] = useState<{ id: string; x: number; y: number } | null>(
-    null,
-  );
+  const [livePositions, setLivePositions] = useState(NOTHING_DRAGGED);
   const [dragPreview, setDragPreview] = useState<{
     id: string;
     name: string;
@@ -275,7 +276,7 @@ export function usePlaceCanvas({
     setFitLevel(levelId);
     setPendingFit(true);
     setDragPreview(null);
-    setLivePosition(null);
+    setLivePositions(NOTHING_DRAGGED);
   }
 
   const derivedNodes = useMemo(
@@ -332,7 +333,7 @@ export function usePlaceCanvas({
   const dragPreviewId = dragPreview?.id;
   if (dragPreviewId && !state.nodes.some((node) => node.id === dragPreviewId)) {
     setDragPreview(null);
-    setLivePosition(null);
+    setLivePositions(NOTHING_DRAGGED);
     setFlowNodes(derivedNodes);
   }
   useEffect(() => {
@@ -344,7 +345,7 @@ export function usePlaceCanvas({
     const cancel = () => {
       if (dragSession.current) dragSession.current.cancelled = true;
       setDragPreview(null);
-      setLivePosition(null);
+      setLivePositions(NOTHING_DRAGGED);
       setFlowNodes(latestDerivedNodesRef.current);
     };
     window.addEventListener("blur", cancel);
@@ -399,7 +400,7 @@ export function usePlaceCanvas({
         onExpandMap: expandMap,
         onPlaceDisplayChange,
         sourceUrl: mapImageUrl,
-        livePosition,
+        livePositions,
         zoomTier,
         viewportZoom,
         t,
@@ -413,7 +414,7 @@ export function usePlaceCanvas({
       expandMap,
       onPlaceDisplayChange,
       mapImageUrl,
-      livePosition,
+      livePositions,
       zoomTier,
       viewportZoom,
       t,
@@ -457,7 +458,7 @@ export function usePlaceCanvas({
         cropOverride: cropDraft,
         adjustingId,
         liveSize,
-        livePosition,
+        livePositions,
         gridSize: GRID_SIZE,
         gridVisible: snapToGrid,
         zoom: viewportZoom,
@@ -472,7 +473,7 @@ export function usePlaceCanvas({
       picturesVisible,
       snapToGrid,
       liveSize,
-      livePosition,
+      livePositions,
       viewportZoom,
     ],
   );
@@ -697,10 +698,12 @@ export function usePlaceCanvas({
 
       // An anchored place is drawn around its centre, so React Flow reports the centre too.
       // Everything else here works from the top-left corner -- a place only now being
-      // dragged onto a map still comes from the level and reports the corner.
+      // dragged onto a map still comes from the level and reports the corner, and an opened-out
+      // map is drawn from its corner wherever it lies.
       const anchored =
-        Boolean(latestGroundRef.current) ||
-        openMaps.some((map) => map.id === dragged.parentPlaceId);
+        !isExpandedMap(dragged) &&
+        (Boolean(latestGroundRef.current) ||
+          openMaps.some((map) => map.id === dragged.parentPlaceId));
       const drop = placeDropFrame({
         pointer: isExpandedMap(dragged) ? undefined : pointer,
         position: { x, y },
@@ -767,7 +770,7 @@ export function usePlaceCanvas({
     (event: MouseEvent | TouchEvent, node: PlaceFlowNode) => {
       dragSession.current = null;
       setDragPreview(null);
-      setLivePosition(null);
+      setLivePositions(NOTHING_DRAGGED);
       setFlowNodes(latestDerivedNodesRef.current);
       const item = latestStateRef.current.nodes.find((place) => place.id === node.id);
       if (node.type !== "place" || !item || item.pinned || isExpandedMap(item)) return;
@@ -904,7 +907,14 @@ export function usePlaceCanvas({
         // only place their movement can be kept while the pointer is down.
         if (current.some((node) => node.id === change.id)) continue;
         const { x, y } = change.position;
-        setLivePosition(change.dragging ? { id: change.id, x, y } : null);
+        // By id: a map and a place on it dragged together are reported one after the other.
+        setLivePositions((shown) => {
+          if (!change.dragging && !shown.has(change.id)) return shown;
+          const next = new Map(shown);
+          if (change.dragging) next.set(change.id, { x, y });
+          else next.delete(change.id);
+          return next;
+        });
       }
       const isHeld = (id: string) => !current.some((node) => node.id === id);
       trackArrowKeys(
@@ -940,7 +950,7 @@ export function usePlaceCanvas({
       const client = dragClientPoint(event);
       const pointer = client ? flow.current?.screenToFlowPosition(client) : undefined;
       setDragPreview(null);
-      setLivePosition(null);
+      setLivePositions(NOTHING_DRAGGED);
       if (cancelledEvent || session?.cancelled || (session && session.id !== node.id)) {
         setFlowNodes(derivedNodes);
         return;

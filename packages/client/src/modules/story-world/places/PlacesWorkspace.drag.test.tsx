@@ -252,6 +252,44 @@ describe("places that come to rest (T-698)", () => {
     },
   );
 
+  it("keep a map where it was let go on a level with a picture of its own (F-698s7-1)", () => {
+    const onChange = vi.fn();
+    const state = mapped();
+    const [map] = state.nodes;
+    const world = { ...map, id: "world", name: "WORLD", mapExpanded: false };
+    const inside = { ...map, parentPlaceId: "world", mapX: 96, mapY: 96 };
+    render(content({ ...state, nodes: [world, inside] }, onChange));
+    act(() => props().onNodeDoubleClick({}, shown("world")));
+    // Drawn from its corner, and reported by it, with the size it is drawn at.
+    expect(shown("map")).toMatchObject({
+      position: { x: 96, y: 96 },
+      measured: { width: 480, height: 480 },
+    });
+    const node = { ...shown("map"), position: { x: 192, y: 96 } };
+    act(() => props().onNodeDragStop(pointer, node, [node]));
+    expect(onChange).toHaveBeenCalledOnce();
+    const stored = (onChange.mock.calls[0][0] as FigureState).nodes[1];
+    expect(stored).toMatchObject({ mapX: 192, mapY: 96 });
+  });
+
+  it("follow the pointer together, a map and a place on it (F-698s7-2)", () => {
+    render(content(mapped()));
+    const report = (by: number, dragging: boolean) =>
+      act(() =>
+        props().onNodesChange([
+          { type: "position", id: "map", position: { x: by, y: 0 }, dragging },
+          { type: "position", id: "pin", position: { x: 240 + by, y: 240 }, dragging },
+        ]),
+      );
+    report(30, true);
+    report(60, true);
+    expect(shown("map").position).toEqual({ x: 60, y: 0 });
+    expect(shown("pin").position).toEqual({ x: 300, y: 240 });
+    report(60, false);
+    expect(shown("map").position).toEqual({ x: 0, y: 0 });
+    expect(shown("pin").position).toEqual({ x: 240, y: 240 });
+  });
+
   it("are not selected any more once another level was open (F-698s5-2)", () => {
     render(content(mapped()));
     act(() => props().onNodesChange([{ type: "select", id: "map", selected: true }]));
