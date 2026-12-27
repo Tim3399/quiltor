@@ -96,6 +96,7 @@ from quiltor.application.history.types import (
     HistoryDiff,
     HistoryEntry,
     TextMark,
+    VersionLine,
 )
 from quiltor.application.observability import StructuredLogger
 from quiltor.application.place_maps import KeptCopyUnreadable
@@ -163,6 +164,17 @@ def message_kind(message: str) -> SnapshotKind:
         if pattern.fullmatch(message):
             return kind
     return "manual"
+
+
+def _version_line(entry: SnapshotManifest, labels: Mapping[str, SnapshotKind]) -> VersionLine:
+    message = entry.get("message", "")
+    return {
+        "hash": entry["id"],
+        "shortHash": entry["id"][:8],
+        "date": wire_time(entry["created"]),
+        "subject": message,
+        "kind": labels.get(entry["id"]) or message_kind(message),
+    }
 
 
 def _named_over(entry: SnapshotManifest) -> bool:
@@ -1191,16 +1203,8 @@ class SnapshotStore:
         labels = self._labels(ctx)
         listed: list[HistoryEntry] = []
         for entry in reversed(everything[-limit:]):
-            message = entry.get("message", "")
-            kind = labels.get(entry["id"]) or message_kind(message)
-            item: HistoryEntry = {
-                "hash": entry["id"],
-                "shortHash": entry["id"][:8],
-                "date": wire_time(entry["created"]),
-                "subject": message,
-                "kind": kind,
-            }
-            if kind == "changes":
+            item: HistoryEntry = {**_version_line(entry, labels)}
+            if item["kind"] == "changes":
                 names = self._changed_titles(entry, by_id)
                 if names is not None:
                     item["changes"] = names
@@ -1577,17 +1581,7 @@ class SnapshotStore:
                 continue
             if change is None:
                 continue
-            message = entry.get("message", "")
-            listed.append(
-                {
-                    "hash": entry["id"],
-                    "shortHash": entry["id"][:8],
-                    "date": wire_time(entry["created"]),
-                    "subject": message,
-                    "kind": inputs.labels.get(entry["id"]) or message_kind(message),
-                    "change": change,
-                }
-            )
+            listed.append({**_version_line(entry, inputs.labels), "change": change})
         return {"ok": True, "entries": listed, "skipped": skipped, "next": inputs.next}
 
     def chapter_timeline(
