@@ -1,10 +1,11 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { type ComponentProps, Suspense } from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { type ComponentProps, StrictMode, Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { quiltorClient } from "../../platform";
 import { CapabilitiesProvider, type InstanceCapabilities } from "../../shared/capabilities";
 import { OverlayHost } from "./OverlayHost";
+import { OverlayWaiting } from "./OverlayWaiting";
 
 // T-421: a world opened with a job still running mounts the assistant drawer closed, so the
 // conversation takes the job up again without the assistant being opened.
@@ -123,6 +124,12 @@ it("loads the dialogs ahead, but not while the page is still being built", () =>
     render(host());
     const calls = () => Object.values(dialogs).map(({ load }) => load.mock.calls.length);
     expect(calls()).toEqual([0, 0, 0]);
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    vi.advanceTimersByTime(2000);
+    expect(calls()).toEqual([0, 0, 0]);
+    cleanup();
+    online.mockReturnValue(true);
+    render(host());
     vi.advanceTimersByTime(2000);
     expect(calls()).toEqual([1, 1, 1]);
   } finally {
@@ -146,8 +153,23 @@ it.each(["palette", "versions", "goals"] as const)(
     expect(waiting).toHaveFocus();
     expect(fireEvent.keyDown(waiting, { key: "Tab" })).toBe(false);
     expect(onCloseOverlay).not.toHaveBeenCalled();
+    const below = vi.fn();
+    document.addEventListener("keydown", below);
     fireEvent.keyDown(waiting, { key: "Escape" });
+    document.removeEventListener("keydown", below);
     expect(onCloseOverlay).toHaveBeenCalledOnce();
+    // A sheet under it hears Escape at the document.
+    expect(below).not.toHaveBeenCalled();
+    view.rerender(host());
+    expect(text).toHaveFocus();
+    expect(onCloseOverlay).toHaveBeenCalledOnce();
+    // F-204s17-1: a click into the text while it waits, and the author has gone on.
+    view.rerender(host({ overlay, onCloseOverlay }));
+    fireEvent.blur(screen.getByRole("dialog", { name: "Lade …" }));
+    // Only the window lost the focus.
+    expect(onCloseOverlay).toHaveBeenCalledOnce();
+    act(() => text.focus());
+    expect(onCloseOverlay).toHaveBeenCalledTimes(2);
     view.rerender(host());
     expect(text).toHaveFocus();
     view.rerender(host({ overlay }));
@@ -163,6 +185,26 @@ it.each(["palette", "versions", "goals"] as const)(
     expect(screen.getByText("Arbeitsbereich")).toBeVisible();
   },
 );
+
+it("remembers where the focus came from when its effects run twice, as in the dev server", () => {
+  const onClose = vi.fn();
+  const page = (waiting: boolean) => (
+    <StrictMode>
+      <I18nProvider>
+        <textarea aria-label="Text" />
+        {waiting && <OverlayWaiting onClose={onClose} />}
+      </I18nProvider>
+    </StrictMode>
+  );
+  const view = render(page(false));
+  const text = screen.getByLabelText("Text");
+  text.focus();
+  view.rerender(page(true));
+  expect(screen.getByRole("dialog", { name: "Lade …" })).toHaveFocus();
+  view.rerender(page(false));
+  expect(text).toHaveFocus();
+  expect(onClose).not.toHaveBeenCalled();
+});
 
 describe("the assistant drawer of a world with a running job", () => {
   // First: a lazy component is loaded once per page, so only this test sees it loading.
