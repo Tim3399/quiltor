@@ -432,7 +432,7 @@
         },
         "sub": "Kontrolliert die offiziellen Seewege.",
         "type": "organisation",
-        "x": 840,
+        "x": 920,
         "y": 80
       },
       {
@@ -453,7 +453,7 @@
         },
         "sub": "Seine Linien reagieren auf kommende Entscheidungen.",
         "type": "objekt",
-        "x": 1220,
+        "x": 1300,
         "y": 80
       },
       {
@@ -473,7 +473,7 @@
         },
         "sub": "Eine Küstenlinie, die nicht am Meer endet.",
         "type": "objekt",
-        "x": 1220,
+        "x": 1300,
         "y": 310
       },
       {
@@ -625,7 +625,7 @@
         },
         "sub": "Liest Veränderungen in lebenden Karten.",
         "type": "person",
-        "x": 840,
+        "x": 920,
         "y": 310
       },
       {
@@ -645,7 +645,7 @@
         },
         "sub": "Findet Wege durch den Kartennebel.",
         "type": "tier",
-        "x": 1220,
+        "x": 1300,
         "y": 540
       },
       {
@@ -736,7 +736,7 @@
         },
         "sub": "Kennt jede Strömung zwischen Steg und Klippe.",
         "type": "person",
-        "x": 840,
+        "x": 920,
         "y": 540
       },
       {
@@ -760,7 +760,7 @@
         },
         "sub": "Der letzte Steg vor dem offenen Wasser.",
         "type": "ort",
-        "x": 840,
+        "x": 920,
         "y": 770
       },
       {
@@ -1082,7 +1082,7 @@
     "nodes": [
       {
         "boardId": "main-storyboard",
-        "height": 1000,
+        "height": 1100,
         "id": "group-act-one",
         "kind": "group",
         "label": "I · Nordhafen",
@@ -1094,7 +1094,7 @@
       },
       {
         "boardId": "main-storyboard",
-        "height": 1000,
+        "height": 1100,
         "id": "group-act-two",
         "kind": "group",
         "label": "II · Kartennebel",
@@ -1177,7 +1177,7 @@
         },
         "width": 260,
         "x": 460,
-        "y": 790,
+        "y": 880,
         "zIndex": 1
       },
       {

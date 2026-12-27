@@ -1,4 +1,4 @@
-import type { Connection, Edge, Node } from "@xyflow/react";
+import type { Connection, Edge, Node, NodeChange } from "@xyflow/react";
 import type { NoteMark, NoteReference } from "../../shared";
 import { uid } from "../../shared/id";
 import {
@@ -151,6 +151,11 @@ export function candidateNode(
   return { ...card, kind: "reference", target: candidate.target };
 }
 
+/** A card whose stored height is a floor: it grows with its note. */
+export function isGrowingCard(node: StoryboardNode) {
+  return node.kind === "reference" || node.kind === "storyboard";
+}
+
 function storyboardNodeSize(node: StoryboardNode) {
   const fallback = STORYBOARD_NODE_SIZES[node.kind];
   return {
@@ -173,21 +178,42 @@ export function storyboardFlowNode(
   const size = storyboardNodeSize(item);
   return {
     id: item.id,
+    ...(isGrowingCard(item) && { className: "storyboard-flow-node--growing" }),
     type: "storyboard",
     position: { x: item.x, y: item.y },
     zIndex: item.zIndex ?? (item.kind === "group" ? 0 : 1),
     // A reference or storyboard card shows a note it does not own and cannot be sized to
     // in advance: its height is a floor, and the card grows with the note up to a cap.
-    style:
-      item.kind === "reference" || item.kind === "storyboard"
-        ? {
-            width: size.width,
-            minHeight: size.height,
-            maxHeight: Math.max(size.height, STORYBOARD_CARD_MAX_HEIGHT),
-          }
-        : { width: size.width, height: size.height },
+    style: isGrowingCard(item)
+      ? {
+          width: size.width,
+          minHeight: size.height,
+          maxHeight: Math.max(size.height, STORYBOARD_CARD_MAX_HEIGHT),
+        }
+      : { width: size.width, height: size.height },
     data: { ...data, item, cardKind },
   };
+}
+
+/**
+ * While a card is dragged to another size it follows the pointer: the floor and the cap that
+ * hold at rest step aside until the next stored state builds the node again (T-373).
+ */
+export function liftHeightBounds(
+  nodes: StoryboardFlowNode[],
+  changes: readonly NodeChange<StoryboardFlowNode>[],
+): StoryboardFlowNode[] {
+  const resized = new Set(
+    changes.flatMap((change) =>
+      change.type === "dimensions" && change.resizing ? [change.id] : [],
+    ),
+  );
+  if (resized.size === 0) return nodes;
+  return nodes.map((node) =>
+    resized.has(node.id)
+      ? { ...node, style: { ...node.style, minHeight: undefined, maxHeight: undefined } }
+      : node,
+  );
 }
 
 /**
@@ -230,24 +256,18 @@ export function storyboardCardKind(
   }
 }
 
-/** Heights React Flow measured on screen, by node id: a card that grew with its note (T-373). */
-export type StoryboardMeasuredHeights = ReadonlyMap<string, number | undefined>;
-
 export function storyboardGroupMemberIds(
   group: StoryboardGroupNode,
   nodes: readonly StoryboardNode[],
-  measured: StoryboardMeasuredHeights = new Map(),
 ): string[] {
   const groupRight = group.x + group.width;
   const groupBottom = group.y + group.height;
 
   return nodes.flatMap((node) => {
     if (node.id === group.id || node.boardId !== group.boardId) return [];
-    const size = storyboardNodeSize(node);
-    // A card is as tall as it is drawn: one grown with its note belongs to the frame it sits
-    // in only if it still fits there (T-373).
-    const { width } = size;
-    const height = Math.max(size.height, measured.get(node.id) ?? 0);
+    // By what the author placed, not by the drawn height: a note edited somewhere else must
+    // not take a card out of its frame (T-373).
+    const { width, height } = storyboardNodeSize(node);
     const fullyInside =
       node.x >= group.x &&
       node.y >= group.y &&
@@ -261,13 +281,12 @@ export function storyboardGroupMemberIds(
 export function moveStoryboardNodes(
   nodes: StoryboardNode[],
   positions: ReadonlyMap<string, { x: number; y: number }>,
-  measured: StoryboardMeasuredHeights = new Map(),
 ): StoryboardNode[] {
   const targets = new Map(positions);
   for (const group of nodes) {
     const to = positions.get(group.id);
     if (!to || group.kind !== "group") continue;
-    const members = new Set(storyboardGroupMemberIds(group, nodes, measured));
+    const members = new Set(storyboardGroupMemberIds(group, nodes));
     for (const node of nodes) {
       // A card that was moved itself has its own place already.
       if (!members.has(node.id) || targets.has(node.id)) continue;

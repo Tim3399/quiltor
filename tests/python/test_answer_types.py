@@ -22,6 +22,8 @@ from typing import (
     is_typeddict,
 )
 
+import _isolation  # noqa: F401
+
 from quiltor.application import backup_manifest, manuscript_export
 from quiltor.application.backups import types as backups
 from quiltor.application.history import types as history
@@ -187,15 +189,44 @@ class AnswerTypes(unittest.TestCase):
                     (field,) = get_args(field)
                 self.assertEqual(differences(field, described, path), [])
 
-    def test_a_manifest_has_the_fields_of_both_formats(self) -> None:
-        # The file map is keyed by path, so only the fields themselves can be compared.
-        fields = get_type_hints(backup_manifest.SnapshotManifest).keys()
-        for name in (MANIFEST_V1, MANIFEST_V2):
-            with self.subTest(contract=name):
-                schema = load(CONTRACTS / name)
-                self.assertEqual(set(fields), set(schema["properties"]))
-                self.assertEqual(set(fields), set(schema["required"]))
-                self.assertEqual(set(fields), backup_manifest.MANIFEST_FIELDS)
+    def test_a_manifest_says_what_both_formats_say(self) -> None:
+        fields = get_type_hints(backup_manifest.SnapshotManifest)
+        self.assertEqual(set(fields), backup_manifest.MANIFEST_FIELDS)
+        schemas = {name: load(CONTRACTS / name) for name in (MANIFEST_V1, MANIFEST_V2)}
+        formats = [schema["properties"]["format"]["const"] for schema in schemas.values()]
+        for name, schema in schemas.items():
+            self.assertEqual(set(fields), set(schema["properties"]), name)
+            self.assertEqual(set(fields), set(schema["required"]), name)
+            # The file map is keyed by path, which `differences` does not understand; its
+            # descriptor is one of the PAIRS.
+            for field in fields.keys() - {"files"}:
+                described = {"enum": formats} if field == "format" else schema["properties"][field]
+                with self.subTest(contract=name, field=field):
+                    self.assertEqual(differences(fields[field], described, CONTRACTS / name), [])
+
+    def test_a_manifest_counts_as_one_only_with_every_value_of_its_type(self) -> None:
+        digest = "a" * 64
+        manifest: dict[str, object] = {
+            **dict.fromkeys(("created", "world", "title", "message", "parent", "id"), ""),
+            "format": 2,
+            "encryption": "none",
+            "files": {"world.sqlite3": {"sha256": digest, "size": 1}},
+        }
+        first = {**manifest, "format": 1, "files": {"world.sqlite3": digest}}
+        self.assertTrue(backup_manifest._is_manifest(manifest))
+        self.assertTrue(backup_manifest._is_manifest(first))
+        for field in manifest:
+            with self.subTest(field):
+                self.assertFalse(backup_manifest._is_manifest({**manifest, field: 7}))
+        for descriptor in (
+            digest,
+            {"sha256": digest},
+            {"sha256": 7, "size": 1},
+            {"sha256": digest, "size": "1"},
+        ):
+            with self.subTest(descriptor=descriptor):
+                files = {"world.sqlite3": descriptor}
+                self.assertFalse(backup_manifest._is_manifest({**manifest, "files": files}))
 
     def test_a_difference_in_either_direction_is_found(self) -> None:
         schema: dict[str, Any] = {

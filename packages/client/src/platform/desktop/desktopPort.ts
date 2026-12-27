@@ -87,6 +87,8 @@ function hear(event: Event): void {
   // An answer nobody waits for any more, or one for an earlier page, ends here.
   const entry = typeof message.id === "string" ? waiting.get(message.id) : undefined;
   if (!entry) return;
+  // Tells the host that somebody still waits: it opens an address only then.
+  event.preventDefault();
   if (message.kind === "accepted") accepted(entry);
   else if (message.kind === "answer") entry.settle(message.answer);
   else if (message.kind === "refused") {

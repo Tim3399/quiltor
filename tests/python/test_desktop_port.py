@@ -33,18 +33,30 @@ FIXTURE = json.loads(
 )
 NODE = shutil.which("node")
 RUNNER = """
-const [script, origin] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const [script, origin, takes, ready] = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
 const heard = [];
-class CustomEvent { constructor(type, init) { this.type = type; this.detail = init.detail; } }
-const context = { location: { origin }, CustomEvent };
-context.window = { dispatchEvent: (event) => heard.push([event.type, event.detail]) };
+class CustomEvent {
+  constructor(type, init) { Object.assign(this, { type }, init); }
+}
+const loads = [];
+const document = { readyState: ready };
+const context = { location: { origin }, CustomEvent, document };
+context.window = {
+  addEventListener: (type, listener) => type === "load" && loads.push(listener),
+  dispatchEvent: (event) => {
+    heard.push([event.type, event.detail]);
+    return !(event.cancelable && takes);
+  },
+};
 const value = require("node:vm").runInNewContext(script, context);
-process.stdout.write(JSON.stringify({ value, heard }));
+const early = heard.length;
+loads.forEach((listener) => listener());
+process.stdout.write(JSON.stringify({ value, heard, early }));
 """
 
 
 def message_of(script: str) -> dict[str, Any]:
-    found = re.search(r"\{ detail: (\".*\") \}\)\);", script)
+    found = re.search(r"detail: (\".*\") \}\)\)", script)
     assert found, script
     return json.loads(json.loads(found[1]))
 
@@ -122,15 +134,32 @@ class KeyTests(PortCase):
         self.assertEqual(self.messages(2)[1], {"kind": "accepted", "id": "r-2"})
 
     def test_the_numbers_rise_in_the_order_of_the_outbox(self):
-        loads = [threading.Thread(target=self.greeter.greet) for _ in range(20)]
-        for load in loads:
-            load.start()
-        for load in loads:
-            load.join(10)
-        greetings = [message["greeting"] for message in self.messages(20)]
-        numbers = [greeting["number"] for greeting in greetings]
-        self.assertEqual(numbers, sorted(set(numbers)))
-        self.assertTrue(self.greeter.fits(greetings[-1]["key"]))
+        """The first load is held while it makes its key; the second must wait for it."""
+        held, go_on = threading.Event(), threading.Event()
+        self.addCleanup(go_on.set)
+        made: list[str] = []
+
+        def token(_size: int) -> str:
+            made.append(f"key-{len(made)}")
+            if len(made) == 1:
+                held.set()
+                go_on.wait(10)
+                return "first"
+            return "second"
+
+        with patch.object(port.secrets, "token_urlsafe", token):
+            first = threading.Thread(target=self.greeter.greet)
+            first.start()
+            self.assertTrue(held.wait(10))
+            second = threading.Thread(target=self.greeter.greet)
+            second.start()
+            second.join(0.3)  # without the lock it is through by now
+            go_on.set()
+            first.join(10)
+            second.join(10)
+        greetings = [message["greeting"] for message in self.messages(2)]
+        self.assertEqual(greetings, [{"number": 2, "key": "first"}, {"number": 3, "key": "second"}])
+        self.assertTrue(self.greeter.fits("second"))
 
     def test_what_no_page_can_wait_for_is_dropped(self):
         key = self.key()
@@ -141,7 +170,8 @@ class KeyTests(PortCase):
         for message in (None, "x", 5, [], {}):
             self.receive(message)
         self.ask(key, "last")
-        self.assertEqual(self.messages(2)[1], {"kind": "accepted", "id": "last"})
+        # With its answer the operation is over; `accepted` comes before it starts.
+        self.assertEqual(self.messages(3)[1], {"kind": "accepted", "id": "last"})
         self.assertEqual(self.bridge.invoke.call_count, 1)
 
 
@@ -197,13 +227,19 @@ class DeliveryTests(PortCase):
             self.assertTrue(second.arrived_within(10))
         self.assertFalse(first.arrived_within(0))
 
-    def serve(self, operation: str, delivered: bool) -> list[tuple[str, str]]:
-        """What happens, in order, for one request whose `accepted` arrives or does not."""
+    def serve(
+        self, operation: str, delivered: bool, held: threading.Event | None = None
+    ) -> list[tuple[str, str]]:
+        """What happens, in order, for one request whose `accepted` arrives, does not, or is held
+        up in the window until the end."""
         order: list[tuple[str, str]] = []
+        daemons: list[bool] = []
 
         def run_js(script: str) -> Any:
             message = message_of(script)
             order.append(("page", message["kind"]))
+            if held and message["kind"] == "accepted":
+                held.wait(20)
             return "delivered" if delivered or message["kind"] != "accepted" else None
 
         outbox = port.Outbox(run_js, ORIGIN)
@@ -211,6 +247,7 @@ class DeliveryTests(PortCase):
 
         def invoke(request: dict[str, Any]) -> dict[str, Any]:
             order.append(("host", request["operation"]))
+            daemons.append(threading.current_thread().daemon)
             return {}
 
         self.bridge.invoke.side_effect = invoke
@@ -223,6 +260,7 @@ class DeliveryTests(PortCase):
         deadline = time.monotonic() + 10
         while ("page", "answer") not in order and time.monotonic() < deadline:
             time.sleep(0.01)
+        self.assertNotIn(True, daemons, "closing the window could cut a file off")
         return order
 
     def test_the_operation_starts_after_its_accepted(self):
@@ -239,16 +277,31 @@ class DeliveryTests(PortCase):
             self.serve("browser.open", delivered=False), [("page", "accepted"), ("page", "answer")]
         )
 
+    def test_an_accepted_that_never_returns_holds_a_save_up_for_its_limit_only(self):
+        held = threading.Event()
+        self.addCleanup(held.set)
+        with (
+            patch.object(port, "ACCEPTED_SECONDS", 0.1),
+            patch.object(port, "STUCK_SECONDS", 0.3),
+        ):
+            for operation, started in (("file.save", True), ("browser.open", False)):
+                with self.subTest(operation=operation):
+                    order = self.serve(operation, delivered=True, held=held)
+                    self.assertEqual(("host", operation) in order, started)
+                    self.assertEqual(order[-1], ("page", "answer"))
+
 
 @unittest.skipUnless(NODE, "Node.js required to run the script")
 class EventScriptTests(unittest.TestCase):
-    def run_in(self, origin: str, message: dict[str, Any]) -> dict[str, Any]:
+    def run_in(
+        self, origin: str, message: dict[str, Any], takes: bool = True, ready: str = "complete"
+    ) -> dict[str, Any]:
         assert NODE
         script = port.event_script(ORIGIN, message)
         self.assertTrue(script.isascii())
         done = subprocess.run(
             [NODE, "-e", RUNNER],
-            input=json.dumps([script, origin]),
+            input=json.dumps([script, origin, takes, ready]),
             capture_output=True,
             encoding="utf-8",
             check=True,
@@ -265,11 +318,29 @@ class EventScriptTests(unittest.TestCase):
                 self.assertEqual(event, FIXTURE["event"])
                 self.assertEqual(json.loads(detail), message)
 
+    def test_a_message_nobody_waits_for_does_not_count_as_delivered(self):
+        result = self.run_in(ORIGIN, FIXTURE["messages"]["accepted"], takes=False)
+        self.assertEqual(result["value"], "unheard")
+        self.assertEqual(len(result["heard"]), 1)
+
+    def test_a_greeting_waits_for_the_scripts_of_a_page_that_is_still_loading(self):
+        messages = FIXTURE["messages"]
+        for ready in ("loading", "interactive"):
+            with self.subTest(ready=ready):
+                result = self.run_in(ORIGIN, messages["greeting"], ready=ready)
+                self.assertEqual((result["value"], result["early"]), ("later", 0))
+                self.assertEqual(json.loads(result["heard"][0][1]), messages["greeting"])
+                # An answer goes to a page that has asked, so its scripts have run.
+                result = self.run_in(ORIGIN, messages["answer"], ready=ready)
+                self.assertEqual((result["value"], result["early"]), ("delivered", 1))
+
     def test_a_page_of_another_origin_hears_nothing(self):
         for origin in ("http://127.0.0.1:8844", "http://localhost:8843", "null", f"{ORIGIN}.evil"):
             for message in FIXTURE["messages"].values():
                 with self.subTest(origin=origin, kind=message["kind"]):
-                    self.assertEqual(self.run_in(origin, message), {"value": None, "heard": []})
+                    self.assertEqual(
+                        self.run_in(origin, message), {"value": None, "heard": [], "early": 0}
+                    )
 
 
 class FixtureTests(PortCase):

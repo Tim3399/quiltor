@@ -1,0 +1,64 @@
+import { labelFindings } from "./support/label-legibility";
+import { expect, test } from "./support/transient-network";
+
+// The check of T-373 has to turn red: one page of its own with each fault, and one without.
+
+const box = "position:absolute;white-space:nowrap;font:16px sans-serif";
+
+const cases: [string, string, RegExp][] = [
+  [
+    "a truncated label",
+    `<div style="${box};width:40px;overflow:hidden;text-overflow:ellipsis">Nordhafen am Meer</div>`,
+    /^truncated: "Nordhafen am Meer"/,
+  ],
+  [
+    "a label cut by its container",
+    `<div style="${box};width:40px;overflow:hidden"><span>Nordhafen am Meer</span></div>`,
+    /^cut: "Nordhafen am Meer" in span by div/,
+  ],
+  [
+    "a label cut by the window",
+    `<span style="${box};left:calc(100vw - 30px)">Nordhafen am Meer</span>`,
+    /^cut: .* by the window$/,
+  ],
+  [
+    "a covered label",
+    `<span style="${box}">Nordhafen</span><div style="position:absolute;inset:0;background:#000"></div>`,
+    /^covered: "Nordhafen" in span by div$/,
+  ],
+  [
+    "two labels on each other",
+    `<span style="${box}">Nordhafen</span><span style="${box};left:12px">Salzmarkt</span>`,
+    /^overlap: /,
+  ],
+  ["a view without a label", "<div></div>", /^empty: /],
+  [
+    "a title on a label that may not be shortened",
+    `<div title="Nordhafen am Meer" style="${box};width:40px;overflow:hidden">Nordhafen am Meer</div>`,
+    /^truncated: /,
+  ],
+];
+
+for (const [name, body, expected] of cases) {
+  test(`the label check reports ${name}`, async ({ page }) => {
+    await page.setContent(body);
+    const found = await labelFindings(page);
+    expect(
+      found.some((line) => expected.test(line)),
+      found.join("\n"),
+    ).toBe(true);
+  });
+}
+
+test("the label check passes what can be read", async ({ page }) => {
+  await page.setContent(`
+    <span style="${box}">Nordhafen</span>
+    <div style="${box};top:40px;width:60px;height:20px;overflow:auto"><span>Salzmarkt am Meer</span></div>
+    <div class="story-node" style="${box};top:80px">
+      <strong title="Leuchtturmklippe" style="display:block;width:50px;overflow:hidden">
+        <span class="node-name" style="display:block;overflow:hidden">Leuchtturmklippe</span>
+      </strong>
+    </div>
+  `);
+  expect(await labelFindings(page)).toEqual([]);
+});

@@ -7,9 +7,11 @@ export interface Written {
 // Rises over a whole test file, as the client keeps the highest number it has seen.
 let number = 0;
 
-/** Sends a message to the page as the desktop host does (`port.py`, `event_script`). */
-export function tellPage(message: unknown): void {
-  window.dispatchEvent(new CustomEvent("quiltor:native", { detail: JSON.stringify(message) }));
+/** Sends a message to the page as the desktop host does (`port.py`, `event_script`); says whether
+ * a request in the page still waited for it. */
+export function tellPage(message: unknown): boolean {
+  const detail = JSON.stringify(message);
+  return !window.dispatchEvent(new CustomEvent("quiltor:native", { cancelable: true, detail }));
 }
 
 export function nextGreeting(): { number: number; key: string } {

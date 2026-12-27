@@ -63,7 +63,7 @@ from quiltor.application.backups import (
 )
 from quiltor.application.backups.types import RemoteAccount, RemoteWorld
 from quiltor.application.synchronization.errors import SyncGatewayFailure
-from quiltor.domain.json_values import MAX_SAFE_INTEGER
+from quiltor.domain.json_values import MAX_SAFE_INTEGER, as_object
 from quiltor.infrastructure.no_redirect import NoRedirect
 
 TIMEOUT_METADATA = 15
@@ -217,7 +217,7 @@ def _request(
                 raise SyncGatewayFailure(
                     code,
                     status=exc.code,
-                    head=cast(SyncHead, head) if isinstance(head, dict) else None,
+                    head=as_object(head),
                 ) from exc
         if absent_ok and exc.code == 404:
             return b""
@@ -273,7 +273,7 @@ def _sync_json_request(
         raise SyncGatewayFailure(
             code,
             status=exc.code,
-            head=cast(SyncHead, head) if isinstance(head, dict) else None,
+            head=as_object(head),
         ) from exc
     except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
         raise SyncGatewayFailure("sync.unavailable", status=502) from exc

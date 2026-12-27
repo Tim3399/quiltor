@@ -9,7 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
@@ -17,6 +17,7 @@ import _isolation  # noqa: F401
 from quiltor.application.backup_manifest import (
     BackupContractError,
     SnapshotManifest,
+    SyncHead,
     _validate_logical_path,
     portable_name,
 )
@@ -963,7 +964,7 @@ class CloudPullTests(RemoteCase):
             "author",
             self.authorization,
             "use-remote",
-            expected_generation=status["remote"]["generation"],
+            expected_generation=cast(SyncHead, status["remote"])["generation"],
             expected_local_fingerprint=status["localFingerprint"],
         )
 

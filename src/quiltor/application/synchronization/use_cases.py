@@ -342,10 +342,13 @@ class SynchronizationUseCases:
     def _answer(
         compared: _Comparison,
         *,
+        refused_with: Mapping[str, object] | None = None,
         reload_required: bool | None = None,
         local_snapshot_id: str | None = None,
         warnings: Sequence[SyncWarning] = (),
     ) -> SyncAnswer:
+        """`refused_with`: the head a server sent with its refusal, unchecked, in place of the
+        one the comparison read."""
         saved = compared.saved
         result: SyncAnswer = {
             "ok": True,
@@ -355,7 +358,7 @@ class SynchronizationUseCases:
             "state": compared.state,
             "localFingerprint": compared.local,
             "baseGeneration": saved.get("baseGeneration") if saved else None,
-            "remote": compared.head,
+            "remote": compared.head if refused_with is None else refused_with,
             "lastSyncedAt": saved.get("lastSyncedAt") if saved else None,
             "account": compared.account,
         }
@@ -445,7 +448,8 @@ class SynchronizationUseCases:
                 raise
             saved = self._saved_state(compared.context, compared.account_id)
             return self._answer(
-                replace(compared, head=exc.head, saved=saved, state="conflict"),
+                replace(compared, saved=saved, state="conflict"),
+                refused_with=exc.head,
                 reload_required=False,
             )
 
