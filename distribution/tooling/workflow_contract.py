@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import path_filter
 from browser_payload_digest import load_contract as load_browser_payload_contract
@@ -1334,7 +1334,7 @@ FILTERED_JOBS = {
 # required checks: browser-e2e does not need them, so "not asked for" is a skip by design and
 # never reaches the gate. Each is a call of another workflow, started by a boolean
 # workflow_dispatch input with default false that workflow_call does not offer.
-OPTIONAL_JOBS = {
+OPTIONAL_JOBS: dict[str, dict[str, Any]] = {
     "llama-conformance": {
         "input": "llama_conformance",
         "body": (
@@ -1346,6 +1346,22 @@ OPTIONAL_JOBS = {
             "    with:\n"
             "      spike: ${{ inputs.llama_spike == true }}\n"
         ),
+        "workflow": "llama-conformance.yml",
+        "options": ("spike",),
+        "check": (
+            "      - name: Run the conformance suite against llama-server ${{ matrix.release }}\n"
+            "        env:\n"
+            "          RELEASE: ${{ matrix.release }}\n"
+            "          SPIKE: ${{ inputs.spike }}\n"
+            "        run: |\n"
+            '          args=(--release "$RELEASE" --artifact '
+            '"$RUNNER_TEMP/llama-answers-$RELEASE.jsonl")\n'
+            '          if [ "$SPIKE" = "true" ]; then\n'
+            "            args+=(--spike)\n"
+            "          fi\n"
+            '          python tools/ci/llama_conformance.py "${args[@]}"'
+        ),
+        "upload": "          path: ${{ runner.temp }}/llama-answers-${{ matrix.release }}.jsonl",
     },
 }
 CLIENT_STEPS = ("Unit tests", "Type-check and build", "dist/ matches the sources")
@@ -1707,6 +1723,50 @@ def validate_optional_jobs(workflow: str, jobs: dict[str, str]) -> None:
             re.MULTILINE,
         ):
             raise WorkflowContractError(f"browser-e2e may not need the optional job {name}")
+
+
+def validate_on_request_workflows(sources: dict[Path, str]) -> None:
+    """
+    What an optional job of test.yml calls stays harmless and still checks something (T-284).
+
+    test.yml holds the call word for word; this holds the workflow behind it: every option is a
+    boolean that is off by default, it reads the repository and holds no token or secret, it
+    keeps no cache another run could take, its check runs unconditionally and word for word, and
+    its one upload takes exactly the named file.
+    """
+
+    for name, spec in OPTIONAL_JOBS.items():
+        file = spec["workflow"]
+        source = sources[WORKFLOW_ROOT / file]
+        if f"uses: ./.github/workflows/{file} " not in spec["body"]:
+            raise WorkflowContractError(f"OPTIONAL_JOBS[{name}] does not call {file}")
+        for trigger in ("workflow_dispatch", "workflow_call"):
+            inputs = _trigger_inputs(source, trigger)
+            declared = re.findall(r"^      ([a-z_]+):$", inputs, re.MULTILINE)
+            if declared != list(spec["options"]) or not all(
+                _is_boolean_input(inputs, option, "false") for option in declared
+            ):
+                raise WorkflowContractError(
+                    f"{file} {trigger} may offer only boolean inputs that are off by default: "
+                    + (", ".join(spec["options"]) or "none")
+                )
+        code = re.sub(r"^\s*#.*$", "", source, flags=re.MULTILINE)
+        if _workflow_permissions(source) != {"contents": "read"} or re.search(
+            r"^ +permissions:", code, re.MULTILINE
+        ):
+            raise WorkflowContractError(f"{file} must hold exactly permissions: contents: read")
+        if re.search(r"\bsecrets\b|github\.token|GITHUB_TOKEN|GH_TOKEN", code):
+            raise WorkflowContractError(f"{file} may read no token and no secret")
+        if re.search(r"actions/cache|^\s+cache:", code, re.MULTILINE):
+            raise WorkflowContractError(f"{file} may keep no cache")
+        steps = [_without_comments(step) for _, job in _job_blocks(source) for step in _steps(job)]
+        if steps.count(spec["check"]) != 1 or "continue-on-error" in code:
+            raise WorkflowContractError(
+                f"{file} must run its check once, exactly:\n{spec['check']}"
+            )
+        uploads = [step for step in steps if "actions/upload-artifact@" in step]
+        if len(uploads) != 1 or not uploads[0].endswith("\n" + spec["upload"]):
+            raise WorkflowContractError(f"{file} may upload exactly:\n{spec['upload']}")
 
 
 CHECK_RUNNER = "node tools/dev/run-check.mjs"
@@ -3546,6 +3606,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_windows_playwright_install(sources)
         validate_full_matrix_switch(sources)
         validate_path_filter(sources)
+        validate_on_request_workflows(sources)
         validate_frontend_gates_once(sources)
         validate_contract_steps(sources)
         validate_preflight_coverage(sources)

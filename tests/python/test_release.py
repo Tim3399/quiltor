@@ -3862,6 +3862,60 @@ class PathFilterContractTests(unittest.TestCase):
                 ):
                     workflow_contract.validate_path_filter(mutated)
 
+    def test_what_an_optional_job_calls_stays_harmless_and_still_checks(self):
+        """T-284: the six ways past the contract on the call, tried on the called workflow."""
+        sources = workflow_contract._workflow_sources()
+        path = TEST_WORKFLOW.parent / "llama-conformance.yml"
+        source = sources[path]
+        run = '          python tools/ci/llama_conformance.py "${args[@]}"\n'
+        read = "permissions:\n  contents: read\n"
+        for name, original, replacement, error in (
+            ("an option on by default", "default: false", "default: true", "off by default"),
+            ("an option that is no boolean", "type: boolean", "type: string", "off by default"),
+            ("a wider permission", read, read + "  id-token: write\n", "contents: read"),
+            (
+                "a wider permission on the job",
+                "    timeout-minutes: 30\n",
+                "    timeout-minutes: 30\n    permissions:\n      contents: write\n",
+                "contents: read",
+            ),
+            (
+                "a token",
+                "          SPIKE: ${{ inputs.spike }}\n",
+                "          SPIKE: ${{ inputs.spike }}\n          T: ${{ github.token }}\n",
+                "no token",
+            ),
+            (
+                "another upload path",
+                "/llama-answers-${{ matrix.release }}.jsonl",
+                "/**",
+                "may upload exactly",
+            ),
+            ("a check that cannot fail", run, run.rstrip() + " || true\n", "run its check once"),
+            ("no check", run, "          true\n", "run its check once"),
+            (
+                "a check under a condition",
+                "      - name: Run the conformance suite against llama-server "
+                "${{ matrix.release }}\n",
+                "      - name: Run the conformance suite against llama-server "
+                "${{ matrix.release }}\n        if: inputs.spike\n",
+                "run its check once",
+            ),
+            (
+                "a cache",
+                '          python-version: "3.12.10"\n',
+                '          python-version: "3.12.10"\n          cache: pip\n',
+                "no cache",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(original, source)
+                mutated = {**sources, path: source.replace(original, replacement, 1)}
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, re.escape(error)
+                ):
+                    workflow_contract.validate_on_request_workflows(mutated)
+
     def test_a_red_frontend_fails_the_gate_beside_green_browsers(self):
         """T-46: the browsers no longer wait for frontend; the real gate script still fails."""
         code, output, _ = run_gate_script(self.workflow, gate_values("true"))
