@@ -685,11 +685,11 @@ export function usePlaceCanvas({
       const zoom = instance.getZoom();
       setViewportZoom(zoom);
       setZoomTier(semanticZoomTier(zoom));
-      bounds.startAt(zoom);
+      bounds.openedAt(zoom);
     },
     onMove: (viewport) => {
       const zoom = roundedBoardZoom(viewport.zoom, 10_000);
-      bounds.moveTo(zoom);
+      bounds.zoomReached(zoom);
       setViewportZoom((current) => (current === zoom ? current : zoom));
       setZoomTier((current) => {
         const next = semanticZoomTier(zoom);

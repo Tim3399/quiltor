@@ -79,11 +79,11 @@ export function useMapBounds(ground: LevelRect | undefined) {
     translateExtent,
     edgeReached: edgeArrival && edgeExists,
     /** The zoom the view opens with. */
-    startAt: (zoom: number) => {
+    openedAt: (zoom: number) => {
       wasAtEdge.current = atMapEdge(zoom, minZoom);
     },
     /** The zoom a gesture, or a fit, has brought the view to. */
-    moveTo: (zoom: number) => {
+    zoomReached: (zoom: number) => {
       const atEdge = atMapEdge(zoom, minZoom);
       if (atEdge && !wasAtEdge.current && !fitting.current) setEdgeArrival(true);
       if (!atEdge) setEdgeArrival(false);

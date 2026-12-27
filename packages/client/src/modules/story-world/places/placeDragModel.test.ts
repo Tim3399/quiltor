@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { cardPositionAtPointer, dragClientPoint, placeDropFrame } from "./placeDragModel";
+import type { FigureNode, FigureState } from "../model";
+import {
+  cardPositionAtPointer,
+  dragClientPoint,
+  placeDropFrame,
+  placesAfterDrop,
+} from "./placeDragModel";
 
 describe("place drag pointer geometry", () => {
   it("uses the pointer as the centre for every measured card size", () => {
@@ -49,5 +55,43 @@ describe("place drag pointer geometry", () => {
         pin: false,
       }),
     ).toEqual({ position: { x: 380, y: 222 }, size: { width: 200, height: 96 } });
+  });
+});
+
+describe("a drop on a level that is a picture itself", () => {
+  const ground = { x: 0, y: 0, width: 1000, height: 500 };
+  const card: FigureNode = {
+    id: "hafen",
+    name: "Hafen",
+    type: "ort",
+    x: 0,
+    y: 0,
+    parentPlaceId: "bucht",
+    mapU: 0.1,
+    mapV: 0.1,
+  };
+  const state: FigureState = { nodes: [card], edges: [] };
+  const onPicture = {
+    levelId: "bucht",
+    levelGround: ground,
+    openMapIds: new Set<string>(),
+    grid: 0,
+  };
+  const measured = { width: 200, height: 100 };
+
+  it("reads the position of a card without a pointer as its centre, not its corner", () => {
+    // Let go by an arrow key: the card is drawn around its anchor, so that is what is reported.
+    const next = placesAfterDrop(
+      state,
+      { id: "hafen", position: { x: 500, y: 250 }, measured },
+      onPicture,
+    );
+    expect(next.nodes[0]).toEqual({ ...card, mapU: 0.5, mapV: 0.5 });
+  });
+
+  it("hands the same state back where the card has not moved", () => {
+    expect(
+      placesAfterDrop(state, { id: "hafen", position: { x: 100, y: 50 }, measured }, onPicture),
+    ).toBe(state);
   });
 });

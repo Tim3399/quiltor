@@ -13,7 +13,6 @@ import {
   placementForDrop,
   placesOnLevel,
   scaleForLevel,
-  scaleForPair,
   scaleForPoints,
   spreadAnchor,
   wouldCycle,
@@ -145,19 +144,22 @@ describe("place levels", () => {
       place("neapel"),
     ];
 
+    const between = (nodes: FigureNode[], first: FigureNode, second: FigureNode) =>
+      scaleForPoints(nodes, [], { place: first }, { place: second }, kilometres);
+
     it("uses the expanded place's own scale for two points inside it", () => {
-      expect(scaleForPair(scaled, scaled[1], scaled[2], kilometres)).toEqual(metres);
+      expect(between(scaled, scaled[1], scaled[2])).toEqual(metres);
     });
 
     it("uses the level's scale when the points do not share a host", () => {
-      expect(scaleForPair(scaled, scaled[1], scaled[3], kilometres)).toEqual(kilometres);
+      expect(between(scaled, scaled[1], scaled[3])).toEqual(kilometres);
     });
 
     it("uses the level's scale when the shared host is not expanded", () => {
       const collapsed = scaled.map((node) =>
         node.id === "rom" ? { ...node, mapExpanded: false } : node,
       );
-      expect(scaleForPair(collapsed, collapsed[1], collapsed[2], kilometres)).toEqual(kilometres);
+      expect(between(collapsed, collapsed[1], collapsed[2])).toEqual(kilometres);
     });
 
     it("falls back to the world scale for a level that declares none", () => {

@@ -478,6 +478,37 @@ describe("NoteEditor", () => {
     expect(screen.queryByRole("listbox", { name: "Referenz auswählen" })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["ArrowUp from the first to the last", ["ArrowUp"], "Turm"],
+    ["ArrowUp back to the one before", ["ArrowDown", "ArrowDown", "ArrowUp"], "Burg"],
+    ["ArrowDown past the last to the first", ["ArrowDown", "ArrowDown", "ArrowDown"], "Hafen"],
+  ])("goes through the offered references with %s", async (_, keys, taken) => {
+    const tower = {
+      ...castle,
+      id: "place:tower",
+      target: { kind: "place" as const, id: "tower" },
+      label: "Turm",
+    };
+    renderNote(
+      <NoteEditor
+        owner={{ kind: "chapter", id: "c1" }}
+        label="Notiz"
+        value=""
+        onChange={vi.fn()}
+      />,
+      [harbour, castle, tower],
+    );
+    const textbox = screen.getByRole("textbox", { name: "Notiz" });
+    const view = editorViewOf(textbox);
+    act(() => view.focus());
+    replaceText(view, "@");
+    expect(await screen.findByRole("listbox", { name: "Referenz auswählen" })).toBeVisible();
+
+    for (const key of [...keys, "Enter"]) fireEvent.keyDown(textbox, { key });
+
+    expect(view.state.doc.toString()).toBe(taken);
+  });
+
   it("takes the offered reference with Tab as with Enter", async () => {
     renderNote(
       <NoteEditor
