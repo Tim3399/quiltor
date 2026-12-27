@@ -143,7 +143,10 @@ export function StyleInspectorPanel({
       )}
       {style.unfinished && !checking && phase !== "error" && (
         <Alert tone="warning" role="status">
-          {t("styleUnfinished", style.unfinished)}
+          {t("styleUnfinished", {
+            checked: style.unfinished.checked,
+            total: style.unfinished.total,
+          })}
         </Alert>
       )}
       {style.outdated && !checking && <p className="style-note muted">{t("styleOutdated")}</p>}
