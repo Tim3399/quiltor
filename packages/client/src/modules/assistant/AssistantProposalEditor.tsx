@@ -77,6 +77,23 @@ export function AssistantProposalEditor({
       ),
     );
 
+  const elementField = (value: string, onChange: (elementId: string) => void) => (
+    <SelectionField
+      label={t("proposalElement")}
+      value={value}
+      options={nodes}
+      onChange={onChange}
+    />
+  );
+  const momentField = (value: string, onChange: (momentId: string) => void) => (
+    <SelectionField
+      label={t("proposalMoment")}
+      value={value}
+      options={moments}
+      onChange={onChange}
+    />
+  );
+
   // On compact viewports the editor is portalled to the body, so it is its own modal above
   // the assistant sheet. Rendered inside that sheet, it was made inert together with it:
   // the overlay focus obscures every earlier modal, and the sheet contained the editor.
@@ -90,15 +107,12 @@ export function AssistantProposalEditor({
             {textField(t("proposalName"), draft.element.name, (name) =>
               setDraft({ ...draft, element: { ...draft.element, name } }),
             )}
-            <div className="assistant-edit-field">
-              <span>{t("proposalElement")}</span>
-              <ListboxSelect
-                label={t("proposalElement")}
-                value={draft.element.type || "person"}
-                options={ELEMENT_TYPES.map((value) => ({ value, label: value }))}
-                onChange={(type) => setDraft({ ...draft, element: { ...draft.element, type } })}
-              />
-            </div>
+            <SelectionField
+              label={t("proposalElement")}
+              value={draft.element.type || "person"}
+              options={ELEMENT_TYPES.map((value) => ({ value, label: value }))}
+              onChange={(type) => setDraft({ ...draft, element: { ...draft.element, type } })}
+            />
             {textField(t("proposalLabel"), draft.element.label, (label) =>
               setDraft({ ...draft, element: { ...draft.element, label } }),
             )}
@@ -191,12 +205,7 @@ export function AssistantProposalEditor({
               options={relationships}
               onChange={(relationshipId) => setDraft({ ...draft, relationshipId })}
             />
-            <SelectionField
-              label={t("proposalMoment")}
-              value={draft.momentId}
-              options={moments}
-              onChange={(momentId) => setDraft({ ...draft, momentId })}
-            />
+            {momentField(draft.momentId, (momentId) => setDraft({ ...draft, momentId }))}
             {textField(t("proposalLabel"), draft.patch.label, (label) =>
               setDraft({ ...draft, patch: { ...draft.patch, label } }),
             )}
@@ -204,42 +213,23 @@ export function AssistantProposalEditor({
         )}
         {draft.kind === "mark_deceased" && (
           <>
-            <SelectionField
-              label={t("proposalElement")}
-              value={draft.elementId}
-              options={nodes}
-              onChange={(elementId) => setDraft({ ...draft, elementId })}
-            />
-            <SelectionField
-              label={t("proposalMoment")}
-              value={draft.momentId}
-              options={moments}
-              onChange={(momentId) => setDraft({ ...draft, momentId })}
-            />
+            {elementField(draft.elementId, (elementId) => setDraft({ ...draft, elementId }))}
+            {momentField(draft.momentId, (momentId) => setDraft({ ...draft, momentId }))}
           </>
         )}
         {draft.kind === "set_presence" && (
           <>
-            <SelectionField
-              label={t("proposalElement")}
-              value={draft.elementId}
-              options={nodes}
-              onChange={(elementId) => setDraft({ ...draft, elementId })}
-            />
+            {elementField(draft.elementId, (elementId) => setDraft({ ...draft, elementId }))}
             <SelectionField
               label={t("proposalPlace")}
               value={draft.placeId}
               options={places}
               onChange={(placeId) => setDraft({ ...draft, placeId })}
             />
-            {!!moments.length && (
-              <SelectionField
-                label={t("proposalMoment")}
-                value={draft.momentId || moments[0].value}
-                options={moments}
-                onChange={(momentId) => setDraft({ ...draft, momentId })}
-              />
-            )}
+            {!!moments.length &&
+              momentField(draft.momentId || moments[0].value, (momentId) =>
+                setDraft({ ...draft, momentId }),
+              )}
           </>
         )}
         <div className="assistant-edit-actions">
@@ -260,16 +250,16 @@ export function AssistantProposalEditor({
   return insideSheet ? createPortal(editor, document.body) : editor;
 }
 
-function SelectionField({
+function SelectionField<Value extends string>({
   label,
   value,
   options,
   onChange,
 }: {
   label: string;
-  value: string;
-  options: Array<{ value: string; label: string }>;
-  onChange: (value: string) => void;
+  value: Value;
+  options: Array<{ value: Value; label: string }>;
+  onChange: (value: Value) => void;
 }) {
   return (
     <div className="assistant-edit-field">
