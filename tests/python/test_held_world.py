@@ -231,6 +231,32 @@ class HeldWorldTests(_World, unittest.TestCase):
         _, answer, _ = self.server.json("GET", "/api/worlds/trash")
         return {world["id"]: world for world in answer["worlds"]}
 
+    def _tear_the_file_its_log_makes_whole(self) -> tuple[bytes, bytes]:
+        """Stop in a checkpoint: a page of the file is broken, and its log still holds it."""
+        live = connect(self.database)
+        try:
+            live.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            live.execute("PRAGMA wal_autocheckpoint = 0")
+            root, size = (
+                live.execute("SELECT rootpage FROM sqlite_master WHERE name='meta'").fetchone()[0],
+                live.execute("PRAGMA page_size").fetchone()[0],
+            )
+            with live:
+                live.execute("UPDATE chapters SET body=?", (LOGGED,))
+                for number in range(300):
+                    live.execute(
+                        "INSERT INTO meta(key,value) VALUES(?,?)", (f"x{number}", "y" * 60)
+                    )
+                live.execute("UPDATE meta SET value=value||''")
+            file = bytearray(self.database.read_bytes())
+            log = Path(f"{self.database}-wal").read_bytes()
+        finally:
+            live.close()
+        file[(root - 1) * size : root * size] = b"\xff" * size
+        self.database.write_bytes(file)
+        Path(f"{self.database}-wal").write_bytes(log)
+        return bytes(file), log
+
     def _assert_sound(self, text: str) -> None:
         listed = self._listed()[self.world]
         self.assertEqual(
@@ -571,32 +597,11 @@ class HeldWorldTests(_World, unittest.TestCase):
 
     def test_a_main_file_torn_while_its_log_was_written_back_is_sound_with_the_log(self) -> None:
         """What stopping in a checkpoint leaves. Reading it changes neither file nor log."""
-        live = connect(self.database)
-        try:
-            live.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            live.execute("PRAGMA wal_autocheckpoint = 0")
-            root, size = (
-                live.execute("SELECT rootpage FROM sqlite_master WHERE name='meta'").fetchone()[0],
-                live.execute("PRAGMA page_size").fetchone()[0],
-            )
-            with live:
-                live.execute("UPDATE chapters SET body=?", (LOGGED,))
-                for number in range(300):
-                    live.execute(
-                        "INSERT INTO meta(key,value) VALUES(?,?)", (f"x{number}", "y" * 60)
-                    )
-                live.execute("UPDATE meta SET value=value||''")
-            file = bytearray(self.database.read_bytes())
-            log = Path(f"{self.database}-wal").read_bytes()
-        finally:
-            live.close()
-        file[(root - 1) * size : root * size] = b"\xff" * size
-        self.database.write_bytes(file)
-        Path(f"{self.database}-wal").write_bytes(log)
+        file, log = self._tear_the_file_its_log_makes_whole()
         self.assertIsNone(damaged_worlds.damage_state(self.world, self.paths))
         self.assertEqual(self._purge()[0], 404)
         self._listed()
-        self.assertEqual(self.database.read_bytes(), bytes(file))
+        self.assertEqual(self.database.read_bytes(), file)
         self.assertEqual(Path(f"{self.database}-wal").read_bytes(), log)
         self._assert_sound(LOGGED)
 
@@ -855,20 +860,15 @@ class HeldWorldTests(_World, unittest.TestCase):
                 self._assert_sound(LOGGED)
                 self.assertFalse(Path(f"{aside}-wal").exists())
 
-    def test_two_logs_with_content_keep_a_sound_file_aside(self) -> None:
-        """T-604, neighbour: neither log may be replaced by the other."""
-        self._leave_text_in_the_log()
+    def test_a_torn_file_with_an_empty_log_beside_it_gets_the_one_left_at_the_place(self) -> None:
+        """T-604: judged without its log, a whole world would be listed as damaged."""
+        self._tear_the_file_its_log_makes_whole()
         folder = self.backups / "damaged"
         folder.mkdir(parents=True, exist_ok=True)
         aside = folder / "world-20260101-000000-000000.sqlite3"
         shutil.move(self.database, aside)
-        log = Path(f"{self.database}-wal").read_bytes()
-        Path(f"{aside}-wal").write_bytes(log)
-        stray = b"Y: another log. " * 40
-        Path(f"{self.database}-wal").write_bytes(stray)
-        self.assertEqual(set_aside.aside_state(self.world, self.paths), "held")
-        self.assertEqual(Path(f"{self.database}-wal").read_bytes(), stray)
-        self.assertEqual(Path(f"{aside}-wal").read_bytes(), log)
+        Path(f"{aside}-wal").write_bytes(b"")
+        self._assert_sound(LOGGED)
 
     def test_an_empty_log_put_aside_never_replaces_the_one_at_the_place(self) -> None:
         self._leave_text_in_the_log()
