@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { GardenSlot } from "./GardenSlot";
 
@@ -10,6 +10,13 @@ vi.mock("../../modules/garden", async (original) => {
 });
 
 afterEach(cleanup);
+// Read ahead: how long the test runner takes for the files is not what is tested here.
+beforeAll(async () => {
+  await Promise.all([
+    import("../../modules/garden/SmallGarden"),
+    import("../../modules/garden/GardenDialog"),
+  ]);
+}, 60_000);
 
 const garden = {
   grown: 1,

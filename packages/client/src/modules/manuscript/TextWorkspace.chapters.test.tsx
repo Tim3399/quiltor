@@ -88,7 +88,7 @@ describe("TextWorkspace chapter binder", () => {
     });
     const garden = within(view.container).getByText("garden");
     expect(garden.nextElementSibling).toHaveTextContent("Papierkorb");
-    expect(garden.previousElementSibling).toHaveTextContent("Hafen");
+    expect(garden.previousElementSibling).toHaveTextContent("Prolog");
     fireEvent.click(within(view.container).getByRole("button", { name: "Weitere Aktionen" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Schreibgarten" }));
     expect(onOpenGarden).toHaveBeenCalledOnce();
