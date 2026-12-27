@@ -7,12 +7,14 @@ twice shows.
 
 from __future__ import annotations
 
+import itertools
 import json
 import sqlite3
 import tempfile
 import threading
 import unittest
 from contextlib import closing
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -493,6 +495,16 @@ class BoundTests(ResumeTestCase):
         limit = patch.object(assistant_jobs, "MAX_ENDED_BYTES", self.LIMIT)
         limit.start()
         self.addCleanup(limit.stop)
+        # One step on per call: Windows' clock can give two ends the same time (F-N20s10-4).
+        start = datetime.now(UTC)
+        steps = itertools.count()
+        clock = patch.object(
+            assistant_jobs,
+            "_now",
+            lambda: (start + timedelta(seconds=next(steps))).isoformat(),
+        )
+        clock.start()
+        self.addCleanup(clock.stop)
         self.store = AssistantJobStore(self.path)
 
     def running(self, owner: str) -> str:
