@@ -21,7 +21,7 @@ from quiltor.application.backups import (
     SnapshotHistory,
     WorldBackupContext,
 )
-from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES
+from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES, remote_kind
 from quiltor.application.document_wire_v1 import (
     DocumentKind,
     InvalidDocumentWireV1,
@@ -530,6 +530,7 @@ class SynchronizationUseCases:
         _documents, cached_blobs, target_fingerprint = self._validated_remote_documents(
             context, entry, authorization
         )
+        kind = remote_kind(self._remote, context, entry, authorization)
         # Recheck before any local mutation. A newer remote head must be surfaced,
         # while the selected immutable snapshot remains available for preview.
         current_head = self._remote.sync_head(context, authorization)
@@ -586,6 +587,7 @@ class SynchronizationUseCases:
                         database, owner_sub, previous_revisions
                     ),
                 )
+                self._history.adopt_label(context, snapshot_id, kind)
                 self._refresh_mirrors(context)
                 restored_context = replace(context, title=str(entry.get("title", context.title)))
                 local = self.fingerprint(restored_context)

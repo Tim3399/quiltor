@@ -7,6 +7,8 @@ easy. services/backup-server/ is a working reference implementation of exactly t
     GET    {base}/v1/worlds                             worlds held for this account
     PUT    {base}/v1/worlds/{world}/blobs/{sha256}      raw bytes, idempotent
     PUT    {base}/v1/worlds/{world}/snapshots/{id}      the manifest, as JSON
+    PUT    {base}/v1/worlds/{world}/labels/{id}         {"id", "kind"}; optional, written once
+    GET    {base}/v1/worlds/{world}/labels/{id}         the label, 404 where there is none
     GET    {base}/v1/worlds/{world}/snapshots           list of manifests
     GET    {base}/v1/worlds/{world}/blobs/{sha256}      raw bytes
 
@@ -401,6 +403,38 @@ def push(
         TIMEOUT_METADATA,
         authorization,
     )
+
+
+def put_label(ctx: Any, snapshot_id: str, kind: str, authorization: BackupAuthorization) -> None:
+    """Tell the endpoint who named a pushed snapshot (T-163). An endpoint from before labels
+    refuses the path; the caller goes on without."""
+    _request(
+        "PUT",
+        _base(ctx),
+        f"/v1/worlds/{ctx.root.name}/labels/{snapshot_id}",
+        json.dumps({"id": snapshot_id, "kind": kind}).encode("utf-8"),
+        "application/json",
+        TIMEOUT_METADATA,
+        authorization,
+    )
+
+
+def label(ctx: Any, snapshot_id: str, authorization: BackupAuthorization) -> str:
+    """The kind the endpoint holds for a snapshot; raises where it holds none."""
+    body = _request(
+        "GET",
+        _base(ctx),
+        f"/v1/worlds/{ctx.root.name}/labels/{snapshot_id}",
+        None,
+        "",
+        TIMEOUT_METADATA,
+        authorization,
+    )
+    parsed = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
+    kind = parsed.get("kind") if type(parsed) is dict else None
+    if type(kind) is not str:
+        raise BackupServerAnswer("Backup endpoint returned an invalid label.")
+    return kind
 
 
 def existing_blobs(ctx: Any, authorization: BackupAuthorization) -> list[str]:

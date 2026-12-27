@@ -97,6 +97,15 @@ class _Remote:
         self.lose_next_cas_response = False
         self.on_push: Callable[[], None] | None = None
         self.on_fetch: Callable[[], None] | None = None
+        self.labels: dict[str, str] = {}
+
+    def put_label(self, context, snapshot_id, kind, authorization):
+        del context, authorization
+        self.labels.setdefault(snapshot_id, kind)
+
+    def label(self, context, snapshot_id, authorization):
+        del context, authorization
+        return self.labels[snapshot_id]
 
     def default_endpoint(self):
         return "http://127.0.0.1:9911"
@@ -279,6 +288,54 @@ class CloudSyncApplicationTest(unittest.TestCase):
         self.assertGreater(
             self.documents.revision("manuscript", context_b.database), revision_before
         )
+
+    def _push_a_labelled_version(self):
+        """A version of device a that its stored name alone would not tell the kind of."""
+        context, service = self.devices["a"]
+        context.manuscripts.mkdir(parents=True, exist_ok=True)
+        (context.manuscripts / "01 - Chapter.md").write_text("Original", encoding="utf-8")
+        service._history.commit(context, "", False)
+        self._sync("a")
+        entry = service._history.entries(context)[-1]
+        self.assertEqual("changes", service._history.history(context)[0]["kind"])
+        return entry["id"]
+
+    def _kind_on_b(self, snapshot_id):
+        context, service = self.devices["b"]
+        return next(
+            item["kind"]
+            for item in service._history.history(context)
+            if item["hash"] == snapshot_id
+        )
+
+    def _pull_on_b(self):
+        context, service = self.devices["b"]
+        status = service.status(context, "owner", self.authorization)
+        self._sync(
+            "b",
+            "use-remote",
+            expected_generation=status["remote"]["generation"],
+            expected_local_fingerprint=status["localFingerprint"],
+        )
+
+    def test_the_second_device_reads_a_pulled_version_as_the_first_does(self):
+        snapshot_id = self._push_a_labelled_version()
+        self._pull_on_b()
+        self.assertEqual("changes", self._kind_on_b(snapshot_id))
+
+    def test_an_endpoint_without_labels_still_gives_the_version(self):
+        snapshot_id = self._push_a_labelled_version()
+        self.remote.labels.clear()
+        self._pull_on_b()
+        self.assertEqual("manual", self._kind_on_b(snapshot_id))
+
+    def test_a_label_of_this_device_is_not_replaced(self):
+        context, service = self.devices["b"]
+        snapshot_id = self._push_a_labelled_version()
+        service._history.adopt_label(context, snapshot_id, "automatic")
+        service._history.adopt_label(context, snapshot_id, "changes")
+        service._history.adopt_label(context, snapshot_id, "from-a-newer-quiltor")
+        self.assertEqual({snapshot_id: "automatic"}, service._history._labels(context))
 
     def _state_of(self, device):
         context, _ = self.devices[device]

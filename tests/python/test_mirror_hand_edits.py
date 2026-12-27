@@ -843,6 +843,30 @@ class RemoteCase(MirrorCase):
         self.assertEqual(self.hand_files(), {})
 
 
+class LabelOfARestoredServerVersion(RemoteCase):
+    """A version restored from the endpoint reads as it did where it was made (T-163)."""
+
+    def test_the_kind_the_endpoint_holds_is_recorded_here(self) -> None:
+        self.history.commit(self.context, "Cloud sync", push=False)
+        entry = self.history.entries(self.context)[-1]
+        self.remote.push(
+            self.context, entry, lambda d: self.history._read_blob(self.context, d), None
+        )
+        self.remote.labels[entry["id"]] = "manual"
+        for name in ("index.jsonl", "labels.jsonl"):
+            (self.context.root / name).unlink()
+
+        self.services.backups.restore_remote(
+            self.context.root.name,
+            "author",
+            entry["id"],
+            self.remote.default_endpoint(),
+            self.authorization,
+        )
+
+        self.assertEqual({entry["id"]: "manual"}, self.history._labels(self.context))
+
+
 class FirstRunBeforeARestoreTests(RemoteCase):
     """F-438-6: every restore adopts from the state before it, not only the local backup."""
 

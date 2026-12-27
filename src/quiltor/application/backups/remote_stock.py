@@ -51,6 +51,7 @@ class RemoteStock:
 
     entry: dict[str, Any]
     blobs: dict[str, bytes]
+    kind: str = ""
 
     def read(self, digest: str) -> bytes:
         """A file of the version. One gone from the history since it was fetched fails before
@@ -83,6 +84,19 @@ def pick_snapshot(available: list[dict[str, Any]], snapshot_id: str) -> dict[str
     return entry
 
 
+def remote_kind(
+    remote: RemoteBackupGateway,
+    context: WorldBackupContext,
+    entry: dict[str, Any],
+    authorization: BackupAuthorization,
+) -> str:
+    """Who named this version, as the endpoint has it; "" where it says nothing (T-163)."""
+    try:
+        return remote.label(context, str(entry["id"]), authorization)
+    except Exception:  # noqa: BLE001 - an endpoint without labels, or none for this version
+        return ""
+
+
 class RemoteVersions:
     def __init__(self, remote: RemoteBackupGateway, history: SnapshotHistory) -> None:
         self._remote = remote
@@ -100,7 +114,7 @@ class RemoteVersions:
             entry,
             lambda digest: self._remote.fetch_blob(context, digest, authorization),
         )
-        return RemoteStock(entry, blobs)
+        return RemoteStock(entry, blobs, remote_kind(self._remote, context, entry, authorization))
 
     def source(
         self,
@@ -108,12 +122,16 @@ class RemoteVersions:
         snapshot_id: str,
         authorization: BackupAuthorization | None,
         stock: RemoteStock | None,
-    ) -> tuple[dict[str, Any], Callable[[str], bytes]]:
+    ) -> tuple[dict[str, Any], Callable[[str], bytes], str]:
         """The version to restore and how to read its files: from `stock` without the
         network, else from the server."""
         if stock is not None:
-            return stock.entry, stock.read
+            return stock.entry, stock.read, stock.kind
         if authorization is None:
             raise BackupSnapshotNotFound(params={"operation": "restore"})
         entry = pick_snapshot(self._remote.snapshots(context, authorization), snapshot_id)
-        return entry, lambda digest: self._remote.fetch_blob(context, digest, authorization)
+        return (
+            entry,
+            lambda digest: self._remote.fetch_blob(context, digest, authorization),
+            remote_kind(self._remote, context, entry, authorization),
+        )

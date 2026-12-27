@@ -90,6 +90,8 @@ from quiltor.domain.json_values import MAX_SAFE_INTEGER
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 ACCESS_VALUES = frozenset({"read-write", "read-only"})
 MAX_SYNC_BYTES = 1024
+# Who named a snapshot (T-163). Any short lower-case word: a newer client may know more kinds.
+LABEL_KIND_RE = re.compile(r"[a-z][a-z-]{0,31}")
 MAX_PURGE_ENTRIES = 1_000_000
 MAX_GENERATION = MAX_SAFE_INTEGER
 
@@ -216,7 +218,17 @@ STAGING_PREFIX = ".quiltor-upload-"
 STAGING_NAME = re.compile(re.escape(STAGING_PREFIX) + r"[a-z0-9_]{8}")
 # Where one is written, below <account>/<world>: an upload into blobs, and _atomic_write
 # beside its target, a manifest in snapshots or sync.json in the world itself.
-STAGING_DIRECTORIES = (("blobs",), ("snapshots",), ())
+STAGING_DIRECTORIES = (("blobs",), ("snapshots",), ("labels",), ())
+
+
+def _is_label(label: object, snapshot_id: str) -> bool:
+    return (
+        type(label) is dict
+        and frozenset(label) == {"id", "kind"}
+        and label["id"] == snapshot_id
+        and type(label["kind"]) is str
+        and LABEL_KIND_RE.fullmatch(label["kind"]) is not None
+    )
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -834,7 +846,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if (
             not NAME_RE.fullmatch(world)
             or world in {".", ".."}
-            or kind not in ("blobs", "snapshots")
+            or kind not in ("blobs", "snapshots", "labels")
         ):
             return None
         if name and not DIGEST_RE.fullmatch(name):
@@ -875,7 +887,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             return self._reply(400, {"error": "Invalid request payload."})
-        if sync_world is not None:
+        if sync_world is not None or (route is not None and route[1] == "labels"):
             maximum = MAX_SYNC_BYTES
         elif route is not None and route[1] == "blobs":
             maximum = MAX_BLOB_BYTES
@@ -928,8 +940,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._put_sync(account, sync_world, payload)
                 if route is None:  # not reachable (404 above); narrows the type for the checker
                     return self._reply(404, {"error": "No such route."})
-                world, _kind, name = route  # blobs were streamed above; this is a manifest
+                world, kind, name = route  # blobs were streamed above
                 target = declared_target
+                if kind == "labels":
+                    return self._put_label(account, world, name, target, payload)
                 parsed = strict_json_loads(payload, maximum_bytes=MAX_MANIFEST_BYTES)
                 manifest = validate_manifest(parsed, expected_world=world, expected_id=name)
                 for record in manifest.files:
@@ -1081,6 +1095,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._reply(400, {"error": "Stored snapshot failed validation."})
         return self._reply(200, updated)
 
+    def _put_label(self, account: str, world: str, name: str, target: Path, payload: bytes) -> None:
+        """Who named a stored snapshot. Written once: a later, other answer leaves the first
+        one and is told what is kept, so no device's label replaces another's unseen."""
+        label = strict_json_loads(payload, maximum_bytes=MAX_SYNC_BYTES)
+        if not _is_label(label, name):
+            return self._reply(400, {"error": "Label failed validation."})
+        if not _safe_storage_path(account, world, "snapshots", f"{name}.json").exists():
+            return self._reply(404, {"error": "Not found."})
+        if target.exists():
+            kept = strict_json_loads(
+                _read_file_limited(target, MAX_SYNC_BYTES), maximum_bytes=MAX_SYNC_BYTES
+            )
+            return self._reply(200, {"ok": True, "stored": False, "kind": kept["kind"]})
+        if not _quota_allows(account, target, len(payload)):
+            return self._reply(
+                507, {"code": "cloud.quota_exceeded", "error": "Account quota exceeded."}
+            )
+        _atomic_write(target, payload)
+        return self._reply(201, {"ok": True, "stored": True, "kind": label["kind"]})
+
     def do_GET(self) -> None:
         # Answered before authentication, and that is the point: this is how a
         # client given nothing but a backup URL learns which issuer to log in to.
@@ -1132,6 +1166,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         with _account_lock(account):
             if not name:
+                if kind == "labels":
+                    return self._reply(404, {"error": "No such route."})
                 if not directory.exists():
                     return self._reply(200, {"blobs": []} if kind == "blobs" else {"snapshots": []})
                 if kind == "blobs":
@@ -1174,6 +1210,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         raise BackupContractError(
                             "backup_content_integrity",
                             "Backup content failed integrity verification.",
+                        )
+                elif kind == "labels":
+                    label = strict_json_loads(payload, maximum_bytes=MAX_SYNC_BYTES)
+                    if not _is_label(label, name):
+                        raise BackupContractError(
+                            "invalid_backup_manifest", "Stored label failed validation."
                         )
                 else:
                     payload = _read_file_limited(target, MAX_MANIFEST_BYTES)

@@ -1006,11 +1006,30 @@ class SnapshotStore:
             )
         except Exception as exc:
             raise BackupGatewayError(params=params) from exc
+        self._send_label(ctx, entry["id"], authorization)
         try:
             self._record_successful_transfer(ctx, entry["id"])
         except (BackupContractError, OSError):
             return "backup.transfer_status_failed"
         return None
+
+    def _send_label(
+        self, ctx: BackupContext, snapshot_id: str, authorization: BackupAuthorization
+    ) -> None:
+        """Best effort: the label only words the history, the version is up without it, and an
+        endpoint from before labels has no place for one. The next push of it tries again."""
+        with contextlib.suppress(Exception):
+            kind = self._labels(ctx).get(snapshot_id)
+            if kind and self._remote_gateway is not None:
+                self._remote_gateway.put_label(ctx, snapshot_id, kind, authorization)
+
+    def adopt_label(self, ctx: BackupContext, snapshot_id: str, kind: str) -> None:
+        """Take over what another device recorded. This device's own label stays."""
+        if kind not in SNAPSHOT_KINDS:
+            return
+        with contextlib.suppress(OSError):  # words the display only, the restore is done
+            if snapshot_id not in self._labels(ctx):
+                self._append_label(ctx, snapshot_id, cast(SnapshotKind, kind))
 
     def upload(
         self,

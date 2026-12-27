@@ -197,7 +197,7 @@ class BackupUseCases:
         )
         if self._documents.exists(location.database):
             keep_before_restore(self._history, self._local, context, location)
-        entry, fetch = self._versions.source(context, snapshot_id, authorization, stock)
+        entry, fetch, kind = self._versions.source(context, snapshot_id, authorization, stock)
 
         answer = restore_answer(entry, dated=True)
         request = RestoreRequest(request_key, what, answer) if request_key else None
@@ -219,6 +219,7 @@ class BackupUseCases:
                     database, owner_sub, previous_revisions, request
                 ),
             )
+        self._history.adopt_label(context, entry["id"], kind)
         # Derived files; what fails here is written when the world is opened.
         with contextlib.suppress(Exception):  # the authoritative restore already committed
             self._worlds.refresh_mirrors(world_id)

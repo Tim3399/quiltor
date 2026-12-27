@@ -143,6 +143,45 @@ class BackupProtocolTest(unittest.TestCase):
         )
         self.assertEqual(self._stored(kind="snapshots"), [f"{entry['id']}.json"])
 
+    def _pushed(self) -> tuple:
+        ctx = self._world()
+        (ctx.manuscripts / "01 - Kapitel.md").write_text("Text.\n", encoding="utf-8")
+        self.store.commit(ctx, "Stand", push=True, authorization=self._authorization(ctx))
+        return ctx, self.store.entries(ctx)[-1]["id"]
+
+    def test_the_label_of_a_pushed_version_is_kept_and_written_once(self):
+        ctx, snapshot_id = self._pushed()
+        authorization = self._authorization(ctx)
+        self.assertEqual("manual", remote.label(ctx, snapshot_id, authorization))
+        remote.put_label(ctx, snapshot_id, "automatic", authorization)
+        self.assertEqual("manual", remote.label(ctx, snapshot_id, authorization))
+        self.assertEqual([f"{snapshot_id}.json"], self._stored(kind="labels"))
+        self.assertEqual([f"{snapshot_id}.json"], self._stored(kind="snapshots"))
+
+    def test_a_label_needs_its_snapshot_and_a_plain_word(self):
+        ctx, snapshot_id = self._pushed()
+        authorization = self._authorization(ctx)
+        for name, kind in (("0" * 64, "manual"), (snapshot_id, "Not A Word"), (snapshot_id, "")):
+            with self.subTest(name=name[:4], kind=kind), self.assertRaises(RuntimeError):
+                remote.put_label(ctx, name, kind, authorization)
+        with self.assertRaises(RuntimeError):
+            remote.label(ctx, "0" * 64, authorization)
+
+    def test_an_endpoint_from_before_labels_takes_the_version_all_the_same(self):
+        route = self.reference.Handler._route
+
+        def without_labels(handler):
+            found = route(handler)
+            return None if found and found[1] == "labels" else found
+
+        with patch.object(self.reference.Handler, "_route", without_labels):
+            ctx, snapshot_id = self._pushed()
+            self.assertEqual(
+                [snapshot_id], [e["id"] for e in remote.snapshots(ctx, self._authorization(ctx))]
+            )
+        self.assertEqual([], self._stored(kind="labels"))
+        self.assertEqual(snapshot_id, self.store.status(ctx)["transferredSnapshotId"])
+
     def test_uploaded_snapshots_are_readable_back(self):
         ctx = self._world()
         chapter = ctx.manuscripts / "01 - Kapitel.md"
