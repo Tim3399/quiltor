@@ -278,8 +278,8 @@ describe("BackupDialog", () => {
     expect(screen.getByText("Der echte Text aus der Sicherung.")).toBeVisible();
     expect(screen.getByText("1 zurückgestellt")).toBeVisible();
     expect(screen.getByText("1 im Papierkorb")).toBeVisible();
-    expect(screen.getByText("1 Figuren und Orte")).toBeVisible();
-    expect(screen.getByText("1 Storyboards")).toBeVisible();
+    expect(screen.getByText("1 Figur oder Ort")).toBeVisible();
+    expect(screen.getByText("1 Storyboard")).toBeVisible();
     expect(order).toEqual(["flush", "list", "flush", "preview"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
