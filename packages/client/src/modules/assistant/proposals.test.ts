@@ -1,16 +1,33 @@
 import { describe, expect, it } from "vitest";
 import { de } from "../../../../../locales/de";
-import type { MessageKey } from "../../i18n";
+import { type MessageKey, type Translate, translateUiMessage } from "../../i18n";
 import type { FigureState } from "../story-world";
 import {
   applyAssistantProposals,
   applyAssistantProposalsWithResult,
+  proposalLabel,
   scopeAssistantProposals,
 } from "./proposals";
 
 const t = (key: MessageKey) => de[key];
 
 describe("assistant proposals", () => {
+  it("names both ends of a new relationship as the author wrote them", () => {
+    const translate: Translate = (key, params) => translateUiMessage("de", key, params);
+    const state: FigureState = {
+      nodes: [
+        { id: "a", name: "{to} $&", x: 0, y: 0 },
+        { id: "b", name: "Mara", x: 0, y: 0 },
+      ],
+      edges: [],
+    };
+    const [proposal] = scopeAssistantProposals(
+      [{ kind: "create_relationship", relationship: { from: "a", to: "b" } }],
+      "reply",
+    );
+    expect(proposalLabel(proposal, state, translate)).toContain("{to} $& ↔ Mara");
+  });
+
   it("retains scoped element and moment references across separately accepted groups", () => {
     const proposals = scopeAssistantProposals(
       [

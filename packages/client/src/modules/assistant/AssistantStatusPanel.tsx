@@ -152,7 +152,7 @@ export function AssistantStatusPanel({
           )}
           {installState?.error && (
             <Alert className="assistant-offline-error" tone="danger">
-              {t("installAssistantError").replace("{error}", installState.error)}
+              {t("installAssistantError", { error: installState.error })}
             </Alert>
           )}
         </Alert>

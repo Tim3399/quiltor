@@ -120,12 +120,15 @@ services:
     restart: unless-stopped
     environment:
       # Its own Keycloak client, not the app's: this one never signs anybody in,
-      # it only asks the issuer whether an incoming token is good. Without these
-      # the endpoint refuses to start rather than coming up unprotected.
-      QUILTOR_BACKUP_OIDC_ISSUER: ${QUILTOR_BACKUP_OIDC_ISSUER:?Set QUILTOR_BACKUP_OIDC_ISSUER in .env — see .env.example}
-      QUILTOR_BACKUP_OIDC_CLIENT_ID: ${QUILTOR_BACKUP_OIDC_CLIENT_ID:?Set QUILTOR_BACKUP_OIDC_CLIENT_ID in .env}
-      QUILTOR_BACKUP_OIDC_CLIENT_SECRET: ${QUILTOR_BACKUP_OIDC_CLIENT_SECRET:?Set QUILTOR_BACKUP_OIDC_CLIENT_SECRET in .env}
-      QUILTOR_BACKUP_PUBLIC_URL: ${QUILTOR_BACKUP_PUBLIC_URL:?Set QUILTOR_BACKUP_PUBLIC_URL in .env, e.g. https://backup.example.com}
+      # it only asks the issuer whether an incoming token is good. Without these four
+      # the endpoint refuses to start rather than coming up unprotected, and
+      # `docker compose logs backup` names the missing ones. Not `:?` here: compose
+      # checks that for services of a profile that is off too, and the app alone would
+      # not start (T-617).
+      QUILTOR_BACKUP_OIDC_ISSUER: ${QUILTOR_BACKUP_OIDC_ISSUER:-}
+      QUILTOR_BACKUP_OIDC_CLIENT_ID: ${QUILTOR_BACKUP_OIDC_CLIENT_ID:-}
+      QUILTOR_BACKUP_OIDC_CLIENT_SECRET: ${QUILTOR_BACKUP_OIDC_CLIENT_SECRET:-}
+      QUILTOR_BACKUP_PUBLIC_URL: ${QUILTOR_BACKUP_PUBLIC_URL:-}
       QUILTOR_BACKUP_OIDC_SCOPE: ${QUILTOR_BACKUP_OIDC_SCOPE:-quiltor.backup}
       # The clients whose tokens may write here, comma-separated (S268-200). It must name
       # the client Quiltor logs in with, QUILTOR_BACKUP_CLIENT_ID, or every backup gets

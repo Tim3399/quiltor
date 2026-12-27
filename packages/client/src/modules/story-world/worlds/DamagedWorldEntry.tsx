@@ -98,7 +98,7 @@ export function DamagedWorldEntry({
       {purgeOpen && (
         <ConfirmDialog
           title={t("purgeWorldTitle")}
-          description={t("damagedWorldPurgeDescription").replace("{title}", title)}
+          description={t("damagedWorldPurgeDescription", { title })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("purgeWorld")}
@@ -215,7 +215,7 @@ function DamagedWorldRestoreDialog({
     sources?.historyAvailable !== false && groups.every((group) => group.choices.length === 0);
   return (
     <Dialog
-      title={t("damagedWorldRestoreTitle").replace("{title}", title)}
+      title={t("damagedWorldRestoreTitle", { title })}
       closeLabel={t("closeDialog")}
       closeDisabled={running}
       onClose={onClose}

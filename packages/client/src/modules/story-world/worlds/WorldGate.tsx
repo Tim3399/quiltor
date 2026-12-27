@@ -213,7 +213,7 @@ export function WorldGate({
               </Button>
             }
           >
-            {t("worldMovedToTrash").replace("{title}", recentlyDeleted.title)}
+            {t("worldMovedToTrash", { title: recentlyDeleted.title })}
           </Alert>
         )}
         <div className="world-list-panel" data-long={worlds.length > 8 || undefined}>
@@ -536,7 +536,7 @@ export function WorldGate({
       {deleteTarget && (
         <ConfirmDialog
           title={t("deleteWorldTitle")}
-          description={t("deleteWorldDescription").replace("{title}", deleteTarget.title)}
+          description={t("deleteWorldDescription", { title: deleteTarget.title })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("moveWorldToTrash")}
@@ -552,7 +552,7 @@ export function WorldGate({
       {purgeTarget && onPurge && (
         <ConfirmDialog
           title={t("purgeWorldTitle")}
-          description={t("purgeWorldDescription").replace("{title}", purgeTarget.title)}
+          description={t("purgeWorldDescription", { title: purgeTarget.title })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("purgeWorld")}

@@ -240,7 +240,7 @@ export function WritingLookupPanel({
                     )}
                     <IconButton
                       className="writing-result__copy"
-                      label={t("writingCopy").replace("{word}", result.lemma)}
+                      label={t("writingCopy", { word: result.lemma })}
                       icon={<Copy />}
                       onClick={() =>
                         void quiltorClient.platform.clipboard.writeText(resultValues(result)[0])

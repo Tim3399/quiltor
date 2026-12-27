@@ -329,6 +329,8 @@ describe("a draft the notice has shown", () => {
     visibility = "hidden";
     show();
     await notice();
+    // The mark waits in an effect that may run after the notice is in the document.
+    await settle();
     expect(wasSeen(ADA, key)).toBe(false);
     visibility = "visible";
     act(() => {
@@ -367,7 +369,9 @@ describe("a draft the notice has shown", () => {
     answers = { fehlt: "gone" };
     show([], "this-visit");
     await notice();
-    expect(held).toContain("quiltor-draft:this-visit");
+    // The lock is asked for by an effect after the notice is drawn: on a slow machine the
+    // notice can be found before that effect has run (T-687).
+    await waitFor(() => expect(held).toContain("quiltor-draft:this-visit"));
   });
 
   // The Critic's probe of F-528-4, as a fixed test.

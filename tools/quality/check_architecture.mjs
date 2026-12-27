@@ -91,6 +91,7 @@ const modulesRoot = resolve(clientRoot, "modules");
 const designRoot = resolve(clientRoot, "design");
 const appsRoot = resolve(root, "apps");
 const webHostRoot = resolve(appsRoot, "web");
+const clientRandomId = resolve(clientRoot, "shared/id.ts");
 const clientPlatform = `${sep}platform${sep}`;
 const clientHttp = `${sep}platform${sep}http${sep}`;
 const clientApplicationPorts = `${sep}platform${sep}application${sep}`;
@@ -316,6 +317,10 @@ for (const file of filesBelow(clientRoot, frontendCodeExtensions)) {
     for (const [needle, capability] of browserOnly) {
       if (text.includes(needle)) report(file, `${capability} must use PlatformGateway`);
     }
+  }
+  // A plain http address has no `randomUUID`: a call of its own would throw there (T-680).
+  if (!isTest && file !== clientRandomId && /\.randomUUID\b/.test(text)) {
+    report(file, "randomUUID exists on secure origins only; use randomId from shared/id");
   }
   if (!file.includes(clientHttp) && /\bfetch\s*\(/.test(text)) {
     report(file, "fetch is confined to a registered HTTP ApplicationGateway adapter");

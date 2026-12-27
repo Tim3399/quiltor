@@ -7,6 +7,7 @@ import {
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Translate } from "../../i18n";
 import { quiltorClient } from "../../platform";
+import { randomId } from "../../shared/id";
 import { assistantErrorMessage } from "./engineErrors";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useRelayLoop } from "./useRelayLoop";
@@ -226,10 +227,9 @@ export function useAssistantConversation({
       const target = currentEngine();
       if (target.engine !== "server" && !target.slot) return;
 
-      sendLockRef.current = true;
-      const id = retryId ?? crypto.randomUUID();
+      const id = retryId ?? randomId();
       const previous = retryId ? entries.find((entry) => entry.id === retryId) : undefined;
-      const idempotencyKey = previous?.requestId ?? crypto.randomUUID();
+      const idempotencyKey = previous?.requestId ?? randomId();
       const history =
         previous?.history ??
         entries
@@ -253,7 +253,7 @@ export function useAssistantConversation({
       const mode = previous?.mode ?? options?.mode ?? "chat";
       const runBatches =
         previous?.runBatches ?? (mode === "world_extraction" || Boolean(options?.batch));
-      const progressId = runBatches ? (previous?.progressId ?? crypto.randomUUID()) : undefined;
+      const progressId = runBatches ? (previous?.progressId ?? randomId()) : undefined;
       const batch = runBatches && progressId ? { runBatches: true, progressId, mode } : undefined;
 
       if (retryId) {
@@ -294,13 +294,15 @@ export function useAssistantConversation({
         ]);
       }
 
-      setSending(true);
       const controller = new AbortController();
       abortRef.current = controller;
       sendWaitRef.current = controller;
       // A browser engine answers the job's model calls itself, beside the usual job polling.
       const { slot } = currentEngine();
       let progressInterval: number | undefined;
+      // Only the `finally` below releases the lock, so nothing that may throw comes after it.
+      sendLockRef.current = true;
+      setSending(true);
       try {
         // The server snapshots documents when it creates the durable job. Flush all
         // document streams first so fresh Storyboard planning is part of that snapshot.
