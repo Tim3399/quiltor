@@ -1,5 +1,5 @@
 import { RotateCcw, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   Button,
   Checkbox,
@@ -260,89 +260,113 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
             onChange={(fontSizePt) => patch({ fontSizePt })}
           />
           <FieldHelp label={t("fieldHelp", { field: t("lineHeight") })} text={t("lineHeightHelp")}>
-            <NumberSetting
-              label={t("lineHeight")}
-              value={settings.lineHeight}
-              {...numberRange(settings, "lineHeight")}
-              step={0.05}
-              onChange={(lineHeight) => patch({ lineHeight })}
-            />
+            {(help) => (
+              <NumberSetting
+                label={t("lineHeight")}
+                actions={help}
+                value={settings.lineHeight}
+                {...numberRange(settings, "lineHeight")}
+                step={0.05}
+                onChange={(lineHeight) => patch({ lineHeight })}
+              />
+            )}
           </FieldHelp>
           <FieldHelp
             label={t("fieldHelp", { field: t("textAlignment") })}
             text={t("textAlignmentHelp")}
           >
-            <Select
-              label={t("textAlignment")}
-              value={settings.alignment}
-              onChange={(event) =>
-                patch({ alignment: event.target.value as BookLayoutSettings["alignment"] })
-              }
-            >
-              <option value="justify">{t("alignmentJustify")}</option>
-              <option value="left">{t("alignmentLeft")}</option>
-            </Select>
+            {(help) => (
+              <Select
+                label={t("textAlignment")}
+                actions={help}
+                value={settings.alignment}
+                onChange={(event) =>
+                  patch({ alignment: event.target.value as BookLayoutSettings["alignment"] })
+                }
+              >
+                <option value="justify">{t("alignmentJustify")}</option>
+                <option value="left">{t("alignmentLeft")}</option>
+              </Select>
+            )}
           </FieldHelp>
           <FieldHelp
             label={t("fieldHelp", { field: t("hyphenation") })}
             text={t("hyphenationHelp")}
           >
-            <Toggle
-              label={t("hyphenation")}
-              checked={settings.hyphenation}
-              onChange={(hyphenation) => patch({ hyphenation })}
-            />
+            {(help) => (
+              <Toggle
+                label={t("hyphenation")}
+                actions={help}
+                checked={settings.hyphenation}
+                onChange={(hyphenation) => patch({ hyphenation })}
+              />
+            )}
           </FieldHelp>
           <FieldHelp
             label={t("fieldHelp", { field: t("firstLineIndent") })}
             text={t("firstLineIndentHelp")}
           >
-            <Toggle
-              label={t("firstLineIndent")}
-              checked={settings.firstLineIndent}
-              onChange={(firstLineIndent) => patch({ firstLineIndent })}
-            />
+            {(help) => (
+              <Toggle
+                label={t("firstLineIndent")}
+                actions={help}
+                checked={settings.firstLineIndent}
+                onChange={(firstLineIndent) => patch({ firstLineIndent })}
+              />
+            )}
           </FieldHelp>
           <FieldHelp
             label={t("fieldHelp", { field: t("firstLineIndentEm") })}
             text={t("firstLineIndentEmHelp")}
           >
-            <NumberSetting
-              label={t("firstLineIndentEm")}
-              value={settings.firstLineIndentEm}
-              {...numberRange(settings, "firstLineIndentEm")}
-              step={0.05}
-              disabled={!settings.firstLineIndent}
-              onChange={(firstLineIndentEm) => patch({ firstLineIndentEm })}
-            />
+            {(help) => (
+              <NumberSetting
+                label={t("firstLineIndentEm")}
+                actions={help}
+                value={settings.firstLineIndentEm}
+                {...numberRange(settings, "firstLineIndentEm")}
+                step={0.05}
+                disabled={!settings.firstLineIndent}
+                onChange={(firstLineIndentEm) => patch({ firstLineIndentEm })}
+              />
+            )}
           </FieldHelp>
           <FieldHelp
             label={t("fieldHelp", { field: t("paragraphSpacingEm") })}
             text={t("paragraphSpacingEmHelp")}
           >
-            <NumberSetting
-              label={t("paragraphSpacingEm")}
-              value={settings.paragraphSpacingEm}
-              {...numberRange(settings, "paragraphSpacingEm")}
-              step={0.05}
-              onChange={(paragraphSpacingEm) => patch({ paragraphSpacingEm })}
-            />
+            {(help) => (
+              <NumberSetting
+                label={t("paragraphSpacingEm")}
+                actions={help}
+                value={settings.paragraphSpacingEm}
+                {...numberRange(settings, "paragraphSpacingEm")}
+                step={0.05}
+                onChange={(paragraphSpacingEm) => patch({ paragraphSpacingEm })}
+              />
+            )}
           </FieldHelp>
           <FieldHelp label={t("fieldHelp", { field: t("widows") })} text={t("widowsHelp")}>
-            <NumberSetting
-              label={t("widows")}
-              value={settings.widows}
-              {...numberRange(settings, "widows")}
-              onChange={(widows) => patch({ widows })}
-            />
+            {(help) => (
+              <NumberSetting
+                label={t("widows")}
+                actions={help}
+                value={settings.widows}
+                {...numberRange(settings, "widows")}
+                onChange={(widows) => patch({ widows })}
+              />
+            )}
           </FieldHelp>
           <FieldHelp label={t("fieldHelp", { field: t("orphans") })} text={t("orphansHelp")}>
-            <NumberSetting
-              label={t("orphans")}
-              value={settings.orphans}
-              {...numberRange(settings, "orphans")}
-              onChange={(orphans) => patch({ orphans })}
-            />
+            {(help) => (
+              <NumberSetting
+                label={t("orphans")}
+                actions={help}
+                value={settings.orphans}
+                {...numberRange(settings, "orphans")}
+                onChange={(orphans) => patch({ orphans })}
+              />
+            )}
           </FieldHelp>
         </Disclosure>
 
@@ -505,10 +529,12 @@ function TextSetting({
 
 function Toggle({
   label,
+  actions,
   checked,
   onChange,
 }: {
   label: string;
+  actions?: ReactNode;
   checked: boolean;
   onChange: (value: boolean) => void;
 }) {
@@ -516,6 +542,7 @@ function Toggle({
     <Checkbox
       containerClassName="book-layout-inspector__toggle"
       label={label}
+      actions={actions}
       checked={checked}
       onChange={(event) => onChange(event.target.checked)}
     />
@@ -524,6 +551,7 @@ function Toggle({
 
 function NumberSetting({
   label,
+  actions,
   value,
   onChange,
   min,
@@ -532,6 +560,7 @@ function NumberSetting({
   disabled = false,
 }: {
   label: string;
+  actions?: ReactNode;
   value: number;
   onChange: (value: number) => void;
   min: number;
@@ -549,6 +578,7 @@ function NumberSetting({
   return (
     <TextField
       label={label}
+      actions={actions}
       type="number"
       inputMode="decimal"
       value={draft}

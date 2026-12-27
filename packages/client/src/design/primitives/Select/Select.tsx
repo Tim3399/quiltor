@@ -4,6 +4,8 @@ import "./Select.css";
 
 export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement>, FieldMessageProps {
   label: ReactNode;
+  /** Beside the label, for example the button of a `FieldHelp`. */
+  actions?: ReactNode;
   labelHidden?: boolean;
   fieldId?: string;
   fieldClassName?: string;
@@ -12,6 +14,7 @@ export interface SelectProps extends SelectHTMLAttributes<HTMLSelectElement>, Fi
 export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select(
   {
     label,
+    actions,
     labelHidden,
     fieldId,
     fieldClassName,
@@ -32,6 +35,7 @@ export const Select = forwardRef<HTMLSelectElement, SelectProps>(function Select
       id={fieldId}
       className={fieldClassName}
       label={label}
+      actions={actions}
       labelHidden={labelHidden}
       description={description}
       descriptionId={descriptionId}

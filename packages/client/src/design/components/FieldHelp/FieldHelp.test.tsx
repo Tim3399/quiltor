@@ -9,7 +9,12 @@ function renderHelp(onKeyDown = vi.fn()) {
     // biome-ignore lint/a11y/noStaticElementInteractions: stands for the panel around the field.
     <div onKeyDown={onKeyDown}>
       <FieldHelp label="Hilfe zu Feld" text="Ändert die Seite.">
-        <input aria-label="Feld" />
+        {(help) => (
+          <>
+            {help}
+            <input aria-label="Feld" />
+          </>
+        )}
       </FieldHelp>
     </div>,
   );
@@ -38,6 +43,16 @@ describe("FieldHelp", () => {
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
     expect(screen.queryByText("Ändert die Seite.")).toBeNull();
     expect(button).toHaveFocus();
+    expect(onKeyDown).not.toHaveBeenCalled();
+  });
+
+  it("closes on Escape after a click that left the focus elsewhere, as in WebKit", () => {
+    const { button, onKeyDown } = renderHelp();
+    // fireEvent.click moves no focus, like a click on a button there.
+    expect(document.body).toHaveFocus();
+    fireEvent.click(button);
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    expect(screen.queryByText("Ändert die Seite.")).toBeNull();
     expect(onKeyDown).not.toHaveBeenCalled();
   });
 

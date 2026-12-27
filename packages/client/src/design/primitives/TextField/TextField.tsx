@@ -6,6 +6,8 @@ export interface TextFieldProps
   extends Omit<InputHTMLAttributes<HTMLInputElement>, "children">,
     FieldMessageProps {
   label: ReactNode;
+  /** Beside the label, for example the button of a `FieldHelp`. */
+  actions?: ReactNode;
   labelHidden?: boolean;
   fieldId?: string;
   fieldClassName?: string;
@@ -14,6 +16,7 @@ export interface TextFieldProps
 export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function TextField(
   {
     label,
+    actions,
     labelHidden,
     fieldId,
     fieldClassName,
@@ -33,6 +36,7 @@ export const TextField = forwardRef<HTMLInputElement, TextFieldProps>(function T
       id={fieldId}
       className={fieldClassName}
       label={label}
+      actions={actions}
       labelHidden={labelHidden}
       description={description}
       descriptionId={descriptionId}

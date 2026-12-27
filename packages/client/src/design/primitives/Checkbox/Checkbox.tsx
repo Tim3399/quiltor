@@ -5,6 +5,8 @@ import "./Checkbox.css";
 export interface CheckboxProps
   extends Omit<InputHTMLAttributes<HTMLInputElement>, "children" | "type"> {
   label: ReactNode;
+  /** Beside the label, for example the button of a `FieldHelp`. */
+  actions?: ReactNode;
   description?: ReactNode;
   descriptionId?: string;
   hint?: ReactNode;
@@ -18,6 +20,7 @@ export interface CheckboxProps
 export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Checkbox(
   {
     label,
+    actions,
     description,
     descriptionId,
     hint,
@@ -50,6 +53,21 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
     showsError ? resolvedErrorId : undefined,
   );
   const invalid = showsError ? true : ariaInvalid;
+  const action = (
+    <label className="ui-checkbox__action" htmlFor={resolvedId}>
+      <input
+        {...props}
+        ref={ref}
+        id={resolvedId}
+        type="checkbox"
+        className={`ui-checkbox__control ${className ?? ""}`.trim()}
+        disabled={disabled}
+        aria-describedby={describedBy}
+        aria-invalid={invalid}
+      />
+      <span className="ui-checkbox__label">{label}</span>
+    </label>
+  );
   const hasSupportingText = showsDescription || showsHint || showsError;
 
   return (
@@ -59,19 +77,14 @@ export const Checkbox = forwardRef<HTMLInputElement, CheckboxProps>(function Che
       data-disabled={disabled || undefined}
       data-invalid={isInvalid(invalid) || undefined}
     >
-      <label className="ui-checkbox__action" htmlFor={resolvedId}>
-        <input
-          {...props}
-          ref={ref}
-          id={resolvedId}
-          type="checkbox"
-          className={`ui-checkbox__control ${className ?? ""}`.trim()}
-          disabled={disabled}
-          aria-describedby={describedBy}
-          aria-invalid={invalid}
-        />
-        <span className="ui-checkbox__label">{label}</span>
-      </label>
+      {actions ? (
+        <div className="ui-checkbox__row">
+          {action}
+          {actions}
+        </div>
+      ) : (
+        action
+      )}
       {hasSupportingText && (
         <div className="ui-checkbox__messages">
           {showsDescription && (

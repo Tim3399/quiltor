@@ -129,7 +129,7 @@ export const designAuditProfiles = {
   },
   FieldHelp: {
     priority: "P2",
-    coverage: { default: ["Closed"], longContent: ["Open"] },
+    coverage: { default: ["Closed"], variants: ["BesideACheckbox"], longContent: ["Open"] },
   },
   IconButton: {
     priority: "P0",
