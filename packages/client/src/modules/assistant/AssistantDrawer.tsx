@@ -130,22 +130,22 @@ export function AssistantDrawer({
   const nextStep = t(state === "working" ? "assistantPreparing" : "assistantNextStep");
 
   // Read before the commit: after it a disabled control may have lost the focus already.
-  const wasLocked = useRef(false);
-  const hadFocus = useRef(false);
-  if (locked && !wasLocked.current)
-    hadFocus.current = !!document.activeElement && document.activeElement !== document.body;
-  wasLocked.current = locked;
+  const [lock, setLock] = useState({ locked: false, hadFocus: false });
+  if (lock.locked !== locked) {
+    const at = document.activeElement;
+    setLock({ locked, hadFocus: !!at && at !== document.body });
+  }
 
   // A control the lock disables, or a list it closes, leaves the focus nowhere; the note takes
   // it then, and only then. In a timeout: the browser drops the focus after the frame.
   useEffect(() => {
-    if (!locked || !hadFocus.current) return;
+    if (!lock.locked || !lock.hadFocus) return;
     const timer = window.setTimeout(() => {
       const at = document.activeElement;
       if (!at || at === document.body || at.matches(":disabled")) nextStepRef.current?.focus();
     });
     return () => window.clearTimeout(timer);
-  }, [locked]);
+  }, [lock]);
 
   // The server engine's usage; unmetered for a single local owner, who sees nothing (T-584).
   const usage = useAssistantUsage(open, sending);
