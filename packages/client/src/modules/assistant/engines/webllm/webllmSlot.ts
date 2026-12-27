@@ -18,7 +18,12 @@ function loaded(): Promise<WebllmRuntime> {
       () => new Worker(new URL("./browserAi.worker.ts", import.meta.url), { type: "module" }),
     ),
   );
-  return runtime;
+  // One that failed is not kept, or no later try could end otherwise (F-N23s9-2).
+  const own = runtime;
+  own.catch(() => {
+    if (runtime === own) runtime = null;
+  });
+  return own;
 }
 
 const guard = createRunGuard(quiltorClient.platform.preferences, newRandomId());
