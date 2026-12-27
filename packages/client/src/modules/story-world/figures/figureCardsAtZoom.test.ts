@@ -167,10 +167,12 @@ describe("the figure board's fit, pressed again and again (F-N4s5-1)", () => {
         const same = views.every(
           (view) =>
             view.zoom === first.zoom &&
-            Math.abs(view.x - first.x) <= 1 &&
-            Math.abs(view.y - first.y) <= 1,
+            // React Flow takes paddings in whole pixels, so each view is up to one pixel off.
+            Math.abs(view.x - first.x) < 2 &&
+            Math.abs(view.y - first.y) < 2,
         );
-        if (!same) wrong.push(`${width}x${height}: ${views.map((view) => view.zoom).join(", ")}`);
+        const said = views.map(({ zoom, x, y }) => `${zoom} at ${x}/${y}`);
+        if (!same) wrong.push(`${width}x${height}: ${said.join(", ")}`);
       }
     }
     expect(wrong).toEqual([]);

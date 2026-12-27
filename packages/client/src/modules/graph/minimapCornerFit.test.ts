@@ -129,13 +129,15 @@ describe("the fit that keeps clear of the minimap's corner (T-684, D-811)", () =
 
   it("tries the smallest zoom of the tier itself (F-N4s5-2)", () => {
     const cards = [card(0, 0), card(600, 500)];
-    // The first zoom, of those the fit tries one after the other, that frees the cards.
-    const free = fitted(cards).zoom;
-    // The tier begins just above it: only its own start is left to free them.
-    const drawn: CardsAtZoom = { ...asMeasured, tiers: [0, free + 0.0001] };
-    const found = fitted(cards, canvas, drawn);
+    // Wide enough that the cards come free between two of the zooms the fit tries one after the
+    // other: at 0.5825, between 0.585 and 0.58.
+    const on = { width: 702, height: 500 };
+    expect(fitted(cards, on).zoom).toBeCloseTo(0.58, 9);
+    // The tier begins between the two: only its own start is left to free them.
+    const drawn: CardsAtZoom = { ...asMeasured, tiers: [0, 0.581] };
+    const found = fitted(cards, on, drawn);
     expect(found.under).toBe(0);
-    expect(found.zoom).toBeCloseTo(free + 0.0001, 9);
+    expect(found.zoom).toBeCloseTo(0.581, 9);
   });
 
   it("reckons with the size the cards have at the new zoom, not with the measured one", () => {
