@@ -68,7 +68,7 @@ print(json.dumps({"outcome": outcome, "opened": opened}))
 def write_as_owner(target: Path, payload: bytes) -> None:
     """The export in this process, which takes the account that owns the scene for its own:
     where the suite runs as root, root has given the scene to the author."""
-    owner = AUTHOR if IS_ROOT else os.geteuid()
+    owner = AUTHOR if IS_ROOT else getattr(os, "geteuid", lambda: None)()
     with patch.object(documents, "_this_account", return_value=owner):
         write_atomically(target, payload)
 
