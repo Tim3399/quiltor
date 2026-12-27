@@ -518,6 +518,29 @@ class BackupManifestSecurityTests(unittest.TestCase):
         self.assertEqual(code, "unsafe_backup_destination")
         self.assertFalse(elsewhere.exists())
 
+    def test_a_label_from_the_endpoint_that_is_refused_does_not_fail_a_done_restore(self) -> None:
+        root, elsewhere = self.context.root, self.root / "elsewhere"
+        root.mkdir(parents=True)
+        try:
+            (root / snapshots.LABELS_NAME).symlink_to(elsewhere)
+        except OSError:
+            self.skipTest("cannot create a symlink on this machine")
+        entry = {"id": "0" * 64, "message": "Cloud sync"}
+        self.store.adopt_label(self.context, entry, "manual")
+        self.assertFalse(elsewhere.exists())
+
+    def test_a_link_met_once_the_folder_is_held_gets_nothing(self) -> None:
+        payload = b"a chapter"
+        shard = self.store._blob_path(self.context, hashlib.sha256(payload).hexdigest()).parent
+        with patch.object(
+            snapshots,
+            "_is_link_or_reparse",
+            side_effect=lambda path: path == shard and shard.exists(),
+        ):
+            code = self._refusal(lambda: self.store._write_blob(self.context, payload))
+        self.assertEqual(code, "unsafe_backup_destination")
+        self.assertEqual(list(shard.iterdir()), [])
+
     def test_a_version_whose_label_is_refused_is_kept_and_uploaded(self) -> None:
         # The refusal comes after the index line: an error would hide a kept version (F-651s1-1).
         root, elsewhere = self.context.root, self.root / "elsewhere"

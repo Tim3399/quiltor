@@ -21,8 +21,8 @@ from quiltor.application.backups import (
     RemoteBackupGateway,
     SnapshotHistory,
     WorldBackupContext,
-    remote_stock,
 )
+from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES, remote_kind
 from quiltor.application.document_wire_v1 import (
     DocumentKind,
     InvalidDocumentWireV1,
@@ -578,7 +578,7 @@ class SynchronizationUseCases:
         _documents, cached_blobs, target_fingerprint = self._validated_remote_documents(
             context, entry, authorization
         )
-        kind = remote_stock.remote_kind(self._remote, self._history, context, entry, authorization)
+        kind = remote_kind(self._remote, self._history, context, entry, authorization)
         # Recheck before any local mutation. A newer remote head must be surfaced,
         # while the selected immutable snapshot remains available for preview.
         current_head = self._remote.sync_head(context, authorization)
@@ -801,7 +801,7 @@ class SynchronizationUseCases:
             except BackupContractError as exc:
                 # A file the server sent wrong or not at all is the server's fault, as on a
                 # restore (server_content); a local cause keeps its own error (F-538-4).
-                if exc.code in remote_stock.SERVER_CONTENT_CODES:
+                if exc.code in SERVER_CONTENT_CODES:
                     raise SyncGatewayFailure("sync.unavailable", status=502) from exc
                 raise
             # Migrate before reading, as a local restore does (sqlite/restore.py). The pull
