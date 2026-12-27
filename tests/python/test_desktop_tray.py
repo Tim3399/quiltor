@@ -6,6 +6,7 @@ import os
 import sys
 import tempfile
 import unittest
+from importlib.abc import Loader
 from importlib.machinery import ModuleSpec
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -16,19 +17,19 @@ import _isolation  # noqa: F401
 from quiltor.hosts.desktop import app as desktop_app
 
 
-class PystrayWithoutAppIndicator:
+class PystrayWithoutAppIndicator(Loader):
     """What `import pystray` does on Linux without an AppIndicator typelib."""
 
     def __init__(self) -> None:
         self.asked = 0
 
     def find_spec(self, name: str, _path: object, _target: object = None) -> ModuleSpec | None:
-        return ModuleSpec(name, self) if name == "pystray" else None  # pyright: ignore[reportArgumentType]
+        return ModuleSpec(name, self) if name == "pystray" else None
 
-    def create_module(self, _spec: ModuleSpec) -> None:
+    def create_module(self, spec: ModuleSpec) -> None:
         return None
 
-    def exec_module(self, _module: ModuleType) -> None:
+    def exec_module(self, module: ModuleType) -> None:
         self.asked += 1
         raise ValueError("Namespace AyatanaAppIndicator3 not available")
 
@@ -39,7 +40,7 @@ class DesktopWithoutTrayTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         directories = SimpleNamespace(data=root / "home" / "data", logs=root / "logs" / "logs")
-        directories.ensure = lambda: directories  # type: ignore[attr-defined]
+        directories.ensure = lambda: directories
         application = MagicMock()
         webview = MagicMock()
         pystray = PystrayWithoutAppIndicator()
