@@ -29,11 +29,11 @@ import { figureCardsAtZoom } from "./figureCardsAtZoom";
 import { FIGURE_ELEMENT_TYPES } from "./figureTypes";
 import { presenceByPlace } from "./presence";
 import {
+  activeRelationshipLike,
+  newRelationship,
   alignNodesToGrid,
   connectionKind,
   GRID_SIZE,
-  relationshipKey,
-  resolveRelationship,
   type SemanticZoomTier,
   semanticZoomTier,
 } from "./relationships";
@@ -295,13 +295,11 @@ export function useFigureCanvas({
         onConnectionError(t("connectDirectedHelp"));
         return;
       }
-      const candidateKey = relationshipKey(source, target, kind === "directed");
-      const duplicate = state.edges.find((edge) => {
-        const resolved = resolveRelationship(edge, timeline, activeMomentId);
-        return (
-          resolved.active &&
-          relationshipKey(resolved.from, resolved.to, !!resolved.directed) === candidateKey
-        );
+      const directed = kind === "directed";
+      const duplicate = activeRelationshipLike(state.edges, timeline, activeMomentId, {
+        from: source,
+        to: target,
+        directed,
       });
       if (duplicate) {
         onSelectEdge(duplicate.id);
@@ -310,34 +308,17 @@ export function useFigureCanvas({
         onConnectionError(t("relationExists"));
         return;
       }
-      const edge = {
-        id: uid("e"),
-        from: source,
-        to: target,
-        fromHandle: connection.sourceHandle || undefined,
-        toHandle: connection.targetHandle || undefined,
-        directed: kind === "directed",
-        label: "",
-        lineStyle: "solid" as const,
-        relationshipKind: "general" as const,
-        color: "auto" as const,
-        ...(activeMomentId
-          ? {
-              active: false,
-              versions: [
-                {
-                  momentId: activeMomentId,
-                  label: "",
-                  lineStyle: "solid" as const,
-                  relationshipKind: "general" as const,
-                  color: "auto" as const,
-                  directed: kind === "directed",
-                  active: true,
-                },
-              ],
-            }
-          : {}),
-      };
+      const edge = newRelationship(
+        {
+          id: uid("e"),
+          from: source,
+          to: target,
+          fromHandle: connection.sourceHandle || undefined,
+          toHandle: connection.targetHandle || undefined,
+          directed,
+        },
+        activeMomentId,
+      );
       onChange({ ...state, edges: [...state.edges, edge] });
       onEnsureRelationshipsVisible();
       onConnectionError("");
