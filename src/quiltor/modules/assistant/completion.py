@@ -525,25 +525,33 @@ def merge_extraction_parts(results: list[dict[str, Any]]) -> dict[str, Any]:
     merged["agentTrace"] = trace
     merged.pop("proposalGroup", None)
     if proposals:
-        merged["proposalGroup"] = {
-            "id": "task",
-            "title": next(
+        _offer_together(
+            merged,
+            next(
                 (item["proposalGroup"]["title"] for item in results if item.get("proposalGroup")),
                 "",
             ),
-            "proposalIndexes": list(range(len(proposals))),
-        }
-        count = len(proposals)
-        merged["message"] = (
-            f"{count} zusammengehörige Änderung{'en' if count != 1 else ''} als prüfbarer "
-            "Vorschlag vorbereitet. Es wurde noch nichts angewendet."
-        )
-        set_deterministic_message(
-            merged,
-            "proposalsPreparedOne" if count == 1 else "proposalsPreparedMany",
-            params={"n": count},
         )
     return merged
+
+
+def _offer_together(reply: dict[str, Any], title: str) -> None:
+    """Offer the reply's proposals as one group, and say how many there are."""
+    count = len(reply["proposals"])
+    reply["proposalGroup"] = {
+        "id": "task",
+        "title": title,
+        "proposalIndexes": list(range(count)),
+    }
+    reply["message"] = (
+        f"{count} zusammengehörige Änderung{'en' if count != 1 else ''} als prüfbarer "
+        "Vorschlag vorbereitet. Es wurde noch nichts angewendet."
+    )
+    set_deterministic_message(
+        reply,
+        "proposalsPreparedOne" if count == 1 else "proposalsPreparedMany",
+        params={"n": count},
+    )
 
 
 def complete_request(
@@ -1604,20 +1612,7 @@ def _complete_once(
             parsed, "taskIncompleteMissing", items=missing_items(verification["missing"])
         )
     elif parsed["proposals"]:
-        parsed["proposalGroup"] = {
-            "id": "task",
-            "title": proposal_group_title(question),
-            "proposalIndexes": list(range(len(parsed["proposals"]))),
-        }
-        proposal_count = len(parsed["proposals"])
-        parsed["message"] = (
-            f"{proposal_count} zusammengehörige Änderung{'en' if proposal_count != 1 else ''} als prüfbarer Vorschlag vorbereitet. Es wurde noch nichts angewendet."
-        )
-        set_deterministic_message(
-            parsed,
-            "proposalsPreparedOne" if proposal_count == 1 else "proposalsPreparedMany",
-            params={"n": proposal_count},
-        )
+        _offer_together(parsed, proposal_group_title(question))
     trace.append({"step": "verify", **verification})
     trace.append(
         _metrics_step(
