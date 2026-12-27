@@ -86,32 +86,6 @@ const issueDecorations = decorationField(setIssueDecorations, (issues, length) =
 /** The words for the three steps; `null` takes the bars away. */
 export const setReadabilityBars = StateEffect.define<Record<ReadabilityStep, string> | null>();
 
-class ReadabilityBarWidget extends WidgetType {
-  constructor(
-    readonly step: ReadabilityStep,
-    readonly label: string,
-  ) {
-    super();
-  }
-
-  eq(other: ReadabilityBarWidget) {
-    return other.step === this.step && other.label === this.label;
-  }
-
-  toDOM() {
-    const bar = document.createElement("span");
-    bar.className = `readability-bar readability-form is-${this.step}`;
-    bar.setAttribute("role", "img");
-    bar.setAttribute("aria-label", this.label);
-    bar.title = this.label;
-    return bar;
-  }
-
-  ignoreEvent() {
-    return true;
-  }
-}
-
 /** A bar at the edge of every paragraph long enough to say something about. */
 function drawBars(doc: Text, labels: Record<ReadabilityStep, string> | null) {
   if (!labels) return Decoration.none;
@@ -119,16 +93,16 @@ function drawBars(doc: Text, labels: Record<ReadabilityStep, string> | null) {
   let at = 0;
   const lines = [...doc.iterLines()];
   const reads = editorReadability.paragraphs(lines);
-  for (const [line, text] of lines.entries()) {
-    const read = reads[line];
+  for (const [index, text] of lines.entries()) {
+    const read = reads[index];
     if (read) {
-      found.push(Decoration.line({ class: "has-readability" }).range(at));
-      found.push(
-        Decoration.widget({
-          widget: new ReadabilityBarWidget(read.step, labels[read.step]),
-          side: -1,
-        }).range(at),
-      );
+      // Drawn by the line itself: an element in the text would stand between the caret and the
+      // letter before it, where the browser's own Backspace and arrow keys meet it (D-872).
+      const bar = {
+        class: `has-readability is-${read.step}`,
+        attributes: { "aria-description": labels[read.step] },
+      };
+      found.push(Decoration.line(bar).range(at));
     }
     at += text.length + 1;
   }
