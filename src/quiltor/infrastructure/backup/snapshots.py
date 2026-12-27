@@ -1119,7 +1119,8 @@ class SnapshotStore:
         own label stays."""
         if kind != "manual" or not _named_over(entry):
             return
-        with contextlib.suppress(OSError):  # words the display only, the restore is done
+        # Words the display only, and the restore is done: nothing here may undo it.
+        with contextlib.suppress(OSError, BackupContractError):
             if entry["id"] not in self._labels(ctx):
                 self._append_label(ctx, entry["id"], "manual")
 

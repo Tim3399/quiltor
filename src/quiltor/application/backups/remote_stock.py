@@ -17,8 +17,7 @@ from quiltor.application.backups.errors import (
 )
 from quiltor.application.backups.ports import RemoteBackupGateway, SnapshotHistory
 from quiltor.application.backups.types import BackupAuthorization, WorldBackupContext
-from quiltor.application.errors import ApplicationUnavailable
-from quiltor.application.synchronization.errors import SyncGatewayFailure
+from quiltor.application.errors import ApplicationUnavailable, SyncGatewayFailure
 
 #: What a check of the manifest and its files says when the backup server sent them wrong.
 SERVER_CONTENT_CODES = frozenset(
