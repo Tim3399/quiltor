@@ -55,4 +55,9 @@ describe("book layout settings", () => {
       true,
     );
   });
+
+  it("shows a stored number the contract refuses as the nearest it accepts (T-697)", () => {
+    const stored = { ...DEFAULT_BOOK_LAYOUT, widows: 6, pageWidthMm: 70, author: "Ada" };
+    expect(resolveBookLayout(stored)).toEqual({ ...stored, widows: 5, pageWidthMm: 80 });
+  });
 });

@@ -151,6 +151,7 @@ visuellen Zustände werden zusätzlich durch die maschinenlesbare Auditmatrix un
 | `Dialog`           | Modaler Dialog mit Fokus- und Größenvertrag                |
 | `Disclosure`       | Ein- und ausklappbarer Inhaltsbereich                      |
 | `EmptyState`       | Konsistenter leerer Zustand mit optionaler Aktion          |
+| `FieldHelp`        | Hilfetext eines Felds, klappt darunter auf (sonst Tooltip) |
 | `ListboxSelect`    | Tastaturbedienbare Listbox-Auswahl                         |
 | `Menu`             | Menü, Eintrag, Separator, Unter- und Kontextmenü           |
 | `PageState`        | Seitenfüllender Loading-, Error- oder Empty-State          |
