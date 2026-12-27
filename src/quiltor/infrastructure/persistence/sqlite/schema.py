@@ -341,6 +341,17 @@ def _execute_schema(database: sqlite3.Connection) -> None:
         raise ValueError("Schema contains an incomplete SQL statement.")
 
 
+def holds_world(database: sqlite3.Connection) -> bool:
+    """Whether a database has a world document table. A legacy one may have only one family."""
+
+    return (
+        database.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('chapters','figures')"
+        ).fetchone()
+        is not None
+    )
+
+
 def _validate_migrated_database(database: sqlite3.Connection) -> None:
     integrity = database.execute("PRAGMA quick_check").fetchall()
     if [row[0] for row in integrity] != ["ok"]:
@@ -422,4 +433,4 @@ def _initialize_once(database_path: Path) -> bool:
         safety_temp.unlink(missing_ok=True)
 
 
-__all__ = ["SCHEMA", "SCHEMA_VERSION", "initialize"]
+__all__ = ["SCHEMA", "SCHEMA_VERSION", "holds_world", "initialize"]

@@ -49,7 +49,12 @@ class WorldRepository(Protocol):
         restore_id: str,
         target: Path,
         request: RestoreRequest | None = None,
-    ) -> None: ...
+        *,
+        older_state: bool = True,
+    ) -> None:
+        """`older_state=False`: a clean pull, the newer state of another device (D-803)."""
+        ...
+
     def check_restore_target(
         self,
         database: Path,

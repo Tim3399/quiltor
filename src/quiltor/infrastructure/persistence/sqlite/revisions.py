@@ -215,15 +215,21 @@ def advance_restore_revisions(
     previous_revisions: dict[str, int],
     *,
     db_path: Path | None = None,
+    older_state: bool = True,
 ) -> dict[str, int]:
-    """Invalidate every ETag that could have existed before or in a backup."""
+    """Invalidate every ETag that could have existed before or in a backup.
+
+    An older state that comes back starts the 30 days of its unused map images anew. The newer
+    state of another device (`older_state=False`) keeps the times it carries (D-803).
+    """
 
     updated: dict[str, int] = {}
     with connection(db_path) as destination:
-        destination.execute(
-            "INSERT OR REPLACE INTO meta(key,value) VALUES('last_restore_at',?)",
-            (datetime.now(UTC).isoformat(),),
-        )
+        if older_state:
+            destination.execute(
+                "INSERT OR REPLACE INTO meta(key,value) VALUES('last_restore_at',?)",
+                (datetime.now(UTC).isoformat(),),
+            )
         for kind in DOCUMENT_KINDS:
             # A receipt in the restored file belongs to a save before the restore.
             destination.execute("DELETE FROM meta WHERE key=?", (_receipt_key(kind),))

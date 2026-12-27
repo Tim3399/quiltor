@@ -56,10 +56,10 @@ class MapImageSweeps:
                 return
             with self.lifecycle.looking_up(world_id), self.lock:
                 # Opened again: it may be in the trash, removed or restored by now.
-                now = self.open_world(world_id, owner_sub)
-                if now is None:
+                reopened = self.open_world(world_id, owner_sub)
+                if reopened is None:
                     return
-                outcome = self.sweep.remove(now, unkept)
+                outcome = self.sweep.remove(reopened, unkept)
             if outcome.removed:
                 self.logger.event(
                     "info", "storage.map_images_removed", world_id=world_id, removed=outcome.removed

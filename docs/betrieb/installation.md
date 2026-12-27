@@ -518,7 +518,10 @@ zwei Prozessen aber nicht überall geschützt.
 - **Ein Kartenbild, das nichts mehr verwendet,** entfernt Quiltor frühestens nach 30 Tagen, wenn
   du die Welt öffnest. Es bleibt, solange ein Ort, der Papierkorb, eine festgehaltene Version
   oder eine automatische Sicherung darauf verweist. Lässt sich eine Version oder Sicherung nicht
-  lesen, entfernt Quiltor in dieser Welt nichts.
+  lesen, entfernt Quiltor in dieser Welt nichts. Die 30 Tage beginnen neu, wenn du eine Version
+  oder Sicherung wiederherstellst oder einen Konflikt beim Synchronisieren mit der Fassung des
+  anderen Geräts löst. Übernimmt das Synchronisieren nur den neueren Stand eines anderen Geräts,
+  laufen sie weiter.
 - Wartet ein Start zu lange auf einen anderen, steht `startup.lock_timeout` im Log. Er geht
   danach weiter, ist für spätere Starts aber nicht sichtbar.
 

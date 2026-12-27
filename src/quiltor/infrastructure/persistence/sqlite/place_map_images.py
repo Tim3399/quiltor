@@ -26,6 +26,12 @@ def digest(payload: bytes) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _now() -> str:
+    """With its zone: a synchronized world carries the time to another device."""
+
+    return datetime.now().astimezone().isoformat()
+
+
 def store(
     payload: bytes,
     image_format: ImageFormat,
@@ -53,7 +59,7 @@ def store(
                 image_format.width,
                 image_format.height,
                 len(payload),
-                datetime.now().isoformat(),
+                _now(),
                 payload,
             ),
         )
@@ -116,7 +122,7 @@ def catalog(db_path: Path | None = None) -> list[MapImage]:
 def note_dropped(database: sqlite3.Connection, dropped: set[str]) -> None:
     """Restart the grace period of images a save has just stopped referring to."""
 
-    moment = datetime.now().isoformat()
+    moment = _now()
     database.executemany(
         "UPDATE place_map_images SET created_at=? WHERE id=?",
         [(moment, image_id) for image_id in sorted(dropped)],

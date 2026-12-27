@@ -29,14 +29,25 @@ class KeptVersions(Protocol):
         title: str = "",
     ) -> WorldBackupContext: ...
 
-    def map_images(self, context: WorldBackupContext, stopped: Callable[[], bool], /) -> set[str]:
-        """The images any version refers to; KeptCopyUnreadable when one cannot be read."""
+    def noted_images(self, context: WorldBackupContext, /) -> set[str]:
+        """The images known to be kept by a version that is still there, without reading one."""
+        ...
+
+    def map_images(
+        self, context: WorldBackupContext, wanted: set[str], stopped: Callable[[], bool], /
+    ) -> set[str]:
+        """Those of `wanted` any version refers to; KeptCopyUnreadable when one cannot be read."""
         ...
 
 
 class KeptBackups(Protocol):
-    def map_images(self, backups: Path, stopped: Callable[[], bool]) -> set[str]:
-        """The images any local backup refers to; KeptCopyUnreadable when one cannot be read."""
+    def noted_images(self, backups: Path) -> set[str]:
+        """The images known to be kept by a backup that is still there, without reading one."""
+        ...
+
+    def map_images(self, backups: Path, wanted: set[str], stopped: Callable[[], bool]) -> set[str]:
+        """Those of `wanted` any local backup refers to; KeptCopyUnreadable when one cannot be
+        read."""
         ...
 
 
@@ -74,14 +85,18 @@ class MapImageSweep:
     ) -> set[str]:
         """Those of `candidates` no version and no backup refers to.
 
-        It reads every one of them, so the caller holds no lock. A version or backup made
+        It may read every one of them, so the caller holds no lock. A version or backup made
         meanwhile needs no look: it can only refer to an image the world referred to meanwhile,
         and that restarts the image's grace period.
         """
 
-        left = candidates - self._versions.map_images(self._context(world), stopped)
+        context, backups = self._context(world), world.paths.documents.backups
+        left = candidates - self._versions.noted_images(context)
+        left -= self._backups.noted_images(backups)
         if left:
-            left -= self._backups.map_images(world.paths.documents.backups, stopped)
+            left -= self._versions.map_images(context, left, stopped)
+        if left:
+            left -= self._backups.map_images(backups, left, stopped)
         return set() if stopped() else left
 
     def remove(self, world: OpenedWorld, unkept: set[str]) -> RemovedImages:

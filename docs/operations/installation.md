@@ -515,7 +515,9 @@ processes.
 - **A map image that nothing uses any more** is removed when its world is opened, after 30 days at
   the earliest. It stays as long as a place, the trash, a saved version or an automatic backup in
   the rotation refers to it. If one version or backup cannot be read, Quiltor removes nothing in
-  that world.
+  that world. The 30 days start again when you restore a version or a backup, or settle a
+  synchronization conflict with the other device's copy. They go on when synchronizing only takes
+  over the newer state of another device.
 - If a start waits too long for another one, the log says `startup.lock_timeout`. It then goes
   on, but later starts do not see it.
 

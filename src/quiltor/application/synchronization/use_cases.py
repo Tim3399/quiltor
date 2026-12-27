@@ -425,6 +425,7 @@ class SynchronizationUseCases:
                     head,
                     local,
                     local_lock,
+                    clean=True,
                 )
             publish_generation = int(head["generation"])
         elif action == "use-remote":
@@ -563,7 +564,10 @@ class SynchronizationUseCases:
         head: dict[str, Any],
         expected_local: str,
         local_lock: LocalLock | None,
+        *,
+        clean: bool = False,
     ) -> dict[str, Any]:
+        """`clean`: this device had no change of its own, so nothing older comes back."""
         snapshot_id = head.get("snapshotId")
         if not isinstance(snapshot_id, str):
             raise SyncConflict(params={"head": head, "reason": "remote_empty"})
@@ -624,7 +628,12 @@ class SynchronizationUseCases:
                     entry,
                     fetch=lambda digest: cached_blobs[digest],
                     prepare=lambda staged: self._worlds.prepare_restore(
-                        staged, owner_sub, previous_revisions, restore_id, context.database
+                        staged,
+                        owner_sub,
+                        previous_revisions,
+                        restore_id,
+                        context.database,
+                        older_state=not clean,
                     ),
                     guard=lambda database: self._worlds.check_restore_target(
                         database, owner_sub, previous_revisions

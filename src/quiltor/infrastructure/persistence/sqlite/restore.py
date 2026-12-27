@@ -28,7 +28,11 @@ from quiltor.infrastructure.persistence.sqlite.connection import (
 )
 from quiltor.infrastructure.persistence.sqlite.copying import copy_database
 from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
-from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION, initialize
+from quiltor.infrastructure.persistence.sqlite.schema import (
+    SCHEMA_VERSION,
+    holds_world,
+    initialize,
+)
 from quiltor.infrastructure.platform.restore_staging import restore_staging
 
 MAX_BACKUPS = 40
@@ -378,12 +382,7 @@ def _check_chosen_file(name: str, source_dir: Path, staged: Path) -> dict[str, d
             raise SchemaNewerThanSupported(int(version[0]), SCHEMA_VERSION)
         # Legacy snapshots may contain only one document family, but metadata
         # alone must not be turned into a newly initialized, empty world.
-        if (
-            source.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('chapters','figures')"
-            ).fetchone()
-            is None
-        ):
+        if not holds_world(source):
             raise BackupFileUnusable("Backup database contains no world document tables.")
         source.backup(destination)
 

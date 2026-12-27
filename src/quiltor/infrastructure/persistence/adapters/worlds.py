@@ -477,11 +477,15 @@ class SQLiteWorldRepository:
         restore_id: str,
         target: Path,
         request: RestoreRequest | None = None,
+        *,
+        older_state: bool = True,
     ) -> None:
         """Make a staged database the one that becomes the world: everything the world must
         say about itself is in it before it is put in place, in the same step (T-436)."""
         schema.initialize(staged)
-        revisions.advance_restore_revisions(previous_revisions, db_path=staged)
+        revisions.advance_restore_revisions(
+            previous_revisions, db_path=staged, older_state=older_state
+        )
         with connection(staged) as database:
             database.executemany(
                 "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
