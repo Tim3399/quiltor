@@ -738,6 +738,24 @@ class _PrivacyServer(_LiveServer):
         )
         runner.forget_world("someone", "a" * 32)
 
+    def scenario_assistant_client_job_not_started(self):
+        # The system has no thread left for a claimed client job (F-414-7): the line names the
+        # exception's type, never its text.
+        from quiltor.modules.assistant import jobs as assistant_jobs
+
+        runner = assistant_jobs.AssistantJobRunner(
+            MagicMock(),
+            store_factory=MagicMock(),
+            interaction_logger=MagicMock(),
+            world_access=MagicMock(),
+            structured_logger=self.application.observability.logger,
+            metrics=MagicMock(),
+        )
+        self.assertTrue(runner._client_slots.acquire(timeout=0))
+        failure = RuntimeError(f"{CANARIES['exception']} {CANARIES['file_path']}")
+        with patch.object(runner, "_fail"), patch.object(assistant_jobs, "CLAIM_RETRY_SECONDS", 0):
+            runner._not_started({"id": "a" * 32}, failure)
+
     def scenario_pdf(self):
         # A failed PDF render whose stderr quotes the render URL with its token and the
         # author's text, and the start-up warning of QUILTOR_PDF_SANDBOX=off. Only the
@@ -920,6 +938,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_backup_remote",
         "scenario_assistant_claim",
         "scenario_assistant_world_jobs_kept",
+        "scenario_assistant_client_job_not_started",
         "scenario_assistant_result_discarded",
         "scenario_backup_label",
         "scenario_backup_file_left_out",

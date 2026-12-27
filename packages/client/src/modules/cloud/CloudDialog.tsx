@@ -16,6 +16,7 @@ import {
   type SyncTarget,
 } from "../../platform";
 import { useFlushedEffect } from "../../shared/hooks/useFlushedEffect";
+import { useReloadOnLoad } from "../../shared/hooks/useReloadOnLoad";
 import type { Manuscript } from "../manuscript";
 import "./CloudDialog.css";
 
@@ -159,14 +160,7 @@ export function CloudDialog({
       setStatusOutdated(false);
     }
   }
-  const loads = outcome?.loads ?? 0;
-  const loadsRead = useRef(loads);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a load reads the status again.
-  useEffect(() => {
-    if (loads === loadsRead.current) return;
-    loadsRead.current = loads;
-    void run(load);
-  }, [loads]);
+  useReloadOnLoad(outcome?.loads ?? 0, () => void run(load));
   // Setting the address needs no save first: it changes where the project syncs, not the project.
   const saveTarget = (value: string) =>
     run(async () => {

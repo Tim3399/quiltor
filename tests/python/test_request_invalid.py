@@ -38,6 +38,10 @@ BOUNDARY = (*sorted((SOURCE / "delivery" / "http").rglob("*.py")), SOURCE / "hos
 # that a route answers as one. The key is (file below src/quiltor, function), the value the
 # number of bare sites that function may hold and why: one more needs its own reason here.
 ALLOWED = {
+    ("hosts/web/server.py", "_dispatch_request"): (
+        1,
+        "urlparse says so of a target nobody can read; it answers request.invalid there",
+    ),
     ("delivery/http/world_quota.py", "positive_env_int"): (
         1,
         "an environment variable, with a default",

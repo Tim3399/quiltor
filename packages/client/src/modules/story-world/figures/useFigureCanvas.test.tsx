@@ -219,6 +219,30 @@ describe("useFigureCanvas", () => {
       expect(ringed(result.current.nodes)).toEqual(["b"]);
     });
 
+    it("the inspector goes on when the card was taken out and let go at once (F-393s5-1)", () => {
+      const onSelectNode = vi.fn();
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+      const { result } = setup(vi.fn(), { shown: state, selected: ada }, onSelectNode);
+      act(() => result.current.onNodesChange([{ id: "b", type: "select", selected: true }]));
+      const dragged = [dragEnd("a", 0, 0), dragEnd("b", 100, 0)];
+      // Movement and release in one batch: the board has not rendered in between.
+      act(() => {
+        result.current.onNodesChange([{ id: "a", type: "select", selected: false }]);
+        result.current.onNodeDragStop(dragged[0], dragged);
+      });
+      expect(onSelectNode).toHaveBeenCalledExactlyOnceWith("b");
+      expect(ringed(result.current.nodes)).toEqual(["b"]);
+    });
+
+    it("cards dragged together open no inspector where none was open (F-393s7-1)", () => {
+      const onSelectNode = vi.fn();
+      const result = dragBela(null, onSelectNode);
+      act(() => result.current.onNodesChange([{ id: "a", type: "select", selected: true }]));
+      const dragged = [dragEnd("b", 30, 40), dragEnd("a", 10, 20)];
+      act(() => result.current.onNodeDragStop(dragged[0], dragged));
+      expect(onSelectNode).not.toHaveBeenCalled();
+    });
+
     it("cards dragged together stay selected", () => {
       const onSelectNode = vi.fn();
       const result = dragBela(ada, onSelectNode);

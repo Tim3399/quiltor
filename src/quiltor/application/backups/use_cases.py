@@ -225,6 +225,7 @@ class BackupUseCases:
                     uuid.uuid4().hex,
                     location.database,
                     request,
+                    keep_writing_days=True,
                 ),
                 guard=lambda database: self._worlds.check_restore_target(
                     database, owner_sub, previous_revisions, request
@@ -249,7 +250,9 @@ class BackupUseCases:
         caller holds no lock; `locked` is taken for the writing alone (T-163)."""
         kind = self._versions.kind(context, entry, authorization)
         with locked:
-            self._history.adopt_label(context, entry, kind)
+            # Removed for good meanwhile: writing would bring its history folder back.
+            if self._documents.exists(context.database):
+                self._history.adopt_label(context, entry, kind)
 
     def prepare_remote(
         self, context: WorldBackupContext, snapshot_id: str, authorization: BackupAuthorization

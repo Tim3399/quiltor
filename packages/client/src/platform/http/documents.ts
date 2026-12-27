@@ -21,7 +21,7 @@ import { decodeStoryboardsV1, encodeStoryboardsV1 } from "../contracts/v1/storyb
 import { decodeStoryWorldV1, encodeStoryWorldV1 } from "../contracts/v1/storyWorld";
 import { FileSaveError, saveBlob, saveFailureMessage } from "../fileSave";
 import type { PlatformGateway } from "../PlatformGateway";
-import { whileExporting } from "./askAgain";
+import { whileExporting } from "../exportClock";
 import { createDocumentTransport } from "./documentTransport";
 import { currentMessages } from "./locale";
 import {

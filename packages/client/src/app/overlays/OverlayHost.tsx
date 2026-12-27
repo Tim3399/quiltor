@@ -10,10 +10,10 @@ import {
 import { loadVersionsDialog } from "../../modules/history";
 import {
   isChapterInBook,
+  loadWritingGoalsDialog,
   type Manuscript,
   orderedChapters,
   replaceEntityMentions,
-  WritingGoalsDialog,
 } from "../../modules/manuscript";
 import { loadSearchDialog } from "../../modules/search";
 import type { FigureState } from "../../modules/story-world";
@@ -25,6 +25,7 @@ import type { Overlay, VersionsRequest } from "./useOverlayController";
 const AssistantDrawer = lazy(loadAssistantDrawer);
 const SearchDialog = lazy(loadSearchDialog);
 const VersionsDialog = lazy(loadVersionsDialog);
+const WritingGoalsDialog = lazy(loadWritingGoalsDialog);
 
 export type PendingEntityRename = {
   id: string;
@@ -71,6 +72,7 @@ export function OverlayHost({
   pendingRename,
   onManuscriptReplace,
   onManuscriptUpdate,
+  today,
   onCloseRename,
   onShowSetAside,
   onOpenChapterTrash,
@@ -109,6 +111,7 @@ export function OverlayHost({
   onManuscriptReplace: (next: (manuscript: Manuscript) => Manuscript) => void;
   /** Changes the author makes in a dialog; the text of the editor is not among them. */
   onManuscriptUpdate: (next: (manuscript: Manuscript) => Manuscript) => void;
+  today: string;
   onCloseRename: () => void;
   onShowSetAside: () => void;
   onOpenChapterTrash: () => void;
@@ -182,6 +185,7 @@ export function OverlayHost({
       {overlay === "goals" && (
         <WritingGoalsDialog
           manuscript={manuscript}
+          today={today}
           onUpdate={onManuscriptUpdate}
           onClose={onCloseOverlay}
         />

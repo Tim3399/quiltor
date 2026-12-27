@@ -328,6 +328,8 @@ class RefusedShareTests(LimitedServer):
         self.assertLess(time.monotonic() - started, 1.5, "waited for a body nobody sends")
 
     def test_a_refused_origin_closes_the_connection_of_a_read(self) -> None:
+        # Only a server of this machine alone looks at the origin of a read.
+        self.application.bound_to_loopback = True
         port = self.limited()
         started = time.monotonic()
         connection = self.ask(port, "/api/version", extra="Origin: https://other.example\r\n")

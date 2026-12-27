@@ -112,8 +112,36 @@ describe("figure board performance", () => {
     rerender({ nodes: [flowNode("a", 60, { dragging: true }), ...still] });
     expect(result.current[1]).toBe(settledCd);
 
-    rerender({ nodes: [flowNode("a", 60, { dragging: false }), ...still] });
-    expect(result.current[1]).not.toBe(settledCd);
+    const dropped = [flowNode("a", 60, { dragging: false }), ...still];
+    rerender({ nodes: dropped });
+    expect(result.current).toEqual(
+      positionGraphRelationshipEdgeLabels(dropped, edges, { onLabelClick: onSelectEdge }),
+    );
+  });
+
+  it("hands on the same edge where nothing about it changed in a full pass (F-393s6-1)", () => {
+    const nodes = [flowNode("a", 0), flowNode("b", 520), flowNode("c", 1040), flowNode("d", 1560)];
+    const onSelectEdge = vi.fn();
+    const known = [labelled("ab", "a", "b"), labelled("cd", "c", "d")];
+    const { result, rerender } = renderHook(
+      ({ edges, shown }) => useFigureEdgeLabels(shown, edges, onSelectEdge),
+      { initialProps: { edges: known, shown: nodes } },
+    );
+    const [ab, cd] = result.current;
+
+    // As a journey does that is drawn once its figure is chosen.
+    rerender({ edges: [...known, labelled("bc", "b", "c")], shown: nodes });
+    expect(result.current).toHaveLength(3);
+    expect(result.current[0]).toBe(ab);
+    expect(result.current[1]).toBe(cd);
+
+    rerender({
+      edges: known,
+      shown: [{ ...nodes[0], position: { x: 40, y: 200 } }, ...nodes.slice(1)],
+    });
+    expect(result.current[0]).not.toBe(ab);
+    expect(result.current[0].data?.labelPlacement).not.toEqual(ab.data?.labelPlacement);
+    expect(result.current[1]).toBe(cd);
   });
 
   it("does not rebuild the cards for a zoom step inside the detail tier", () => {

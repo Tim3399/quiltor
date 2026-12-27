@@ -162,6 +162,17 @@ def _error_answer(error: urllib.error.HTTPError) -> Any:
         return {}
 
 
+def _bearer_request(
+    method: str, url: str, payload: bytes | None, content_type: str, token: str
+) -> urllib.request.Request:
+    request = urllib.request.Request(url, data=payload, method=method)
+    if payload is not None:
+        request.add_header("Content-Type", content_type)
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    return request
+
+
 def _request(
     method: str,
     base: str,
@@ -184,13 +195,8 @@ def _request(
     base = canonical_endpoint(base)
     if canonical_endpoint(authorization.endpoint) != base:
         raise RuntimeError("Backup authorization does not match the endpoint.")
-    url = f"{base}{path}"
-    request = urllib.request.Request(url, data=payload, method=method)
-    if payload is not None:
-        request.add_header("Content-Type", content_type)
-    token = authorization.bearer_token
-    if token:
-        request.add_header("Authorization", f"Bearer {token}")
+    url, token = f"{base}{path}", authorization.bearer_token
+    request = _bearer_request(method, url, payload, content_type, token)
     opener = urllib.request.build_opener(NoRedirect())
     maximum = MAX_BLOB_BYTES if timeout == TIMEOUT_BLOB else MAX_LIST_BYTES
     try:
@@ -213,7 +219,9 @@ def _request(
         if absent_ok and exc.code == 404:
             return b""
         refused = BackupServerRefusedSignIn if exc.code in (401, 403) else BackupServerAnswer
-        raise refused(f"Backup endpoint rejected the request ({exc.code}).") from exc
+        rejected = refused(f"Backup endpoint rejected the request ({exc.code}).")
+        rejected.status = exc.code
+        raise rejected from exc
     except (OSError, http.client.HTTPException) as exc:
         # urllib wraps what fails while connecting, but not a timeout, a reset or a refusal while
         # the answer is read, nor an answer cut off mid-chunk (IncompleteRead, F-518-4). Raw, those would pass for a failure of our own storage (T-518).
@@ -237,11 +245,8 @@ def _sync_json_request(
         if document is not None
         else None
     )
-    request = urllib.request.Request(f"{base}{path}", data=payload, method=method)
-    if payload is not None:
-        request.add_header("Content-Type", "application/json")
-    if authorization.bearer_token:
-        request.add_header("Authorization", f"Bearer {authorization.bearer_token}")
+    url, token = f"{base}{path}", authorization.bearer_token
+    request = _bearer_request(method, url, payload, "application/json", token)
     try:
         with urllib.request.build_opener(NoRedirect()).open(
             request, timeout=TIMEOUT_METADATA

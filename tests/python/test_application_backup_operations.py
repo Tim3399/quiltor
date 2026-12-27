@@ -53,7 +53,9 @@ class _FreshWorlds:
         request: Any = None,
         *,
         older_state: bool = True,
+        keep_writing_days: bool = False,
     ) -> None:
+        assert keep_writing_days, "what was written stays counted (T-204)"
         assert older_state, "a restore brings an older state back"
         assert restore_id
         self.finalized = (staged.name, owner_sub, previous_revisions)
@@ -147,6 +149,7 @@ class ApplicationBackupOperationTests(unittest.TestCase):
             )
             # The restore runs under the application lock: who named it is asked afterwards.
             remote.label.assert_not_called()
+            documents.exists.return_value = True  # the world is restored by now
             for context, entry in restored:
                 backups.adopt_remote_label(context, entry, MagicMock(), MagicMock())
             self.assertEqual(snapshots.adopted[-1], ("snapshot-1", "manual"))
@@ -204,6 +207,25 @@ class ApplicationBackupOperationTests(unittest.TestCase):
         self.assertEqual(versions.source(MagicMock(), "snapshot", None, stock)[2], "manual")
         remote.label.side_effect = SyncGatewayFailure("sync.unavailable", status=502)
         self.assertEqual(versions.prepare(MagicMock(), "snapshot", MagicMock()).kind, "")
+
+    def test_a_label_is_not_written_for_a_world_removed_meanwhile(self) -> None:
+        history, documents, remote = MagicMock(), MagicMock(), MagicMock()
+        history.takes_label.return_value = True
+        remote.label.return_value = "manual"
+        backups = BackupUseCases(
+            MagicMock(),
+            documents,
+            MagicMock(),
+            history,
+            remote,
+            MagicMock(),
+            UseCaseObserver(MagicMock(), MagicMock()),
+        )
+        documents.exists.return_value = False
+
+        backups.adopt_remote_label(MagicMock(), {"id": "snapshot-1"}, MagicMock(), MagicMock())
+
+        history.adopt_label.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ import {
   PanelRight,
   Printer,
   Redo2,
+  Replace,
   Target,
   Undo2,
 } from "lucide-react";
@@ -28,6 +29,7 @@ import {
 } from "../../design";
 import { useI18n } from "../../i18n";
 import type { ManuscriptDocxPreset } from "../../platform";
+import { replaceShortcut } from "../../shared";
 import type { Chapter } from "./model";
 import "./ManuscriptToolbar.css";
 
@@ -59,6 +61,7 @@ interface ManuscriptToolbarProps {
   onPreview: (preview: boolean) => void;
   onInsertSceneBreak: () => void;
   onOpenWritingGoals?: () => void;
+  onOpenReplace?: () => void;
 }
 
 export function ManuscriptToolbar({
@@ -86,6 +89,7 @@ export function ManuscriptToolbar({
   onPreview,
   onInsertSceneBreak,
   onOpenWritingGoals,
+  onOpenReplace,
 }: ManuscriptToolbarProps) {
   const { t } = useI18n();
   // Seven touch buttons fit down to 360 px; below that undo and redo move into the menu.
@@ -227,6 +231,16 @@ export function ManuscriptToolbar({
               disabled={!current || preview}
               onSelect={onInsertSceneBreak}
             />
+            {onOpenReplace && (
+              <MenuItem
+                icon={<Replace />}
+                label={t("searchAndReplace")}
+                shortcut={replaceShortcut(t)}
+                // Where the bar could not be seen.
+                disabled={!current || preview || historyOpen}
+                onSelect={onOpenReplace}
+              />
+            )}
             {onOpenWritingGoals && (
               <MenuItem icon={<Target />} label={t("writingGoals")} onSelect={onOpenWritingGoals} />
             )}

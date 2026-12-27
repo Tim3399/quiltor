@@ -1,6 +1,14 @@
-import { getViewportForBounds } from "@xyflow/react";
-import { describe, expect, it } from "vitest";
-import { type Box, type CardsAtZoom, cornerFit, type FitCard } from "./minimapCornerFit";
+import { renderHook } from "@testing-library/react";
+import { getViewportForBounds, ReactFlowProvider, useStoreApi } from "@xyflow/react";
+import { createElement, type PropsWithChildren } from "react";
+import { describe, expect, it, vi } from "vitest";
+import {
+  type Box,
+  type CardsAtZoom,
+  cornerFit,
+  type FitCard,
+  useCornerFitOptions,
+} from "./minimapCornerFit";
 
 const ZOOM = { min: 0.08, max: 2.2 };
 type Size = { width: number; height: number };
@@ -189,5 +197,60 @@ describe("the fit that keeps clear of the minimap's corner (T-684, D-811)", () =
 
   it("is the plain fit without a minimap", () => {
     expect(cornerFit([card(0, 0), card(600, 500)], canvas, null, ZOOM, 0.1)).toEqual(PLAIN);
+  });
+
+  it("is worked out once for the three values a fit reads, and anew for the next (F-393s6-2)", async () => {
+    const drawn = vi.fn(() => asMeasured);
+    const { result } = renderHook(() => useCornerFitOptions(drawn), {
+      wrapper: ({ children }: PropsWithChildren) =>
+        createElement(ReactFlowProvider, null, children),
+    });
+    const options = result.current(0.1);
+    const read = () => [options.minZoom, options.maxZoom, options.padding];
+    read();
+    expect(drawn).toHaveBeenCalledOnce();
+    await Promise.resolve();
+    read();
+    expect(drawn).toHaveBeenCalledTimes(2);
+  });
+
+  it("reckons with the names as the board has placed them (F-393s7-2)", () => {
+    const wide = { width: 1160, height: 780 };
+    const cards = [card(0, 0), card(520, 0), card(310, 0), card(0, 300), card(520, 300)];
+    const nodes = cards.map(({ x, y, width, height }, index) => ({
+      id: `n${index}`,
+      position: { x, y },
+      measured: { width, height },
+      data: {},
+    }));
+    const data = { labelPlacement: { x: 260, y: -20 }, labelSize: { width: 80, height: 24 } };
+    const edges = [{ id: "e", source: "n0", target: "n1", data }];
+    const { result } = renderHook(
+      () => ({ store: useStoreApi(), options: useCornerFitOptions(() => asMeasured) }),
+      {
+        wrapper: ({ children }: PropsWithChildren) =>
+          createElement(ReactFlowProvider, {
+            initialNodes: nodes,
+            initialEdges: edges,
+            initialWidth: wide.width,
+            initialHeight: wide.height,
+            initialMinZoom: ZOOM.min,
+            initialMaxZoom: ZOOM.max,
+            children,
+          }),
+      },
+    );
+    const domNode = document.createElement("div");
+    const minimap = domNode.appendChild(document.createElement("div"));
+    minimap.className = "react-flow__minimap";
+    minimap.getBoundingClientRect = () => minimapOn(wide) as DOMRect;
+    result.current.store.setState({ domNode });
+    const { padding, minZoom, maxZoom } = result.current.options(0.1);
+
+    const label = { x: 220, y: -32, width: 80, height: 24 };
+    const worked = (labels: Box[]) =>
+      cornerFit(cards, wide, minimapOn(wide), ZOOM, 0.1, asMeasured, labels);
+    expect({ padding, minZoom, maxZoom }).toEqual(worked([label]));
+    expect(worked([label])).not.toEqual(worked([]));
   });
 });

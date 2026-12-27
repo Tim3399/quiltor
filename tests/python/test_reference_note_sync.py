@@ -48,6 +48,7 @@ class _MigratingWorlds(_Worlds):
         request=None,
         *,
         older_state=True,
+        keep_writing_days=False,
     ):
         schema.initialize(staged)
         super().prepare_restore(
@@ -58,6 +59,7 @@ class _MigratingWorlds(_Worlds):
             target,
             request,
             older_state=older_state,
+            keep_writing_days=keep_writing_days,
         )
 
 

@@ -603,7 +603,7 @@ describe("BackupDialog", () => {
 
     pending.reject(new Error("offline"));
     expect(await screen.findByRole("alert")).toHaveTextContent("offline");
-    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false));
   });
 
   it("reports list failures", async () => {

@@ -19,3 +19,14 @@ export function shortcut(key: string, t: Translate, modifiers: { shift?: boolean
   parts.push(key);
   return parts.join("+");
 }
+
+/** Search and replace: ⇧⌘H on macOS, where ⌘H hides the program, and Ctrl+H elsewhere. */
+export const replaceShortcut = (t: Translate) => shortcut("H", t, { shift: IS_APPLE_OS });
+
+/** On macOS Ctrl+H stays what it is in every text there: it deletes backwards. */
+export function isReplaceShortcut(event: KeyboardEvent): boolean {
+  if (event.key.toLowerCase() !== "h" || event.altKey) return false;
+  return IS_APPLE_OS
+    ? event.metaKey && event.shiftKey && !event.ctrlKey
+    : event.ctrlKey && !event.shiftKey && !event.metaKey;
+}

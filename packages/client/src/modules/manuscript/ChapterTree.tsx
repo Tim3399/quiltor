@@ -20,7 +20,7 @@ import { ChapterTreeChapterRow, ChapterTreeEntry, ChapterTreeFolderRow } from ".
 import type { Chapter, Manuscript, ManuscriptStructure, ManuscriptTreeItem } from "./model";
 import { romanNumeral, widestRomanNumeral } from "./romanNumeral";
 import { useChapterTreeDragDrop } from "./useChapterTreeDragDrop";
-import { wordCount } from "./wordCount";
+import { chapterWords } from "./wordCount";
 import type { ManuscriptChapterFilter } from "./workspaceTypes";
 import "./ChapterBinder.css";
 import "./ChapterFolderTree.css";
@@ -183,13 +183,17 @@ export function ChapterTree({
         return null;
       const position = numberById.get(chapter.id) ?? 0;
       const title = chapter.title || t("untitled");
-      const count = wordCount(chapter.body);
+      const count = chapterWords(chapter);
       const words = chapter.wordTarget
         ? t("wordsOfTarget", {
             words: count.toLocaleString(locale),
             target: chapter.wordTarget.toLocaleString(locale),
           })
-        : `${count} ${t("words")}`;
+        : `${count.toLocaleString(locale)} ${t("words")}`;
+      // Beside the story time and "set aside" there is room for the two numbers only.
+      const shortWords =
+        chapter.wordTarget &&
+        `${count.toLocaleString(locale)}/${chapter.wordTarget.toLocaleString(locale)}`;
       const storyTime = chapter.storyTime?.startMomentId
         ? chapterStoryTimeLabel(chapter, timeline, timeSystem, t)
         : undefined;
@@ -207,7 +211,8 @@ export function ChapterTree({
                row's columns also collapsed into "IKapitel im Bogen0 Woerter" -- the computed
                name does not know the gaps the eye sees. */
             spokenLabel={[String(position), title, words, storyTime].filter(Boolean).join(" ")}
-            words={words}
+            words={shortWords || words}
+            hasTarget={Boolean(chapter.wordTarget)}
             storyTime={storyTime}
             inBook={inBook}
             dragDrop={dragDrop}

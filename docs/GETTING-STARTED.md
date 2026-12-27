@@ -96,12 +96,13 @@ backup does not lock them. Automatic synchronization between devices is not offe
 
 ## Keyboard controls
 
-| Shortcut                         | Action                       |
-| -------------------------------- | ---------------------------- |
-| `Cmd/Ctrl + S`                   | Save immediately             |
-| `Cmd/Ctrl + Shift + S`           | Versions & backups           |
-| `Cmd/Ctrl + F` or `Cmd/Ctrl + K` | Search & commands            |
-| `Cmd/Ctrl + Z`                   | Undo                         |
-| `Cmd/Ctrl + Shift + Z`           | Redo                         |
-| `Esc`                            | Leave focus/temporary mode   |
-| `Option/Alt` while dragging      | Temporarily release the grid |
+| Shortcut                         | Action                               |
+| -------------------------------- | ------------------------------------ |
+| `Cmd/Ctrl + S`                   | Save immediately                     |
+| `Cmd/Ctrl + Shift + S`           | Versions & backups                   |
+| `Cmd/Ctrl + F` or `Cmd/Ctrl + K` | Search & commands                    |
+| `Cmd + Shift + H` or `Ctrl + H`  | Search and replace in the manuscript |
+| `Cmd/Ctrl + Z`                   | Undo                                 |
+| `Cmd/Ctrl + Shift + Z`           | Redo                                 |
+| `Esc`                            | Leave focus/temporary mode           |
+| `Option/Alt` while dragging      | Temporarily release the grid         |

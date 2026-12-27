@@ -162,16 +162,6 @@ function PlacesWorkspaceInner({
     () => scaleForLevel(state.nodes, levelId, state.mapScale),
     [state.nodes, levelId, state.mapScale],
   );
-  const openLevel = useCallback((place: FigureNode) => {
-    setLevelId(place.id);
-    setActiveMapState(undefined);
-    setExpandRequest(undefined);
-    setSelectedId(null);
-    setMeasureTargets([]);
-    setRescaleHint(null);
-    // A stretch measured on one level means nothing on another.
-    setCalibration(null);
-  }, []);
   const goToLevel = useCallback((nextLevelId: string | undefined) => {
     setLevelId(nextLevelId);
     setActiveMapState(undefined);
@@ -182,6 +172,7 @@ function PlacesWorkspaceInner({
     // A stretch measured on one level means nothing on another.
     setCalibration(null);
   }, []);
+  const openLevel = useCallback((place: FigureNode) => goToLevel(place.id), [goToLevel]);
   // A level that vanished -- undone, or deleted with its contents -- would leave
   // the surface showing nothing and no way back. Fall out to the root instead.
   if (levelId && !state.nodes.some((node) => node.id === levelId && node.type === "ort")) {

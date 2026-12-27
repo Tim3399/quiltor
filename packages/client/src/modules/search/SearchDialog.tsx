@@ -2,7 +2,7 @@ import { Clock3, Command, FileText, MapPin, PanelsTopLeft, UserRound } from "luc
 import { useMemo, useState } from "react";
 import { Button, CommandPalette, type CommandPaletteItem } from "../../design";
 import { useI18n } from "../../i18n";
-import { shortcut, type Workspace, type WorkspaceTarget } from "../../shared";
+import { replaceShortcut, shortcut, type Workspace, type WorkspaceTarget } from "../../shared";
 import { type Manuscript, textSearchRanges } from "../manuscript";
 import type { FigureState } from "../story-world";
 import { kindLabel } from "../story-world";
@@ -59,6 +59,7 @@ export function SearchDialog({
         ["storyboard", t("switchToStoryboard"), "view"],
         ["focus", t("toggleFocus"), "action"],
         ["writing-goals", t("writingGoals"), "action"],
+        ["replace", t("searchAndReplace"), "action", replaceShortcut(t)],
         ...(versionsAvailable
           ? ([
               ["history", t("openVersions"), "action"],

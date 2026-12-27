@@ -47,11 +47,7 @@ test("a popover without a menu does, and its long content scrolls under the head
     await expect(sheet.locator(":focus")).toHaveCount(1);
   }
   const panel = sheet.locator(".timeline-time-settings-panel");
-  const hidden = await panel.evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
-    return element.scrollHeight - element.clientHeight;
-  });
-  expect(hidden).toBeGreaterThan(0);
+  await scrollAsAHandDoes(page, panel);
   // The last control, not the last block: the calendar's block is taller than the window.
   await expect(panel.getByRole("button", { name: "Monate hinzufügen" })).toBeInViewport({
     ratio: 1,
@@ -59,14 +55,17 @@ test("a popover without a menu does, and its long content scrolls under the head
   await expect(out).toBeInViewport({ ratio: 1 });
 });
 
+/** By the wheel, not by script: a box nobody can move takes a `scrollTop`, too. */
+async function scrollAsAHandDoes(page: Page, list: Locator) {
+  await list.hover();
+  await page.mouse.wheel(0, 20_000);
+  await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+}
+
 /** What is too long scrolls by itself inside the sheet; the header, with the way out, stays. */
 async function scrollsUnderHeader(page: Page, dialogName: string, list: string, last: Locator) {
   const sheet = page.getByRole("dialog", { name: dialogName, exact: true });
-  const hidden = await sheet.locator(list).evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
-    return element.scrollTop;
-  });
-  expect(hidden).toBeGreaterThan(0);
+  await scrollAsAHandDoes(page, sheet.locator(list));
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(sheet.getByRole("button", { name: "Schließen", exact: true })).toBeInViewport({
     ratio: 1,
@@ -137,4 +136,20 @@ test("a listbox does, in the English interface too", async ({ page }) => {
     await page.keyboard.press(key);
     await expect(sheet.getByRole("option", { selected: true })).toBeFocused();
   }
+});
+
+test("a menu without a sheet is no taller than its frame", async ({ page }) => {
+  // A phone held sideways: wide enough for a popover, low enough to fill it (T-118).
+  await openEditor(page);
+  await page.setViewportSize({ width: 740, height: 360 });
+  await page.getByRole("button", { name: "Weitere Aktionen", exact: true }).click();
+  const surface = page.locator(".ui-dropdown-menu__surface");
+  await expect(surface).toBeVisible();
+  const [height, room] = await surface.evaluate((element) => [
+    (element as HTMLElement).offsetHeight,
+    element.closest(".ui-popover")?.clientHeight ?? 0,
+  ]);
+  expect(height).toBeLessThanOrEqual(room);
+  await scrollAsAHandDoes(page, surface.locator(".ui-dropdown-menu"));
+  await expect(page.getByRole("menuitem").last()).toBeInViewport({ ratio: 1 });
 });

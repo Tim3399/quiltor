@@ -170,6 +170,13 @@
       "expect": "reject"
     },
     {
+      "id": "book-layout-line-terminator-scene-symbol",
+      "operation": "set",
+      "path": "/payload/bookLayout/sceneSymbol",
+      "value": "*\n",
+      "expect": "accept"
+    },
+    {
       "id": "book-layout-scene-symbol-byte-order-mark",
       "operation": "set",
       "path": "/payload/bookLayout/sceneSymbol",
@@ -1236,6 +1243,20 @@
       "expect": "reject"
     },
     {
+      "id": "writing-goal-due-date-week",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-W01-1",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-basic",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "20261231",
+      "expect": "reject"
+    },
+    {
       "id": "writing-goal-due-date-leap-day",
       "operation": "set",
       "path": "/payload/writingGoal/dueDate",
@@ -1359,6 +1380,13 @@
       "operation": "set",
       "path": "/payload/writingDays",
       "value": { "today": 5 },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-basic-key",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "20261231": 5 },
       "expect": "reject"
     },
     {

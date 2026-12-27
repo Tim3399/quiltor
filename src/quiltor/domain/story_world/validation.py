@@ -534,7 +534,7 @@ def _valid_mentions(raw: object, body: str) -> bool:
     return True
 
 
-def _valid_count(owner: JsonObject, key: str, low: int, high: int) -> bool:
+def _valid_count(owner: Mapping[str, object], key: str, low: int, high: int) -> bool:
     """An optional whole number of ``owner`` between ``low`` and ``high``."""
     value = owner.get(key, low)
     return type(value) is int and low <= value <= high
@@ -551,6 +551,14 @@ def _calendar_date(value: object) -> bool:
     return True
 
 
+def valid_writing_days(days: Mapping[str, object]) -> bool:
+    """Words written per local calendar day; below zero where more was removed than added."""
+    limit = 10_000_000
+    return len(days) <= MAX_WRITING_DAYS and all(
+        _calendar_date(day) and _valid_count(days, day, -limit, limit) for day in days
+    )
+
+
 def _valid_writing_goals(document: JsonObject) -> bool:
     """The goals of the book and the words written per day (T-204)."""
     if "writingGoal" in document:
@@ -564,10 +572,7 @@ def _valid_writing_goals(document: JsonObject) -> bool:
             return False
     if "writingDays" in document:
         days = as_object(document["writingDays"])
-        if days is None or len(days) > MAX_WRITING_DAYS:
-            return False
-        limit = 10_000_000
-        return all(_calendar_date(day) and _valid_count(days, day, -limit, limit) for day in days)
+        return days is not None and valid_writing_days(days)
     return True
 
 

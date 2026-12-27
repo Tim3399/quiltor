@@ -1248,6 +1248,23 @@ class AssistantRuntimeCompleteTests(unittest.TestCase):
             roles_and_content, [("user", "Wer ist Tarek?"), ("assistant", "Ein Ritter.")]
         )
 
+    def test_the_task_requirements_stand_in_the_request_not_in_the_history(self):
+        said = [("user", "Wer ist Tarek?"), ("assistant", "Ein Ritter.")]
+        history = [{"role": role, "content": content} for role, content in said]
+        # Without a proposal the model is asked once more, so both requests are seen.
+        first = {"message": "ok", "citations": [], "proposals": []}
+        mirko = {"name": "Mirko", "type": "person"}
+        proposal = {"kind": "create_element", "tempId": "new:1", "element": mirko}
+        runtime, inference = self._runtime(first, {**first, "proposals": [proposal]}, tokens=1)
+        runtime._forced_proposal = lambda *_args: None
+        runtime.complete("Erstelle eine neue Person namens Mirko.", {}, FIGURES, history=history)
+        self.assertEqual([(item["role"], item["content"]) for item in history], said)
+        self.assertEqual(len(inference.calls), 2)
+        for call in inference.calls:
+            sent = [item["content"] for item in call["messages"]]
+            self.assertEqual(sent[1:3], [content for _, content in said])
+            self.assertEqual([i for i, text in enumerate(sent) if "TASK REQUIREMENTS" in text], [3])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -69,6 +69,7 @@ export const assistantClientAi = {
   webllmReadyStatus: "In the browser · loaded",
   webllmModelActions: "Model actions",
   webllmRemoveModel: "Remove model",
+  webllmRemoving: "Removing the model …",
   webllmWaiting:
     "The graphics card is not available right now. Quiltor is waiting and goes on by itself; this can take a little over two minutes. You can cancel the request.",
   webllmWaitingShort: "Waiting for the graphics card …",
@@ -80,5 +81,6 @@ export const assistantClientAi = {
     "The model download is not making progress. Check the internet connection and download it again. Finished pieces are kept, and the download goes on from there.",
   webllmRemoveSilent:
     "The model could not be removed because the browser did not finish. Check the internet connection and try again. If that does not help, restart the browser.",
+  webllmRemoveError: "The model could not be removed: {error}",
   webllmError: "The model could not be loaded: {error}",
 };
