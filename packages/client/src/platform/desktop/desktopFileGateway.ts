@@ -1,21 +1,6 @@
 import type { FileGateway, SaveFileResult } from "../PlatformGateway";
-import {
-  fileSaveRequest,
-  type NativeBridgeV1,
-  nextNativeRequestId,
-  parseFileSaveResponse,
-} from "./nativeBridgeV1";
-
-declare global {
-  interface Window {
-    pywebview?: { api?: Partial<NativeBridgeV1> };
-  }
-}
-
-export function desktopBridge(): NativeBridgeV1 | null {
-  const candidate = globalThis.window.pywebview?.api;
-  return candidate && typeof candidate.invoke === "function" ? (candidate as NativeBridgeV1) : null;
-}
+import { desktopPort } from "./desktopPort";
+import { fileSaveRequest, nextNativeRequestId, parseFileSaveResponse } from "./nativeBridgeV1";
 
 /** Bytes become base64 because pywebview's JSON bridge is not binary-safe. */
 function base64(blob: Blob): Promise<string> {
@@ -30,7 +15,7 @@ function base64(blob: Blob): Promise<string> {
 export function desktopFileGateway(
   createRequestId: () => string = nextNativeRequestId,
 ): FileGateway | null {
-  const nativeBridge = desktopBridge();
+  const nativeBridge = desktopPort();
   if (!nativeBridge) return null;
   return {
     async save(name, content): Promise<SaveFileResult> {

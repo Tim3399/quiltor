@@ -80,20 +80,20 @@
       "reason": "An iPhone's browser ends the page while it loads a model of this size, and WebGPU names no limit that tells; the device check in platformCheck.ts asks here."
     },
     {
-      "file": "packages/client/src/platform/desktop/desktopFileGateway.ts",
-      "symbol": "desktopBridge",
+      "file": "packages/client/src/platform/desktop/desktopPort.ts",
+      "symbol": "desktopPort",
       "kind": "desktop-vs-browser",
       "pattern": "pywebview",
       "count": 1,
-      "reason": "The desktop window exposes the native bridge as window.pywebview; the browser has none. Only the platform gateway may ask."
+      "reason": "The desktop window has the native bridge's port at window.pywebview.state; the browser has none. Only the platform gateway may ask."
     },
     {
-      "file": "packages/client/src/platform/desktop/desktopSessionGateway.ts",
-      "symbol": "bridge",
+      "file": "packages/client/src/platform/desktop/desktopPort.ts",
+      "symbol": "send",
       "kind": "desktop-vs-browser",
       "pattern": "pywebview",
       "count": 1,
-      "reason": "Only the desktop window has the native bridge (window.pywebview) that hands out a new open code after the session ended."
+      "reason": "Writes a request to that port, which may be gone by the time a refused request is sent again."
     },
     {
       "file": "packages/client/src/shared/shortcut.ts",

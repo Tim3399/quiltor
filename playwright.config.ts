@@ -47,6 +47,8 @@ const singleViewportSpecs = [
   "**/timeline-strip-layout.spec.ts",
   // Sets the two phone sizes it measures itself (T-410); the three projects would repeat it.
   "**/timeline-strip-map-share.spec.ts",
+  // A link and a file dropped on the page (T-277): what the page refuses is the same everywhere.
+  "**/drop-guard.spec.ts",
   // Sets the window sizes it measures itself (T-684); the three projects would repeat it.
   "**/figure-board-minimap.spec.ts",
   // Sets its own window sizes and zooms (T-261); the three projects would repeat it.

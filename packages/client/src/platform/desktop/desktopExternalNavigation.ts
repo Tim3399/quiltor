@@ -1,5 +1,5 @@
 import type { ExternalNavigationGateway } from "../PlatformGateway";
-import { desktopBridge } from "./desktopFileGateway";
+import { desktopPort } from "./desktopPort";
 import {
   browserOpenRequest,
   nextNativeRequestId,
@@ -26,8 +26,9 @@ function absoluteUrl(url: string): string | null {
  * Only the host's `opened` counts as opened; it also says so when the launcher has given no
  * verdict after 5 seconds. Any refusal, a failed launcher included, is the host's verdict and
  * answers false: `window.open` would reach the same launcher on Windows and nothing at all on
- * macOS. A bridge that gives no readable answer is broken: `fallback` still tries, which helps
- * on Windows only, so the answer is false as well.
+ * macOS. The same goes for a host that took the request and then fell silent. A bridge that never
+ * takes it, or gives no readable answer, is broken: `fallback` still tries, which helps on Windows
+ * only, so the answer is false as well.
  */
 export function desktopExternalNavigation(
   fallback: ExternalNavigationGateway,
@@ -35,7 +36,7 @@ export function desktopExternalNavigation(
 ): ExternalNavigationGateway {
   return {
     async open(url) {
-      const nativeBridge = desktopBridge();
+      const nativeBridge = desktopPort();
       const address = absoluteUrl(url);
       if (!nativeBridge || address === null) return fallback.open(url);
       const requestId = createRequestId();

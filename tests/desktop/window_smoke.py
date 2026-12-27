@@ -28,6 +28,11 @@ to get a thread that drives the page, and nothing else.
      no dialog asked for. What it left in pywebview's state does not run in the app's next page,
      and messages pywebview cannot read leave the window alive.
 
+  H  in the same start, between the two: the app's own client on that port. It loses its session,
+     what is typed then comes out as a file through "Entwurf retten", the app's own button signs in
+     again and the text is saved. The host wrote the file, and no request took the old way. This
+     step asks the shipped `dist/`: with one older than the client's sources it is red.
+
 A window that never loads is a failure too: nothing was measured.
 
     python tests/desktop/window_smoke.py [--watch-seconds 95]
@@ -70,7 +75,7 @@ LOAD_SECONDS = 90
 START_SECONDS = 180
 PDF_SECONDS = 130
 #: What the port adds to the start that loses its session: two loads and a save of 100 MB.
-PORT_SECONDS = 180
+PORT_SECONDS = 240
 #: The store is written behind; a window closed at once could lose what any browser would lose.
 SETTLE_SECONDS = 3
 
@@ -257,6 +262,7 @@ def reopen(page: Page, result: dict[str, Any]) -> None:
     result["whoamiAfter"] = page.status("GET", "/api/whoami")
     result["saveAfter"] = page.call("PUT", path, document).get("status")
     port(page, result)
+    client(page, result, world)
     # The window leaves the app's own page; the way back is part of what is measured.
     foreign(page, result)
     malformed(page, result)
@@ -304,6 +310,67 @@ def port(page: Page, result: dict[str, Any]) -> None:
     if code:
         result["portSpent"] = page.status("GET", f"/api/whoami?code={code}")
     result["portWhoami"] = page.status("GET", "/api/whoami")
+
+
+def client(page: Page, result: dict[str, Any], world: str) -> None:
+    """The shipped client itself on the port (T-277): its own buttons, no request of the smoke's."""
+    home = page.evaluate("location.origin")
+    page.evaluate("(localStorage.setItem('quiltor-interface-language', 'de'), true)")
+    page.window.load_url(f"{home}/?world={world}")
+    if not page.wait_for(
+        "!!(document.querySelector('.prose-editor .cm-content') && window.pywebview"
+        " && window.pywebview.state && window.pywebview.api && window.pywebview.api.invoke)",
+        LOAD_SECONDS,
+    ):
+        raise NotMeasured("the window never showed the chapter")
+    page.listen()
+    page.evaluate(
+        "(function () { var api = window.pywebview.api, invoke = api.invoke; window.__invoked = 0;"
+        "api.invoke = function (request) { window.__invoked += 1; return invoke(request); };"
+        "window.__press = function (name) {"
+        "var found = Array.from(document.querySelectorAll('button')).filter(function (one) {"
+        "return !one.disabled && (one.getAttribute('aria-label') || one.textContent).trim()"
+        " === name; })[0]; if (found) found.click(); return !!found; }; return true; })()"
+    )
+
+    def press(name: str) -> bool:
+        return bool(page.wait_for(f"window.__press({json.dumps(name)})", 30))
+
+    end_session()
+    page.evaluate(
+        "(function () { document.querySelector('.prose-editor .cm-content').focus();"
+        "return document.execCommand('insertText', false, 'Im Fenster getippt. '); })()"
+    )
+    # What was typed can be taken out while the window is signed out: a file through the dialog.
+    asked = len(RUNNING["asked"])
+    pressed = press("Entwurf retten") and press("Manuskripttext herunterladen")
+    folder: Path = RUNNING["folder"]
+    deadline = time.monotonic() + 30
+    while pressed and time.monotonic() < deadline and len(RUNNING["asked"]) == asked:
+        time.sleep(0.4)
+    result["clientSaid"] = bool(
+        page.wait_for("document.body.innerText.indexOf('wurde heruntergeladen') >= 0", 30)
+    )
+    files = [folder / name for name in RUNNING["asked"][asked:]]
+    result["clientFile"] = [
+        file.is_file() and "Im Fenster getippt." in file.read_text(encoding="utf-8")
+        for file in files
+    ]
+    press("Dialog schließen")
+    result["clientSignIn"] = press("Erneut anmelden")
+    path = f"/api/manuscript?world={world}"
+    deadline = time.monotonic() + 30
+    kept = False
+    while not kept and time.monotonic() < deadline:
+        time.sleep(1)
+        document = page.call("GET", path)["json"] or {}
+        kept = "Im Fenster getippt." in json.dumps(document, ensure_ascii=False)
+    result["clientTextSaved"] = kept
+    result["clientHeard"] = page.evaluate(
+        "window.__native.map(function (one) { return one.kind; })"
+        ".filter(function (kind) { return kind !== 'greeting'; })"
+    )
+    result["clientInvoked"] = page.evaluate("window.__invoked")
 
 
 def malformed(page: Page, result: dict[str, Any]) -> None:
@@ -611,7 +678,8 @@ def check(failures: list[str], condition: bool, message: str) -> None:
 def check_port(failures: list[str], result: dict[str, Any]) -> None:
     def holds(name: str, expected: object, message: str) -> None:
         value = result.get(name)
-        check(failures, value == expected, f"G: {message} ({json.dumps(value)})")
+        step = "H" if name.startswith("client") else "G"
+        check(failures, value == expected, f"{step}: {message} ({json.dumps(value)})")
 
     saved = {"status": "saved"}
     holds("portKeyFromRefusal", True, "a page without a key gets it with the refusal")
@@ -633,6 +701,12 @@ def check_port(failures: list[str], result: dict[str, Any]) -> None:
     holds("portReopen", "code", "the new key gets an open code")
     holds("portSpent", 200, "spending it signs the window in again")
     holds("portWhoami", 200, "the window is signed in again")
+    holds("clientSaid", True, "the app's own export says that it was written")
+    holds("clientFile", [True], "one file with the typed text came out of it")
+    holds("clientSignIn", True, "the app offers to sign in again")
+    holds("clientTextSaved", True, "and saves the text typed meanwhile")
+    holds("clientHeard", ["accepted", "answer"] * 2, "both went through the port at first try")
+    holds("clientInvoked", 0, "and none through the exposed function")
     holds("foreignCodes", 0, "the page of another origin made the host give no code")
     holds("foreignAsked", 0, "nor ask where to save a file")
     holds("foreignHeard", [], "and heard nothing from the port")

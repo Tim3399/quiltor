@@ -3,12 +3,8 @@ import requestFixture from "../../../../../contracts/fixtures/native-bridge/brow
 import successFixture from "../../../../../contracts/fixtures/native-bridge/browser-open-success.v1.json";
 import schema from "../../../../../contracts/native-bridge/v1.schema.json";
 import { createPlatformGateway } from "../createPlatformGateway";
+import { installBrokenHost, installDesktopHost } from "../testing/desktopHost";
 import { desktopExternalNavigation } from "./desktopExternalNavigation";
-import type { NativeBridgeV1 } from "./nativeBridgeV1";
-
-function installBridge(invoke: ReturnType<typeof vi.fn>) {
-  window.pywebview = { api: { invoke: invoke as NativeBridgeV1["invoke"] } };
-}
 
 afterEach(() => {
   delete window.pywebview;
@@ -21,7 +17,7 @@ describe("external navigation", () => {
       ...successFixture,
       id: request.id,
     }));
-    installBridge(invoke as never);
+    installDesktopHost(invoke as never);
     const windowOpen = vi.spyOn(window, "open").mockReturnValue(null);
     const gateway = createPlatformGateway();
 
@@ -35,7 +31,7 @@ describe("external navigation", () => {
 
   it("sends the encoded form of an address, the only one the host takes", async () => {
     const invoke = vi.fn().mockResolvedValue({ ...successFixture, id: "normal" });
-    installBridge(invoke);
+    installDesktopHost(invoke);
 
     await desktopExternalNavigation({ open: vi.fn() }, () => "normal").open(
       'HTTPS://M\u00fcnchen.example/a b"c?d=\u00fc',
@@ -48,7 +44,7 @@ describe("external navigation", () => {
 
   it("encodes a backslash that the URL standard leaves in query and fragment", async () => {
     const invoke = vi.fn().mockResolvedValue({ ...successFixture, id: "backslash" });
-    installBridge(invoke);
+    installDesktopHost(invoke);
 
     await desktopExternalNavigation({ open: vi.fn() }, () => "backslash").open(
       "https://example.org/a\\b?next=C:\\x#c\\d",
@@ -75,7 +71,7 @@ describe("external navigation", () => {
 
   it("leaves an address of this server to the browser even in the desktop", () => {
     const invoke = vi.fn();
-    installBridge(invoke as never);
+    installDesktopHost(invoke as never);
     const windowOpen = vi.spyOn(window, "open").mockReturnValue(null);
 
     createPlatformGateway().externalNavigation.open("/login?ui_locales=de");
@@ -96,7 +92,7 @@ describe("external navigation", () => {
       ok: false,
       error: { code, retryable: false },
     });
-    installBridge(invoke);
+    installDesktopHost(invoke);
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const fallback = { open: vi.fn() };
 
@@ -120,7 +116,7 @@ describe("external navigation", () => {
     ["a second field in the result", { ...successFixture, result: { status: "opened", x: 1 } }],
     ["a second field in the answer", { ...successFixture, x: 1 }],
   ])("tries window.open and reports failure on %s", async (_name, answer) => {
-    installBridge(vi.fn().mockResolvedValue(answer));
+    installDesktopHost(vi.fn().mockResolvedValue(answer));
     const fallback = { open: vi.fn().mockResolvedValue(true) };
 
     await expect(
@@ -130,8 +126,25 @@ describe("external navigation", () => {
     expect(fallback.open).toHaveBeenCalledWith("https://quiltor.app/");
   });
 
+  it("leaves an address alone that the host took without an answer (T-277)", async () => {
+    vi.useFakeTimers();
+    try {
+      installDesktopHost(() => new Promise(() => undefined));
+      const fallback = { open: vi.fn().mockResolvedValue(true) };
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+      const opened = desktopExternalNavigation(fallback).open("https://quiltor.app/");
+      await vi.advanceTimersByTimeAsync(10_000);
+
+      await expect(opened).resolves.toBe(false);
+      expect(fallback.open).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("tries window.open and reports failure when the bridge rejects", async () => {
-    installBridge(vi.fn().mockRejectedValue(new Error("gone")));
+    installBrokenHost();
     const fallback = { open: vi.fn().mockResolvedValue(true) };
 
     await expect(
