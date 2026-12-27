@@ -215,6 +215,11 @@ test.describe("The map-edge hint on an upright phone", () => {
     await page.waitForTimeout(500);
     const hint = page.locator(".place-map-edge-hint");
     const out = page.locator(".react-flow__controls-zoomout");
+    // The held map opens on its smallest zoom: nearer first, so that going out arrives there.
+    const into = page.locator(".react-flow__controls-zoomin");
+    await into.tap();
+    await into.tap();
+    await expect(out).toBeEnabled();
     for (let step = 0; step < 20 && !(await hint.isVisible()); step += 1) {
       if (await out.isDisabled()) break;
       await out.tap();
