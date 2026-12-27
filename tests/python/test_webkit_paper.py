@@ -40,6 +40,8 @@ class PaperTests(unittest.TestCase):
                 sheet = round(height_mm * 96 / 25.4, 6)
                 self.assertGreaterEqual(page, sheet, (width_mm, height_mm))
                 self.assertLess(abs(width - width_mm * 72 / 25.4), 1)
+                # 1.7 mm, more or less: a narrow and very tall paper is the farthest off.
+                self.assertLess(abs(height * 25.4 / 72 - height_mm), 1.7, (width_mm, height_mm))
 
 
 if __name__ == "__main__":

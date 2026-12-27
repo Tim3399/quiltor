@@ -181,6 +181,9 @@
       "patterns": [
         "src/quiltor/hosts/desktop/**",
         "src/quiltor/infrastructure/pdf/**",
+        "src/quiltor/infrastructure/platform/system.py",
+        "src/quiltor/infrastructure/platform/adapters/macos.py",
+        "src/quiltor/infrastructure/platform/adapters/windows.py",
         "src/quiltor/modules/identity/**",
         "src/quiltor/bootstrap/web.py",
         "src/quiltor/bootstrap/csp-policy.json",
@@ -196,7 +199,7 @@
         "package-lock.json"
       ],
       "groups": ["python", "desktop"],
-      "reason": "What the real desktop window depends on: its host and storage, the PDF renderers, the sign-in, the book's pagination in the hidden print window and the Paged.js the lock pins (T-458, T-459). The content policy (csp-policy.json) and the file that chooses its mode (bootstrap/web.py), because each web view applies it in its own way, and the client's side of the native bridge (T-277). python, because the steps run inside Core. dist/ is left out on purpose: it never changes without one of these sources, and it changes with every other client change."
+      "reason": "What the real desktop window depends on: its host and storage, the PDF renderers, the sign-in, the book's pagination in the hidden print window and the Paged.js the lock pins (T-458, T-459). The content policy (csp-policy.json) and the file that chooses its mode (bootstrap/web.py), because each web view applies it in its own way, and the client's side of the native bridge (T-277). The platform port with the adapters of macOS and Windows, which take the page's messages and speak before there is a window. python, because the steps run inside Core. dist/ is left out on purpose: it never changes without one of these sources, and it changes with every other client change."
     },
     {
       "name": "playwright-config-read-by-backend",
