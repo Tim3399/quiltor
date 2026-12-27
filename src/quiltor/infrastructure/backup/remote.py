@@ -61,6 +61,7 @@ from quiltor.application.backups import (
 )
 from quiltor.application.synchronization.errors import SyncGatewayFailure
 from quiltor.domain.json_values import MAX_SAFE_INTEGER
+from quiltor.infrastructure.no_redirect import NoRedirect
 
 TIMEOUT_METADATA = 15
 TIMEOUT_BLOB = 120
@@ -69,18 +70,6 @@ MAX_METADATA_BYTES = 1024 * 1024
 
 #: Where an endpoint publishes which issuer it trusts (RFC 9728).
 METADATA_PATH = "/.well-known/oauth-protected-resource"
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Never replay a credential to a redirect target.
-
-    Backup endpoints are configured base URLs, not navigation URLs. Requiring the
-    caller to configure the final endpoint also prevents urllib from forwarding
-    Authorization across origins on an attacker-controlled redirect.
-    """
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 def canonical_endpoint(base_url: str) -> str:
@@ -133,7 +122,7 @@ def resource_metadata(base_url: str) -> dict[str, Any]:
     except RuntimeError:
         return {}
     request = urllib.request.Request(f"{base_url}{METADATA_PATH}", method="GET")
-    opener = urllib.request.build_opener(_NoRedirect())
+    opener = urllib.request.build_opener(NoRedirect())
     try:
         with opener.open(request, timeout=TIMEOUT_METADATA) as response:
             content_type = (response.headers.get("Content-Type") or "").split(";", 1)[0]
@@ -199,7 +188,7 @@ def _request(
     token = authorization.bearer_token
     if token:
         request.add_header("Authorization", f"Bearer {token}")
-    opener = urllib.request.build_opener(_NoRedirect())
+    opener = urllib.request.build_opener(NoRedirect())
     maximum = MAX_BLOB_BYTES if timeout == TIMEOUT_BLOB else MAX_LIST_BYTES
     try:
         with opener.open(request, timeout=timeout) as response:
@@ -249,7 +238,7 @@ def _sync_json_request(
     if authorization.bearer_token:
         request.add_header("Authorization", f"Bearer {authorization.bearer_token}")
     try:
-        with urllib.request.build_opener(_NoRedirect()).open(
+        with urllib.request.build_opener(NoRedirect()).open(
             request, timeout=TIMEOUT_METADATA
         ) as response:
             body = response.read(MAX_METADATA_BYTES + 1)

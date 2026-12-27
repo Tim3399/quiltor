@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+from quiltor.infrastructure.no_redirect import NoRedirect
 from quiltor.modules.identity.auth import (
     PENDING_LOGIN_TTL,
     SESSION_TTL,
@@ -127,17 +128,12 @@ def _rejection_code(error: urllib.error.HTTPError) -> str:
     return code
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
 class UrllibJsonTransport:
     """Certificate-verifying JSON transport with bounded, non-leaky errors."""
 
     def __init__(self) -> None:
         self._opener = urllib.request.build_opener(
-            _NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context())
+            NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context())
         )
 
     def request(
