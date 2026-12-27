@@ -42,6 +42,15 @@ function storage() {
   return quiltorClient.platform.preferences;
 }
 
+/** What the store answers, or `refused` where it is blocked or full, or holds no JSON. */
+function guarded<T>(use: (store: ReturnType<typeof storage>) => T, refused: T): T {
+  try {
+    return use(storage());
+  } catch {
+    return refused;
+  }
+}
+
 function part(value: string): string {
   return encodeURIComponent(value);
 }
@@ -55,32 +64,26 @@ function indexKey(sub: string): string {
 }
 
 function readIndex(sub: string): string[] {
-  try {
-    const raw = storage().get(indexKey(sub));
+  return guarded((store) => {
+    const raw = store.get(indexKey(sub));
     const parsed: unknown = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? parsed.filter((key) => typeof key === "string") : [];
-  } catch {
-    return [];
-  }
+  }, []);
 }
 
 function writeIndex(sub: string, keys: readonly string[]): void {
-  try {
-    if (keys.length === 0) storage().remove(indexKey(sub));
-    else storage().set(indexKey(sub), JSON.stringify([...new Set(keys)]));
-  } catch {
-    // The index only serves sign-out; a blocked store has nothing to clean up either.
-  }
+  // The index only serves sign-out; a blocked store has nothing to clean up either.
+  guarded((store) => {
+    if (keys.length === 0) store.remove(indexKey(sub));
+    else store.set(indexKey(sub), JSON.stringify([...new Set(keys)]));
+  }, undefined);
 }
 
 export function removeDraft(owner: DraftOwner | null, family: DocumentFamily): void {
   if (!owner?.sub || !owner.worldId) return;
   const key = draftKey(owner, family);
-  try {
-    storage().remove(key);
-  } catch {
-    // Nothing to do: the draft is either gone or unreachable.
-  }
+  // Refused, there is nothing to do: the draft is either gone or unreachable.
+  guarded((store) => store.remove(key), undefined);
   writeIndex(
     owner.sub,
     readIndex(owner.sub).filter((stored) => stored !== key),
@@ -159,10 +162,13 @@ export interface FoundDraft extends DraftSlot {
   draft: PageDraft;
 }
 
+function whose(holder: DraftHolder): string {
+  return holder.kind === "local" ? "local" : `user:${part(holder.sub)}`;
+}
+
 /** Every part is encoded: a colon in an account's subject must not reach another account. */
 export function pageDraftKey({ holder, worldId, family, page }: DraftSlot): string {
-  const whose = holder.kind === "local" ? "local" : `user:${part(holder.sub)}`;
-  return `${PREFIX_V2}:${whose}:${part(worldId)}:${family}:${part(page)}`;
+  return `${PREFIX_V2}:${whose(holder)}:${part(worldId)}:${family}:${part(page)}`;
 }
 
 function parseKey(key: string): DraftSlot | null {
@@ -199,19 +205,12 @@ function slotOf(
 }
 
 function storedKeys(): string[] {
-  try {
-    return storage().keys();
-  } catch {
-    return [];
-  }
+  return guarded((store) => store.keys(), []);
 }
 
 function removeKey(key: string): void {
-  try {
-    storage().remove(key);
-  } catch {
-    // See removeDraft.
-  }
+  // See removeDraft.
+  guarded((store) => store.remove(key), undefined);
   dropMark(key);
 }
 
@@ -317,11 +316,10 @@ export function hasOtherDrafts(holder: DraftHolder, page: string): boolean {
 
 /** Puts a draft back under its own key and time with other marks. False when it was refused. */
 export function rewriteDraft(found: FoundDraft, saves: readonly SaveMark[]): boolean {
-  try {
-    return storage().setDurable(found.key, JSON.stringify({ ...found.draft, saves }));
-  } catch {
-    return false;
-  }
+  return guarded(
+    (store) => store.setDurable(found.key, JSON.stringify({ ...found.draft, saves })),
+    false,
+  );
 }
 
 /**
@@ -331,13 +329,11 @@ export function rewriteDraft(found: FoundDraft, saves: readonly SaveMark[]): boo
 export function storeIsOpen(): boolean {
   if (storedKeys().length > 0) return true;
   const key = `${PREFIX_V2}:probe`;
-  try {
-    const open = storage().setDurable(key, "1");
-    storage().remove(key);
+  return guarded((store) => {
+    const open = store.setDurable(key, "1");
+    store.remove(key);
     return open;
-  } catch {
-    return false;
-  }
+  }, false);
 }
 
 /** Removes exactly one draft, as `listDrafts` found it. */
@@ -364,13 +360,12 @@ export function isExpired(found: FoundDraft, now = Date.now()): boolean {
 export type ShownBy = "notice" | "offer";
 
 function marksKey(holder: DraftHolder): string {
-  const whose = holder.kind === "local" ? "local" : `user:${part(holder.sub)}`;
-  return `${PREFIX_V2}:shown:${whose}`;
+  return `${PREFIX_V2}:shown:${whose(holder)}`;
 }
 
 function readMarks(holder: DraftHolder): Record<string, string> {
-  try {
-    const raw = storage().get(marksKey(holder));
+  return guarded<Record<string, string>>((store) => {
+    const raw = store.get(marksKey(holder));
     const parsed: unknown = raw ? JSON.parse(raw) : {};
     if (!isRecord(parsed)) return {};
     return Object.fromEntries(
@@ -378,18 +373,15 @@ function readMarks(holder: DraftHolder): Record<string, string> {
         (entry): entry is [string, string] => typeof entry[1] === "string",
       ),
     );
-  } catch {
-    return {};
-  }
+  }, {});
 }
 
 function writeMarks(holder: DraftHolder, marks: Record<string, string>): void {
-  try {
-    if (Object.keys(marks).length === 0) storage().remove(marksKey(holder));
-    else storage().set(marksKey(holder), JSON.stringify(marks));
-  } catch {
-    // Unmarked, a draft is only kept longer.
-  }
+  // Unmarked, a draft is only kept longer.
+  guarded((store) => {
+    if (Object.keys(marks).length === 0) store.remove(marksKey(holder));
+    else store.set(marksKey(holder), JSON.stringify(marks));
+  }, undefined);
 }
 
 /** Who showed a draft, and in which page; a mark of another shape counts as an offer's. */
@@ -521,13 +513,7 @@ export function keepPageDraft(
     return false;
   }
   measured?.(raw.length);
-  const write = () => {
-    try {
-      return storage().setDurable(key, raw);
-    } catch {
-      return false;
-    }
-  };
+  const write = () => guarded((store) => store.setDurable(key, raw), false);
   if (write()) return true;
   const value = JSON.stringify(draft.value);
   const expired = (found: FoundDraft) => isExpired(found, now);
