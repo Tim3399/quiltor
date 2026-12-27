@@ -2,10 +2,11 @@ import type { Page } from "@playwright/test";
 
 /**
  * The only places where a label may be shortened or faded on purpose (T-373). Each names itself
- * as shortened: the whole text is its own tooltip, or that of the element around it. A select or
- * a tab is never one of them.
+ * as shortened: the whole text is its own tooltip, or that of the element around it, and it
+ * ends in an ellipsis or a fade. A tab is never one of them, and of the selects only the two below
+ * on a phone.
  */
-const SHORTENED_ON_PURPOSE: readonly { selector: string; reason: string }[] = [
+const SHORTENED_ON_PURPOSE: readonly { selector: string; reason: string; maxWidth?: number }[] = [
   {
     selector: ".story-node .node-name",
     reason: "a card of a figure or place has no room for a long name (T-124)",
@@ -13,6 +14,16 @@ const SHORTENED_ON_PURPOSE: readonly { selector: string; reason: string }[] = [
   {
     selector: ".storyboard-node__note[data-overflowing] .cm-line",
     reason: "a storyboard card grows up to its cap; past it the note fades out (D-263, D-849)",
+  },
+  {
+    selector: ".storyboard-board-select .ui-select-option__label",
+    reason: "a phone's toolbar is one row (T-104); the list names every board in full (D-854)",
+    maxWidth: 719,
+  },
+  {
+    selector: ".timeline-time-system-select .ui-select-option__label",
+    reason: "a phone's toolbar is one row (T-104); the list names every calendar in full (D-854)",
+    maxWidth: 719,
   },
 ];
 
@@ -44,7 +55,11 @@ export async function labelFindings(
     tol: tolerance,
     panels: panelsCover,
     pile: cardsPile,
-    onPurpose: SHORTENED_ON_PURPOSE.map(({ selector }) => selector).join(", "),
+    onPurpose: SHORTENED_ON_PURPOSE.filter(
+      ({ maxWidth }) => !maxWidth || (page.viewportSize()?.width ?? Infinity) <= maxWidth,
+    )
+      .map(({ selector }) => selector)
+      .join(", "),
   };
   return page.evaluate(({ tol, panels, pile, onPurpose }) => {
     const found: string[] = [];

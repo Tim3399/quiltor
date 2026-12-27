@@ -72,3 +72,13 @@ test("the label check passes what can be read", async ({ page }) => {
   `);
   expect(await labelFindings(page)).toEqual([]);
 });
+
+test("the label check lets a toolbar select be cut on a phone only", async ({ page }) => {
+  const select = `<div class="storyboard-board-select"><span class="ui-select-option__label"
+    title="Der Weg durch den Nebel" style="${box};width:60px;overflow:hidden;text-overflow:ellipsis">Der Weg durch den Nebel</span></div>`;
+  await page.setViewportSize({ width: 719, height: 800 });
+  await page.setContent(select);
+  expect(await labelFindings(page)).toEqual([]);
+  await page.setViewportSize({ width: 720, height: 800 });
+  expect((await labelFindings(page)).some((line) => line.startsWith("truncated: "))).toBe(true);
+});

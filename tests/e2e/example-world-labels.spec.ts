@@ -150,6 +150,25 @@ for (const { workspace, menu } of VIEWS) {
   });
 }
 
+// On a phone the toolbar's select may end in an ellipsis (D-854): its list names all in full.
+for (const [workspace, select] of [
+  ["Timeline", ".timeline-time-system-select"],
+  ["Storyboard", ".storyboard-board-select"],
+] as const) {
+  test(`${workspace}: the list of a shortened select names it in full`, async ({ page }) => {
+    await page.setViewportSize(SIZES[0]);
+    await openWorld(page, "de");
+    await page.getByRole("button", { name: workspace, exact: true }).click();
+    const label = page.locator(`${select} .ui-select-option__label`);
+    const chosen = await label.getAttribute("title");
+    expect(chosen).toBeTruthy();
+    await expect(label).toHaveText(chosen ?? "");
+    await page.locator(select).click();
+    await expect(page.getByRole("option", { name: chosen ?? "", exact: true })).toBeVisible();
+    await check(page, `${workspace} select open`);
+  });
+}
+
 /**
  * The dialogs the example world opens: export, versions and backups, import, the assistant. They
  * run against a seeded world, since export and versions ask the server.

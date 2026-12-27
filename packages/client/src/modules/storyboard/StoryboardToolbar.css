@@ -20,6 +20,12 @@
   min-width: 0;
 }
 
+/* The design select keeps 130px; in a phone's row it takes what is left and ends in an
+   ellipsis, instead of lying on its neighbour (T-373). */
+.storyboard-board-current > .storyboard-board-select {
+  min-width: 0;
+}
+
 .storyboard-board-name-field {
   margin: 0;
 }
