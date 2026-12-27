@@ -48,6 +48,8 @@ describe("WebLLM panel (T-61 part 7)", () => {
   it.each([
     [{ phase: "absent" }, 1],
     [{ phase: "cached" }, 0],
+    [{ phase: "error", message: "no GPU" }, 1],
+    [{ phase: "error", message: "no GPU", onDevice: true }, 1],
   ] as const)("asks the cache again on focus from %o (T-288)", (state, times) => {
     const store = storeIn(state);
     const view = renderPanel(store);
