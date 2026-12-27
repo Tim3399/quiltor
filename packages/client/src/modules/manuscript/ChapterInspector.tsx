@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronUp, Download } from "lucide-react";
+import { ChevronDown, ChevronUp, Download, Target } from "lucide-react";
 import { Button, DetailPanelDeleteButton, SidePanelBody } from "../../design";
 import { useI18n } from "../../i18n";
 import { NoteEditor, noteFocusCopy } from "../notes";
@@ -6,7 +6,9 @@ import type { TimelineMoment, TimeSystem } from "../story-world";
 import type { ChapterActionsMenuProps } from "./ChapterActionsMenu";
 import { ChapterStoryTimeFields } from "./ChapterStoryTimeFields";
 import type { Chapter } from "./model";
+import { WordGoal } from "./WordGoal";
 import { standardPages, wordCount } from "./wordCount";
+import { MAX_CHAPTER_WORDS } from "./writingGoals";
 import "./ChapterInspector.css";
 
 export interface ChapterInspectorProps {
@@ -15,6 +17,8 @@ export interface ChapterInspectorProps {
   timeSystem?: TimeSystem;
   actions: ChapterActionsMenuProps;
   onUpdateCurrent: (patch: Partial<Chapter>) => void;
+  /** Opens the goals of the whole book. */
+  onOpenWritingGoals?: () => void;
 }
 
 /**
@@ -30,6 +34,7 @@ export function ChapterInspector({
   timeSystem,
   actions,
   onUpdateCurrent,
+  onOpenWritingGoals,
 }: ChapterInspectorProps) {
   const { t, locale } = useI18n();
   const words = wordCount(current.body);
@@ -50,6 +55,27 @@ export function ChapterInspector({
           <dd>{standardPages(words, locale)}</dd>
         </div>
       </dl>
+
+      <WordGoal
+        key={`${current.id}-goal`}
+        label={t("chapterWordGoal")}
+        progressLabel={t("chapterProgress")}
+        target={current.wordTarget}
+        max={MAX_CHAPTER_WORDS}
+        words={words}
+        onChange={(wordTarget) => onUpdateCurrent({ wordTarget })}
+      />
+      {onOpenWritingGoals && (
+        <Button
+          className="chapter-inspector__wide"
+          appearance="ghost"
+          size="compact"
+          icon={<Target />}
+          onClick={onOpenWritingGoals}
+        >
+          {t("openWritingGoals")}
+        </Button>
+      )}
 
       <NoteEditor
         key={current.id}

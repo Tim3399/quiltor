@@ -289,4 +289,15 @@ export const manuscript = {
   updateMentions: "Replace occurrences",
   openEntity: "Open {name}",
   chapterLoading: "Loading chapter …",
+  writingGoals: "Writing goals",
+  openWritingGoals: "Writing goals for the book",
+  writingGoalsHelp:
+    "Counts the words of every chapter in the book. Chapters set aside are not counted.",
+  bookWordGoal: "Word goal of the book",
+  bookProgress: "Progress of the book",
+  chapterWordGoal: "Word goal of the chapter",
+  chapterProgress: "Progress of the chapter",
+  wordGoalRange: "Please enter a whole number from 1 to {max}. An empty field means no goal.",
+  wordGoalProgress: "{words} of {target} words ({percent}%)",
+  wordsOfTarget: "{words} of {target} words",
 } as const;

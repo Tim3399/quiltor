@@ -58,6 +58,7 @@ export function SearchDialog({
         ["places", t("switchToPlaces"), "view"],
         ["storyboard", t("switchToStoryboard"), "view"],
         ["focus", t("toggleFocus"), "action"],
+        ["writing-goals", t("writingGoals"), "action"],
         ...(versionsAvailable
           ? ([
               ["history", t("openVersions"), "action"],

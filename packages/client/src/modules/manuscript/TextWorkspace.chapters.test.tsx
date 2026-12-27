@@ -42,6 +42,36 @@ describe("TextWorkspace chapter binder", () => {
     );
   });
 
+  it("sets the goal of the open chapter and leads to the goals of the book", async () => {
+    const onChange = vi.fn();
+    const onOpenWritingGoals = vi.fn();
+    const view = renderWorkspace({
+      manuscript,
+      figures,
+      onChange,
+      onOpenWritingGoals,
+      focus: false,
+      onFocus: vi.fn(),
+      viewportMode: "wide",
+      binderOpen: true,
+      inspectorOpen: true,
+    });
+    const details = within(within(view.container).getByRole("complementary", { name: "Details" }));
+    fireEvent.change(details.getByRole("spinbutton", { name: "Wortziel des Kapitels" }), {
+      target: { value: "2000" },
+    });
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chapters: [expect.objectContaining({ id: "c1", wordTarget: 2000 })],
+      }),
+    );
+    fireEvent.click(details.getByRole("button", { name: "Schreibziele für das Buch" }));
+    expect(onOpenWritingGoals).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(view.container).getByRole("button", { name: "Weitere Aktionen" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Schreibziele" }));
+    expect(onOpenWritingGoals).toHaveBeenCalledTimes(2);
+  });
+
   it("writes the standard pages of a chapter with a decimal point in English", () => {
     localStorage.setItem(uiLocaleStorageKey, "en");
     try {

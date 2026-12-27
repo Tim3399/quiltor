@@ -13,6 +13,7 @@ import {
   type Manuscript,
   orderedChapters,
   replaceEntityMentions,
+  WritingGoalsDialog,
 } from "../../modules/manuscript";
 import { loadSearchDialog } from "../../modules/search";
 import type { FigureState } from "../../modules/story-world";
@@ -69,6 +70,7 @@ export function OverlayHost({
   versionsAvailable = true,
   pendingRename,
   onManuscriptReplace,
+  onManuscriptUpdate,
   onCloseRename,
   onShowSetAside,
   onOpenChapterTrash,
@@ -105,6 +107,8 @@ export function OverlayHost({
   versionsAvailable?: boolean;
   pendingRename: PendingEntityRename | null;
   onManuscriptReplace: (next: (manuscript: Manuscript) => Manuscript) => void;
+  /** Changes the author makes in a dialog; the text of the editor is not among them. */
+  onManuscriptUpdate: (next: (manuscript: Manuscript) => Manuscript) => void;
   onCloseRename: () => void;
   onShowSetAside: () => void;
   onOpenChapterTrash: () => void;
@@ -173,6 +177,13 @@ export function OverlayHost({
           onDocumentsReplaced={onDocumentsReplaced}
           outcome={outcome}
           syncAvailable={syncAvailable}
+        />
+      )}
+      {overlay === "goals" && (
+        <WritingGoalsDialog
+          manuscript={manuscript}
+          onUpdate={onManuscriptUpdate}
+          onClose={onCloseOverlay}
         />
       )}
       {pendingRename && (

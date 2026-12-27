@@ -62,7 +62,7 @@ export function ChapterTree({
   chapterFilter = "all",
   onChapterFilter,
 }: ChapterTreeProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const chapterById = useMemo(
     () => new Map(manuscript.chapters.map((chapter) => [chapter.id, chapter])),
     [manuscript.chapters],
@@ -183,7 +183,13 @@ export function ChapterTree({
         return null;
       const position = numberById.get(chapter.id) ?? 0;
       const title = chapter.title || t("untitled");
-      const words = `${wordCount(chapter.body)} ${t("words")}`;
+      const count = wordCount(chapter.body);
+      const words = chapter.wordTarget
+        ? t("wordsOfTarget", {
+            words: count.toLocaleString(locale),
+            target: chapter.wordTarget.toLocaleString(locale),
+          })
+        : `${count} ${t("words")}`;
       const storyTime = chapter.storyTime?.startMomentId
         ? chapterStoryTimeLabel(chapter, timeline, timeSystem, t)
         : undefined;

@@ -296,4 +296,15 @@ export const manuscript = {
   updateMentions: "Vorkommen ersetzen",
   openEntity: "{name} öffnen",
   chapterLoading: "Kapitel lädt …",
+  writingGoals: "Schreibziele",
+  openWritingGoals: "Schreibziele für das Buch",
+  writingGoalsHelp:
+    "Gezählt werden die Wörter aller Kapitel im Buch. Zurückgestellte Kapitel zählen nicht mit.",
+  bookWordGoal: "Wortziel des Buches",
+  bookProgress: "Fortschritt des Buches",
+  chapterWordGoal: "Wortziel des Kapitels",
+  chapterProgress: "Fortschritt des Kapitels",
+  wordGoalRange: "Bitte gib eine ganze Zahl von 1 bis {max} ein. Ein leeres Feld heißt: kein Ziel.",
+  wordGoalProgress: "{words} von {target} Wörtern ({percent} %)",
+  wordsOfTarget: "{words} von {target} Wörtern",
 } as const;

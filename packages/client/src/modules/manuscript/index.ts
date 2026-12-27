@@ -22,7 +22,9 @@ export type {
   WritingIssue,
 } from "./model";
 export { textSearchRanges } from "./search";
+export { WritingGoalsDialog } from "./WritingGoalsDialog";
 export { standardPages, wordCount } from "./wordCount";
+export { bookWordCount } from "./writingGoals";
 export type { ManuscriptEditorSessionState } from "./workspaceTypes";
 
 export const loadTextWorkspace = () =>
