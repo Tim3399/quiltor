@@ -8,6 +8,7 @@ import json
 import socket
 import threading
 import time
+import tracemalloc
 import unittest
 from collections.abc import Callable
 from unittest.mock import patch
@@ -21,6 +22,8 @@ from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHa
 from tests.python.test_server_logging import _LiveServer
 
 TIMEOUT = 20
+# The shares hold from this many threads on; a small server is enough to fill them.
+SMALL = {"MAX_HANDLER_THREADS": 16, "MIN_SHARED_THREADS": 8, "MIN_ACCOUNT_THREADS": 4}
 
 
 class SharesTests(unittest.TestCase):
@@ -104,6 +107,35 @@ class LimitedServer(HostedHarness):
             f"Cookie: {SESSION_COOKIE}={account}\r\nContent-Type: application/json\r\n"
             f"{extra}Content-Length: {length}\r\n\r\n"
         ).encode()
+
+    def hold_files(self) -> threading.Event:
+        """Client files are not answered until the returned event is set."""
+        release = threading.Event()
+        self.addCleanup(release.set)
+        real = server.Handler.serve_client
+
+        def slow(handler) -> None:
+            release.wait(TIMEOUT)
+            real(handler)
+
+        patched = patch.object(server.Handler, "serve_client", slow)
+        patched.start()
+        self.addCleanup(patched.stop)
+        return release
+
+    def ask(self, port: int, path: str, account: str = "", extra: str = "") -> socket.socket:
+        """A GET that is sent and not yet read."""
+        cookie = f"Cookie: {SESSION_COOKIE}={account}\r\n" if account else ""
+        head = f"GET {path} HTTP/1.1\r\nHost: localhost\r\n{cookie}{extra}\r\n"
+        return self.connect(port, head.encode())
+
+    @staticmethod
+    def to_the_end(connection: socket.socket) -> bytes:
+        """All the server sends until it closes the connection."""
+        reply = b""
+        while chunk := connection.recv(4096):
+            reply += chunk
+        return reply
 
     def eventually(self, held: Callable[[], bool], what: str) -> None:
         deadline = time.monotonic() + TIMEOUT
@@ -189,7 +221,7 @@ class WaitingConnectionTests(LimitedServer):
 
 class ShareOfOneClientTests(LimitedServer):
     def test_an_account_leaves_threads_to_the_others(self) -> None:
-        port = self.limited(MAX_HANDLER_THREADS=16)
+        port = self.limited(**SMALL)
         alice, bob = self.login("alice"), self.login("bob")
         world = self.create_world(alice)
         for _ in range(4):
@@ -203,31 +235,6 @@ class ShareOfOneClientTests(LimitedServer):
         self.assertEqual(
             self.get(port, "/api/worlds", {"Cookie": f"{SESSION_COOKIE}={bob}"})[0], 200
         )
-
-    def held_by_two_accounts(self, trusted: frozenset[str]) -> int:
-        """A server of eight threads, four of them taken from one forwarded address; its port."""
-        accounts = [self.login("alice"), self.login("bob")]
-        worlds = [self.create_world(account) for account in accounts]
-        self.application.trusted_proxies = trusted
-        port = self.limited(MAX_HANDLER_THREADS=8)
-        for account, world in 2 * list(zip(accounts, worlds, strict=True)):
-            forwarded = "X-Forwarded-For: 192.0.2.7\r\n"
-            self.connect(port, self.head_of_save(account, world, 20, forwarded) + b"{")
-        self.eventually(
-            lambda: sum(self.limited_server.address_requests._held.values()) == 4, "not all read"
-        )
-        return port
-
-    def test_an_address_behind_a_trusted_proxy_leaves_threads_to_the_others(self) -> None:
-        port = self.held_by_two_accounts(frozenset({"127.0.0.1"}))
-        for address, status in (("192.0.2.7", 503), ("192.0.2.8", 200)):
-            with self.subTest(address=address):
-                answer = self.get(port, "/api/version", {"X-Forwarded-For": address})
-                self.assertEqual(answer[0], status)
-
-    def test_a_proxy_nobody_named_is_not_taken_for_one_client(self) -> None:
-        port = self.held_by_two_accounts(frozenset())
-        self.assertEqual(self.get(port, "/api/version")[0], 200)
 
 
 class OverlappingSmallRequestTests(LimitedServer):
@@ -253,15 +260,9 @@ class OverlappingSmallRequestTests(LimitedServer):
                 self.assertEqual(response.status, expected, response.read())
 
 
-class AccountFloorTests(LimitedServer):
-    def test_an_account_is_left_four_requests_however_few_threads(self) -> None:
-        self.limited(MAX_HANDLER_THREADS=8)
-        self.assertEqual(self.limited_server.account_requests._each, 4)
-
-
 class RefusedShareTests(LimitedServer):
     def test_a_refused_request_gives_its_thread_back_at_once(self) -> None:
-        port = self.limited(MAX_HANDLER_THREADS=16)
+        port = self.limited(**SMALL)
         alice = self.login("alice")
         world = self.create_world(alice)
         for _ in range(4):
@@ -269,12 +270,28 @@ class RefusedShareTests(LimitedServer):
         self.eventually(
             lambda: self.limited_server.account_requests._held.get("alice") == 4, "not all read"
         )
+        refused = {
+            "a save whose body never comes": lambda: self.connect(
+                port, self.head_of_save(alice, world, 60_000)
+            ),
+            "a read, which could ask again": lambda: self.ask(port, "/api/worlds", alice),
+        }
+        for name, send in refused.items():
+            with self.subTest(name):
+                started = time.monotonic()
+                self.assertIn(b"503", self.to_the_end(send()))
+                self.assertLess(time.monotonic() - started, 1.5, "the connection stayed open")
+
+    def test_a_foreign_origin_is_answered_without_waiting_for_its_body(self) -> None:
+        self.application.bound_to_loopback = False
+        port = self.limited()
         started = time.monotonic()
-        refused = self.connect(port, self.head_of_save(alice, world, 60_000))
-        reply = b""
-        while chunk := refused.recv(4096):
-            reply += chunk
-        self.assertIn(b"503", reply)
+        connection = self.connect(
+            port,
+            b"POST /api/state HTTP/1.1\r\nHost: localhost\r\n"
+            b"Origin: https://other.example\r\nContent-Length: 60000\r\n\r\n",
+        )
+        self.assertIn(b" 403 ", self.to_the_end(connection))
         self.assertLess(time.monotonic() - started, 1.5, "waited for a body nobody sends")
 
 
@@ -287,27 +304,101 @@ class BodyTimeTests(unittest.TestCase):
 
 class AnonymousShareTests(LimitedServer):
     def test_readers_without_an_account_leave_threads_to_those_with_one(self) -> None:
-        release = threading.Event()
-        self.addCleanup(release.set)
-        real = server.Handler.serve_client
-
-        def slow(handler) -> None:
-            release.wait(TIMEOUT)
-            real(handler)
-
-        patched = patch.object(server.Handler, "serve_client", slow)
-        patched.start()
-        self.addCleanup(patched.stop)
-        port = self.limited(MAX_HANDLER_THREADS=16)
+        self.hold_files()
+        port = self.limited(**SMALL)
         httpd = self.limited_server
-        for _ in range(16):
-            self.connect(port, b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        readers = [self.ask(port, "/") for _ in range(16)]
         self.eventually(
             lambda: httpd.anonymous_requests._held.get("anonymous") == 8, "not half of them"
         )
         cookie = {"Cookie": f"{SESSION_COOKIE}={self.login('alice')}"}
-        self.assertEqual(self.get(port, "/api/worlds", cookie)[0], 200)
+        # The refused ones ask again and again.
+        for _ in range(3):
+            for reader in readers[8:]:
+                reader.close()
+            readers[8:] = [self.ask(port, "/") for _ in range(8)]
+            self.assertEqual(self.get(port, "/api/worlds", cookie)[0], 200)
         self.assertEqual(httpd.anonymous_requests._held.get("anonymous"), 8)
+
+
+class SharedThreadsTests(LimitedServer):
+    """D-836 at the default and on a small server."""
+
+    def test_at_128_threads(self) -> None:
+        self.hold_files()
+        port = self.limited(MAX_HANDLER_THREADS=128)
+        httpd = self.limited_server
+        alice, bob = self.login("alice"), self.login("bob")
+        for _ in range(70):
+            self.ask(port, "/")
+        self.eventually(
+            lambda: httpd.anonymous_requests._held.get("anonymous") == 64, "not half of them"
+        )
+
+        def held() -> int:
+            return httpd.account_requests._held.get("alice", 0)
+
+        # A page over HTTP/2 asks for all its files at once.
+        for _ in range(21):
+            self.ask(port, "/assets/app.js", alice)
+        self.eventually(lambda: held() == 21, "a file of one page load was refused")
+        for _ in range(11):
+            self.ask(port, "/assets/app.js", alice)
+        self.eventually(lambda: held() == 32, "not a quarter")
+        cookie = {"Cookie": f"{SESSION_COOKIE}={alice}"}
+        self.assertEqual(self.get(port, "/api/worlds", cookie)[0], 503)
+        self.assertEqual(
+            self.get(port, "/api/worlds", {"Cookie": f"{SESSION_COOKIE}={bob}"})[0], 200
+        )
+        self.assertEqual(self.get(port, "/api/version")[0], 200, "the health check")
+        self.assertNotEqual(self.get(port, "/login")[0], 503, "a sign-in")
+
+    def test_at_8_threads(self) -> None:
+        self.hold_files()
+        port = self.limited(MAX_HANDLER_THREADS=8)
+        alice = self.login("alice")
+        for _ in range(6):
+            self.ask(port, "/")
+        self.eventually(
+            lambda: self.limited_server.anonymous_requests._held.get("anonymous") == 6,
+            "a small server has no half",
+        )
+        self.assertEqual(self.get(port, "/api/version")[0], 200)
+        self.ask(port, "/assets/app.js", alice)
+        cookie = {"Cookie": f"{SESSION_COOKIE}={alice}"}
+        self.assertEqual(self.get(port, "/api/worlds", cookie)[0], 200)
+
+    def test_the_reserve_is_two_per_address(self) -> None:
+        self.application.trusted_proxies = frozenset({"127.0.0.1"})
+        port = self.limited(**SMALL)
+        httpd = self.limited_server
+        line = server._client_key(ipaddress.ip_address("2001:db8:1:2::1"))
+        with httpd.anonymous_requests.held("anonymous", 8), httpd.reserve.held(line, 2):
+            for address, status in (("2001:db8:1:2:ffff::9", 503), ("2001:db8:1:3::1", 200)):
+                with self.subTest(address=address):
+                    answer = self.get(port, "/api/version", {"X-Forwarded-For": address})
+                    self.assertEqual(answer[0], status)
+
+    def test_renewing_a_session_counts_for_its_account(self) -> None:
+        port = self.limited(**SMALL)
+        alice = self.login("alice")
+        release = threading.Event()
+        self.addCleanup(release.set)
+
+        def hanging(session):
+            release.wait(TIMEOUT)
+            return session
+
+        patched = patch.object(self.application.identity, "renewed", hanging)
+        patched.start()
+        self.addCleanup(patched.stop)
+        for _ in range(4):
+            self.ask(port, "/api/worlds", alice)
+        self.eventually(
+            lambda: self.limited_server.account_requests._held.get("alice") == 4,
+            "waits outside the share",
+        )
+        self.assertIn(b"503", self.to_the_end(self.ask(port, "/api/worlds", alice)))
 
 
 class ClientKeyTests(unittest.TestCase):
@@ -372,6 +463,50 @@ class BodyBudgetTests(LimitedServer):
         port = self.limited(MAX_BODY=self.SIZE + 100)
         self.one_too_many(port, [self.login("alice")], 1)
 
+    def test_a_refused_body_is_let_go_before_the_rest_is_thrown_away(self) -> None:
+        size = 8 * 1024 * 1024
+        port = self.limited(MAX_BODY_BYTES=6 * 1024 * 1024)
+        alice = self.login("alice")
+        head = self.head_of_save(alice, self.create_world(alice), size)
+        payload = bytes(size)
+        traced: list[int] = []
+        real = server.Handler._discard_unread_body
+
+        def measuring(handler, *args, **kwargs) -> None:
+            if "unread" in kwargs:
+                traced.append(tracemalloc.get_traced_memory()[0])
+            real(handler, *args, **kwargs)
+
+        patched = patch.object(server.Handler, "_discard_unread_body", measuring)
+        patched.start()
+        self.addCleanup(patched.stop)
+        tracemalloc.start()
+        self.addCleanup(tracemalloc.stop)
+        before = tracemalloc.get_traced_memory()[0]
+        connection = self.connect(port, head)
+        connection.sendall(payload)
+        self.assertEqual(self.answer(connection), (503, "server.busy"))
+        self.assertLess(traced[0] - before, 2 * 1024 * 1024)
+
+    def test_an_upload_is_in_the_body_budget_and_not_in_the_document_bound(self) -> None:
+        alice = self.login("alice")
+        size = self.SIZE
+        for limits, refused in (
+            ({"MAX_BODY": size // 2}, False),
+            ({"MAX_BODY_BYTES_PER_ACCOUNT": size // 2}, True),
+        ):
+            with self.subTest(limits=limits):
+                port = self.limited(**limits)
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=TIMEOUT)
+                self.addCleanup(connection.close)
+                connection.request(
+                    "POST",
+                    "/api/project-transfer/preview",
+                    bytes(size),
+                    {"Content-Type": "application/zip", "Cookie": f"{SESSION_COOKIE}={alice}"},
+                )
+                self.assertEqual(connection.getresponse().status == 503, refused)
+
     def test_an_announced_body_costs_nothing_until_it_arrives(self) -> None:
         port = self.limited(MAX_BODY_BYTES=self.SIZE)
         alice, bob = self.login("alice"), self.login("bob")
@@ -430,7 +565,7 @@ class BodyBudgetTests(LimitedServer):
 
 class LocalServerTests(_LiveServer):
     def test_the_one_user_of_a_local_server_has_no_share(self) -> None:
-        self.httpd.address_requests = Shares(0)
+        self.httpd.anonymous_requests = Shares(0, 0)
         self.httpd.account_requests = Shares(0)
         self.assertEqual(self.request("GET", "/api/worlds")[0], 200)
 
