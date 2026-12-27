@@ -219,6 +219,8 @@ describe("assistant job lifecycle", () => {
     setup();
     await screen.findByText("Was soll ich in der Welt nachtragen?");
     await askQuestion("Wer ist Tarek?");
+    // Acknowledged: the mock names the job as soon as it is asked.
+    await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByLabelText("Anfrage abbrechen"));
 
     expect(await screen.findByText("Anfrage abgebrochen.")).toBeInTheDocument();
