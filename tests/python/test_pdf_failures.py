@@ -10,6 +10,7 @@ import json
 import os
 import subprocess
 import sys
+import traceback
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
@@ -73,8 +74,8 @@ class InstalledBrowserTests(unittest.TestCase):
     def category(self, launch) -> str:
         with _playwright(launch), self.assertRaises(PdfRendererError) as caught:
             system_browser.render(URL)
-        self.assertNotIn(TOKEN, repr(caught.exception))
-        self.assertIsNone(caught.exception.__cause__)
+        # What a log of the whole error would show, an error chained to it included.
+        self.assertNotIn(TOKEN, "".join(traceback.format_exception(caught.exception)))
         self.category_code = caught.exception.code
         return caught.exception.category
 
