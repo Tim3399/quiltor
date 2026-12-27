@@ -1,4 +1,5 @@
 export type {
+  AssistantJobWait,
   AssistantProviderGateway,
   AssistantRelayGateway,
   BackupLoginStatus,

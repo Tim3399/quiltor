@@ -22,6 +22,19 @@ Auf einem gehosteten Server bleibt die KI im Browser auch mit Premium wählbar: 
 nicht an den Server schicken will, rechnet im eigenen Browser. Wer Quiltor auf dem eigenen
 Rechner betreibt, hat das Modell schon dort; eine KI im Browser brächte nichts dazu.
 
+### Welche Geräte die KI im Browser rechnen können
+
+Die Seite prüft das Gerät, bevor sie das Modell zum Herunterladen anbietet oder eine Anfrage
+stellt. Sie sagt den Grund, wenn es nicht reicht. Nötig sind:
+
+- WebGPU mit einem Grafikchip. Ein Browser ohne WebGPU oder mit reiner Software-Grafik reicht nicht.
+- Eine Speicherbindung (`maxStorageBufferBindingSize`) von mindestens 1 GB und ein Puffer
+  (`maxBufferSize`) von mindestens 256 MB. Darunter meldet die Seite zu wenig Speicher.
+- Mindestens 10 Speicherpuffer je Shader-Stufe (`maxStorageBuffersPerShaderStage`). Firefox auf
+  macOS bietet nur 9; dort hilft ein anderer Browser.
+- Kein iPhone: Das System beendet die Seite, bevor das Modell geladen ist, auch wenn die Werte oben
+  reichen. Bei einem iPad entscheiden die Werte.
+
 Ein eigener Schlüssel für einen Cloud-Anbieter ist für eine spätere Version geplant. In dieser
 Version gibt es ihn nicht.
 
@@ -44,11 +57,26 @@ Der Server reicht jeden Modellaufruf an den Browser weiter und wartet auf dessen
 Fristen dafür lassen sich einstellen. Ein Wert außerhalb der Grenzen bricht den Start ab, mit
 einer Meldung, die Namen und Grenzen nennt.
 
-| Variable                                        | Bedeutung                                           | Standard | Grenzen     |
-| ----------------------------------------------- | --------------------------------------------------- | -------- | ----------- |
-| `QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM` | Sekunden für eine Antwort der KI im Browser         | 300      | 30 bis 3600 |
-| `QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD`  | Sekunden für eine Antwort eines Cloud-Anbieters     | 120      | 10 bis 600  |
-| `QUILTOR_ASSISTANT_RELAY_JOB_MINUTES`           | Minuten für einen ganzen Auftrag, über alle Aufrufe | 20       | 1 bis 120   |
+| Variable                                        | Bedeutung                                           | Standard                | Grenzen     |
+| ----------------------------------------------- | --------------------------------------------------- | ----------------------- | ----------- |
+| `QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM` | Sekunden für eine Antwort der KI im Browser         | 300                     | 30 bis 3600 |
+| `QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD`  | Sekunden für eine Antwort eines Cloud-Anbieters     | 120                     | 10 bis 600  |
+| `QUILTOR_ASSISTANT_RELAY_JOB_MINUTES`           | Minuten für einen ganzen Auftrag, über alle Aufrufe | 40 im Browser, 20 Cloud | 1 bis 120   |
+
+Solange die KI im Browser noch schreibt, meldet die Seite das. Ihr Aufruf darf dann über seine Frist
+hinaus laufen, insgesamt bis zu neun Minuten. Bleiben die Meldungen aus, endet er 150 Sekunden später,
+aber nicht vor seiner Frist.
+
+Die Seite hält eigene, kürzere Grenzen ein, damit die Anfrage mit einem Grund endet statt mit einer
+abgelaufenen Frist:
+
+- Sie zählt ab dem Moment, in dem sie den Aufruf abholt, und antwortet 30 Sekunden vor der
+  eingestellten Frist (bei Fristen unter 150 Sekunden ein Fünftel davor). Das Laden des Modells und
+  das Warten auf die Grafikkarte gehören dazu.
+- Hat das Modell schon geschrieben, endet der Aufruf frühestens 120 Sekunden nach dem letzten neuen
+  Text.
+- Lädt der Browser das Modell aus seinem Speicher und meldet 90 Sekunden lang nichts, bricht die Seite
+  das Laden ab. Der nächste Aufruf lädt neu.
 
 Ein langsamer Rechner braucht für ein großes Modell mehr Zeit pro Antwort. Erhöhe dann die
 Frist für WebLLM, statt den ganzen Auftrag länger laufen zu lassen.
@@ -70,6 +98,10 @@ Wird die Seite neu geladen, setzt sie einen offenen Auftrag fort (`POST
 /api/assistant/relay/resume`), sobald seine Welt wieder geöffnet ist. Der Server gibt den offenen
 Aufruf dann neu aus, höchstens zehnmal je Auftrag und nie über die Zeit des Teils oder des
 Auftrags hinaus. Nur die Sitzung, die den Auftrag gestartet hat, darf ihn fortsetzen.
+
+Stürzt die Seite dagegen ab, während die KI im Browser lädt oder rechnet, etwa weil das Gerät zu
+wenig Speicher hat, lädt die nächste Seite das Modell nicht von selbst wieder. Sie beendet den
+offenen Auftrag, sagt den Grund und bietet einen neuen Versuch an.
 
 ## Content-Security-Policy und der Modell-Download
 

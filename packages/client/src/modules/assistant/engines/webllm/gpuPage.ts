@@ -1,4 +1,10 @@
-import { currentGpuState, GPU_RETURN_LIMIT_MS, type GpuState, QUICK_MS } from "./webgpu";
+import {
+  ASK_LIMIT_MS,
+  currentGpuState,
+  GPU_RETURN_LIMIT_MS,
+  type GpuState,
+  QUICK_MS,
+} from "./webgpu";
 
 // This page's GPU as the engine choice sees it (T-448): one state for every caller, so they
 // change together. A page loaded while Chromium refused the GPU would otherwise never offer the
@@ -17,6 +23,7 @@ let lastAsked = Number.NEGATIVE_INFINITY;
 let firstMissing: number | null = null;
 let watchers = 0;
 let generation = 0;
+let deadline: ReturnType<typeof setTimeout> | undefined;
 let timers: ReturnType<typeof setTimeout>[] = [];
 const listeners = new Set<() => void>();
 
@@ -37,11 +44,22 @@ function ask(): Promise<GpuState> {
   const page = generation;
   const answered = (found: GpuState) => {
     if (page !== generation) return found;
+    clearTimeout(deadline);
     asking = null;
     set(found);
     return state ?? found;
   };
-  asking = currentGpuState().then(answered, () => answered("missing"));
+  const answer = currentGpuState().then(answered, () => answered("missing"));
+  const late = new Promise<GpuState>((resolve) => {
+    // Only a page without any answer is told `silent` (T-585), which holds nothing back: `missing`
+    // stays what it was. The question stays open, so nobody asks a second one beside it, and an
+    // answer that comes later still counts.
+    deadline = setTimeout(() => {
+      if (state === null) set("silent");
+      resolve(state ?? "silent");
+    }, ASK_LIMIT_MS);
+  });
+  asking = Promise.race([answer, late]);
   return asking;
 }
 
@@ -112,15 +130,24 @@ export function subscribeGpu(listener: () => void): () => void {
   };
 }
 
-/** Whether this page ever had a hardware adapter; asks, or waits for the question, if unknown. */
-export async function gpuSeen(): Promise<boolean> {
+/** The state, waiting for the first answer while there is none. */
+export async function gpuAnswer(): Promise<GpuState> {
+  return state ?? ask();
+}
+
+/**
+ * Whether this page ever had a hardware adapter; asks, or waits for the question, if unknown. Null
+ * where the browser has not answered within ASK_LIMIT_MS: that is not a no (F-576-6).
+ */
+export async function gpuSeen(): Promise<boolean | null> {
   if (state === null || asking) await ask();
-  return state === "ready";
+  return state === "silent" ? null : state === "ready";
 }
 
 /** For tests: a page that has not asked yet. */
 export function forgetGpuPage(): void {
   clear();
+  clearTimeout(deadline);
   if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
   // A watch of the page before ends without counting against this one.
   generation += 1;

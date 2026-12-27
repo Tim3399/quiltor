@@ -49,7 +49,7 @@ from quiltor.infrastructure.identity import (
 from quiltor.infrastructure.inference.engine import LocalInferenceEngine
 from quiltor.infrastructure.inference.installation import LocalAssistantInstallation
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
-from quiltor.infrastructure.inference.relay.tickets import JOB_TOTAL_SECONDS
+from quiltor.infrastructure.inference.relay.tickets import ANSWER_SECONDS, JOB_TOTAL_SECONDS
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.infrastructure.observability import (
     InMemoryMetrics,
@@ -470,7 +470,8 @@ class RelayDeadlines:
     """How long a browser may take, per answer and per job (T-61 part 9)."""
 
     answer_seconds: dict[str, float]
-    job_seconds: float
+    #: None leaves each engine its own default (JOB_SECONDS).
+    job_seconds: float | None
 
 
 #: How long the progress of a job stays readable after its last report. One part reports once,
@@ -478,19 +479,20 @@ class RelayDeadlines:
 #: expire under it, or the bar stands still for the rest of the job (T-530).
 ASSISTANT_PROGRESS_SECONDS = 3 * 60 * 60
 
-#: name, default, lower and upper bound, unit factor to seconds.
+#: name, lower and upper bound, unit factor to seconds. The defaults are the engines' own
+#: (ANSWER_SECONDS, JOB_SECONDS).
 RELAY_DEADLINE_LIMITS = {
-    "QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM": (300, 30, 3600, 1.0),
-    "QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD": (120, 10, 600, 1.0),
-    "QUILTOR_ASSISTANT_RELAY_JOB_MINUTES": (20, 1, 120, 60.0),
+    "QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM": (30, 3600, 1.0),
+    "QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD": (10, 600, 1.0),
+    "QUILTOR_ASSISTANT_RELAY_JOB_MINUTES": (1, 120, 60.0),
 }
 
 
-def _relay_deadline(name: str, configured: str) -> float:
-    default, lowest, highest, factor = RELAY_DEADLINE_LIMITS[name]
+def _relay_deadline(name: str, configured: str) -> float | None:
+    lowest, highest, factor = RELAY_DEADLINE_LIMITS[name]
     configured = configured.strip()
     if not configured:
-        return default * factor
+        return None
     if not (configured.isascii() and configured.isdigit()) or not (
         lowest <= int(configured) <= highest
     ):
@@ -501,13 +503,15 @@ def _relay_deadline(name: str, configured: str) -> float:
 def relay_deadlines(environment: Mapping[str, str]) -> RelayDeadlines:
     """The relay deadlines from the environment; a value out of bounds stops the start."""
 
-    def read(name: str) -> float:
+    def read(name: str) -> float | None:
         return _relay_deadline(name, environment.get(name, ""))
 
     return RelayDeadlines(
         answer_seconds={
-            "webllm": read("QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM"),
-            "cloud": read("QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD"),
+            "webllm": read("QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM")
+            or ANSWER_SECONDS["webllm"],
+            "cloud": read("QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD")
+            or ANSWER_SECONDS["cloud"],
         },
         job_seconds=read("QUILTOR_ASSISTANT_RELAY_JOB_MINUTES"),
     )

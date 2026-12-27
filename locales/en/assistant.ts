@@ -61,6 +61,13 @@ export const assistant = {
   assistantJobErrorValidation:
     "The language model did not give a usable answer. Try again or phrase the question differently.",
   assistantErrorUnreachable: "The server cannot be reached. Check your connection and try again.",
+  assistantErrorSaveStuck:
+    "Your last changes are not saved yet, so the request was not sent. Check your connection and try again.",
+  // On the running job: what it waits for while it does not compute (T-585).
+  assistantJobQueued:
+    "Your request is waiting for other requests on this server to finish. It starts by itself. You can cancel it.",
+  assistantJobUnreachable:
+    "The server cannot be reached right now. Quiltor keeps trying and fetches the answer once the connection is back.",
   assistantJobErrorUnknown:
     "The request failed. Try again. If that does not help, reload the page.",
   pickChaptersIndividually: "Select chapters individually",

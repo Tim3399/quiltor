@@ -163,6 +163,21 @@ class RelayRouteTests(RelayRouteTestCase):
         self.assertEqual(done["status"], "completed")
         self.assertEqual(done["result"]["message"], "Ein Kartograph.")
 
+    def test_a_browser_still_writing_says_so_and_then_answers(self):
+        """T-585: the same route takes the sign of progress and leaves the ticket open."""
+        job = self._job()
+        ticket = self._ticket(job)["ticket"]
+        with patch.object(self.tickets, "progress", wraps=self.tickets.progress) as progress:
+            for _ in range(2):
+                status, body = self._answer({"ticket": ticket, "seq": 1, "progress": True})
+                self.assertEqual((status, body), (200, {"ok": True}))
+        self.assertEqual([call.args for call in progress.call_args_list], [(ticket,)] * 2)
+        output = {"content": '{"message": "Tarek."}', "finishReason": "stop"}
+        self.assertEqual(self._answer({"ticket": ticket, "output": output})[0], 200)
+        self.assertEqual(self._job_state(job)["status"], "completed")
+        status, body = self._answer({"ticket": ticket, "progress": True})
+        self.assertEqual((status, body["error"]["code"]), (410, "relay.ticket_expired"))
+
     def test_someone_else_and_another_session_get_nothing(self):
         job = self._job()
         bob = self._login("bob", roles=())
@@ -230,6 +245,8 @@ class RelayRouteTests(RelayRouteTestCase):
             b"no json",
             b"[" * 100_000,
             json.dumps({"ticket": ticket}).encode(),
+            json.dumps({"ticket": ticket, "progress": 1}).encode(),
+            json.dumps({"ticket": 7, "progress": True}).encode(),
             json.dumps({"ticket": ticket, "output": {"content": 7}}).encode(),
             json.dumps({"ticket": ticket, "error": {"code": "nonsense"}}).encode(),
             json.dumps(

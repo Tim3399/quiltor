@@ -150,6 +150,22 @@ describe("a failed job on a browser engine", () => {
       { code: "engine_unavailable", detail: "the GPU has not come back yet" },
       "assistantEngineErrorGpuNotBack",
     ],
+    [
+      { code: "engine_unavailable", detail: "page ended at work" },
+      "assistantEngineErrorInterrupted",
+    ],
+    [
+      { code: "engine_unavailable", detail: "too little memory" },
+      "assistantEngineBrowserTooLittleMemory",
+    ],
+    [
+      { code: "engine_unavailable", detail: "the browser did not answer about the GPU" },
+      "assistantEngineErrorGpuNoAnswer",
+    ],
+    [
+      { code: "engine_unavailable", detail: "the GPU did not answer the generation" },
+      "assistantEngineErrorGpuSilent",
+    ],
     [{ code: "client_unavailable" }, "assistantEngineErrorClientUnavailable"],
     [{ code: "provider_error", detail: "401" }, "assistantEngineErrorProvider"],
     [{ code: "context_too_large" }, "assistantEngineErrorContextTooLarge"],

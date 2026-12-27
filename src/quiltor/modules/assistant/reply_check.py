@@ -27,8 +27,9 @@ def part_limit(payload: dict[str, Any]) -> int | None:
 def trimmed_reply(payload: dict[str, Any], result: dict[str, Any]) -> tuple[dict[str, Any], int]:
     """``result`` with at most the proposals its part may list, and how many went.
 
-    WebLLM's grammar does not hold maxItems: a part wrote more proposals than allowed and failed
-    the check (T-369). What fits is kept, the rest is dropped and counted (T-390)."""
+    Not every reply holds maxItems: a part wrote more proposals than allowed and failed the check
+    (T-369; WebLLM then, behind a tempId its grammar never closed, T-585). What fits is kept, the
+    rest is dropped and counted (T-390)."""
 
     limit = part_limit(payload)
     proposals = result.get("proposals")

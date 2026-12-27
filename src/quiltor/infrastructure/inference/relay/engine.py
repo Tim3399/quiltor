@@ -19,6 +19,7 @@ from collections.abc import Callable
 from typing import Any
 
 from quiltor.infrastructure.inference.relay.tickets import (
+    ANSWER_LIMIT_SECONDS,
     ANSWER_SECONDS,
     JOB_SECONDS,
     JOB_TOTAL_SECONDS,
@@ -73,7 +74,7 @@ class RelayInferenceEngine:
         engine: dict[str, Any],
         *,
         clock: Callable[[], float] = time.monotonic,
-        job_seconds: float = JOB_SECONDS,
+        job_seconds: float | None = None,
         total_seconds: float = JOB_TOTAL_SECONDS,
         answer_seconds: dict[str, float] | None = None,
     ) -> None:
@@ -82,6 +83,9 @@ class RelayInferenceEngine:
         self._engine = dict(engine)
         self._clock = clock
         started = clock()
+        kind = str(self._engine.get("kind"))
+        if job_seconds is None:
+            job_seconds = JOB_SECONDS.get(kind, JOB_SECONDS["cloud"])
         # A job has job_seconds; an extraction in parts has job_seconds per part and
         # total_seconds altogether (T-330, D-238). start_part opens the next part.
         self._total_deadline = started + max(job_seconds, total_seconds)
@@ -89,7 +93,7 @@ class RelayInferenceEngine:
         self._job_deadline = min(started + job_seconds, self._total_deadline)
         self._job_seconds = job_seconds
         self._answer_seconds = dict(ANSWER_SECONDS if answer_seconds is None else answer_seconds)
-        self._calibration = INITIAL_CALIBRATION.get(str(self._engine.get("kind")), 1.0)
+        self._calibration = INITIAL_CALIBRATION.get(kind, 1.0)
         # Set by close(): a closed engine opens no further ticket (F-61-12). The pipeline
         # may call invoke again between two model calls after the job was cancelled.
         self._closed = False
@@ -156,9 +160,8 @@ class RelayInferenceEngine:
         if now >= self._job_deadline:
             raise InferenceDeadlineError(self._job_seconds)
         request = payload if self._engine.get("grammar") else json_object_fallback(payload)
-        answer_seconds = self._answer_seconds.get(
-            str(self._engine.get("kind")), self._answer_seconds["cloud"]
-        )
+        kind = str(self._engine.get("kind"))
+        answer_seconds = self._answer_seconds.get(kind, self._answer_seconds["cloud"])
         started = self._clock()
         try:
             ticket = self._tickets.issue(
@@ -167,6 +170,7 @@ class RelayInferenceEngine:
                 engine=self._engine,
                 answer_seconds=answer_seconds,
                 until=self._job_deadline,
+                limit_seconds=ANSWER_LIMIT_SECONDS.get(kind),
             )
             answer = self._tickets.wait_answer(ticket)
         except RelayCancelled as exc:

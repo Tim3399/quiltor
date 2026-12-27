@@ -10,6 +10,8 @@ import type { AssistantEngineWire, ClientEngineExecutor, ClientEngineKind } from
  */
 export type ClientEngineSlot = {
   executor: ClientEngineExecutor;
+  /** For a job an earlier page left open, where that differs: nobody asked this page for it. */
+  resumeExecutor?: ClientEngineExecutor;
   wire(): AssistantEngineWire;
   Panel?: ComponentType;
   /** Whether a job on this engine waits for the GPU right now, as a store to subscribe to. */
