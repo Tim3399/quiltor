@@ -1,4 +1,11 @@
 export {
+  BOOK_LAYOUT_LIMITS,
+  BOOK_PAGE_SIDES,
+  type BookLayoutNumber,
+  leavesTextArea,
+  withinBookLayoutLimits,
+} from "./bookLayoutLimits";
+export {
   ENTITY_ALIAS_NORMALIZATION_V1,
   normalizeEntityAliasV1,
 } from "./entityAliasNormalizationV1";

@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
+import schema from "../../../../../contracts/application-api/manuscript/v1.schema.json";
 import { I18nProvider } from "../../i18n";
 import { BookLayoutInspector } from "./BookLayoutInspector";
 import { type BookLayoutSettings, resolveBookLayout } from "./bookLayout";
@@ -51,5 +52,122 @@ describe("BookLayoutInspector", () => {
     expect(JSON.parse(screen.getByTestId("settings").textContent || "{}").fontSizePt).toBe(10.75);
     fireEvent.change(screen.getByLabelText("Hurenkinder"), { target: { value: "2.5" } });
     expect(JSON.parse(screen.getByTestId("settings").textContent || "{}").widows).toBe(3);
+  });
+});
+
+// T-697: a value the contract refuses kept the whole manuscript from being saved.
+describe("the number fields of the book layout", () => {
+  const rules = Object.entries(
+    schema.$defs.bookLayout.properties as Record<
+      string,
+      { type?: string; minimum?: number; maximum?: number }
+    >,
+  ).filter(([, rule]) => rule.type === "number" || rule.type === "integer");
+  /** What the contract refuses: the limits of the schema, and the room it asks for in words. */
+  const refused = (layout: BookLayoutSettings) => [
+    ...rules
+      .filter(([key, { type, minimum = 0, maximum = 0 }]) => {
+        const value = Number(layout[key]);
+        return value < minimum || value > maximum || (type === "integer" && value % 1 !== 0);
+      })
+      .map(([key]) => key),
+    ...(layout.pageWidthMm - layout.marginInnerMm - layout.marginOuterMm - layout.gutterMm < 30
+      ? ["width"]
+      : []),
+    ...(layout.pageHeightMm - layout.marginTopMm - layout.marginBottomMm < 30 ? ["height"] : []),
+  ];
+  const stored = () => JSON.parse(screen.getByTestId("settings").textContent || "{}");
+  /** The fields in the order they stand in. */
+  const keys = [
+    "pageWidthMm",
+    "pageHeightMm",
+    "marginInnerMm",
+    "marginOuterMm",
+    "marginTopMm",
+    "marginBottomMm",
+    "gutterMm",
+    "fontSizePt",
+    "lineHeight",
+    "firstLineIndentEm",
+    "paragraphSpacingEm",
+    "widows",
+    "orphans",
+    "chapterTopMm",
+    "chapterTitleSizePt",
+    "sceneSpaceBeforeMm",
+    "sceneSpaceAfterMm",
+  ] as const;
+  const fieldOf = (key: (typeof keys)[number], layout: BookLayoutSettings) => {
+    const all = screen.getAllByRole<HTMLInputElement>("spinbutton", { hidden: true });
+    expect(all).toHaveLength(rules.length);
+    const field = all[keys.indexOf(key)];
+    expect(Number(field.value)).toBe(layout[key]);
+    return field;
+  };
+  const custom = { ...resolveBookLayout(), pageFormat: "custom" as const };
+  const page = (width: number, height: number, margins: number[]): BookLayoutSettings => {
+    const [marginInnerMm, marginOuterMm, gutterMm, marginTopMm, marginBottomMm] = margins;
+    return {
+      ...custom,
+      ...{ pageWidthMm: width, pageHeightMm: height, marginInnerMm, marginOuterMm, gutterMm },
+      ...{ marginTopMm, marginBottomMm },
+    };
+  };
+  const layouts = {
+    // Here every end is the contract's own.
+    "the default page": { layout: custom, ends: {} },
+    // Here the page and the 30 mm for the text set them.
+    "a page of A5's size": {
+      layout: page(148, 210, [60, 20, 20, 90, 80]),
+      ends: {
+        pageWidthMm: { min: 130 },
+        pageHeightMm: { min: 200 },
+        marginInnerMm: { max: 78 },
+        marginOuterMm: { max: 38 },
+        gutterMm: { max: 38 },
+        marginBottomMm: { max: 90 },
+      },
+    },
+    "a page of 80 mm": {
+      layout: page(80, 80, [20, 15, 5, 20, 15]),
+      ends: {
+        marginInnerMm: { max: 30 },
+        marginOuterMm: { max: 25 },
+        gutterMm: { max: 15 },
+        marginTopMm: { max: 35 },
+        marginBottomMm: { max: 30 },
+      },
+    },
+  };
+
+  describe.each(Object.entries(layouts))("on %s", (_name, { layout, ends }) => {
+    it.each(keys)("%s takes exactly what the manuscript can be saved with", (key) => {
+      const { minimum, maximum } = schema.$defs.bookLayout.properties[key];
+      const expected = {
+        min: minimum,
+        max: maximum,
+        ...(ends as Partial<Record<string, { min?: number; max?: number }>>)[key],
+      };
+      for (const end of ["min", "max"] as const) {
+        render(<InspectorHarness initial={layout} />);
+        const field = fieldOf(key, layout);
+        expect(Number(field[end]), end).toBe(expected[end]);
+        fireEvent.change(field, { target: { value: String(expected[end]) } });
+        expect(stored()).toEqual({ ...layout, [key]: expected[end] });
+        expect(refused(stored())).toEqual([]);
+        const further = expected[end] + (end === "min" ? -0.1 : 0.1);
+        fireEvent.change(field, { target: { value: further.toFixed(1) } });
+        expect(stored(), `${end}, a tenth further`).toEqual({ ...layout, [key]: expected[end] });
+        cleanup();
+      }
+    });
+  });
+
+  it("keeps a page format the margins leave no room on out of the manuscript", () => {
+    const layout = page(300, 300, [80, 60, 20, 40, 40]);
+    render(<InspectorHarness initial={layout} />);
+    fireEvent.change(screen.getByLabelText("Seitenformat"), { target: { value: "a5" } });
+    expect(refused(stored())).toEqual([]);
+    expect(stored()).toEqual(layout);
   });
 });
