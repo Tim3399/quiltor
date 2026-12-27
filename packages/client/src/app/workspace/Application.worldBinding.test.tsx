@@ -388,6 +388,14 @@ describe("a server without device sync (D-61)", () => {
     });
   }
 
+  it("lets a named user sign out before it has answered (T-188)", async () => {
+    shell.syncAvailable = null;
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Welt A – Welt öffnen" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Mehr" }));
+    expect(screen.getByRole("menuitem", { name: "Abmelden" })).toBeVisible();
+  });
+
   it("offers the address field when it syncs", async () => {
     renderApp();
     fireEvent.click(await screen.findByRole("button", { name: "Neue Welt" }));

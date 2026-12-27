@@ -34,8 +34,8 @@ export function AssistantDrawer({
   onClose,
 }: {
   worldId: string;
-  /** The signed-in account on a shared server; binds the assistant history to it (S269-6). */
-  accountSub?: string;
+  /** Whose the history is; undefined without accounts, null while not known (S269-6). */
+  accountSub?: string | null;
   figures: FigureState;
   chapters: Chapter[];
   chapterStatuses?: ReadonlyMap<string, "set_aside" | "deleted">;
