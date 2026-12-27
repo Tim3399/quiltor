@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -66,8 +65,7 @@ class ChapterTimelineInputs:
 
     page: tuple[dict[str, Any], ...]
     by_id: dict[str, dict[str, Any]]
-    #: Kind and later name by version; without an entry the stored name says both.
-    labels: Mapping[str, tuple[str, str]]
+    labels: dict[str, str]
     next: str | None
 
 

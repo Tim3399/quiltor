@@ -122,7 +122,7 @@ for (const offset of [2, 8, 12]) {
     await seedManuscriptWorld(page, `Hint ${crypto.randomUUID()}`, manuscript("manual"));
     const editor = await setCaret(page, offset);
     await page.getByRole("radio", { name: "Schreibhilfe", exact: true }).click();
-    await page.getByRole("tab", { name: "Prüfen", exact: true }).click();
+    await page.getByRole("tab", { name: "Grammatik", exact: true }).click();
     await page.getByRole("button", { name: "Text prüfen", exact: true }).click();
     await expect(editor.locator(".writing-issue")).toHaveText("Wlt");
     await openToolbarOverflow(page, "Manuskript");

@@ -10,10 +10,10 @@ import {
 import { loadVersionsDialog } from "../../modules/history";
 import {
   isChapterInBook,
+  loadWritingGoalsDialog,
   type Manuscript,
   orderedChapters,
   replaceEntityMentions,
-  WritingGoalsDialog,
 } from "../../modules/manuscript";
 import { loadSearchDialog } from "../../modules/search";
 import type { FigureState } from "../../modules/story-world";
@@ -25,6 +25,7 @@ import type { Overlay, VersionsRequest } from "./useOverlayController";
 const AssistantDrawer = lazy(loadAssistantDrawer);
 const SearchDialog = lazy(loadSearchDialog);
 const VersionsDialog = lazy(loadVersionsDialog);
+const WritingGoalsDialog = lazy(loadWritingGoalsDialog);
 
 export type PendingEntityRename = {
   id: string;
@@ -192,9 +193,10 @@ export function OverlayHost({
       {pendingRename && (
         <ConfirmDialog
           title={t("updateEntityMentions")}
-          description={t("updateEntityMentionsDescription")
-            .replace("{from}", pendingRename.from)
-            .replace("{to}", pendingRename.to)}
+          description={t("updateEntityMentionsDescription", {
+            from: pendingRename.from,
+            to: pendingRename.to,
+          })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("updateMentions")}

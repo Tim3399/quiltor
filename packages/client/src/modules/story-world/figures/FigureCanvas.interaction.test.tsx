@@ -25,6 +25,7 @@ vi.mock("../StoryGraphCanvas", () => ({
     flowProps: {
       onNodeContextMenu?: (event: ReactMouseEvent<HTMLElement>, node: FigureFlowNode) => void;
       onEdgeClick?: (event: ReactMouseEvent<HTMLElement>, edge: Edge) => void;
+      onNodeClick?: unknown;
       connectionLineType?: string;
       defaultEdgeOptions?: { type?: string };
       nodeTypes?: unknown;
@@ -39,6 +40,8 @@ vi.mock("../StoryGraphCanvas", () => ({
       edgeTypes: flowProps.edgeTypes,
       defaultEdgeOptions: flowProps.defaultEdgeOptions,
       onEdgeClick: flowProps.onEdgeClick,
+      onNodeClick: flowProps.onNodeClick,
+      onNodeContextMenu: flowProps.onNodeContextMenu,
       minimapNodeColor: minimapProps?.nodeColor,
       minimapNodeComponent: minimapProps?.nodeComponent,
     };
@@ -93,6 +96,7 @@ function controller(edges: Edge[] = []): FigureCanvasController {
   return {
     nodes: [node],
     edges,
+    selectedEdgeId: null,
     zoomTier: "detail",
     nodeZoom: createBoardZoom(),
     fitViewOptions: { padding: 0.1 },
@@ -107,6 +111,8 @@ function controller(edges: Edge[] = []): FigureCanvasController {
     onInit: vi.fn(),
     onMove: vi.fn(),
     onNodesChange: vi.fn(),
+    onNodeClick: vi.fn(),
+    onNodeKey: vi.fn(),
     onNodeDragStop: vi.fn(),
   };
 }
@@ -124,7 +130,6 @@ function renderCanvas(
           connecting={false}
           playing={false}
           onCancelConnecting={vi.fn()}
-          onSelectNode={vi.fn()}
           onSelectEdge={onSelectEdge}
           onOpenNodeMenu={onOpenNodeMenu}
           onClearSelection={vi.fn()}
@@ -154,8 +159,8 @@ afterEach(() => {
 });
 
 describe("FigureCanvas props React Flow keeps in its store", () => {
-  // Each new one makes React Flow render every edge or every minimap node again, on every
-  // step of the zoom (T-372, T-396).
+  // Each new one makes React Flow render every edge, every card's frame or every minimap node
+  // again, on every step of the zoom (T-372, T-396, F-393s6-3).
   it("stay the same objects while the zoom, the nodes and the callbacks change", () => {
     const board = (zoomTier: FigureCanvasController["zoomTier"]) => (
       <I18nProvider>
@@ -164,7 +169,6 @@ describe("FigureCanvas props React Flow keeps in its store", () => {
           connecting={false}
           playing={false}
           onCancelConnecting={vi.fn()}
-          onSelectNode={vi.fn()}
           onSelectEdge={vi.fn()}
           onOpenNodeMenu={vi.fn()}
           onClearSelection={vi.fn()}

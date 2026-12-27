@@ -132,8 +132,8 @@ def _as_difflib(
 
 
 def _fewest_changes(old: Sequence[Any], new: Sequence[Any], steps: Effort) -> list[_Opcode]:
-    """The shortest way from `old` to `new` that adds and removes single tokens (Myers, "An
-    O(ND) Difference Algorithm", 1986). `reach[k]` is how far in `old` the ways with `changes`
+    """The shortest way from `old` to `new` that adds and removes single tokens (the
+    difference algorithm of Eugene Myers, 1986). `reach[k]` is how far in `old` the ways with `changes`
     changes come that have removed k tokens more than they added."""
     n, m = len(old), len(new)
     reach = {1: 0}

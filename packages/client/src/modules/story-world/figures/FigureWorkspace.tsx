@@ -142,6 +142,7 @@ function FigureWorkspaceInner({
     relationshipsVisible,
     selectedEdgeId,
     onSelectNode: selectNode,
+    onDeselectNode: () => setSelectedId(null),
     onSelectEdge: setSelectedEdgeId,
     onStopConnecting: () => setConnecting(false),
     onEnsureRelationshipsVisible: () => setRelationshipsVisible(true),
@@ -333,7 +334,6 @@ function FigureWorkspaceInner({
             connecting={connecting}
             playing={playing}
             onCancelConnecting={() => setConnecting(false)}
-            onSelectNode={selectNode}
             onSelectEdge={selectEdge}
             onOpenNodeMenu={(node, x, y, trigger) => {
               selectNode(node.id);
@@ -489,7 +489,7 @@ function FigureWorkspaceInner({
       {selected && confirmDelete && (
         <ConfirmDialog
           title={t("deleteElement")}
-          description={t("deleteElementDescription").replace("{name}", selected.name)}
+          description={t("deleteElementDescription", { name: selected.name })}
           supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
@@ -501,7 +501,7 @@ function FigureWorkspaceInner({
       {deleteMoment && (
         <ConfirmDialog
           title={t("deleteMoment")}
-          description={t("deleteTimeMomentDescription").replace("{title}", deleteMoment.title)}
+          description={t("deleteTimeMomentDescription", { title: deleteMoment.title })}
           supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}

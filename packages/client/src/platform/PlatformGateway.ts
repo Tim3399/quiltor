@@ -18,7 +18,8 @@ export interface ClipboardGateway {
 }
 
 export interface ExternalNavigationGateway {
-  open(url: string): void;
+  /** False: the address could not be opened, and the author should be told (T-278). */
+  open(url: string): Promise<boolean>;
 }
 
 export interface SessionGateway {

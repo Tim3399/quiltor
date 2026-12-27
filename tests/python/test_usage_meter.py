@@ -537,13 +537,11 @@ class RunnerTests(_RunnerFolder):
 
     def test_a_call_the_job_deadline_refuses_holds_nothing(self):
         engine = MeterEngine()
-        # The first look sets the deadline, every later one is past it.
+        runner = self.runner(QuestionAssistant(engine), self.priced())
+        runner.start()  # looks at the clock for itself
+        # From here the first look sets the deadline, every later one is past it.
         looks = iter([0.0])
-        runner = self.runner(
-            QuestionAssistant(engine),
-            self.priced(),
-            clock=lambda: next(looks, SERVER_JOB_SECONDS),
-        )
+        runner._clock = lambda: next(looks, SERVER_JOB_SECONDS)
         terminal = self.run_job(runner)
         self.assertEqual((terminal["status"], terminal["errorType"]), ("failed", "timeout"))
         self.assertEqual(engine.payloads, [])

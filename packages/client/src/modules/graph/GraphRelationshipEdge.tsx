@@ -46,7 +46,7 @@ export type GraphEdgeLabelBadge = "kinship" | "temporal";
 type GraphLabelNode = Pick<Node, "id" | "position"> &
   Partial<Pick<Node, "data" | "measured" | "width" | "height" | "style">>;
 
-type GraphRelationshipEdgeData = {
+export type GraphRelationshipEdgeData = {
   [key: string]: unknown;
   labelPlacement?: { x: number; y: number };
   labelSize?: GraphSize;
@@ -57,6 +57,11 @@ type GraphRelationshipEdgeData = {
   labelTitle?: string;
   onLabelClick?: (edgeId: string) => void;
 };
+
+/** The badges this version draws; a stored edge may carry others. */
+function labelBadgesOf(data: GraphRelationshipEdgeData | undefined): GraphEdgeLabelBadge[] {
+  return (data?.labelBadges ?? []).filter((badge) => badge === "kinship" || badge === "temporal");
+}
 
 export type GraphRelationshipFlowEdge = Edge<
   GraphRelationshipEdgeData,
@@ -217,12 +222,9 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
       if (!data?.labelPlacement || !data.labelSize) continue;
       if (movedNodeIds.has(previous.source) || movedNodeIds.has(previous.target)) continue;
       kept.set(previous.id, previous);
-      const width = options.onLabelClick
-        ? Math.max(data.labelSize.width, INTERACTIVE_TARGET_SIZE)
-        : data.labelSize.width;
-      const height = options.onLabelClick
-        ? Math.max(data.labelSize.height, INTERACTIVE_TARGET_SIZE)
-        : data.labelSize.height;
+      const { width, height } = options.onLabelClick
+        ? labelHitTargetSize(data.labelSize, 1)
+        : data.labelSize;
       reserved.push({
         x: data.labelPlacement.x - width / 2,
         y: data.labelPlacement.y - height / 2,
@@ -258,9 +260,7 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
     const targetRect = nodeRects.get(edge.target);
     if (!sourceRect || !targetRect) return [];
     const label = typeof edge.label === "string" ? edge.label.trim() : "";
-    const badges = ((edge.data as GraphRelationshipEdgeData | undefined)?.labelBadges ?? []).filter(
-      (badge): badge is GraphEdgeLabelBadge => badge === "kinship" || badge === "temporal",
-    );
+    const badges = labelBadgesOf(edge.data as GraphRelationshipEdgeData | undefined);
     if ((!label && !badges.length) || kept.has(edge.id)) {
       const unmoved =
         movedNodeIds && !movedNodeIds.has(edge.source) && !movedNodeIds.has(edge.target);
@@ -327,6 +327,47 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
       } as EdgeType;
     }),
   );
+}
+
+const sameFields = (
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+  same: (key: string) => boolean = () => false,
+) => {
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key] || same(key))
+  );
+};
+
+/**
+ * A full pass with the edges of the one before it wherever nothing about them changed, so that
+ * React Flow draws only the others again.
+ */
+export function keepUnchangedEdges<EdgeType extends Edge>(
+  placed: EdgeType[],
+  before: readonly EdgeType[],
+): EdgeType[] {
+  const known = new Map(before.map((edge) => [edge.id, edge]));
+  const result = placed.map((edge) => {
+    const previous = known.get(edge.id);
+    if (!previous) return edge;
+    const a = (edge.data ?? {}) as GraphRelationshipEdgeData;
+    const b = (previous.data ?? {}) as GraphRelationshipEdgeData;
+    const samePlace = (key: string) =>
+      (key === "labelPlacement" && a.labelPlacement && b.labelPlacement
+        ? sameFields({ ...a.labelPlacement }, { ...b.labelPlacement })
+        : false) ||
+      (key === "labelSize" && a.labelSize && b.labelSize
+        ? sameFields({ ...a.labelSize }, { ...b.labelSize })
+        : false);
+    return sameFields(edge, previous, (key) => key === "data" && sameFields(a, b, samePlace))
+      ? previous
+      : edge;
+  });
+  const shapes = routeShapesOfPass.get(placed);
+  if (shapes) routeShapesOfPass.set(result, shapes);
+  return result;
 }
 
 function cssToken(value: unknown, fallback: string): string {
@@ -494,9 +535,7 @@ export const GraphRelationshipEdge = memo(function GraphRelationshipEdge({
   });
   const path = data?.pathData ?? fallbackPath;
   const text = visibleLabel(label);
-  const badges = (data?.labelBadges ?? []).filter(
-    (badge): badge is GraphEdgeLabelBadge => badge === "kinship" || badge === "temporal",
-  );
+  const badges = labelBadgesOf(data);
   const hasLabelCard = Boolean(text || badges.length);
   const labelSize =
     data?.labelSize ?? (hasLabelCard ? graphEdgeLabelSize(text ?? "", badges.length) : undefined);

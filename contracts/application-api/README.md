@@ -243,7 +243,9 @@ failed or an extraction ended on its own account. The client words the code and 
 A world extraction keeps its finished parts with the job, as long as the job is kept, when
 something was left unread. `resumePart` then names the first part without an answer, and a new
 request that names the job as `resumeFrom` takes the parts before it as they were answered,
-without asking a model again. The server compares what both runs read: the chosen chapters, the
+without asking a model again. When that job ends with something left unread as well, the parts are
+its own and the earlier job has none any more; cancelled or whole, it leaves them there. A job
+keeps 8 MiB of parts at most; what is beyond is asked again. The server compares what both runs read: the chosen chapters, the
 world, the engine and its model (`engineModel` for one in the browser), the language and the product version. Anything else than equal
 starts with the first part.
 

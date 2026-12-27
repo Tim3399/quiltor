@@ -280,10 +280,6 @@ def _prepare_request(
     return world, intent, execution, engine
 
 
-def _send_direct_error(handler, exc: Exception) -> None:
-    handler.send_exception(exc)
-
-
 @save("/api/assistant/jobs")
 def create_job(handler, request: Request, app) -> None:
     """Create an idempotent assistant job and return without waiting for the model."""
@@ -359,7 +355,7 @@ def create_job(handler, request: Request, app) -> None:
             retryable=False,
         )
     except Exception as exc:
-        _send_direct_error(handler, exc)
+        handler.send_exception(exc)
 
 
 @get("/api/assistant/job", world=True)
@@ -391,4 +387,4 @@ def cancel_job(handler, request: Request, app) -> None:
             return handler.send_api_error(404, error_code="assistant.job_not_found")
         handler.send_json({"ok": True, "job": job})
     except Exception as exc:
-        _send_direct_error(handler, exc)
+        handler.send_exception(exc)

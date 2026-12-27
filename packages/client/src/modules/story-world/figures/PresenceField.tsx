@@ -43,10 +43,9 @@ export function PresenceField({
     -1,
   );
   const fieldLabel = activeMomentId
-    ? t("placeSinceMoment").replace(
-        "{title}",
-        timeline.find((moment) => moment.id === activeMomentId)?.title ?? "",
-      )
+    ? t("placeSinceMoment", {
+        title: timeline.find((moment) => moment.id === activeMomentId)?.title ?? "",
+      })
     : t("placeInitial");
   return (
     <div className="presence-field-group">

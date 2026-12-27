@@ -1,3 +1,4 @@
+import { isRecord } from "../../shared/isRecord";
 import type {
   ProjectTransferCounts,
   ProjectTransferGateway,
@@ -17,21 +18,15 @@ import {
 
 const ARCHIVE_MEDIA_TYPE = "application/zip";
 
-function decodePreview(value: unknown): ProjectTransferPreview {
-  if (!value || typeof value !== "object" || Array.isArray(value)) invalidResponse();
-  const record = value as Record<string, unknown>;
-  const counts = record.counts;
-  const includes = record.includes;
+function decodePreview(record: unknown): ProjectTransferPreview {
+  if (!isRecord(record)) invalidResponse();
+  const { counts, includes } = record;
   if (
     typeof record.title !== "string" ||
-    !counts ||
-    typeof counts !== "object" ||
-    Array.isArray(counts) ||
-    !includes ||
-    typeof includes !== "object" ||
-    Array.isArray(includes) ||
-    (includes as Record<string, unknown>).trash !== true ||
-    (includes as Record<string, unknown>).history !== false
+    !isRecord(counts) ||
+    !isRecord(includes) ||
+    includes.trash !== true ||
+    includes.history !== false
   ) {
     invalidResponse();
   }
@@ -77,19 +72,15 @@ export function createProjectTransferHttpGateway(): ProjectTransferGateway {
     },
     preview: async (archive) => {
       const data = await upload("/api/project-transfer/preview", archive);
-      if (!data || typeof data !== "object" || Array.isArray(data)) invalidResponse();
-      const record = data as Record<string, unknown>;
-      if (record.ok !== true) invalidResponse();
-      return { ok: true, preview: decodePreview(record.preview) };
+      if (!isRecord(data) || data.ok !== true) invalidResponse();
+      return { ok: true, preview: decodePreview(data.preview) };
     },
     createRequestKey: newRequestKey,
     importProject: async (archive, requestKey) => {
       const data = await upload("/api/project-transfer/import", archive, requestKey);
-      if (!data || typeof data !== "object" || Array.isArray(data)) invalidResponse();
-      const record = data as Record<string, unknown>;
-      if (record.ok !== true) invalidResponse();
+      if (!isRecord(data) || data.ok !== true) invalidResponse();
       try {
-        return { ok: true, world: decodeWorldInfoV1(record.world as WorldInfoWireV1) };
+        return { ok: true, world: decodeWorldInfoV1(data.world as WorldInfoWireV1) };
       } catch {
         invalidResponse();
       }

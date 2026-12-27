@@ -70,6 +70,7 @@ SAVE_WITHOUT_WORLD_ID = {
     "/api/writing-assistance/grammar/install",
     "/api/writing-assistance/install",
     "/api/writing-assistance/lookup",
+    "/api/writing-assistance/style",
     "/logout",
 }
 

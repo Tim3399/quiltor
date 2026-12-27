@@ -36,6 +36,7 @@ from quiltor.infrastructure.persistence.assistant_interactions import (
 )
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.test_example_world_preview import _Server
 
 ROUTES = Path(api_routes.__file__).parent
@@ -936,8 +937,7 @@ class _RealServer(_Server):
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
 
 class ProductWiringTests(unittest.TestCase):

@@ -61,6 +61,7 @@ from quiltor.application.backups import (
 )
 from quiltor.application.synchronization.errors import SyncGatewayFailure
 from quiltor.domain.json_values import MAX_SAFE_INTEGER
+from quiltor.infrastructure.no_redirect import NoRedirect
 
 TIMEOUT_METADATA = 15
 TIMEOUT_BLOB = 120
@@ -69,18 +70,6 @@ MAX_METADATA_BYTES = 1024 * 1024
 
 #: Where an endpoint publishes which issuer it trusts (RFC 9728).
 METADATA_PATH = "/.well-known/oauth-protected-resource"
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Never replay a credential to a redirect target.
-
-    Backup endpoints are configured base URLs, not navigation URLs. Requiring the
-    caller to configure the final endpoint also prevents urllib from forwarding
-    Authorization across origins on an attacker-controlled redirect.
-    """
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 def canonical_endpoint(base_url: str) -> str:
@@ -133,7 +122,7 @@ def resource_metadata(base_url: str) -> dict[str, Any]:
     except RuntimeError:
         return {}
     request = urllib.request.Request(f"{base_url}{METADATA_PATH}", method="GET")
-    opener = urllib.request.build_opener(_NoRedirect())
+    opener = urllib.request.build_opener(NoRedirect())
     try:
         with opener.open(request, timeout=TIMEOUT_METADATA) as response:
             content_type = (response.headers.get("Content-Type") or "").split(";", 1)[0]
@@ -181,8 +170,11 @@ def _request(
     content_type: str,
     timeout: int,
     authorization: BackupAuthorization,
+    *,
+    absent_ok: bool = False,
 ) -> bytes:
-    """One request against the endpoint at `base`.
+    """One request against the endpoint at `base`. With `absent_ok` a 404 without a code of
+    Quiltor's own is the answer "nothing there", handed back as no bytes.
 
     Base and path are two arguments rather than one finished URL because the
     token belongs to the *endpoint*, not to an arbitrary URL. The explicit
@@ -199,7 +191,7 @@ def _request(
     token = authorization.bearer_token
     if token:
         request.add_header("Authorization", f"Bearer {token}")
-    opener = urllib.request.build_opener(_NoRedirect())
+    opener = urllib.request.build_opener(NoRedirect())
     maximum = MAX_BLOB_BYTES if timeout == TIMEOUT_BLOB else MAX_LIST_BYTES
     try:
         with opener.open(request, timeout=timeout) as response:
@@ -218,8 +210,12 @@ def _request(
                     status=exc.code,
                     head=head if isinstance(head, dict) else None,
                 ) from exc
+        if absent_ok and exc.code == 404:
+            return b""
         refused = BackupServerRefusedSignIn if exc.code in (401, 403) else BackupServerAnswer
-        raise refused(f"Backup endpoint rejected the request ({exc.code}).") from exc
+        rejected = refused(f"Backup endpoint rejected the request ({exc.code}).")
+        rejected.status = exc.code
+        raise rejected from exc
     except (OSError, http.client.HTTPException) as exc:
         # urllib wraps what fails while connecting, but not a timeout, a reset or a refusal while
         # the answer is read, nor an answer cut off mid-chunk (IncompleteRead, F-518-4). Raw, those would pass for a failure of our own storage (T-518).
@@ -249,7 +245,7 @@ def _sync_json_request(
     if authorization.bearer_token:
         request.add_header("Authorization", f"Bearer {authorization.bearer_token}")
     try:
-        with urllib.request.build_opener(_NoRedirect()).open(
+        with urllib.request.build_opener(NoRedirect()).open(
             request, timeout=TIMEOUT_METADATA
         ) as response:
             body = response.read(MAX_METADATA_BYTES + 1)
@@ -415,7 +411,8 @@ def put_label(ctx: Any, snapshot_id: str, kind: str, authorization: BackupAuthor
 
 
 def label(ctx: Any, snapshot_id: str, authorization: BackupAuthorization) -> str:
-    """The kind the endpoint holds for a snapshot; raises where it holds none."""
+    """The kind the endpoint holds for a snapshot; "" where it holds none, as an endpoint
+    from before labels does for every one."""
     body = _request(
         "GET",
         _base(ctx),
@@ -424,7 +421,10 @@ def label(ctx: Any, snapshot_id: str, authorization: BackupAuthorization) -> str
         "",
         TIMEOUT_METADATA,
         authorization,
+        absent_ok=True,
     )
+    if not body:
+        return ""
     parsed = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
     kind = parsed.get("kind") if type(parsed) is dict else None
     if type(kind) is not str or parsed.get("id") != snapshot_id:

@@ -49,17 +49,6 @@ describe("backup HTTP port", () => {
             : '{"message":"Neue Fassung","push":true}',
       },
       {
-        name: "save snapshot under a name for the state that is kept already",
-        invoke: (gateway: ReturnType<typeof createBackupHttpGateway>) =>
-          gateway.saveSnapshot("Vor dem Ersetzen", false, { nameExisting: true }),
-        response: { ok: true, created: false, log: ["saved"], status: savedStatus },
-        url: "/api/backup",
-        body: (worldId: string) =>
-          worldId
-            ? `{"message":"Vor dem Ersetzen","push":false,"nameExisting":true,"worldId":"${worldId}"}`
-            : '{"message":"Vor dem Ersetzen","push":false,"nameExisting":true}',
-      },
-      {
         name: "begin login",
         invoke: (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.beginLogin(),
         response: { ok: true, authorizeUrl: "https://login.example.test" },

@@ -1,4 +1,5 @@
 import type { Locator, Page, Response } from "@playwright/test";
+import { WORLD } from "../world/ids.generated";
 import { encodeStoryWorldDocument } from "./support/application-api";
 import { revisionFromEtag } from "./support/etag";
 import { seedExampleWorld } from "./support/example-world";
@@ -641,6 +642,14 @@ test("the element library stays fully usable in the compact landscape viewport",
     element.scrollTop = element.scrollHeight;
   });
   await expect.poll(() => results.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+
+  // While a search holds the groups open, their headings promise no folding (T-197).
+  const heading = results.getByRole("button", { name: /^Figur/ });
+  const chevron = heading.locator(".collapsible-group__chevron");
+  await expect(chevron).toHaveCSS("visibility", "visible");
+  await search.fill("Landscape");
+  await expect(heading).toHaveAttribute("aria-disabled", "true");
+  await expect(chevron).toHaveCSS("visibility", "hidden");
 });
 
 test("the focused world search stays usable with the on-screen keyboard showing", async ({
@@ -683,6 +692,13 @@ test("the focused world search stays usable with the on-screen keyboard showing"
   });
   const search = library.getByRole("searchbox", { name: "Welt durchsuchen" });
   const results = library.locator(".storyboard-search-results");
+  // Before the search has the focus as well, the list scrolls in itself and not with its field.
+  const unfocused = await results.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+  }));
+  expect(unfocused.clientHeight).toBeGreaterThanOrEqual(44);
+  expect(unfocused.scrollHeight).toBeGreaterThan(unfocused.clientHeight);
   await search.focus();
   await expect(search).toBeFocused();
   await expect(noteSource).toBeHidden();
@@ -1184,4 +1200,95 @@ test("storyboard edges can be labelled, directed, reversed and reloaded", async 
   await expect(page.locator(".react-flow__edge-path")).toHaveAttribute("marker-end", /url\(['"]?#/);
   const persisted = await loadedStoryboard(page, world.id);
   expect(persisted.payload.edges[0]).toMatchObject(reversedEdge);
+});
+
+test("a dragged group takes its cards along, on the way and in what is saved (T-192)", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "The whole group is in view on the wide canvas.");
+  const { cards } = WORLD;
+  const inside: string[] = [
+    cards.noteArrival,
+    cards.referenceMara,
+    cards.noteRumour,
+    cards.referenceArchive,
+  ];
+  const ids: string[] = [cards.groupActOne, ...inside, cards.noteTurn];
+  type Places = Record<string, { x: number; y: number }>;
+
+  const world = await seedExampleWorld(page);
+  await openStoryboard(page, world.id);
+  const card = (id: string) => page.locator(`.storyboard-flow .react-flow__node[data-id="${id}"]`);
+  await expect(card(cards.groupActOne)).toBeVisible();
+  const stored = async (): Promise<Places> => {
+    const answer = await page.request.get(`/api/storyboards?world=${world.id}`);
+    const { nodes } = ((await answer.json()) as StoryboardWireEnvelope).payload;
+    return Object.fromEntries(
+      nodes.filter(({ id }) => ids.includes(id)).map(({ id, x, y }) => [id, { x, y }]),
+    );
+  };
+  /** Where the board draws the cards, in its own coordinates. */
+  const shown = async (): Promise<Places> =>
+    Object.fromEntries(
+      await Promise.all(
+        ids.map(async (id) => [
+          id,
+          await card(id).evaluate((element) => {
+            const { e, f } = new DOMMatrixReadOnly(element.style.transform);
+            return { x: e, y: f };
+          }),
+        ]),
+      ),
+    );
+  const before = await stored();
+  expect(Object.keys(before).sort()).toEqual([...ids].sort());
+  expect(await shown()).toEqual(before);
+  /** The group at `group`, its cards as far from it as before, and the other group's card at rest. */
+  const together = (group: { x: number; y: number }): Places => {
+    const from = before[cards.groupActOne];
+    const moved = [cards.groupActOne, ...inside].map((id) => [
+      id,
+      { x: before[id].x + group.x - from.x, y: before[id].y + group.y - from.y },
+    ]);
+    return { ...before, ...Object.fromEntries(moved) };
+  };
+
+  // The board fits itself for 350 ms once it is open: two readings further apart than that.
+  const viewport = page.locator(".storyboard-flow .react-flow__viewport");
+  let seen: string | null = null;
+  await expect
+    .poll(
+      async () => {
+        const previous = seen;
+        seen = await viewport.getAttribute("style");
+        return seen === previous;
+      },
+      { intervals: [500] },
+    )
+    .toBe(true);
+  // By its head: the note below fills the rest of the group and keeps the pointer for itself.
+  const head = card(cards.groupActOne).locator(".storyboard-node__kind");
+  await head.hover();
+  const box = await head.boundingBox();
+  if (!box) throw new Error("the group's head has no box");
+  const grab = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.down();
+  await page.mouse.move(grab.x + 60, grab.y + 40, { steps: 6 });
+  await expect
+    .poll(async () => (await shown())[cards.groupActOne].x)
+    .toBeGreaterThan(before[cards.groupActOne].x + 20);
+  const onTheWay = await shown();
+  expect(onTheWay).toEqual(together(onTheWay[cards.groupActOne]));
+  expect(await stored()).toEqual(before);
+
+  await page.mouse.up();
+  await expect.poll(stored).not.toEqual(before);
+  const after = await stored();
+  expect(after[cards.groupActOne].x).toBeGreaterThan(before[cards.groupActOne].x + 20);
+  expect(after[cards.groupActOne].y).toBeGreaterThan(before[cards.groupActOne].y);
+  expect(after).toEqual(together(after[cards.groupActOne]));
+
+  await openStoryboard(page, world.id);
+  await expect(card(cards.groupActOne)).toBeVisible();
+  expect(await shown()).toEqual(after);
 });

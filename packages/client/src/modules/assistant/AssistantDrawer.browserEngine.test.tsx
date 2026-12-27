@@ -301,7 +301,11 @@ describe("assistant without a usable model", () => {
     renderDrawer({ stored: "webllm", webgpu: true });
     const note = await nextStep();
     expect(note).toContainElement(screen.getByRole("button", { name: "Modell herunterladen" }));
-    expect(note).toHaveAttribute("aria-live", "polite");
+    // Read out from a line of its own, not from the note with its counts (F-N23s6-8).
+    expect(note.closest("[aria-live]")).toBeNull();
+    expect(document.querySelector("p.sr-only[aria-live=polite]")).toHaveTextContent(
+      "Nächster Schritt",
+    );
     expect(veiled()).toEqual([true, true, true]);
     for (const control of controls()) expect(control).toBeDisabled();
     expect(screen.getByRole("button", { name: "Modell herunterladen" })).toBeEnabled();
@@ -378,15 +382,38 @@ describe("assistant without a usable model", () => {
     elsewhere.remove();
   });
 
+  it("takes no focus where nothing had it (F-N23s6-7)", async () => {
+    model.missing = false;
+    renderDrawer({ stored: "webllm", webgpu: true });
+    await vi.waitFor(() => expect(screen.getByPlaceholderText(COMPOSER)).toBeEnabled());
+    (document.activeElement as HTMLElement | null)?.blur();
+    changeModel(true);
+    const note = await nextStep();
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(note).not.toHaveFocus();
+    expect(document.body).toHaveFocus();
+  });
+
+  it("keeps the note focusable when the lock goes (F-N23s6-5)", async () => {
+    model.missing = true;
+    renderDrawer({ stored: "webllm", webgpu: true });
+    const note = await nextStep();
+    note.focus();
+    changeModel(false);
+    await vi.waitFor(() => expect(screen.getByPlaceholderText(COMPOSER)).toBeEnabled());
+    expect(note).toHaveAttribute("tabindex", "-1");
+    expect(note).toHaveFocus();
+  });
+
   it("moves no focus when the lock sets in (D-830)", async () => {
     renderDrawer({ stored: "webllm", webgpu: true });
     await screen.findByPlaceholderText(COMPOSER);
-    const newChat = screen.getByRole("button", { name: "Schließen" });
-    newChat.focus();
+    const close = screen.getByRole("button", { name: "Assistent schließen" });
+    close.focus();
     changeModel(true);
     await nextStep();
     await new Promise((resolve) => requestAnimationFrame(resolve));
-    expect(newChat).toHaveFocus();
+    expect(close).toHaveFocus();
   });
 
   it("reaches the step with Tab from the note, in the compact sheet (F-N23s4-4)", async () => {
@@ -419,7 +446,9 @@ describe("assistant without a usable model", () => {
       entries: [{ id: "e1", question: "Wer fehlt?", applied: [], reply }],
     });
     await nextStep();
-    const conversation = () => document.querySelector(".assistant-messages")?.innerHTML;
+    // The fieldsets that disable its controls are the lock itself, not part of the conversation.
+    const conversation = () =>
+      document.querySelector(".assistant-messages")?.innerHTML.replaceAll(' disabled=""', "");
     const locked = conversation();
     expect(locked).toContain("Igor");
     const saved = store.get("quiltor-assistant:world-1");

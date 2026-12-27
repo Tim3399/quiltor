@@ -2,10 +2,16 @@
 
 import ast
 import base64
+import errno
+import io
 import json
 import os
+import re
 import socket
+import stat
+import threading
 import unittest
+import unittest.mock
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -17,11 +23,14 @@ import _isolation  # noqa: F401
 from quiltor.hosts.desktop import app
 from quiltor.hosts.desktop.bridge import (
     BRIDGE_VERSION,
+    BROWSER_OPEN,
     FILE_SAVE,
     INVOKE,
     SESSION_REOPEN,
     NativeBridge,
+    api,
 )
+from quiltor.infrastructure.platform import system
 from quiltor.modules.identity.service import LocalIdentity
 
 
@@ -145,7 +154,9 @@ class NativeBridgeTests(unittest.TestCase):
 
         self.assertEqual(NATIVE_BRIDGE_CONTRACT["version"], BRIDGE_VERSION)
         self.assertEqual(request["properties"]["version"]["const"], BRIDGE_VERSION)
-        self.assertEqual(request["properties"]["operation"]["enum"], [FILE_SAVE, SESSION_REOPEN])
+        self.assertEqual(
+            request["properties"]["operation"]["enum"], [FILE_SAVE, SESSION_REOPEN, BROWSER_OPEN]
+        )
         self.assertEqual(set(request["required"]), {"version", "id", "operation", "payload"})
 
     def test_registered_request_and_success_fixtures_are_executable(self):
@@ -219,6 +230,161 @@ class NativeBridgeTests(unittest.TestCase):
         response = self._save("Kapitel.md", b"Text", fixture["id"])
 
         self.assertEqual(response, fixture)
+
+    def test_a_write_failing_midway_leaves_the_previous_export_intact(self):
+        target = self.home / "Buch.pdf"
+        target.write_bytes(b"previous complete export")
+        self._answer(target)
+        real_open = io.open
+
+        listings: list[list[str]] = []
+        home = self.home
+
+        class FullDisk(io.RawIOBase):
+            # Takes half of the first write, then reports a full disk.
+            def __init__(self, raw):
+                self._raw = raw
+
+            def writable(self):
+                return True
+
+            def write(self, data):
+                # The temporary file lies beside the target: the replace is a rename in one
+                # folder, also when the target is on another volume (F-294s3-1).
+                listings.append(sorted(path.name for path in home.iterdir()))
+                self._raw.write(bytes(data[: len(data) // 2]))
+                self._raw.flush()
+                raise OSError(errno.ENOSPC, "No space left on device")
+
+            def fileno(self):
+                return self._raw.fileno()
+
+            def close(self):
+                self._raw.close()
+                super().close()
+
+        def failing_open(file, mode="r", *args, **kwargs):
+            stream = real_open(file, mode, *args, **kwargs)
+            return FullDisk(stream) if "w" in mode else stream
+
+        with patch("io.open", failing_open):
+            response = self._save("Buch.pdf", b"new export " * 64, "disk-full")
+
+        self.assertEqual(response["error"]["code"], "file.write_failed")
+        self.assertEqual(target.read_bytes(), b"previous complete export")
+        self.assertEqual(sorted(path.name for path in self.home.iterdir()), ["Buch.pdf"])
+        [during] = listings
+        self.assertEqual(len(during), 2, during)
+        self.assertIn("Buch.pdf", during)
+        self.assertRegex(during[0], r"^\.qt-[0-9a-f]{16}$")
+
+    def _umask(self, mask: int) -> None:
+        self.addCleanup(os.umask, os.umask(mask))
+
+    @unittest.skipIf(system.os_name() == "windows", "Windows has no permission bits")
+    def test_a_new_export_gets_the_permissions_of_an_ordinary_write(self):
+        self._umask(0o022)
+        target = self.home / "Buch.pdf"
+        self._answer(target)
+
+        self._save("Buch.pdf", b"export")
+
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o644)
+
+    @unittest.skipIf(system.os_name() == "windows", "Windows has no permission bits")
+    def test_a_replaced_export_keeps_its_permissions(self):
+        self._umask(0o022)
+        target = self.home / "Buch.pdf"
+        target.write_bytes(b"previous")
+        target.chmod(0o664)
+        self._answer(target)
+
+        self._save("Buch.pdf", b"export")
+
+        self.assertEqual(target.read_bytes(), b"export")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o664)
+
+    @unittest.skipUnless(hasattr(os, "fchmod"), "this system sets no mode on a descriptor")
+    def test_a_file_system_that_refuses_the_permissions_still_gets_the_export(self):
+        self._umask(0o022)
+        target = self.home / "Buch.pdf"
+        target.write_bytes(b"previous")
+        self._answer(target)
+
+        with patch("os.fchmod", side_effect=PermissionError(errno.EPERM, "Not permitted")):
+            response = self._save("Buch.pdf", b"export")
+
+        self.assertEqual(response["result"], {"status": "saved"})
+        self.assertEqual(target.read_bytes(), b"export")
+        # The temporary file was made owner-only; a refused mode leaves it so, never wider.
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+
+    def test_a_failed_replace_leaves_no_temporary_file(self):
+        """The real os.replace and os.unlink of every system: only the folder is changed under
+        the export, after the content is synced, so that the rename meets a folder."""
+        target = self.home / "Buch.pdf"
+        target.write_bytes(b"previous")
+        self._answer(target)
+        real_fsync = os.fsync
+
+        def fsync_then_swap(handle):
+            real_fsync(handle)
+            if target.is_file():
+                target.unlink()
+                target.mkdir()
+                (target / "inside.txt").write_bytes(b"kept")
+
+        with patch("os.fsync", fsync_then_swap):
+            response = self._save("Buch.pdf", b"export")
+
+        self.assertEqual(response["error"]["code"], "file.write_failed")
+        self.assertEqual(sorted(path.name for path in self.home.iterdir()), ["Buch.pdf"])
+        self.assertEqual((target / "inside.txt").read_bytes(), b"kept")
+
+    def test_a_link_loop_answers_as_a_failed_write(self):
+        try:
+            os.symlink("b.pdf", self.home / "a.pdf")
+            os.symlink("a.pdf", self.home / "b.pdf")
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"this system makes no link here: {error}")
+        self._answer(self.home / "a.pdf")
+
+        response = self._save("a.pdf", b"export")
+
+        self.assertEqual(response["error"]["code"], "file.write_failed")
+        self.assertEqual(sorted(path.name for path in self.home.iterdir()), ["a.pdf", "b.pdf"])
+
+    @unittest.skipUnless(hasattr(os, "geteuid"), "links are followed only where owners are named")
+    def test_an_export_through_an_own_link_keeps_the_link_and_the_chosen_folder(self):
+        real = self.home / "real"
+        real.mkdir()
+        (real / "Buch.pdf").write_bytes(b"previous")
+        chosen = self.home / "Buch.pdf"
+        try:
+            os.symlink("real/Buch.pdf", chosen)
+        except (OSError, NotImplementedError) as error:
+            self.skipTest(f"this system makes no link here: {error}")
+        self._answer(chosen)
+
+        response = self._save("Buch.pdf", b"export")
+
+        self.assertEqual(response["result"], {"status": "saved"})
+        self.assertEqual(os.readlink(chosen), "real/Buch.pdf")
+        self.assertEqual((real / "Buch.pdf").read_bytes(), b"export")
+        self.assertEqual(self.bridge._directory, self.home)
+
+    def test_the_longest_file_name_can_be_exported(self):
+        target = self.home / ("a" * 251 + ".pdf")
+        try:
+            target.write_bytes(b"previous")
+        except OSError as error:
+            self.skipTest(f"this file system refuses the name itself: {error}")
+        self._answer(target)
+
+        response = self._save(target.name, b"export")
+
+        self.assertEqual(response["result"], {"status": "saved"})
+        self.assertEqual(target.read_bytes(), b"export")
 
     def test_broken_base64_is_rejected(self):
         target = self.home / "Buch.pdf"
@@ -446,6 +612,242 @@ class NativeBridgeTests(unittest.TestCase):
             and getattr(getattr(self.bridge, name), "_serializable", True)
         ]
         self.assertEqual(exposed, [INVOKE])
+
+
+HOME = "http://127.0.0.1:8000"
+# Probe addresses, not an envelope: the file is no registered fixture of the contract.
+ADDRESSES = json.loads(
+    (CONTRACTS_ROOT / "fixtures" / "native-bridge" / "browser-open-addresses.v1.json").read_text(
+        encoding="utf-8"
+    )
+)
+
+
+class BrowserOpenTests(unittest.TestCase):
+    def setUp(self):
+        self.bridge = self._bridge(f"{HOME}/")
+        patcher = unittest.mock.patch("quiltor.hosts.desktop.bridge.api.webbrowser.open")
+        self.opened = patcher.start()
+        self.opened.return_value = True
+        self.addCleanup(patcher.stop)
+
+    def _bridge(self, address: str | None) -> NativeBridge:
+        """A bridge whose window shows ``address``; ``None``: no window yet."""
+        bridge = NativeBridge(MagicMock(), origin=HOME)
+        if address is not None:
+            bridge.attach(SimpleNamespace(get_current_url=lambda: address))
+        return bridge
+
+    def _open(self, url: Any, request_id: str = "browser-open-test", bridge=None):
+        return (bridge or self.bridge).invoke(
+            {
+                "version": BRIDGE_VERSION,
+                "id": request_id,
+                "operation": BROWSER_OPEN,
+                "payload": {"url": url},
+            }
+        )
+
+    def test_registered_fixtures_are_executable(self):
+        request = _fixture("browser-open-request.v1.json")
+
+        response = self.bridge.invoke(request)
+
+        self.assertEqual(response, _fixture("browser-open-success.v1.json"))
+        self.opened.assert_called_once_with(request["payload"]["url"])
+
+    def test_the_schema_and_the_host_accept_and_refuse_the_same_addresses(self):
+        schema = json.loads(
+            (CONTRACTS_ROOT / NATIVE_BRIDGE_CONTRACT["schema"]).read_text(encoding="utf-8")
+        )
+        rule = schema["$defs"]["browserOpenPayload"]["properties"]["url"]
+        self.assertEqual(api._ADDRESS.pattern, rule["pattern"])
+        self.assertEqual(api._MAX_URL_LENGTH, rule["maxLength"])
+        longest = "https://example.org/".ljust(rule["maxLength"], "a")
+        probes = [(url, True) for url in (*ADDRESSES["accepted"], longest)]
+        probes += [(url, False) for url in (*ADDRESSES["refused"], longest + "a")]
+        for url, expected in probes:
+            with self.subTest(url=ascii(url[:80])):
+                # fullmatch: ECMAScript's "$" does not match before a final line break.
+                by_schema = (
+                    rule["minLength"] <= len(url) <= rule["maxLength"]
+                    and re.fullmatch(rule["pattern"], url) is not None
+                )
+                self.opened.reset_mock()
+                response = self._open(url, bridge=self._bridge(f"{HOME}/"))
+                self.assertEqual(by_schema, expected, "the schema's verdict")
+                if expected:
+                    self.assertEqual(response.get("result"), {"status": "opened"})
+                    self.opened.assert_called_once_with(url)
+                else:
+                    self.assertEqual(
+                        response.get("error"),
+                        {"code": "native_bridge.invalid_request", "retryable": False},
+                    )
+                    self.assertEqual(response["id"], "browser-open-test")
+                    self.opened.assert_not_called()
+
+    def test_something_that_is_no_text_is_refused(self):
+        for url in (42, None, ["https://example.org/"]):
+            response = self._open(url)
+            self.assertEqual(response["error"]["code"], "native_bridge.invalid_request")
+        self.opened.assert_not_called()
+
+    def test_only_the_apps_own_page_may_open_an_address(self):
+        for address in (
+            "https://foreign.example/page",
+            "http://127.0.0.1:8001/",
+            "http://127.0.0.1:8000.evil.example/",
+            "file:///tmp/x.html",
+            "",
+        ):
+            with self.subTest(address=address):
+                response = self._open("https://quiltor.app/", bridge=self._bridge(address))
+                self.assertEqual(
+                    response.get("error"),
+                    {"code": "native_bridge.capability_unavailable", "retryable": False},
+                )
+        self.opened.assert_not_called()
+
+    def test_nothing_is_opened_while_there_is_no_window(self):
+        response = self._open("https://quiltor.app/", bridge=self._bridge(None))
+
+        self.assertEqual(
+            response.get("error"), {"code": "native_bridge.not_ready", "retryable": True}
+        )
+        self.opened.assert_not_called()
+
+    def _clock(self) -> list[float]:
+        clock = [100.0]
+        patcher = unittest.mock.patch.object(api.time, "monotonic", lambda: clock[0])
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return clock
+
+    def test_a_double_click_passes_and_a_loop_is_stopped(self):
+        self._clock()
+
+        first, second = (self._open("https://quiltor.app/") for _ in range(2))
+        flood = [self._open("https://quiltor.app/") for _ in range(50)]
+
+        for response in (first, second):
+            self.assertEqual(response.get("result"), {"status": "opened"})
+        for response in flood:
+            self.assertEqual(
+                response.get("error"), {"code": "native_bridge.rate_limited", "retryable": True}
+            )
+        self.assertEqual(self.opened.call_count, 2)
+
+    def test_each_start_leaves_the_limit_five_seconds_after_itself(self):
+        clock = self._clock()
+        answers = []
+        for at in (0.0, 4.0, 4.5, 4.9, 5.0, 5.1, 9.0):
+            clock[0] = 100.0 + at
+            response = self._open("https://quiltor.app/")
+            answers.append((at, response["ok"]))
+
+        # A refused start counts for nothing, and the window runs from each start, not the last.
+        self.assertEqual(
+            answers,
+            [
+                (0.0, True),
+                (4.0, True),
+                (4.5, False),
+                (4.9, False),
+                (5.0, True),
+                (5.1, False),
+                (9.0, True),
+            ],
+        )
+
+    def test_a_call_refused_for_its_caller_uses_up_no_start(self):
+        self._clock()
+        shown = ["https://foreign.example/"]
+        bridge = NativeBridge(MagicMock(), origin=HOME)
+        refused = [self._open("https://quiltor.app/", bridge=bridge)]
+        bridge.attach(SimpleNamespace(get_current_url=lambda: shown[0]))
+        refused += [self._open("https://quiltor.app/", bridge=bridge) for _ in range(3)]
+        shown[0] = f"{HOME}/"
+
+        opened = [self._open("https://quiltor.app/", bridge=bridge) for _ in range(2)]
+
+        self.assertEqual([response["ok"] for response in refused], [False] * 4)
+        for response in opened:
+            self.assertEqual(response.get("result"), {"status": "opened"})
+
+    def test_a_malformed_payload_is_rejected(self):
+        request = _fixture("browser-open-request.v1.json")
+        for payload in ({}, {"url": "https://a.b/", "extra": 1}, "https://a.b/", None):
+            response = self.bridge.invoke({**request, "payload": payload})
+            self.assertEqual(response["error"]["code"], "native_bridge.invalid_request")
+        self.opened.assert_not_called()
+
+    def test_a_launcher_that_reports_failure_is_an_error_not_opened(self):
+        self.opened.return_value = False
+        response = self._open("https://quiltor.app/")
+        self.assertFalse(response["ok"])
+        self.assertEqual(
+            response["error"], {"code": "native_bridge.internal_error", "retryable": True}
+        )
+
+    def test_a_launcher_that_outlives_the_wait_counts_as_opened(self):
+        entered, release = threading.Event(), threading.Event()
+
+        def slow(url):
+            entered.set()
+            return release.wait(5)
+
+        self.opened.side_effect = slow
+        with unittest.mock.patch("quiltor.hosts.desktop.bridge.api._OPEN_TIMEOUT_SECONDS", 0.05):
+            response = self._open("https://quiltor.app/")
+        # The stand-in stays until the launcher thread is through it: a thread that started
+        # late must never find the real webbrowser.open back in place.
+        inside = entered.wait(30)
+        release.set()
+        for worker in threading.enumerate():
+            if worker.name == "quiltor-browser-open":
+                worker.join(30)
+                self.assertFalse(worker.is_alive())
+
+        self.assertTrue(inside)
+        self.assertEqual(response["result"], {"status": "opened"})
+
+    def test_a_launcher_that_raises_is_an_error(self):
+        self.opened.side_effect = OSError("no browser")
+        self.assertEqual(
+            self._open("https://quiltor.app/")["error"]["code"], "native_bridge.internal_error"
+        )
+
+    def test_the_address_is_neither_logged_nor_echoed(self):
+        address = "https://quiltor.app/login?state=secret-state"
+        answers = []
+        with self.assertNoLogs(level="DEBUG"):
+            answers.append(self._open(address))
+            self.opened.return_value = False
+            answers.append(self._open(address))
+            # The third on this bridge: over the limit.
+            answers.append(self._open(address))
+            answers.append(self._open(address, bridge=self._bridge(None)))
+            self.opened.side_effect = OSError("no browser")
+            answers.append(self._open(address, bridge=self._bridge(f"{HOME}/")))
+            answers.append(self._open("javascript:secret-state"))
+            answers.append(self._open(address, bridge=self._bridge("https://foreign.example/")))
+
+        self.assertEqual(self.opened.call_count, 3)
+        codes = [answer.get("error", {}).get("code", "opened") for answer in answers]
+        self.assertEqual(
+            codes,
+            [
+                "opened",
+                "native_bridge.internal_error",
+                "native_bridge.rate_limited",
+                "native_bridge.not_ready",
+                "native_bridge.internal_error",
+                "native_bridge.invalid_request",
+                "native_bridge.capability_unavailable",
+            ],
+        )
+        self.assertNotIn("secret-state", json.dumps(answers))
 
 
 if __name__ == "__main__":

@@ -23,7 +23,6 @@ history remain world-owned data.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 import uuid
@@ -34,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from quiltor.application.errors import RequestInvalid
+from quiltor.domain.canonical_json import canonical_digest
 from quiltor.infrastructure.inference.relay.tickets import JOB_TOTAL_SECONDS
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
@@ -95,6 +95,22 @@ KEPT_PARTS = """CASE
       ELSE '{}' END"""
 
 
+#: The job this one went on from loses its parts once they are this one's: a job that ended with
+#: parts to go on from holds them all. A cancelled or whole run leaves them where they were.
+MOVE_PARTS = """
+UPDATE assistant_jobs SET request_json='{}'
+WHERE status IN ('completed','failed') AND EXISTS (
+  SELECT 1 FROM assistant_jobs AS later
+  WHERE later.finished_at=:now AND later.status IN ('completed','failed')
+    AND later.owner_sub=assistant_jobs.owner_sub AND later.world_id=assistant_jobs.world_id
+    AND later.id!=assistant_jobs.id
+    AND CASE WHEN json_valid(later.request_json)
+      THEN json_extract(later.request_json, '$.kept.from')=assistant_jobs.id
+        AND json_extract(later.request_json, '$.kept.next')>1
+      ELSE 0 END)
+"""
+
+
 def _kept(row: sqlite3.Row) -> dict[str, Any] | None:
     """The parts an ended job left behind."""
     if row["status"] not in ("completed", "failed"):
@@ -124,16 +140,6 @@ def _abandoned_before() -> str:
 def _still_claimed(row: sqlite3.Row, claimed_at: str | None) -> bool:
     """Whether a result may still be written for the claim made at `claimed_at`."""
     return claimed_at is None or (row["status"] == "running" and row["started_at"] == claimed_at)
-
-
-def _request_hash(intent: dict[str, Any]) -> str:
-    canonical = json.dumps(
-        intent,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()
 
 
 class AssistantJobStore:
@@ -260,7 +266,7 @@ class AssistantJobStore:
         if not key or len(key) > 200:
             raise RequestInvalid("Idempotency-Key must contain between 1 and 200 characters.")
 
-        digest = _request_hash(intent)
+        digest = canonical_digest(intent)
         request_json = json.dumps(execution, ensure_ascii=False, separators=(",", ":"))
 
         with self._connection() as conn:
@@ -376,13 +382,13 @@ class AssistantJobStore:
         self, job_id: str, kept: dict[str, Any], *, claimed_at: str | None = None
     ) -> None:
         """Write the finished parts of a running job beside its request; `claimed_at` as in
-        finish_success."""
+        finish_success. Not of a cancelled one: its world may be gone for good."""
         with self._connection() as conn:
             conn.execute(
                 """
                 UPDATE assistant_jobs
                 SET request_json=json_set(request_json, '$.kept', json(:kept))
-                WHERE id=:id AND status='running'
+                WHERE id=:id AND status='running' AND cancel_requested=0
                   AND (:claimed_at IS NULL OR started_at=:claimed_at)
                 """,
                 {
@@ -597,7 +603,9 @@ class AssistantJobStore:
                     (_now(), job_id),
                 )
             else:
-                conn.execute(update, {**values, "id": job_id, "now": _now()})
+                now = _now()
+                conn.execute(update, {**values, "id": job_id, "now": now})
+                conn.execute(MOVE_PARTS, {"now": now})
             updated = conn.execute(
                 "SELECT * FROM assistant_jobs WHERE id=?",
                 (job_id,),
@@ -666,6 +674,7 @@ class AssistantJobStore:
                 """,  # noqa: S608 - a constant of this module, no input
                 (now, runner),
             ).rowcount
+            conn.execute(MOVE_PARTS, {"now": now})
             released += conn.execute(
                 """
                 UPDATE assistant_jobs
@@ -708,6 +717,7 @@ class AssistantJobStore:
                 """,  # noqa: S608 - a constant of this module, no input
                 (now,),
             )
+            conn.execute(MOVE_PARTS, {"now": now})
             conn.execute(
                 """
                 UPDATE assistant_jobs
@@ -715,6 +725,31 @@ class AssistantJobStore:
                 WHERE status='running' AND cancel_requested=0
                 """
             )
+
+    def forget_world(self, owner_sub: str, world_id: str) -> list[str]:
+        """Remove what the queue holds of a world that is gone for good; the ids still running.
+
+        A running job keeps its row, without its request: whoever computes it reads there that
+        it is cancelled, and ends it without a result (T-705).
+        """
+
+        with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "DELETE FROM assistant_jobs WHERE owner_sub=? AND world_id=? AND status!='running'",
+                (owner_sub, world_id),
+            )
+            conn.execute(
+                "UPDATE assistant_jobs SET cancel_requested=1, request_json='{}' "
+                "WHERE owner_sub=? AND world_id=?",
+                (owner_sub, world_id),
+            )
+            running = conn.execute(
+                "SELECT id FROM assistant_jobs WHERE owner_sub=? AND world_id=?",
+                (owner_sub, world_id),
+            ).fetchall()
+            conn.commit()
+        return [row["id"] for row in running]
 
     def prune(self) -> None:
         cutoff = (datetime.now(UTC) - timedelta(days=JOB_RETENTION_DAYS)).isoformat()

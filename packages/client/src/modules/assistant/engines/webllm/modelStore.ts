@@ -1,4 +1,4 @@
-import { untilAborted } from "../../boundedWait";
+import { untilAborted, within } from "../../boundedWait";
 import type { WebllmEngine, WebllmRuntime } from "./webllmTypes";
 
 // The in-browser model's life in this tab (T-61 part 7): is it on disk, is it downloading, is
@@ -14,14 +14,20 @@ export type ModelState =
    * at the end of a wait whose absence is not over (T-433). Kept until the phase changes.
    */
   | { phase: "cached"; quiet?: boolean }
-  | { phase: "downloading"; progress: number }
+  /** `onDevice`: the model lies there and is only being loaded. */
+  | { phase: "downloading"; progress: number; onDevice?: boolean }
   | { phase: "ready" }
   /** The GPU is away after a reset; a ticket waits for it before loading again (T-433). */
   | { phase: "waiting"; again: boolean }
-  | { phase: "error"; message: string };
+  /** `onDevice`: it was the load of a model that lies there, which may be tried again. */
+  | { phase: "error"; message: string; onDevice?: boolean };
 
 /** The message of a load given up because it did not answer; the author gets words for it. */
 export const LOAD_SILENT = "the model load did not answer";
+/** The same for a download that brought no further piece: that is the connection, not the browser. */
+export const DOWNLOAD_SILENT = "the model download made no progress";
+/** The message of a removal given up because it did not end; the author gets words for it. */
+export const REMOVE_SILENT = "the model removal did not end";
 
 /**
  * How long a load of a model that lies on this device may go without a sign (F-576s6-1). web-llm
@@ -38,8 +44,24 @@ export const LOAD_SILENCE_MS = 90_000;
  */
 export const DOWNLOAD_SILENCE_MS = 20 * 60_000;
 
+/**
+ * How long the deletion may take. web-llm looks a file list up first and fetches it without a
+ * deadline when it is not stored yet, so on a stalled line the deletion may never return, and every
+ * later load waits for it. Placeholder, not measured.
+ */
+export const REMOVE_LIMIT_MS = 60_000;
+
 /** Why a load ends that the author's removal of the model overtook. */
 const REMOVED = "model not loaded";
+
+/**
+ * No model on this device: not downloaded, or its download runs or failed. A model that lies
+ * there and whose load runs or failed can be asked: the request loads it, or tries again (T-288).
+ */
+export function lacksModel(state: ModelState): boolean {
+  if (state.phase === "absent") return true;
+  return (state.phase === "downloading" || state.phase === "error") && !state.onDevice;
+}
 
 type StorageLike = { persist?: () => Promise<boolean> };
 
@@ -109,31 +131,50 @@ export function createModelStore(
     return own;
   };
 
-  const load = () => {
+  /** `cached`: the caller has just found the model on this device. */
+  const load = (cached = false) => {
     if (loading) return loading.engine;
     moves += 1;
     const given = new AbortController();
     const run = async () => {
+      // Also while it waits: the author sees the click, and no button offers a second one.
+      let onDevice = cached;
+      const here = () => (onDevice ? { onDevice: true } : {});
+      set({ phase: "downloading", progress: 0, ...here() });
       if (ending) await ending;
       given.signal.throwIfAborted();
       askToPersist();
-      set({ phase: "downloading", progress: 0 });
       let silence: ReturnType<typeof setTimeout> | undefined;
-      let onDevice = false;
       let over = false;
       const alive = () => {
         clearTimeout(silence);
         if (over) return;
-        const limit = onDevice ? LOAD_SILENCE_MS : DOWNLOAD_SILENCE_MS;
-        silence = setTimeout(() => given.abort(new Error(LOAD_SILENT)), limit);
+        const [limit, words] = onDevice
+          ? [LOAD_SILENCE_MS, LOAD_SILENT]
+          : [DOWNLOAD_SILENCE_MS, DOWNLOAD_SILENT];
+        silence = setTimeout(() => given.abort(new Error(words)), limit);
       };
       alive();
-      const nowOnDevice = () => {
-        onDevice = true;
+      let failure: ModelState | undefined;
+      let complete = false;
+      const found = (there: boolean) => {
+        const news = onDevice !== there;
+        onDevice = there;
+        // The answer may come after the load has failed: it tells of that failure, too.
+        const own = over ? state === failure : state.phase === "downloading";
+        if (news && own && !given.signal.aborted) set({ ...state, onDevice: there } as ModelState);
         alive();
       };
+      const nowOnDevice = () => {
+        complete = true;
+        found(true);
+      };
       void runtime.isCached().then(
-        (cached) => cached && nowOnDevice(),
+        // "No" takes back what the page thought it knew: then this is a download.
+        (cached) => {
+          if (cached) nowOnDevice();
+          else if (!complete) found(false);
+        },
         () => {},
       );
       try {
@@ -141,7 +182,7 @@ export function createModelStore(
           () =>
             runtime.load(({ progress }) => {
               if (given.signal.aborted) return;
-              set({ phase: "downloading", progress });
+              set({ phase: "downloading", progress, ...here() });
               if (progress >= 1) nowOnDevice();
               else alive();
             }, given.signal),
@@ -153,7 +194,8 @@ export function createModelStore(
         // After a removal the phase is no longer this load's to tell.
         if (loading?.given === given) {
           loading = null;
-          set({ phase: "error", message: message(error) });
+          failure = { phase: "error", message: message(error), ...here() };
+          set(failure);
         }
         throw error;
       } finally {
@@ -177,14 +219,20 @@ export function createModelStore(
       const asked = moves;
       try {
         const cached = await runtime.isCached();
-        if (asked === moves && state.phase !== ("waiting" as ModelState["phase"]))
-          set(cached ? { phase: "cached", quiet: quiet() } : { phase: "absent" });
+        if (asked !== moves || state.phase === ("waiting" as ModelState["phase"])) return;
+        const now = state as ModelState;
+        // Why something failed stays said; only whether the model is there may change.
+        if (now.phase === "error")
+          set({ phase: "error", message: now.message, ...(cached ? { onDevice: true } : {}) });
+        else set(cached ? { phase: "cached", quiet: quiet() } : { phase: "absent" });
       } catch (error) {
-        if (asked === moves) set({ phase: "error", message: message(error) });
+        if (asked === moves && state.phase !== "error")
+          set({ phase: "error", message: message(error) });
       }
     },
     async download() {
-      await load();
+      // "Try again" for a model the page knows to lie there.
+      await load(state.phase === "cached" || (state.phase === "error" && !!state.onDevice));
     },
     async engine() {
       for (;;) {
@@ -195,7 +243,7 @@ export function createModelStore(
         }
         const asked = moves;
         const cached = await runtime.isCached();
-        if (asked === moves) return cached ? load() : null;
+        if (asked === moves) return cached ? load(true) : null;
       }
     },
     async discard(engine) {
@@ -229,25 +277,34 @@ export function createModelStore(
       else if (state.phase === "waiting") set({ phase: "cached", quiet: again || undefined });
     },
     remove() {
+      // The same removal asked for again; a download asked for since then still follows it.
+      if (removing) return removing;
       const pending = loading;
       loading = null;
-      // A load still under way ends here, also one that waits for an earlier removal; an engine
+      // A load still under way ends here, also one that waits for an engine to unload; an engine
       // that is loaded no longer listens to this.
       pending?.given.abort(new Error(REMOVED));
-      if (removing) return removing;
       removing = end(async () => {
         try {
           await (await pending?.engine)?.unload();
         } catch {
           // A load that failed or was ended has nothing to unload.
         }
+        let after: ModelState = { phase: "absent" };
         try {
-          await runtime.remove();
-          set({ phase: "absent" });
+          const deleted = await within(
+            () => runtime.remove().then(() => true),
+            REMOVE_LIMIT_MS,
+            false,
+            new AbortController().signal,
+          );
+          if (!deleted) after = { phase: "error", message: REMOVE_SILENT };
         } catch (error) {
-          set({ phase: "error", message: message(error) });
+          after = { phase: "error", message: message(error) };
         }
         removing = null;
+        // A download that waited for this has the phase already.
+        if (!loading) set(after);
       });
       return removing;
     },

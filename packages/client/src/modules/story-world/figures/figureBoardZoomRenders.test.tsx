@@ -1,6 +1,6 @@
-import { act, render } from "@testing-library/react";
+import { act, fireEvent, render } from "@testing-library/react";
 import { ReactFlowProvider } from "@xyflow/react";
-import { Profiler } from "react";
+import { Profiler, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
 import type { FigureState } from "../model";
@@ -146,19 +146,29 @@ const noop = () => {};
 const NONE: never[] = [];
 
 function openBoard() {
-  const board = { commits: 0, controller: null as unknown as FigureCanvasController };
+  const board = {
+    commits: 0,
+    controller: null as unknown as FigureCanvasController,
+    figure: null as string | null,
+    chooseFigure: noop as (id: string | null) => void,
+    chooseEdge: noop as (id: string | null) => void,
+  };
   function Board() {
+    const [figure, setFigure] = useState<string | null>(null);
+    const [edge, setEdge] = useState<string | null>(null);
+    Object.assign(board, { figure, chooseFigure: setFigure, chooseEdge: setEdge });
     const controller = useFigureCanvas({
       state: world,
       onChange: noop,
-      selected: null,
+      selected: world.nodes.find((node) => node.id === figure) ?? null,
       timeline: NONE,
       presence: NONE,
       activeMomentId: null,
       journeyOverlayOpen: false,
       relationshipsVisible: true,
-      selectedEdgeId: null,
-      onSelectNode: noop,
+      selectedEdgeId: edge,
+      onSelectNode: setFigure,
+      onDeselectNode: () => setFigure(null),
       onSelectEdge: noop,
       onStopConnecting: noop,
       onEnsureRelationshipsVisible: noop,
@@ -171,7 +181,6 @@ function openBoard() {
         connecting={false}
         playing={false}
         onCancelConnecting={noop}
-        onSelectNode={noop}
         onSelectEdge={noop}
         onOpenNodeMenu={noop}
         onClearSelection={noop}
@@ -208,7 +217,23 @@ function openBoard() {
       edgesTakenDown: before.filter((edge) => !edge.isConnected).length,
     };
   };
-  return { container, edges, zoomTo };
+  /** The edges drawn again by `change`. */
+  const drawnBy = (change: () => void) => {
+    drawn.edges.length = 0;
+    act(change);
+    layOut();
+    return [...new Set(drawn.edges)];
+  };
+  const card = (id: string) => {
+    const node = container.querySelector(`.react-flow__node[data-id="${id}"]`);
+    if (!node) throw new Error(`${id} is not on the board`);
+    return node;
+  };
+  const ringed = () =>
+    [...container.querySelectorAll<HTMLElement>(".react-flow__node.selected")].map(
+      (node) => node.dataset.id,
+    );
+  return { board, card, container, drawnBy, edges, ringed, zoomTo };
 }
 
 const cardsOf = (container: HTMLElement, tier: string) =>
@@ -281,5 +306,53 @@ describe("what a zoom step renders on the figure board", () => {
     rerender(list());
 
     expect(reads).toBe(0);
+  });
+});
+
+describe("what a choice on the figure board renders (F-393s6-1)", () => {
+  it("draws no edge for a figure, and for a relationship only the one", () => {
+    const { board, drawnBy, ringed } = openBoard();
+    // The labels are placed again for a new list of edges only.
+    const { edges } = board.controller;
+
+    expect(drawnBy(() => board.chooseFigure("n1"))).toEqual([]);
+    expect(ringed()).toEqual(["n1"]);
+    expect(board.controller.edges).toBe(edges);
+    expect(drawnBy(() => board.chooseFigure(null))).toEqual([]);
+
+    expect(drawnBy(() => board.chooseEdge("e1"))).toEqual(["e1"]);
+    expect(drawnBy(() => board.chooseEdge("e2")).sort()).toEqual(["e1", "e2"]);
+    expect(board.controller.edges).toBe(edges);
+    expect(drawnBy(() => board.chooseEdge(null))).toEqual(["e2"]);
+  });
+});
+
+describe("the keys on a card, on the real React Flow (F-393s5-2)", () => {
+  function press(board: ReturnType<typeof openBoard>, id: string, key: string) {
+    fireEvent.keyDown(board.card(id), { key });
+    return { ring: board.ringed(), inspector: board.board.figure };
+  }
+
+  it("choose a figure with Enter and Space, for the ring and the inspector", () => {
+    const opened = openBoard();
+    expect(press(opened, "n0", "Enter")).toEqual({ ring: ["n0"], inspector: "n0" });
+    expect(press(opened, "n1", " ")).toEqual({ ring: ["n1"], inspector: "n1" });
+  });
+
+  it("let go of the figure with Escape, and of none on a card that was not chosen", () => {
+    const opened = openBoard();
+    press(opened, "n0", "Enter");
+    expect(press(opened, "n1", "Escape")).toEqual({ ring: ["n0"], inspector: "n0" });
+    expect(press(opened, "n0", "Escape")).toEqual({ ring: [], inspector: null });
+  });
+
+  it("go on to a figure still chosen when Escape takes one out of several", () => {
+    const opened = openBoard();
+    press(opened, "n0", "Enter");
+    act(() =>
+      opened.board.controller.onNodesChange([{ id: "n1", type: "select", selected: true }]),
+    );
+    expect(opened.ringed()).toEqual(["n0", "n1"]);
+    expect(press(opened, "n0", "Escape")).toEqual({ ring: ["n1"], inspector: "n1" });
   });
 });

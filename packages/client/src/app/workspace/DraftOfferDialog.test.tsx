@@ -1,6 +1,7 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
+import { quiltorClient } from "../../platform";
 import { DraftOfferDialog } from "./DraftOfferDialog";
 
 // T-528: an offer counts as made once it is on the screen, not when it is rendered.
@@ -10,6 +11,7 @@ let visibility: DocumentVisibilityState = "visible";
 afterEach(() => {
   Reflect.deleteProperty(document, "visibilityState");
   visibility = "visible";
+  vi.restoreAllMocks();
 });
 
 function offer(onSeen: () => void, expired = false) {
@@ -66,5 +68,54 @@ describe("the offer of a draft", () => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     expect(seen).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("the download of a draft that cannot be taken over", () => {
+  const GENERIC = /Die Ausgabe ist fehlgeschlagen/;
+
+  function download() {
+    render(
+      <I18nProvider>
+        <DraftOfferDialog
+          family="figures"
+          draft={{ family: "figures", savedAt: Date.now(), value: {} }}
+          unreadable
+          items={[]}
+          busy={false}
+          error=""
+          onAdopt={() => {}}
+          onDiscard={() => {}}
+          onClose={() => {}}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Entwurf herunterladen" }));
+  }
+
+  it("names a desktop save failure by its code", async () => {
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({
+      status: "failed",
+      code: "file.write_failed",
+    });
+    download();
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Die Datei konnte nicht geschrieben werden.",
+    );
+  });
+
+  it("keeps its own sentence for a code it has no words for", async () => {
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({
+      status: "failed",
+      code: "file.decode_failed",
+    });
+    download();
+    expect(await screen.findByRole("alert")).toHaveTextContent(GENERIC);
+  });
+
+  it("does not show the text of an error nobody worded", async () => {
+    vi.spyOn(quiltorClient.platform.files, "save").mockRejectedValue(new Error("bridge is gone"));
+    download();
+    expect(await screen.findByRole("alert")).toHaveTextContent(GENERIC);
   });
 });

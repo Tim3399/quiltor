@@ -55,12 +55,33 @@
           "type": "array",
           "items": { "type": "string" }
         },
+        "grammarGroupsOff": { "$ref": "#/$defs/writingGroups" },
+        "styleGroupsOff": { "$ref": "#/$defs/writingGroups" },
+        "styleThresholds": {
+          "type": "object",
+          "maxProperties": 50,
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 1000 }
+        },
+        "styleWords": { "$ref": "#/$defs/writingWords" },
+        "styleIgnoredWords": { "$ref": "#/$defs/writingWords" },
         "importSource": {
           "$ref": "#/$defs/importSource"
         },
         "writingGoal": { "$ref": "#/$defs/writingGoal" },
         "writingDays": { "$ref": "#/$defs/writingDays" }
       }
+    },
+    "writingGroups": {
+      "description": "Names of the rule groups an author switched off. A reader ignores a name it does not know and keeps it.",
+      "type": "array",
+      "maxItems": 50,
+      "items": { "type": "string", "minLength": 1, "maxLength": 100 }
+    },
+    "writingWords": {
+      "description": "Words an author wants the style check to report or to leave alone.",
+      "type": "array",
+      "maxItems": 500,
+      "items": { "type": "string", "minLength": 1, "maxLength": 100 }
     },
     "writingGoal": {
       "type": "object",
@@ -232,7 +253,11 @@
         "chapterTitleSizePt": { "type": "number", "minimum": 6, "maximum": 72 },
         "dropCap": { "type": "boolean" },
         "chapterFirstIndent": { "type": "boolean" },
-        "sceneSymbol": { "type": "string", "maxLength": 32, "pattern": "^(?:$|.*\\S.*)$" },
+        "sceneSymbol": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^(?:$|[\\s\\S]*\\S[\\s\\S]*)$"
+        },
         "sceneSpaceBeforeMm": { "type": "number", "minimum": 0, "maximum": 100 },
         "sceneSpaceAfterMm": { "type": "number", "minimum": 0, "maximum": 100 },
         "pageNumbers": { "type": "boolean" },

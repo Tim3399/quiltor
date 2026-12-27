@@ -100,10 +100,17 @@ describe("native bridge v1", () => {
       "fixtures/native-bridge/error.v1.json",
       "fixtures/native-bridge/session-reopen-request.v1.json",
       "fixtures/native-bridge/session-reopen-success.v1.json",
+      "fixtures/native-bridge/browser-open-request.v1.json",
+      "fixtures/native-bridge/browser-open-success.v1.json",
     ]);
     expect(request.required).toEqual(["version", "id", "operation", "payload"]);
     expect(request.properties.version.const).toBe(1);
-    expect(request.properties.operation.enum).toEqual(["file.save", "session.reopen"]);
+    expect(request.properties.operation.enum).toEqual([
+      "file.save",
+      "session.reopen",
+      "browser.open",
+    ]);
+    expect(schema.$defs.browserOpenPayload.required).toEqual(["url"]);
     expect(schema.$defs.fileSavePayload.required).toEqual(["name", "content", "encoding"]);
     expect(schema.$defs.fileSavePayload.properties.encoding.const).toBe("base64");
     expect(schema.$defs.nativeError.properties.params.oneOf).toHaveLength(2);

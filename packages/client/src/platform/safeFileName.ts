@@ -30,8 +30,15 @@ function trimUnsafeEdges(value: string): string {
   return value.replace(/^[\s.]+|[\s.]+$/g, "");
 }
 
-/** One deterministic filename policy for browser downloads and native save dialogs. */
-export function safeFileName(input: string, fallback = "Export"): string {
+/**
+ * One deterministic filename policy for browser downloads and native save dialogs.
+ * `reservedName` turns a name Windows keeps for a device into one it accepts.
+ */
+export function safeFileName(
+  input: string,
+  reservedName: (name: string) => string,
+  fallback = "Export",
+): string {
   const normalized = String(input)
     .normalize("NFC")
     .replace(INVALID_FILE_CHARACTERS, " - ")
@@ -48,7 +55,7 @@ export function safeFileName(input: string, fallback = "Export"): string {
   const firstSegment = trimUnsafeEdges(firstDot < 0 ? base : base.slice(0, firstDot));
   if (WINDOWS_RESERVED_STEM.test(firstSegment)) {
     const suffix = firstDot < 0 ? "" : base.slice(firstDot);
-    base = `${firstSegment}-Datei${suffix}`;
+    base = `${reservedName(firstSegment)}${suffix}`;
   }
 
   const baseBudget = Math.max(1, MAX_FILE_NAME_BYTES - byteLength(extension));

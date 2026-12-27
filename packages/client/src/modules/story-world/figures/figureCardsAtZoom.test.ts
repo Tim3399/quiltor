@@ -60,6 +60,11 @@ describe("the size of a figure's card at a zoom (T-684)", () => {
     expect(box(0.25, true).width * 0.25).toBe(pill);
   });
 
+  it("counts the names of the relationships only where they are drawn (F-393s7-2)", () => {
+    const { labelled } = cardsAtZoom(false, () => 140);
+    expect([0.2, 0.5, 1].map((zoom) => labelled?.(zoom))).toEqual([false, true, true]);
+  });
+
   it("knows the zooms at which the tiers begin", () => {
     const { tiers } = cardsAtZoom(false, () => 140);
     expect(tiers[0]).toBe(0);
@@ -94,6 +99,14 @@ describe("the width of a favourite's pill (F-N4s5-3)", () => {
     expect(widthOf({ ...favourite, width: 200, height: 68 }, canvas)).toBe(66);
     expect(new Set(measured)).toEqual(new Set(["story-node is-important zoom-overview"]));
     expect(canvas.innerHTML).toBe(before);
+  });
+
+  it("looks the cards up once for all favourites (F-393s6-2)", () => {
+    const canvas = document.createElement("div");
+    const search = vi.spyOn(canvas, "querySelectorAll");
+    const { box } = figureCardsAtZoom(canvas);
+    for (const id of ["lumen", "mara"]) box({ ...favourite, id, width: 200, height: 68 }, 0.25);
+    expect(search).toHaveBeenCalledOnce();
   });
 
   it("is the most a pill takes where the card is not there", () => {
@@ -167,10 +180,12 @@ describe("the figure board's fit, pressed again and again (F-N4s5-1)", () => {
         const same = views.every(
           (view) =>
             view.zoom === first.zoom &&
-            Math.abs(view.x - first.x) <= 1 &&
-            Math.abs(view.y - first.y) <= 1,
+            // React Flow takes paddings in whole pixels, so each view is up to one pixel off.
+            Math.abs(view.x - first.x) < 2 &&
+            Math.abs(view.y - first.y) < 2,
         );
-        if (!same) wrong.push(`${width}x${height}: ${views.map((view) => view.zoom).join(", ")}`);
+        const said = views.map(({ zoom, x, y }) => `${zoom} at ${x}/${y}`);
+        if (!same) wrong.push(`${width}x${height}: ${said.join(", ")}`);
       }
     }
     expect(wrong).toEqual([]);

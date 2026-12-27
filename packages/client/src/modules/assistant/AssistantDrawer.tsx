@@ -1,6 +1,14 @@
 import { BookOpenCheck, Plus, Sparkles, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { Button, ConfirmDialog, IconButton, ListboxSelect, Sheet, SidePanel } from "../../design";
+import {
+  Button,
+  ConfirmDialog,
+  IconButton,
+  ListboxSelect,
+  Sheet,
+  SidePanel,
+  useCompactLayout,
+} from "../../design";
 import { useI18n } from "../../i18n";
 import type { WorkspaceTarget } from "../../shared";
 import { useInstanceCapabilities, useUserCapabilities } from "../../shared/capabilities";
@@ -63,9 +71,7 @@ export function AssistantDrawer({
     index: number;
     draft: AssistantProposal;
   } | null>(null);
-  const [compact, setCompact] = useState(
-    () => typeof matchMedia === "function" && matchMedia("(max-width: 719px)").matches,
-  );
+  const compact = useCompactLayout();
   const endRef = useRef<HTMLDivElement>(null);
   const chapterPickerRef = useRef<HTMLButtonElement>(null);
   const { status, installState, checkStatus, startInstall } = useAssistantAvailability(open);
@@ -109,6 +115,7 @@ export function AssistantDrawer({
   } = useAssistantConversation({
     worldId,
     accountSub,
+    figures,
     forcedChapterIds,
     onApply,
     onBeforeSend,
@@ -120,17 +127,25 @@ export function AssistantDrawer({
   const locked = !sending && STATE_LOCKS[state].veil;
   // Nothing moves the focus when the lock sets in or goes: the note above is announced (D-830).
   const nextStepRef = useRef<HTMLDivElement>(null);
+  const nextStep = t(state === "working" ? "assistantPreparing" : "assistantNextStep");
+
+  // Read before the commit: after it a disabled control may have lost the focus already.
+  const [lock, setLock] = useState({ locked: false, hadFocus: false });
+  if (lock.locked !== locked) {
+    const at = document.activeElement;
+    setLock({ locked, hadFocus: !!at && at !== document.body });
+  }
 
   // A control the lock disables, or a list it closes, leaves the focus nowhere; the note takes
   // it then, and only then. In a timeout: the browser drops the focus after the frame.
   useEffect(() => {
-    if (!locked) return;
+    if (!lock.locked || !lock.hadFocus) return;
     const timer = window.setTimeout(() => {
       const at = document.activeElement;
       if (!at || at === document.body || at.matches(":disabled")) nextStepRef.current?.focus();
     });
     return () => window.clearTimeout(timer);
-  }, [locked]);
+  }, [lock]);
 
   // The server engine's usage; unmetered for a single local owner, who sees nothing (T-584).
   const usage = useAssistantUsage(open, sending);
@@ -139,15 +154,6 @@ export function AssistantDrawer({
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [entries]);
-
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const media = matchMedia("(max-width: 719px)");
-    const update = () => setCompact(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
 
   // Opening it is worth asking whether a missing GPU is back (T-448).
   useEffect(() => {
@@ -244,15 +250,10 @@ export function AssistantDrawer({
       <div
         ref={nextStepRef}
         className="assistant-status"
-        aria-live="polite"
-        // Named and focusable only while everything below waits for it.
-        {...(locked
-          ? {
-              role: "group",
-              "aria-label": t(state === "working" ? "assistantPreparing" : "assistantNextStep"),
-              tabIndex: -1,
-            }
-          : {})}
+        // Always focusable: what loses that while it has the focus drops it to the page.
+        tabIndex={-1}
+        // Named only while everything below waits for it.
+        {...(locked ? { role: "group", "aria-label": nextStep } : {})}
       >
         <AssistantStatusPanel
           status={status}
@@ -265,6 +266,10 @@ export function AssistantDrawer({
           usage={usage}
         />
       </div>
+      {/* Only the state is read out; the source count and the usage below it are not. */}
+      <p className="sr-only" aria-live="polite">
+        {locked ? nextStep : ""}
+      </p>
       <section
         className={locked ? "assistant-world-update material-veiled" : "assistant-world-update"}
         aria-label={t("updateWorldFromManuscript")}
@@ -323,7 +328,6 @@ export function AssistantDrawer({
         endRef={endRef}
         onDraftChange={setDraft}
         onRetry={(entryId) => void send(entryId)}
-        onResume={(entryId) => void send(entryId, { resume: true })}
         onSendExplicit={(question) => void send(undefined, undefined, question)}
         onRunBatch={(entryId) => void send(entryId, { batch: true })}
         onOpenChapterPicker={openChapterPicker}

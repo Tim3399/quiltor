@@ -127,7 +127,7 @@ test("A grammar replacement right after typing is kept and saved (P-c)", async (
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" und mehr");
   await page.getByRole("radio", { name: "Schreibhilfe", exact: true }).click();
-  await page.getByRole("tab", { name: "Prüfen", exact: true }).click();
+  await page.getByRole("tab", { name: "Grammatik", exact: true }).click();
   await page.getByRole("button", { name: "Text prüfen", exact: true }).click();
   await page.getByRole("button", { name: "Wlt" }).click();
   const saved = manuscriptPut(page, 200);

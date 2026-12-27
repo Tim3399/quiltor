@@ -1,15 +1,13 @@
+import { randomId } from "./id";
+
 /**
  * Which pages of this browser are open, told by a lock each page holds under its id (T-427,
  * T-585). The browser lets go of the lock when the page is gone, however it went. `prefix` keeps
  * the uses apart. Without the lock API (an insecure context) no page counts as open.
  */
 
-/** `randomUUID` exists on secure origins only, `getRandomValues` always. */
-export function newPageId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-}
+/** The id of a page: a random id without dashes, as the draft keys carry it. */
+export const newRandomId = (): string => randomId().replaceAll("-", "");
 
 export function locks(): LockManager | undefined {
   return globalThis.navigator?.locks;

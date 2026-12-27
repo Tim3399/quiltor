@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import urljoin, urlsplit
 
 from quiltor.infrastructure.inference.install_manifest import ArtifactManifest
+from quiltor.infrastructure.no_redirect import NoRedirect as _NoRedirect
 
 MAX_METADATA_BYTES = 4 * 1024 * 1024
 MAX_REDIRECTS = 3
@@ -108,11 +109,6 @@ def _origin(value: str) -> tuple[str, str, int]:
         (parsed.hostname or "").rstrip(".").casefold(),
         parsed.port or (443 if parsed.scheme.casefold() == "https" else 80),
     )
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 class _ArtifactRedirect(urllib.request.HTTPRedirectHandler):

@@ -34,6 +34,7 @@ from quiltor.bootstrap.application import (
     build_identity,
     build_observability,
     build_writing_assistance_service,
+    configured_whole_number,
 )
 from quiltor.bootstrap.map_image_sweeps import MapImageSweeps
 from quiltor.delivery.http.world_quota import storage_low
@@ -103,6 +104,8 @@ class WorldRouteServices:
     world_lifecycle: WorldLifecycleLocks = field(kw_only=True)
     # A person opened a world, with its owner: called under `lock` (D-781).
     world_opened: Callable[[OpenedWorld, str], None] = lambda _world, _owner: None
+    # Removes the assistant's jobs of a world that is gone for good, by owner and world (T-705).
+    forget_world_jobs: Callable[[str, str], None] = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,17 +275,10 @@ def assistant_client_ai(configured: str) -> bool:
 
 def assistant_max_open_jobs(configured: str) -> int:
     """QUILTOR_ASSISTANT_MAX_OPEN_JOBS, or the default when unset or empty."""
-    configured = configured.strip()
-    if not configured:
-        return DEFAULT_ASSISTANT_MAX_OPEN_JOBS
-    if not (configured.isascii() and configured.isdigit()) or not (
-        1 <= int(configured) <= MAX_ASSISTANT_MAX_OPEN_JOBS
-    ):
-        raise RuntimeError(
-            "QUILTOR_ASSISTANT_MAX_OPEN_JOBS must be a whole number from 1 to "
-            f"{MAX_ASSISTANT_MAX_OPEN_JOBS}."
-        )
-    return int(configured)
+    number = configured_whole_number(
+        "QUILTOR_ASSISTANT_MAX_OPEN_JOBS", configured, 1, MAX_ASSISTANT_MAX_OPEN_JOBS
+    )
+    return DEFAULT_ASSISTANT_MAX_OPEN_JOBS if number is None else number
 
 
 def trusted_proxies(configured: str) -> frozenset[str]:
@@ -344,7 +340,8 @@ def content_security_policy(
     test_hooks: bool = False,
     client_ai: bool = True,
 ) -> tuple[str, str] | None:
-    """The header name and value every HTML answer carries, or None when switched off.
+    """The header name and value every HTML answer and the model's worker carry, or None when
+    switched off.
 
     No report-uri: violations are seen in the browser console and by the product suite.
     """
@@ -437,7 +434,8 @@ class WebApplication:
     assistant_client_ai: bool = True
     # Reverse proxies whose X-Forwarded-For is believed (QUILTOR_TRUSTED_PROXIES, S268-2).
     trusted_proxies: frozenset[str] = frozenset()
-    # Header for every text/html answer (QUILTOR_CSP, T-61); None sends none.
+    # Header for every text/html answer and the model's worker (QUILTOR_CSP, T-61, T-287);
+    # None sends none.
     content_security_policy: tuple[str, str] | None = None
     # QUILTOR_TEST_HOOKS=1, read from the environment only, never from a request (T-61).
     test_hooks: bool = False
@@ -638,6 +636,9 @@ class WebApplication:
                 self.active_writes,
                 world_lifecycle=self.world_lifecycle,
                 world_opened=self.world_opened,
+                forget_world_jobs=lambda owner_sub, world_id: self.assistant_jobs.forget_world(
+                    owner_sub, world_id
+                ),
             )
         if path in {
             "/api/state",

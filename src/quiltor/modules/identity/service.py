@@ -137,6 +137,10 @@ class Identity:
         """The session for a route that must not keep a login alive (T-584)."""
         return self.resolve(handler)
 
+    def renewed(self, session: auth.SessionData) -> auth.SessionData | None:
+        """The session after whatever keeps it valid; None where that ends it."""
+        return session
+
     def resolve_unspent(self, handler) -> auth.SessionData | None:
         """The session for a HEAD: no token or code is redeemed, nothing renewed or set."""
         return self.auth.get_session(handler.get_cookie(SESSION_COOKIE))
@@ -182,8 +186,9 @@ class OidcIdentity(Identity):
         login (`invalid_grant`) the session is gone and the request has none.
         """
         session = super().resolve(handler)
-        if session is None:
-            return None
+        return None if session is None else self.renewed(session)
+
+    def renewed(self, session: auth.SessionData) -> auth.SessionData | None:
         return self.auth.refresh_session(session.session_id)
 
     def resolve_passive(self, handler) -> auth.SessionData | None:

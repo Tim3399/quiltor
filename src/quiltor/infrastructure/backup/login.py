@@ -16,7 +16,6 @@ import secrets
 import tempfile
 import threading
 import time
-import urllib.parse
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
@@ -24,7 +23,12 @@ from typing import Any, cast
 
 from quiltor.application.backups import BackupGatewayError
 from quiltor.infrastructure.backup import remote
-from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway, TokenEndpointRejected
+from quiltor.infrastructure.identity.runtime import (
+    StdlibIdentityGateway,
+    TokenEndpointRejected,
+    purge_pending,
+    take_pending,
+)
 from quiltor.infrastructure.platform import directories, system
 from quiltor.infrastructure.platform.adapters.credentials import default_credential_vault
 from quiltor.infrastructure.platform.ports import (
@@ -135,7 +139,7 @@ class BackupLoginRuntime:
     @property
     def pending_count(self) -> int:
         with self._lock:
-            self._purge_pending()
+            purge_pending(self._pending, self._clock(), PENDING_TTL)
             return len(self._pending)
 
     @property
@@ -227,58 +231,33 @@ class BackupLoginRuntime:
                 stamped = self._probes.get(base)
         return stamped[1] if stamped is not None else ("", "", None)
 
-    def _purge_pending(self) -> None:
-        now = self._clock()
-        for state in [
-            state
-            for state, entry in self._pending.items()
-            if now - float(entry["created_at"]) > PENDING_TTL
-        ]:
-            self._pending.pop(state, None)
-
     def begin(self, base_url: str, redirect_uri: str, ui_locale: str | None = None) -> str:
         base = remote.canonical_endpoint(base_url)
         issuer, scope = self.issuer_for(base)
         gateway = self._gateway(issuer)
-        document = gateway.discover()
-        verifier, challenge = gateway.new_pkce_pair()
-        state = gateway.new_state()
-        nonce = gateway.new_state()
+        url, state, checks = gateway.authorization_request(
+            redirect_uri,
+            client_id=self.client_id,
+            scope=f"openid {scope} offline_access",
+            ui_locales=ui_locale,
+        )
         with self._lock:
-            self._purge_pending()
+            purge_pending(self._pending, self._clock(), PENDING_TTL)
             if len(self._pending) >= MAX_PENDING:
                 raise RuntimeError("Backup login capacity has been reached.")
             self._pending[state] = {
-                "verifier": verifier,
-                "redirect_uri": redirect_uri,
+                **checks,
                 "base_url": base,
                 "issuer": issuer,
                 "scope": scope,
-                "nonce": nonce,
                 "created_at": self._clock(),
             }
-        params = {
-            "response_type": "code",
-            "client_id": self.client_id,
-            "redirect_uri": redirect_uri,
-            "scope": f"openid {scope} offline_access",
-            "state": state,
-            "nonce": nonce,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-        }
-        if ui_locale:
-            params["ui_locales"] = ui_locale
-        return f"{document['authorization_endpoint']}?{urllib.parse.urlencode(params)}"
+        return url
 
     def consume_pending(self, state: str) -> dict[str, Any] | None:
         with self._lock:
-            self._purge_pending()
-            matched = next(
-                (candidate for candidate in self._pending if hmac.compare_digest(candidate, state)),
-                None,
-            )
-            return self._pending.pop(matched, None) if matched is not None else None
+            purge_pending(self._pending, self._clock(), PENDING_TTL)
+            return take_pending(self._pending, state)
 
     @staticmethod
     def _bounded_token(tokens: dict[str, Any], name: str) -> str:

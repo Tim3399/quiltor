@@ -411,7 +411,7 @@ class RenderTokenTests(HostedHarness):
         status, refused, _, _ = self.json_request(
             "POST", f"/api/worlds/delete?renderToken={token}", {"id": world}
         )
-        self.assertEqual((status, refused["error"]["code"]), (403, "auth.forbidden"))
+        self.assertEqual((status, refused["error"]["code"]), (403, "auth.render_session"))
         listed = self.json_request("GET", "/api/worlds", cookies={SESSION_COOKIE: alice})[1]
         self.assertIn(world, [entry["id"] for entry in listed["worlds"]])
 

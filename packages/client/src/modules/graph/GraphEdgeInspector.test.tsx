@@ -62,6 +62,8 @@ describe("GraphEdgeInspector", () => {
 
     // What it does is in the name; sighted readers get it on focus, hover and touch.
     const entry = screen.getByRole("button", { name: "Ada ↔ Bela, Open on the board" });
+    // The name says the action; a description would say it a second time.
+    expect(entry).not.toHaveAccessibleDescription();
     expect(entry).toHaveTextContent("Ada ↔ Bela");
     expect(entry).not.toHaveAttribute("title");
     expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();

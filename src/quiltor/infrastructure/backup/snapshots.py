@@ -63,7 +63,11 @@ from quiltor.application.backups import (
     RemoteBackupGateway,
 )
 from quiltor.application.backups import WorldBackupContext as BackupContext
-from quiltor.application.backups.errors import BackupServerAnswer, BackupServerFailed
+from quiltor.application.backups.errors import (
+    BackupServerAnswer,
+    BackupServerFailed,
+    BackupServerRefusedSignIn,
+)
 from quiltor.application.backups.ports import SnapshotKind
 from quiltor.application.backups.types import CopyCheck
 from quiltor.application.errors import ApplicationGatewayError, WorldDamaged
@@ -80,6 +84,7 @@ from quiltor.application.observability import StructuredLogger
 from quiltor.application.place_maps import KeptCopyUnreadable
 from quiltor.application.server_time import wire_time
 from quiltor.application.synchronization.errors import SyncGatewayFailure
+from quiltor.domain.canonical_json import canonical_digest
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
 from quiltor.infrastructure.backup.comparison import (
     LineComparison,
@@ -111,8 +116,6 @@ SNAPSHOT_KINDS: frozenset[str] = frozenset(get_args(SnapshotKind))
 LABELS_NAME = "labels.jsonl"
 BLOB_STAGING_PREFIX = ".quiltor-blob-"
 _MAX_LABEL_LINE_BYTES = 1024
-# With six bytes for each character the line stays below the size above.
-_MAX_LABEL_NAME = 140
 
 # The name a restore gives the state it is about to replace (D-57 F3). Persisted
 # as written, like every generated name; its label says "before-restore".
@@ -145,19 +148,13 @@ def message_kind(message: str) -> SnapshotKind:
     return "manual"
 
 
-def _shown_name(entry: dict[str, Any], label: tuple[str, str] | None) -> str:
-    """The stored name, or the one given later; an author's own name stays before that."""
-    message = str(entry.get("message", ""))
-    later = label[1] if label else ""
-    if not later:
-        return message
-    return f"{message} · {later}" if message_kind(message) == "manual" else later
-
-
 def _named_over(entry: dict[str, Any]) -> bool:
     """Whether a "manual" label of this version says more than its name does."""
     return message_kind(str(entry.get("message", ""))) != "manual"
 
+
+# The endpoint's own "no" about one label (D-814). Every other failure leaves the label due.
+_LABEL_REFUSALS = frozenset({"sync.label_unknown_version", "sync.label_refused"})
 
 # Historical extension data is read from an untrusted snapshot database. Bound a
 # single value to the maximum size of its already-validated database blob before
@@ -436,13 +433,8 @@ _CHAPTER_STATE_CACHE_SIZE = 4096
 def _chapter_digest(text: str, marks: list[dict[str, Any]]) -> str:
     """One chapter's text and marks, canonically: equal digests mean the same words
     with the same bold and italic ranges."""
-    canonical = json.dumps(
-        {"text": text, "marks": sorted(marks, key=lambda mark: json.dumps(mark, sort_keys=True))},
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    ordered = sorted(marks, key=lambda mark: json.dumps(mark, sort_keys=True))
+    return canonical_digest({"text": text, "marks": ordered})
 
 
 class SnapshotStore:
@@ -561,36 +553,28 @@ class SnapshotStore:
     def _labels_path(self, ctx: HistoryContext) -> Path:
         return ctx.root / LABELS_NAME
 
-    def _append_label(
-        self, ctx: BackupContext, snapshot_id: str, kind: SnapshotKind, name: str = ""
-    ) -> None:
+    def _append_label(self, ctx: BackupContext, snapshot_id: str, kind: SnapshotKind) -> None:
         """Record who named a snapshot. Written after its index entry, by the same
         caller under the same lock: an interruption in between leaves the entry
         unlabelled, and reading falls back to its stored name."""
         _assert_contained(ctx.root, self._labels_path(ctx))
-        line = {"id": snapshot_id, "kind": kind, **({"name": name} if name else {})}
-        payload = json.dumps(line, ensure_ascii=False).encode("utf-8", "replace")
         with _held(ctx.root) as root, root.open(LABELS_NAME, "a+b") as labels:
             labels.seek(0, os.SEEK_END)
             if labels.tell():
                 labels.seek(-1, os.SEEK_END)
                 if labels.read(1) not in {b"\n", b"\r"}:
                     labels.write(b"\n")
-            labels.write(payload + b"\n")
+            labels.write((json.dumps({"id": snapshot_id, "kind": kind}) + "\n").encode("utf-8"))
             labels.flush()
             os.fsync(labels.fileno())
 
     def _labels(self, ctx: HistoryContext) -> dict[str, SnapshotKind]:
-        """Kinds by snapshot id."""
-        return {snapshot_id: kind for snapshot_id, (kind, _name) in self._label_lines(ctx).items()}
-
-    def _label_lines(self, ctx: HistoryContext) -> dict[str, tuple[SnapshotKind, str]]:
-        """Kind and later name by snapshot id. The file only words the display, so a line that
-        is torn, unknown or oversized is skipped rather than failing the history."""
+        """Kinds by snapshot id. The file only words the display, so a line that is
+        torn, unknown or oversized is skipped rather than failing the history."""
         path = self._labels_path(ctx)
         if not path.exists():
             return {}
-        found: dict[str, tuple[SnapshotKind, str]] = {}
+        found: dict[str, SnapshotKind] = {}
         for line in path.read_bytes().splitlines():
             if not line.strip() or len(line) > _MAX_LABEL_LINE_BYTES:
                 continue
@@ -602,34 +586,8 @@ class SnapshotStore:
                 continue
             snapshot_id, kind = parsed.get("id"), parsed.get("kind")
             if isinstance(snapshot_id, str) and isinstance(kind, str) and kind in SNAPSHOT_KINDS:
-                name = parsed.get("name")
-                found[snapshot_id] = (
-                    cast(SnapshotKind, kind),
-                    name if isinstance(name, str) else "",
-                )
+                found[snapshot_id] = cast(SnapshotKind, kind)
         return found
-
-    def name_newest(self, ctx: BackupContext, name: str) -> None:
-        """Give the newest version a name after it was written: the present state is already kept,
-        and someone wants to find it again under this name (T-204). The manifest is hashed into
-        the id, so the name goes into the labels. An author's own name stays beside it."""
-        name = name[:_MAX_LABEL_NAME]
-        entries = self.entries(ctx)
-        if not name or not entries:
-            return
-        newest = entries[-1]
-        try:
-            _kind, later = self._label_lines(ctx).get(newest["id"], ("manual", ""))
-            if name not in (later, str(newest.get("message", ""))[:_MAX_LABEL_NAME]):
-                self._append_label(ctx, newest["id"], "manual", name)
-        except (BackupContractError, OSError) as error:
-            self._log_label_failure(error)
-
-    def _log_label_failure(self, error: Exception) -> None:
-        if self._structured_logger is not None:
-            self._structured_logger.event(
-                "warning", "backup.label_failed", error_type=type(error).__name__
-            )
 
     def _transfer_status_path(self, ctx: BackupContext) -> Path:
         path = ctx.root / "remote-transfer.json"
@@ -1040,7 +998,10 @@ class SnapshotStore:
             # words the display, which then falls back to the stored name; a 500 here
             # would make a retry say "already backed up" and skip the upload (T-165).
             # A link in place of the label file is refused and counts the same (T-651).
-            self._log_label_failure(error)
+            if self._structured_logger is not None:
+                self._structured_logger.event(
+                    "warning", "backup.label_failed", error_type=type(error).__name__
+                )
         log.append("Snapshot created.")
 
         warning = None
@@ -1117,19 +1078,19 @@ class SnapshotStore:
         reads like a generated one. Best effort, the versions are up without them. Every push of
         the world takes along those still outstanding, also of versions pushed by a Quiltor
         without labels: the one just pushed, and each other one until the endpoint has answered
-        for it once in this process. An endpoint that cannot be reached is asked again next time.
-        The gateway logs what does not travel.
+        about it once in this process: stored, kept from before, or refused by name. Any other
+        answer ends the round, except a 500 about the one label, so an endpoint from before
+        labels or one that asks to wait is asked once per push. The gateway logs what does not
+        travel.
         """
         if self._remote_gateway is None:
             return
         try:
-            labels = self._label_lines(ctx)
-            # A later name does not travel. Without it "manual" would show the generated name as
-            # one that a person typed.
+            labels = self._labels(ctx)
             due = [
                 entry["id"]
                 for entry in self.entries(ctx)
-                if labels.get(entry["id"]) == ("manual", "") and _named_over(entry)
+                if labels.get(entry["id"]) == "manual" and _named_over(entry)
             ]
         except (OSError, BackupContractError):
             return
@@ -1139,11 +1100,24 @@ class SnapshotStore:
                 continue
             try:
                 self._remote_gateway.put_label(ctx, snapshot_id, "manual", authorization)
-            except SyncGatewayFailure:
-                return  # not reached: no use in trying the others, each could wait 15 s
-            except (BackupServerAnswer, BackupServerFailed, BackupContractError):
-                pass  # no place for labels, or this version was never pushed
+            except SyncGatewayFailure as failure:
+                if failure.code not in _LABEL_REFUSALS:
+                    return  # not reached: no use in trying the others, each could wait 15 s
+            except BackupServerRefusedSignIn:
+                return
+            except BackupServerFailed as failure:
+                # A 500 is about this one version, such as its damaged stored label. Anything
+                # else (no such route, too many requests) would meet the next label too.
+                if failure.status != 500:
+                    return
+                continue  # that one label stays due, the others are asked about
+            except (BackupServerAnswer, BackupContractError):
+                continue  # no answer about this label: it stays due
             self._labels_answered.add(key)
+
+    def takes_label(self, entry: dict[str, Any]) -> bool:
+        """Whether an endpoint's label could say more about this version than its name."""
+        return _named_over(entry)
 
     def adopt_label(self, ctx: BackupContext, entry: dict[str, Any], kind: str) -> None:
         """Take over what another device recorded: only that a person typed a name which reads
@@ -1152,9 +1126,15 @@ class SnapshotStore:
         own label stays."""
         if kind != "manual" or not _named_over(entry):
             return
-        with contextlib.suppress(OSError):  # words the display only, the restore is done
+        # Words the display only, and the restore is done: nothing here may undo it.
+        try:
             if entry["id"] not in self._labels(ctx):
                 self._append_label(ctx, entry["id"], "manual")
+        except (OSError, BackupContractError) as error:
+            if self._structured_logger is not None:
+                self._structured_logger.event(
+                    "warning", "backup.label_failed", error_type=type(error).__name__
+                )
 
     def upload(
         self,
@@ -1183,12 +1163,11 @@ class SnapshotStore:
     def history(self, ctx: HistoryContext, limit: int = 40) -> list[dict[str, Any]]:
         everything = self.entries(ctx)
         by_id = {entry["id"]: entry for entry in everything}
-        labels = self._label_lines(ctx)
+        labels = self._labels(ctx)
         listed = []
         for entry in reversed(everything[-limit:]):
-            label = labels.get(entry["id"])
-            message = _shown_name(entry, label)
-            kind = label[0] if label else message_kind(message)
+            message = entry.get("message", "")
+            kind = labels.get(entry["id"]) or message_kind(message)
             item: dict[str, Any] = {
                 "hash": entry["id"],
                 "shortHash": entry["id"][:8],
@@ -1554,7 +1533,7 @@ class SnapshotStore:
         return ChapterTimelineInputs(
             page=page,
             by_id={entry["id"]: entry for entry in everything},
-            labels=dict(self._label_lines(ctx)),
+            labels=dict(self._labels(ctx)),
             next=page[0]["id"] if start - limit > 0 and page else None,
         )
 
@@ -1573,15 +1552,14 @@ class SnapshotStore:
                 continue
             if change is None:
                 continue
-            label = inputs.labels.get(entry["id"])
-            message = _shown_name(entry, label)
+            message = entry.get("message", "")
             listed.append(
                 {
                     "hash": entry["id"],
                     "shortHash": entry["id"][:8],
                     "date": wire_time(entry["created"]),
                     "subject": message,
-                    "kind": label[0] if label else message_kind(message),
+                    "kind": inputs.labels.get(entry["id"]) or message_kind(message),
                     "change": change,
                 }
             )

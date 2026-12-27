@@ -253,8 +253,29 @@ export function describeEdge(api, world) {
   describeExportBook(api, world);
   describeFanOut(api, world);
   describeQuayChapter(api, world);
+  describeChapterSetAside(api, world);
 
   return world;
+}
+
+/** A chapter set aside: kept in the manuscript and left out of the book. */
+function describeChapterSetAside(api, world) {
+  const { t } = api;
+  const { manuscript } = world;
+  manuscript.chapters.push({
+    id: "x-aside",
+    title: t("ch.x-aside.title"),
+    body: t("ch.x-aside.body"),
+    note: t("ch.x-aside.note"),
+    inBook: false,
+  });
+  manuscript.structure.items.push({
+    id: "item-x-aside",
+    kind: "chapter",
+    chapterId: "x-aside",
+    parentFolderId: "act-two",
+    position: manuscript.structure.items.filter((item) => item.parentFolderId === "act-two").length,
+  });
 }
 
 /**
@@ -272,7 +293,7 @@ const FAN_OUT = Array.from({ length: 8 }, (_, index) => ({
 function describeFanOut(api, world) {
   const { t } = api;
   const { figures } = world;
-  const node = (id, type, x, y) => ({
+  const node = (id, type, x, y, extra = {}) => ({
     id,
     x,
     y,
@@ -282,6 +303,7 @@ function describeFanOut(api, world) {
     sub: t(`el.${id}.sub`),
     accent: "ink",
     profile: { notes: t(`el.${id}.notes`), fields: [] },
+    ...extra,
   });
   figures.nodes.push(
     node("x-die-acht", "organisation", 3880, 885),
@@ -298,8 +320,9 @@ function describeFanOut(api, world) {
     })),
   );
 
-  // A place where ten people have been, enough to make its inspector scroll (T-121).
-  figures.nodes.push(node("x-hafen-gedraengt", "ort", 4640, 885));
+  // A place where ten people have been, enough to make its inspector scroll (T-121). On the map
+  // it stands between the others: far out it made every first view of the places tiny.
+  figures.nodes.push(node("x-hafen-gedraengt", "ort", 4640, 885, { mapX: 1420, mapY: 1440 }));
   const crowd = [...FAN_OUT.map((spec) => spec.id), "x-hinrik", "x-jorun"];
   figures.presence.push(
     ...crowd.map((elementId, index) => ({
@@ -696,6 +719,7 @@ export const PURPOSE = {
       `one of eight places stacked on one point (T-129)${spec.important ? "; the favourite" : ""}`,
     ]),
   ),
+  "x-aside": "chapter set aside: kept in the manuscript, left out of the book (T-276)",
   "x-long-name": "person whose name is one unbreakable word of 65 letters (T-129, T-183)",
   "x-long-place": "long place name inside Nordhafen (cut as North Harb... in T-173 B)",
   "x-long-org": "long organisation name with an apostrophe (cut in T-173 B)",

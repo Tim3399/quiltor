@@ -29,8 +29,6 @@ export interface BackupGateway {
   saveSnapshot(
     message: string,
     upload: boolean,
-    /** `nameExisting`: where nothing had changed, the newest version gets this name, too. */
-    options?: { nameExisting?: boolean },
   ): Promise<{
     ok: true;
     /** Whether this request wrote a version; false when nothing had changed. */

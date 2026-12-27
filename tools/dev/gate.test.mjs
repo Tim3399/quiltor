@@ -6,7 +6,9 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +22,7 @@ import {
   BELIEVE_MINUTES,
   buildArgs,
   variantFor,
+  callersPlaces,
   CLEAR_STALE_LOCK_SCRIPT,
   commandLabel,
   dockerMissingMessage,
@@ -179,6 +182,22 @@ test("gate refuses a run from the main checkout (F-496-4)", () => {
     () => runArgs({ hostRoot: winRoot, workTreeHost: "c:/r/", limits, hash: "abc", pid: 1 }),
     /only from a worktree/,
   );
+});
+
+test("gate takes the real names of the caller's folder and its checkouts", (t) => {
+  // On the Windows runner the temp folder has a short name (RUNNER~1) that git spells out.
+  const base = realpathSync.native(mkdtempSync(join(tmpdir(), "gate-places-")));
+  t.after(() => rmSync(base, { recursive: true, force: true }));
+  const repo = join(base, "repo");
+  const wt = join(repo, ".claude", "worktrees", "w");
+  mkdirSync(join(wt, "tools"), { recursive: true });
+  mkdirSync(join(repo, ".git"));
+  const other = join(base, "other-name");
+  symlinkSync(repo, other, "junction");
+  const git = (args) => (args.includes("--show-toplevel") ? wt : join(repo, ".git"));
+  const places = callersPlaces(git, join(other, ".claude", "worktrees", "w", "tools"));
+  assert.deepEqual(places, { cwd: join(wt, "tools"), top: wt, hostRoot: repo });
+  assert.equal(toContainerPath(places.hostRoot, places.cwd), "/repo/.claude/worktrees/w/tools");
 });
 
 test("gate called in the main checkout stops before Docker is asked for a container", (t) => {
@@ -2305,9 +2324,11 @@ require("node:module").syncBuiltinESMExports();
         env.NODE_OPTIONS = `--require ${noProc}`;
         writeFileSync(
           join(bin, "ps"),
+          // One process, as the real ps is: a `sleep` the shell starts just after the signal would
+          // outlive it and hold the answer open.
           `#!/bin/sh
 case "$*" in
-  *" ${process.pid}") echo look >> "$FAKE_DOCKER_DIR/calls.log"; sleep ${HUNG_MS / 1000}; echo later ;;
+  *" ${process.pid}") echo look >> "$FAKE_DOCKER_DIR/calls.log"; exec sleep ${HUNG_MS / 1000} ;;
   *) echo mine ;;
 esac
 `,

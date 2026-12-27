@@ -1,49 +1,16 @@
-import { forwardRef, type ReactNode, type TextareaHTMLAttributes } from "react";
-import { Field, type FieldMessageProps } from "../Field";
+import { forwardRef, type TextareaHTMLAttributes } from "react";
+import { Field, type LabelledControlProps, splitFieldProps } from "../Field";
 import "./TextArea.css";
 
 export interface TextAreaProps
   extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "children">,
-    FieldMessageProps {
-  label: ReactNode;
-  actions?: ReactNode;
-  labelHidden?: boolean;
-  fieldId?: string;
-  fieldClassName?: string;
-}
+    LabelledControlProps {}
 
-export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function TextArea(
-  {
-    label,
-    actions,
-    labelHidden,
-    fieldId,
-    fieldClassName,
-    description,
-    descriptionId,
-    hint,
-    hintId,
-    error,
-    errorId,
-    ...props
-  },
-  ref,
-) {
+export const TextArea = forwardRef<HTMLTextAreaElement, TextAreaProps>(function TextArea(all, ref) {
+  const { field, control } = splitFieldProps(all);
   return (
-    <Field
-      id={fieldId}
-      className={fieldClassName}
-      label={label}
-      actions={actions}
-      labelHidden={labelHidden}
-      description={description}
-      descriptionId={descriptionId}
-      hint={hint}
-      hintId={hintId}
-      error={error}
-      errorId={errorId}
-    >
-      <textarea {...props} ref={ref} />
+    <Field {...field}>
+      <textarea {...control} ref={ref} />
     </Field>
   );
 });

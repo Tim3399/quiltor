@@ -518,6 +518,44 @@ class BackupManifestSecurityTests(unittest.TestCase):
         self.assertEqual(code, "unsafe_backup_destination")
         self.assertFalse(elsewhere.exists())
 
+    def test_a_label_from_the_endpoint_that_is_refused_does_not_fail_a_done_restore(self) -> None:
+        root, elsewhere = self.context.root, self.root / "elsewhere"
+        root.mkdir(parents=True)
+        try:
+            (root / snapshots.LABELS_NAME).symlink_to(elsewhere)
+        except OSError:
+            self.skipTest("cannot create a symlink on this machine")
+        entry = {"id": "0" * 64, "message": "Cloud sync"}
+        logger = Mock()
+        store = SnapshotStore(self.root / "history", structured_logger=logger)
+        store.adopt_label(self.context, entry, "manual")
+        self.assertFalse(elsewhere.exists())
+        logger.event.assert_called_once_with(
+            "warning", "backup.label_failed", error_type="BackupContractError"
+        )
+
+    def test_a_folder_in_place_of_the_labels_does_not_fail_a_done_restore(self) -> None:
+        (self.context.root / snapshots.LABELS_NAME).mkdir(parents=True)
+        entry = {"id": "0" * 64, "message": "Cloud sync"}
+        logger = Mock()
+        SnapshotStore(self.root / "history", structured_logger=logger).adopt_label(
+            self.context, entry, "manual"
+        )
+        # A failure of the disk, not a refusal: the class differs by system.
+        self.assertEqual(logger.event.call_args.args, ("warning", "backup.label_failed"))
+
+    def test_a_link_met_once_the_folder_is_held_gets_nothing(self) -> None:
+        payload = b"a chapter"
+        shard = self.store._blob_path(self.context, hashlib.sha256(payload).hexdigest()).parent
+        with patch.object(
+            snapshots,
+            "_is_link_or_reparse",
+            side_effect=lambda path: path == shard and shard.exists(),
+        ):
+            code = self._refusal(lambda: self.store._write_blob(self.context, payload))
+        self.assertEqual(code, "unsafe_backup_destination")
+        self.assertEqual(list(shard.iterdir()), [])
+
     def test_a_version_whose_label_is_refused_is_kept_and_uploaded(self) -> None:
         # The refusal comes after the index line: an error would hide a kept version (F-651s1-1).
         root, elsewhere = self.context.root, self.root / "elsewhere"

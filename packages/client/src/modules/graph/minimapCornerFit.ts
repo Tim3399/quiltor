@@ -5,6 +5,7 @@ import {
   useStoreApi,
 } from "@xyflow/react";
 import { useCallback } from "react";
+import type { GraphRelationshipEdgeData } from "./GraphRelationshipEdge";
 import { MINIMAP_GAP } from "./minimapFit";
 
 type Padding = NonNullable<FitViewOptions["padding"]>;
@@ -23,6 +24,8 @@ export interface CardsAtZoom {
   tiers: readonly number[];
   /** What a card covers at `zoom`, in board coordinates. */
   box(card: FitCard, zoom: number): Box;
+  /** Whether the names of the relationships are drawn at `zoom`; always, where it is left out. */
+  labelled?(zoom: number): boolean;
 }
 
 const AS_MEASURED: CardsAtZoom = { tiers: [0], box: (card) => card };
@@ -150,8 +153,11 @@ function fitTo(view: View, bounds: Box, canvas: Size): Fit {
  * coarser way. If no card can be freed like that, the plain fit's zoom stays and the board moves
  * as far as it can.
  *
- * `cards` are in board coordinates; `minimap` is where it stands on the canvas, in screen
- * pixels, null where there is none.
+ * A name of a relationship can stand above or left of all cards. The move takes none off the
+ * canvas that the board in the middle of the canvas shows.
+ *
+ * `cards` and `labels` are in board coordinates; `minimap` is where it stands on the canvas, in
+ * screen pixels, null where there is none.
  */
 export function cornerFit(
   cards: readonly FitCard[],
@@ -160,6 +166,7 @@ export function cornerFit(
   zoom: { min: number; max: number },
   around: number,
   drawn: CardsAtZoom = AS_MEASURED,
+  labels: readonly Box[] = [],
 ): Fit {
   const unchanged = { padding: around, minZoom: zoom.min, maxZoom: zoom.max };
   if (!cards.length || (!minimap && drawn === AS_MEASURED)) return unchanged;
@@ -174,7 +181,8 @@ export function cornerFit(
       y: canvas.height / 2 - (bounds.y + bounds.height / 2) * at,
       zoom: at,
     };
-    return { view, board: boxes.map((box) => onCanvas(box, view)) };
+    const named = drawn.labelled?.(at) === false ? [] : labels.map((box) => onCanvas(box, view));
+    return { view, board: boxes.map((box) => onCanvas(box, view)), named };
   };
   const first = centred(plain.zoom);
   const covered =
@@ -188,21 +196,25 @@ export function cornerFit(
     );
   if (!covered) return drawn === AS_MEASURED ? unchanged : fitTo(first.view, measured, canvas);
 
-  const roomIn = (board: readonly Box[]) => ({
-    left: Math.max(0, Math.min(...board.map((card) => card.x)) - EDGE),
-    up: Math.max(0, Math.min(...board.map((card) => card.y)) - EDGE),
-  });
+  const roomIn = (board: readonly Box[], named: readonly Box[]) => {
+    const seen = named.filter((label) => label.x + label.width > 0 && label.y + label.height > 0);
+    const room = (side: "x" | "y") => {
+      const shown = seen.map((label) => label[side]);
+      return Math.max(0, Math.min(...board.map((card) => card[side]), ...shown) - EDGE);
+    };
+    return { left: room("x"), up: room("y") };
+  };
   const moved = (view: View, by: { left: number; up: number }) =>
     fitTo({ ...view, x: view.x - by.left, y: view.y - by.up }, measured, canvas);
 
   for (let at = plain.zoom; ; at = Math.max(plain.coarsest, at - ZOOM_STEP)) {
-    const { view, board } = centred(at);
-    const move = smallestMove(board, minimap, roomIn(board));
+    const { view, board, named } = centred(at);
+    const move = smallestMove(board, minimap, roomIn(board, named));
     if (move) return moved(view, move);
     // The smallest zoom of the tier is tried itself: it may be the only one that frees a card.
     if (at <= plain.coarsest) break;
   }
-  return moved(first.view, roomIn(first.board));
+  return moved(first.view, roomIn(first.board, first.named));
 }
 
 /** Where the minimap stands on the canvas as drawn; null when it is hidden or not there. */
@@ -224,6 +236,12 @@ function currentFit(
     if (hidden || !width || !height) continue;
     cards.push({ ...internals.positionAbsolute, width, height, id, data });
   }
+  const labels: Box[] = [];
+  for (const { data, hidden } of state.edges) {
+    const { labelPlacement: middle, labelSize: size } = (data ?? {}) as GraphRelationshipEdgeData;
+    if (hidden || !middle || !size) continue;
+    labels.push({ x: middle.x - size.width / 2, y: middle.y - size.height / 2, ...size });
+  }
   return cornerFit(
     cards,
     state,
@@ -231,6 +249,7 @@ function currentFit(
     { min: state.minZoom, max: state.maxZoom },
     around,
     drawn?.(state.domNode),
+    labels,
   );
 }
 
@@ -248,7 +267,18 @@ export function useCornerFitOptions(drawn?: (canvas: HTMLElement | null) => Card
       around: number,
       options: Omit<FitViewOptions, "padding" | "minZoom" | "maxZoom"> = {},
     ): FitViewOptions => {
-      const now = () => currentFit(store.getState(), around, drawn);
+      // A fit reads all three values in one go, so what is worked out for the first serves the others.
+      let kept: { state: ReactFlowState; fit: Fit } | null = null;
+      const now = () => {
+        const state = store.getState();
+        if (kept?.state !== state) {
+          kept = { state, fit: currentFit(state, around, drawn) };
+          queueMicrotask(() => {
+            kept = null;
+          });
+        }
+        return kept.fit;
+      };
       return {
         ...options,
         get padding() {

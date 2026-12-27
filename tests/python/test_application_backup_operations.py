@@ -13,7 +13,9 @@ import _isolation  # noqa: F401
 
 from quiltor.application.backups import BackupUseCases, WorldBackupContext
 from quiltor.application.backups.ports import SnapshotHistory
+from quiltor.application.backups.remote_stock import RemoteVersions
 from quiltor.application.documents import DocumentLocation
+from quiltor.application.synchronization.errors import SyncGatewayFailure
 from quiltor.application.telemetry import UseCaseObserver
 from quiltor.application.worlds import WorldPaths, WorldRepository
 from tests.python.narrowing import present
@@ -65,6 +67,13 @@ class _FreshWorlds:
 class _Snapshots:
     def __init__(self) -> None:
         self.restored: tuple[WorldBackupContext, dict, Callable[[str], bytes] | None] | None = None
+        self.adopted: list[tuple[str, str]] = []
+
+    def takes_label(self, entry: dict) -> bool:
+        return True
+
+    def adopt_label(self, context: WorldBackupContext, entry: dict, kind: str) -> None:
+        self.adopted.append((entry["id"], kind))
 
     def context(
         self,
@@ -128,13 +137,22 @@ class ApplicationBackupOperationTests(unittest.TestCase):
                 UseCaseObserver(MagicMock(), MagicMock()),
             )
 
+            remote.label.return_value = "manual"
+            restored: list = []
             result = backups.restore_remote(
                 "remote-world",
                 "restoring-owner",
                 "snapshot",
                 "https://backup.test",
                 MagicMock(),
+                restored=restored,
             )
+            # The restore runs under the application lock: who named it is asked afterwards.
+            remote.label.assert_not_called()
+            documents.exists.return_value = True  # the world is restored by now
+            for context, entry in restored:
+                backups.adopt_remote_label(context, entry, MagicMock(), MagicMock())
+            self.assertEqual(snapshots.adopted[-1], ("snapshot-1", "manual"))
 
             self.assertEqual(
                 worlds.finalized,
@@ -176,6 +194,38 @@ class ApplicationBackupOperationTests(unittest.TestCase):
             )
 
             self.assertEqual(snapshots.commits, [("Before restore", "before-restore")])
+
+    def test_a_version_fetched_beforehand_keeps_the_label_it_came_with(self) -> None:
+        history, remote = MagicMock(), MagicMock()
+        history.takes_label.return_value = True
+        remote.snapshots.return_value = [{"id": "snapshot-1", "created": "now"}]
+        remote.label.return_value = "manual"
+        versions = RemoteVersions(remote, history)
+
+        stock = versions.prepare(MagicMock(), "snapshot", MagicMock())
+
+        self.assertEqual(versions.source(MagicMock(), "snapshot", None, stock)[2], "manual")
+        remote.label.side_effect = SyncGatewayFailure("sync.unavailable", status=502)
+        self.assertEqual(versions.prepare(MagicMock(), "snapshot", MagicMock()).kind, "")
+
+    def test_a_label_is_not_written_for_a_world_removed_meanwhile(self) -> None:
+        history, documents, remote = MagicMock(), MagicMock(), MagicMock()
+        history.takes_label.return_value = True
+        remote.label.return_value = "manual"
+        backups = BackupUseCases(
+            MagicMock(),
+            documents,
+            MagicMock(),
+            history,
+            remote,
+            MagicMock(),
+            UseCaseObserver(MagicMock(), MagicMock()),
+        )
+        documents.exists.return_value = False
+
+        backups.adopt_remote_label(MagicMock(), {"id": "snapshot-1"}, MagicMock(), MagicMock())
+
+        history.adopt_label.assert_not_called()
 
 
 if __name__ == "__main__":

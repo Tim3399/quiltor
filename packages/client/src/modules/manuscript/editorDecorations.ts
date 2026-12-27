@@ -69,7 +69,7 @@ const issueDecorations = decorationField(setIssueDecorations, (issues, length) =
     .filter((issue) => issue.to <= length)
     .map((issue) =>
       Decoration.mark({
-        class: "writing-issue",
+        class: issue.style ? "writing-issue is-style" : "writing-issue",
         attributes: { "data-writing-issue": issue.id },
       }).range(issue.from, issue.to),
     ),
@@ -143,66 +143,50 @@ class AddedLineBreakWidget extends WidgetType {
   }
 }
 
-const versionDiffDecorations = StateField.define({
-  create: () => Decoration.none,
-  update(value, transaction) {
-    for (const effect of transaction.effects) {
-      if (!effect.is(setVersionDiffDecorations)) continue;
-      const { projection } = effect.value;
-      if (!projection) return Decoration.none;
-      const decorations = [
-        ...projection.changes.flatMap((change) => {
-          if (change.kind === "removed") {
-            return Decoration.widget({
-              widget: new RemovedTextWidget(change.text, effect.value.removedLabel),
-              side: -1,
-            }).range(change.at);
-          }
-          const additions = [
-            Decoration.mark({
-              class: "version-diff-added",
-              attributes: { "aria-label": effect.value.addedLabel },
-            }).range(change.from, change.to),
-          ];
-          for (
-            let index = change.text.indexOf("\n");
-            index >= 0;
-            index = change.text.indexOf("\n", index + 1)
-          ) {
-            additions.push(
-              Decoration.widget({
-                widget: new AddedLineBreakWidget(effect.value.addedLineBreakLabel),
-                side: -1,
-              }).range(change.from + index),
-            );
-          }
-          return additions;
-        }),
-        ...projection.formattingChanges.map((change) =>
-          Decoration.mark({
-            class:
-              change.kind === "format-added"
-                ? "version-diff-format-added"
-                : "version-diff-format-removed",
-            attributes: {
-              "aria-label":
-                change.kind === "format-added"
-                  ? effect.value.formattingAddedLabels[change.markKind]
-                  : effect.value.formattingRemovedLabels[change.markKind],
-              title:
-                change.kind === "format-added"
-                  ? effect.value.formattingAddedLabels[change.markKind]
-                  : effect.value.formattingRemovedLabels[change.markKind],
-            },
-          }).range(change.from, change.to),
-        ),
+const versionDiffDecorations = decorationField(
+  setVersionDiffDecorations,
+  ({ projection, ...labels }) => {
+    if (!projection) return [];
+    const changes = projection.changes.flatMap((change) => {
+      if (change.kind === "removed") {
+        return Decoration.widget({
+          widget: new RemovedTextWidget(change.text, labels.removedLabel),
+          side: -1,
+        }).range(change.at);
+      }
+      const additions = [
+        Decoration.mark({
+          class: "version-diff-added",
+          attributes: { "aria-label": labels.addedLabel },
+        }).range(change.from, change.to),
       ];
-      return Decoration.set(decorations, true);
-    }
-    return value.map(transaction.changes);
+      for (
+        let index = change.text.indexOf("\n");
+        index >= 0;
+        index = change.text.indexOf("\n", index + 1)
+      ) {
+        additions.push(
+          Decoration.widget({
+            widget: new AddedLineBreakWidget(labels.addedLineBreakLabel),
+            side: -1,
+          }).range(change.from + index),
+        );
+      }
+      return additions;
+    });
+    const formatting = projection.formattingChanges.map((change) => {
+      const added = change.kind === "format-added";
+      const label = (added ? labels.formattingAddedLabels : labels.formattingRemovedLabels)[
+        change.markKind
+      ];
+      return Decoration.mark({
+        class: added ? "version-diff-format-added" : "version-diff-format-removed",
+        attributes: { "aria-label": label, title: label },
+      }).range(change.from, change.to);
+    });
+    return [...changes, ...formatting];
   },
-  provide: (field) => EditorView.decorations.from(field),
-});
+);
 
 export const editorDecorationExtensions = [
   mentionDecorations,

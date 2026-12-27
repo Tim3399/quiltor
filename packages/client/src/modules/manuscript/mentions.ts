@@ -1,4 +1,5 @@
 import type { ChangeSet } from "@codemirror/state";
+import { randomId } from "../../shared/id";
 import type { FigureNode } from "../story-world";
 import { marksAfterReplacement } from "./marks";
 import type { Chapter, EntityMention, Manuscript } from "./model";
@@ -19,7 +20,7 @@ export const isWholeWord = (text: string, from: number, to: number) =>
 export function scanEntityMentions(
   text: string,
   nodes: FigureNode[],
-  idFactory: () => string = () => crypto.randomUUID(),
+  idFactory: () => string = () => randomId(),
 ) {
   const groups = new Map<string, FigureNode[]>();
   for (const node of nodes) {

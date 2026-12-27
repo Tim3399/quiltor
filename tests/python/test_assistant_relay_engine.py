@@ -21,7 +21,7 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
-from quiltor.bootstrap.application import build_assistant_services
+from quiltor.bootstrap.application import assistant_client_job_slots, build_assistant_services
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
 from quiltor.infrastructure.inference.relay.tickets import (
     ANSWER_LIMIT_SECONDS,
@@ -1152,6 +1152,18 @@ class ClientDeadlineWiringTests(unittest.TestCase):
                 self.assertEqual(engine._job_seconds, 7 * 60.0)
             finally:
                 client.close()
+
+    def test_the_number_of_client_jobs_is_a_whole_number_from_1_to_64(self):
+        for configured, expected in (("", 8), ("  ", 8), ("1", 1), (" 64 ", 64)):
+            with self.subTest(configured):
+                self.assertEqual(assistant_client_job_slots(configured), expected)
+        for configured in ("0", "65", "-1", "1.5", "acht", "\u0661"):
+            with self.subTest(configured), self.assertRaises(RuntimeError) as refused:
+                assistant_client_job_slots(configured)
+            self.assertEqual(
+                str(refused.exception),
+                "QUILTOR_ASSISTANT_CLIENT_JOBS must be a whole number from 1 to 64.",
+            )
 
 
 if __name__ == "__main__":

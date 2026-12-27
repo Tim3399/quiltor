@@ -58,7 +58,7 @@ interface EditorSurfaceProps {
   editorRef: MutableRefObject<ManuscriptEditorHandle | null>;
   figures: FigureState;
   vocabulary: string[];
-  grammarIssues: WritingIssue[];
+  issues: WritingIssue[];
   held: { from: number; to: number } | null;
   searchQuery: string;
   /** Stands in the place of the search results while it is open. */
@@ -80,6 +80,9 @@ interface EditorSurfaceProps {
   onHistoryRetry: () => void;
   previousChapter?: ChapterTurnTarget;
   nextChapter?: ChapterTurnTarget;
+  /** The chapter whose title field takes the focus as soon as it shows: a new one. */
+  titleFocusChapterId?: string;
+  onTitleFocused?: () => void;
   onCreateChapter: () => void;
   onNavigateChapter: (id: string) => void;
   onUpdateTitle: (title: string) => void;
@@ -113,7 +116,7 @@ export function EditorSurface({
   editorRef,
   figures,
   vocabulary,
-  grammarIssues,
+  issues,
   held,
   searchQuery,
   replaceBar,
@@ -133,6 +136,8 @@ export function EditorSurface({
   onHistoryRetry,
   previousChapter,
   nextChapter,
+  titleFocusChapterId,
+  onTitleFocused,
   onCreateChapter,
   onNavigateChapter,
   onUpdateTitle,
@@ -262,6 +267,12 @@ export function EditorSurface({
   }, [cancelPendingTitleSelection, currentChapterId]);
 
   useEffect(() => cancelPendingTitleSelection, [cancelPendingTitleSelection]);
+
+  useEffect(() => {
+    if (!titleFocusChapterId || titleFocusChapterId !== currentChapterId || historyOpen) return;
+    titleRef.current?.focus();
+    onTitleFocused?.();
+  }, [currentChapterId, historyOpen, onTitleFocused, titleFocusChapterId]);
 
   useEffect(() => {
     if (!currentChapterId) return;
@@ -730,7 +741,7 @@ export function EditorSurface({
                 value={historyOpen && historicalChapter ? historicalChapter.text : current.body}
                 mentions={historyOpen ? NO_MENTIONS : current.mentions}
                 marks={historyOpen && historicalChapter ? historicalChapter.marks : current.marks}
-                issues={historyOpen ? NO_ISSUES : grammarIssues}
+                issues={historyOpen ? NO_ISSUES : issues}
                 searchMatches={historyOpen ? NO_SEARCH_MATCHES : currentSearchMatches}
                 // Asked when the editor creates its view, not while rendering: the restore
                 // target is one-time and is cleared once the restore has run, so a view that is

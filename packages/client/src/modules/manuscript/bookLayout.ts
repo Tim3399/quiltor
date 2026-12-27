@@ -76,7 +76,7 @@ export const DEFAULT_BOOK_LAYOUT: BookLayoutSettings = {
   orphans: 3,
   chapterStart: "right-page",
   chapterTopMm: 22.352,
-  chapterNumber: true,
+  chapterNumber: false,
   chapterNumberStyle: "padded",
   chapterTitle: true,
   chapterAlignment: "center",
@@ -137,7 +137,8 @@ export function resolveBookLayout(value?: BookLayoutSettings): BookLayoutSetting
   return withinBookLayoutLimits({ ...DEFAULT_BOOK_LAYOUT, ...value });
 }
 
-const METADATA_FIELDS = new Set<keyof BookLayoutSettings>([
+/** What belongs to the book, not to its layout: a preset leaves it alone. */
+export const BOOK_METADATA_FIELDS: ReadonlyArray<keyof BookLayoutSettings> = [
   "bookTitle",
   "subtitle",
   "author",
@@ -146,7 +147,7 @@ const METADATA_FIELDS = new Set<keyof BookLayoutSettings>([
   "showNovelLabel",
   "showVersion",
   "showDate",
-]);
+];
 
 export function bookLayoutMatchesPreset(
   settings: BookLayoutSettings,
@@ -154,6 +155,6 @@ export function bookLayoutMatchesPreset(
 ): boolean {
   const preset = BOOK_LAYOUT_PRESETS[id];
   return (Object.keys(preset) as Array<keyof BookLayoutSettings>).every(
-    (key) => METADATA_FIELDS.has(key) || settings[key] === preset[key],
+    (key) => BOOK_METADATA_FIELDS.includes(key) || settings[key] === preset[key],
   );
 }

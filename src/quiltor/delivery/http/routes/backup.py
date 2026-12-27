@@ -188,9 +188,6 @@ def snapshot(handler, request: Request, app) -> None:
             if refuse_growth_over_quota(handler, request):
                 return
             result = app.backups.commit(world.backup, message, push, authorization)
-            # Only asked for where the name is needed later, as before a replace in the book.
-            if payload.get("nameExisting") is True and not result["created"]:
-                app.backups.name_newest(world.backup, message)
     except ApplicationError as exc:
         _observe_failure(app, "backup.snapshot_failed", exc)
         return handler.send_exception(exc)
@@ -217,6 +214,7 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
         authorization = app.backup_authorization(endpoint, request.session, retry_now=True)
     except (PermissionError, RuntimeError) as exc:
         return _send_unauthorized(handler, exc, "restore_remote")
+    restored = []
     try:
         with app.lock:
             result = app.backups.restore_remote(
@@ -226,7 +224,10 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
                 endpoint,
                 authorization,
                 parse_request_key(handler.headers.get("Idempotency-Key")),
+                restored=restored,
             )
+        for context, entry in restored:
+            app.backups.adopt_remote_label(context, entry, authorization, app.lock)
         app.forget_world_damage(world_id)
         handler.send_json(result)
     except BackupServerRefusedSignIn:

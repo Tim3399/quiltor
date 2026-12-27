@@ -1,0 +1,13 @@
+.style-note {
+  margin: 0;
+  font-size: var(--font-size-body-compact);
+}
+.style-rule {
+  display: grid;
+  gap: var(--space-5);
+}
+.style-words {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-6);
+}

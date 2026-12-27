@@ -110,6 +110,26 @@ class ApplicationGatewayError(ApplicationError):
     retryable = True
 
 
+class SyncGatewayFailure(ApplicationGatewayError):
+    """A structured failure returned by the configured cloud endpoint.
+
+    Here rather than with the synchronization: the backups catch it too, and may not import
+    that package, which imports them.
+    """
+
+    def __init__(
+        self,
+        code: str = "sync.unavailable",
+        *,
+        status: int = 502,
+        head: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(code, params={"status": status, **({"head": head} if head else {})})
+        self.code = code
+        self.status = status
+        self.head = head
+
+
 class ApplicationNotSupported(ApplicationError):
     code = "application.not_supported"
 
@@ -200,6 +220,7 @@ __all__ = [
     "PdfExportUnavailable",
     "PdfRendererError",
     "SchemaNewerThanSupported",
+    "SyncGatewayFailure",
     "WorldDamaged",
     "is_drive_gone",
 ]

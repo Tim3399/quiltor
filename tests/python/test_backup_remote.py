@@ -27,6 +27,7 @@ from unittest.mock import MagicMock, patch
 import _isolation  # noqa: F401
 
 from quiltor.application.backups import BackupAuthorization, BackupGatewayError
+from quiltor.application.backups.errors import BackupServerFailed
 from quiltor.application.synchronization import SyncGatewayFailure
 from quiltor.infrastructure.backup import SnapshotStore, remote
 from quiltor.infrastructure.backup.adapters import HttpRemoteBackupGateway
@@ -175,11 +176,17 @@ class BackupProtocolTest(unittest.TestCase):
     def test_a_label_needs_its_snapshot_and_a_plain_word(self):
         ctx, snapshot_id = self._pushed()
         authorization = self._authorization(ctx)
-        for name, kind in (("0" * 64, "manual"), (snapshot_id, "Not A Word"), (snapshot_id, "")):
-            with self.subTest(name=name[:4], kind=kind), self.assertRaises(RuntimeError):
-                remote.put_label(ctx, name, kind, authorization)
-        with self.assertRaises(RuntimeError):
-            remote.label(ctx, "0" * 64, authorization)
+        for name, kind, code in (
+            ("0" * 64, "manual", "sync.label_unknown_version"),
+            (snapshot_id, "Not A Word", "sync.label_refused"),
+            (snapshot_id, "", "sync.label_refused"),
+        ):
+            with self.subTest(name=name[:4], kind=kind):
+                with self.assertRaises(SyncGatewayFailure) as refused:
+                    remote.put_label(ctx, name, kind, authorization)
+                self.assertEqual(code, refused.exception.code)
+        self.assertEqual("", remote.label(ctx, "0" * 64, authorization))
+        self.assertEqual([], self._stored(kind="labels"))
 
     def _raw_label(self, ctx, method, name, body=None):
         request = urllib.request.Request(
@@ -220,6 +227,9 @@ class BackupProtocolTest(unittest.TestCase):
         body = json.dumps({"id": snapshot_id, "kind": "manual"}).encode()
         self.assertEqual(500, self._raw_label(ctx, "PUT", f"/{snapshot_id}", body))
         self.assertEqual(500, self._raw_label(ctx, "GET", f"/{snapshot_id}"))
+        stored.write_text('{"id', encoding="utf-8")
+        self.assertEqual(500, self._raw_label(ctx, "PUT", f"/{snapshot_id}", body))
+        self.assertEqual(500, self._raw_label(ctx, "GET", f"/{snapshot_id}"))
 
     def test_an_answer_about_another_version_is_not_taken(self):
         ctx, snapshot_id = self._pushed()
@@ -238,7 +248,17 @@ class BackupProtocolTest(unittest.TestCase):
             return None if found and found[1] == "labels" else found
 
         with patch.object(self.reference.Handler, "_route", without_labels):
-            ctx, snapshot_id = self._pushed()
+            # A name that reads generated, typed by a person: the push sends its label.
+            ctx = self._world()
+            (ctx.manuscripts / "01 - Kapitel.md").write_text("Text.\n", encoding="utf-8")
+            authorization = self._authorization(ctx)
+            self.store.commit(ctx, "Cloud sync", push=True, authorization=authorization)
+            snapshot_id = self.store.entries(ctx)[-1]["id"]
+            self.assertEqual("", remote.label(ctx, snapshot_id, authorization))
+            gateway = HttpRemoteBackupGateway(self.endpoint, self._allowed_capabilities())
+            with self.assertRaises(BackupServerFailed) as refused:
+                gateway.put_label(ctx, snapshot_id, "manual", authorization)
+            self.assertEqual(404, refused.exception.status)
             self.assertEqual(
                 [snapshot_id], [e["id"] for e in remote.snapshots(ctx, self._authorization(ctx))]
             )

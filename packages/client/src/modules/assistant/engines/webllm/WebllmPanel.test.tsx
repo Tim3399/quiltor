@@ -2,7 +2,14 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider, translateUiMessage } from "../../../../i18n";
 import { createGpuWatch } from "./gpuReturn";
-import { createModelStore, LOAD_SILENT, type ModelState, type ModelStore } from "./modelStore";
+import {
+  createModelStore,
+  DOWNLOAD_SILENT,
+  LOAD_SILENT,
+  type ModelState,
+  type ModelStore,
+  REMOVE_SILENT,
+} from "./modelStore";
 import { createWebllmPanel } from "./WebllmPanel";
 import type { WebllmEngine } from "./webllmTypes";
 
@@ -38,11 +45,29 @@ describe("WebLLM panel (T-61 part 7)", () => {
     expect(screen.queryByRole("button", { name: "Modell entfernen" })).not.toBeInTheDocument();
   });
 
-  it("words a load that stopped answering, and offers it again (F-576s6-1)", () => {
-    const store = storeIn({ phase: "error", message: LOAD_SILENT });
+  it.each([
+    [{ phase: "absent" }, 1],
+    [{ phase: "cached" }, 0],
+    [{ phase: "error", message: "no GPU" }, 1],
+    [{ phase: "error", message: "no GPU", onDevice: true }, 1],
+  ] as const)("asks the cache again on focus from %o (T-288)", (state, times) => {
+    const store = storeIn(state);
+    const view = renderPanel(store);
+    vi.mocked(store.refresh).mockClear();
+    fireEvent(window, new Event("focus"));
+    expect(store.refresh).toHaveBeenCalledTimes(times);
+    view.unmount();
+  });
+
+  it.each([
+    ["load that stopped answering (F-576s6-1)", LOAD_SILENT, "webllmLoadSilent"],
+    ["download that stands still (T-676)", DOWNLOAD_SILENT, "webllmDownloadSilent"],
+    ["removal that did not end (T-676)", REMOVE_SILENT, "webllmRemoveSilent"],
+  ] as const)("words a %s, and offers the download again", (_, message, words) => {
+    const store = storeIn({ phase: "error", message });
     renderPanel(store);
-    expect(screen.getByText(translateUiMessage("de", "webllmLoadSilent"))).toBeInTheDocument();
-    expect(screen.queryByText(new RegExp(LOAD_SILENT))).not.toBeInTheDocument();
+    expect(screen.getByText(translateUiMessage("de", words))).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(message))).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Modell herunterladen" }));
     expect(store.download).toHaveBeenCalledTimes(1);
   });

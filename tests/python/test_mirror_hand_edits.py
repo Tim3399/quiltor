@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
@@ -892,13 +893,19 @@ class LabelOfARestoredServerVersion(RemoteCase):
         for name in ("index.jsonl", "labels.jsonl"):
             (self.context.root / name).unlink()
 
+        restored: list = []
         self.services.backups.restore_remote(
             self.context.root.name,
             "author",
             entry["id"],
             self.remote.default_endpoint(),
             self.authorization,
+            restored=restored,
         )
+        for context, taken in restored:
+            self.services.backups.adopt_remote_label(
+                context, taken, self.authorization, contextlib.nullcontext()
+            )
 
         # The restore also kept the state before it, with a label of its own.
         self.assertEqual("manual", self.history._labels(self.context).get(entry["id"]))

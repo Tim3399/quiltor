@@ -430,11 +430,11 @@ class GrammarHarness(HostedHarness):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def _check(self, session: str, tab: str | None = None):
+    def _check(self, session: str, tab: str | None = None, path: str = GRAMMAR_CHECK):
         headers = {writing_assistance.GRAMMAR_TAB_HEADER: tab} if tab is not None else None
         return self.json_request(
             "POST",
-            GRAMMAR_CHECK,
+            path,
             {"language": "de-DE", "text": "Hallo Welt.", "customWords": []},
             headers=headers,
             cookies={SESSION_COOKIE: session},

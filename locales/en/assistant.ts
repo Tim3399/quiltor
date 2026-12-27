@@ -98,6 +98,10 @@ export const assistant = {
   candidateCreateNew: "Create new",
   candidateChoiceHint:
     "The name fits several elements. Choose which one is meant; nothing is created until then.",
+  candidateExistsLabel: "Already in the world",
+  candidateExistsHint:
+    "There is an entry with this name already. Adding to it only fills what is missing there and takes over what you changed in this proposal.",
+  candidateExtend: "Add to “{name}”",
   candidateDependentHint:
     "Depends on a proposal where you still have to choose which element is meant.",
   claimStatusLabel: "Classify statement",
@@ -165,7 +169,6 @@ export const assistant = {
     "This affects all {chapterCount} chapters. A single request would get either too little context or too little room to answer. I can read the chapters part by part instead, locally an estimated {minMinutes}\u2060\u2013\u2060{maxMinutes} minutes. Pick individual chapters, or let me read all chapters in parts.",
   proseRefusal:
     "I don't write or complete novel prose. But I can analyse the planned scene against your world, find contradictions, sort out the characters and relationships involved, or prepare its consequences as notes.",
-  proposalPreparedGeneric: "I've prepared the requested change as a reviewable proposal.",
   unsourcedManuscriptNote:
     "Note: This manuscript-related statement is unsupported without a valid citation.",
   taskIncompleteMissing:
@@ -231,8 +234,6 @@ export const assistant = {
   extractionResumeHint:
     "“Continue from part {part}” keeps what was read before it. If the chapters, the world, the AI or the language have changed, the AI starts from the beginning, as it does after an update or after 7 days.",
   extractionResumeStale:
-    "While the AI was reading, something in the manuscript, the world or the storyboard was changed. The new result no longer fits, so the earlier proposals are back.",
-  extractionResumeStaleEmpty:
     "While the AI was reading, something in the manuscript, the world or the storyboard was changed. The new result no longer fits.",
   extractionStandsBelow:
     "New run. The earlier proposals are above, unchanged. If one is in both lists, applying it once is enough.",

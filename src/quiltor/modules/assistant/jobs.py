@@ -109,45 +109,46 @@ def _with_engine_step(result: dict[str, Any], engine: str) -> dict[str, Any]:
     return {**result, "agentTrace": [{"step": "engine", "engine": engine}, *steps]}
 
 
-def _stale_world_result(
-    result: dict[str, Any], *, expected_revision: int, current_revision: int, language: str
+def _outdated(
+    result: dict[str, Any], step: str, key: str, seen: dict[str, Any], message: str
 ) -> dict[str, Any]:
-    """Make a snapshot-based answer explicitly non-applicable after the world changed."""
+    """An answer nobody can apply any more: its trace stays, its proofs and proposals do not
+    count. `seen` says what was expected and what was found, under `key` and as the last step."""
 
     trace = []
     for raw_step in result.get("agentTrace") or []:
         if not isinstance(raw_step, dict):
             continue
-        step = dict(raw_step)
-        if isinstance(step.get("proof"), dict):
-            step["proof"] = {**step["proof"], "stale": True, "applicable": False}
-        trace.append(step)
-    trace.append(
-        {
-            "step": "stale_world",
-            "expectedRevision": expected_revision,
-            "currentRevision": current_revision,
-            "applicable": False,
-        }
-    )
-    message = (
-        "The world changed while the assistant was working. The result is no longer "
-        "applicable; please run the request again."
-        if language == "en"
-        else "Die Welt wurde geändert, während die Schreibhilfe gearbeitet hat. Das "
-        "Ergebnis ist nicht mehr anwendbar; bitte starte die Anfrage erneut."
-    )
+        kept = dict(raw_step)
+        if isinstance(kept.get("proof"), dict):
+            kept["proof"] = {**kept["proof"], "stale": True, "applicable": False}
+        trace.append(kept)
     return {
         "message": message,
         "citations": [],
         "sources": [],
         "proposals": [],
-        "agentTrace": trace,
-        "staleWorld": {
-            "expectedRevision": expected_revision,
-            "currentRevision": current_revision,
-        },
+        "agentTrace": [*trace, {"step": step, **seen, "applicable": False}],
+        key: seen,
     }
+
+
+def _stale_world_result(
+    result: dict[str, Any], *, expected_revision: int, current_revision: int, language: str
+) -> dict[str, Any]:
+    """Make a snapshot-based answer explicitly non-applicable after the world changed."""
+
+    return _outdated(
+        result,
+        "stale_world",
+        "staleWorld",
+        {"expectedRevision": expected_revision, "currentRevision": current_revision},
+        "The world changed while the assistant was working. The result is no longer "
+        "applicable; please run the request again."
+        if language == "en"
+        else "Die Welt wurde geändert, während die Schreibhilfe gearbeitet hat. Das "
+        "Ergebnis ist nicht mehr anwendbar; bitte starte die Anfrage erneut.",
+    )
 
 
 def _stale_context_result(
@@ -164,42 +165,21 @@ def _stale_context_result(
         for key, expected in expected_revisions.items()
         if current_revisions.get(key) != expected
     )
-    trace = []
-    for raw_step in result.get("agentTrace") or []:
-        if not isinstance(raw_step, dict):
-            continue
-        step = dict(raw_step)
-        if isinstance(step.get("proof"), dict):
-            step["proof"] = {**step["proof"], "stale": True, "applicable": False}
-        trace.append(step)
-    trace.append(
+    return _outdated(
+        result,
+        "stale_context",
+        "staleContext",
         {
-            "step": "stale_context",
-            "changedDocuments": changed,
-            "expectedRevisions": expected_revisions,
-            "currentRevisions": current_revisions,
-            "applicable": False,
-        }
-    )
-    message = (
-        "The manuscript, Story World, or Storyboard changed while the assistant was "
-        "working. The answer is outdated; please run the request again."
-        if language == "en"
-        else "Manuskript, Welt oder Storyboard wurden geändert, während die Schreibhilfe "
-        "gearbeitet hat. Die Antwort ist veraltet; bitte starte die Anfrage erneut."
-    )
-    return {
-        "message": message,
-        "citations": [],
-        "sources": [],
-        "proposals": [],
-        "agentTrace": trace,
-        "staleContext": {
             "changedDocuments": changed,
             "expectedRevisions": expected_revisions,
             "currentRevisions": current_revisions,
         },
-    }
+        "The manuscript, Story World, or Storyboard changed while the assistant was "
+        "working. The answer is outdated; please run the request again."
+        if language == "en"
+        else "Manuskript, Welt oder Storyboard wurden geändert, während die Schreibhilfe "
+        "gearbeitet hat. Die Antwort ist veraltet; bitte starte die Anfrage erneut.",
+    )
 
 
 def classify_assistant_error(exc: Exception) -> str:
@@ -433,6 +413,12 @@ class AssistantJobRunner:
         with suppress(Exception):
             self.store.release_unstarted_client_jobs(job_ids)
 
+    def _close_active_runtime(self, job_id: str) -> None:
+        with self._active_lock:
+            runtime = self._active_runtimes.get(job_id)
+        if runtime is not None:
+            self._close_runtime(runtime)
+
     def _close_active_runtimes(self) -> None:
         with self._active_lock:
             runtimes = list(self._active_runtimes.values())
@@ -461,12 +447,28 @@ class AssistantJobRunner:
         # A client job waits for its browser; release that wait now, so the account's one
         # client slot is free at once and not only after the answer deadline (F-61-5).
         if result is not None and result.get("cancelRequested"):
-            with self._active_lock:
-                runtime = self._active_runtimes.get(job_id)
-            if runtime is not None:
-                self._close_runtime(runtime)
+            self._close_active_runtime(job_id)
         self._wake.set()
         return result
+
+    def forget_world(self, owner_sub: str, world_id: str) -> None:
+        """Remove the jobs of a world that is gone for good, and end those still running (T-705).
+
+        Never raises: the world is gone already. A queue that fails is logged; asking for the
+        removal again removes them then.
+        """
+        try:
+            running = self.store.forget_world(owner_sub, world_id)
+        except Exception as exc:  # noqa: BLE001 - a failing queue must not fail the removal
+            self.structured_logger.event(
+                "error",
+                "assistant.world_jobs_kept",
+                world_id=world_id,
+                error_type=type(exc).__name__,
+            )
+            return
+        for job_id in running:
+            self._close_active_runtime(job_id)
 
     def wait(
         self,
@@ -621,23 +623,29 @@ class AssistantJobRunner:
             self._fail(job, exc)
 
     def _fail(self, job: dict[str, Any], exc: Exception) -> None:
-        error, error_type = failure_fields(exc)
         # Recording the failure is best effort.
         with suppress(Exception):
-            self.store.finish_failure(
-                str(job["id"]),
-                error,
-                error_type,
-                assistant_error_status(exc),
-                claimed_at=job.get("startedAt"),
-                reset_at=reset_at_of(exc),
-            )
+            self._store_failure(job, exc)
         self.metrics.increment("assistant_jobs_failed", error=type(exc).__name__)
         self.structured_logger.event(
             "error",
             "assistant.worker_failed",
             job_id=str(job["id"]),
             error_type=type(exc).__name__,
+        )
+
+    def _store_failure(
+        self, job: dict[str, Any], exc: Exception, interaction_id: str = ""
+    ) -> dict[str, Any] | None:
+        error, error_type = failure_fields(exc)
+        return self.store.finish_failure(
+            str(job["id"]),
+            error,
+            error_type,
+            assistant_error_status(exc),
+            interaction_id,
+            claimed_at=job.get("startedAt"),
+            reset_at=reset_at_of(exc),
         )
 
     def _discarded(self, job_id: str) -> None:
@@ -709,9 +717,58 @@ class AssistantJobRunner:
         state = self.store.kept_parts(
             earlier, str(job.get("_ownerSub") or ""), str(job.get("_worldId") or "")
         )
-        kept = KeptParts(of, state, save)
-        kept.adopt()
-        return kept
+        return KeptParts(of, state, save, earlier=earlier if state is not None else "")
+
+    def _against_world(
+        self, result: dict[str, Any], payload: dict[str, Any], owner_sub: str, world_id: str
+    ) -> dict[str, Any]:
+        """The answer as it stands for the world of now: one that changed since the question
+        makes the answer's proposals stale."""
+        language = str(payload.get("language") or "de")
+        expected_checkpoint = payload.get("documentRevisions")
+        if isinstance(expected_checkpoint, dict):
+            expected_revisions = {
+                str(key): int(value)
+                for key, value in expected_checkpoint.items()
+                if isinstance(value, int)
+            }
+            current_revisions = self.world_access.revisions(owner_sub, world_id)
+            if all(
+                current_revisions.get(key) == value for key, value in expected_revisions.items()
+            ):
+                return result
+            return _stale_context_result(
+                result,
+                expected_revisions=expected_revisions,
+                current_revisions=current_revisions,
+                language=language,
+            )
+        # Compatibility for jobs queued before document checkpoints shipped.
+        expected_revision = int(payload.get("worldRevision") or 0)
+        current_revision = self.world_access.revision(owner_sub, world_id)
+        if current_revision == expected_revision:
+            return result
+        return _stale_world_result(
+            result,
+            expected_revision=expected_revision,
+            current_revision=current_revision,
+            language=language,
+        )
+
+    def _count_failed_parts(self, result: dict[str, Any]) -> None:
+        """A partial extraction is a completed job; what failed in it is counted here."""
+        for step in result.get("agentTrace") or []:
+            if isinstance(step, dict) and step.get("step") == "extraction_failures":
+                for failure in step.get("failures") or []:
+                    self.metrics.increment(
+                        "assistant_extraction_parts_failed",
+                        error=str(failure.get("error")),
+                        reason=str(failure.get("reason")),
+                    )
+
+    def _require_world(self, owner_sub: str, world_id: str) -> None:
+        if not self.world_access.exists(owner_sub, world_id):
+            raise FileNotFoundError("The world for this assistant job no longer exists.")
 
     def _execute(self, job: dict[str, Any], assistant: Any) -> None:
         started = time.monotonic()
@@ -724,8 +781,7 @@ class AssistantJobRunner:
         # kind from the closed list: no model name and no key ever reach the trace.
         engine = str(job.get("engine") or SERVER)
         try:
-            if not self.world_access.exists(owner_sub, world_id):
-                raise FileNotFoundError("The world for this assistant job no longer exists.")
+            self._require_world(owner_sub, world_id)
             assistant.reload()
             kept = self._kept_parts(job, payload, assistant)
             with self._job_deadline(
@@ -753,36 +809,8 @@ class AssistantJobRunner:
                 self.store.finish_success(job_id, {}, "", claimed_at=job.get("startedAt"))
                 return
             result = _with_engine_step(result, engine)
-            if not self.world_access.exists(owner_sub, world_id):
-                raise FileNotFoundError("The world for this assistant job no longer exists.")
-            expected_checkpoint = payload.get("documentRevisions")
-            if isinstance(expected_checkpoint, dict):
-                expected_revisions = {
-                    str(key): int(value)
-                    for key, value in expected_checkpoint.items()
-                    if isinstance(value, int)
-                }
-                current_revisions = self.world_access.revisions(owner_sub, world_id)
-                if any(
-                    current_revisions.get(key) != value for key, value in expected_revisions.items()
-                ):
-                    result = _stale_context_result(
-                        result,
-                        expected_revisions=expected_revisions,
-                        current_revisions=current_revisions,
-                        language=str(payload.get("language") or "de"),
-                    )
-            else:
-                # Compatibility for jobs queued before document checkpoints shipped.
-                expected_revision = int(payload.get("worldRevision") or 0)
-                current_revision = self.world_access.revision(owner_sub, world_id)
-                if current_revision != expected_revision:
-                    result = _stale_world_result(
-                        result,
-                        expected_revision=expected_revision,
-                        current_revision=current_revision,
-                        language=str(payload.get("language") or "de"),
-                    )
+            self._require_world(owner_sub, world_id)
+            result = self._against_world(result, payload, owner_sub, world_id)
             interaction_id = self.interaction_logger.record(
                 question,
                 result,
@@ -803,15 +831,7 @@ class AssistantJobRunner:
                 self._discarded(job_id)
             if terminal and terminal["status"] == "completed":
                 self.metrics.increment("assistant_jobs_completed")
-                # A partial extraction is a completed job; what failed in it is counted here.
-                for step in result.get("agentTrace") or []:
-                    if isinstance(step, dict) and step.get("step") == "extraction_failures":
-                        for failure in step.get("failures") or []:
-                            self.metrics.increment(
-                                "assistant_extraction_parts_failed",
-                                error=str(failure.get("error")),
-                                reason=str(failure.get("reason")),
-                            )
+                self._count_failed_parts(result)
                 self.metrics.observe("assistant_job_duration_seconds", time.monotonic() - started)
                 self.structured_logger.event(
                     "info",
@@ -843,16 +863,7 @@ class AssistantJobRunner:
                         job_id=job_id,
                         error_type=type(log_exc).__name__,
                     )
-            error, error_type = failure_fields(exc)
-            terminal = self.store.finish_failure(
-                job_id,
-                error,
-                error_type,
-                assistant_error_status(exc),
-                interaction_id,
-                claimed_at=job.get("startedAt"),
-                reset_at=reset_at_of(exc),
-            )
+            terminal = self._store_failure(job, exc, interaction_id)
             if terminal is None:
                 self._discarded(job_id)
             if terminal and terminal["status"] == "failed":

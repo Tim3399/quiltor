@@ -226,6 +226,34 @@ describe("TextWorkspace chapter binder", () => {
     expect(await screen.findByRole("dialog", { name: "Papierkorb" })).toBeVisible();
   });
 
+  it.each([
+    ["de", "Weitere Aktionen", "Manuskript als Markdown", "Quiltor-Manuskript-"],
+    ["en", "More actions", "Manuscript as Markdown", "Quiltor-Manuscript-"],
+  ])("names the markdown export in the interface language %s (T-299)", async (...row) => {
+    const [locale, more, action, name] = row;
+    localStorage.setItem(uiLocaleStorageKey, locale);
+    try {
+      const save = vi
+        .spyOn(quiltorClient.platform.files, "save")
+        .mockResolvedValue({ status: "saved" });
+      renderWorkspace({
+        manuscript,
+        figures,
+        onChange: vi.fn(),
+        focus: false,
+        onFocus: vi.fn(),
+        viewportMode: "wide",
+      });
+      fireEvent.click(screen.getByRole("button", { name: more }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+      await waitFor(() => expect(save).toHaveBeenCalledOnce());
+      expect(save.mock.calls[0][0]).toMatch(new RegExp(`^${name}[0-9-]{10}\\.md$`));
+      save.mockRestore();
+    } finally {
+      localStorage.removeItem(uiLocaleStorageKey);
+    }
+  });
+
   it("excludes set-aside chapters from the full markdown export", async () => {
     const save = vi
       .spyOn(quiltorClient.platform.files, "save")
@@ -398,5 +426,44 @@ describe("TextWorkspace chapter binder", () => {
         ],
       }),
     );
+  });
+
+  it.each([
+    { name: "a second chapter", chapters: manuscript.chapters, button: "Neues Kapitel" },
+    { name: "the first chapter", chapters: [], button: "Erstes Kapitel anlegen" },
+  ])("gives $name an empty title and puts the focus in the title field", ({ chapters, button }) => {
+    let latest: Manuscript = { chapters };
+    function Stateful() {
+      const [value, setValue] = useState<Manuscript>(latest);
+      latest = value;
+      return (
+        <TextWorkspace
+          manuscript={value}
+          figures={figures}
+          onChange={setValue}
+          focus={false}
+          onFocus={vi.fn()}
+          viewportMode="wide"
+          binderOpen
+          inspectorOpen
+        />
+      );
+    }
+    const view = render(
+      <TestProviders>
+        <Stateful />
+      </TestProviders>,
+    );
+    const rendered = within(view.container);
+    fireEvent.click(rendered.getByRole("button", { name: button }));
+
+    expect(latest.chapters).toHaveLength(chapters.length + 1);
+    expect(latest.chapters.at(-1)?.title).toBe("");
+    const title = rendered.getByLabelText("Kapiteltitel");
+    expect(title).toHaveValue("");
+    expect(title).toHaveFocus();
+    const binder = within(rendered.getByRole("complementary", { name: "Kapitel" }));
+    expect(binder.getByText("Ohne Titel")).toBeInTheDocument();
+    expect(view.container).not.toHaveTextContent(/Kapitel \d/);
   });
 });

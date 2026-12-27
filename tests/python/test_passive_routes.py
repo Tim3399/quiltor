@@ -58,6 +58,14 @@ class PassivePollTests(_UsageServer):
             self.get("/api/worlds")
             self.assertEqual(refresh.call_count, 1)
 
+    def test_a_head_refreshes_nothing(self):
+        self.expire_access_token()
+        with patch.object(
+            self.auth, "refresh_tokens", return_value={"access_token": "b", "expires_in": 3600}
+        ) as refresh:
+            self._request("HEAD", "/api/worlds", cookies={"quiltor_session": self.session})
+            self.assertEqual(refresh.call_count, 0)
+
     def test_an_ended_login_meets_the_sign_in_on_the_next_real_request(self):
         self.expire_access_token()
         ended = TokenEndpointRejected("invalid_grant")

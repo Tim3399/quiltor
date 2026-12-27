@@ -55,9 +55,6 @@ export { comparableJson, isDocumentV1, isSameDocumentV1 } from "./contracts/v1/d
 export { validateNoteMarks } from "./contracts/v1/noteMark";
 export { decodeStoryWorldV1 } from "./contracts/v1/storyWorld";
 export { createPlatformGateway } from "./createPlatformGateway";
-export { saveTextFile } from "./fileSave";
-export {
-  configureQuiltorClient,
-  createQuiltorClient,
-  quiltorClient,
-} from "./QuiltorClient";
+export { limitWaiting, whileExporting } from "./exportClock";
+export { FileSaveError, saveFailureMessage, saveTextFile } from "./fileSave";
+export { configureQuiltorClient, createQuiltorClient, quiltorClient } from "./QuiltorClient";

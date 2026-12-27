@@ -1,3 +1,5 @@
+import { randomId } from "../../shared/id";
+import { isRecord } from "../../shared/isRecord";
 import { isUtf16Boundary } from "../../shared/utf16";
 import type {
   ManuscriptImportChapter,
@@ -57,9 +59,8 @@ function sourceIndexes(value: unknown): number[] {
 function marks(value: unknown, text: string): ManuscriptImportMark[] {
   if (!Array.isArray(value)) invalidResponse();
   const previousEnd = new Map<"bold" | "italic", number>();
-  return value.map((item) => {
-    if (!item || typeof item !== "object" || Array.isArray(item)) invalidResponse();
-    const mark = item as Record<string, unknown>;
+  return value.map((mark) => {
+    if (!isRecord(mark)) invalidResponse();
     const from = safeCount(mark.from);
     const to = safeCount(mark.to);
     if (
@@ -83,9 +84,8 @@ function folderPath(value: unknown): string[] {
   return value.map((item) => boundedTitle(item, 1000));
 }
 
-function chapter(value: unknown): ManuscriptImportChapter {
-  if (!value || typeof value !== "object" || Array.isArray(value)) invalidResponse();
-  const record = value as Record<string, unknown>;
+function chapter(record: unknown): ManuscriptImportChapter {
+  if (!isRecord(record)) invalidResponse();
   if (typeof record.body !== "string" || record.body.length > 10_000_000) invalidResponse();
   const body = record.body;
   return {
@@ -104,9 +104,8 @@ function formatMatchesFileName(format: ManuscriptImportFormat, fileName: string)
   return lower.endsWith(".txt");
 }
 
-function decodePreview(value: unknown, expectedFileName: string): ManuscriptImportPreview {
-  if (!value || typeof value !== "object" || Array.isArray(value)) invalidResponse();
-  const record = value as Record<string, unknown>;
+function decodePreview(record: unknown, expectedFileName: string): ManuscriptImportPreview {
+  if (!isRecord(record)) invalidResponse();
   if (
     !FORMATS.has(record.format as ManuscriptImportFormat) ||
     record.fileName !== expectedFileName ||
@@ -116,9 +115,7 @@ function decodePreview(value: unknown, expectedFileName: string): ManuscriptImpo
     !record.units.length ||
     !Array.isArray(record.chapters) ||
     !record.chapters.length ||
-    !record.counts ||
-    typeof record.counts !== "object" ||
-    Array.isArray(record.counts) ||
+    !isRecord(record.counts) ||
     !Array.isArray(record.warnings)
   ) {
     invalidResponse();
@@ -126,9 +123,8 @@ function decodePreview(value: unknown, expectedFileName: string): ManuscriptImpo
   const format = record.format as ManuscriptImportFormat;
   if (!formatMatchesFileName(format, expectedFileName)) invalidResponse();
   const title = boundedTitle(record.title, 100);
-  const units = record.units.map((value, expectedIndex) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) invalidResponse();
-    const unit = value as Record<string, unknown>;
+  const units = record.units.map((unit, expectedIndex) => {
+    if (!isRecord(unit)) invalidResponse();
     const index = safeCount(unit.index);
     if (
       index !== expectedIndex ||
@@ -154,9 +150,8 @@ function decodePreview(value: unknown, expectedFileName: string): ManuscriptImpo
     invalidResponse();
   }
   const warningCodes = new Set<ManuscriptImportWarningCode>();
-  const warnings = record.warnings.map((value) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) invalidResponse();
-    const warning = value as Record<string, unknown>;
+  const warnings = record.warnings.map((warning) => {
+    if (!isRecord(warning)) invalidResponse();
     if (!WARNING_CODES.has(warning.code as ManuscriptImportWarningCode)) invalidResponse();
     const code = warning.code as ManuscriptImportWarningCode;
     if (warningCodes.has(code)) invalidResponse();
@@ -187,20 +182,6 @@ function decodePreview(value: unknown, expectedFileName: string): ManuscriptImpo
     warnings,
     ...(trackedChanges === undefined ? {} : { trackedChanges }),
   };
-}
-
-function defaultRequestId(): string {
-  const id = globalThis.crypto?.randomUUID?.();
-  if (id) return id;
-  const bytes = new Uint8Array(16);
-  globalThis.crypto?.getRandomValues?.(bytes);
-  if (!bytes.some(Boolean)) {
-    for (let index = 0; index < bytes.length; index++) bytes[index] = Math.random() * 256;
-  }
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function selectionBody(selection: ManuscriptImportSelection | undefined) {
@@ -242,7 +223,7 @@ function assertSource(source: ManuscriptImportSource) {
 }
 
 export function createManuscriptImportHttpGateway(
-  createRequestId: () => string = defaultRequestId,
+  createRequestId: () => string = randomId,
 ): ManuscriptImportGateway {
   return {
     createRequestId,
@@ -253,10 +234,8 @@ export function createManuscriptImportHttpGateway(
         dataBase64: await base64(source.content),
         ...(selection ? { selection: selectionBody(selection) } : {}),
       });
-      if (!data || typeof data !== "object" || Array.isArray(data)) invalidResponse();
-      const record = data as Record<string, unknown>;
-      if (record.ok !== true) invalidResponse();
-      return { ok: true, preview: decodePreview(record.preview, source.fileName) };
+      if (!isRecord(data) || data.ok !== true) invalidResponse();
+      return { ok: true, preview: decodePreview(data.preview, source.fileName) };
     },
     importManuscript: async (request) => {
       assertSource(request.source);
@@ -273,11 +252,9 @@ export function createManuscriptImportHttpGateway(
         acknowledgedWarnings: [...request.acknowledgedWarnings],
         requestId: request.requestId,
       });
-      if (!data || typeof data !== "object" || Array.isArray(data)) invalidResponse();
-      const record = data as Record<string, unknown>;
-      if (record.ok !== true) invalidResponse();
+      if (!isRecord(data) || data.ok !== true) invalidResponse();
       try {
-        return { ok: true, world: decodeWorldInfoV1(record.world as WorldInfoWireV1) };
+        return { ok: true, world: decodeWorldInfoV1(data.world as WorldInfoWireV1) };
       } catch {
         invalidResponse();
       }

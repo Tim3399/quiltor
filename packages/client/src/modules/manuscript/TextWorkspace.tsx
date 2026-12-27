@@ -4,11 +4,12 @@ import { useI18n } from "../../i18n";
 import {
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
+  FileSaveError,
   type ManuscriptExportPreset,
   quiltorClient,
   saveTextFile,
 } from "../../platform";
-import { shortcut } from "../../shared";
+import { currentViewportMode, shortcut } from "../../shared";
 import { calendarDay } from "../../shared/calendarDay";
 import { uid } from "../../shared/id";
 import { BookDocument } from "./BookDocument";
@@ -93,11 +94,7 @@ export function TextWorkspace({
   canRedo = false,
   onSave,
   onOpenWritingGoals,
-  viewportMode = window.innerWidth < 720
-    ? "compact"
-    : window.innerWidth < 1100
-      ? "regular"
-      : "wide",
+  viewportMode = currentViewportMode(),
   binderOpen: controlledBinderOpen,
   onBinderOpen,
   inspectorOpen: controlledInspectorOpen,
@@ -121,14 +118,17 @@ export function TextWorkspace({
   const [initialSessionState] = useState(() =>
     targetId || textSearch ? null : (sessionState ?? null),
   );
+  const [titleFocusChapterId, setTitleFocusChapterId] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [lastDeletedId, setLastDeletedId] = useState("");
   const [localChapterFilter, setLocalChapterFilter] = useState<"all" | "in-book" | "set-aside">(
     "all",
   );
-  const [localBinderOpen, setLocalBinderOpen] = useState(() => window.innerWidth >= 720);
-  const [localInspectorOpen, setLocalInspectorOpen] = useState(() => window.innerWidth >= 1100);
+  const [localBinderOpen, setLocalBinderOpen] = useState(() => currentViewportMode() !== "compact");
+  const [localInspectorOpen, setLocalInspectorOpen] = useState(
+    () => currentViewportMode() === "wide",
+  );
   const [pdfState, setPdfState] = useState<"idle" | "loading" | "error">("idle");
   const [pdfFailure, setPdfFailure] = useState<
     "bookPdfError" | "bookPdfSandboxError" | "bookPdfTimeoutError" | "bookPdfBusyError"
@@ -350,12 +350,13 @@ export function TextWorkspace({
   const addChapter = () => {
     const chapter = {
       id: uid("c"),
-      title: t("newChapterTitle").replace("{n}", String(chapters.length + 1)),
+      title: "",
       body: "",
       note: "",
     };
     commitStructure(addChapterItem(structure, chapter.id, uid("tree")), [chapter]);
     setCurrentId(chapter.id);
+    setTitleFocusChapterId(chapter.id);
   };
   const removeChapter = () => {
     if (!current) return;
@@ -381,7 +382,7 @@ export function TextWorkspace({
     runExport(
       saveTextFile(
         quiltorClient.platform,
-        `Quiltor-Manuskript-${new Date().toISOString().slice(0, 10)}.md`,
+        `${t("fileManuscript")}-${new Date().toISOString().slice(0, 10)}.md`,
         bookChapters
           .map(
             (chapter) =>
@@ -393,11 +394,18 @@ export function TextWorkspace({
     );
   const printBook = async () => {
     setPdfState("loading");
+    setExportError("");
     try {
       await onSave?.();
       await quiltorClient.application.documents.bookPdf();
       setPdfState("idle");
     } catch (error) {
+      // The PDF was made and only its file failed: that reason is already worded.
+      if (error instanceof FileSaveError) {
+        setExportError(error.message);
+        setPdfState("idle");
+        return;
+      }
       const code = (error as { code?: unknown } | null)?.code;
       setPdfFailure(
         code === "pdf.sandbox_unavailable"
@@ -555,6 +563,13 @@ ${markdownBody(current.body, current.marks)}
       selectedIssue={writing.selectedIssue}
       grammarPhase={writing.grammarPhase}
       grammarError={writing.grammarError}
+      style={writing.style}
+      onRevealIssue={({ from, to }) => {
+        // On a small screen the control column lies over the text.
+        if (viewportMode === "compact") setInspectorOpen(false);
+        requestAnimationFrame(() => writing.editor.current?.reveal(from, to));
+      }}
+      onStyleSettings={(patch) => update((latest) => ({ ...latest, ...patch }))}
       ambiguousMentions={writing.ambiguousMentions}
       symbolPicker={writing.symbolPicker}
       onSymbolPicker={writing.setSymbolPicker}
@@ -569,6 +584,9 @@ ${markdownBody(current.body, current.marks)}
       onApplyIssue={writing.applyIssue}
       onGrammarMode={(grammarMode) =>
         update((latest) => ({ ...latest, language: "de-DE", grammarMode }))
+      }
+      onGrammarGroupsOff={(grammarGroupsOff) =>
+        update((latest) => ({ ...latest, grammarGroupsOff }))
       }
       onInsertEntity={writing.insertEntity}
       onResolveAmbiguous={writing.resolveAmbiguous}
@@ -671,7 +689,7 @@ ${markdownBody(current.body, current.marks)}
                 editorRef={writing.editor}
                 figures={figures}
                 vocabulary={writing.vocabulary}
-                grammarIssues={writing.grammarIssues}
+                issues={writing.markedIssues}
                 held={
                   writing.heldSelection
                     ? { from: writing.heldSelection.from, to: writing.heldSelection.to }
@@ -699,7 +717,6 @@ ${markdownBody(current.body, current.marks)}
                   previousChapter
                     ? {
                         id: previousChapter.id,
-                        number: currentPosition,
                         title: previousChapter.title,
                       }
                     : undefined
@@ -708,11 +725,12 @@ ${markdownBody(current.body, current.marks)}
                   nextChapter
                     ? {
                         id: nextChapter.id,
-                        number: currentPosition + 2,
                         title: nextChapter.title,
                       }
                     : undefined
                 }
+                titleFocusChapterId={titleFocusChapterId}
+                onTitleFocused={() => setTitleFocusChapterId("")}
                 onCreateChapter={addChapter}
                 onNavigateChapter={setCurrentId}
                 onUpdateTitle={(title) => updateCurrent({ title })}
@@ -778,10 +796,7 @@ ${markdownBody(current.body, current.marks)}
       {deleteOpen && current && (
         <ConfirmDialog
           title={t("deleteChapter")}
-          description={t("deleteChapterDescription").replace(
-            "{title}",
-            current.title || t("untitled"),
-          )}
+          description={t("deleteChapterDescription", { title: current.title || t("untitled") })}
           confirmLabel={t("deleteChapter")}
           supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}

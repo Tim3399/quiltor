@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGpuWatch, GPU_SILENT } from "./gpuReturn";
-import { createModelStore, DOWNLOAD_SILENCE_MS, LOAD_SILENCE_MS, LOAD_SILENT } from "./modelStore";
+import {
+  createModelStore,
+  DOWNLOAD_SILENCE_MS,
+  DOWNLOAD_SILENT,
+  LOAD_SILENCE_MS,
+  LOAD_SILENT,
+} from "./modelStore";
 import {
   ANSWER_NOT_DONE,
   createWebllmExecutor,
@@ -193,7 +199,8 @@ describe("a model load that never answers (F-576s6-1)", () => {
     expect(ticket.at).toBeLessThan(270_000);
     // Tried once more, and both given up.
     expect(signals.map((signal) => signal?.aborted)).toEqual([true, true]);
-    expect(store.getState()).toEqual({ phase: "error", message: LOAD_SILENT });
+    // The model lies on the device, so it may be asked again (T-288).
+    expect(store.getState()).toEqual({ phase: "error", message: LOAD_SILENT, onDevice: true });
 
     load.mockImplementation(async () => freshEngine());
     const next = watched(executor.execute(PAYLOAD, live(), { answerBySeconds: 300 }));
@@ -246,8 +253,8 @@ describe("a model load that never answers (F-576s6-1)", () => {
     await vi.advanceTimersByTimeAsync(DOWNLOAD_SILENCE_MS - 1);
     expect(loaded.answer).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
-    expect(loaded.answer).toEqual(new Error(LOAD_SILENT));
-    expect(store.getState()).toEqual({ phase: "error", message: LOAD_SILENT });
+    expect(loaded.answer).toEqual(new Error(DOWNLOAD_SILENT));
+    expect(store.getState()).toEqual({ phase: "error", message: DOWNLOAD_SILENT });
   });
 
   it("ends the load's worker, so nothing goes on behind it", async () => {

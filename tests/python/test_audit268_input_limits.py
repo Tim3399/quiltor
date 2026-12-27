@@ -46,7 +46,7 @@ class GrammarLimitTests(GrammarHarness):
         entered = threading.Event()
         release = threading.Event()
 
-        def slow_check(language, text, words):
+        def slow_check(language, text, *_settings):
             entered.set()
             release.wait(10)
             return OK_RESULT

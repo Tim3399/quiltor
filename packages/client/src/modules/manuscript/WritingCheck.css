@@ -1,0 +1,45 @@
+.grammar-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+}
+.grammar-status {
+  min-width: 0;
+  font-size: var(--font-size-metadata-legacy-compact);
+}
+.grammar-issues {
+  display: grid;
+  gap: var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.grammar-issues li {
+  overflow: hidden;
+}
+.grammar-issue-row {
+  width: 100%;
+  border-radius: var(--radius);
+}
+.grammar-issue-row[data-selected="true"] {
+  background: var(--selection-surface);
+}
+.grammar-issue-detail {
+  display: grid;
+  gap: var(--space-8);
+  padding: var(--space-10);
+  border-top: 1px solid var(--line);
+}
+.grammar-issue-detail p {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-body-compact);
+}
+.writing-rules {
+  display: grid;
+  gap: var(--space-10);
+}
+.grammar-rules__note {
+  margin: 0;
+  font-size: var(--font-size-body-compact);
+}

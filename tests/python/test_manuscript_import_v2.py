@@ -303,6 +303,63 @@ class ManuscriptImportV2RepositoryTests(unittest.TestCase):
         self.assertEqual(worlds.list("alice"), [])
         self.assertEqual(list(self.paths.worlds.glob("*.sqlite3")), [])
 
+    def test_a_staged_chapter_or_source_that_changed_is_not_published(self):
+        payload = b"eins\n\nzwei"
+        preview = self.repository.preview_v2("Roman.txt", payload)
+        original_load = manuscript.load
+
+        def drop_last_chapter(loaded):
+            # With its item in the structure, or the document is refused before it is compared.
+            dropped = loaded["chapters"].pop()["id"]
+            structure = loaded["structure"]
+            structure["items"] = [
+                item for item in structure["items"] if item.get("chapterId") != dropped
+            ]
+
+        changes = {
+            "title": lambda loaded: loaded["chapters"][0].update(title="Anders"),
+            "body": lambda loaded: loaded["chapters"][0].update(body="anders"),
+            "marks": lambda loaded: loaded["chapters"][0].update(
+                marks=[{"from": 0, "to": 1, "kind": "bold"}]
+            ),
+            "chapters": drop_last_chapter,
+            "importSource": lambda loaded: loaded["importSource"].update(fileName="Anders.txt"),
+        }
+
+        def publish():
+            return self.repository.publish_v2(
+                "Roman.txt",
+                payload,
+                preview["sourceSha256"],
+                preview["title"],
+                import_chapters(preview),
+                [],
+                str(uuid.uuid4()),
+                "alice",
+            )
+
+        for name, change in changes.items():
+
+            def changed_load(path=None, change=change):
+                loaded = original_load(path)
+                change(loaded)
+                return loaded
+
+            with (
+                self.subTest(name),
+                patch(
+                    "quiltor.infrastructure.persistence.manuscript_import.manuscript.load",
+                    side_effect=changed_load,
+                ),
+            ):
+                with self.assertRaises(ManuscriptPublicationFailed) as failed:
+                    publish()
+                self.assertEqual(
+                    str(failed.exception.__cause__), "Staged manuscript did not round trip."
+                )
+        self.assertEqual(list(self.paths.worlds.glob("*.sqlite3")), [])
+        self.assertTrue(publish()["id"])
+
     def test_v2_provenance_survives_save_and_portable_transfer(self):
         payload = b"eins\n\nzwei"
         preview = self.repository.preview_v2("Roman.txt", payload)

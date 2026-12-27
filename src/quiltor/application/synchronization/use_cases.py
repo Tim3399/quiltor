@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import threading
 import uuid
 from collections.abc import Callable
@@ -21,8 +19,8 @@ from quiltor.application.backups import (
     RemoteBackupGateway,
     SnapshotHistory,
     WorldBackupContext,
-    remote_stock,
 )
+from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES, remote_kind
 from quiltor.application.document_wire_v1 import (
     DocumentKind,
     InvalidDocumentWireV1,
@@ -37,6 +35,7 @@ from quiltor.application.synchronization.errors import (
 )
 from quiltor.application.synchronization.ports import SyncStateStore
 from quiltor.application.worlds import WorldRepository
+from quiltor.domain.canonical_json import canonical_digest
 from quiltor.domain.json_values import as_object
 
 # The caller's lock around the active world, such as the HTTP host's `threading.RLock`.
@@ -121,18 +120,16 @@ class SynchronizationUseCases:
         )
 
     def fingerprint(self, context: WorldBackupContext) -> str:
-        material = {
-            "title": context.title,
-            "manuscript": self._documents.load("manuscript", context.database),
-            "figures": self._documents.load("figures", context.database),
-            "storyboards": self._documents.load("storyboards", context.database),
-            # Image ids are SHA-256 digests of their complete bytes.
-            "images": self._documents.image_digests(context.database),
-        }
-        encoded = json.dumps(
-            material, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-        ).encode("utf-8")
-        return hashlib.sha256(encoded).hexdigest()
+        return canonical_digest(
+            {
+                "title": context.title,
+                "manuscript": self._documents.load("manuscript", context.database),
+                "figures": self._documents.load("figures", context.database),
+                "storyboards": self._documents.load("storyboards", context.database),
+                # Image ids are SHA-256 digests of their complete bytes.
+                "images": self._documents.image_digests(context.database),
+            }
+        )
 
     def removing_images(
         self, context: WorldBackupContext, remove: Callable[[], int]
@@ -578,7 +575,7 @@ class SynchronizationUseCases:
         _documents, cached_blobs, target_fingerprint = self._validated_remote_documents(
             context, entry, authorization
         )
-        kind = remote_stock.remote_kind(self._remote, context, entry, authorization)
+        kind = remote_kind(self._remote, self._history, context, entry, authorization)
         # Recheck before any local mutation. A newer remote head must be surfaced,
         # while the selected immutable snapshot remains available for preview.
         current_head = self._remote.sync_head(context, authorization)
@@ -801,7 +798,7 @@ class SynchronizationUseCases:
             except BackupContractError as exc:
                 # A file the server sent wrong or not at all is the server's fault, as on a
                 # restore (server_content); a local cause keeps its own error (F-538-4).
-                if exc.code in remote_stock.SERVER_CONTENT_CODES:
+                if exc.code in SERVER_CONTENT_CODES:
                     raise SyncGatewayFailure("sync.unavailable", status=502) from exc
                 raise
             # Migrate before reading, as a local restore does (sqlite/restore.py). The pull

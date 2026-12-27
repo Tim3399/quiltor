@@ -3,16 +3,16 @@ import {
   BookOpen,
   Download,
   Ellipsis,
-  Redo2,
-  Undo2,
   FilePlus2,
   Focus,
   History as HistoryIcon,
   PanelLeft,
   PanelRight,
   Printer,
+  Redo2,
   Replace,
   Target,
+  Undo2,
 } from "lucide-react";
 import {
   DropdownMenu,

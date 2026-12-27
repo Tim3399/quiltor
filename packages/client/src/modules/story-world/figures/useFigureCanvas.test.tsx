@@ -33,6 +33,7 @@ function setup(
     shown: state,
     selected: null,
   },
+  onSelectNode: (id: string) => void = vi.fn(),
 ) {
   return renderHook(
     ({ shown, selected }) =>
@@ -46,7 +47,8 @@ function setup(
         journeyOverlayOpen: false,
         relationshipsVisible: true,
         selectedEdgeId: null,
-        onSelectNode: vi.fn(),
+        onSelectNode,
+        onDeselectNode: vi.fn(),
         onSelectEdge: vi.fn(),
         onStopConnecting: vi.fn(),
         onEnsureRelationshipsVisible: vi.fn(),
@@ -167,6 +169,88 @@ describe("useFigureCanvas", () => {
       act(() => result.current.onNodesChange([{ id: "b", type: "select", selected: true }]));
       rerender({ shown: state, selected: bela });
       expect(ringed(result.current.nodes)).toEqual(["a", "b"]);
+    });
+  });
+
+  describe("a drop chooses no figure (F-393s3-1)", () => {
+    const [ada] = state.nodes;
+    const ringed = (nodes: FigureFlowNode[]) =>
+      nodes.filter((node) => node.selected).map((node) => node.id);
+    /** React Flow selects the card under the pointer alone when its drag begins. */
+    const dragBela = (selected: FigureNode | null, onSelectNode?: (id: string) => void) => {
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+      const { result } = setup(vi.fn(), { shown: state, selected }, onSelectNode);
+      act(() =>
+        result.current.onNodesChange([
+          { id: "a", type: "select", selected: false },
+          { id: "b", type: "select", selected: true },
+        ]),
+      );
+      return result;
+    };
+
+    it.each([
+      ["the one the inspector shows", ada, ["a"]],
+      ["none, where no figure is chosen", null, []],
+    ])("the ring goes back to %s", (_name, selected, ring) => {
+      const result = dragBela(selected);
+      act(() => result.current.onNodeDragStop(dragEnd("b", 30, 40)));
+      expect(ringed(result.current.nodes)).toEqual(ring);
+    });
+
+    it("the ring goes back where a second finger ends the drag (F-393s4-1)", () => {
+      const result = dragBela(ada);
+      // React Flow reports the end of such a drag as a change alone.
+      act(() =>
+        result.current.onNodesChange([
+          { id: "b", type: "position", position: { x: 30, y: 40 }, dragging: false },
+        ]),
+      );
+      expect(ringed(result.current.nodes)).toEqual(["a"]);
+    });
+
+    it("the inspector goes on when the drag took its card out of several (F-393s4-1)", () => {
+      // Both were chosen; pressing Ada with Command took her out before the pointer slipped.
+      const onSelectNode = vi.fn();
+      const result = dragBela(ada, onSelectNode);
+      const dragged = [dragEnd("a", 0, 0), dragEnd("b", 100, 0)];
+      act(() => result.current.onNodeDragStop(dragged[0], dragged));
+      expect(onSelectNode).toHaveBeenCalledExactlyOnceWith("b");
+      expect(ringed(result.current.nodes)).toEqual(["b"]);
+    });
+
+    it("the inspector goes on when the card was taken out and let go at once (F-393s5-1)", () => {
+      const onSelectNode = vi.fn();
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+      const { result } = setup(vi.fn(), { shown: state, selected: ada }, onSelectNode);
+      act(() => result.current.onNodesChange([{ id: "b", type: "select", selected: true }]));
+      const dragged = [dragEnd("a", 0, 0), dragEnd("b", 100, 0)];
+      // Movement and release in one batch: the board has not rendered in between.
+      act(() => {
+        result.current.onNodesChange([{ id: "a", type: "select", selected: false }]);
+        result.current.onNodeDragStop(dragged[0], dragged);
+      });
+      expect(onSelectNode).toHaveBeenCalledExactlyOnceWith("b");
+      expect(ringed(result.current.nodes)).toEqual(["b"]);
+    });
+
+    it("cards dragged together open no inspector where none was open (F-393s7-1)", () => {
+      const onSelectNode = vi.fn();
+      const result = dragBela(null, onSelectNode);
+      act(() => result.current.onNodesChange([{ id: "a", type: "select", selected: true }]));
+      const dragged = [dragEnd("b", 30, 40), dragEnd("a", 10, 20)];
+      act(() => result.current.onNodeDragStop(dragged[0], dragged));
+      expect(onSelectNode).not.toHaveBeenCalled();
+    });
+
+    it("cards dragged together stay selected", () => {
+      const onSelectNode = vi.fn();
+      const result = dragBela(ada, onSelectNode);
+      act(() => result.current.onNodesChange([{ id: "a", type: "select", selected: true }]));
+      const dragged = [dragEnd("b", 30, 40), dragEnd("a", 10, 20)];
+      act(() => result.current.onNodeDragStop(dragged[0], dragged));
+      expect(ringed(result.current.nodes)).toEqual(["a", "b"]);
+      expect(onSelectNode).not.toHaveBeenCalled();
     });
   });
 

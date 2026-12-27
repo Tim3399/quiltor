@@ -125,10 +125,10 @@ export function createBackupHttpGateway(state: HttpApplicationState): BackupGate
   return {
     status: async () =>
       backupStatus(await requestJson<BackupStatusWireV1>(withWorldQuery(state, "/api/backup"))),
-    saveSnapshot: async (message, upload, { nameExisting } = {}) => {
+    saveSnapshot: async (message: string, upload: boolean) => {
       const wire = await postJson<unknown>(
         "/api/backup",
-        withWorldBody(state, { message, push: upload, ...(nameExisting && { nameExisting }) }),
+        withWorldBody(state, { message, push: upload }),
       );
       return snapshotResult(wire);
     },

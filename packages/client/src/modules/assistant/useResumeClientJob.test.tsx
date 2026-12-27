@@ -1,8 +1,8 @@
-import { de } from "../../../../../locales/de";
-import en from "../../../../../locales/en";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { de } from "../../../../../locales/de";
+import en from "../../../../../locales/en";
 import { ApplicationGatewayError, quiltorClient, type RelayNext } from "../../platform";
 import { CapabilitiesProvider, type InstanceCapabilities } from "../../shared/capabilities";
 import type { AssistantEntry } from "./conversationTypes";
@@ -130,6 +130,7 @@ function mount(initial: InstanceCapabilities | null = KNOWN) {
     () =>
       useAssistantConversation({
         worldId: "welt",
+        figures: { nodes: [], edges: [] },
         forcedChapterIds: [],
         onApply: () => ({ appliedIndices: [], skipped: [] }),
         onBeforeSend: async () => {},

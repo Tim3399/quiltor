@@ -126,6 +126,10 @@ class WorldUseCases:
         with self._observer.observe("persistence", "purge_damaged_world"):
             return self._worlds.purge_damaged(world_id, owner_sub)
 
+    def is_gone(self, world_id: str) -> bool:
+        """Whether no file of the world is left, in the trash or put aside included."""
+        return self._worlds.is_gone(world_id)
+
     def assign_owner(self, world_id: str, owner_sub: str) -> None:
         self._worlds.assign_owner(world_id, owner_sub)
 

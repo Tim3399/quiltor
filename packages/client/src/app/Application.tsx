@@ -354,9 +354,10 @@ export function App() {
             manuscript,
             figures,
             storyboards,
+            untitled: t("untitled"),
           })
         : new Map(),
-    [figures, manuscript, storyboards],
+    [figures, manuscript, storyboards, t],
   );
   const openNoteReference = useCallback(
     (target: Parameters<typeof workspaceTargetForReference>[0]) => {
@@ -1318,7 +1319,7 @@ export function App() {
                       // The code was not accepted: the page below is the way left.
                     }
                   }
-                  quiltorClient.platform.externalNavigation.open(loginUrl(locale));
+                  void quiltorClient.platform.externalNavigation.open(loginUrl(locale));
                 })();
               }}
               onRecover={() => setRecoveryFamily(activeSaveFamily)}

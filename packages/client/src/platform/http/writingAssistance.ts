@@ -1,6 +1,8 @@
+import { randomId } from "../../shared/id";
 import type { WritingAssistanceGateway } from "../application";
 import {
   decodeGrammarCheckV1,
+  decodeStyleCheckV1,
   decodeWritingAssistanceLookupV1,
   decodeWritingAssistanceStatusV1,
   type GrammarCheckWireV1,
@@ -33,16 +35,20 @@ export function createWritingAssistanceHttpGateway(): WritingAssistanceGateway {
         "/api/writing-assistance/grammar/install",
         {},
       ),
-    checkGrammar: async (text, customWords, signal) =>
-      decodeGrammarCheckV1(
-        await requestJson<GrammarCheckWireV1>("/api/writing-assistance/check", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", [GRAMMAR_TAB_HEADER]: grammarTabId },
-          body: JSON.stringify({ language: "de-DE", text, customWords }),
-          signal,
-        }),
-      ),
+    checkGrammar: async (text, customWords, groupsOff, signal) =>
+      decodeGrammarCheckV1(await postCheck("check", { text, customWords, groupsOff }, signal)),
+    checkStyle: async (text, { groupsOff, thresholds }, signal) =>
+      decodeStyleCheckV1(await postCheck("style", { text, groupsOff, thresholds }, signal)),
   };
+}
+
+function postCheck(run: "check" | "style", payload: object, signal?: AbortSignal) {
+  return requestJson<GrammarCheckWireV1>(`/api/writing-assistance/${run}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [GRAMMAR_TAB_HEADER]: grammarTabId },
+    body: JSON.stringify({ language: "de-DE", ...payload }),
+    signal,
+  });
 }
 
 /** The header that names this tab to the grammar check (F-268-28). */
@@ -51,11 +57,5 @@ export const GRAMMAR_TAB_HEADER = "X-Quiltor-Tab";
 // The server lets only the newest check of a session and tab count. Each tab names itself
 // once, in memory only: sessionStorage would be copied into a duplicated tab, which would then
 // share the key again. The id is a key and nothing more; the server trusts nothing about it.
-function newTabId(): string {
-  const random = globalThis.crypto;
-  if (typeof random?.randomUUID === "function") return random.randomUUID();
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-}
-
 /** This tab's id for the grammar check. */
-export const grammarTabId = newTabId();
+export const grammarTabId = randomId();

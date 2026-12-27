@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import uuid
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
 from quiltor.application.backups.before_restore import adopt_mirrors, keep_before_restore
 from quiltor.application.backups.errors import (
-    BackupSnapshotNotFound,
     RestoreAlreadyDone,
 )
 from quiltor.application.backups.ports import (
@@ -26,6 +26,7 @@ from quiltor.application.backups.types import (
     RestoreRequest,
     WorldBackupContext,
 )
+from quiltor.application.backups.version_restore import restore_from_history
 from quiltor.application.documents.ports import DocumentRepository
 from quiltor.application.documents.types import DocumentLocation
 from quiltor.application.telemetry import UseCaseObserver
@@ -127,10 +128,6 @@ class BackupUseCases:
         with self._observer.observe("backup", "commit"):
             return self._history.commit(context, message, push, authorization)
 
-    def name_newest(self, context: WorldBackupContext, name: str) -> None:
-        """For a state that is already kept: `commit` then writes nothing and drops the name."""
-        self._history.name_newest(context, name)
-
     def default_endpoint(self) -> str:
         return self._remote.default_endpoint()
 
@@ -154,13 +151,22 @@ class BackupUseCases:
         request_key: str | None = None,
         *,
         stock: RemoteStock | None = None,
+        restored: list[tuple[WorldBackupContext, dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
         """`stock` (from `prepare_remote`) restores without the network; without it the list
-        and the files are fetched here, and `authorization` is needed."""
+        and the files are fetched here, and `authorization` is needed. `restored` is then told
+        which version was taken over, for `adopt_remote_label`."""
         with self._observer.observe("backup", "restore_remote"):
             try:
                 return self._restore_remote(
-                    world_id, owner_sub, snapshot_id, endpoint, authorization, request_key, stock
+                    world_id,
+                    owner_sub,
+                    snapshot_id,
+                    endpoint,
+                    authorization,
+                    request_key,
+                    stock,
+                    restored,
                 )
             except RestoreAlreadyDone as done:
                 return self._remote_answer(world_id, owner_sub, done.receipt)
@@ -181,6 +187,7 @@ class BackupUseCases:
         authorization: BackupAuthorization | None,
         request_key: str | None,
         stock: RemoteStock | None = None,
+        restored: list[tuple[WorldBackupContext, dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
         database = self._worlds.paths_for(world_id).documents.database
         what = restore_what("server", snapshot_id)
@@ -225,10 +232,27 @@ class BackupUseCases:
                 ),
             )
         self._history.adopt_label(context, entry, kind)
+        if stock is None and restored is not None:
+            restored.append((context, entry))
         # Derived files; what fails here is written when the world is opened.
         with contextlib.suppress(Exception):  # the authoritative restore already committed
             self._worlds.refresh_mirrors(world_id)
         return {**answer, "title": entry.get("title", "")}
+
+    def adopt_remote_label(
+        self,
+        context: WorldBackupContext,
+        entry: dict[str, Any],
+        authorization: BackupAuthorization,
+        locked: AbstractContextManager[Any],
+    ) -> None:
+        """Ask who named a restored version and record it. It waits for the endpoint, so the
+        caller holds no lock; `locked` is taken for the writing alone (T-163)."""
+        kind = self._versions.kind(context, entry, authorization)
+        with locked:
+            # Removed for good meanwhile: writing would bring its history folder back.
+            if self._documents.exists(context.database):
+                self._history.adopt_label(context, entry, kind)
 
     def prepare_remote(
         self, context: WorldBackupContext, snapshot_id: str, authorization: BackupAuthorization
@@ -254,59 +278,22 @@ class BackupUseCases:
         request_key: str | None = None,
         promote: bool = False,
     ) -> dict[str, Any]:
-        """Put a version from the world's own local history back in place.
-
-        Shaped like _restore_remote without the endpoint: the current state is kept
-        as "Before restore" first, so the author can go back, and every blob comes
-        from the local store (`fetch=None`). A missing blob fails before the swap.
-        """
+        """See `restore_from_history`."""
         with self._observer.observe("backup", "restore_version"):
-            what = restore_what("version", revision_id)
-            receipt, previous_revisions = self._repeats.begin(
-                location.database, request_key, what, owner_sub
+            return restore_from_history(
+                self._history,
+                self._local,
+                self._worlds,
+                self._documents,
+                self._repeats,
+                context,
+                location,
+                world_id,
+                owner_sub,
+                revision_id,
+                request_key,
+                promote,
             )
-            if receipt is not None:
-                return dict(receipt.answer)
-            entry = next(
-                (
-                    candidate
-                    for candidate in reversed(self._history.entries(context))
-                    if revision_id and candidate["id"] == revision_id
-                ),
-                None,
-            )
-            if entry is None:
-                raise BackupSnapshotNotFound(params={"operation": "restore_version"})
-            if self._documents.exists(location.database):
-                keep_before_restore(self._history, self._local, context, location)
-            answer = restore_answer(entry)
-            request = RestoreRequest(request_key, what, answer, promote) if request_key else None
-            adopt_mirrors(self._local, location)
-            try:
-                self._history.restore(
-                    context,
-                    entry,
-                    fetch=None,
-                    prepare=lambda staged: self._worlds.prepare_restore(
-                        staged,
-                        owner_sub,
-                        previous_revisions,
-                        uuid.uuid4().hex,
-                        location.database,
-                        request,
-                        keep_writing_days=True,
-                    ),
-                    guard=lambda database: self._worlds.check_restore_target(
-                        database, owner_sub, previous_revisions, request
-                    ),
-                )
-            except RestoreAlreadyDone as done:
-                return dict(done.receipt.answer)
-            try:
-                refreshed = self._worlds.refresh_mirrors(world_id)
-            except Exception:  # noqa: BLE001 - the authoritative restore already committed
-                refreshed = False
-            return answer if refreshed else {**answer, "warnings": ["backup.mirror_failed"]}
 
     def login_status(self, endpoint: str) -> dict[str, Any]:
         return self._login.status(endpoint)

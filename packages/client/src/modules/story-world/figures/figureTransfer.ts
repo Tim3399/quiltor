@@ -127,7 +127,7 @@ export function serializeFigureProfiles(state: FigureState, t: Translate): strin
 export function saveFigureState(state: FigureState, t: Translate): Promise<void> {
   return saveTextFile(
     quiltorClient.platform,
-    `quiltor-figuren-${new Date().toISOString().slice(0, 10)}.json`,
+    `${t("fileFigures")}-${new Date().toISOString().slice(0, 10)}.json`,
     serializeFigureState(state),
     t("exportFailed"),
     "application/json",
@@ -137,7 +137,7 @@ export function saveFigureState(state: FigureState, t: Translate): Promise<void>
 export function saveFigureProfiles(state: FigureState, t: Translate): Promise<void> {
   return saveTextFile(
     quiltorClient.platform,
-    `Quiltor-Steckbriefe-${new Date().toISOString().slice(0, 10)}.md`,
+    `${t("fileProfiles")}-${new Date().toISOString().slice(0, 10)}.md`,
     serializeFigureProfiles(state, t),
     t("exportFailed"),
   );

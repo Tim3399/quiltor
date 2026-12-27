@@ -137,6 +137,11 @@
     "grammarMode": "manual",
     "words": ["Gezeitenarchiv", { "w": "Arcène", "d": "Ort" }],
     "activeSymbols": ["„", "“", "…"],
+    "grammarGroupsOff": ["punctuation"],
+    "styleGroupsOff": ["passive"],
+    "styleWords": ["plötzlich"],
+    "styleIgnoredWords": ["eben", "nun ja"],
+    "styleThresholds": { "longSentence": 30 },
     "writingGoal": {
       "wordTarget": 80000,
       "dailyWords": 500,

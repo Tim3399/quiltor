@@ -5,6 +5,7 @@ import {
   type FitViewOptions,
   type NodeChange,
   type ReactFlowInstance,
+  useStoreApi,
   useUpdateNodeInternals,
   type Viewport,
 } from "@xyflow/react";
@@ -65,6 +66,7 @@ export type UseFigureCanvasOptions = {
   relationshipsVisible: boolean;
   selectedEdgeId: string | null;
   onSelectNode: (id: string) => void;
+  onDeselectNode: () => void;
   onSelectEdge: (id: string) => void;
   onStopConnecting: () => void;
   onEnsureRelationshipsVisible: () => void;
@@ -73,7 +75,9 @@ export type UseFigureCanvasOptions = {
 
 export type FigureCanvasController = {
   nodes: FigureFlowNode[];
+  /** None of them is marked as selected: that is `selectedEdgeId`. */
   edges: Edge[];
+  selectedEdgeId: string | null;
   zoomTier: SemanticZoomTier;
   /** The zoom the cards are sized for; the tier above is read from it (T-372). */
   nodeZoom: BoardZoom;
@@ -92,7 +96,11 @@ export type FigureCanvasController = {
   onInit: (instance: ReactFlowInstance<FigureFlowNode, Edge>) => void;
   onMove: (viewport: Viewport) => void;
   onNodesChange: (changes: NodeChange<FigureFlowNode>[]) => void;
-  onNodeDragStop: (node: FigureFlowNode) => void;
+  onNodeClick: (node: FigureFlowNode) => void;
+  /** Enter, Space or Escape on the focused card, once React Flow has changed the selection. */
+  onNodeKey: (id: string, key: "Enter" | " " | "Escape") => void;
+  /** `dragged` are all cards the drag moved, the one under the pointer among them. */
+  onNodeDragStop: (node: FigureFlowNode, dragged?: readonly FigureFlowNode[]) => void;
 };
 
 export function useFigureCanvas({
@@ -106,6 +114,7 @@ export function useFigureCanvas({
   relationshipsVisible,
   selectedEdgeId,
   onSelectNode,
+  onDeselectNode,
   onSelectEdge,
   onStopConnecting,
   onEnsureRelationshipsVisible,
@@ -118,6 +127,7 @@ export function useFigureCanvas({
   const [nodeZoom] = useState(createBoardZoom);
   const flow = useRef<ReactFlowInstance<FigureFlowNode, Edge> | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
+  const store = useStoreApi();
   const cornerFitOptions = useCornerFitOptions(figureCardsAtZoom);
   const fitViewOptions = useMemo(() => cornerFitOptions(FIT_PADDING), [cornerFitOptions]);
   // Writable: commitNodePositions and alignAllNodes move it ahead to the value they hand to
@@ -147,7 +157,7 @@ export function useFigureCanvas({
   // written from the board's own zoom (nodeZoom), so a step of the wheel inside a tier renders
   // neither a card nor the board (T-372). The tier reaches the cards through the canvas: a new
   // tier keeps these nodes, their measured sizes and the edges between them (T-393).
-  const derivedNodes = useMemo(() => createFigureFlowNodes(state.nodes), [state.nodes]);
+  const derivedNodes = useMemo(() => createFigureFlowNodes(state.nodes, t), [state.nodes, t]);
   // Read only, by the derivedNodes effect below.
   const nodeContextRef = useLatest({ timeline, activeMomentId, guestsByPlace });
   const [nodes, setFlowNodes] = useState<FigureFlowNode[]>(() =>
@@ -179,6 +189,50 @@ export function useFigureCanvas({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- as above: the ring is part of the nodes React Flow writes to, and it has to be laid over the current ones
     setFlowNodes((current) => selectOnly(current, selectedId));
   }, [selectedId]);
+  // Moved ahead by onNodesChange: a click, a key and the end of a drag ask for the ring before the
+  // change React Flow made just then is rendered (F-393s5-1).
+  const shownRef = useLatest(nodes);
+  const ringed = () => shownRef.current.filter((node) => node.selected).map((node) => node.id);
+  /** The figure of the inspector is no longer ringed: another that is takes its place, or none. */
+  const followRing = () => {
+    const left = ringed();
+    const next = left.at(-1);
+    if (!selectedId || left.includes(selectedId)) return;
+    if (next) onSelectNode(next);
+    else onDeselectNode();
+  };
+  const onNodeClick = (node: FigureFlowNode) => {
+    // `node` is the card as it was before the click. A click with Command or Ctrl on a card that
+    // was selected takes it out, and React Flow has done so already (F-393s3-2).
+    if (!node.selected || !store.getState().multiSelectionActive) {
+      onSelectNode(node.id);
+    } else followRing();
+  };
+  const onNodeKey: FigureCanvasController["onNodeKey"] = (id, key) => {
+    const chosen = ringed().includes(id);
+    if (!chosen) followRing();
+    else if (key !== "Escape") onSelectNode(id);
+    else {
+      // React Flow selects a card that was not selected on Escape too. That chooses none.
+      const before = new Set(nodes.filter((node) => node.selected).map((node) => node.id));
+      setFlowNodes((current) =>
+        current.map((node) =>
+          !!node.selected === before.has(node.id)
+            ? node
+            : { ...node, selected: before.has(node.id) },
+        ),
+      );
+    }
+  };
+  // React Flow selects a card when its drag begins, and no click tells the workspace. A move
+  // chooses no figure, so the ring goes back to the one the inspector shows (F-393s3-1). Of
+  // several it may have taken that one out: a click with Command or Ctrl that slips a little is a
+  // drag. The inspector then goes on as after such a click (F-393s4-1).
+  const settleDragRef = useLatest((cards: number) => {
+    if (cards === 1) {
+      setFlowNodes((current) => selectOnly(current, selectedId));
+    } else followRing();
+  });
   // The timeline context is merged into the flow nodes React Flow already holds: onNodesChange
   // writes positions, dimensions and selection into `nodes`, and this update maps over those
   // current nodes. Deriving it during render would have to start from derivedNodes and lose what
@@ -193,11 +247,11 @@ export function useFigureCanvas({
 
   const relationshipEdges = useMemo(
     () =>
-      createRelationshipFlowEdges(state, timeline, activeMomentId, selectedEdgeId, {
+      createRelationshipFlowEdges(state, timeline, activeMomentId, {
         kinship: t("kinship"),
         temporal: t("temporalHistory"),
       }),
-    [state, timeline, activeMomentId, selectedEdgeId, t],
+    [state, timeline, activeMomentId, t],
   );
   const journeyEdges = useMemo(
     () =>
@@ -360,6 +414,8 @@ export function useFigureCanvas({
   const onNodesChange = useCallback(
     (changes: NodeChange<FigureFlowNode>[]) => {
       setFlowNodes((current) => applyNodeChanges(changes, current));
+      const chosen = changes.filter((change) => change.type === "select");
+      if (chosen.length) shownRef.current = applyNodeChanges(chosen, shownRef.current);
       // `dragging` is false for a move with the keys, and at the end of a drag: there for every
       // card of the selection, while onNodeDragStop names only the one under the pointer.
       const settled = new Map<string, Position>();
@@ -367,8 +423,11 @@ export function useFigureCanvas({
         if (change.type === "position" && change.dragging === false && change.position)
           settled.set(change.id, change.position);
       }
-      if (heldArrows.current.size === 0) commitNodePositions(settled);
-      else for (const [id, position] of settled) movedMeanwhile.current.set(id, position);
+      if (heldArrows.current.size === 0) {
+        commitNodePositions(settled);
+        // A second finger on the board ends a drag here alone, without onNodeDragStop.
+        if (settled.size > 0) settleDragRef.current(settled.size);
+      } else for (const [id, position] of settled) movedMeanwhile.current.set(id, position);
     },
     [commitNodePositions],
   );
@@ -428,6 +487,7 @@ export function useFigureCanvas({
   return {
     nodes,
     edges,
+    selectedEdgeId,
     zoomTier,
     nodeZoom,
     fitViewOptions,
@@ -452,6 +512,12 @@ export function useFigureCanvas({
       });
     },
     onNodesChange,
-    onNodeDragStop: (node) => commitNodePositions(new Map([[node.id, node.position]])),
+    onNodeClick,
+    onNodeKey,
+    onNodeDragStop: (node, dragged = [node]) => {
+      commitNodePositions(new Map([[node.id, node.position]]));
+      // A drag too short to move a card is reported here alone.
+      settleDragRef.current(dragged.length);
+    },
   };
 }
