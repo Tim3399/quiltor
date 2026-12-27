@@ -18,6 +18,18 @@ export interface ManuscriptEditorSessionState {
 
 export type ManuscriptChapterFilter = "all" | "in-book" | "set-aside";
 
+export type ManuscriptUpdate = (
+  next: (manuscript: Manuscript) => Manuscript,
+  options?: {
+    /** Void once another text was loaded. */
+    onlyInEpoch?: number;
+    /** The change is not the author's typing: an open editor shows it. */
+    replacesText?: boolean;
+    /** The change gets an undo step of its own. */
+    separateHistoryStep?: boolean;
+  },
+) => void;
+
 export interface TextWorkspaceProps {
   worldTitle?: string;
   /** False while the application is still loading the world's documents. Defaults to true. */
@@ -27,10 +39,7 @@ export interface TextWorkspaceProps {
   orphanedMentions?: number;
   onChange: (value: Manuscript) => void;
   /** Changes the manuscript as it is by then; void outside the given epoch. */
-  onUpdate?: (
-    next: (manuscript: Manuscript) => Manuscript,
-    options?: { onlyInEpoch?: number },
-  ) => void;
+  onUpdate?: ManuscriptUpdate;
   /** Counts the texts that came from outside the editor; see `useHistoryState`. */
   epoch?: number;
   onOpenEntity?: (target: { workspace: Workspace; id: string }) => void;
@@ -46,6 +55,9 @@ export interface TextWorkspaceProps {
   /** The text of a cited passage to open the chapter at (T-432). */
   passage?: string;
   openChapterTrashToken?: number;
+  /** Not 0: the shortcut or the palette asks for the replace bar. */
+  replaceRequest?: number;
+  onReplaceRequestTaken?: () => void;
   chapterFilter?: ManuscriptChapterFilter;
   onChapterFilter?: (filter: ManuscriptChapterFilter) => void;
   onUndo?: () => void;

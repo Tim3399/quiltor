@@ -161,6 +161,10 @@ export function App() {
   const [recoveryFamily, setRecoveryFamily] = useState<DocumentFamily | null>(null);
   const [chapterFilter, setChapterFilter] = useState<"all" | "in-book" | "set-aside">("all");
   const [openChapterTrashToken, setOpenChapterTrashToken] = useState(0);
+  // Asked for by the shortcut or the palette; 0 again once the manuscript has taken it.
+  const [replaceRequest, setReplaceRequest] = useState(0);
+  const openReplace = useCallback(() => setReplaceRequest((request) => request + 1), []);
+  const replaceRequestTaken = useCallback(() => setReplaceRequest(0), []);
   const [projectExportOpen, setProjectExportOpen] = useState(false);
   const [gettingStartedOpen, setGettingStartedOpen] = useState(false);
   const [mirrorWarnings, setMirrorWarnings] = useState<Record<DocumentFamily, boolean>>({
@@ -1177,11 +1181,23 @@ export function App() {
       overlays.close();
       if (workspace.execute(command)) return;
       if (command === "writing-goals") return overlays.open("goals");
+      if (command === "replace") {
+        // Not when it is open already: that would leave the focus mode.
+        if (workspace.workspace !== "text") workspace.selectWorkspace("text");
+        return openReplace();
+      }
       // The palette ids stay what they were; each now names a way into the versions dialog.
       const versions = versionsOptionsForCommand(command);
       if (versions) overlays.open("versions", versions);
     },
-    [overlays.close, overlays.open, workspace.execute],
+    [
+      openReplace,
+      overlays.close,
+      overlays.open,
+      workspace.execute,
+      workspace.selectWorkspace,
+      workspace.workspace,
+    ],
   );
 
   // A preview is neither synced nor versioned (§11.4.3): menu, palette and shortcut all follow this.
@@ -1201,6 +1217,7 @@ export function App() {
     redoFigures: figureHistory.redo,
     undoStoryboards: storyboardHistory.undo,
     redoStoryboards: storyboardHistory.redo,
+    openReplace,
     versionsAvailable,
   });
 
@@ -1376,6 +1393,8 @@ export function App() {
                   currentChapterId={currentChapterId}
                   onCurrentChapterId={setCurrentChapterId}
                   openChapterTrashToken={openChapterTrashToken}
+                  replaceRequest={replaceRequest}
+                  onReplaceRequestTaken={replaceRequestTaken}
                   chapterFilter={chapterFilter}
                   onChapterFilter={setChapterFilter}
                   versionsAvailable={versionsAvailable}

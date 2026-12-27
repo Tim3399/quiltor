@@ -108,6 +108,7 @@ wird derzeit nicht angeboten.
 | `Cmd/Ctrl + S`                     | Sofort speichern                  |
 | `Cmd/Ctrl + Shift + S`             | Versionen & Sicherungen           |
 | `Cmd/Ctrl + F` oder `Cmd/Ctrl + K` | Suchen & Befehle                  |
+| `Cmd + Shift + H` oder `Ctrl + H`  | Suchen und ersetzen im Manuskript |
 | `Cmd/Ctrl + Z`                     | Rückgängig                        |
 | `Cmd/Ctrl + Shift + Z`             | Wiederholen                       |
 | `Esc`                              | Fokus-/temporären Modus verlassen |

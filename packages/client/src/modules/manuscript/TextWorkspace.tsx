@@ -34,19 +34,22 @@ import { ManuscriptExportDialog } from "./ManuscriptExportDialog";
 import { ManuscriptInspector, type ManuscriptInspectorRegister } from "./ManuscriptInspector";
 import { ManuscriptToolbar } from "./ManuscriptToolbar";
 import { markdownBody } from "./marks";
-import type { Chapter, Manuscript, ManuscriptStructure } from "./model";
+import type { Chapter, ManuscriptStructure } from "./model";
 import { PrintPreviewWorkspace } from "./PrintPreviewWorkspace";
+import { splitLinkedHits } from "./replace";
+import { SearchReplaceBar } from "./SearchReplaceBar";
 import { SelectionActions } from "./SelectionActions";
 import { TermsSheet } from "./TermsSheet";
 import { moveChapterToTrash, restoreTrashedChapter } from "./trash";
 import { useChapterHistory } from "./useChapterHistory";
+import { useManuscriptReplace } from "./useManuscriptReplace";
 import { useManuscriptSearch } from "./useManuscriptSearch";
 import { usePassageTarget } from "./usePassageTarget";
 import { useWorkspaceSizing } from "./useWorkspaceSizing";
 import { useWritingAssistance } from "./useWritingAssistance";
 import { WorkspaceLayout } from "./WorkspaceLayout";
 import { WritingAidInspector } from "./WritingAidInspector";
-import type { TextWorkspaceProps } from "./workspaceTypes";
+import type { ManuscriptUpdate, TextWorkspaceProps } from "./workspaceTypes";
 import "./TextWorkspace.css";
 
 /** Whether the chapter already holds everything the patch would set. */
@@ -78,6 +81,8 @@ export function TextWorkspace({
   textSearch,
   passage,
   openChapterTrashToken = 0,
+  replaceRequest = 0,
+  onReplaceRequestTaken,
   chapterFilter: controlledChapterFilter,
   onChapterFilter,
   onUndo,
@@ -170,10 +175,8 @@ export function TextWorkspace({
   }
   // Every change is made from the state as it is, not as it was rendered: a text typed since
   // the last render must survive a note or a chapter moved in the same moment (T-454).
-  const update = (next: (manuscript: Manuscript) => Manuscript, onlyInEpoch?: number) =>
-    onUpdate
-      ? onUpdate(next, onlyInEpoch === undefined ? undefined : { onlyInEpoch })
-      : onChange(next(manuscript));
+  const update: ManuscriptUpdate = (next, options) =>
+    onUpdate ? onUpdate(next, options) : onChange(next(manuscript));
   const commitStructure = (nextStructure: ManuscriptStructure, added: Chapter[] = []) =>
     update((latest) => {
       const byId = new Map(
@@ -206,7 +209,7 @@ export function TextWorkspace({
           ),
         };
       },
-      again ? epoch : undefined,
+      again ? { onlyInEpoch: epoch } : undefined,
     );
   };
   // While the versions panel is open the editor shows a historical text, so only the writing
@@ -238,6 +241,32 @@ export function TextWorkspace({
     editor: writing.editor,
     onCurrentId: setCurrentId,
   });
+  const replacing = useManuscriptReplace({
+    manuscript,
+    nodes: figures.nodes,
+    onUpdate: update,
+    onUndo,
+    onRedo,
+  });
+  // The bar stands in the editor: not in the print preview, not beside an old version, and not
+  // without a chapter.
+  const canReplace = documentsReady && !preview && !history.open && Boolean(current);
+  const openReplace = () => canReplace && search.openReplace(writing.liveSelection?.text);
+  // A request of the application, taken during render like the trash token, and then given back:
+  // the next mount of the workspace must not take it again.
+  const [seenReplaceRequest, setSeenReplaceRequest] = useState(0);
+  if (seenReplaceRequest !== replaceRequest) {
+    setSeenReplaceRequest(replaceRequest);
+    if (replaceRequest) openReplace();
+  }
+  useEffect(() => {
+    if (replaceRequest) onReplaceRequestTaken?.();
+  }, [replaceRequest, onReplaceRequestTaken]);
+  if (search.replacing && history.open) search.reset();
+  const chapterHits = useMemo(
+    () => splitLinkedHits(search.currentMatches, current?.mentions),
+    [search.currentMatches, current?.mentions],
+  );
   const { passageMissing, dismissPassageMissing } = usePassageTarget({
     passage,
     targetId,
@@ -377,6 +406,52 @@ export function TextWorkspace({
       setPdfState("error");
     }
   };
+
+  const replaceMatches = (matches: typeof search.currentMatches, replacement: string) => {
+    if (!current || !canReplace) return;
+    const { body } = current;
+    replacing.replace(
+      current.id,
+      matches.map(({ from, to }) => ({ from, to, text: body.slice(from, to) })),
+      replacement,
+    );
+  };
+  // The first press only goes to a hit: the author sees what the next one replaces.
+  const replaceActive = (replacement: string) => {
+    const match = search.activeMatch;
+    if (
+      !match ||
+      match.chapterId !== current?.id ||
+      current.body.slice(match.from, match.to) === replacement
+    )
+      return search.navigate(1);
+    replaceMatches([match], replacement);
+    search.replaced(match, replacement);
+  };
+  const replaceBar = search.replacing ? (
+    <SearchReplaceBar
+      query={search.query}
+      options={search.options}
+      opened={search.opened}
+      current={search.activeMatch ? search.activeIndex + 1 : 0}
+      total={search.matches.length}
+      activeLinked={Boolean(search.activeMatch && chapterHits.linked.includes(search.activeMatch))}
+      freeCount={chapterHits.free.length}
+      linkedCount={chapterHits.linked.length}
+      outcome={replacing.outcome}
+      onQuery={search.changeQuery}
+      onOptions={search.changeOptions}
+      onNavigate={search.navigate}
+      onReplace={replaceActive}
+      onReplaceAll={(replacement, includeLinked) => {
+        replaceMatches(includeLinked ? search.currentMatches : chapterHits.free, replacement);
+        search.changeQuery(search.query);
+      }}
+      onUndo={replacing.undo}
+      onRedo={replacing.redo}
+      onClose={search.close}
+    />
+  ) : undefined;
 
   // Binder and inspector show the same commands; the answer lives in one place.
   const placement = chapterPlacement(structure, current);
@@ -556,6 +631,7 @@ ${markdownBody(current.body, current.marks)}
         onPreview={setPrintPreview}
         onInsertSceneBreak={() => writing.insert("\n\n⁂\n\n")}
         onOpenWritingGoals={onOpenWritingGoals}
+        onOpenReplace={openReplace}
       />
       <WorkspaceLayout
         layoutRef={layoutRef}
@@ -597,6 +673,7 @@ ${markdownBody(current.body, current.marks)}
                       : null
                 }
                 searchQuery={search.query}
+                replaceBar={replaceBar}
                 searchMatches={search.matches}
                 currentSearchMatches={search.currentMatches}
                 activeSearchIndex={search.activeIndex}

@@ -305,4 +305,18 @@ export const manuscript = {
   wordGoalRange: "Bitte gib eine ganze Zahl von 1 bis {max} ein. Ein leeres Feld heißt: kein Ziel.",
   wordGoalProgress: "{words} von {target} Wörtern ({percent} %)",
   wordsOfTarget: "{words} von {target} Wörtern",
+  searchAndReplace: "Suchen und ersetzen",
+  searchFor: "Suchen",
+  replaceWith: "Ersetzen durch",
+  matchCase: "Groß- und Kleinschreibung beachten",
+  wholeWord: "Nur ganze Wörter",
+  wholeWordBlank: "Nicht möglich, weil der Suchtext mit einem Leerzeichen beginnt oder endet.",
+  replaceLinked: "Auch verknüpfte Stellen ersetzen ({n}); sie verlieren ihre Verknüpfung",
+  replaceLinkGoes:
+    "Dieser Treffer ist mit einem Element verknüpft. Beim Ersetzen geht die Verknüpfung verloren.",
+  replaceOne: "Ersetzen",
+  undoReplace: "Ersetzen rückgängig machen",
+  replaceAllInChapter: "Alle im Kapitel ersetzen ({n})",
+  replacedCount: "{n} ersetzt.",
+  replaceSkipped: "{n} ausgelassen, weil dort inzwischen ein anderer Text steht.",
 } as const;

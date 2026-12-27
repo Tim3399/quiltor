@@ -1,0 +1,213 @@
+import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { Button, Checkbox, IconButton, TextField } from "../../design";
+import { useI18n } from "../../i18n";
+import { hasOuterBlank, type TextSearchOptions } from "./search";
+import "./SearchReplaceBar.css";
+
+export interface SearchReplaceBarProps {
+  query: string;
+  options: TextSearchOptions;
+  /** Changes each time the bar is asked for: its search field takes the focus. */
+  opened: number;
+  current: number;
+  total: number;
+  /** The active hit is a place linked to an element. */
+  activeLinked: boolean;
+  /** The hits of the chapter that "replace all" takes, and those that are linked. */
+  freeCount: number;
+  linkedCount: number;
+  outcome: { replaced: number; skipped: number } | null;
+  onQuery: (query: string) => void;
+  onOptions: (options: TextSearchOptions) => void;
+  onNavigate: (offset: number) => void;
+  onReplace: (replacement: string) => void;
+  onReplaceAll: (replacement: string, includeLinked: boolean) => void;
+  /** Only while the last replacement is the newest step of the manuscript. */
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onClose: () => void;
+}
+
+/** Search and replace in the open chapter (T-204), at the place of the search results. */
+export function SearchReplaceBar({
+  query,
+  options,
+  opened,
+  current,
+  total,
+  activeLinked,
+  freeCount,
+  linkedCount,
+  outcome,
+  onQuery,
+  onOptions,
+  onNavigate,
+  onReplace,
+  onReplaceAll,
+  onUndo,
+  onRedo,
+  onClose,
+}: SearchReplaceBarProps) {
+  const { t } = useI18n();
+  const searchField = useRef<HTMLInputElement>(null);
+  const replaceField = useRef<HTMLInputElement>(null);
+  const [replacement, setReplacement] = useState("");
+  // The fields as they were at the last replacement: what was typed since is undone first.
+  const [settled, setSettled] = useState({ query, replacement: "", opened });
+  if (settled.opened !== opened) setSettled({ query, replacement, opened });
+  // Ticked for one search only; the next one starts without the linked places again.
+  const [linkedFor, setLinkedFor] = useState<string | null>(null);
+  const includeLinked = linkedFor === query && linkedCount > 0;
+  const count = includeLinked ? freeCount + linkedCount : freeCount;
+  const blank = hasOuterBlank(query);
+
+  useEffect(() => {
+    void opened;
+    searchField.current?.focus();
+    searchField.current?.select();
+  }, [opened]);
+
+  const replace = (act: () => void) => {
+    setSettled({ query, replacement, opened });
+    act();
+  };
+
+  const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    const { target } = event;
+    if (event.key === "Escape") {
+      // Not the focus mode as well.
+      event.stopPropagation();
+      event.preventDefault();
+      onClose();
+    } else if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "z") {
+      const typed =
+        (target === searchField.current && query !== settled.query) ||
+        (target === replaceField.current && replacement !== settled.replacement);
+      if (typed) return;
+      event.stopPropagation();
+      event.preventDefault();
+      if (event.shiftKey) onRedo?.();
+      else onUndo?.();
+    } else if (event.key === "Enter" && target === searchField.current) {
+      event.preventDefault();
+      onNavigate(event.shiftKey ? -1 : 1);
+    } else if (event.key === "Enter" && target === replaceField.current) {
+      event.preventDefault();
+      replace(() => onReplace(replacement));
+    }
+  };
+
+  return (
+    <search
+      className="text-search-navigation text-replace-bar"
+      aria-label={t("searchAndReplace")}
+      onKeyDown={onKeyDown}
+    >
+      <div className="text-replace-bar__fields">
+        <TextField
+          ref={searchField}
+          fieldClassName="text-replace-bar__field"
+          label={t("searchFor")}
+          value={query}
+          autoComplete="off"
+          onChange={(event) => onQuery(event.target.value)}
+        />
+        <TextField
+          ref={replaceField}
+          fieldClassName="text-replace-bar__field"
+          label={t("replaceWith")}
+          value={replacement}
+          autoComplete="off"
+          onChange={(event) => setReplacement(event.target.value)}
+        />
+        <IconButton
+          className="text-replace-bar__close"
+          label={t("closeTextSearch")}
+          icon={<X />}
+          onClick={onClose}
+        />
+      </div>
+      <div className="text-replace-bar__options">
+        <Checkbox
+          label={t("matchCase")}
+          checked={options.matchCase}
+          onChange={(event) => onOptions({ ...options, matchCase: event.target.checked })}
+        />
+        <Checkbox
+          label={t("wholeWord")}
+          checked={options.wholeWord && !blank}
+          disabled={blank}
+          hint={blank ? t("wholeWordBlank") : undefined}
+          onChange={(event) => onOptions({ ...options, wholeWord: event.target.checked })}
+        />
+        {linkedCount > 0 && (
+          <Checkbox
+            label={t("replaceLinked", { n: linkedCount })}
+            checked={includeLinked}
+            onChange={(event) => setLinkedFor(event.target.checked ? query : null)}
+          />
+        )}
+      </div>
+      <div className="text-replace-bar__actions">
+        <span role="status" aria-live="polite">
+          {t("searchResultPosition", { current, total })}
+        </span>
+        <IconButton
+          label={t("previousSearchResult")}
+          icon={<ChevronLeft />}
+          disabled={!total}
+          onClick={() => onNavigate(-1)}
+        />
+        <IconButton
+          label={t("nextSearchResult")}
+          icon={<ChevronRight />}
+          disabled={!total}
+          onClick={() => onNavigate(1)}
+        />
+        <Button
+          appearance="secondary"
+          size="compact"
+          disabled={!total}
+          onClick={() => replace(() => onReplace(replacement))}
+        >
+          {t("replaceOne")}
+        </Button>
+        <Button
+          appearance="secondary"
+          size="compact"
+          disabled={!count}
+          onClick={() => replace(() => onReplaceAll(replacement, includeLinked))}
+        >
+          {t("replaceAllInChapter", { n: count })}
+        </Button>
+      </div>
+      {activeLinked && <p>{t("replaceLinkGoes")}</p>}
+      <div className="text-replace-bar__outcome">
+        <span role="status" aria-live="polite">
+          {outcome &&
+            [
+              t("replacedCount", { n: outcome.replaced }),
+              outcome.skipped > 0 && t("replaceSkipped", { n: outcome.skipped }),
+            ]
+              .filter(Boolean)
+              .join(" ")}
+        </span>
+        {onUndo && (
+          <Button
+            appearance="ghost"
+            size="compact"
+            onClick={() => {
+              onUndo();
+              // The button goes with this step.
+              searchField.current?.focus();
+            }}
+          >
+            {t("undoReplace")}
+          </Button>
+        )}
+      </div>
+    </search>
+  );
+}

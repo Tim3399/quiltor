@@ -120,7 +120,8 @@ export type ManuscriptEditorHandle = {
   /** Bold or italic over a range -- the marked one by default. */
   toggleMark: (kind: TextMarkKind, range?: { from: number; to: number }) => boolean;
   cut: (from: number, to: number) => void;
-  reveal: (from: number, to: number) => void;
+  /** Scrolls to a range and puts the caret at its start; `focus` is false for a search bar. */
+  reveal: (from: number, to: number, focus?: boolean) => void;
 };
 
 export type ManuscriptEditorPosition = {
@@ -712,7 +713,7 @@ export function ManuscriptEditor({
         });
         instance.focus();
       },
-      reveal: (from, to) => {
+      reveal: (from, to, focus = true) => {
         const safeFrom = Math.max(0, Math.min(from, instance.state.doc.length)),
           safeTo = Math.max(safeFrom, Math.min(to, instance.state.doc.length));
         instance.dispatch({
@@ -721,7 +722,7 @@ export function ManuscriptEditor({
             y: "center",
           }),
         });
-        instance.focus();
+        if (focus) instance.focus();
       },
     };
     reportViewSelection(instance);
