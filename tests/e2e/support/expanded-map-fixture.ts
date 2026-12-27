@@ -153,6 +153,30 @@ export async function openHarbourMap(page: Page) {
   return { world, map };
 }
 
+/** The stored elements of a world, as the server hands them out. */
+export async function storedNodes<Node extends { id?: unknown }>(
+  page: Page,
+  worldId: string,
+): Promise<Node[]> {
+  const response = await page.request.get(`/api/state?world=${worldId}`);
+  return (await response.json()).payload.nodes;
+}
+
+/** Where the canvas's origin lies on the screen, and how many pixels a flow unit is. */
+export async function placesViewport(page: Page) {
+  return page.evaluate(() => {
+    const viewport = document.querySelector<HTMLElement>(".places-flow-area .react-flow__viewport");
+    if (!viewport) throw new Error("No viewport.");
+    const pane = viewport.parentElement?.getBoundingClientRect();
+    const matrix = new DOMMatrixReadOnly(getComputedStyle(viewport).transform);
+    return {
+      left: (pane?.left ?? 0) + matrix.e,
+      top: (pane?.top ?? 0) + matrix.f,
+      zoom: matrix.a,
+    };
+  });
+}
+
 /**
  * Zooms out until the map's picture lies whole inside the free canvas: inside the canvas,
  * left of the inspector. How large the first framing draws it depends on the platform's

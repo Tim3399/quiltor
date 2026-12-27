@@ -1,5 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
-import { openHarbourMap, waitForMapViewport } from "./support/expanded-map-fixture";
+import { openHarbourMap, storedNodes, waitForMapViewport } from "./support/expanded-map-fixture";
 import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/world-fixture";
 
@@ -19,8 +19,7 @@ test.beforeEach(async ({ page }, testInfo) => {
 });
 
 async function stored(page: Page, worldId: string, id: string) {
-  const response = await page.request.get(`/api/state?world=${worldId}`);
-  const nodes = (await response.json()).payload.nodes as Array<Record<string, unknown>>;
+  const nodes = await storedNodes<Record<string, unknown>>(page, worldId);
   return nodes.find((node) => node.id === id);
 }
 
