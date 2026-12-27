@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import BinaryIO, Literal, Protocol, runtime_checkable
+from typing import Any, BinaryIO, Literal, Protocol, runtime_checkable
 
 from quiltor.infrastructure.platform.ports.directories import AppDirectories
 from quiltor.infrastructure.platform.ports.process_locks import ProcessLocks
@@ -50,6 +50,11 @@ class SystemAdapter(Protocol):
     def executable_name(self, stem: str) -> str: ...
 
     def ask_author(self, title: str, texts: Mapping[str, str]) -> bool: ...
+
+    def take_page_messages(self, window: Any, take: Callable[[Any], None]) -> None:
+        """Let `take` have the page's messages where an error in pywebview's handler is fatal."""
+        ...
+
     def strip_quarantine(self, path: Path) -> None: ...
 
     def is_apple_silicon(self) -> bool: ...

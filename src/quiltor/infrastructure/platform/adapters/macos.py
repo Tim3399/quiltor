@@ -7,8 +7,9 @@ import os
 import platform
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 from quiltor.infrastructure.platform.adapters.linux import ps_start, run_ps
 from quiltor.infrastructure.platform.adapters.no_follow import DescriptorFolders
@@ -69,6 +70,41 @@ def executable_name(stem: str) -> str:
 def ask_author(title: str, texts: Mapping[str, str]) -> bool:
     """Only Windows asks before there is a window."""
     return False
+
+
+def take_page_messages(window: Any, take: Callable[[Any], None]) -> None:
+    """Hand every message of the page to `take`, which must not raise, instead of to pywebview.
+
+    pywebview's own handler has no `try`, and an error in it, called by WebKit, ends the process.
+    WebKit lets the handler of a name be replaced; pywebview sets its own while it builds the
+    window, on the main thread, and then waits for `before_show` before it loads a page.
+    """
+
+    def replace() -> None:
+        from webview.platforms.cocoa import (  # pyright: ignore[reportMissingImports] -- desktop extra
+            BrowserView,
+        )
+
+        handler = _page_messages().alloc().init()
+        handler.take = take
+        view = BrowserView.instances[window.uid].webview
+        controller = view.configuration().userContentController()
+        controller.removeScriptMessageHandlerForName_("jsBridge")
+        controller.addScriptMessageHandler_name_(handler, "jsBridge")  # and keeps it
+
+    window.events.before_show += replace
+
+
+@functools.lru_cache(maxsize=1)
+def _page_messages() -> Any:
+    """Once: a second class of the same name in one process is an error."""
+    from Foundation import NSObject  # pyright: ignore[reportMissingImports] -- pyobjc
+
+    class QuiltorPageMessages(NSObject):  # pyright: ignore[reportUntypedBaseClass]
+        def userContentController_didReceiveScriptMessage_(self, _controller, message) -> None:
+            self.take(message.body())
+
+    return QuiltorPageMessages
 
 
 def strip_quarantine(path: Path) -> None:

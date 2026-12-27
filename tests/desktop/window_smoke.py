@@ -410,7 +410,8 @@ def client(page: Page, result: dict[str, Any], world: str) -> None:
 
 
 def malformed(page: Page, result: dict[str, Any]) -> None:
-    """Messages pywebview fails on before the port sees them. On macOS its handler has no `try`."""
+    """Messages pywebview fails on before the port sees them. On macOS its own handler would end
+    the app; ours takes its place (`bridge/messages.py`)."""
     page.listen()
     result["afterMalformed"] = "the app ended"
     keep(result)

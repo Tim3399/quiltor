@@ -36,6 +36,7 @@ from quiltor.hosts.desktop.bridge import (
     FILE_SAVE,
     NativeBridge,
 )
+from quiltor.hosts.desktop.bridge.messages import take_message
 from quiltor.hosts.desktop.bridge.page import (
     SealedApi,
     create_bridged_window,
@@ -351,6 +352,49 @@ class PywebviewDispatcherTests(unittest.TestCase):
         self.assertEqual(accepted, {"kind": "accepted", "id": "p"})
         self.assertEqual(answer["answer"]["error"]["code"], "file.invalid_payload")
         self.assertEqual(self.answers, [], "the port must not need evaluate_js")
+
+    def test_a_message_that_cannot_be_read_raises_nothing_and_the_next_one_arrives(self):
+        """T-277-F4: on macOS an error here ends the app, whatever document sent the message."""
+
+        def message(name: str, params: Any = None) -> str:
+            return json.dumps({"funcName": name, "params": params, "id": "1"})
+
+        for text in (
+            None,
+            {"funcName": "invoke"},
+            "",
+            "no JSON",
+            "[]",
+            "{}",
+            "[" * 100_000,
+            '{"funcName": 5}',
+            message("pywebviewStateUpdate", {}),
+            message("pywebviewStateUpdate"),
+            message("pywebviewStateDelete", 5),
+            message("pywebviewEventHandler", {"event": {}}),
+            message("pywebviewAsyncCallback", "no JSON"),
+            message("pywebviewMoveWindow", "x"),
+        ):
+            with self.subTest(text=str(text)[:60]):
+                with self.assertLogs("quiltor.hosts.desktop.bridge.messages", "WARNING") as logged:
+                    take_message(self.window, text)
+                self.assertNotIn("JSON", logged.output[0].replace("JSONDecodeError", ""))
+        request = {"version": BRIDGE_VERSION, "id": "p", "operation": FILE_SAVE, "payload": {}}
+        value = {"key": "", "request": request}
+        take_message(
+            self.window, message("pywebviewStateUpdate", {"key": "quiltorRequest", "value": value})
+        )
+        self.assertEqual(self._heard(1)[0]["kind"], "refused")
+
+    def test_the_window_takes_its_messages_through_the_reader_that_never_raises(self):
+        from quiltor.hosts.desktop.bridge import page
+
+        with patch.object(page.system, "take_page_messages") as replaced:
+            _, window = self._bridged()
+        ((given, take), _) = replaced.call_args
+        self.assertIs(given, window)
+        with self.assertLogs("quiltor.hosts.desktop.bridge.messages", "WARNING"):
+            take("{}")
 
     def test_a_document_changes_nothing_else_about_the_port(self):
         state = self.window.state
