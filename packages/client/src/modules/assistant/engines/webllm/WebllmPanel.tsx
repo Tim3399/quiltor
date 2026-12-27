@@ -45,11 +45,11 @@ export function createWebllmPanel(store: ModelStore, guard: PanelGuard = NO_GUAR
       void store.refresh();
       void guard.check();
     }, []);
-    // Another tab may have downloaded the model while this one was away (T-288).
+    // Another tab may have downloaded or removed the model while this one was away (T-288).
     useEffect(() => {
       const again = () => {
         const { phase } = store.getState();
-        if (phase === "absent" || phase === "error") void store.refresh();
+        if (phase === "absent" || phase === "cached" || phase === "error") void store.refresh();
       };
       window.addEventListener("focus", again);
       return () => window.removeEventListener("focus", again);

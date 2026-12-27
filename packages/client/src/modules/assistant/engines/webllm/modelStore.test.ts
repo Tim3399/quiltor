@@ -374,6 +374,54 @@ describe("lacksModel (T-288)", () => {
     expect(lacksModel(store.getState())).toBe(false);
   });
 
+  it.each([
+    ["the next request", "engine"],
+    ["the panel's question", "refresh"],
+  ] as const)(
+    "is so again once another tab has removed the model: %s (F-N23s9-1)",
+    async (_, ask) => {
+      let there = true;
+      const store = createModelStore({ ...runtime(true), isCached: async () => there }, undefined);
+      await store.refresh();
+      expect(store.getState().phase).toBe("cached");
+      there = false;
+      await store[ask]();
+      expect(store.getState()).toEqual({ phase: "absent" });
+      expect(lacksModel(store.getState())).toBe(true);
+    },
+  );
+
+  it("is so after a failed load, too, when the next request finds no model", async () => {
+    let there = true;
+    const store = createModelStore({ ...runtime(true), isCached: async () => there }, undefined);
+    await expect(store.engine()).rejects.toThrow("no GPU");
+    there = false;
+    expect(await store.engine()).toBeNull();
+    expect(store.getState()).toEqual({ phase: "error", message: "no GPU" });
+    expect(lacksModel(store.getState())).toBe(true);
+  });
+
+  it("is not because the cache could not be asked about a model known to be there", async () => {
+    let fails = false;
+    const isCached = async () => (fails ? Promise.reject(new Error("no storage")) : true);
+    const store = createModelStore({ ...runtime(true), isCached }, undefined);
+    await store.refresh();
+    fails = true;
+    await store.refresh();
+    expect(store.getState().phase).toBe("cached");
+  });
+
+  it.each([
+    ["still there", true, { phase: "error", message: "busy", removal: true, onDevice: true }],
+    ["gone all the same", false, { phase: "absent" }],
+  ] as const)("knows after a failed removal that the model is %s", async (_, there, state) => {
+    const remove = async () => Promise.reject(new Error("busy"));
+    const store = createModelStore({ ...runtime(there), remove }, undefined);
+    await store.remove();
+    await store.refresh();
+    expect(store.getState()).toEqual(state);
+  });
+
   it("is so again once a model that failed to load is gone", async () => {
     let there = true;
     const store = createModelStore({ ...runtime(true), isCached: async () => there }, undefined);

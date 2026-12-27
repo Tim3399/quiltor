@@ -120,6 +120,21 @@ export function createModelStore(
 
   const quiet = () => state.phase === "cached" && state.quiet;
 
+  /** What the cache has just said, while nothing loads or ends. */
+  const learn = (cached: boolean) => {
+    if (state.phase === "waiting") return;
+    // Why something failed stays said; only whether the model is there may change. A removal that
+    // failed is over once the model is gone all the same.
+    if (state.phase === "error" && (cached || !state.removal))
+      set({
+        phase: "error",
+        message: state.message,
+        ...(state.removal ? { removal: true } : {}),
+        ...(cached ? { onDevice: true } : {}),
+      });
+    else set(cached ? { phase: "cached", quiet: quiet() } : { phase: "absent" });
+  };
+
   // Asks once per load to keep the download of a few gigabytes. A wish, not a condition: a refusal
   // changes nothing, and nobody waits for the answer, which Firefox gives only once the author has
   // answered its prompt (T-585).
@@ -225,14 +240,10 @@ export function createModelStore(
       const asked = moves;
       try {
         const cached = await runtime.isCached();
-        if (asked !== moves || state.phase === ("waiting" as ModelState["phase"])) return;
-        const now = state as ModelState;
-        // Why something failed stays said; only whether the model is there may change.
-        if (now.phase === "error")
-          set({ phase: "error", message: now.message, ...(cached ? { onDevice: true } : {}) });
-        else set(cached ? { phase: "cached", quiet: quiet() } : { phase: "absent" });
+        if (asked === moves) learn(cached);
       } catch (error) {
-        if (asked === moves && state.phase !== "error")
+        // A question that failed takes back nothing the page knows.
+        if (asked === moves && state.phase !== "error" && state.phase !== "cached")
           set({ phase: "error", message: message(error) });
       }
     },
@@ -249,7 +260,11 @@ export function createModelStore(
         }
         const asked = moves;
         const cached = await runtime.isCached();
-        if (asked === moves) return cached ? load(true) : null;
+        if (asked !== moves) continue;
+        if (cached) return load(true);
+        // Another tab may have removed it: the panel says so and offers the download (F-N23s9-1).
+        learn(false);
+        return null;
       }
     },
     async discard(engine) {

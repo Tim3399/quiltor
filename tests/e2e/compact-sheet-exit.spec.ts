@@ -47,11 +47,7 @@ test("a popover without a menu does, and its long content scrolls under the head
     await expect(sheet.locator(":focus")).toHaveCount(1);
   }
   const panel = sheet.locator(".timeline-time-settings-panel");
-  const hidden = await panel.evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
-    return element.scrollHeight - element.clientHeight;
-  });
-  expect(hidden).toBeGreaterThan(0);
+  await scrollAsAHandDoes(page, panel);
   // The last control, not the last block: the calendar's block is taller than the window.
   await expect(panel.getByRole("button", { name: "Monate hinzufügen" })).toBeInViewport({
     ratio: 1,
@@ -62,7 +58,7 @@ test("a popover without a menu does, and its long content scrolls under the head
 /** By the wheel, not by script: a box nobody can move takes a `scrollTop`, too. */
 async function scrollAsAHandDoes(page: Page, list: Locator) {
   await list.hover();
-  await page.mouse.wheel(0, 2000);
+  await page.mouse.wheel(0, 20_000);
   await expect.poll(() => list.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
 }
 
