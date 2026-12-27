@@ -621,23 +621,29 @@ class AssistantJobRunner:
             self._fail(job, exc)
 
     def _fail(self, job: dict[str, Any], exc: Exception) -> None:
-        error, error_type = failure_fields(exc)
         # Recording the failure is best effort.
         with suppress(Exception):
-            self.store.finish_failure(
-                str(job["id"]),
-                error,
-                error_type,
-                assistant_error_status(exc),
-                claimed_at=job.get("startedAt"),
-                reset_at=reset_at_of(exc),
-            )
+            self._store_failure(job, exc)
         self.metrics.increment("assistant_jobs_failed", error=type(exc).__name__)
         self.structured_logger.event(
             "error",
             "assistant.worker_failed",
             job_id=str(job["id"]),
             error_type=type(exc).__name__,
+        )
+
+    def _store_failure(
+        self, job: dict[str, Any], exc: Exception, interaction_id: str = ""
+    ) -> dict[str, Any] | None:
+        error, error_type = failure_fields(exc)
+        return self.store.finish_failure(
+            str(job["id"]),
+            error,
+            error_type,
+            assistant_error_status(exc),
+            interaction_id,
+            claimed_at=job.get("startedAt"),
+            reset_at=reset_at_of(exc),
         )
 
     def _discarded(self, job_id: str) -> None:
@@ -843,16 +849,7 @@ class AssistantJobRunner:
                         job_id=job_id,
                         error_type=type(log_exc).__name__,
                     )
-            error, error_type = failure_fields(exc)
-            terminal = self.store.finish_failure(
-                job_id,
-                error,
-                error_type,
-                assistant_error_status(exc),
-                interaction_id,
-                claimed_at=job.get("startedAt"),
-                reset_at=reset_at_of(exc),
-            )
+            terminal = self._store_failure(job, exc, interaction_id)
             if terminal is None:
                 self._discarded(job_id)
             if terminal and terminal["status"] == "failed":
