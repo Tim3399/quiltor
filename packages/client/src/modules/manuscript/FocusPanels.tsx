@@ -78,9 +78,7 @@ export function FocusPanels({
                     </span>
                     <span className="focus-chapter-row__copy">
                       <strong>{chapter.title || t("untitled")}</strong>
-                      <small>
-                        {chapterWords(chapter)} {t("words")}
-                      </small>
+                      <small>{t("nWords", { n: chapterWords(chapter) })}</small>
                     </span>
                   </span>
                 </Button>

@@ -189,7 +189,7 @@ export function ChapterTree({
             words: count.toLocaleString(locale),
             target: chapter.wordTarget.toLocaleString(locale),
           })
-        : `${count.toLocaleString(locale)} ${t("words")}`;
+        : t("nWords", { n: count.toLocaleString(locale) });
       // Beside the story time and "set aside" there is room for the two numbers only.
       const shortWords =
         chapter.wordTarget &&

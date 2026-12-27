@@ -55,6 +55,7 @@ const allowedGerman = [
   // Scenes of the design gallery, not of the product.
   { file: "modules/story-world/StoryNodeFavouritesScene.tsx", text: "" },
   { file: "modules/manuscript/WritingStyleScene.tsx", text: "" },
+  { file: "modules/story-world/timeline/TimelineFormScene.tsx", text: "" },
 ];
 
 const humanText = /[A-Za-zÄÖÜäöüß]/;

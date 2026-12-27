@@ -302,6 +302,7 @@ export const shared = {
   searchTerm: "Suchbegriff",
   // Count phrases stay together in the catalog rather than being assembled by components,
   // so each language controls the wording and capitalization.
+  nWords: "{n} {n|Wort|Wörter}",
   nWordsTotal: "{n} {n|Wort|Wörter} gesamt",
   nChapters: "{n} Kapitel",
   nStandardPages: "{n} {n|Normseite|Normseiten}",

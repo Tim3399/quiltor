@@ -5,6 +5,7 @@ import type { MessageKey } from "./catalogs";
 
 /** Each kind of thing the interface counts, with the key that says it and its words. */
 const COUNTED: [MessageKey, string, string[], string[]][] = [
+  ["nWords", "n", ["0 Wörter", "1 Wort", "2 Wörter"], ["0 words", "1 word", "2 words"]],
   [
     "nMoments",
     "n",
