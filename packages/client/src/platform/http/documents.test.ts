@@ -1376,7 +1376,7 @@ describe("a document the contract refuses (T-700)", () => {
   it.each([
     ["save", "a value out of place", { bookLayout: layout }, "widows"],
     ["saveExpected", "a value out of place", { bookLayout: layout }, "widows"],
-    ["save", "no list of chapters", { chapters: "kaputt" as never }, ""],
+    ["save", "no list of chapters", { chapters: "kaputt" as never }, "chapters"],
   ] as const)(
     "%s sends nothing with %s and says so in the author's words",
     async (way, _what, wrong, path) => {

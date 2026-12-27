@@ -96,9 +96,9 @@ export const shared = {
     "No connection to Quiltor. Keep this window open, or your latest changes may be lost.",
   saveInvalid: "Quiltor can't save this state because it contains an invalid value.",
   saveInvalidKept:
-    "Quiltor can't save this state because it contains an invalid value. Your latest changes are kept as a draft in this browser. Undo the last change and try again.",
+    "Quiltor can't save this state because it contains an invalid value. Your latest changes are kept as a draft in this browser. Undo the change after which saving stopped working, or use “Rescue draft” to save your text.",
   saveInvalidNotKept:
-    "Quiltor can't save this state because it contains an invalid value. Keep this window open, undo the last change and try again.",
+    "Quiltor can't save this state because it contains an invalid value. Keep this window open. Undo the change after which saving stopped working, or use “Rescue draft” to save your text.",
   exitWorldSaveFailed:
     "The world stays open because saving didn't work. Try again or rescue your draft.",
   exitWorldUnsaved:
@@ -116,7 +116,7 @@ export const shared = {
     "There is a draft from {time} on this device that may not have been saved. Affected: {items}.",
   draftOfferExpired: "This draft has expired. Closing it deletes it.",
   draftOfferUnreadable:
-    "This draft can't be restored because it contains something this version of Quiltor can't save. You can download the text.",
+    "This draft can't be restored because it contains something this version of Quiltor can't save. You can download it.",
   draftNoSpace:
     "Your latest changes no longer fit in this browser as a draft. Keep this window open, or they may be lost.",
   draftNoSpaceOthers: "Older drafts are taking up space.",

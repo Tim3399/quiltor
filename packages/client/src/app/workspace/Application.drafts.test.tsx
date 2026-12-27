@@ -218,6 +218,13 @@ afterEach(() => {
   localStorage.clear();
 });
 
+const textOf = (blob: Blob) =>
+  new Promise<string>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsText(blob);
+  });
+
 // T-700: the client's own check refuses the document, so no request goes out.
 describe("a text this version cannot send", () => {
   const open = async () => {
@@ -244,14 +251,29 @@ describe("a text this version cannot send", () => {
 
     const status = document.querySelector(".app-save-status");
     expect(status).toHaveTextContent(
-      "Quiltor kann diesen Stand nicht speichern, weil er einen ungültigen Wert enthält. Deine letzten Änderungen liegen als Entwurf in diesem Browser. Mach die letzte Änderung rückgängig und versuche es erneut.",
+      "Quiltor kann diesen Stand nicht speichern, weil er einen ungültigen Wert enthält. Deine letzten Änderungen liegen als Entwurf in diesem Browser. Mach die Änderung rückgängig, seit der das Speichern nicht mehr klappt, oder sichere deinen Text mit „Entwurf retten“.",
+    );
+    // The path of the refused value is for the console alone.
+    expect(console.warn).toHaveBeenCalledWith(
+      "save failed",
+      expect.objectContaining({
+        code: "save.client_invalid",
+        path: expect.stringContaining("bookLayout.widows"),
+      }),
     );
     expect(document.body).not.toHaveTextContent(/wire value|bookLayout/);
 
     cleanup();
     renderApp();
     await offer();
-    expect(screen.getByRole("button", { name: "Entwurf herunterladen" })).toBeVisible();
+    const file = vi
+      .spyOn(quiltorClient.platform.files, "save")
+      .mockResolvedValue({ status: "saved" });
+    fireEvent.click(screen.getByRole("button", { name: "Entwurf herunterladen" }));
+    await waitFor(() => expect(file).toHaveBeenCalledOnce());
+    const [name, content] = file.mock.calls[0];
+    expect(name).toBe("Quiltor-Entwurf.txt");
+    expect(await textOf(content as Blob)).toContain("Beginn+");
     expect(drafts()[0].value).toMatchObject({ chapters: [{ body: "Beginn+" }], bookLayout });
   });
 
@@ -266,7 +288,7 @@ describe("a text this version cannot send", () => {
     await waitFor(
       () =>
         expect(document.querySelector(".app-save-status")).toHaveTextContent(
-          "Lass dieses Fenster offen, mach die letzte Änderung rückgängig und versuche es erneut.",
+          "Lass dieses Fenster offen. Mach die Änderung rückgängig, seit der das Speichern nicht mehr klappt, oder sichere deinen Text mit „Entwurf retten“.",
         ),
       { timeout: 3000 },
     );
@@ -598,12 +620,14 @@ describe("taking a draft over", () => {
     await offer();
     expect(
       screen.getByText(
-        "Dieser Entwurf lässt sich nicht übernehmen, weil er etwas enthält, das diese Version von Quiltor nicht speichern kann. Du kannst den Text herunterladen.",
+        "Dieser Entwurf lässt sich nicht übernehmen, weil er etwas enthält, das diese Version von Quiltor nicht speichern kann. Du kannst ihn herunterladen.",
       ),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Entwurf übernehmen" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Entwurf herunterladen" }));
     await waitFor(() => expect(file).toHaveBeenCalledOnce());
+    // No chapters to read a text from: the data as it is.
+    expect(file.mock.calls[0][0]).toBe("Quiltor-Entwurf.json");
     fireEvent.click(screen.getByRole("button", { name: "Entwurf verwerfen" }));
     await waitFor(() => expect(draftKeys()).toEqual([]));
   });
