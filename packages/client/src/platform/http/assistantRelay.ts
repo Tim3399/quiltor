@@ -21,18 +21,6 @@ class RelayTransportError extends Error {
 export function createAssistantRelayHttpGateway(
   state: HttpApplicationState,
 ): AssistantRelayGateway {
-  const post = (path: string, body: object, signal?: AbortSignal) =>
-    askAgainWhileExporting(
-      () =>
-        fetch(withWorldQuery(state, path), {
-          method: "POST",
-          cache: "no-store",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-          signal,
-        }),
-      signal,
-    );
   return {
     async relayNext(jobId, runner, signal) {
       const url = withWorldQuery(
@@ -50,7 +38,17 @@ export function createAssistantRelayHttpGateway(
       return request ? { kind: "request", request } : { kind: "idle" };
     },
     async relayResume(jobId, runner, signal) {
-      const response = await post(RESUME_PATH, { job: jobId, runner }, signal);
+      const response = await askAgainWhileExporting(
+        () =>
+          fetch(withWorldQuery(state, RESUME_PATH), {
+            method: "POST",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ job: jobId, runner }),
+            signal,
+          }),
+        signal,
+      );
       if (isFinal(response.status)) return { kind: "ended", status: response.status };
       const engine = response.ok
         ? decodeRelayResumeV1(await response.json().catch(() => null))
@@ -60,7 +58,17 @@ export function createAssistantRelayHttpGateway(
       return { kind: "ok", engine };
     },
     async relayAnswer(answer, signal) {
-      const response = await post(ANSWER_PATH, answer, signal);
+      const response = await askAgainWhileExporting(
+        () =>
+          fetch(withWorldQuery(state, ANSWER_PATH), {
+            method: "POST",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(answer),
+            signal,
+          }),
+        signal,
+      );
       if (isFinal(response.status)) return { kind: "ended", status: response.status };
       if (!response.ok) throw new RelayTransportError(response.status);
       return { kind: "ok" };

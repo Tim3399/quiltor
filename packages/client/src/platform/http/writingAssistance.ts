@@ -43,12 +43,12 @@ export function createWritingAssistanceHttpGateway(): WritingAssistanceGateway {
 }
 
 function postCheck(run: "check" | "style", payload: object, signal?: AbortSignal) {
-  return postJson<GrammarCheckWireV1>(
-    `/api/writing-assistance/${run}`,
-    { language: "de-DE", ...payload },
+  return requestJson<GrammarCheckWireV1>(`/api/writing-assistance/${run}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", [GRAMMAR_TAB_HEADER]: grammarTabId },
+    body: JSON.stringify({ language: "de-DE", ...payload }),
     signal,
-    { [GRAMMAR_TAB_HEADER]: grammarTabId },
-  );
+  });
 }
 
 /** The header that names this tab to the grammar check (F-268-28). */
