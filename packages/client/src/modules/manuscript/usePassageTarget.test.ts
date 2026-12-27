@@ -48,6 +48,11 @@ describe("passageRange: a passage that stands is found (D-819)", () => {
   it("goes to the first of two cited paragraphs that are equally good", () => {
     const body = "Nein.\n\nSie ging fort.\n\nDoch.";
     expect(passageRange(body, "Nein.\n\nSie ging.\n\nDoch.")).toEqual({ from: 0, to: 5 });
+    // First in the text, not first in the passage: she moved the paragraphs.
+    expect(passageRange("Doch.\n\nMitte.\n\nNein.", "Nein.\n\nSie ging.\n\nDoch.")).toEqual({
+      from: 0,
+      to: 5,
+    });
   });
   it("prefers a long paragraph over short lines elsewhere", () => {
     const long = "Der lange Absatz steht hier.";
