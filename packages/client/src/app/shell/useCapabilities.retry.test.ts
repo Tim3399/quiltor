@@ -72,6 +72,46 @@ describe("useCapabilities asks again after a failed start (D-T-275-F5)", () => {
     },
   );
 
+  const focused = () => act(async () => void window.dispatchEvent(new Event("focus")));
+  const saying = (...answers: (() => Promise<unknown>)[]) => {
+    vi.useFakeTimers();
+    const current = vi.spyOn(quiltorClient.application.capabilities, "current");
+    for (const answer of answers) current.mockImplementationOnce(answer as never);
+    return current.mockResolvedValue({ instance: hostedFixture.instance, user: {} });
+  };
+
+  it("keeps the timer when an action gets an answer that does not name accounts", async () => {
+    const current = saying(
+      () => Promise.reject(refused(500)),
+      () => Promise.resolve(NO_ACCOUNTS_NAMED),
+    );
+    const { result } = renderHook(() => useCapabilities());
+    await act(async () => {});
+    await focused();
+    expect(current).toHaveBeenCalledTimes(2);
+    expect(result.current.known).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CAPABILITIES_RETRY_MS);
+    });
+    expect(current).toHaveBeenCalledTimes(3);
+    expect(result.current.known).toBe(true);
+  });
+
+  it("stays known when a later answer does not name accounts", async () => {
+    const current = saying(
+      () => Promise.resolve({ instance: hostedFixture.instance, user: {} }),
+      () => Promise.resolve({ ...NO_ACCOUNTS_NAMED, user: { serverAi: true } }),
+    );
+    const { result } = renderHook(() => useCapabilities());
+    await act(async () => {});
+    await focused();
+    expect(current).toHaveBeenCalledTimes(2);
+    // The answer was read, and took nothing away.
+    expect(result.current.user).toEqual({ serverAi: true });
+    expect(result.current.known).toBe(true);
+    expect(result.current.instance?.multiUser).toBe(true);
+  });
+
   it.each([401, 404])("does not ask again on the timer after a %i", async (status) => {
     vi.useFakeTimers();
     const code = status === 401 ? "unauthorized" : "not_found";
