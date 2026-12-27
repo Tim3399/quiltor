@@ -1,7 +1,7 @@
 import { Handle, type NodeProps, NodeResizer, Position } from "@xyflow/react";
 import { ExternalLink, Frame, LayoutDashboard, Scaling, StickyNote } from "lucide-react";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
-import { Button, IconButton, ScrollArea, TextField } from "../../design";
+import { IconButton, ScrollArea, TextField } from "../../design";
 import { useI18n } from "../../i18n";
 import { cardKindClassName, GRAPH_CONNECTION_HANDLES } from "../graph";
 import { NoteEditor, titleHeadingLines } from "../notes";
@@ -187,10 +187,31 @@ function ResizeControls({ data, selected }: { data: StoryboardFlowNodeData; sele
   );
 }
 
+/**
+ * Whether the note no longer fits its card. Only then does its last line fade out and the
+ * whole text become the card's tooltip: a note that fits is shown whole and plain (T-373).
+ */
+function useOverflowing() {
+  const ref = useRef<HTMLDivElement>(null);
+  const [overflowing, setOverflowing] = useState(false);
+  useEffect(() => {
+    const element = ref.current;
+    if (!element || typeof ResizeObserver === "undefined") return;
+    const measure = () => setOverflowing(element.scrollHeight > element.clientHeight + 1);
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    for (const child of element.children) observer.observe(child);
+    measure();
+    return () => observer.disconnect();
+  }, []);
+  return { ref, overflowing };
+}
+
 function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   const { t } = useI18n();
   const { item } = data;
   const isNoteCard = item.kind === "note";
+  const { ref: noteRef, overflowing } = useOverflowing();
   // A reference or storyboard card is called what its title line says (T-662).
   const name =
     item.kind === "reference" || item.kind === "storyboard"
@@ -229,7 +250,13 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   const hiddenLines = element ? titleHeadingLines(note, name) : 0;
 
   return (
-    <div className={className} data-title-heading-lines={hiddenLines || undefined}>
+    <div
+      ref={isNoteCard ? undefined : noteRef}
+      className={className}
+      data-title-heading-lines={hiddenLines || undefined}
+      data-overflowing={(!isNoteCard && overflowing) || undefined}
+      title={!isNoteCard && overflowing ? note.text : undefined}
+    >
       <NoteEditor
         owner={element ? element.target : { kind: "storyboard", id: item.id }}
         label={editorLabel}
@@ -320,24 +347,23 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
       <article className={className} data-storyboard-node-kind="reference">
         <ResizeControls data={data} selected={selected} />
         <StoryboardConnectionHandles />
-        <header className="storyboard-node__header">
+        <header className="storyboard-node__header storyboard-node__header--titled">
+          <StoryboardNodeTitle data={data} />
           <span className="storyboard-node__kind">
             <ExternalLink aria-hidden="true" />
             {t("storyboardReferenceKind")}
           </span>
         </header>
         <StoryboardNodeBody>
-          <StoryboardNodeTitle data={data} />
           <StoryboardNodeNoteEditor data={data} />
-          <Button
+          <IconButton
             className="storyboard-node__open nodrag nopan"
-            size="compact"
-            appearance="ghost"
+            size="touch"
+            label={t("storyboardOpenReference")}
+            title={t("storyboardOpenReference")}
             icon={<ExternalLink />}
             onClick={() => data.onOpenReference(item as StoryboardReferenceNode)}
-          >
-            {t("storyboardOpenReference")}
-          </Button>
+          />
         </StoryboardNodeBody>
       </article>
     );
@@ -348,24 +374,23 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
       <article className={className} data-storyboard-node-kind="storyboard">
         <ResizeControls data={data} selected={selected} />
         <StoryboardConnectionHandles />
-        <header className="storyboard-node__header">
+        <header className="storyboard-node__header storyboard-node__header--titled">
+          <StoryboardNodeTitle data={data} />
           <span className="storyboard-node__kind">
             <LayoutDashboard aria-hidden="true" />
             {t("storyboardBoardKind")}
           </span>
         </header>
         <StoryboardNodeBody>
-          <StoryboardNodeTitle data={data} />
           <StoryboardNodeNoteEditor data={data} />
-          <Button
+          <IconButton
             className="storyboard-node__open nodrag nopan"
-            size="compact"
-            appearance="ghost"
+            size="touch"
+            label={t("storyboardOpenBoard")}
+            title={t("storyboardOpenBoard")}
             icon={<LayoutDashboard />}
             onClick={() => data.onOpenBoard(item as StoryboardBoardNode)}
-          >
-            {t("storyboardOpenBoard")}
-          </Button>
+          />
         </StoryboardNodeBody>
       </article>
     );

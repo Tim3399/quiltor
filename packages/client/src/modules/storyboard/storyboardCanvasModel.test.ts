@@ -485,7 +485,9 @@ describe("storyboard canvas model", () => {
     ]);
     expect(storyboardFlowNode(legacyReference, context).style).toMatchObject({
       width: 240,
-      height: 120,
+      // A reference card's stored height is its floor; it grows with its note (T-373).
+      minHeight: 120,
+      maxHeight: 600,
     });
 
     const sizeLessReference: StoryboardNode = {
@@ -498,9 +500,35 @@ describe("storyboard canvas model", () => {
     };
     expect(storyboardFlowNode(sizeLessReference, context).style).toMatchObject({
       width: 240,
-      height: 210,
+      minHeight: 210,
     });
     expect(storyboardGroupMemberIds(legacyGroup, [legacyGroup, sizeLessReference])).toEqual([]);
+  });
+
+  it("counts a card grown with its note by its measured height (T-373)", () => {
+    const frame: StoryboardGroupNode = {
+      id: "frame",
+      boardId: "main",
+      kind: "group",
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 300,
+      label: "Rahmen",
+    };
+    const card: StoryboardNode = {
+      id: "card",
+      boardId: "main",
+      kind: "reference",
+      x: 20,
+      y: 20,
+      width: 240,
+      height: 210,
+      target: { kind: "entity", id: "ada" },
+    };
+    expect(storyboardGroupMemberIds(frame, [frame, card])).toEqual(["card"]);
+    // Drawn at 360px it reaches past the frame's 300px and no longer moves with it.
+    expect(storyboardGroupMemberIds(frame, [frame, card], new Map([["card", 360]]))).toEqual([]);
   });
 
   it("moves a group and all geometric members by one shared delta", () => {

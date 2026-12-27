@@ -594,22 +594,38 @@ function StoryboardWorkspaceInner({
     [placeCandidate],
   );
 
-  const previewMoves = useCallback((positions: CardPlaces) => {
-    const previewNodes = moveStoryboardNodes(latestStateRef.current.nodes, positions);
-    const previewPositions = new Map(
-      previewNodes.map((node) => [node.id, { x: node.x, y: node.y }] as const),
-    );
-    setFlowNodes((current) =>
-      current.map((node) => {
-        const previewPosition = previewPositions.get(node.id);
-        if (!previewPosition) return node;
-        if (node.position.x === previewPosition.x && node.position.y === previewPosition.y) {
-          return node;
-        }
-        return { ...node, position: previewPosition };
-      }),
-    );
-  }, []);
+  // The heights the cards are drawn at: a card grown with its note moves with its frame only
+  // while it still fits inside it (T-373).
+  const latestFlowNodesRef = useLatest(flowNodes);
+  const measuredHeights = useCallback(
+    () =>
+      new Map(latestFlowNodesRef.current.map((node) => [node.id, node.measured?.height] as const)),
+    [],
+  );
+
+  const previewMoves = useCallback(
+    (positions: CardPlaces) => {
+      const previewNodes = moveStoryboardNodes(
+        latestStateRef.current.nodes,
+        positions,
+        measuredHeights(),
+      );
+      const previewPositions = new Map(
+        previewNodes.map((node) => [node.id, { x: node.x, y: node.y }] as const),
+      );
+      setFlowNodes((current) =>
+        current.map((node) => {
+          const previewPosition = previewPositions.get(node.id);
+          if (!previewPosition) return node;
+          if (node.position.x === previewPosition.x && node.position.y === previewPosition.y) {
+            return node;
+          }
+          return { ...node, position: previewPosition };
+        }),
+      );
+    },
+    [measuredHeights],
+  );
 
   const previewGroupMove = useCallback(
     (id: string, position: { x: number; y: number }) => {
@@ -622,10 +638,10 @@ function StoryboardWorkspaceInner({
   const commitMoves = useCallback(
     (positions: CardPlaces) =>
       changeFromLatest((current) => {
-        const nodes = moveStoryboardNodes(current.nodes, positions);
+        const nodes = moveStoryboardNodes(current.nodes, positions, measuredHeights());
         return nodes === current.nodes ? current : { ...current, nodes };
       }),
-    [changeFromLatest],
+    [changeFromLatest, measuredHeights],
   );
   const trackArrowKeys = useArrowKeyMoves(commitMoves);
   const onNodesChange = useCallback(

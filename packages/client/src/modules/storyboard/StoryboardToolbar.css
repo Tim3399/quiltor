@@ -6,9 +6,12 @@
   flex-shrink: 1;
 }
 
+/* As wide as the board's title, up to a cap: the example world's longest title fits whole
+   (T-373), and a longer one still leaves the strip its row. */
 .storyboard-board-current {
-  width: clamp(8rem, 16vw, 13rem);
-  min-width: 0;
+  width: max-content;
+  min-width: 8rem;
+  max-width: min(20rem, 100%);
 }
 
 .storyboard-board-select,

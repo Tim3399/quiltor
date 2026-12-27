@@ -375,8 +375,10 @@ function describeStoryboards(api) {
 
   const arrivalText = t("card.arrival.text");
   const nodes = [
-    group("group-act-one", main, "group1", { x: 30, y: 30, width: 760, height: 620 }),
-    group("group-act-two", main, "group2", { x: 830, y: 30, width: 650, height: 620 }),
+    // Mara's card shows her whole note, which is long: it stands wide, and the archive below it
+    // (T-373). The frames take the height the cards now need.
+    group("group-act-one", main, "group1", { x: 30, y: 30, width: 860, height: 1000 }),
+    group("group-act-two", main, "group2", { x: 930, y: 30, width: 650, height: 1000 }),
     note(
       "note-arrival",
       main,
@@ -402,24 +404,24 @@ function describeStoryboards(api) {
     reference("reference-mara", main, { kind: "entity", id: "mara" }, "el.mara.name", {
       x: 460,
       y: 190,
-      width: 260,
+      width: 380,
       height: 190,
     }),
     note("note-rumour", main, "rumour", { x: 70, y: 430, width: 330, height: 180 }),
     reference("reference-archive", main, { kind: "place", id: "archive" }, "el.archive.name", {
       x: 460,
-      y: 430,
+      y: 790,
       width: 260,
       height: 180,
     }),
-    note("note-turn", main, "turn", { x: 870, y: 190, width: 330, height: 190 }),
+    note("note-turn", main, "turn", { x: 970, y: 190, width: 330, height: 190 }),
     reference("reference-chapter", main, { kind: "chapter", id: "c-storm" }, "ch.c5.title", {
-      x: 870,
+      x: 970,
       y: 430,
       width: 240,
       height: 180,
     }),
-    link("board-crossing", main, second, "crossing", { x: 1190, y: 430, width: 250, height: 180 }),
+    link("board-crossing", main, second, "crossing", { x: 1290, y: 430, width: 250, height: 180 }),
     note("note-sea", second, "sea", { x: 60, y: 60, width: 340, height: 200 }),
     reference("reference-atlas", second, { kind: "entity", id: "atlas" }, "el.atlas.name", {
       x: 480,
