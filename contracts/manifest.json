@@ -757,6 +757,23 @@
       ]
     },
     {
+      "name": "semantics.entity-edit-budget",
+      "version": 1,
+      "owner": "quiltor/core",
+      "compatibility": {
+        "policy": "frozen",
+        "rule": "How many edits a name of a given length may be away and still be found, on the server and in the editor."
+      },
+      "schema": "semantics/entity-edit-budget/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "fixtures/story-world/entity-edit-budget.v1.json",
+          "mediaType": "application/json",
+          "role": "golden"
+        }
+      ]
+    },
+    {
       "name": "semantics.word-count",
       "version": 1,
       "owner": "quiltor/core",
