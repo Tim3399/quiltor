@@ -3,7 +3,11 @@ import { useLatest } from "../../shared/hooks/useLatest";
 
 const overlayStack: symbol[] = [];
 const focusableSelector =
-  'button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
+  'button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex]:not([tabindex="-1"])';
+
+/** Whether Tab reaches it. A disclosure's summary does, though not every DOM says so. */
+const inTabOrder = (element: HTMLElement) =>
+  element.tabIndex >= 0 || (element.tagName === "SUMMARY" && !element.hasAttribute("tabindex"));
 
 /**
  * Per hidden element: how many open overlays hide it, and what it carried before the first
@@ -117,9 +121,10 @@ export function useOverlayFocus(
         return;
       }
       if (event.key !== "Tab" || !container.current) return;
-      // Neither what is inert nor what only a script can focus takes part in the loop.
+      // Neither what is inert, nor what a closed disclosure holds, nor what only a script can
+      // focus takes part in the loop.
       const items = [...container.current.querySelectorAll<HTMLElement>(focusableSelector)].filter(
-        (item) => item.tabIndex >= 0 && !item.closest("[inert]"),
+        (item) => inTabOrder(item) && !item.closest("[inert],details:not([open])>:not(summary)"),
       );
       if (!items.length) {
         event.preventDefault();
@@ -130,15 +135,20 @@ export function useOverlayFocus(
       const last = items.at(-1);
       if (!last) return;
       const at = document.activeElement as HTMLElement | null;
-      // Inside a composite such as a menu the focus sits on an item no Tab reaches. From there
-      // the browser would skip what stands before the composite, or leave the overlay.
-      if (at && at !== container.current && container.current.contains(at) && !items.includes(at)) {
+      // Between the first and the last item Tab is the browser's own. Not from an element it
+      // does not reach, such as an item inside a menu: from there the browser would skip what
+      // stands before the composite, or leave the overlay.
+      if (at && at !== container.current && container.current.contains(at) && !inTabOrder(at)) {
         event.preventDefault();
         const side = event.shiftKey
           ? Node.DOCUMENT_POSITION_PRECEDING
           : Node.DOCUMENT_POSITION_FOLLOWING;
-        // Exactly that side: an ancestor or a descendant of the item carries further bits.
-        const beyond = items.filter((item) => at.compareDocumentPosition(item) === side);
+        // Forward, what the element holds comes next. Backward, exactly that side: what holds it
+        // or is held by it does not stand before it.
+        const beyond = items.filter((item) => {
+          const position = at.compareDocumentPosition(item);
+          return event.shiftKey ? position === side : Boolean(position & side);
+        });
         ((event.shiftKey ? beyond.at(-1) : beyond[0]) ?? (event.shiftKey ? last : first))?.focus();
         return;
       }

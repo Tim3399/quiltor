@@ -187,7 +187,8 @@ export function useAssistantConversation({
     if (!pending?.jobId) return;
 
     sendLockRef.current = true;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- no event starts this: a persisted job id found in the loaded entries resumes the wait, and the effect must mark the conversation as sending before it starts
+    // No event starts this: a persisted job id found in the loaded entries resumes the wait, and
+    // the conversation must be marked as sending before it starts.
     setSending(true);
     const controller = new AbortController();
     abortRef.current = controller;

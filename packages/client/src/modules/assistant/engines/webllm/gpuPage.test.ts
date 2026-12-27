@@ -155,6 +155,33 @@ describe("a question the browser does not answer (T-585)", () => {
     stop();
   });
 
+  it("asks again after a question that was lost, and keeps the GPU it found (T-676)", async () => {
+    vi.useFakeTimers();
+    const stop = watchGpu();
+    await vi.advanceTimersByTimeAsync(0);
+    let old: (state: GpuState) => void = () => {};
+    vi.mocked(currentGpuState).mockImplementationOnce(
+      () => new Promise((resolve) => (old = resolve)),
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    gpuOccasion();
+    expect(asked()).toBe(2);
+    gpu = "ready";
+    await vi.advanceTimersByTimeAsync(ASK_LIMIT_MS - 1);
+    gpuOccasion();
+    // Still within its limit: no second question beside it.
+    expect(asked()).toBe(2);
+    await vi.advanceTimersByTimeAsync(1);
+    gpuOccasion();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked()).toBe(3);
+    expect(gpuSnapshot()).toBe("ready");
+    old("missing");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gpuSnapshot()).toBe("ready");
+    stop();
+  });
+
   it("leaves a GPU that was missing before missing", async () => {
     vi.useFakeTimers();
     const stop = watchGpu();

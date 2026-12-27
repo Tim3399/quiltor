@@ -1,30 +1,24 @@
 import type { Locator, Page } from "@playwright/test";
-import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
 import { syncAvailability } from "./support/device-sync";
-import { createTestWorld, expect, test } from "./support/world-fixture";
+import { seedExampleWorld } from "./support/example-world";
+import { expect, test } from "./support/world-fixture";
 
 const DIALOG = "Versionen & Sicherungen";
 
-async function seedManuscript(page: Page, worldId: string, body: string) {
-  const response = await page.request.put(`/api/manuscript?world=${worldId}`, {
-    headers: { "If-Match": '"0"' },
-    data: encodeManuscriptV1({ chapters: [{ id: "anfang", title: "Anfang", body, note: "" }] }, 0),
-  });
-  expect(response.ok(), await response.text()).toBeTruthy();
+/** The shared test world, open on its first chapter; `original` is that chapter's text. */
+async function openWorld(page: Page, title: string) {
+  const world = await seedExampleWorld(page, { title: `${title} ${crypto.randomUUID()}` });
+  const chapters = await storedBodies(page, world.id);
+  const original = chapters[0];
+  await expect(page.getByLabel("Kapiteltext")).toContainText(original.split("\n")[0]);
+  return { ...world, chapters, original };
 }
 
-async function openWorld(page: Page, title: string, body = "Der Morgen lag still über dem Hafen.") {
-  const world = await createTestWorld(page, `${title} ${crypto.randomUUID()}`);
-  await seedManuscript(page, world.id, body);
-  await page.goto(`/?world=${world.id}`);
-  await expect(page.getByLabel("Kapiteltext")).toHaveText(body);
-  return world;
+async function storedBodies(page: Page, worldId: string): Promise<string[]> {
+  const stored = await (await page.request.get(`/api/manuscript?world=${worldId}`)).json();
+  return stored.payload.chapters.map((chapter: { body: string }) => chapter.body);
 }
 
-// Holding a version is a save, a snapshot and a fresh read of the list, in that order; the
-// notice only follows the read. All of it takes as long as the world is big and the runner is
-// slow, so the test waits for the server's answers instead of a fixed 5 s window and then expects
-// the notice straight away (D-CI-49641840292-1, T-243).
 async function holdVersion(page: Page, dialog: Locator) {
   const snapshot = page.waitForResponse(
     (response) =>
@@ -101,9 +95,9 @@ test("The menu groups the actions and keeps none of the old entries", async ({ p
 test("A held version restores the exact earlier text and keeps the state it replaced", async ({
   page,
 }) => {
-  const original = "Der Morgen lag still über dem Hafen.";
   const changed = "Am Abend war der Hafen leer.";
-  const world = await openWorld(page, "Versionen", original);
+  const world = await openWorld(page, "Versionen");
+  const opening = world.original.split("\n")[0];
   const dialog = await openFromMenu(page);
   await expect(dialog.getByRole("tab", { name: "Versionen", exact: true })).toHaveAttribute(
     "aria-selected",
@@ -155,13 +149,11 @@ test("A held version restores the exact earlier text and keeps the state it repl
   await expect(
     states.getByText(/^Vor Wiederherstellung, \d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}$/),
   ).toHaveCount(1);
-  const stored = await (await page.request.get(`/api/manuscript?world=${world.id}`)).json();
-  expect(stored.payload.chapters.map((chapter: { body: string }) => chapter.body)).toEqual([
-    original,
-  ]);
+  expect(await storedBodies(page, world.id)).toEqual(world.chapters);
 
   await dialog.getByRole("button", { name: "Quiltor neu laden", exact: true }).click();
-  await expect(editor).toHaveText(original);
+  await expect(editor).toContainText(opening);
+  await expect(editor).not.toContainText(changed);
   const again = await openFromMenu(page);
   await expect(again.getByRole("navigation", { name: "Stände" }).getByRole("button")).toHaveCount(
     3,

@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useState } from "react";
 import type { ManuscriptEditorHandle } from "./ManuscriptEditor";
 
 type Range = { from: number; to: number };
@@ -87,46 +87,47 @@ export function usePassageTarget({
   current?: { id: string; body: string };
   editor: RefObject<ManuscriptEditorHandle | null>;
 }) {
-  const [missingIn, setMissingIn] = useState<string>();
-  const served = useRef("");
+  // The request that is done with, and the chapter whose passage was not found.
+  const [notice, setNotice] = useState<{ served: string; missingIn?: string }>({ served: "" });
   const currentId = current?.id;
   const body = current?.body;
+  const request = passage
+    ? `${targetRequestId ?? ""}\u0000${targetId ?? ""}\u0000${passage}`
+    : undefined;
 
-  useEffect(() => {
-    setMissingIn((chapter) => (chapter === currentId ? chapter : undefined));
-  }, [currentId]);
-
-  useEffect(() => {
-    if (!passage) {
-      setMissingIn(undefined);
-      return;
-    }
-    const request = `${targetRequestId ?? ""}\u0000${targetId ?? ""}\u0000${passage}`;
-    // Only once: typing there must not pull the caret back.
-    if (served.current === request) return;
-    if (!targetExists) {
-      served.current = request;
-      setMissingIn(currentId);
-      return;
-    }
+  let next = notice;
+  if (next.missingIn !== undefined && (!passage || next.missingIn !== currentId)) {
+    next = { ...next, missingIn: undefined };
+  }
+  let range: Range | null | undefined;
+  // Only once: typing there must not pull the caret back.
+  if (passage && request !== undefined && request !== next.served) {
     // Only in the chapter asked for.
-    if (currentId !== targetId || body === undefined) return;
-    const range = passageRange(body, passage);
-    setMissingIn(range ? undefined : currentId);
-    // Nothing to jump to: served at once, or leaving within the frame would leave it armed.
-    if (!range) {
-      served.current = request;
-      return;
+    if (targetExists && currentId === targetId && body !== undefined) {
+      range = passageRange(body, passage);
     }
+    if (range) {
+      if (next.missingIn !== undefined) next = { ...next, missingIn: undefined };
+    } else if (!targetExists || range === null) {
+      // Nothing to jump to: served at once, or leaving within the frame would leave it armed.
+      next = { served: request, missingIn: currentId };
+    }
+  }
+  if (next !== notice) setNotice(next);
+
+  const from = range?.from;
+  const to = range?.to;
+  useEffect(() => {
+    if (request === undefined || from === undefined || to === undefined) return;
     const frame = requestAnimationFrame(() => {
-      served.current = request;
-      editor.current?.reveal(range.from, range.to);
+      setNotice({ served: request });
+      editor.current?.reveal(from, to);
     });
     return () => cancelAnimationFrame(frame);
-  }, [passage, targetId, targetRequestId, targetExists, currentId, body, editor]);
+  }, [request, from, to, editor]);
 
   return {
-    passageMissing: missingIn !== undefined && missingIn === currentId,
-    dismissPassageMissing: () => setMissingIn(undefined),
+    passageMissing: next.missingIn !== undefined,
+    dismissPassageMissing: () => setNotice(({ served }) => ({ served })),
   };
 }

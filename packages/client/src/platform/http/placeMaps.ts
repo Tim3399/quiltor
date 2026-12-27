@@ -51,7 +51,8 @@ export function createPlaceMapsHttpGateway(state: HttpApplicationState): PlaceMa
         countUpload(state, worldId, -1);
       }
     },
+    // `v` makes it a new address: 3.26 let browsers keep the old one for a year (F-693s1-1).
     sourceUrl: (imageId: string) =>
-      withWorldQuery(state, `/api/place-map?id=${encodeURIComponent(imageId)}`),
+      withWorldQuery(state, `/api/place-map?v=2&id=${encodeURIComponent(imageId)}`),
   };
 }

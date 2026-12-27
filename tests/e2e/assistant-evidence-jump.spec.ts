@@ -1,30 +1,15 @@
 import type { Page } from "@playwright/test";
-import { putVersioned } from "./support/seed";
-import { createTestWorld, expect, test } from "./support/world-fixture";
+import { exampleWorldText, seedExampleWorld } from "./support/example-world";
+import { expect, test } from "./support/world-fixture";
 
 // T-432: a click on a source of the assistant opens the chapter at the cited paragraph.
 
-const FILLER = Array.from({ length: 60 }, (_, number) => `Absatz ${number} erzählt vom Hafen.`);
-const CITED = "Anna wartete am Kai auf das Schiff aus Lübeck.";
+// The long chapter of the test world: the cited sentence between two runs of filler.
+const CHAPTER = "x-kai";
+const CITED = exampleWorldText("de", "ch.x-kai.cited");
 
 async function ask(page: Page, cited: string, compact = false) {
-  const world = await createTestWorld(page, "Beleg");
-  await putVersioned(page, `/api/manuscript?world=${world.id}`, (revision) => ({
-    contract: "quiltor.manuscript",
-    version: 1,
-    revision,
-    payload: {
-      chapters: [
-        { id: "c-first", title: "Anfang", body: "Kurz.", note: "" },
-        {
-          id: "c-harbour",
-          title: "Am Kai",
-          body: [...FILLER, CITED, ...FILLER].join("\n\n"),
-          note: "",
-        },
-      ],
-    },
-  }));
+  const world = await seedExampleWorld(page, { include: ["base", "edge"], open: false });
   await page.route("**/api/assistant/status*", (route) =>
     route.fulfill({
       json: { ok: true, available: true, mode: "local", reason: "", chunks: 2 },
@@ -48,11 +33,11 @@ async function ask(page: Page, cited: string, compact = false) {
             proposals: [],
             sources: [
               {
-                id: "chapter:c-harbour:1",
+                id: `chapter:${CHAPTER}:1`,
                 kind: "chapter",
-                title: "Am Kai",
+                title: world.text("ch.x-kai.title"),
                 text: cited,
-                target: { workspace: "text", id: "c-harbour" },
+                target: { workspace: "text", id: CHAPTER },
                 contextClass: "manuscript",
               },
             ],
@@ -70,7 +55,7 @@ async function ask(page: Page, cited: string, compact = false) {
   await drawer.getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" }).fill("Wer?");
   await drawer.getByRole("button", { name: "Nachricht senden" }).click();
   await drawer.getByText("Quellen · 1").click();
-  await drawer.getByRole("button", { name: "Am Kai", exact: true }).click();
+  await drawer.getByRole("button", { name: world.text("ch.x-kai.title"), exact: true }).click();
 }
 
 const caretLine = (page: Page) =>
@@ -95,7 +80,9 @@ test("a passage that is gone opens the chapter and says so", async ({ page }, te
 
   await ask(page, "Diesen Satz hat die Autorin gestrichen.");
 
-  await expect(page.getByLabel("Kapiteltext")).toContainText("Absatz 0 erzählt vom Hafen.");
+  await expect(page.getByLabel("Kapiteltext")).toContainText(
+    exampleWorldText("de", "ch.x-kai.filler").replace("{n}", "0"),
+  );
   await expect(page.getByText("Die belegte Stelle steht nicht mehr im Text.")).toBeVisible();
 });
 

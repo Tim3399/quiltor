@@ -37,6 +37,16 @@ class Shares:
             if admitted:
                 self._give_back(key, amount)
 
+    @contextmanager
+    def growing(self, key: str) -> Iterator[Hold]:
+        """A hold that is taken piece by piece, given back together at the end of the block."""
+        hold = Hold(self, key)
+        try:
+            yield hold
+        finally:
+            if hold.amount:
+                self._give_back(key, hold.amount)
+
     def _take(self, key: str, amount: int) -> bool:
         with self._lock:
             mine = self._held.get(key, 0) + amount
@@ -52,6 +62,22 @@ class Shares:
             self._held[key] -= amount
             if not self._held[key]:
                 del self._held[key]
+
+
+class Hold:
+    """What one request holds of `shares`, as much as has come so far."""
+
+    def __init__(self, shares: Shares, key: str) -> None:
+        self._shares = shares
+        self._key = key
+        self.amount = 0
+
+    def add(self, amount: int) -> bool:
+        """False, holding no more than before, where `amount` does not fit."""
+        if not self._shares._take(self._key, amount):
+            return False
+        self.amount += amount
+        return True
 
 
 class RequestReader(io.RawIOBase):
