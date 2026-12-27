@@ -96,6 +96,14 @@
       "reason": "Writes a request to that port, which may be gone by the time a refused request is sent again."
     },
     {
+      "file": "packages/client/src/platform/testing/desktopHost.ts",
+      "symbol": "installPort",
+      "kind": "desktop-vs-browser",
+      "pattern": "pywebview",
+      "count": 1,
+      "reason": "Test helper: puts a port into the page as the desktop window does; no product code uses it."
+    },
+    {
       "file": "packages/client/src/shared/shortcut.ts",
       "symbol": "IS_APPLE_OS",
       "kind": "os",
