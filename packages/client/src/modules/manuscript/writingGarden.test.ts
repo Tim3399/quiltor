@@ -173,7 +173,15 @@ describe("the words left today", () => {
 });
 
 describe("rest", () => {
-  it("begins on the third day after the last counted one", () => {
+  it("does not begin while something is written, also below the minimum or less than nothing", () => {
+    const grown = { "2026-01-01": 100 };
+    expect(gardenOf(book(grown), TODAY).resting).toBe(true);
+    for (const words of [60, 0, -40])
+      expect(gardenOf(book({ ...grown, "2026-01-08": words }), TODAY).resting).toBe(false);
+    expect(gardenOf(book({ ...grown, "2026-01-07": 60 }), TODAY).resting).toBe(true);
+  });
+
+  it("begins on the third day after the last one written on", () => {
     const manuscript = book({ "2026-01-01": 100 });
     const resting = ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04"].map(
       (day) => gardenOf(manuscript, day).resting,

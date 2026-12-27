@@ -46,6 +46,8 @@ export interface ChapterTreeProps {
   chapterActions?: ChapterActionsMenuProps;
   chapterFilter?: ManuscriptChapterFilter;
   onChapterFilter?: (filter: ManuscriptChapterFilter) => void;
+  /** Stands below the list, where the list keeps enough height beside it. */
+  garden?: ReactNode;
 }
 
 export function ChapterTree({
@@ -61,6 +63,7 @@ export function ChapterTree({
   chapterActions,
   chapterFilter = "all",
   onChapterFilter,
+  garden,
 }: ChapterTreeProps) {
   const { t, locale } = useI18n();
   const chapterById = useMemo(
@@ -310,39 +313,42 @@ export function ChapterTree({
       {manuscript.chapters.some((chapter) => !isChapterInBook(chapter)) && (
         <p className="binder-chapter-filter-help">{t("chapterSetAsideHelp")}</p>
       )}
-      <div ref={shell} className="binder-tree-shell" tabIndex={-1}>
-        {structure.items.length ? (
-          <ScrollArea
-            as="ul"
-            axis="y"
-            gutter="stable"
-            overscroll="auto"
-            scrollbar="thin"
-            surface="panel"
-            className="chapter-list binder-tree"
-            aria-label={t("chapterStructure")}
-            onKeyDown={moveTreeFocus}
-            onDragOverCapture={dragDrop.autoScroll}
+      <div className="binder-tree-room">
+        <div ref={shell} className="binder-tree-shell" tabIndex={-1}>
+          {structure.items.length ? (
+            <ScrollArea
+              as="ul"
+              axis="y"
+              gutter="stable"
+              overscroll="auto"
+              scrollbar="thin"
+              surface="panel"
+              className="chapter-list binder-tree"
+              aria-label={t("chapterStructure")}
+              onKeyDown={moveTreeFocus}
+              onDragOverCapture={dragDrop.autoScroll}
+            >
+              {renderLevel()}
+            </ScrollArea>
+          ) : (
+            <EmptyState title={t("chapterStructure")} size="compact">
+              {t("emptyFolder")}
+            </EmptyState>
+          )}
+          <div
+            className={`binder-root-drop ${dragDrop.draggedItemId ? "is-visible" : ""} ${
+              dragDrop.dropTarget === "root" ? "is-active" : ""
+            }`}
+            onDragEnter={(event) => dragDrop.allowDrop(event, { key: "root" })}
+            onDragOver={(event) => dragDrop.allowDrop(event, { key: "root" })}
+            onDragLeave={(event) => dragDrop.leaveDropTarget(event, "root")}
+            onDrop={(event) => dragDrop.drop(event, { key: "root" })}
+            aria-hidden={!dragDrop.draggedItemId}
           >
-            {renderLevel()}
-          </ScrollArea>
-        ) : (
-          <EmptyState title={t("chapterStructure")} size="compact">
-            {t("emptyFolder")}
-          </EmptyState>
-        )}
-        <div
-          className={`binder-root-drop ${dragDrop.draggedItemId ? "is-visible" : ""} ${
-            dragDrop.dropTarget === "root" ? "is-active" : ""
-          }`}
-          onDragEnter={(event) => dragDrop.allowDrop(event, { key: "root" })}
-          onDragOver={(event) => dragDrop.allowDrop(event, { key: "root" })}
-          onDragLeave={(event) => dragDrop.leaveDropTarget(event, "root")}
-          onDrop={(event) => dragDrop.drop(event, { key: "root" })}
-          aria-hidden={!dragDrop.draggedItemId}
-        >
-          {t("moveToRoot")}
+            {t("moveToRoot")}
+          </div>
         </div>
+        {garden && <div className="binder-tree-garden">{garden}</div>}
       </div>
     </>
   );

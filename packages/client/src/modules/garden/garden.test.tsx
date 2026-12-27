@@ -43,6 +43,11 @@ describe("the small garden", () => {
 
   it.each([
     [{ wordsLeft: 1, grown: 1 }, "1 Tag gewachsen. Noch 1 Wort, dann wächst etwas."],
+    [{ wordsLeft: 100, grown: 1 }, "1 Tag gewachsen. Noch 100 Wörter, dann wächst etwas."],
+    [
+      { wordsLeft: 3100, grown: 1 },
+      "1 Tag gewachsen. Überarbeiten gehört dazu. Es geht nichts verloren.",
+    ],
     [{ grewToday: true }, "10 Tage gewachsen. Heute ist etwas gewachsen."],
     [{ resting: true }, "10 Tage gewachsen. Der Garten ruht."],
     [{ grown: 1001, resting: true }, "Mehr als 1.000 Tage gewachsen. Der Garten ruht."],

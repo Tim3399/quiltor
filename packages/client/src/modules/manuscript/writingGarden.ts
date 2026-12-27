@@ -9,18 +9,19 @@ import {
 } from "./gardenDays";
 import type { Manuscript } from "./model";
 
-/** The garden stays awake this many days, the last counted one included. */
+/** The garden stays awake this many days, the last one written on included. */
 const AWAKE_DAYS = 3;
 
 /** What the writing garden shows (T-489). It grows with every counted day and never shrinks. */
 export function gardenOf(manuscript: WritingRecord, today: string) {
   const counted = countedDays(manuscript);
+  // Every day written on keeps it awake, also below the minimum and when more was removed than
+  // added (D-860). A day later than today comes from a clock that was wrong or a flight west; it
+  // counts as today.
   let newest = "";
-  for (const day of counted) if (day > newest) newest = day;
-  // Anything written today wakes it, also when more was removed than added. A counted day later
-  // than today comes from a clock that was wrong or a flight west; it counts as today.
-  const awake =
-    manuscript.writingDays?.[today] !== undefined || daysThrough(newest, today) <= AWAKE_DAYS;
+  for (const day of [...counted, ...Object.keys(manuscript.writingDays ?? {})])
+    if (day > newest) newest = day;
+  const awake = daysThrough(newest, today) <= AWAKE_DAYS;
   const minimum = minimumOn(manuscript, today);
   const grewToday = counted.has(today);
   return {
