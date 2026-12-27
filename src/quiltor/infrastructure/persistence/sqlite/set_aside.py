@@ -62,13 +62,17 @@ def _gather(path: Path, aside: Path) -> None:
 
     if _log_of(path).exists() and not holds_something(_log_of(aside)):
         _move(_log_of(path), _log_of(aside))
-    # The index of the log is rebuilt from it; beside another log it would be wrong.
+    # An index without its log is of no use. One that stays beside a log is harmless: the first
+    # connection to the file rebuilds it from the log.
     if _log_of(path, "-shm").exists() and not _log_of(path).exists():
         world_catalog._retry_while_held(lambda: _log_of(path, "-shm").unlink(missing_ok=True))
 
 
 def _put_back(aside: Path, path: Path) -> None:
-    """The log first, then the file; never over a file or a log that is there by now."""
+    """The log first, then the file; never over a file or a log that is there by now.
+
+    An empty log is none, at either place.
+    """
 
     log_there = holds_something(_log_of(path))
     if path.exists() or (log_there and holds_something(_log_of(aside))):
