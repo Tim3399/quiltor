@@ -146,7 +146,9 @@ export function ListboxSelect<T extends string>({
               aria-selected={option.value === value}
               aria-disabled={option.disabled || undefined}
               disabled={option.disabled}
-              tabIndex={-1}
+              // One option takes part in the Tab order: the way back from the sheet's close
+              // button (F-N25s2-6). The arrow keys move among the others.
+              tabIndex={option.value === focusOption?.value ? 0 : -1}
               data-autofocus={option.value === focusOption?.value || undefined}
               onClick={() => choose(option)}
             >

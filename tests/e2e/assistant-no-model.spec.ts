@@ -3,8 +3,8 @@ import { openEditor } from "./support/lost-answers";
 import { expect, test } from "./support/world-fixture";
 
 // T-288: what cannot answer yet. Where a step leads to a model, the area below the assistant's
-// status is veiled and the status, which names the step, has the focus; where none does, nothing
-// is veiled and only what sends is locked (D-818). Three cases, each photographed compact and
+// status is veiled and the status names the step; where none does, nothing is veiled and only what
+// sends is locked (D-818). Three cases, each photographed compact and
 // wide, light and dark.
 
 const SIZES = { compact: { width: 390, height: 844 }, wide: { width: 1280, height: 800 } };
@@ -133,3 +133,26 @@ for (const setting of CASES) {
     }
   }
 }
+
+test("the model goes away while a list is open on a compact screen (D-830)", async ({ page }) => {
+  await page.setViewportSize(SIZES.compact);
+  await serve(page, { ...CASES[1], status: { available: true, installed: true, reason: "" } });
+  let gone = false;
+  await page.route("**/api/assistant/status*", (route) =>
+    gone
+      ? route.fulfill({
+          json: { ok: true, mode: "local", chunks: 0, premium: true, ...CASES[1].status },
+        })
+      : route.fallback(),
+  );
+  await openEditor(page);
+  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
+  await page.getByRole("combobox", { name: "Manuskriptbereich", exact: true }).click();
+  await expect(page.getByRole("listbox")).toBeVisible();
+
+  gone = true;
+  // The drawer asks again when the window gets the focus.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(page.getByRole("group", { name: "Nächster Schritt" })).toBeFocused();
+});

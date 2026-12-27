@@ -11,7 +11,7 @@ import { AssistantConversation } from "./AssistantConversation";
 import { AssistantProposalEditor } from "./AssistantProposalEditor";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
 import { Lockable, LockProvider } from "./assistantLock";
-import { assistantState } from "./assistantState";
+import { assistantState, STATE_LOCKS } from "./assistantState";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels, useEngineLabelsKnown } from "./engines/useEngineLabels";
 import { useEngineDownloading, useEngineUnready } from "./engines/useEngineWaiting";
@@ -92,7 +92,7 @@ export function AssistantDrawer({
     installing: Boolean(installState?.running),
     operatorInstalls: instance ? instance.assistantInstall === false : null,
   });
-  const sendLocked = state !== "ready";
+  const sendLocked = STATE_LOCKS[state].send;
   const {
     entries,
     sending,
@@ -117,9 +117,20 @@ export function AssistantDrawer({
 
   // Without anything that could answer yet, the area below the status is veiled and takes no
   // input; the status above says what to do next (T-288). A running job keeps everything.
-  const locked = !sending && (state === "working" || state === "step");
+  const locked = !sending && STATE_LOCKS[state].veil;
   // Nothing moves the focus when the lock sets in or goes: the note above is announced (D-830).
   const nextStepRef = useRef<HTMLDivElement>(null);
+
+  // A control the lock disables, or a list it closes, leaves the focus nowhere; the note takes
+  // it then, and only then. In a timeout: the browser drops the focus after the frame.
+  useEffect(() => {
+    if (!locked) return;
+    const timer = window.setTimeout(() => {
+      const at = document.activeElement;
+      if (!at || at === document.body || at.matches(":disabled")) nextStepRef.current?.focus();
+    });
+    return () => window.clearTimeout(timer);
+  }, [locked]);
 
   // The server engine's usage; unmetered for a single local owner, who sees nothing (T-584).
   const usage = useAssistantUsage(open, sending);

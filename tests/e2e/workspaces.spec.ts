@@ -1780,6 +1780,9 @@ test("Chapter folders stay hierarchical and usable at compact width", async ({
       `${item} is not a 44px touch target in the compact layout`,
     ).toBeGreaterThanOrEqual(44);
   }
+  // Its title is the sheet's alone (F-N25s2-7).
+  await expect(page.locator(".binder-chapter-menu-header")).toBeHidden();
+  await expect(page.locator(".ui-dropdown-menu__header")).toBeHidden();
   await compactChapterMenu.press("Escape");
   await expect(chapterActionTrigger).toBeFocused();
 

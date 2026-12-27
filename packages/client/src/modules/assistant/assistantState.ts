@@ -8,6 +8,15 @@ import type { AssistantEngineKind } from "./engines/types";
  */
 export type AssistantState = "ready" | "checking" | "working" | "step" | "none";
 
+/** What each state does to the drawer. A new state has to say it here. */
+export const STATE_LOCKS: Record<AssistantState, { veil: boolean; send: boolean }> = {
+  ready: { veil: false, send: false },
+  checking: { veil: false, send: true },
+  working: { veil: true, send: true },
+  step: { veil: true, send: true },
+  none: { veil: false, send: true },
+};
+
 export interface AssistantFacts {
   engine: AssistantEngineKind;
   /** The engines that can be picked. */

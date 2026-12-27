@@ -1,4 +1,5 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
+import { seedExampleWorld } from "./support/example-world";
 import { chapters, openEditor } from "./support/lost-answers";
 import { seedManuscriptWorld } from "./support/seed";
 import { expect, test } from "./support/world-fixture";
@@ -33,19 +34,53 @@ test("a popover without a menu does, and its long content scrolls under the head
   page,
 }) => {
   await page.setViewportSize({ width: 667, height: 375 });
-  await openEditor(page);
+  // A calendar of her own: months and weekdays to set, far more than the sheet holds.
+  await seedExampleWorld(page);
   await page.getByRole("button", { name: "Timeline", exact: true }).click();
   await page.getByRole("button", { name: "Zeitsystem konfigurieren", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Zeitsystem konfigurieren", exact: true });
+  await expect(sheet).toBeVisible();
+  const out = sheet.getByRole("button", { name: "Schließen", exact: true });
+  await reachableBothWays(page, "Zeitsystem konfigurieren", "Schließen");
+  for (let step = 0; step < 6; step++) {
+    await page.keyboard.press("Shift+Tab");
+    await expect(sheet.locator(":focus")).toHaveCount(1);
+  }
   const panel = sheet.locator(".timeline-time-settings-panel");
-  await panel.evaluate((element) => {
+  const hidden = await panel.evaluate((element) => {
     element.scrollTop = element.scrollHeight;
+    return element.scrollHeight - element.clientHeight;
   });
-  const last = panel.locator(":scope > *").last();
+  expect(hidden).toBeGreaterThan(0);
+  await expect(panel.locator(":scope > *").last()).toBeInViewport({ ratio: 1 });
+  await expect(out).toBeInViewport({ ratio: 1 });
+});
+
+/** The sheet scrolls what is too long for it; its header, with the way out, stays. */
+async function scrollsUnderHeader(page: Page, dialogName: string, last: Locator) {
+  const sheet = page.getByRole("dialog", { name: dialogName, exact: true });
+  const hidden = await sheet.locator(".ui-popover-sheet").evaluate((element) => {
+    element.scrollTop = element.scrollHeight;
+    return element.scrollTop;
+  });
+  expect(hidden).toBeGreaterThan(0);
   await expect(last).toBeInViewport({ ratio: 1 });
   await expect(sheet.getByRole("button", { name: "Schließen", exact: true })).toBeInViewport({
     ratio: 1,
   });
+}
+
+test("a long menu and a long list scroll under the header", async ({ page }) => {
+  await openEditor(page);
+  await page.setViewportSize({ width: 667, height: 220 });
+  await page.getByRole("button", { name: "Weitere Aktionen", exact: true }).click();
+  await scrollsUnderHeader(page, "Weitere Aktionen", page.getByRole("menuitem").last());
+  await page.keyboard.press("Escape");
+
+  await page.setViewportSize({ width: 667, height: 200 });
+  await page.getByRole("button", { name: "Lokalen Assistenten öffnen", exact: true }).click();
+  await page.getByRole("combobox", { name: "Manuskriptbereich", exact: true }).click();
+  await scrollsUnderHeader(page, "Manuskriptbereich", page.getByRole("option").last());
 });
 
 test("a listbox does, in the English interface too", async ({ page }) => {
@@ -69,4 +104,12 @@ test("a listbox does, in the English interface too", async ({ page }) => {
   await page.getByRole("button", { name: "Open local assistant", exact: true }).click();
   await page.getByRole("combobox", { name: "Manuscript scope", exact: true }).click();
   await reachableBothWays(page, "Manuscript scope", "Close");
+  // From the way out, Tab and Shift+Tab lead back to the options (F-N25s2-6).
+  const sheet = page.getByRole("dialog", { name: "Manuscript scope", exact: true });
+  const out = sheet.getByRole("button", { name: "Close", exact: true });
+  for (const key of ["Tab", "Shift+Tab"]) {
+    await out.focus();
+    await page.keyboard.press(key);
+    await expect(sheet.getByRole("option", { selected: true })).toBeFocused();
+  }
 });
