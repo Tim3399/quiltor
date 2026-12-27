@@ -281,7 +281,11 @@ describe("assistant conversation content", () => {
     await askQuestion("Prüfe den Entwurf.");
     expect(await screen.findByText("Zurückgestellt")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Entwurf"));
-    expect(onNavigate).toHaveBeenCalledWith({ workspace: "text", id: "draft" });
+    expect(onNavigate).toHaveBeenCalledWith({
+      workspace: "text",
+      id: "draft",
+      passage: "Zinnoberdrache",
+    });
   });
 
   it("marks Storyboard sources as planning context and navigates to the exact card", async () => {
@@ -367,6 +371,7 @@ describe("assistant conversation content", () => {
     await askQuestion("Wer ist Tarek?");
     await screen.findByText("Tarek");
     await askQuestion("Und sein Profil?");
+    await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(2));
     expect(vi.mocked(api.chat).mock.calls[1][1]).toContainEqual(
       expect.objectContaining({ role: "assistant", references: ["element:tarek"] }),
     );
@@ -496,6 +501,7 @@ describe("assistant conversation content", () => {
     await waitFor(() => expect(picker).not.toBeInTheDocument());
     expect(trigger).toHaveFocus();
     await askQuestion("Fasse das zusammen.");
+    await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.chat).mock.calls[0][3]).toEqual(["c1"]);
   });
 

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { CapabilitiesProvider, type InstanceCapabilities } from "../../shared/capabilities";
 import { AssistantDrawer } from "./AssistantDrawer";
-import { api, CHAPTERS, ONLINE, preferences } from "./AssistantDrawer.testSupport";
+import { api, CHAPTERS, ONLINE, preferences, reply } from "./AssistantDrawer.testSupport";
 import type { AssistantEntry } from "./conversationTypes";
 import { forgetGpuPage, gpuOccasion, gpuSnapshot } from "./engines/webllm/gpuPage";
 import type { AssistantReply } from "./model";
@@ -116,6 +116,25 @@ describe("a stored browser choice survives a missing WebGPU (D-205, T-275 F4)", 
     // Server AI alone is no choice any more, so the switch goes; the composer opens.
     expect(screen.getByText("Server-KI · nur Vorschläge")).toBeInTheDocument();
     await waitFor(() => expect(screen.getByPlaceholderText(COMPOSER)).toBeEnabled());
+  });
+
+  it("keeps a question in the field while nothing can be sent (T-576-F8)", async () => {
+    const { arrive } = renderDrawer({ stored: "webllm", first: { ...HOSTED, clientAi: false } });
+    const field = await screen.findByPlaceholderText(COMPOSER);
+    await waitFor(() => expect(field).toBeEnabled());
+    fireEvent.change(field, { target: { value: "Wer ist Tarek?" } });
+    arrive(HOSTED);
+    expect(await screen.findByText(NO_WEBGPU)).toBeInTheDocument();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field).toHaveValue("Wer ist Tarek?");
+    expect(api.chat).not.toHaveBeenCalled();
+
+    vi.mocked(api.chat).mockResolvedValue(reply());
+    fireEvent.click(screen.getByRole("radio", { name: "Server-KI" }));
+    await waitFor(() => expect(field).toBeEnabled());
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(api.chat).mock.calls[0][0]).toBe("Wer ist Tarek?");
   });
 
   it("offers no model download where the model cannot run (D-T-275-F5, F-275-2)", async () => {
