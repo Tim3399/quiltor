@@ -1,10 +1,12 @@
-"""T-619: how work reaches the GTK thread and its answer or its error comes back.
+"""T-619: how work reaches the GTK thread and its answer or its error comes back, and the paper
+the print is told.
 
 `idle_add` is handed in, so no GTK is needed; the print itself runs in the window smoke.
 """
 
 from __future__ import annotations
 
+import math
 import threading
 import unittest
 
@@ -46,6 +48,29 @@ class GtkThreadTests(unittest.TestCase):
     def test_a_main_loop_that_never_calls_ends_in_a_timeout(self) -> None:
         with self.assertRaisesRegex(RuntimeError, "did not respond within 0s"):
             webkitgtk._on_gtk_thread(lambda _work: None, lambda: None, timeout=0)
+
+
+class PaperTests(unittest.TestCase):
+    def test_the_papers_of_the_book_formats(self):
+        for paper, points in (
+            ((152.4, 228.6), (432, 648)),  # whole points and pixels: nothing is added
+            ((139.7, 215.9), (396, 612)),
+            ((148.0, 210.0), (419, 596)),
+            ((210.0, 297.0), (595, 843)),
+        ):
+            with self.subTest(paper=paper):
+                self.assertEqual(webkitgtk._paper_points(paper), points)
+
+    def test_a_sheet_of_every_size_fits_the_page_webkit_makes_of_the_paper(self):
+        # The limits of the contract, in steps that hit every fraction of a point.
+        sides = [80 + step * 3.7 for step in range(114)]
+        for width_mm in sides:
+            for height_mm in sides:
+                width, height = webkitgtk._paper_points((width_mm, height_mm))
+                page = math.floor(math.floor(width_mm * 96 / 25.4) * height / width + 1e-6)
+                sheet = round(height_mm * 96 / 25.4, 6)
+                self.assertGreaterEqual(page, sheet, (width_mm, height_mm))
+                self.assertLess(abs(width - width_mm * 72 / 25.4), 1)
 
 
 if __name__ == "__main__":
