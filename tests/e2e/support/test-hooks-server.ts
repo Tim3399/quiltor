@@ -30,7 +30,7 @@ export interface TestHooksServer {
  * the policy that ships (D-T-61-7-E2E measures the in-browser engine against it).
  */
 export async function startTestHooksServer(
-  options: { testHooks?: boolean; port?: number } = {},
+  options: { testHooks?: boolean; port?: number; env?: Record<string, string> } = {},
 ): Promise<TestHooksServer> {
   const testHooks = options.testHooks ?? true;
   const [python, prefix] = pythonCommand();
@@ -50,6 +50,7 @@ export async function startTestHooksServer(
         PYTHONUNBUFFERED: "1",
         ...(testHooks ? { QUILTOR_TEST_HOOKS: "1" } : {}),
         QUILTOR_CSP: "enforce",
+        ...options.env,
       },
       stdio: ["ignore", "pipe", "pipe"],
     },

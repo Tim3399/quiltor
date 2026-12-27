@@ -1,15 +1,5 @@
-import { Handle, Position } from "@xyflow/react";
-import type { CSSProperties } from "react";
+import { centredAnchor, PlaceAnchors } from "./PlaceAnchors";
 import "./PlaceMeasurePoint.css";
-
-/** Both handles sit in the node's middle, which is the point that was clicked. */
-const anchorStyle = {
-  top: "50%",
-  right: "auto",
-  bottom: "auto",
-  left: "50%",
-  transform: "translate(-50%, -50%)",
-} satisfies CSSProperties;
 
 /**
  * A free point the author set while measuring.
@@ -22,22 +12,7 @@ export function PlaceMeasurePoint() {
   return (
     <div className="place-measure-point" aria-hidden="true">
       <span className="place-measure-point__dot" />
-      <Handle
-        id="place-anchor"
-        type="target"
-        position={Position.Top}
-        isConnectable={false}
-        className="place-coordinate-handle"
-        style={anchorStyle}
-      />
-      <Handle
-        id="place-anchor"
-        type="source"
-        position={Position.Bottom}
-        isConnectable={false}
-        className="place-coordinate-handle"
-        style={anchorStyle}
-      />
+      <PlaceAnchors style={centredAnchor} />
     </div>
   );
 }

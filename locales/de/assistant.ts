@@ -57,13 +57,20 @@ export const assistant = {
   assistantJobErrorRuntimeUnavailable:
     "Das Sprachmodell ist gerade nicht erreichbar. Versuche es gleich noch einmal.",
   assistantJobErrorContextTooLarge:
-    "Die Anfrage ist zu groß für das Sprachmodell. Wähle weniger Kapitel oder beginne einen neuen Chat.",
+    "Das war zu viel Text auf einmal für das Sprachmodell. Eine andere KI schafft es vielleicht. Bei einer Frage im Chat hilft auch eine engere Frage oder ein neuer Chat.",
   assistantJobErrorTruncated:
     "Die Antwort wurde zu lang und brach ab. Stelle eine engere Frage oder wähle weniger Kapitel.",
   assistantJobErrorValidation:
     "Das Sprachmodell hat keine brauchbare Antwort geliefert. Versuche es noch einmal oder formuliere die Frage anders.",
   assistantErrorUnreachable:
     "Der Server ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.",
+  assistantErrorSaveStuck:
+    "Deine letzten Änderungen sind noch nicht gespeichert, deshalb wurde die Anfrage nicht gestellt. Prüfe deine Verbindung und versuche es noch einmal.",
+  // Am laufenden Auftrag: worauf er wartet, solange er nicht rechnet (T-585).
+  assistantJobQueued:
+    "Deine Anfrage wartet, bis andere Anfragen auf diesem Server fertig sind. Sie beginnt von selbst. Du kannst sie abbrechen.",
+  assistantJobUnreachable:
+    "Der Server ist gerade nicht erreichbar. Quiltor versucht es weiter und holt die Antwort, sobald die Verbindung wieder da ist.",
   assistantJobErrorUnknown:
     "Die Anfrage ist fehlgeschlagen. Versuche es noch einmal. Wenn das nicht hilft, lade die Seite neu.",
   pickChaptersIndividually: "Kapitel einzeln auswählen",
@@ -94,6 +101,10 @@ export const assistant = {
   candidateCreateNew: "Neu anlegen",
   candidateChoiceHint:
     "Der Name passt zu mehreren Elementen. Wähle, welches gemeint ist; bis dahin wird nichts angelegt.",
+  candidateExistsLabel: "Gibt es schon in der Welt",
+  candidateExistsHint:
+    "Ein Eintrag mit diesem Namen ist schon da. Ergänzen füllt dort nur, was fehlt, und übernimmt, was du an diesem Vorschlag geändert hast.",
+  candidateExtend: "„{name}“ ergänzen",
   candidateDependentHint:
     "Hängt an einem Vorschlag, bei dem noch zu wählen ist, welches Element gemeint ist.",
   claimStatusLabel: "Aussage einordnen",
@@ -162,7 +173,6 @@ export const assistant = {
     "Das betrifft alle {chapterCount} Kapitel. Eine einzelne Anfrage bekäme dafür entweder nicht genug Kontext oder nicht genug Antwortraum. Ich kann die Kapitel stattdessen Teil für Teil lesen, lokal geschätzt {minMinutes}\u2060\u2013\u2060{maxMinutes} Minuten. Wähle einzelne Kapitel aus, oder lass mich alle Kapitel in Teilen lesen.",
   proseRefusal:
     "Ich schreibe oder vervollständige keine Romanprosa. Ich kann die geplante Szene aber anhand deiner Welt analysieren, Widersprüche finden, beteiligte Figuren und Beziehungen ordnen oder ihre Konsequenzen als Notizen vorbereiten.",
-  proposalPreparedGeneric: "Ich habe die gewünschte Änderung als prüfbaren Vorschlag vorbereitet.",
   unsourcedManuscriptNote:
     "Hinweis: Diese manuskriptbezogene Aussage ist ohne gültige Quellenangabe unbelegt.",
   taskIncompleteMissing:
@@ -215,17 +225,31 @@ export const assistant = {
   extractionMissingRest: "Die Vorschläge unten gelten für den Rest.",
   extractionMissingUnknown:
     "Was fehlt, ließ sich nicht feststellen. Starte „Welt aktualisieren“ für deine Auswahl noch einmal.",
-  extractionMissingNoRestart: "Ein neuer Start hilft hier nicht.",
-  extractionMissingSomeNoRestart: "Bei zu langen Kapiteln hilft das nicht.",
+  extractionMissingSplit:
+    "Teile lange Kapitel in kürzere auf und starte „Welt aktualisieren“ dafür noch einmal.",
+  extractionMissingOtherAi: "Ein neuer Start hilft hier nicht, eine andere KI vielleicht.",
+  extractionMissingSomeNoRestart:
+    "Bei zu langen Kapiteln hilft das nicht. Teile sie vorher in kürzere auf.",
+  extractionMissingSomeTooMuch:
+    "Wo der Text zu viel für die KI war, hilft das nicht, eine andere KI vielleicht.",
   extractionMissingAgainOne:
     "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal.",
   extractionMissingAgainMany:
     "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal.",
+  // Going on from the finished parts (T-346).
+  extractionResume: "Weiter ab Teil {part}",
+  extractionResumeHint:
+    "„Weiter ab Teil {part}“ behält, was davor gelesen wurde. Haben sich Kapitel, Welt, KI oder Sprache geändert, beginnt die KI von vorn, ebenso nach einem Update oder nach 7 Tagen.",
+  extractionResumeStale:
+    "Während die KI las, wurde am Manuskript, an der Welt oder am Storyboard etwas geändert. Das neue Ergebnis passt nicht mehr dazu.",
+  extractionStandsBelow:
+    "Neuer Durchgang. Die früheren Vorschläge stehen unverändert darüber. Steht einer in beiden Listen, genügt es, ihn einmal zu übernehmen.",
   extractionReasonTimeout: "die KI hat zu lange gebraucht",
   extractionReasonValidation: "die Antwort war nicht lesbar",
   extractionReasonEngine: "die KI war nicht erreichbar",
   extractionReasonNotPickedUp: "kein offener Tab hat sie übernommen",
   extractionReasonTooLong: "das Kapitel ist zu lang",
+  extractionReasonContextTooLarge: "zu viel Text auf einmal für diese KI",
   extractionReasonStopped: "die Aktualisierung wurde vorher beendet",
   extractionReasonOther: "unerwarteter Fehler",
   extractionEmpty:

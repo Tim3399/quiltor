@@ -1,12 +1,13 @@
 import type { MessageKey } from "../../i18n";
-import type { AssistantProposalSkipReason } from "./proposals";
 import type {
   AssistantClaimStatus,
   AssistantHistoryMessage,
   AssistantMode,
   AssistantProposal,
   AssistantReply,
+  ExtractionResume,
 } from "./model";
+import type { AssistantProposalSkipReason } from "./proposals";
 
 export type AssistantEntry = {
   id: string;
@@ -27,6 +28,10 @@ export type AssistantEntry = {
     "assistantJobOtherSession" | "assistantJobRestartedTooOften" | "errorAssistantClientAiDisabled"
   >;
   mode?: AssistantMode;
+  /** The ended extraction this one can go on from, with the chapters it was about (T-346). */
+  resume?: ExtractionResume & { chapterIds?: string[] };
+  /** The answered entry above that was asked again; it stays as it is (D-838). */
+  follows?: string;
   dismissed?: number[];
   proposalEdits?: Record<number, AssistantProposal>;
   claimStatuses?: Record<number, AssistantClaimStatus>;

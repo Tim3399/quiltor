@@ -1,18 +1,20 @@
 import type { MessageKey } from "../../i18n";
-import type { AssistantEngineWire } from "../../modules/assistant";
-import type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "../contracts/v1/assistantRelay";
 import type {
+  AssistantEngineWire,
   AssistantHistoryMessage,
   AssistantJobState,
   AssistantMode,
   AssistantReply,
   AssistantUsage,
 } from "../../modules/assistant";
+import type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "../contracts/v1/assistantRelay";
 
 export type AssistantBatchRequest = {
   runBatches: boolean;
   progressId: string;
   mode?: AssistantMode;
+  /** The ended extraction whose finished parts this one takes over (T-346). */
+  resumeFrom?: string;
 };
 
 /**
@@ -61,6 +63,12 @@ export interface AssistantProviderGateway {
   ): Promise<ProviderAnswer>;
 }
 
+/**
+ * What an open job waits for, as its polling sees it (T-585): a place among the running jobs
+ * (`queued`), the connection to the server (`unreachable`), or nothing but the answer (null).
+ */
+export type AssistantJobWait = "queued" | "unreachable" | null;
+
 export interface AssistantGateway extends AssistantRelayGateway, AssistantProviderGateway {
   /** Null while unknown (D-722): keep what is shown. */
   status(): Promise<{
@@ -69,8 +77,6 @@ export interface AssistantGateway extends AssistantRelayGateway, AssistantProvid
     mode: string;
     reason: string;
     installed: boolean;
-    /** False when the server's operator installs the assistant; missing on older servers. */
-    installable?: boolean;
     /** False for a signed-in user without the premium role (T-58); missing means true. */
     premium?: boolean;
     chunks: number;
@@ -91,8 +97,13 @@ export interface AssistantGateway extends AssistantRelayGateway, AssistantProvid
     errorCode?: string;
   }>;
   jobStatus(id: string, signal?: AbortSignal): Promise<AssistantJobState>;
-  cancelJob(id: string): Promise<AssistantJobState>;
-  wait(id: string, signal?: AbortSignal): Promise<AssistantReply>;
+  /** `worldId`: the job's world, where another one may be open by now. */
+  cancelJob(id: string, worldId?: string): Promise<AssistantJobState>;
+  wait(
+    id: string,
+    signal?: AbortSignal,
+    onWait?: (wait: AssistantJobWait) => void,
+  ): Promise<AssistantReply>;
   chat(
     question: string,
     history?: AssistantHistoryMessage[],
@@ -100,9 +111,11 @@ export interface AssistantGateway extends AssistantRelayGateway, AssistantProvid
     chapterIds?: string[],
     batch?: AssistantBatchRequest,
     idempotencyKey?: string,
+    /** Called as well when the answer that names the job comes after an abort. */
     onJobCreated?: (job: AssistantJobState) => void,
     /** A browser engine for this job (T-61); absent means the server's own model. */
     engine?: AssistantEngineWire,
+    onWait?: (wait: AssistantJobWait) => void,
   ): Promise<AssistantReply>;
   progress(id: string): Promise<{
     ok: boolean;

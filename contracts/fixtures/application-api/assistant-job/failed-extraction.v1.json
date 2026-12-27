@@ -1,0 +1,22 @@
+{
+  "ok": true,
+  "job": {
+    "id": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+    "status": "failed",
+    "progressId": "progress-1",
+    "result": null,
+    "error": "part 1: the job took longer than 7200 s.",
+    "errorType": "extraction_incomplete",
+    "httpStatus": 503,
+    "interactionId": null,
+    "cancelRequested": false,
+    "engine": "server",
+    "createdAt": "2026-12-27T01:00:00.000000+00:00",
+    "startedAt": "2026-12-27T01:00:01.000000+00:00",
+    "finishedAt": "2026-12-27T01:04:30.000000+00:00",
+    "engineError": {
+      "code": "extraction_incomplete",
+      "detail": "part 1: the job took longer than 7200 s."
+    }
+  }
+}

@@ -9,13 +9,14 @@ import {
   fulfillRevisionConflict,
   fulfillStoryWorld,
 } from "./support/application-api";
+import { ifMatch, revisionFromEtag } from "./support/etag";
+import { drawnFigures, exampleWorldDocuments, seedExampleWorld } from "./support/example-world";
 import { clickVisibleGraphEdge } from "./support/graph-interaction";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
-import { drawnFigures, exampleWorldDocuments, seedExampleWorld } from "./support/example-world";
 import { createTestWorld, expect, test } from "./support/world-fixture";
-import { ifMatch, revisionFromEtag } from "./support/etag";
 
 async function openBlankWorld(page: Page, title = "Testwelt", backupUrl = "") {
+  // world: each test of this helper puts in the content it measures, or needs none.
   const world = await createTestWorld(page, title, backupUrl);
   await page.goto(`/?world=${world.id}`);
   await waitForManuscriptReady(page);
@@ -253,6 +254,11 @@ test("Menus and submenus hold the shared keyboard, focus and viewport contract",
     "The test covers desktop and mobile itself and only needs one run.",
   );
   test.setTimeout(90_000);
+
+  // The chapter context can only be chosen while something can answer (T-288).
+  await page.route("**/api/assistant/status*", (route) =>
+    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 0 } }),
+  );
 
   // The world opens at the first size, so only the later sizes need a fresh load of their own.
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -1253,7 +1259,7 @@ test("The writing aid shows every tab title in full in the 294px column", async 
   const tabLists = [
     {
       list: writingAid.getByRole("tablist", { name: "Bereich der Schreibhilfe" }),
-      labels: ["Nachschlagen", "Prüfen", "Einfügen"],
+      labels: ["Nachschlagen", "Grammatik", "Stil", "Einfügen"],
     },
     {
       list: writingAid.getByRole("tablist", { name: "Nachschlagewerk" }),
@@ -1460,6 +1466,22 @@ test("Nested chapter folders survive drag-and-drop and a reload", async ({ page 
   expect(folderRowLayout.toggleWidth).toBeGreaterThan(80);
   expect(folderRowLayout.nameWidth).toBeGreaterThan(30);
   expect(folderRowLayout.actionRowOffsets.every((offset) => offset <= 1)).toBe(true);
+  // A folder is deleted from its menu only; the row itself carries no delete icon.
+  await expect(folderA.getByRole("button", { name: /Ordner löschen/ })).toHaveCount(0);
+  await folderA.getByRole("button", { name: "Aktionen: Teil A", exact: true }).click();
+  const folderMenu = page.getByRole("menu", { name: "Aktionen: Teil A", exact: true });
+  await expect(
+    folderMenu.getByRole("menuitem", { name: "Ordner löschen; Inhalte bleiben erhalten" }),
+  ).toBeVisible();
+  await folderMenu.press("Escape");
+  // The chapter is deleted with the shared detail-panel delete button, last in its inspector.
+  const deleteChapter = page
+    .getByRole("complementary", { name: "Details" })
+    .getByRole("button", { name: "Kapitel löschen", exact: true });
+  await expect(deleteChapter).toHaveAttribute("data-delete-scope", "element");
+  expect(
+    await deleteChapter.evaluate((button) => button.parentElement?.lastElementChild === button),
+  ).toBe(true);
   const folderBHandle = folderB.locator('.binder-drag-handle[draggable="true"]');
   await folderB.hover();
   await expect
@@ -1763,6 +1785,9 @@ test("Chapter folders stay hierarchical and usable at compact width", async ({
       `${item} is not a 44px touch target in the compact layout`,
     ).toBeGreaterThanOrEqual(44);
   }
+  // Its title is the sheet's alone (F-N25s2-7).
+  await expect(page.locator(".binder-chapter-menu-header")).toBeHidden();
+  await expect(page.locator(".ui-dropdown-menu__header")).toBeHidden();
   await compactChapterMenu.press("Escape");
   await expect(chapterActionTrigger).toBeFocused();
 
@@ -1822,6 +1847,16 @@ test("Chapter folders stay hierarchical and usable at compact width", async ({
   expect(geometry[1].nameWidth).toBeGreaterThanOrEqual(72);
   expect(geometry[2].nameWidth).toBeGreaterThanOrEqual(64);
   expect(geometry[2].nameEllipses).toBe(true);
+  // With the row's delete icon gone, the menu is the way to delete a folder on touch too.
+  await rootRow.getByRole("button", { name: /^Aktionen: / }).click();
+  await page
+    .getByRole("menu", { name: /^Aktionen: / })
+    .getByRole("menuitem", { name: "Ordner löschen; Inhalte bleiben erhalten" })
+    .click();
+  // The focus stays in the tree, on the row now in the place of the one that went (F-N25s1-8).
+  await expect(
+    binder.getByRole("button", { name: /^Unterordner mit langem Titel, \d+ Kapitel:/ }),
+  ).toBeFocused();
 
   const nestedChapter = binder
     .locator(".binder-chapter-row")
@@ -2096,6 +2131,7 @@ test("Note references and flexible profile fields stay stable across a rename", 
     "Reference persistence and target navigation are independent of window width.",
   );
 
+  // world: two elements whose names and fields the references are followed by.
   const world = await createTestWorld(page, `Notizreferenz ${crypto.randomUUID()}`);
   const worldId = encodeURIComponent(world.id);
   const initial = await page.request.get(`/api/state?world=${worldId}`);
@@ -2693,6 +2729,7 @@ test("Moving preserves every element across autosave and a reload", async ({ pag
   // The test covers seeding, delayed autosave and a full reload across three viewports. The
   // extra budget replaces no waiting: the persistence step stays tied to the PUT response.
   test.setTimeout(45_000);
+  // world: exactly twelve figures and eleven relationships, counted after the move and the reload.
   const world = await createTestWorld(page, `Drag Regression ${crypto.randomUUID()}`);
   // Both calls name the world, exactly as the focused platform/http adapters do for every request:
   // creating a world no longer makes it the process's "active" one, so a request
@@ -3253,6 +3290,7 @@ test("The dark theme is preserved and accessible across the core views", async (
 
 test("The start page loads a world and takes on its variable title", async ({ page }) => {
   const title = `Öffentliche Testwelt ${crypto.randomUUID()}`;
+  // world: reads no world content, an empty world is enough.
   await createTestWorld(page, title);
   await page.goto("/");
   // Bounded by the test timeout like every other cold start, not by five seconds.
@@ -3278,7 +3316,9 @@ test("A world moves to trash normally but permanent deletion requires a sustaine
   page,
 }) => {
   const title = `Löschtest ${crypto.randomUUID()}`;
+  // world: reads no world content, only its title and address.
   const world = await createTestWorld(page, title, "https://backup.example.com/remote-remains");
+  // world: a second world that stays, its content unread.
   await createTestWorld(page, `Aktive Testwelt ${crypto.randomUUID()}`);
   await page.goto("/");
   await page.getByRole("button", { name: `${title} – Welt löschen` }).click();
@@ -3330,6 +3370,7 @@ test("A world moves to trash normally but permanent deletion requires a sustaine
 test("The language is chosen in the world picker and nowhere else", async ({ page }) => {
   test.setTimeout(30_000);
   const title = `Language Test World ${crypto.randomUUID()}`;
+  // world: reads no world content, an empty world is enough.
   await createTestWorld(page, title, "https://backup.example.com/language-test");
   await page.goto("/");
   await page.getByRole("radio", { name: "English" }).click();

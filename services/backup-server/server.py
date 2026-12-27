@@ -18,6 +18,7 @@ Storage is a plain directory tree, one per account:
 
     {root}/{account}/{world}/blobs/{sha256}
     {root}/{account}/{world}/snapshots/{id}.json
+    {root}/{account}/{world}/labels/{id}.json
 
 ...where {account} is the `sub` of the token that stored it. The client never
 names the account, which is what keeps one out of another's worlds: ownership is
@@ -53,6 +54,7 @@ import io
 import json
 import os
 import re
+import signal
 import socket
 import socketserver
 import ssl
@@ -64,6 +66,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Iterator
 from pathlib import Path
 
 # The protocol validator is the same source file used by the product reader and
@@ -90,6 +93,8 @@ from quiltor.domain.json_values import MAX_SAFE_INTEGER
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 ACCESS_VALUES = frozenset({"read-write", "read-only"})
 MAX_SYNC_BYTES = 1024
+# Who named a snapshot (T-163). Any short lower-case word: a newer client may know more kinds.
+LABEL_KIND_RE = re.compile(r"[a-z][a-z-]{0,31}")
 MAX_PURGE_ENTRIES = 1_000_000
 MAX_GENERATION = MAX_SAFE_INTEGER
 
@@ -216,7 +221,17 @@ STAGING_PREFIX = ".quiltor-upload-"
 STAGING_NAME = re.compile(re.escape(STAGING_PREFIX) + r"[a-z0-9_]{8}")
 # Where one is written, below <account>/<world>: an upload into blobs, and _atomic_write
 # beside its target, a manifest in snapshots or sync.json in the world itself.
-STAGING_DIRECTORIES = (("blobs",), ("snapshots",), ())
+STAGING_DIRECTORIES = (("blobs",), ("snapshots",), ("labels",), ())
+
+
+def _is_label(label: object, snapshot_id: str) -> bool:
+    return (
+        type(label) is dict
+        and frozenset(label) == {"id", "kind"}
+        and label["id"] == snapshot_id
+        and type(label["kind"]) is str
+        and LABEL_KIND_RE.fullmatch(label["kind"]) is not None
+    )
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -834,7 +849,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if (
             not NAME_RE.fullmatch(world)
             or world in {".", ".."}
-            or kind not in ("blobs", "snapshots")
+            or kind not in ("blobs", "snapshots", "labels")
         ):
             return None
         if name and not DIGEST_RE.fullmatch(name):
@@ -875,7 +890,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             return self._reply(400, {"error": "Invalid request payload."})
-        if sync_world is not None:
+        if sync_world is not None or (route is not None and route[1] == "labels"):
             maximum = MAX_SYNC_BYTES
         elif route is not None and route[1] == "blobs":
             maximum = MAX_BLOB_BYTES
@@ -928,8 +943,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self._put_sync(account, sync_world, payload)
                 if route is None:  # not reachable (404 above); narrows the type for the checker
                     return self._reply(404, {"error": "No such route."})
-                world, _kind, name = route  # blobs were streamed above; this is a manifest
+                world, kind, name = route  # blobs were streamed above
                 target = declared_target
+                if kind == "labels":
+                    return self._put_label(account, world, name, target, payload)
                 parsed = strict_json_loads(payload, maximum_bytes=MAX_MANIFEST_BYTES)
                 manifest = validate_manifest(parsed, expected_world=world, expected_id=name)
                 for record in manifest.files:
@@ -1081,6 +1098,33 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._reply(400, {"error": "Stored snapshot failed validation."})
         return self._reply(200, updated)
 
+    def _put_label(self, account: str, world: str, name: str, target: Path, payload: bytes) -> None:
+        """Who named a stored snapshot. Written once: a later, other answer leaves the first
+        one and is told what is kept, so no device's label replaces another's unseen."""
+        label = strict_json_loads(payload, maximum_bytes=MAX_SYNC_BYTES)
+        if not _is_label(label, name):
+            return self._reply(
+                400, {"code": "sync.label_refused", "error": "Label failed validation."}
+            )
+        if not _safe_storage_path(account, world, "snapshots", f"{name}.json").exists():
+            return self._reply(404, {"code": "sync.label_unknown_version", "error": "Not found."})
+        if target.exists():
+            try:
+                kept = strict_json_loads(
+                    _read_file_limited(target, MAX_SYNC_BYTES), maximum_bytes=MAX_SYNC_BYTES
+                )
+            except BackupContractError:
+                kept = None  # the store's damage, not the sender's: answered as GET does
+            if kept is None or not _is_label(kept, name):
+                return self._reply(500, {"error": "Stored backup content is corrupt."})
+            return self._reply(200, {"ok": True, "stored": False, "kind": kept["kind"]})
+        if not _quota_allows(account, target, len(payload)):
+            return self._reply(
+                507, {"code": "cloud.quota_exceeded", "error": "Account quota exceeded."}
+            )
+        _atomic_write(target, payload)
+        return self._reply(201, {"ok": True, "stored": True, "kind": label["kind"]})
+
     def do_GET(self) -> None:
         # Answered before authentication, and that is the point: this is how a
         # client given nothing but a backup URL learns which issuer to log in to.
@@ -1132,6 +1176,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         with _account_lock(account):
             if not name:
+                if kind == "labels":
+                    return self._reply(404, {"error": "No such route."})
                 if not directory.exists():
                     return self._reply(200, {"blobs": []} if kind == "blobs" else {"snapshots": []})
                 if kind == "blobs":
@@ -1175,6 +1221,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             "backup_content_integrity",
                             "Backup content failed integrity verification.",
                         )
+                elif kind == "labels":
+                    label = strict_json_loads(payload, maximum_bytes=MAX_SYNC_BYTES)
+                    if not _is_label(label, name):
+                        raise BackupContractError(
+                            "invalid_backup_manifest", "Stored label failed validation."
+                        )
                 else:
                     payload = _read_file_limited(target, MAX_MANIFEST_BYTES)
                     parsed = strict_json_loads(payload, maximum_bytes=MAX_MANIFEST_BYTES)
@@ -1188,6 +1240,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
         print(f"  · {self.address_string()} {format % args}", flush=True)
 
 
+class _StopRequest:
+    """Whether Ctrl+C or SIGTERM asked the server to end."""
+
+    asked = False
+
+    def ask(self, *_signal: object) -> None:
+        """Safe as a signal handler wherever it arrives: it only sets a flag."""
+        self.asked = True
+
+
+@contextlib.contextmanager
+def _stop_on_signals() -> Iterator[_StopRequest]:
+    """Note Ctrl+C and SIGTERM (`docker stop`) instead of acting on them (T-601).
+
+    An exception from the handler would land wherever the main thread is, in the start of a
+    handler thread or in a weak reference callback that drops it. PID 1 of a container never
+    gets the default action of SIGTERM at all.
+    """
+    stop = _StopRequest()
+    numbers = [signal.SIGINT, signal.SIGTERM]
+    # A shell starts a background job with SIGINT ignored; that stays so.
+    if signal.getsignal(signal.SIGINT) == signal.SIG_IGN:
+        numbers.remove(signal.SIGINT)
+    previous = {number: signal.signal(number, stop.ask) for number in numbers}
+    try:
+        yield stop
+    finally:
+        for number, handler in previous.items():
+            signal.signal(number, signal.SIG_DFL if handler is None else handler)
+
+
+# At the stop, how long a running request may still take to end by itself, and then how long
+# its thread gets to clean up after its connection was cut. `docker stop` kills after 10 s.
+STOP_GRACE_SECONDS = 4.0
+STOP_CUT_SECONDS = 2.0
+
+
 class Server(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
@@ -1196,7 +1285,44 @@ class Server(socketserver.ThreadingTCPServer):
         self._thread_slots = threading.BoundedSemaphore(MAX_HANDLER_THREADS)
         # The accepted requests that still hold one of those slots.
         self._slot_holders: set[object] = set()
+        self.stop = _StopRequest()
+        self._cut = False
         super().__init__(*args, **kwargs)
+
+    def service_actions(self) -> None:
+        # serve_forever calls this every round, between two requests and outside the
+        # handling that logs an exception and serves on.
+        if self.stop.asked:
+            raise KeyboardInterrupt
+
+    def finish_requests(self) -> None:
+        """Let running requests end, then cut the rest, so that no upload stays half written.
+
+        A request that is cut removes its own staging file. Call it once nothing is accepted
+        any more; it takes at most the two limits above.
+        """
+        if self._requests_ended(STOP_GRACE_SECONDS):
+            return
+        self._cut = True
+        for request in list(self._slot_holders):
+            if isinstance(request, socket.socket):
+                with contextlib.suppress(OSError):
+                    request.shutdown(socket.SHUT_RDWR)
+        self._requests_ended(STOP_CUT_SECONDS)
+
+    def _requests_ended(self, seconds: float) -> bool:
+        deadline = time.monotonic() + seconds
+        while self._slot_holders:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.02)
+        return True
+
+    def handle_error(self, request, client_address) -> None:
+        # A connection the stop has cut has nobody left to answer.
+        if self._cut and isinstance(sys.exc_info()[1], OSError):
+            return
+        super().handle_error(request, client_address)
 
     def process_request(self, request, client_address) -> None:
         # A full house gets a 503 on the accept thread instead of one more handler.
@@ -1504,13 +1630,15 @@ def main() -> None:
     print(f"  Issuer  {ISSUER}")
     print(f"  Scope   {REQUIRED_SCOPE}")
     try:
-        with _storage_process_lock():
+        with _stop_on_signals() as stop, _storage_process_lock():
             _sweep_at_start()
             with Server((args.host, args.port), Handler) as httpd:
-                try:
+                httpd.stop = stop
+                with contextlib.suppress(KeyboardInterrupt):
                     httpd.serve_forever()
-                except KeyboardInterrupt:
-                    print("\nStopped.")
+            # The port is closed, the storage lock still held.
+            httpd.finish_requests()
+            print("\nStopped.")
     except ValueError as error:
         raise SystemExit(f"Backup storage lock refused: {error}") from error
 

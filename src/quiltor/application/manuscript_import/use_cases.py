@@ -4,6 +4,7 @@ from typing import Any
 
 from quiltor.application.manuscript_import.types import ManuscriptImportRepository
 from quiltor.application.telemetry import UseCaseObserver
+from quiltor.application.worlds.types import PublicWorld
 
 
 class ManuscriptImportUseCases:
@@ -25,7 +26,7 @@ class ManuscriptImportUseCases:
         acknowledged_warnings: Any,
         request_id: str,
         owner_sub: str,
-    ) -> dict[str, str]:
+    ) -> PublicWorld:
         with self._observer.observe("persistence", "import_manuscript"):
             return self._repository.publish(
                 file_name,
@@ -56,7 +57,7 @@ class ManuscriptImportUseCases:
         acknowledged_warnings: Any,
         request_id: str,
         owner_sub: str,
-    ) -> dict[str, str]:
+    ) -> PublicWorld:
         with self._observer.observe("persistence", "import_manuscript_v2"):
             return self._repository.publish_v2(
                 file_name,

@@ -1,3 +1,5 @@
+import { randomId } from "../../shared/id";
+import { isUtf16Boundary } from "../../shared/utf16";
 import type {
   ManuscriptImportChapter,
   ManuscriptImportFormat,
@@ -12,7 +14,14 @@ import { ApplicationGatewayError, MANUSCRIPT_IMPORT_MAX_BYTES } from "../applica
 import type { WorldInfoWireV1 } from "../contracts/v1/worlds";
 import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
 import { currentMessages } from "./locale";
-import { fetchOrFail, httpResponseError, readJson } from "./request";
+import {
+  base64,
+  fetchOrFail,
+  httpResponseError,
+  invalidResponse,
+  readJson,
+  safeCount,
+} from "./request";
 
 const WARNING_CODES = new Set<ManuscriptImportWarningCode>([
   "images",
@@ -26,17 +35,6 @@ const WARNING_CODES = new Set<ManuscriptImportWarningCode>([
 ]);
 const FORMATS = new Set<ManuscriptImportFormat>(["docx", "markdown", "txt"]);
 
-function invalidResponse(): never {
-  throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response", {
-    category: "invalid_response",
-  });
-}
-
-function safeCount(value: unknown): number {
-  if (!Number.isSafeInteger(value) || Number(value) < 0) invalidResponse();
-  return Number(value);
-}
-
 function boundedTitle(value: unknown, max: number): string {
   if (
     typeof value !== "string" ||
@@ -47,13 +45,6 @@ function boundedTitle(value: unknown, max: number): string {
     invalidResponse();
   }
   return value;
-}
-
-function isUtf16Boundary(text: string, offset: number): boolean {
-  if (offset <= 0 || offset >= text.length) return true;
-  const before = text.charCodeAt(offset - 1);
-  const after = text.charCodeAt(offset);
-  return !(before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff);
 }
 
 function sourceIndexes(value: unknown): number[] {
@@ -178,6 +169,9 @@ function decodePreview(value: unknown, expectedFileName: string): ManuscriptImpo
   const counts = record.counts as Record<string, unknown>;
   const sourceParagraphs = safeCount(counts.sourceParagraphs);
   if (sourceParagraphs !== units.length) invalidResponse();
+  const trackedChanges =
+    record.trackedChanges === undefined ? undefined : safeCount(record.trackedChanges);
+  if (trackedChanges === 0) invalidResponse();
   return {
     format,
     fileName: expectedFileName,
@@ -192,30 +186,8 @@ function decodePreview(value: unknown, expectedFileName: string): ManuscriptImpo
       importedParagraphs: safeCount(counts.importedParagraphs),
     },
     warnings,
+    ...(trackedChanges === undefined ? {} : { trackedChanges }),
   };
-}
-
-function defaultRequestId(): string {
-  const id = globalThis.crypto?.randomUUID?.();
-  if (id) return id;
-  const bytes = new Uint8Array(16);
-  globalThis.crypto?.getRandomValues?.(bytes);
-  if (!bytes.some(Boolean)) {
-    for (let index = 0; index < bytes.length; index++) bytes[index] = Math.random() * 256;
-  }
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = [...bytes].map((value) => value.toString(16).padStart(2, "0")).join("");
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-async function base64(content: Blob): Promise<string> {
-  const bytes = new Uint8Array(await content.arrayBuffer());
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-  }
-  return globalThis.btoa(binary);
 }
 
 function selectionBody(selection: ManuscriptImportSelection | undefined) {
@@ -257,7 +229,7 @@ function assertSource(source: ManuscriptImportSource) {
 }
 
 export function createManuscriptImportHttpGateway(
-  createRequestId: () => string = defaultRequestId,
+  createRequestId: () => string = randomId,
 ): ManuscriptImportGateway {
   return {
     createRequestId,

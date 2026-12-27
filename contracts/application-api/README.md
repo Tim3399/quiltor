@@ -88,7 +88,9 @@ takes every save that expects the right revision.
 keeps the payload itself unchanged; the HTTP producer wraps after loading and
 the consumer unwraps before validation and storage. `contract`, `version`, and
 `payload` are required; an absent `revision` supports read-only and
-non-concurrent transports. Explicit `null` is not absence and is rejected, as
+non-concurrent transports. HTTP is neither: a `PUT` names the revision it replaces, in
+`If-Match`, in the envelope or in both. One that names none is answered 428
+`document.revision_required` and writes nothing (T-556). Explicit `null` is not absence and is rejected, as
 are explicit nulls for every other non-nullable optional property.
 
 `GET /api/revisions` answers the stored revision of each document of one world, read under one
@@ -147,6 +149,10 @@ portable project transfer preserve it. See the
 [follow-up sprint contract](../../docs/plans/roadmap-followup-sprints.md#frozen-http-boundary-for-s13)
 for the current format limits and count semantics.
 
+The manuscript may carry goals: `wordTarget` on a chapter, and `writingGoal` with `wordTarget`,
+`dailyWords` and `dueDate` for the book. `writingDays` holds the words written per day, added minus
+removed, by the author's local calendar day (`YYYY-MM-DD`, at most 4,000 days). All are optional.
+
 The UI now uses `manuscript-import` v2 at
 `/api/manuscript-import/v2/preview` and `/api/manuscript-import/v2/import`.
 It adds Markdown and TXT, ordered source paragraph units, and reviewed
@@ -157,7 +163,11 @@ chapters. Publication validates the staged folder structure as well as text,
 marks and provenance. Its request fingerprint includes the protocol version.
 V2 imports record `importSource.version: 2` and format `docx`, `markdown` or
 `txt`; existing version 1 DOCX records remain valid. The original unversioned
-v1 routes keep their frozen chapter-index behavior. See
+v1 routes keep their frozen chapter-index behavior. A v2 preview of a Word file
+with tracked changes holds their accepted form and says how many there were in
+the optional `trackedChanges`. It is absent without any, and it is no warning:
+the finite warning codes also stand in stored manuscripts, where an older
+version would refuse a new one. The v1 routes refuse such a file. See
 [S14](../../docs/plans/roadmap-followup-sprints.md#s14-contract-and-acceptance)
 for encoding, parsing and review boundaries.
 
@@ -221,6 +231,23 @@ Storyboard-owned board, node, edge, and note-reference record IDs use the
 document's compact generated-ID limit. A reference target ID instead preserves
 the complete non-empty ID accepted by its source document; it is not truncated,
 trimmed, or otherwise normalized at this boundary.
+
+`POST /api/assistant/jobs` takes `assistant-job-request/v1.schema.json` with an
+`Idempotency-Key` header and answers `assistant-job/v1.schema.json`, 202 for a new job and 200
+for the job the key already has. `GET /api/assistant/job` and `POST /api/assistant/job/cancel`
+answer the same shape without `created`. A failed job names its reason as a code in `errorType`;
+`engineError` (`code` and, for the log, `detail`) is there only when the author's own engine
+failed or an extraction ended on its own account. The client words the code and never shows
+`error` or `detail`.
+
+A world extraction keeps its finished parts with the job, as long as the job is kept, when
+something was left unread. `resumePart` then names the first part without an answer, and a new
+request that names the job as `resumeFrom` takes the parts before it as they were answered,
+without asking a model again. When that job ends with something left unread as well, the parts are
+its own and the earlier job has none any more; cancelled or whole, it leaves them there. A job
+keeps 8 MiB of parts at most; what is beyond is asked again. The server compares what both runs read: the chosen chapters, the
+world, the engine and its model (`engineModel` for one in the browser), the language and the product version. Anything else than equal
+starts with the first part.
 
 `GET /api/assistant/usage` (`assistant-usage/v1.schema.json`) tells a hosted account how much
 of its day and month limit of the server assistant is used: `percent` (integer 0 to 100,

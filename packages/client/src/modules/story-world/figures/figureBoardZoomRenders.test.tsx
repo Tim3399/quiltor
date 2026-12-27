@@ -1,0 +1,285 @@
+import { act, render } from "@testing-library/react";
+import { ReactFlowProvider } from "@xyflow/react";
+import { Profiler } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../../i18n";
+import type { FigureState } from "../model";
+import { FigureCanvas } from "./FigureCanvas";
+import { type FigureCanvasController, useFigureCanvas } from "./useFigureCanvas";
+import { WorldOverviewPanel } from "./WorldOverviewPanel";
+
+/*
+ * What one zoom step costs on the real React Flow, counted and not timed (T-393): how often the
+ * board commits, how often it draws an edge, and whether the edges stay in the page. jsdom has
+ * no layout, so the sizes the cards take in the browser are given here, from the same tier class
+ * and the same CSS variables.
+ */
+const drawn = vi.hoisted(() => ({ edges: [] as string[] }));
+
+vi.mock("@xyflow/react", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@xyflow/react")>();
+  return {
+    ...original,
+    // Every render of a relationship edge renders its line once.
+    BaseEdge: (props: Parameters<typeof original.BaseEdge>[0]) => {
+      drawn.edges.push(String(props.id));
+      return <path data-testid="line" d={props.path} />;
+    },
+  };
+});
+
+function cardSize(node: Element) {
+  const card = node.querySelector(".story-node");
+  if (card?.classList.contains("zoom-overview")) return { width: 32, height: 32 };
+  if (!card?.classList.contains("zoom-compact")) return { width: 200, height: 96 };
+  const surface = node.closest<HTMLElement>(".flow-area");
+  const variable = (name: string) => Number.parseFloat(surface?.style.getPropertyValue(name) ?? "");
+  return { width: variable("--node-compact-width"), height: variable("--node-compact-height") };
+}
+
+function sizeOf(element: Element) {
+  if (element.classList.contains("react-flow__node")) return cardSize(element);
+  if (element.classList.contains("react-flow__handle")) return { width: 10, height: 10 };
+  return { width: 1200, height: 800 };
+}
+
+/** Observers that report when the test says so, and only targets whose size is a new one. */
+class LayoutObserver {
+  static all = new Set<LayoutObserver>();
+  private sizes = new Map<Element, string>();
+  constructor(private readonly callback: ResizeObserverCallback) {
+    LayoutObserver.all.add(this);
+  }
+  observe(target: Element) {
+    this.sizes.set(target, "");
+  }
+  unobserve(target: Element) {
+    this.sizes.delete(target);
+  }
+  disconnect() {
+    this.sizes.clear();
+    LayoutObserver.all.delete(this);
+  }
+  report(): boolean {
+    const entries: ResizeObserverEntry[] = [];
+    for (const [target, last] of this.sizes) {
+      const { width, height } = sizeOf(target);
+      if (last === `${width}x${height}`) continue;
+      this.sizes.set(target, `${width}x${height}`);
+      entries.push({ target, contentRect: { width, height } } as unknown as ResizeObserverEntry);
+    }
+    if (entries.length) this.callback(entries, this as unknown as ResizeObserver);
+    return entries.length > 0;
+  }
+}
+
+/** The browser's layout after a change: every observer reports, until no size changes any more. */
+function layOut() {
+  for (let round = 0; round < 5; round += 1) {
+    let changed = false;
+    act(() => {
+      for (const observer of LayoutObserver.all) changed = observer.report() || changed;
+    });
+    if (!changed) return;
+  }
+  throw new Error("the sizes of the board do not settle");
+}
+
+beforeEach(() => {
+  vi.stubGlobal("ResizeObserver", LayoutObserver);
+  vi.stubGlobal(
+    "DOMMatrixReadOnly",
+    class {
+      m22 = 1;
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return sizeOf(this).width;
+  });
+  vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return sizeOf(this).height;
+  });
+  // A handle sits on the side of its card that its class names.
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const { width, height } = sizeOf(this);
+    const node = this.classList.contains("react-flow__handle") && this.closest(".react-flow__node");
+    const card = node ? cardSize(node) : { width: 0, height: 0 };
+    const at = (side: string) => this.classList.contains(`react-flow__handle-${side}`);
+    const left = at("right") ? card.width : at("left") ? 0 : card.width / 2;
+    const top = at("bottom") ? card.height : at("top") ? 0 : card.height / 2;
+    const [right, bottom] = [left + width, top + height];
+    return { x: left, y: top, left, top, right, bottom, width, height, toJSON: () => ({}) };
+  });
+});
+
+afterEach(() => {
+  LayoutObserver.all.clear();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const CARDS = 12;
+const world: FigureState = {
+  nodes: Array.from({ length: CARDS }, (_, index) => ({
+    id: `n${index}`,
+    x: (index % 4) * 480,
+    y: Math.floor(index / 4) * 360,
+    name: `Figur ${index}`,
+    type: "person" as const,
+  })),
+  // Two relationships per card; every third has no label and is drawn from React Flow's own ends.
+  edges: Array.from({ length: CARDS * 2 }, (_, index) => ({
+    id: `e${index}`,
+    from: `n${index % CARDS}`,
+    to: `n${(index + (index < CARDS ? 1 : 5)) % CARDS}`,
+    label: index % 3 === 0 ? "" : "kennt",
+  })),
+};
+
+const noop = () => {};
+// One list for all renders, as FigureWorkspace gives it: with a new one each time the board would
+// merge the timeline into its cards again after every render, without end.
+const NONE: never[] = [];
+
+function openBoard() {
+  const board = { commits: 0, controller: null as unknown as FigureCanvasController };
+  function Board() {
+    const controller = useFigureCanvas({
+      state: world,
+      onChange: noop,
+      selected: null,
+      timeline: NONE,
+      presence: NONE,
+      activeMomentId: null,
+      journeyOverlayOpen: false,
+      relationshipsVisible: true,
+      selectedEdgeId: null,
+      onSelectNode: noop,
+      onDeselectNode: noop,
+      onSelectEdge: noop,
+      onStopConnecting: noop,
+      onEnsureRelationshipsVisible: noop,
+      onConnectionError: noop,
+    });
+    board.controller = controller;
+    return (
+      <FigureCanvas
+        controller={controller}
+        connecting={false}
+        playing={false}
+        onCancelConnecting={noop}
+        onSelectEdge={noop}
+        onOpenNodeMenu={noop}
+        onClearSelection={noop}
+      />
+    );
+  }
+  const { container } = render(
+    <I18nProvider>
+      <ReactFlowProvider>
+        <Profiler
+          id="board"
+          onRender={() => {
+            board.commits += 1;
+          }}
+        >
+          <Board />
+        </Profiler>
+      </ReactFlowProvider>
+    </I18nProvider>,
+  );
+  layOut();
+  const edges = () => [...container.querySelectorAll(".react-flow__edge")];
+  /** Zooms, lets the browser lay out, and returns what that took. */
+  const zoomTo = (zoom: number) => {
+    const before = edges();
+    board.commits = 0;
+    drawn.edges.length = 0;
+    act(() => board.controller.onMove({ x: 0, y: 0, zoom }));
+    layOut();
+    const perEdge = world.edges.map((edge) => drawn.edges.filter((id) => id === edge.id).length);
+    return {
+      commits: board.commits,
+      mostDrawsOfAnEdge: Math.max(...perEdge),
+      edgesTakenDown: before.filter((edge) => !edge.isConnected).length,
+    };
+  };
+  return { container, edges, zoomTo };
+}
+
+const cardsOf = (container: HTMLElement, tier: string) =>
+  container.querySelectorAll(`.react-flow__node .story-node.zoom-${tier}`).length;
+
+describe("what a zoom step renders on the figure board", () => {
+  it("draws every edge once at most when the zoom tier changes, and takes none down", () => {
+    const { container, edges, zoomTo } = openBoard();
+    expect(edges()).toHaveLength(world.edges.length);
+    zoomTo(1);
+    expect(cardsOf(container, "detail")).toBe(CARDS);
+
+    // The tier on the cards, their new sizes, the labels placed around them: a commit each.
+    for (const [zoom, tier] of [
+      [0.6, "compact"],
+      [0.2, "overview"],
+      [0.4, "compact"],
+      [1, "detail"],
+    ] as const) {
+      const cost = zoomTo(zoom);
+      expect(cardsOf(container, tier), `cards at ${zoom}`).toBe(CARDS);
+      expect(cost, `to ${zoom}`).toEqual({
+        commits: expect.any(Number),
+        mostDrawsOfAnEdge: 1,
+        edgesTakenDown: 0,
+      });
+      expect(cost.commits, `commits to ${zoom}`).toBeLessThanOrEqual(3);
+    }
+  });
+
+  it("draws every edge once when the compact cards grow with a zoom step", () => {
+    const { zoomTo } = openBoard();
+    zoomTo(0.45);
+
+    const cost = zoomTo(0.4);
+
+    expect(cost).toEqual({
+      commits: expect.any(Number),
+      mostDrawsOfAnEdge: 1,
+      edgesTakenDown: 0,
+    });
+    expect(cost.commits).toBeLessThanOrEqual(2);
+  });
+
+  it("draws no edge for a step that leaves the compact cards their size", () => {
+    const { zoomTo } = openBoard();
+    zoomTo(0.6);
+
+    expect(zoomTo(0.55)).toMatchObject({ mostDrawsOfAnEdge: 0, edgesTakenDown: 0 });
+  });
+
+  it("does not render the list of the world again beside a board that renders", () => {
+    let reads = 0;
+    const counted = {
+      nodes: world.nodes,
+      get edges() {
+        reads += 1;
+        return world.edges;
+      },
+    };
+    const list = () => (
+      <I18nProvider>
+        <WorldOverviewPanel state={counted} selectedId={null} onSelect={noop} onReveal={noop} />
+      </I18nProvider>
+    );
+    const { rerender } = render(list());
+    expect(reads).toBeGreaterThan(0);
+    reads = 0;
+
+    rerender(list());
+
+    expect(reads).toBe(0);
+  });
+});

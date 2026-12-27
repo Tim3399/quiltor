@@ -7,11 +7,21 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
 
+/* In a low sheet the surface gives way, so that only its list scrolls and every entry is
+   reached by finger. */
+.ui-popover-sheet .ui-dropdown-menu__surface {
+  min-height: 0;
+}
+
 .ui-dropdown-menu__header {
   min-width: 0;
   grid-row: 1;
   padding: var(--spacing-compact-wide) var(--spacing-regular-tight);
   border-bottom: 1px solid var(--line);
+}
+
+.ui-popover-sheet .ui-dropdown-menu__header[data-repeats-label] {
+  display: none;
 }
 
 .ui-dropdown-menu__footer {

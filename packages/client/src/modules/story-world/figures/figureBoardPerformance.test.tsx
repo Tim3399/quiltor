@@ -23,7 +23,6 @@ function flowNode(id: string, x: number, extra: Partial<FigureFlowNode> = {}): F
       figure: { id, x, y: 0, name: id, type: "person" },
       deceased: false,
       guests: EMPTY,
-      zoomTier: "detail",
     },
     ...extra,
   };
@@ -52,6 +51,7 @@ function renderFigureCanvas() {
         relationshipsVisible: true,
         selectedEdgeId: null,
         onSelectNode: vi.fn(),
+        onDeselectNode: vi.fn(),
         onSelectEdge: vi.fn(),
         onStopConnecting: vi.fn(),
         onEnsureRelationshipsVisible: vi.fn(),
@@ -137,10 +137,28 @@ describe("figure board performance", () => {
     expect(result.current.zoomTier).toBe("overview");
   });
 
+  it("keeps the cards, their measured size and their selection when the zoom tier changes", () => {
+    const { result } = renderFigureCanvas();
+    act(() =>
+      result.current.onNodesChange([
+        { id: "a", type: "dimensions", dimensions: { width: 200, height: 96 } },
+        { id: "a", type: "select", selected: true },
+      ]),
+    );
+    const before = result.current.nodes;
+
+    act(() => result.current.onMove({ x: 0, y: 0, zoom: 0.5 }));
+
+    expect(result.current.zoomTier).toBe("compact");
+    // The same nodes: one without its size makes React Flow take down its edges (T-393).
+    expect(result.current.nodes).toBe(before);
+    expect(before[0]).toMatchObject({ measured: { width: 200, height: 96 }, selected: true });
+  });
+
   it("sizes the cards by the tier they show when the view opens just under a tier boundary", () => {
     const { result } = renderFigureCanvas();
 
-    // 0.337 rounds to 0.34, the compact tier; the fitted view itself is still the overview.
+    // 0.337 lies nearer to 0.34, where the compact tier begins; the view is still the overview.
     act(() =>
       result.current.onInit({ getZoom: () => 0.337 } as unknown as Parameters<
         typeof result.current.onInit

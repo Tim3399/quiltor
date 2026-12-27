@@ -37,7 +37,7 @@ from quiltor.application.backup_manifest import DATABASE_NAME, validate_manifest
 from quiltor.application.errors import InvalidWorldId
 from quiltor.application.server_time import wire_time, wire_timestamp
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
-from quiltor.infrastructure.persistence.sqlite.connection import immutable_uri
+from quiltor.infrastructure.persistence.sqlite.connection import image_connection, immutable_uri
 from quiltor.infrastructure.persistence.sqlite.restore import DAMAGED_DIR
 from quiltor.infrastructure.persistence.sqlite.restore_leftovers import (
     remove_restore_leftovers,
@@ -67,7 +67,6 @@ WorldState = DamageState | Literal["held"]
 REVISION_RESERVE = 1_000_000
 _KINDS = ("manuscript", "figures", "storyboards")
 _NOTED = ("owner_sub", "world_title", "backup_endpoint")
-_SQLITE_HEADER = b"SQLite format 3\x00"
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _unknown_owner_said: set[str] = set()
 
@@ -164,16 +163,8 @@ def _file_meta(path: Path) -> dict[str, str] | None:
 
 
 def _image_meta(payload: bytes) -> dict[str, str] | None:
-    """A version's database read in memory: header bytes 18 and 19 say WAL, which SQLite does
-    not open from memory, so they are set to 1. Nothing is written to a disk (N3)."""
-
-    if len(payload) < 100 or payload[:16] != _SQLITE_HEADER:
-        return None
-    image = bytearray(payload)
-    image[18] = image[19] = 1
     try:
-        with contextlib.closing(sqlite3.connect(":memory:")) as database:
-            database.deserialize(bytes(image))
+        with image_connection(payload) as database:
             return _read_meta(database)
     except (sqlite3.Error, ValueError, OverflowError):
         return None

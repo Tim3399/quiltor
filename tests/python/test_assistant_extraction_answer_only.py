@@ -9,6 +9,7 @@ elements, section ids mapped in search_manuscript, and a part budget that fits i
 """
 
 import copy
+import json
 import unittest
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,7 @@ from quiltor.modules.assistant.budget import (
     EXTRACTION_PART_PROPOSALS,
     prompt_budget,
 )
+from quiltor.modules.assistant.ports import IncompleteInferenceResponse
 from quiltor.modules.assistant.prompts import (
     EXTRACTION_INSTRUCTION,
     EXTRACTION_REPLY_KEYS,
@@ -132,12 +134,13 @@ class ExtractionAnswersWithoutReadToolsTests(unittest.TestCase):
 
     def test_a_broken_answer_is_asked_for_twice_more_then_fails(self):
         from quiltor.modules.assistant.ports import InferenceValidationError
-        from quiltor.modules.assistant.tool_loop import run_tool_loop
+        from quiltor.modules.assistant.tool_loop import INVALID_ANSWER_NOTE, run_tool_loop
 
         calls = []
 
         def invoke(payload, _tokens):
-            calls.append(payload)
+            # The loop goes on writing into the same list.
+            calls.append([message["content"] for message in payload["messages"]])
             raise InferenceValidationError("schema: $.proposals maxItems")
 
         payload = {
@@ -155,7 +158,10 @@ class ExtractionAnswersWithoutReadToolsTests(unittest.TestCase):
                 figures={},
                 answer_only=True,
             )
-        self.assertEqual(len(calls), 3)
+        # The hint goes out with the first repair and stays, once (T-392).
+        self.assertEqual(
+            calls, [["s", "u"], ["s", "u", INVALID_ANSWER_NOTE], ["s", "u", INVALID_ANSWER_NOTE]]
+        )
 
 
 class ExtractionInstructionTests(unittest.TestCase):
@@ -246,9 +252,28 @@ class TooManyModel(ReadsFirstModel):
         return {"proposals": people, "citations": [], "message": "Viele."}
 
 
+class AskedAgainModel(TooManyModel):
+    """Its first answer fails the check, the second lists one proposal too many."""
+
+    def invoke(self, payload):
+        reply = super().invoke(payload)
+        if len(self.calls) == 1:
+            return {**reply, "message": 7}
+        return {**reply, "proposals": reply["proposals"][: EXTRACTION_PART_PROPOSALS + 1]}
+
+
+class CutModel(TooManyModel):
+    """Its answer is cut at the output limit, after all twelve proposals."""
+
+    def invoke(self, payload):
+        proposals = json.dumps(super().invoke(payload)["proposals"], ensure_ascii=False)
+        cut = f'{{"proposals": {proposals[:-1]}, {{"kind": "create_el'
+        raise IncompleteInferenceResponse(cut, "length")
+
+
 class OverLongProposalListTests(unittest.TestCase):
-    def test_an_extraction_part_keeps_what_fits_instead_of_failing(self):
-        engine = TooManyModel()
+    def extract(self, model=TooManyModel):
+        engine = model()
         runtime = AssistantRuntime(
             Path("."),
             Path("."),
@@ -264,11 +289,38 @@ class OverLongProposalListTests(unittest.TestCase):
             chapter_ids=["c-arrival"],
             mode="world_extraction",
         )
+        return result, engine
+
+    def test_an_extraction_part_keeps_what_fits_instead_of_failing(self):
+        result, engine = self.extract()
         self.assertEqual(
             [p["element"]["name"] for p in result["proposals"]],
             TWELVE[:EXTRACTION_PART_PROPOSALS],
         )
         self.assertEqual(len(engine.calls), 1)
+
+    def test_what_did_not_fit_is_counted_in_the_trace(self):
+        # T-390 (F-369-2): the list was cut without a word.
+        result, _ = self.extract()
+        dropped = len(TWELVE) - EXTRACTION_PART_PROPOSALS
+        steps = {step["step"]: step for step in result["agentTrace"]}
+        self.assertEqual(steps["discard"]["proposalReasons"]["over_part_limit"], dropped)
+        self.assertEqual(steps["metrics"]["discardedProposals"], dropped)
+        self.assertEqual(steps["metrics"]["runtimeCalls"][-1]["trimmedProposals"], dropped)
+
+    def test_only_the_answer_that_was_used_and_a_cut_one_count(self):
+        # An answer asked for again counts nothing; one kept after a cut counts like a whole one.
+        for model, calls, dropped in (
+            (AskedAgainModel, 2, 1),
+            (CutModel, 1, len(TWELVE) - EXTRACTION_PART_PROPOSALS),
+        ):
+            with self.subTest(model=model.__name__):
+                result, engine = self.extract(model)
+                self.assertEqual(len(engine.calls), calls)
+                self.assertEqual(len(result["proposals"]), EXTRACTION_PART_PROPOSALS)
+                steps = {step["step"]: step for step in result["agentTrace"]}
+                self.assertEqual(steps["discard"]["proposalReasons"]["over_part_limit"], dropped)
+                self.assertEqual(steps["metrics"]["discardedProposals"], dropped)
 
 
 if __name__ == "__main__":

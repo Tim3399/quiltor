@@ -1,3 +1,4 @@
+import type { Translate } from "../../../i18n";
 import { uid } from "../../../shared/id";
 import type { FigureNode, PresenceEntry, TimelineMoment, TimeSystem } from "../model";
 import { formatDuration, momentDateDiffDays } from "./date";
@@ -166,18 +167,19 @@ export function stopDateDiff(
   from: JourneyStop,
   to: JourneyStop,
   timeline: TimelineMoment[],
+  t: Translate,
   timeSystem?: TimeSystem,
 ): JourneyDuration {
   if (timeSystem) {
     if (timeSystem.unit !== "day" || !from.momentId || !to.momentId)
-      return { label: "Dauer unbekannt" };
+      return { label: t("durationUnknown") };
     const fromTime = timeline.find((moment) => moment.id === from.momentId)?.time;
     const toTime = timeline.find((moment) => moment.id === to.momentId)?.time;
     if (!Number.isSafeInteger(fromTime) || !Number.isSafeInteger(toTime))
-      return { label: "Dauer unbekannt" };
+      return { label: t("durationUnknown") };
     const days = (toTime as number) - (fromTime as number);
-    if (days < 0) return { days, label: "Zeitfolge unstimmig" };
-    return { days, label: formatDuration(days) };
+    if (days < 0) return { days, label: t("durationTimesOutOfOrder") };
+    return { days, label: formatDuration(days, t) };
   }
   const fromDate = from.momentId
     ? timeline.find((moment) => moment.id === from.momentId)?.date
@@ -186,9 +188,9 @@ export function stopDateDiff(
     ? timeline.find((moment) => moment.id === to.momentId)?.date
     : undefined;
   const days = momentDateDiffDays(fromDate, toDate);
-  if (days === undefined) return { label: "Dauer unbekannt" };
-  if (days < 0) return { days, label: "Datumsfolge unstimmig" };
-  return { days, label: formatDuration(days) };
+  if (days === undefined) return { label: t("durationUnknown") };
+  if (days < 0) return { days, label: t("durationDatesOutOfOrder") };
+  return { days, label: formatDuration(days, t) };
 }
 
 export function journeyHandles(

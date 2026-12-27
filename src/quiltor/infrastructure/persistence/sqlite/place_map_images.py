@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 from collections.abc import Iterable
 from datetime import datetime
 from pathlib import Path
@@ -10,12 +11,25 @@ from pathlib import Path
 from quiltor.application.place_maps import MapImage, MapImageContent
 from quiltor.domain.story_world.place_map_image import ImageFormat
 from quiltor.infrastructure.persistence.sqlite.connection import connect, connection
+from quiltor.infrastructure.persistence.sqlite.map_image_references import (
+    document_ids,
+    mentioned_ids,
+)
+
+#: Since when this world notes in `created_at` when an image was dropped (D-781).
+_WATCHED_KEY = "map_images_watched_since"
 
 
 def digest(payload: bytes) -> str:
     """The id an image is stored under: the lowercase SHA-256 of its bytes."""
 
     return hashlib.sha256(payload).hexdigest()
+
+
+def _now() -> str:
+    """With its zone: a synchronized world carries the time to another device."""
+
+    return datetime.now().astimezone().isoformat()
 
 
 def store(
@@ -27,7 +41,8 @@ def store(
 
     Storing is idempotent because the id is the digest: dropping the same map
     onto two places costs one row, and a repeated upload after a failed save
-    cannot leave a second copy behind.
+    cannot leave a second copy behind. The repeat only starts the grace period
+    anew: `created_at` is when the image was last stored, or dropped by a save.
     """
 
     image_id = digest(payload)
@@ -36,7 +51,7 @@ def store(
             """
             INSERT INTO place_map_images(id,mime,width,height,byte_size,created_at,data)
             VALUES(?,?,?,?,?,?,?)
-            ON CONFLICT(id) DO NOTHING
+            ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at
             """,
             (
                 image_id,
@@ -44,7 +59,7 @@ def store(
                 image_format.width,
                 image_format.height,
                 len(payload),
-                datetime.now().isoformat(),
+                _now(),
                 payload,
             ),
         )
@@ -104,30 +119,102 @@ def catalog(db_path: Path | None = None) -> list[MapImage]:
     ]
 
 
-def prune_unreferenced(
-    referenced: set[str],
-    stored_before: datetime,
-    db_path: Path | None = None,
-) -> int:
-    """Delete images no frame points at, sparing anything stored recently.
+def note_dropped(database: sqlite3.Connection, dropped: set[str]) -> None:
+    """Restart the grace period of images a save has just stopped referring to."""
 
-    The date guard is not tidiness. An image is uploaded before the document
-    that describes its frame can be saved, so a save arriving in between would
-    otherwise collect the upload it was about to reference.
+    moment = _now()
+    database.executemany(
+        "UPDATE place_map_images SET created_at=? WHERE id=?",
+        [(moment, image_id) for image_id in sorted(dropped)],
+    )
+
+
+def _moment(text: str) -> datetime | None:
+    """A stored time; without a zone it is local. None when it is not a time."""
+
+    try:
+        return datetime.fromisoformat(text).astimezone()
+    except (OverflowError, ValueError):
+        return None
+
+
+def _watched_since(database: sqlite3.Connection) -> datetime | None:
+    """Since when the times in this database count; None when they do not yet.
+
+    Versions before 3.27 did not note when an image was dropped, and a restored version
+    carries the times of the past: neither may shorten the grace period.
     """
 
-    cutoff = stored_before.isoformat()
-    with connection(db_path) as database:
-        candidates = [
-            row[0]
-            for row in database.execute(
-                "SELECT id FROM place_map_images WHERE created_at < ?", (cutoff,)
-            ).fetchall()
-        ]
-        doomed = [image_id for image_id in candidates if image_id not in referenced]
-        for image_id in doomed:
-            database.execute("DELETE FROM place_map_images WHERE id=?", (image_id,))
+    values = dict(
+        database.execute(
+            "SELECT key,value FROM meta WHERE key IN (?,'last_restore_at')", (_WATCHED_KEY,)
+        ).fetchall()
+    )
+    watched = _moment(values.get(_WATCHED_KEY, ""))
+    restored = values.get("last_restore_at", "")
+    if watched is None or not restored:
+        return watched
+    moment = _moment(restored)
+    return None if moment is None else max(watched, moment)
+
+
+def _due(database: sqlite3.Connection, since: datetime) -> set[str]:
+    """Images nothing in this world refers to, and nothing has since `since` or longer."""
+
+    watched = _watched_since(database)
+    if watched is None or watched > since:
+        return set()
+    old = {
+        row[0]
+        for row in database.execute("SELECT id,created_at FROM place_map_images")
+        if (moment := _moment(row[1])) is not None and moment <= since
+    }
+    # The full look reads every text of the world; most openings end at the cheap one.
+    if old:
+        old -= document_ids(database)
+    if old:
+        old -= mentioned_ids(database)
+    return old
+
+
+def unreferenced(database_path: Path, *, since: datetime, now: datetime) -> set[str]:
+    """`_due`; the first look at a world with an unused image only starts its grace period."""
+
+    with connection(database_path, must_exist=True) as database:
+        if _watched_since(database) is None:
+            stored = {row[0] for row in database.execute("SELECT id FROM place_map_images")}
+            if stored - document_ids(database):
+                database.execute(
+                    "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
+                    (_WATCHED_KEY, now.isoformat()),
+                )
+            return set()
+        return _due(database, since)
+
+
+def prune_unreferenced(candidates: set[str], database_path: Path, *, since: datetime) -> int:
+    """Delete those of `candidates` this world still does not refer to.
+
+    The look and the deletion are one transaction, so a save in between is either seen here or
+    comes after.
+    """
+
+    with connection(database_path, must_exist=True) as database:
+        database.execute("BEGIN IMMEDIATE")
+        doomed = sorted(candidates & _due(database, since))
+        database.executemany(
+            "DELETE FROM place_map_images WHERE id=?", [(image_id,) for image_id in doomed]
+        )
     return len(doomed)
 
 
-__all__ = ["catalog", "content", "digest", "dimensions", "prune_unreferenced", "store"]
+__all__ = [
+    "catalog",
+    "content",
+    "digest",
+    "dimensions",
+    "note_dropped",
+    "prune_unreferenced",
+    "store",
+    "unreferenced",
+]

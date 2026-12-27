@@ -5,7 +5,6 @@ import json
 import os
 import re
 import tempfile
-import threading
 import time
 import unittest
 import urllib.parse
@@ -36,6 +35,7 @@ from quiltor.modules.identity.service import DEFAULT_PREMIUM_ROLE, LocalIdentity
 from tests.python import late_body
 from tests.python.narrowing import present
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.test_assistant_jobs import (
     FakeInteractionLogger,
     FakeWorldAccess,
@@ -135,10 +135,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
 
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_serving = serve(self.httpd)
 
     def close_before_teardown(self, close) -> None:
         """Run `close` at the start of tearDown, ahead of the temp directory's removal.
@@ -150,9 +147,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
     def tearDown(self):
         while self._close_first:
             self._close_first.pop()()
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_serving()
         self.discover_patch.stop()
         self.auth.clear()
         self.application.close()
@@ -1049,15 +1044,10 @@ class LocalIdentityServerTest(unittest.TestCase):
 
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_serving = serve(self.httpd)
 
     def tearDown(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_serving()
         _sessions(self.application).clear()
         self.application.close()
         self.environment_patch.stop()
@@ -1107,11 +1097,12 @@ class LocalIdentityServerTest(unittest.TestCase):
     def test_icons_are_served_as_images(self):
         _assert_icons_served(self, self.port)
 
-    def test_whoami_answers_and_says_there_is_only_one_user(self):
+    def test_whoami_names_the_one_user_and_nothing_about_the_server(self):
         status, body = self._get("/api/whoami")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertFalse(body["multiUser"])
+        # Whether there are accounts at all is a capability, with one source (T-188).
+        self.assertEqual(set(body), {"ok", "sub", "email", "name"})
         self.assertEqual(body["sub"], config.LOCAL_OWNER)
 
     def test_https_public_url_forces_secure_cookie_without_trusting_forwarded_headers(self):
@@ -1394,6 +1385,57 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
         self.assertEqual(body["error"]["code"], "assistant.too_many_jobs")
         self.assertEqual(body["error"]["params"], {"limit": 3})
         self.assertTrue(body["error"]["retryable"])
+
+    def test_a_nearly_full_disk_takes_no_new_job_or_world_but_saves_go_on(self):
+        session = self._login("user-paid")
+        world_id = self._create_world(session)
+        status, body = self._job(session, world_id, "accepted")
+        self.assertEqual(status, 202, body)
+        cookies = {"quiltor_session": session}
+        path = f"/api/manuscript?world={world_id}"
+        status, headers, document, _ = self._request("GET", path, cookies=cookies)
+        self.assertEqual(status, 200)
+
+        logger = self.application.observability.logger
+        with (
+            patch.dict("os.environ", {"QUILTOR_MIN_FREE_BYTES": str(10**18)}),
+            patch.object(logger, "event", wraps=logger.event) as logged,
+        ):
+            status, body = self._job(session, world_id, "new")
+            self.assertEqual((status, body["error"]["code"]), (503, "server.storage_low"))
+            # A refusal of its own, not a disk error the system never raised (F-N2s1-14).
+            self.assertNotIn("storage.failed", [call.args[1] for call in logged.call_args_list])
+            status, body = self._job(session, world_id, "accepted")
+            self.assertEqual(status, 200, body)
+            status, _, refused, _ = self._request(
+                "POST",
+                "/api/worlds/create",
+                body={"title": "Neu", "backupUrl": ""},
+                cookies=cookies,
+            )
+            self.assertEqual(
+                (status, json.loads(refused)["error"]["code"]), (503, "server.storage_low")
+            )
+            for route, body in (
+                (f"/api/place-maps?world={world_id}", {"data": "aGFsbG8="}),
+                (f"/api/backup?world={world_id}", {"worldId": world_id, "message": "Stand"}),
+            ):
+                status, _, refused, _ = self._request("POST", route, body=body, cookies=cookies)
+                self.assertEqual(
+                    (status, json.loads(refused)["error"]["code"]),
+                    (503, "server.storage_low"),
+                    route,
+                )
+            _, _, worlds_now, _ = self._request("GET", "/api/worlds", cookies=cookies)
+            self.assertEqual(len(json.loads(worlds_now)["worlds"]), 1)
+            status, _, saved, _ = self._request(
+                "POST",
+                path,
+                body=json.loads(document),
+                headers={"If-Match": headers.get("ETag") or headers["etag"]},
+                cookies=cookies,
+            )
+            self.assertEqual(status, 200, saved)
 
     def test_a_retry_of_an_accepted_job_is_no_429_at_the_limit(self):
         session = self._login("user-paid")

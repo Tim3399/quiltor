@@ -32,6 +32,17 @@
   color: var(--ink);
 }
 
+.collapsible-group__trigger[aria-disabled="true"] {
+  background: var(--transparent);
+  color: var(--muted);
+  cursor: default;
+}
+
+/* The chevron promises folding. Its place stays, so the title does not jump. */
+.collapsible-group__trigger[aria-disabled="true"] .collapsible-group__chevron {
+  visibility: hidden;
+}
+
 .collapsible-group__trigger:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: -2px;

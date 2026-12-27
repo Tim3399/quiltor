@@ -19,6 +19,7 @@ async function openChapter(page: Page, initialTitle = "Prolog") {
     revision += 1;
     return fulfillDocumentSave(route, revision);
   });
+  // world: a mocked manuscript with one chapter.
   const world = await createTestWorld(page, "Kapiteltitel-Stiltest");
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("textbox", { name: "Kapiteltitel" }).waitFor();

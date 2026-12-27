@@ -231,7 +231,7 @@ describe("TextWorkspace editor, search and versions", () => {
     expect(onChange).not.toHaveBeenCalled();
     await waitFor(() => expect(historyApi.log).toHaveBeenCalled());
     await waitFor(() => expect(chapterComparison).toHaveBeenCalledTimes(1));
-    expect(chapterComparison).toHaveBeenCalledWith("new", "c1");
+    expect(chapterComparison).toHaveBeenCalledWith("new", "c1", expect.any(AbortSignal));
     await waitFor(() => expect(editor.state.doc.toString()).toBe("Der neue Weg."));
     expect(view.container.querySelector(".version-diff-added")).toHaveTextContent("neue");
     expect(view.container.querySelector(".version-diff-removed")).toHaveTextContent("alte");
@@ -307,7 +307,9 @@ describe("TextWorkspace editor, search and versions", () => {
     fireEvent.change(within(view.container).getByRole("combobox", { name: "Version" }), {
       target: { value: "old" },
     });
-    await waitFor(() => expect(comparison).toHaveBeenCalledWith("old", "c1"));
+    await waitFor(() =>
+      expect(comparison).toHaveBeenCalledWith("old", "c1", expect.any(AbortSignal)),
+    );
     expect(editor.state.doc.toString()).toBe("Neue Fassung");
     await waitFor(() =>
       expect(view.container.querySelector(".version-diff-added, .version-diff-removed")).toBeNull(),

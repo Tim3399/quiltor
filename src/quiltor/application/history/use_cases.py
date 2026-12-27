@@ -3,66 +3,74 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
+from quiltor.application.history.comparison_slots import ComparisonSlots
 from quiltor.application.history.ports import HistoryReader
-from quiltor.application.history.types import HistoryContext
+from quiltor.application.history.types import (
+    ChapterComparisonInputs,
+    ChapterTextInputs,
+    ChapterTimelineInputs,
+    DiffInputs,
+    HistoryContext,
+)
 
 
 class HistoryUseCases:
     def __init__(self, history: HistoryReader, sanitize_filename: Callable[[str], str]) -> None:
         self._history = history
         self._sanitize_filename = sanitize_filename
+        self._comparisons = ComparisonSlots()
+
+    def comparison_slot(self, owner: str) -> AbstractContextManager[None]:
+        """Wait until `owner` may compare; `HistoryComparisonBusy` when that takes too long.
+        Taken before the application's lock, never under it."""
+        return self._comparisons.taking(owner)
 
     def entries(self, context: HistoryContext) -> list[dict[str, Any]]:
         return self._history.history(context)
 
-    def diff(
-        self,
-        context: HistoryContext,
-        ref: str,
-        *,
-        all_files: bool,
-        mode: str,
+    def diff_inputs(self, context: HistoryContext, ref: str, *, all_files: bool) -> DiffInputs:
+        """Read what the comparison needs; the caller holds off saves only for this."""
+        return self._history.diff_inputs(context, ref, text_only=not all_files)
+
+    def render_diff(
+        self, context: HistoryContext, inputs: DiffInputs, *, mode: str
     ) -> dict[str, Any]:
-        return self._history.diff(
-            context,
-            ref,
-            text_only=not all_files,
-            word_diff=mode == "word",
+        return self._history.render_diff(context, inputs, word_diff=mode == "word")
+
+    def chapter_text_inputs(
+        self, context: HistoryContext, ref: str, chapter_index: int, title: str
+    ) -> ChapterTextInputs:
+        return self._history.chapter_text_inputs(
+            context, ref, chapter_index, self._sanitize_filename(title)
         )
 
-    def chapter_text(
-        self,
-        context: HistoryContext,
-        ref: str,
-        chapter_index: int,
-        title: str,
+    def render_chapter_text(
+        self, context: HistoryContext, inputs: ChapterTextInputs
     ) -> dict[str, Any]:
-        return self._history.chapter_version(
-            context,
-            ref,
-            chapter_index,
-            self._sanitize_filename(title),
-        )
+        return self._history.render_chapter_text(context, inputs)
 
-    def chapter_comparison(
-        self,
-        context: HistoryContext,
-        ref: str,
-        chapter_id: str,
-    ) -> dict[str, Any]:
-        return self._history.chapter_comparison(context, ref, chapter_id)
+    def chapter_comparison_inputs(
+        self, context: HistoryContext, ref: str
+    ) -> ChapterComparisonInputs:
+        return self._history.chapter_comparison_inputs(context, ref)
 
-    def chapter_timeline(
-        self,
-        context: HistoryContext,
-        chapter_id: str,
-        *,
-        limit: int,
-        before: str,
+    def render_chapter_comparison(
+        self, context: HistoryContext, inputs: ChapterComparisonInputs, chapter_id: str
     ) -> dict[str, Any]:
-        return self._history.chapter_timeline(context, chapter_id, limit, before)
+        return self._history.render_chapter_comparison(context, inputs, chapter_id)
+
+    def chapter_timeline_inputs(
+        self, context: HistoryContext, *, limit: int, before: str
+    ) -> ChapterTimelineInputs:
+        return self._history.chapter_timeline_inputs(context, limit, before)
+
+    def render_chapter_timeline(
+        self, context: HistoryContext, inputs: ChapterTimelineInputs, chapter_id: str
+    ) -> dict[str, Any]:
+        return self._history.render_chapter_timeline(context, inputs, chapter_id)
 
 
 __all__ = ["HistoryUseCases"]

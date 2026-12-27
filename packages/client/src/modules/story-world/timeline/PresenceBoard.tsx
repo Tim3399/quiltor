@@ -59,9 +59,7 @@ export function PresenceBoard({
               >
                 <span className="presence-chip-copy">
                   <strong>{node.name}</strong>
-                  {inheritedName && (
-                    <small>{t("inheritedFrom").replace("{name}", inheritedName)}</small>
-                  )}
+                  {inheritedName && <small>{t("inheritedFrom", { name: inheritedName })}</small>}
                 </span>
               </Button>
             </li>

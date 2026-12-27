@@ -31,6 +31,7 @@ _STATUS_CODES = {
     405: "request.method_not_allowed",
     409: "application.conflict",
     413: "request.payload_too_large",
+    428: "request.precondition_required",
     429: "request.rate_limited",
     500: "application.internal_error",
     501: "application.not_supported",

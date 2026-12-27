@@ -125,12 +125,25 @@ name ids through `world.ids`. After any change run `npm run world:update`.
 A migration step runs against databases that carry only `meta`: ask `sqlite_master` whether
 a table exists before reading it.
 
+## Platform branches are registered
+
+Every branch on operating system, CPU, webview engine or desktop-versus-browser stands in
+`contracts/platform-branches.json` with a reason. `npm run check:platform` fails on a branch
+that is not there, on an entry whose branch is gone, and on a count or per-kind baseline that
+differs in either direction; `npm run check:contracts` fails on an entry without a reason.
+Before adding one, look for an adapter capability that answers the question instead. What the
+scanner sees and how an entry is keyed: `docs/quality/platform-branches.md`.
+
 ## Frontend design
 
 Read `docs/design/FRONTEND_STYLEGUIDE.md` first: its entry section, section 1 and
 Definition of Done, then the sections for the task. `DESIGN.md` holds the product identity,
 `packages/client/src/design/README.md` the system contract. A review alone does not
 authorize edits; an implementation request does.
+An own dialog, menu, overlay, portal or styled surface in `app/`, `modules/` or `shared/`
+needs an entry with reason and decision in `contracts/design-exceptions.json`;
+`npm run check:design-system` fails without the entry and on stale ones,
+`npm run check:contracts` on a missing reason or decision.
 
 ## Gates
 

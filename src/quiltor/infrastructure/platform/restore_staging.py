@@ -94,11 +94,27 @@ def _owner_alive(owner: dict[str, object]) -> bool:
     return process_start_unpinned(pid) in (UNREADABLE, owner["started"])
 
 
+#: This process's own start by (pid, reader): on macOS every read starts /bin/ps, and a page of
+#: chapter history stages a copy per version (F-682s3-1). The pid keeps a fork from inheriting it.
+_own_starts: dict[tuple[int, Callable[[int], str | None]], str] = {}
+
+
+def _own_start() -> str | None:
+    """When this process started, read once; an answer that says nothing is asked for again."""
+    key = (os.getpid(), process_start)
+    started = _own_starts.get(key)
+    if started is None:
+        started = process_start(os.getpid())
+        if started is not None and started != UNREADABLE:
+            _own_starts[key] = started
+    return started
+
+
 @contextmanager
 def restore_staging(prefix: str) -> Iterator[str]:
     """A `TemporaryDirectory` with the owner's marker in it, so a later start can sweep it."""
     with tempfile.TemporaryDirectory(prefix=prefix) as directory:
-        started = process_start(os.getpid())
+        started = _own_start()
         owner = {"pid": os.getpid(), "started": None if started == UNREADABLE else started}
         (Path(directory) / MARKER).write_text(json.dumps(owner), encoding="utf-8")
         yield directory

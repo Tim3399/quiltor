@@ -1,5 +1,12 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative, sep } from "node:path";
+import { analyzeCssDesignDebtSource, discoverCssDesignDebtFiles } from "./css_design_debt.mjs";
+import {
+  analyzeDesignExceptionsSource,
+  createFixedOverlayVisitor,
+  designExceptionKinds,
+  designExceptionsRegisterPath,
+} from "./design_exceptions.mjs";
 import {
   closeDesignSystemDebtParser,
   compareDesignSystemDebt,
@@ -10,18 +17,64 @@ import {
   serializeDesignSystemDebtManifest,
   summarizeDesignSystemDebt,
 } from "./design_system_debt.mjs";
+import { formatViolations, reconcileRegister } from "./register.mjs";
 
 const repositoryRoot = process.cwd();
 const baselinePath = join(repositoryRoot, "tools", "quality", "design-system-debt-baseline.json");
 const args = process.argv.slice(2);
 const writeBaseline = args.length === 1 && args[0] === "--write-baseline";
+const timed = args.length === 1 && args[0] === "--timings";
 
-if (args.length && !writeBaseline) {
-  console.error(`Usage: node tools/quality/check_design_system_debt.mjs [--write-baseline]`);
+/** T-283: the design-exception findings, TSX on the trees this scan parsed anyway, plus CSS. */
+function checkDesignExceptions(tsxFindings, tsxMilliseconds) {
+  const started = performance.now();
+  const findings = [...tsxFindings];
+  for (const file of discoverCssDesignDebtFiles(repositoryRoot)) {
+    const path = relative(repositoryRoot, file).split(sep).join("/");
+    analyzeCssDesignDebtSource({
+      file: path,
+      source: readFileSync(file, "utf8"),
+      visitor: createFixedOverlayVisitor(path, findings),
+    });
+  }
+  const registerFile = join(repositoryRoot, designExceptionsRegisterPath);
+  const register = JSON.parse(readFileSync(registerFile, "utf8"));
+  const result = reconcileRegister({ findings, register, kinds: designExceptionKinds });
+  if (timed) {
+    const total = tsxMilliseconds + performance.now() - started;
+    console.log(
+      `Design-exception analysis: ${(total / 1000).toFixed(2)} s on top of the debt scan.`,
+    );
+  }
+  if (result.violations.length) {
+    console.error(formatViolations("Design-exception register violations", result.violations));
+    console.error(
+      `An unregistered dialog, menu, overlay, portal or styled surface needs an entry with a reason and a decision in ${designExceptionsRegisterPath}; every other case is in docs/quality/platform-branches.md, "Changing it".`,
+    );
+    process.exitCode = 1;
+  } else {
+    const counts = designExceptionKinds.map((kind) => `${result.perKind[kind]} ${kind}`).join(", ");
+    console.log(`Design-exception register holds: ${counts}.`);
+  }
+}
+
+if (args.length && !writeBaseline && !timed) {
+  console.error(
+    "Usage: node tools/quality/check_design_system_debt.mjs [--write-baseline | --timings]",
+  );
   process.exitCode = 2;
 } else {
   try {
-    const current = scanDesignSystemDebt(repositoryRoot);
+    const tsxFindings = [];
+    let tsxMilliseconds = 0;
+    const current = scanDesignSystemDebt(repositoryRoot, {
+      onSourceFile(path, sourceFile) {
+        const started = performance.now();
+        tsxFindings.push(...analyzeDesignExceptionsSource({ file: path, sourceFile }));
+        tsxMilliseconds += performance.now() - started;
+      },
+    });
+    if (!writeBaseline) checkDesignExceptions(tsxFindings, tsxMilliseconds);
     if (!existsSync(baselinePath)) {
       if (!writeBaseline) {
         throw new Error(

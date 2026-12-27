@@ -55,12 +55,19 @@ export const assistant = {
   assistantJobErrorRuntimeUnavailable:
     "The language model cannot be reached right now. Try again in a moment.",
   assistantJobErrorContextTooLarge:
-    "The request is too large for the language model. Choose fewer chapters or start a new chat.",
+    "That was too much text at once for the language model. Another AI may manage it. For a question in the chat, a narrower question or a new chat helps too.",
   assistantJobErrorTruncated:
     "The answer grew too long and was cut off. Ask a narrower question or choose fewer chapters.",
   assistantJobErrorValidation:
     "The language model did not give a usable answer. Try again or phrase the question differently.",
   assistantErrorUnreachable: "The server cannot be reached. Check your connection and try again.",
+  assistantErrorSaveStuck:
+    "Your last changes are not saved yet, so the request was not sent. Check your connection and try again.",
+  // On the running job: what it waits for while it does not compute (T-585).
+  assistantJobQueued:
+    "Your request is waiting for other requests on this server to finish. It starts by itself. You can cancel it.",
+  assistantJobUnreachable:
+    "The server cannot be reached right now. Quiltor keeps trying and fetches the answer once the connection is back.",
   assistantJobErrorUnknown:
     "The request failed. Try again. If that does not help, reload the page.",
   pickChaptersIndividually: "Select chapters individually",
@@ -91,6 +98,10 @@ export const assistant = {
   candidateCreateNew: "Create new",
   candidateChoiceHint:
     "The name fits several elements. Choose which one is meant; nothing is created until then.",
+  candidateExistsLabel: "Already in the world",
+  candidateExistsHint:
+    "There is an entry with this name already. Adding to it only fills what is missing there and takes over what you changed in this proposal.",
+  candidateExtend: "Add to “{name}”",
   candidateDependentHint:
     "Depends on a proposal where you still have to choose which element is meant.",
   claimStatusLabel: "Classify statement",
@@ -158,7 +169,6 @@ export const assistant = {
     "This affects all {chapterCount} chapters. A single request would get either too little context or too little room to answer. I can read the chapters part by part instead, locally an estimated {minMinutes}\u2060\u2013\u2060{maxMinutes} minutes. Pick individual chapters, or let me read all chapters in parts.",
   proseRefusal:
     "I don't write or complete novel prose. But I can analyse the planned scene against your world, find contradictions, sort out the characters and relationships involved, or prepare its consequences as notes.",
-  proposalPreparedGeneric: "I've prepared the requested change as a reviewable proposal.",
   unsourcedManuscriptNote:
     "Note: This manuscript-related statement is unsupported without a valid citation.",
   taskIncompleteMissing:
@@ -209,17 +219,30 @@ export const assistant = {
   extractionMissingRest: "The proposals below cover the rest.",
   extractionMissingUnknown:
     "What is missing could not be determined. Run “Update world” for your selection again.",
-  extractionMissingNoRestart: "Starting again does not help here.",
-  extractionMissingSomeNoRestart: "That does not help with chapters that are too long.",
+  extractionMissingSplit:
+    "Split long chapters into shorter ones and run “Update world” for them once more.",
+  extractionMissingOtherAi: "Starting again does not help here, another AI may.",
+  extractionMissingSomeNoRestart:
+    "That does not help with chapters that are too long. Split them into shorter ones first.",
+  extractionMissingSomeTooMuch:
+    "That does not help where the text was too much for the AI, but another AI may.",
   extractionMissingAgainOne:
     "To catch up on what is missing, run “Update world” for this chapter once more.",
   extractionMissingAgainMany:
     "To catch up on what is missing, run “Update world” for these chapters once more.",
+  extractionResume: "Continue from part {part}",
+  extractionResumeHint:
+    "“Continue from part {part}” keeps what was read before it. If the chapters, the world, the AI or the language have changed, the AI starts from the beginning, as it does after an update or after 7 days.",
+  extractionResumeStale:
+    "While the AI was reading, something in the manuscript, the world or the storyboard was changed. The new result no longer fits.",
+  extractionStandsBelow:
+    "New run. The earlier proposals are above, unchanged. If one is in both lists, applying it once is enough.",
   extractionReasonTimeout: "the AI took too long",
   extractionReasonValidation: "the answer could not be read",
   extractionReasonEngine: "the AI could not be reached",
   extractionReasonNotPickedUp: "no open tab took it on",
   extractionReasonTooLong: "the chapter is too long",
+  extractionReasonContextTooLarge: "too much text at once for this AI",
   extractionReasonStopped: "the update ended before that",
   extractionReasonOther: "unexpected error",
   extractionEmpty: "No new reviewable world state was found in the selected chapters.",

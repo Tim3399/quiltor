@@ -49,13 +49,18 @@ prefill and decode times, token counts, schema validity, browser, GPU and memory
   PYTHONPATH=src py -3.12 tools/evaluation/browser-inference/export_prompt.py
   ```
 
+  The counts below were measured before T-304 changed the request's schema; a machine with the
+  tokenizer writes new ones into `prompt.json`.
+
   | Variant | Prompt tokens (Qwen3 tokenizer) | Content                                |
   | ------- | ------------------------------- | -------------------------------------- |
   | `base`  | 4276                            | the request alone                      |
   | `long`  | 5063                            | the same request after 8 earlier turns |
 
   After a re-export, run `npx biome format --write tools/evaluation/browser-inference` as for
-  the schemas.
+  the schemas. `prompt.js` stays as the exporter wrote it, so that a test can read it. Where
+  `prompt.json` has `promptTokens: null`, the count is not known and the page's test path says
+  "unbekannt".
 
 - WebLLM is pinned to exactly 0.2.86 through an import map with an `integrity` entry
   (`sha384-HegQbcXEuX71lg9KuPsNblVYf0qx8SYwjMgeIdIaUisFt2g5p4IHo6YtxdUtZP25`). The hash was

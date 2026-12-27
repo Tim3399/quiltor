@@ -24,6 +24,7 @@ from quiltor.hosts.web import server as web
 from quiltor.hosts.web.server import RequestBodyRejected
 from quiltor.infrastructure.persistence.sqlite import restore, world_catalog
 from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_example_world_preview import _Server
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,12 +74,21 @@ ALLOWED = {
         "one int() of the Content-Length header and one json.loads of the body, "
         "each raised as RequestBodyRejected",
     ),
-    ("hosts/web/server.py", "_discard_unread_body"): (1, "one int() of the Content-Length header"),
+    ("hosts/web/server.py", "_content_length"): (1, "one int() of the Content-Length header"),
     ("hosts/web/server.py", "login_client_address"): (
         2,
         "ip_address() of the peer and of the proxy's forwarded entry",
     ),
-    ("hosts/web/server.py", "_log_request"): (1, "one int() of the Content-Length header"),
+    ("hosts/web/server.py", "_holds"): (
+        1,
+        "parsedate_to_datetime() of If-Modified-Since: an unreadable date is no date, "
+        "and the file is sent",
+    ),
+    ("hosts/web/server.py", "handle_auth_callback"): (
+        1,
+        "check_token_answer is a pure check of the provider's token answer, not of the "
+        "request: a refused one redirects with authError=exchange, a defect stays 500",
+    ),
 }
 
 BARE = {"ValueError", "TypeError"}
@@ -242,7 +252,9 @@ class LiveTests(unittest.TestCase):
 
     def _raw_post(self, path: str, body: bytes) -> tuple[int, bytes]:
         # json.dumps cannot write what this sends: it refuses the same long integers.
-        connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=30)
+        connection = http.client.HTTPConnection(
+            "127.0.0.1", self.server.port, timeout=REQUEST_TIMEOUT
+        )
         try:
             connection.request("POST", path, body, {"Content-Type": "application/json"})
             response = connection.getresponse()
@@ -516,6 +528,22 @@ class LiveTests(unittest.TestCase):
             (("POST", "/api/backup", {"worldId": self.world, "message": 5}), "request.invalid"),
             (
                 ("POST", "/api/writing-assistance/check", {"text": "a", "customWords": "x"}),
+                "request.invalid",
+            ),
+            (
+                ("POST", "/api/writing-assistance/check", {"text": "a", "groupsOff": "x"}),
+                "request.invalid",
+            ),
+            (
+                ("POST", "/api/writing-assistance/style", {"text": "a", "groupsOff": "x"}),
+                "request.invalid",
+            ),
+            (
+                ("POST", "/api/writing-assistance/style", {"text": "a", "thresholds": []}),
+                "request.invalid",
+            ),
+            (
+                ("POST", "/api/writing-assistance/style", {"language": "de-DE", "text": ""}),
                 "request.invalid",
             ),
             # F-538-8: what the grammar check itself refuses is the request, not the server.

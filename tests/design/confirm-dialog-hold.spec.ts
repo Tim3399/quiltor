@@ -185,3 +185,23 @@ test("the hold button keeps its block padding on two lines at 320 px", async ({ 
   expect(await padding()).toEqual(atRest);
   await page.keyboard.up("Space");
 });
+
+// T-512: the button captures the pointer, so only the distance can tell that it was pulled away.
+test("pulling the pointer off the hold button ends the hold, a tremble does not", async ({
+  page,
+}) => {
+  await page.goto("/?story=ConfirmDialog%2FHoldToConfirm&theme=light");
+  const hold = page.locator(".ui-confirm-dialog__hold");
+  await expect(hold).toBeVisible();
+  const box = await hold.boundingBox();
+  if (!box) throw new Error("the hold button has no box");
+
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await expect(hold).toHaveAttribute("data-holding", "true");
+  await page.mouse.move(box.x + box.width / 2, box.y - 6);
+  await expect(hold).toHaveAttribute("data-holding", "true");
+  await page.mouse.move(box.x + box.width / 2, box.y - 40);
+  await expect(hold).not.toHaveAttribute("data-holding", "true");
+  await page.mouse.up();
+});

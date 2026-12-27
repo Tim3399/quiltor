@@ -55,6 +55,7 @@ for (const theme of ["light", "dark"] as const) {
   test(`History keeps real manuscript word changes readable in ${theme} mode`, async ({
     page,
   }, testInfo) => {
+    // world: reads no world content, an empty world is enough.
     const world = await createTestWorld(page, "Verlaufsprüfung");
     await saveText(
       page,
@@ -104,6 +105,7 @@ for (const theme of ["light", "dark"] as const) {
   }, testInfo) => {
     if (testInfo.project.name === "compact")
       await page.setViewportSize({ width: 320, height: 844 });
+    // world: reads no world content, an empty world is enough.
     const world = await createTestWorld(page, "Technischer Vergleich");
     const longLine = `pfad/${"sehr-langer-dateiname/".repeat(35)}`;
     await page.route("**/api/history/diff?*", (route) =>

@@ -70,6 +70,7 @@ SAVE_WITHOUT_WORLD_ID = {
     "/api/writing-assistance/grammar/install",
     "/api/writing-assistance/install",
     "/api/writing-assistance/lookup",
+    "/api/writing-assistance/style",
     "/logout",
 }
 
@@ -347,14 +348,13 @@ class LocalBackupTests(TwoAccountsTests):
         )
         self.assertEqual(status, 200, document)
 
-    @unittest.expectedFailure
     def test_the_storage_location_does_not_name_server_paths(self) -> None:
-        """S268-10: `GET /api/backups/location` hands every account the absolute database
-        and backup paths of the server (the data directory layout)."""
+        """S268-10: a hosted server does not name its folders; the rest of the answer stays."""
         _, document, _, _ = self.as_bob("GET", f"/api/backups/location?world={self.bobs_world}")
         storage = document["storage"]
-        self.assertNotIn(str(self.root.resolve()), storage["databasePath"])
-        self.assertNotIn(str(self.root.resolve()), storage["backupDirectory"])
+        self.assertNotIn(str(self.root.resolve()), json.dumps(document, ensure_ascii=False))
+        self.assertEqual((storage["databasePath"], storage["backupDirectory"]), ("", ""))
+        self.assertGreater(storage["keep"], 0)
 
 
 class SyncAndSecretsTests(TwoAccountsTests):

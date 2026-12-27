@@ -1,11 +1,14 @@
-"""run_scenarios.assistant_request limits a job on the clock; no server runs."""
+"""run_scenarios limits a job on the clock and names its world; no server runs."""
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import parse_qs, urlsplit
 
 import _isolation  # noqa: F401
 
@@ -81,6 +84,35 @@ class JobTimeoutTest(unittest.TestCase):
         )
         self.assertIsNone(error)
         self.assertEqual(result, {"message": "ok"})
+
+
+class NamedWorldTest(unittest.TestCase):
+    def test_every_read_of_a_world_names_the_world(self) -> None:
+        read: list[tuple[str, list[str]]] = []
+
+        def request(base, path, payload=None, *, headers=None):
+            parts = urlsplit(path)
+            if payload is None:
+                read.append((parts.path, parse_qs(parts.query).get("world", [])))
+            return {"available": True}
+
+        # No case is called that, so only the frame around the cases runs.
+        argv = ["run_scenarios.py", "--world", "w 1", "--case", "none"]
+        with (
+            mock.patch.object(run_scenarios, "request", request),
+            mock.patch("sys.argv", argv),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.suppress(SystemExit),
+        ):
+            run_scenarios.main()
+        self.assertEqual(
+            read,
+            [
+                ("/api/assistant/status", ["w 1"]),
+                ("/api/state", ["w 1"]),
+                ("/api/state", ["w 1"]),
+            ],
+        )
 
 
 if __name__ == "__main__":

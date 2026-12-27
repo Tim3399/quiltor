@@ -62,7 +62,7 @@ export function PlaceHistory({
                 </Button>
                 <span className="places-stay-duration">
                   {stay.leftAt
-                    ? stopDateDiff(stay.arrivedAt, stay.leftAt, timeline, state.timeSystem).label
+                    ? stopDateDiff(stay.arrivedAt, stay.leftAt, timeline, t, state.timeSystem).label
                     : ""}
                 </span>
                 <div className="places-stay-range">

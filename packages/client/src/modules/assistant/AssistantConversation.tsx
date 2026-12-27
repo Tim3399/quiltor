@@ -1,5 +1,5 @@
 import { Bot, Check, EyeOff, Pencil, RotateCw } from "lucide-react";
-import type { RefObject } from "react";
+import { type RefObject, useMemo } from "react";
 import {
   Alert,
   Button,
@@ -11,12 +11,19 @@ import {
   ProgressBar,
 } from "../../design";
 import { type MessageKey, useI18n } from "../../i18n";
-import type { Workspace } from "../../shared";
+import type { AssistantJobWait } from "../../platform";
+import type { WorkspaceTarget } from "../../shared";
 import type { FigureState } from "../story-world";
-import { CREATE_NEW, candidateBlock } from "./candidateChoice";
+import { Lockable, useLocked } from "./assistantLock";
+import { CREATE_NEW, proposalChoices } from "./candidateChoice";
 import type { AssistantBatchProgress, AssistantEntry } from "./conversationTypes";
-import { ExtractionMissingAnnouncement, ExtractionMissingNotice } from "./ExtractionMissingNotice";
+import {
+  ExtractionMissingAnnouncement,
+  ExtractionMissingNotice,
+  ResumeButton,
+} from "./ExtractionMissingNotice";
 import { useEngineWaiting } from "./engines/useEngineWaiting";
+import { resumeOffered } from "./extractionResume";
 import { resolveAssistantMessage } from "./formatting";
 import type {
   AssistantClaimStatus,
@@ -35,11 +42,17 @@ const PROPOSAL_FAILURE_MESSAGES: Record<AssistantProposalSkipReason, MessageKey>
   invalid_relationship: "proposalApplyInvalidRelationship",
   relationship_exists: "proposalApplyRelationshipExists",
 };
+const JOB_WAIT_MESSAGES: Record<Exclude<AssistantJobWait, null>, MessageKey> = {
+  queued: "assistantJobQueued",
+  unreachable: "assistantJobUnreachable",
+};
 const EMPTY_CHAPTER_STATUSES = new Map<string, "set_aside" | "deleted">();
 
 export function AssistantConversation({
   entries,
   sending,
+  unsendable = false,
+  jobWait = null,
   batchProgress,
   batchProgressId,
   figures,
@@ -59,6 +72,10 @@ export function AssistantConversation({
 }: {
   entries: AssistantEntry[];
   sending: boolean;
+  /** Nothing can be sent here (T-585): what would send is disabled, and the panel says why. */
+  unsendable?: boolean;
+  /** What the open job waits for beside its answer. */
+  jobWait?: AssistantJobWait;
   batchProgress: AssistantBatchProgress | null;
   batchProgressId: string;
   figures: FigureState;
@@ -69,7 +86,7 @@ export function AssistantConversation({
   onSendExplicit: (question: string) => void;
   onRunBatch: (entryId: string) => void;
   onOpenChapterPicker: () => void;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
   onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
@@ -78,22 +95,23 @@ export function AssistantConversation({
 }) {
   const { t } = useI18n();
   const waiting = useEngineWaiting();
+  const locked = useLocked();
   return (
-    <div className="assistant-messages">
+    <div className={locked ? "assistant-messages material-veiled" : "assistant-messages"}>
       {!entries.length && (
         <EmptyState
           className="assistant-empty"
           icon={<Bot />}
           title={t("assistantGreeting")}
           actions={
-            <>
+            <Lockable>
               <Button onClick={() => onDraftChange(t("findMissingFiguresPrompt"))}>
                 {t("findMissingFigures")}
               </Button>
               <Button onClick={() => onDraftChange(t("checkTimelinePrompt"))}>
                 {t("checkTimeline")}
               </Button>
-            </>
+            </Lockable>
           }
         >
           <p>{t("assistantGreetingBody")}</p>
@@ -103,9 +121,11 @@ export function AssistantConversation({
         <AssistantExchange
           key={entry.id}
           entry={entry}
+          followed={entries.some(({ follows }) => follows === entry.id)}
           figures={figures}
           chapterStatuses={chapterStatuses}
           sending={sending}
+          unsendable={unsendable}
           onRetry={onRetry}
           onSendExplicit={onSendExplicit}
           onRunBatch={onRunBatch}
@@ -118,6 +138,11 @@ export function AssistantConversation({
           onChooseCandidate={onChooseCandidate}
         />
       ))}
+      {sending && jobWait && (
+        <Alert tone="warning" role="status">
+          {t(JOB_WAIT_MESSAGES[jobWait])}
+        </Alert>
+      )}
       {sending && batchProgress && (
         <ProgressBar
           id={batchProgressId}
@@ -160,9 +185,11 @@ export function AssistantConversation({
 
 function AssistantExchange({
   entry,
+  followed,
   figures,
   chapterStatuses,
   sending,
+  unsendable,
   onRetry,
   onSendExplicit,
   onRunBatch,
@@ -175,14 +202,17 @@ function AssistantExchange({
   onChooseCandidate = () => {},
 }: {
   entry: AssistantEntry;
+  /** It was asked again: the entry below is the one to go on from. */
+  followed: boolean;
   figures: FigureState;
   chapterStatuses: ReadonlyMap<string, "set_aside" | "deleted">;
   sending: boolean;
+  unsendable: boolean;
   onRetry: (entryId: string) => void;
   onSendExplicit: (question: string) => void;
   onRunBatch: (entryId: string) => void;
   onOpenChapterPicker: () => void;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
   onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
@@ -191,6 +221,14 @@ function AssistantExchange({
 }) {
   const { t } = useI18n();
   const reply = entry.reply;
+  const goesOn = !followed && resumeOffered(entry);
+  const resume = goesOn
+    ? {
+        part: entry.resume.part,
+        disabled: Boolean(sending || unsendable),
+        onResume: () => onRetry(entry.id),
+      }
+    : undefined;
   return (
     <article className="assistant-exchange">
       <p className="assistant-question">{entry.question}</p>
@@ -206,23 +244,33 @@ function AssistantExchange({
           className="assistant-error"
           tone="danger"
           action={
-            <Button
-              appearance="ghost"
-              tone="danger"
-              size="compact"
-              disabled={sending}
-              icon={<RotateCw />}
-              onClick={() => onRetry(entry.id)}
-            >
-              {t("retry")}
-            </Button>
+            <Lockable>
+              {resume ? (
+                <ResumeButton {...resume} tone="danger" />
+              ) : (
+                <Button
+                  appearance="ghost"
+                  tone="danger"
+                  size="compact"
+                  disabled={sending || unsendable}
+                  icon={<RotateCw />}
+                  onClick={() => onRetry(entry.id)}
+                >
+                  {t("retry")}
+                </Button>
+              )}
+            </Lockable>
           }
         >
           {entry.error}
+          {resume && ` ${t("extractionResumeHint", { part: resume.part })}`}
         </Alert>
       )}
       {reply && (
         <div className="assistant-answer">
+          {entry.follows && reply.mode === "world_extraction" && (
+            <p role="note">{t("extractionStandsBelow")}</p>
+          )}
           {reply.contextClassesUsed?.includes("planning") && (
             <div
               className="assistant-context-notice"
@@ -232,53 +280,63 @@ function AssistantExchange({
               {t("planningContextNotice")}
             </div>
           )}
-          <ExtractionMissingNotice reply={reply} />
+          <Lockable>
+            <ExtractionMissingNotice
+              reply={reply}
+              followed={followed}
+              resume={resume && { ...resume, atError: Boolean(entry.error) }}
+            />
+          </Lockable>
           <p>{resolveAssistantMessage(reply, t)}</p>
-          {!!reply.clarification?.candidates.length && (
-            <div className="assistant-broadscope">
-              <div className="assistant-broadscope-actions">
-                {reply.clarification.candidates.map((candidate) => (
+          <Lockable>
+            {!!reply.clarification?.candidates.length && (
+              <div className="assistant-broadscope">
+                <div className="assistant-broadscope-actions">
+                  {reply.clarification.candidates.map((candidate) => (
+                    <Button
+                      className="assistant-broadscope-action"
+                      size="compact"
+                      disabled={sending || unsendable}
+                      key={candidate.id}
+                      aria-label={candidate.name}
+                      onClick={() =>
+                        onSendExplicit(
+                          `${t("whichElementDoYouMean")} ${candidate.name} [${candidate.id}]`,
+                        )
+                      }
+                    >
+                      {t("useExistingElement", { name: candidate.name })}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </Lockable>
+          <Lockable>
+            {reply.broadScope && (
+              <div className="assistant-broadscope">
+                <div className="assistant-broadscope-actions">
                   <Button
                     className="assistant-broadscope-action"
                     size="compact"
-                    disabled={sending}
-                    key={candidate.id}
-                    aria-label={candidate.name}
-                    onClick={() =>
-                      onSendExplicit(
-                        `${t("whichElementDoYouMean")} ${candidate.name} [${candidate.id}]`,
-                      )
-                    }
+                    labelOverflow="wrap"
+                    onClick={onOpenChapterPicker}
                   >
-                    {t("useExistingElement", { name: candidate.name })}
+                    {t("pickChaptersIndividually")}
                   </Button>
-                ))}
+                  <Button
+                    className="assistant-broadscope-action"
+                    size="compact"
+                    labelOverflow="wrap"
+                    disabled={sending || unsendable}
+                    onClick={() => onRunBatch(entry.id)}
+                  >
+                    {t("readAllChaptersInParts")}
+                  </Button>
+                </div>
               </div>
-            </div>
-          )}
-          {reply.broadScope && (
-            <div className="assistant-broadscope">
-              <div className="assistant-broadscope-actions">
-                <Button
-                  className="assistant-broadscope-action"
-                  size="compact"
-                  labelOverflow="wrap"
-                  onClick={onOpenChapterPicker}
-                >
-                  {t("pickChaptersIndividually")}
-                </Button>
-                <Button
-                  className="assistant-broadscope-action"
-                  size="compact"
-                  labelOverflow="wrap"
-                  disabled={sending}
-                  onClick={() => onRunBatch(entry.id)}
-                >
-                  {t("readAllChaptersInParts")}
-                </Button>
-              </div>
-            </div>
-          )}
+            )}
+          </Lockable>
           {!!reply.sources?.length && (
             <SourceList
               sources={reply.sources}
@@ -326,7 +384,7 @@ function SourceList({
 }: {
   sources: AssistantSource[];
   chapterStatuses: ReadonlyMap<string, "set_aside" | "deleted">;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -352,7 +410,7 @@ function AssistantSourceChip({
 }: {
   source: AssistantSource;
   documentStatus?: "set_aside" | "deleted";
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
 }) {
   const { t } = useI18n();
   const planning = source.contextClass === "planning";
@@ -361,7 +419,12 @@ function AssistantSourceChip({
       className={planning ? "assistant-source-chip is-planning" : "assistant-source-chip"}
       title={source.text}
       aria-label={planning ? t("openPlanningSource", { title: source.title }) : source.title}
-      onClick={() => onNavigate(source.target)}
+      // A chapter part is a place in the text; a chapter note stands beside it.
+      onClick={() =>
+        onNavigate(
+          source.kind === "chapter" ? { ...source.target, passage: source.text } : source.target,
+        )
+      }
     >
       <span className="assistant-source-chip__title">{source.title}</span>
       {planning && (
@@ -404,7 +467,7 @@ function ProposalList({
   claimStatuses: Record<number, AssistantClaimStatus>;
   candidateChoices?: Record<number, string>;
   proposalErrors: Record<number, AssistantProposalSkipReason>;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
   onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
@@ -412,6 +475,7 @@ function ProposalList({
   onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
 }) {
   const { t } = useI18n();
+  const locked = useLocked();
   const proposals = reply.proposals;
   const groups = reply.proposalGroups?.length
     ? reply.proposalGroups
@@ -422,8 +486,12 @@ function ProposalList({
     claimStatuses[index] || reply.proposalEnvelopes?.[index]?.claimStatus || "unresolved";
   const pending = (indices: number[]) =>
     indices.filter((index) => !appliedIndices.includes(index) && !dismissedIndices.includes(index));
-  const blocked = (index: number) =>
-    candidateBlock(reply, candidateChoices, index, proposals[index]);
+  const choices = useMemo(
+    () =>
+      proposalChoices({ reply, applied: appliedIndices, proposalEdits, candidateChoices }, figures),
+    [reply, appliedIndices, proposalEdits, candidateChoices, figures],
+  );
+  const blocked = choices.block;
   const applicable = (indices: number[]) =>
     pending(indices).filter(
       (index) => (!extraction || claimStatus(index) === "objective_fact") && !blocked(index),
@@ -443,15 +511,17 @@ function ProposalList({
         <span>
           <strong>{t("nProposals").replace("{n}", String(proposals.length))}</strong>
         </span>
-        <Button
-          appearance="ghost"
-          size="compact"
-          icon={<Check />}
-          disabled={!allPending.length}
-          onClick={() => onApply(entryId, allPending.map(effective), allPending)}
-        >
-          {t("applyAll")}
-        </Button>
+        <Lockable>
+          <Button
+            appearance="ghost"
+            size="compact"
+            icon={<Check />}
+            disabled={!allPending.length}
+            onClick={() => onApply(entryId, allPending.map(effective), allPending)}
+          >
+            {t("applyAll")}
+          </Button>
+        </Lockable>
       </header>
       {groups.map((group) => {
         const groupPending = applicable(group.proposalIndexes);
@@ -460,15 +530,17 @@ function ProposalList({
             {group.id !== "all" && (
               <header>
                 <strong>{groupTitle(group.id)}</strong>
-                <Button
-                  appearance="ghost"
-                  size="compact"
-                  icon={<Check />}
-                  disabled={!groupPending.length}
-                  onClick={() => onApply(entryId, groupPending.map(effective), groupPending)}
-                >
-                  {t("applyGroup")}
-                </Button>
+                <Lockable>
+                  <Button
+                    appearance="ghost"
+                    size="compact"
+                    icon={<Check />}
+                    disabled={!groupPending.length}
+                    onClick={() => onApply(entryId, groupPending.map(effective), groupPending)}
+                  >
+                    {t("applyGroup")}
+                  </Button>
+                </Lockable>
               </header>
             )}
             {group.proposalIndexes.map((index) => {
@@ -478,7 +550,11 @@ function ProposalList({
               const dismissed = dismissedIndices.includes(index);
               const envelope = reply.proposalEnvelopes?.[index];
               const block = blocked(index);
-              const candidates = envelope?.resolution?.candidates;
+              const offer = choices.offer(index);
+              const chooseHint = t(offer?.inWorld ? "candidateExistsHint" : "candidateChoiceHint");
+              const chooseLabel = t(
+                offer?.inWorld ? "candidateExistsLabel" : "candidateChoiceLabel",
+              );
               const canApply = (!extraction || claimStatus(index) === "objective_fact") && !block;
               return (
                 <div
@@ -513,25 +589,26 @@ function ProposalList({
                         </ChipList>
                       </Disclosure>
                     )}
-                    {extraction && !applied && !dismissed && !!candidates?.length && (
+                    {extraction && !applied && !dismissed && !!offer?.candidates.length && (
                       <div className="assistant-claim-review">
-                        <span>{t("candidateChoiceLabel")}</span>
+                        <span>{chooseLabel}</span>
                         <ListboxSelect
-                          label={t("candidateChoiceLabel")}
-                          value={candidateChoices[index] || ""}
+                          label={chooseLabel}
+                          value={choices.chosen(index) || ""}
                           options={[
                             { value: "", label: t("candidateUnchosen") },
-                            ...candidates.map((candidate) => ({
-                              value: candidate.id,
-                              label: candidate.name,
+                            ...offer.candidates.map(({ id, name }) => ({
+                              value: id,
+                              label: offer.inWorld ? t("candidateExtend", { name }) : name,
                             })),
                             { value: CREATE_NEW, label: t("candidateCreateNew") },
                           ]}
+                          disabled={locked}
                           onChange={(choice) => {
                             if (choice) onChooseCandidate(entryId, index, choice);
                           }}
                         />
-                        {block === "choose" && <small>{t("candidateChoiceHint")}</small>}
+                        {block === "choose" && <small>{chooseHint}</small>}
                       </div>
                     )}
                     {extraction && !applied && !dismissed && block === "dependent" && (
@@ -554,6 +631,7 @@ function ProposalList({
                             },
                             { value: "character_claims", label: t("claimCharacterClaims") },
                           ]}
+                          disabled={locked}
                           onChange={(status) => onClassifyClaim(entryId, index, status)}
                         />
                         {!canApply && claimStatus(index) !== "unresolved" && (
@@ -563,52 +641,54 @@ function ProposalList({
                     )}
                   </div>
                   <div className="assistant-proposal-actions">
-                    {!applied && !dismissed && !grouped && (
-                      <>
-                        <Button
-                          appearance="ghost"
-                          size="compact"
-                          icon={<Pencil />}
-                          onClick={() => onStartEdit(entryId, index, effective(index))}
-                        >
-                          {t("editProposal")}
-                        </Button>
-                        <Button
-                          appearance="ghost"
-                          size="compact"
-                          icon={<EyeOff />}
-                          onClick={() => onDismiss(entryId, index)}
-                        >
-                          {t("ignoreProposal")}
-                        </Button>
-                      </>
-                    )}
-                    <Button
-                      appearance="ghost"
-                      size="compact"
-                      icon={applied ? <Check /> : undefined}
-                      disabled={applied || dismissed || grouped || !canApply}
-                      title={
-                        block === "choose"
-                          ? t("candidateChoiceHint")
-                          : block === "dependent"
-                            ? t("candidateDependentHint")
-                            : !canApply
-                              ? t("classifyObjectiveBeforeApply")
-                              : grouped
-                                ? t("packageOnlyTogetherHelp")
-                                : undefined
-                      }
-                      onClick={() => onApply(entryId, [proposal], [index])}
-                    >
-                      {applied
-                        ? t("applied")
-                        : dismissed
-                          ? t("ignoredProposal")
-                          : grouped
-                            ? t("inPackage")
-                            : t("apply")}
-                    </Button>
+                    <Lockable>
+                      {!applied && !dismissed && !grouped && (
+                        <>
+                          <Button
+                            appearance="ghost"
+                            size="compact"
+                            icon={<Pencil />}
+                            onClick={() => onStartEdit(entryId, index, effective(index))}
+                          >
+                            {t("editProposal")}
+                          </Button>
+                          <Button
+                            appearance="ghost"
+                            size="compact"
+                            icon={<EyeOff />}
+                            onClick={() => onDismiss(entryId, index)}
+                          >
+                            {t("ignoreProposal")}
+                          </Button>
+                        </>
+                      )}
+                      <Button
+                        appearance="ghost"
+                        size="compact"
+                        icon={applied ? <Check /> : undefined}
+                        disabled={applied || dismissed || grouped || !canApply}
+                        title={
+                          block === "choose"
+                            ? chooseHint
+                            : block === "dependent"
+                              ? t("candidateDependentHint")
+                              : !canApply
+                                ? t("classifyObjectiveBeforeApply")
+                                : grouped
+                                  ? t("packageOnlyTogetherHelp")
+                                  : undefined
+                        }
+                        onClick={() => onApply(entryId, [proposal], [index])}
+                      >
+                        {applied
+                          ? t("applied")
+                          : dismissed
+                            ? t("ignoredProposal")
+                            : grouped
+                              ? t("inPackage")
+                              : t("apply")}
+                      </Button>
+                    </Lockable>
                   </div>
                 </div>
               );

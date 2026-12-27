@@ -86,11 +86,8 @@ def _validate_tree(root: Path) -> None:
 
 
 def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def _tree_digest(path: Path) -> str:
@@ -350,25 +347,23 @@ def coverage(path: Path) -> str | None:
 
     Databases written before this key existed were always the built-in set.
     """
-    if not path.exists():
-        return None
-    try:
-        with closing(connect(path, readonly=True)) as conn, conn:
-            row = conn.execute("SELECT value FROM metadata WHERE key='coverage'").fetchone()
-    except sqlite3.Error:
-        return None
-    return row[0] if row else "core"
+    return _metadata_value(path, "coverage", "core")
 
 
 def version(path: Path) -> str | None:
+    return _metadata_value(path, "version", None)
+
+
+def _metadata_value(path: Path, key: str, missing: str | None) -> str | None:
+    """One recorded value, `missing` where the database has none; None without a readable file."""
     if not path.exists():
         return None
     try:
         with closing(connect(path, readonly=True)) as conn, conn:
-            row = conn.execute("SELECT value FROM metadata WHERE key='version'").fetchone()
-            return row[0] if row else None
+            row = conn.execute("SELECT value FROM metadata WHERE key=?", (key,)).fetchone()
     except sqlite3.Error:
         return None
+    return row[0] if row else missing
 
 
 # The dictionary tables in the order the canonical dump visits them, each with

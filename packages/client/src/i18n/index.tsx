@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
+import { OverlayLabels } from "../design/components/Sheet/overlayLabels";
 import { PRODUCT_NAME } from "../config/branding";
 import { quiltorClient } from "../platform";
 import {
@@ -28,9 +29,9 @@ const I18nContext = createContext<{
 function translate(locale: UiLocale, key: MessageKey, params?: Record<string, string | number>) {
   const message = messageCatalog(locale)[key];
   if (!params) return message;
-  return Object.entries(params).reduce(
-    (result, [name, value]) => result.replaceAll(`{${name}}`, String(value)),
-    message,
+  // In one pass and with a function: nothing in a value is read as a placeholder or as `$&`.
+  return message.replace(/\{(\w+)\}/g, (placeholder, name: string) =>
+    Object.hasOwn(params, name) ? String(params[name]) : placeholder,
   );
 }
 
@@ -60,7 +61,15 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     }),
     [locale],
   );
-  return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;
+  const exitLabels = useMemo(
+    () => ({ close: translate(locale, "close"), back: translate(locale, "back") }),
+    [locale],
+  );
+  return (
+    <I18nContext.Provider value={value}>
+      <OverlayLabels.Provider value={exitLabels}>{children}</OverlayLabels.Provider>
+    </I18nContext.Provider>
+  );
 }
 
 export function useI18n() {

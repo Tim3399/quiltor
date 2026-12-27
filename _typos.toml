@@ -72,6 +72,9 @@ extend-exclude = [
 
 [default]
 extend-ignore-re = [
+  # The German words the interface check looks for in the client (tools/quality/german_literals.mjs).
+  '"(?:aus|mit|Anfang|Reise)\|[^"]*"',
+
   # The German half of the bilingual SECURITY.md, up to its English heading.
   "(?s)\n## Deutsch\n.*?\n## English\n",
   # Commit hashes quoted in documents ("13dbe50" reads as "dbe").
@@ -104,6 +107,8 @@ extend-ignore-re = [
   # Deliberate misspellings: the grammar and autocomplete tests feed them in on purpose.
   "\\bHelo\\b",
   "suggest\\(\"Trak\"",
+  # ... and a mistyped "true" the hosted start refuses (test_audit268_compose.py).
+  "\"QUILTOR_OIDC_REQUIRED\": \"ture\"",
   # Unicode character name in a fixture id (CYRILLIC LETTER TJE).
   "cyrillic-tje",
 
@@ -226,6 +231,9 @@ opf = "opf"
 # GObject Introspection: the Debian packages gir1.2-gtk-3.0 and gir1.2-webkit2-4.1 and the headers
 # libgirepository1.0-dev in tools/dev/gates.Dockerfile (the window smoke, T-460).
 gir = "gir"
+# A parameter of difflib.SequenceMatcher.find_longest_match, whose override takes the same names
+# (src/quiltor/infrastructure/backup/comparison.py).
+alo = "alo"
 
 # German vocabulary, allowed only where German interface text and fixture prose are asserted:
 # test, story and spec files and the contract fixtures. typos gives every file exactly one
@@ -260,6 +268,7 @@ lokales = "lokales"
 sie = "sie"
 falke = "falke"
 modell = "modell"
+modells = "modells"
 ende = "ende"
 ordner = "ordner"
 suche = "suche"
@@ -285,3 +294,5 @@ dokument = "dokument"
 worte = "worte"
 adresse = "adresse"
 passt = "passt"
+stil = "stil"
+passiv = "passiv"

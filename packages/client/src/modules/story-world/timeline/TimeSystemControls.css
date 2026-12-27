@@ -7,8 +7,9 @@
 .timeline-time-system-select {
   min-width: 0;
 }
+/* Keeps the width of its button: shrunk beside a long calendar name, it lay on undo (T-649). */
 .timeline-time-settings {
-  min-width: 0;
+  flex: none;
 }
 .timeline-time-settings-trigger {
   font-size: var(--font-size-control-legacy-compact);
@@ -64,11 +65,7 @@
     overflow: clip;
   }
   .timeline-time-settings-popover .timeline-time-settings-panel {
-    max-height: calc(
-      88dvh -
-      var(--spacing-regular-tight) -
-      var(--spacing-regular-tight) -
-      var(--space-1)
-    );
+    min-height: 0;
+    max-height: none;
   }
 }

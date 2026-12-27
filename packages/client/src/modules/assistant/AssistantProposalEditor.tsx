@@ -1,7 +1,7 @@
 import { createPortal } from "react-dom";
 import { Button, Checkbox, Dialog, ListboxSelect, TextArea, TextField } from "../../design";
 import { useI18n } from "../../i18n";
-import type { FigureKind, FigureState } from "../story-world";
+import type { FigureKind, FigureNode, FigureState } from "../story-world";
 import type { AssistantProposal } from "./model";
 
 const ELEMENT_TYPES: FigureKind[] = ["person", "tier", "ort", "organisation", "objekt", "konzept"];
@@ -63,6 +63,20 @@ export function AssistantProposalEditor({
       />
     );
 
+  const aliasField = (
+    aliases: FigureNode["aliases"],
+    onChange: (aliases: FigureNode["aliases"]) => void,
+  ) =>
+    textField(t("proposalAliases"), (aliases || []).map((item) => item.alias).join(", "), (value) =>
+      onChange(
+        value
+          .split(",")
+          .map((alias) => alias.trim())
+          .filter(Boolean)
+          .map((alias) => ({ alias, source: "assistant" })),
+      ),
+    );
+
   // On compact viewports the editor is portalled to the body, so it is its own modal above
   // the assistant sheet. Rendered inside that sheet, it was made inert together with it:
   // the overlay focus obscures every earlier modal, and the sheet contained the editor.
@@ -94,21 +108,8 @@ export function AssistantProposalEditor({
               (sub) => setDraft({ ...draft, element: { ...draft.element, sub } }),
               true,
             )}
-            {textField(
-              t("proposalAliases"),
-              (draft.element.aliases || []).map((item) => item.alias).join(", "),
-              (value) =>
-                setDraft({
-                  ...draft,
-                  element: {
-                    ...draft.element,
-                    aliases: value
-                      .split(",")
-                      .map((alias) => alias.trim())
-                      .filter(Boolean)
-                      .map((alias) => ({ alias, source: "assistant" })),
-                  },
-                }),
+            {aliasField(draft.element.aliases, (aliases) =>
+              setDraft({ ...draft, element: { ...draft.element, aliases } }),
             )}
           </>
         )}
@@ -126,21 +127,8 @@ export function AssistantProposalEditor({
               (sub) => setDraft({ ...draft, patch: { ...draft.patch, sub } }),
               true,
             )}
-            {textField(
-              t("proposalAliases"),
-              (draft.patch.aliases || []).map((item) => item.alias).join(", "),
-              (value) =>
-                setDraft({
-                  ...draft,
-                  patch: {
-                    ...draft.patch,
-                    aliases: value
-                      .split(",")
-                      .map((alias) => alias.trim())
-                      .filter(Boolean)
-                      .map((alias) => ({ alias, source: "assistant" })),
-                  },
-                }),
+            {aliasField(draft.patch.aliases, (aliases) =>
+              setDraft({ ...draft, patch: { ...draft.patch, aliases } }),
             )}
           </>
         )}

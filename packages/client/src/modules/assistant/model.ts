@@ -52,6 +52,9 @@ export type AssistantProposal =
         profile?: Profile;
         aliases?: FigureNode["aliases"];
       };
+      /** Not from the server: the author adds it to this element instead (D-838). `read` is what
+       * the AI had written, so what differs from it is the author's. */
+      into?: { id: string; read: Partial<Pick<FigureNode, "label" | "sub">> };
     }
   | {
       kind: "update_element";
@@ -62,6 +65,8 @@ export type AssistantProposal =
       kind: "create_timeline_moment";
       tempId: string;
       moment: Partial<Pick<TimelineMoment, "title" | "date" | "note">>;
+      /** As for an element. */
+      into?: { id: string; read: Partial<Pick<TimelineMoment, "date" | "note">> };
     }
   | {
       kind: "create_relationship";
@@ -115,7 +120,15 @@ export interface ExtractionMissing {
   scope: "chapter" | "from" | "range" | "note";
   /** The author's own first words of the place; for `from` and `range`. */
   startsWith?: string;
-  reason: "timeout" | "validation" | "engine" | "not_picked_up" | "too_long" | "stopped" | "other";
+  reason:
+    | "timeout"
+    | "validation"
+    | "engine"
+    | "not_picked_up"
+    | "too_long"
+    | "context_too_large"
+    | "stopped"
+    | "other";
 }
 
 export interface AssistantReply {
@@ -141,6 +154,8 @@ export interface AssistantReply {
     missing?: ExtractionMissing[];
   } | null;
   agentTrace?: Array<{ step: string; [key: string]: unknown }>;
+  /** Beside the reply of a job, not part of it. */
+  resume?: ExtractionResume;
   broadScope?: { chapterCount: number; estimateSeconds: number };
   clarification?: { candidates: Array<{ id: string; name: string; kind: string }> };
   staleWorld?: { expectedRevision: number; currentRevision: number };
@@ -150,6 +165,9 @@ export interface AssistantReply {
     currentRevisions: Record<string, number>;
   };
 }
+
+/** An ended extraction another run can go on from, and the part it begins with (T-346). */
+export type ExtractionResume = { jobId: string; part: number };
 
 /** Why a job on the user's own engine failed: a code to word, never text to show. */
 export type AssistantEngineError = { code: string; detail?: string; resetAt?: string };
@@ -180,6 +198,8 @@ export interface AssistantJobState {
   engine?: string;
   /** When a usage limit that stopped the job resets, UTC (T-584); absent otherwise. */
   resetAt?: string;
+  /** The part another run can go on from: the job kept the finished ones before it (T-346). */
+  resumePart?: number;
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;

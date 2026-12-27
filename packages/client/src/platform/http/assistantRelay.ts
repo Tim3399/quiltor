@@ -1,5 +1,6 @@
 import type { AssistantRelayGateway } from "../application";
 import { decodeRelayRequestV1, decodeRelayResumeV1 } from "../contracts/v1/assistantRelay";
+import { askAgainWhileExporting } from "./askAgain";
 import { type HttpApplicationState, withWorldQuery } from "./request";
 
 const NEXT_PATH = "/api/assistant/relay/next";
@@ -22,12 +23,13 @@ export function createAssistantRelayHttpGateway(
 ): AssistantRelayGateway {
   return {
     async relayNext(jobId, runner, signal) {
-      const response = await fetch(
-        withWorldQuery(
-          state,
-          `${NEXT_PATH}?job=${encodeURIComponent(jobId)}&runner=${encodeURIComponent(runner)}`,
-        ),
-        { cache: "no-store", signal },
+      const url = withWorldQuery(
+        state,
+        `${NEXT_PATH}?job=${encodeURIComponent(jobId)}&runner=${encodeURIComponent(runner)}`,
+      );
+      const response = await askAgainWhileExporting(
+        () => fetch(url, { cache: "no-store", signal }),
+        signal,
       );
       if (response.status === 204) return { kind: "idle" };
       if (isFinal(response.status)) return { kind: "ended", status: response.status };
@@ -36,13 +38,17 @@ export function createAssistantRelayHttpGateway(
       return request ? { kind: "request", request } : { kind: "idle" };
     },
     async relayResume(jobId, runner, signal) {
-      const response = await fetch(withWorldQuery(state, RESUME_PATH), {
-        method: "POST",
-        cache: "no-store",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ job: jobId, runner }),
+      const response = await askAgainWhileExporting(
+        () =>
+          fetch(withWorldQuery(state, RESUME_PATH), {
+            method: "POST",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ job: jobId, runner }),
+            signal,
+          }),
         signal,
-      });
+      );
       if (isFinal(response.status)) return { kind: "ended", status: response.status };
       const engine = response.ok
         ? decodeRelayResumeV1(await response.json().catch(() => null))
@@ -52,13 +58,17 @@ export function createAssistantRelayHttpGateway(
       return { kind: "ok", engine };
     },
     async relayAnswer(answer, signal) {
-      const response = await fetch(withWorldQuery(state, ANSWER_PATH), {
-        method: "POST",
-        cache: "no-store",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(answer),
+      const response = await askAgainWhileExporting(
+        () =>
+          fetch(withWorldQuery(state, ANSWER_PATH), {
+            method: "POST",
+            cache: "no-store",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(answer),
+            signal,
+          }),
         signal,
-      });
+      );
       if (isFinal(response.status)) return { kind: "ended", status: response.status };
       if (!response.ok) throw new RelayTransportError(response.status);
       return { kind: "ok" };

@@ -11,6 +11,7 @@ from quiltor.modules.assistant.relationship_appearance import (
     LINE_STYLES,
     RELATIONSHIP_KINDS,
 )
+from quiltor.modules.assistant.schema_check import TEMP_ID_PATTERN
 from quiltor.modules.assistant.schema_lint import assert_clean
 
 # The tool step's two alternatives sit under this key: lac-schema-v1 wants an object at the
@@ -99,7 +100,7 @@ PROPOSAL_SCHEMAS: dict[str, dict[str, Any]] = {
         ["kind", "tempId", "element"],
         {
             "kind": {"enum": ["create_element"]},
-            "tempId": {"type": "string", "pattern": "^new:.*$"},
+            "tempId": {"type": "string", "pattern": TEMP_ID_PATTERN},
             "element": _object(
                 ["name"],
                 {
@@ -146,7 +147,7 @@ PROPOSAL_SCHEMAS: dict[str, dict[str, Any]] = {
         ["kind", "tempId", "moment"],
         {
             "kind": {"enum": ["create_timeline_moment"]},
-            "tempId": {"type": "string", "pattern": "^new:.*$"},
+            "tempId": {"type": "string", "pattern": TEMP_ID_PATTERN},
             "moment": _object(
                 ["title"],
                 {
@@ -278,11 +279,8 @@ def tool_step_schema(
     allowed_kinds: Iterable[str] | None = None,
     *,
     final_only: bool = False,
-    reply: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Strict JSON step contract for runtimes without native function calling.
-
-    ``reply`` replaces the final answer's schema, as world extraction narrows it (T-369).
 
     ``final_only`` leaves out the tool-call branch: the last call of a read loop whose budget
     or rounds are used up may only answer (T-307).
@@ -306,7 +304,7 @@ def tool_step_schema(
         ["action", "final"],
         {
             "action": {"enum": ["final"]},
-            "final": dict(reply) if reply is not None else reply_schema(allowed_kinds),
+            "final": reply_schema(allowed_kinds),
         },
     )
     if final_only:

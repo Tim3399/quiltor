@@ -17,12 +17,11 @@ import json
 import os
 import socket
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
@@ -31,6 +30,7 @@ from quiltor.hosts.web import server
 from quiltor.modules.identity.service import SESSION_COOKIE, LocalIdentity
 from tests.python import late_body
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.web_support import build_test_application, make_directories
 
 
@@ -51,15 +51,10 @@ class _LiveLocalServerTestCase(unittest.TestCase):
 
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
     def tearDown(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
         self.application.close()
         self.environment_patch.stop()
         self.temp.cleanup()
@@ -318,8 +313,12 @@ class BodyContentTypeTests(_LiveLocalServerTestCase):
             "Content-Length": str(len(body)),
         }
         handler.rfile = io.BytesIO(body)
+        handler.connection = MagicMock()
 
-        with self.assertRaisesRegex(ValueError, "Content-Type"):
+        with (
+            patch.object(server.Handler, "read_request_body", side_effect=AssertionError("kept")),
+            self.assertRaisesRegex(ValueError, "Content-Type"),
+        ):
             handler._read_json_body()
 
         self.assertEqual(handler.rfile.read(), b"")
@@ -452,9 +451,9 @@ class PublicOriginTests(_LiveLocalServerTestCase):
         status, body = self._write(self.PUBLIC)
         self.assertEqual(status, 200, body)
 
-    def _render_cookie(self) -> str:
+    def _render_cookie(self, world_id: str = "") -> str:
         """Redeem a render token the way the headless render does and return its cookie."""
-        token = self.application.issue_render_token("render-subject")
+        token = self.application.issue_render_token("render-subject", world_id)
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=REQUEST_TIMEOUT)
         conn.request("GET", f"/api/version?renderToken={token}")
         response = conn.getresponse()
@@ -473,7 +472,16 @@ class PublicOriginTests(_LiveLocalServerTestCase):
     def test_the_own_render_session_may_write_from_its_loopback_origin(self):
         # T-370: the PDF render opens /?renderToken=... on 127.0.0.1 and posts
         # /api/worlds/open from there; refusing it hung every hosted PDF export.
-        status, body = self._write_from_render_origin(self._render_cookie())
+        world = self.application.application.worlds.create("Buch", "", "render-subject")["id"]
+        status, body = self._request(
+            "POST",
+            "/api/worlds/open",
+            {"id": world},
+            headers={
+                "Origin": f"http://127.0.0.1:{self.port}",
+                "Cookie": self._render_cookie(world),
+            },
+        )
         self.assertEqual(status, 200, body)
 
     def test_the_loopback_origin_without_a_render_session_is_still_refused(self):

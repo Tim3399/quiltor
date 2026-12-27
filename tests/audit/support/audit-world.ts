@@ -378,7 +378,14 @@ export async function mockAuditWorld(page: Page, options: AuditWorldOptions = {}
       sub: "autorin",
       email: "autorin@example.com",
       name: "Autorin",
-      multiUser: true,
+    }),
+  );
+  await page.route("**/api/capabilities", (route) =>
+    json(route, {
+      ok: true,
+      version: 1,
+      instance: { multiUser: true, signOut: true, deviceSync: true },
+      user: {},
     }),
   );
   await page.route("**/api/worlds", (route) =>
@@ -560,6 +567,23 @@ export async function mockAuditWorld(page: Page, options: AuditWorldOptions = {}
           category: "Grammatik",
           message: "Möglicherweise fehlt hier ein Komma vor der Konjunktion.",
           replacements: ["Morgen,", "Morgen"],
+        },
+      ],
+    }),
+  );
+  await page.route("**/api/writing-assistance/style*", (route) =>
+    json(route, {
+      ok: true,
+      language: "de-DE",
+      issues: [
+        {
+          id: "style-1",
+          from: 4,
+          to: 10,
+          ruleId: "AUDIT_RULE",
+          category: "fillerWord",
+          message: "Dieses Wort lässt sich oft streichen, ohne dass dem Satz etwas fehlt.",
+          replacements: [],
         },
       ],
     }),

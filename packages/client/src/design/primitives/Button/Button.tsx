@@ -1,4 +1,5 @@
 import { type ButtonHTMLAttributes, forwardRef, type ReactNode } from "react";
+import { classNames } from "../../internal/classNames";
 import "./Button.css";
 
 export type ActionAppearance = "primary" | "secondary" | "ghost";
@@ -17,10 +18,6 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   icon?: ReactNode;
   iconPosition?: ActionIconPosition;
   labelOverflow?: ActionLabelOverflow;
-}
-
-function classNames(...names: Array<string | false | null | undefined>) {
-  return names.filter(Boolean).join(" ");
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(

@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from quiltor.domain.json_values import as_array, as_object, text_field
+from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
 
 MAX_STORY_TIME_ID_LENGTH = 200
 
@@ -20,19 +21,22 @@ class StoryTimeAnchorIssue:
     moment_id: str = ""
 
 
-def valid_story_time_reference(value: object) -> bool:
-    """Validate the transport-independent shape of one optional chapter anchor."""
+def valid_story_time_reference(value: object, *, stored: bool = False) -> bool:
+    """Validate the transport-independent shape of one optional chapter anchor.
+
+    `stored` also takes the moment ids that releases up to v3.26.3 accepted.
+    """
 
     reference = as_object(value)
     if reference is None:
         return False
     start = reference.get("startMomentId")
-    if not _valid_moment_id(start):
+    if not _valid_moment_id(start, stored=stored):
         return False
     if "endMomentId" not in reference:
         return True
     end = reference["endMomentId"]
-    return _valid_moment_id(end) and end != start
+    return _valid_moment_id(end, stored=stored) and end != start
 
 
 def story_time_anchor_issue(
@@ -44,6 +48,9 @@ def story_time_anchor_issue(
     The comparison deliberately considers each chapter independently.  In
     particular, there is no monotonicity check across chapter order: a chapter
     anchored in the future may be followed by a flashback in the past.
+
+    The ids are judged by the stored rule: one of the two documents is always what the world
+    already holds, and new manuscript input has been judged strictly before.
     """
 
     document = as_object(manuscript)
@@ -64,7 +71,7 @@ def story_time_anchor_issue(
     for chapter in anchored:
         chapter_id = text_field(chapter, "id")
         reference = as_object(chapter["storyTime"])
-        if reference is None or not valid_story_time_reference(reference):
+        if reference is None or not valid_story_time_reference(reference, stored=True):
             return StoryTimeAnchorIssue("invalid_reference", chapter_id)
         start = reference["startMomentId"]
         if not isinstance(start, str) or start not in coordinates:
@@ -79,11 +86,11 @@ def story_time_anchor_issue(
     return None
 
 
-def _valid_moment_id(value: object) -> bool:
+def _valid_moment_id(value: object, *, stored: bool) -> bool:
     return (
         isinstance(value, str)
         and bool(value)
-        and value == value.strip()
+        and (value == value.strip(ECMASCRIPT_WHITESPACE) or (stored and value == value.strip()))
         and len(value) <= MAX_STORY_TIME_ID_LENGTH
     )
 
@@ -103,7 +110,7 @@ def _timeline_coordinates(
         if moment is None:
             continue
         moment_id = moment.get("id")
-        if not isinstance(moment_id, str) or not _valid_moment_id(moment_id):
+        if not isinstance(moment_id, str) or not _valid_moment_id(moment_id, stored=True):
             continue
         time = moment.get("time")
         coordinate = (

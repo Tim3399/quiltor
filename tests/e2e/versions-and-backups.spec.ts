@@ -1,31 +1,28 @@
 import type { Locator, Page } from "@playwright/test";
-import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
 import { syncAvailability } from "./support/device-sync";
-import { createTestWorld, expect, test } from "./support/world-fixture";
+import { seedExampleWorld } from "./support/example-world";
+import { expect, test } from "./support/world-fixture";
 
 const DIALOG = "Versionen & Sicherungen";
 
-async function seedManuscript(page: Page, worldId: string, body: string) {
-  const response = await page.request.put(`/api/manuscript?world=${worldId}`, {
-    headers: { "If-Match": '"0"' },
-    data: encodeManuscriptV1({ chapters: [{ id: "anfang", title: "Anfang", body, note: "" }] }, 0),
-  });
-  expect(response.ok(), await response.text()).toBeTruthy();
+/** The shared test world, open on its first chapter; `original` is that chapter's text. */
+async function openWorld(page: Page, title: string) {
+  const world = await seedExampleWorld(page, { title: `${title} ${crypto.randomUUID()}` });
+  const chapters = await storedBodies(page, world.id);
+  const original = chapters[0];
+  await expect(page.getByLabel("Kapiteltext")).toContainText(original.split("\n")[0]);
+  return { ...world, chapters, original };
 }
 
-async function openWorld(page: Page, title: string, body = "Der Morgen lag still über dem Hafen.") {
-  const world = await createTestWorld(page, `${title} ${crypto.randomUUID()}`);
-  await seedManuscript(page, world.id, body);
-  await page.goto(`/?world=${world.id}`);
-  await expect(page.getByLabel("Kapiteltext")).toHaveText(body);
-  return world;
+async function storedBodies(page: Page, worldId: string): Promise<string[]> {
+  const stored = await (await page.request.get(`/api/manuscript?world=${worldId}`)).json();
+  return stored.payload.chapters.map((chapter: { body: string }) => chapter.body);
 }
 
 // Holding a version is a save, a snapshot and a fresh read of the list, in that order; the
-// notice only follows the read. Those run behind the dialog's own reads, which share the server's
-// one lock: on a slow runner the comparison alone took 4.9 s, so the test waits for the server's
-// answers instead of a fixed 5 s window and then expects the notice straight away
-// (D-CI-49641840292-1, T-243).
+// notice only follows the read. All of it takes as long as the world is big and the runner is
+// slow, so the test waits for the server's answers instead of a fixed 5 s window and then expects
+// the notice straight away (D-CI-49641840292-1, T-243).
 async function holdVersion(page: Page, dialog: Locator) {
   const snapshot = page.waitForResponse(
     (response) =>
@@ -47,20 +44,33 @@ async function holdVersion(page: Page, dialog: Locator) {
   expect(read?.ok()).toBeTruthy();
 }
 
-async function openFromMenu(page: Page) {
-  await page.getByRole("button", { name: "Mehr", exact: true }).click();
-  await page.getByRole("menuitem", { name: DIALOG, exact: true }).click();
+// On a compact screen the sheet slides up from the bottom edge. A click while it moves can land
+// below the target: the macOS run clicked a state at y=840 of 844, which then came to rest near
+// y=670, and nothing was selected. A click on the close button can miss the same way (T-366, T-647).
+// The sheet itself carries the entry. Waiting for its descendants too failed on macOS: a button
+// enabled meanwhile fades its colours, moves nothing, and a replaced fade rejects `finished` with
+// an AbortError; a spinner there would never finish.
+async function settled(sheet: Locator) {
+  await sheet.evaluate((element) =>
+    Promise.all(element.getAnimations().map((animation) => animation.finished)),
+  );
+  expect(await sheet.evaluate((element) => element.getAnimations().length)).toBe(0);
+}
+
+/** The dialog, open and at rest. Every test that clicks in it gets it from here. */
+async function openedDialog(page: Page) {
   const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
   await expect(dialog).toBeVisible();
-  // On a compact screen the sheet slides up from the bottom edge. A click while it moves can land
-  // on an empty row below the target: the macOS run clicked a state at y=840 of 844, which then
-  // came to rest near y=670, and nothing was selected.
-  await dialog.evaluate((sheet) =>
-    Promise.all(sheet.getAnimations({ subtree: true }).map((animation) => animation.finished)),
-  );
-  // The sheet itself carries the entry; colour transitions of a button enabled meanwhile move nothing.
-  expect(await dialog.evaluate((sheet) => sheet.getAnimations().length)).toBe(0);
+  await settled(dialog);
   return dialog;
+}
+
+async function openFromMenu(page: Page) {
+  await page.getByRole("button", { name: "Mehr", exact: true }).click();
+  // The menu is a sheet of its own there and slides up like the dialog.
+  await settled(page.locator(".ui-sheet, .ui-popover").filter({ has: page.getByRole("menu") }));
+  await page.getByRole("menuitem", { name: DIALOG, exact: true }).click();
+  return openedDialog(page);
 }
 
 async function openPalette(page: Page) {
@@ -89,9 +99,8 @@ test("The menu groups the actions and keeps none of the old entries", async ({ p
 test("A held version restores the exact earlier text and keeps the state it replaced", async ({
   page,
 }) => {
-  const original = "Der Morgen lag still über dem Hafen.";
   const changed = "Am Abend war der Hafen leer.";
-  const world = await openWorld(page, "Versionen", original);
+  const world = await openWorld(page, "Versionen");
   const dialog = await openFromMenu(page);
   await expect(dialog.getByRole("tab", { name: "Versionen", exact: true })).toHaveAttribute(
     "aria-selected",
@@ -143,13 +152,11 @@ test("A held version restores the exact earlier text and keeps the state it repl
   await expect(
     states.getByText(/^Vor Wiederherstellung, \d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}$/),
   ).toHaveCount(1);
-  const stored = await (await page.request.get(`/api/manuscript?world=${world.id}`)).json();
-  expect(stored.payload.chapters.map((chapter: { body: string }) => chapter.body)).toEqual([
-    original,
-  ]);
+  expect(await storedBodies(page, world.id)).toEqual(world.chapters);
 
   await dialog.getByRole("button", { name: "Quiltor neu laden", exact: true }).click();
-  await expect(editor).toHaveText(original);
+  // One line of the editor per line of the chapter, and no text between them.
+  await expect(editor).toHaveText(world.original.replaceAll("\n", ""));
   const again = await openFromMenu(page);
   await expect(again.getByRole("navigation", { name: "Stände" }).getByRole("button")).toHaveCount(
     3,
@@ -237,6 +244,21 @@ test("The sync tab sets up a target and then shows it as set up", async ({ page 
   ).toBeVisible();
   const target = await (await page.request.get(`/api/sync/target?world=${world.id}`)).json();
   expect(target).toMatchObject({ backupUrl: endpoint, source: "world" });
+
+  // Removing the target is part of the form: it applies at once, with no confirmation,
+  // because entering the address again undoes it.
+  setUp = false;
+  await dialog.getByText("Ziel ändern", { exact: true }).click();
+  const removed = page.waitForResponse(
+    (response) =>
+      response.url().includes("/api/sync/target") && response.request().method() === "POST",
+  );
+  await dialog.getByRole("button", { name: "Ziel entfernen", exact: true }).click();
+  expect((await removed).ok()).toBeTruthy();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+  await expect(dialog).toContainText("Ziel entfernt.");
+  const cleared = await (await page.request.get(`/api/sync/target?world=${world.id}`)).json();
+  expect(cleared).toMatchObject({ source: "none" });
 });
 
 test("Palette entries open their tab and the shortcut lands in the note field", async ({
@@ -255,7 +277,7 @@ test("Palette entries open their tab and the shortcut lands in the note field", 
       .getByRole("dialog")
       .getByRole("option", { name: new RegExp(command) })
       .click();
-    const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
+    const dialog = await openedDialog(page);
     await expect(dialog.getByRole("tab", { name: tab, exact: true })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -265,7 +287,7 @@ test("Palette entries open their tab and the shortcut lands in the note field", 
   }
   await page.getByLabel("Kapiteltext").click();
   await page.keyboard.press("ControlOrMeta+Shift+KeyS");
-  const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
+  const dialog = await openedDialog(page);
   await expect(dialog.getByRole("tab", { name: "Versionen", exact: true })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -294,7 +316,7 @@ test("The dialog closes while the sync tab is still loading", async ({ page }) =
     .getByRole("dialog")
     .getByRole("option", { name: /Mit anderen Geräten abgleichen/ })
     .click();
-  const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
+  const dialog = await openedDialog(page);
   await expect(dialog.getByText("Cloud-Stand wird geprüft …")).toBeVisible();
   await expect.poll(() => loading).toBe(true);
   await dialog.getByRole("button", { name: "Dialog schließen", exact: true }).click();

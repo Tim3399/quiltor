@@ -1,0 +1,9 @@
+.detail-panel__delete {
+  width: 100%;
+}
+
+.detail-panel__delete-reason {
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}

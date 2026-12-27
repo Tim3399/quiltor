@@ -1388,6 +1388,8 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "'Acquire::http::Timeout \"30\";'",
                 "'Acquire::Queue-Mode \"host\";'",
             ),
+            ("no install from the cache", "    install_from_cache\n", ""),
+            ("no kept packages", "save_to_cache\n\nnpx", "npx"),
             (
                 "a third attempt",
                 "\nnpx playwright install chromium",
@@ -1436,7 +1438,11 @@ class WorkflowBoundaryTests(unittest.TestCase):
         requirements = (REPO_ROOT / workflow_contract.BRAND_REQUIREMENTS).read_text("utf-8")
         step = "its step differs"
         for label, original, replacement in (
-            ("no pipefail", "          set -euo pipefail\n          tools=", "          tools="),
+            (
+                "no pipefail",
+                '          set -euo pipefail\n          tools="$RUNNER_TEMP/brand',
+                '          tools="$RUNNER_TEMP/brand',
+            ),
             (
                 "continue on error",
                 "      - name: Brand and icon tests, none skipped\n",
@@ -1449,11 +1455,15 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ),
             (
                 "continue on error after a blank line",
-                "            exit 1\n          fi\n\n",
-                "            exit 1\n          fi\n\n        continue-on-error: true\n",
+                "            exit 1\n          fi\n\n      # The whole",
+                "            exit 1\n          fi\n\n        continue-on-error: true\n      # The whole",
             ),
             ("no test run", '-p "test_make_[bi]*.py" -v', '-p "none" -v'),
-            ("a skip passes", 'grep -q "skipped"', 'grep -q "nothing"'),
+            (
+                "a skip passes",
+                'grep -q "skipped" "$log"; then\n            echo "::error::A brand',
+                'grep -q "nothing" "$log"; then\n            echo "::error::A brand',
+            ),
             (
                 "unchecked install",
                 "--require-hashes --only-binary=:all: -r distribution/brand",
@@ -1483,6 +1493,341 @@ class WorkflowBoundaryTests(unittest.TestCase):
                     workflow_contract.WorkflowContractError, "brand tool numpy"
                 ):
                     workflow_contract.validate_brand_tests_run(sources, lock, changed)
+
+    def test_backend_job_compares_the_schema_check_with_the_pinned_jsonschema(self):
+        # T-561: without the library the comparison skips itself in every job.
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_schema_check_run(sources)
+        for label, original, replacement in (
+            (
+                "no pipefail",
+                '          set -euo pipefail\n          tools="$RUNNER_TEMP/schema',
+                '          tools="$RUNNER_TEMP/schema',
+            ),
+            (
+                "continue on error",
+                "      - name: Schema check against jsonschema, not skipped\n",
+                "      - name: Schema check against jsonschema, not skipped\n"
+                "        continue-on-error: true\n",
+            ),
+            (
+                "no failing exit",
+                "            exit 1\n          fi\n\n      - name: Distribution and version",
+                "          fi\n\n      - name: Distribution and version",
+            ),
+            (
+                "continue on error after a blank line",
+                "            exit 1\n          fi\n\n      - name: Distribution and version",
+                "            exit 1\n          fi\n\n        continue-on-error: true\n"
+                "      - name: Distribution and version",
+            ),
+            ("no test run", "-k OracleTests -v", "-k none -v"),
+            (
+                "a skip passes",
+                'grep -q "skipped" "$log"; then\n            echo "::error::The comparison',
+                'false; then\n            echo "::error::The comparison',
+            ),
+            (
+                "unchecked install",
+                "--require-hashes --only-binary=:all: -r distribution/schema-check",
+                "-r distribution/schema-check",
+            ),
+            ("no step", workflow_contract.SCHEMA_CHECK_STEP, ""),
+        ):
+            with self.subTest(mutation=label):
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(original, replacement, 1)
+                self.assertNotEqual(mutated[TEST_WORKFLOW], sources[TEST_WORKFLOW])
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "its step differs"
+                ):
+                    workflow_contract.validate_schema_check_run(mutated)
+
+    def test_the_test_lock_holds_exactly_its_reviewed_packages(self):
+        dependency_lock_contract.validate_test_locks()
+        ((path, _),) = dependency_lock_contract.EXPECTED_TEST_LOCKS.items()
+        pins = (REPO_ROOT / path).read_text(encoding="utf-8")
+        for label, changed, message in (
+            ("a package more", pins + f"idna==3.10 --hash=sha256:{'0' * 64}\n", "allowlist drift"),
+            ("no hash", pins + "idna==3.10\n", "unhashed"),
+        ):
+            with self.subTest(mutation=label), tempfile.TemporaryDirectory() as directory:
+                copy = Path(directory) / path
+                copy.parent.mkdir(parents=True)
+                copy.write_text(changed, encoding="utf-8")
+                with self.assertRaisesRegex(dependency_lock_contract.DependencyLockError, message):
+                    dependency_lock_contract.validate_test_locks(Path(directory))
+
+    def test_linux_browser_jobs_restore_the_apt_package_cache(self):
+        sources = workflow_contract._workflow_sources()
+        script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+        for name in workflow_contract.PLAYWRIGHT_LINUX_CACHED_WORKFLOWS:
+            path = TEST_WORKFLOW.parent / name
+            with self.subTest(path=name):
+                self.assertIn(workflow_contract.PLAYWRIGHT_LINUX_CACHE_PATH, sources[path])
+                mutated = dict(sources)
+                mutated[path] = mutated[path].replace(
+                    workflow_contract.PLAYWRIGHT_LINUX_CACHE_PATH, "path: ~/.cache/other"
+                )
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "apt package cache"
+                ):
+                    workflow_contract.validate_linux_playwright_install(mutated, script)
+
+    def test_the_apt_cache_fallback_can_be_neither_dropped_nor_widened(self):
+        sources = workflow_contract._workflow_sources()
+        script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+        baselines = TEST_WORKFLOW.parent / "visual-baselines-bootstrap.yml"
+        key_line = "          key: ${{ steps.apt-cache-key.outputs.key }}\n"
+        restore = re.compile(
+            r"      - name: Restore the apt package cache\n.*?" + re.escape(key_line), re.DOTALL
+        )
+        block = re.compile(r"      - name: Block the Ubuntu archives.*?          CONF\n", re.DOTALL)
+
+        def changed(path, change):
+            mutated = dict(sources)
+            mutated[path] = change(mutated[path])
+            self.assertNotEqual(mutated[path], sources[path])
+            return mutated
+
+        def after_install(source):
+            found = restore.search(source)
+            assert found is not None
+            step = found.group(0)
+            run = "        run: bash tools/dev/playwright-linux.sh\n"
+            return source.replace(step, "", 1).replace(run, run + step, 1)
+
+        workflows = {
+            "restore gone from one job": changed(TEST_WORKFLOW, lambda s: restore.sub("", s, 1)),
+            "restore gone from both jobs": changed(TEST_WORKFLOW, lambda s: restore.sub("", s)),
+            "restore gone from the baselines": changed(baselines, lambda s: restore.sub("", s)),
+            "a fallback key": changed(
+                TEST_WORKFLOW,
+                lambda s: restore.sub(r"\g<0>          restore-keys: apt-debs-v2-\n", s, 1),
+            ),
+            "a fallback key in the baselines": changed(
+                baselines,
+                lambda s: restore.sub(r"\g<0>          restore-keys: apt-debs-\n", s),
+            ),
+            "another restore key": changed(
+                TEST_WORKFLOW,
+                lambda s: restore.sub(
+                    lambda m: m.group(0).replace(key_line, "          key: apt-debs\n"), s, 1
+                ),
+            ),
+            "restore after the install": changed(TEST_WORKFLOW, after_install),
+            "no image version in the key": changed(
+                TEST_WORKFLOW, lambda s: s.replace("-${ImageVersion:-unknown}", "")
+            ),
+            "no architecture in the key": changed(
+                TEST_WORKFLOW, lambda s: s.replace("-${RUNNER_ARCH:-unknown}", "")
+            ),
+            "no way to test the cache": changed(TEST_WORKFLOW, lambda s: block.sub("", s)),
+        }
+        for label, mutated in workflows.items():
+            with self.subTest(mutation=label):
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "apt package cache"
+                ):
+                    workflow_contract.validate_linux_playwright_install(mutated, script)
+
+        run = "        run: bash tools/dev/playwright-linux.sh\n"
+
+        def second_restore(source):
+            fallback = r"\g<0>\g<0>          restore-keys: apt-debs-v2-\n"
+            return restore.sub(fallback, source, 1)
+
+        def folder_on_the_step(source):
+            env = "        env:\n          QUILTOR_APT_CACHE: /tmp/apt\n"
+            return source.replace(run, env + run, 1)
+
+        def folder_on_the_job(source):
+            at = source.rindex("    steps:\n", 0, source.index(run))
+            return source[:at] + "    env:\n      QUILTOR_APT_CACHE: /tmp/apt\n" + source[at:]
+
+        for path in (TEST_WORKFLOW, baselines):
+            for label, change, word in (
+                ("a second restore step", second_restore, "restore-keys"),
+                ("another folder on the install step", folder_on_the_step, "QUILTOR_APT_CACHE"),
+                ("another folder on the job", folder_on_the_job, "QUILTOR_APT_CACHE"),
+            ):
+                with self.subTest(mutation=label, workflow=path.name):
+                    with self.assertRaisesRegex(
+                        workflow_contract.WorkflowContractError,
+                        f"{re.escape(path.name)} must not set {word}",
+                    ):
+                        workflow_contract.validate_linux_playwright_install(
+                            changed(path, change), script
+                        )
+
+        save = re.compile(
+            r"      - name: Save the apt package cache\n.*?" + re.escape(key_line), re.DOTALL
+        )
+
+        def another_step(step, source):
+            other = "          key: apt-debs-v2-another-image\n"
+            return step.sub(lambda m: m[0] + m[0].replace(key_line, other), source, 1)
+
+        for path in (TEST_WORKFLOW, baselines):
+            for half, step in (("restore", restore), ("save", save)):
+                with self.subTest(mutation=f"a {half} step with its own key", workflow=path.name):
+                    with self.assertRaisesRegex(
+                        workflow_contract.WorkflowContractError,
+                        f"{re.escape(path.name)}:.* exactly one {half} step",
+                    ):
+                        workflow_contract.validate_linux_playwright_install(
+                            changed(path, lambda s, step=step: another_step(step, s)), script
+                        )
+
+        for label, original, replacement in (
+            ("dead cache branch", "  if has_cache; then\n", "  if false; then\n"),
+            ("never a cache", 'compgen -G "$CACHE_DIR/*.deb" >/dev/null', "false"),
+            ("downloads not kept", "  'APT::Keep-Downloaded-Packages \"true\";' |", "  'x' |"),
+            ("another directory", "$HOME/.cache/quiltor-apt", "$HOME/.cache/other"),
+            ("dpkg failure swallowed", '"$CACHE_DIR"/*.deb\n', '"$CACHE_DIR"/*.deb || echo x\n'),
+        ):
+            with self.subTest(mutation=label):
+                self.assertIn(original, script)
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "install them when apt fails"
+                ):
+                    workflow_contract.validate_linux_playwright_install(
+                        sources, script.replace(original, replacement, 1)
+                    )
+
+    def _run_linux_install(self, *, on_image: int, downloaded: tuple[str, ...] = ()):
+        """
+        Run playwright-linux.sh against a fake apt archive; return the run and what it kept.
+
+        The stubbed apt leaves `downloaded` there with an old time stamp, as apt does with the
+        Last-Modified time of the mirror.
+        """
+        bash = find_bash()
+        if bash is None:
+            self.skipTest("needs bash (Git Bash on Windows; WSL's bash is not usable here)")
+        probe = subprocess.run(
+            [bash, "-c", "find . -maxdepth 0 -printf x"], capture_output=True, check=False
+        )
+        if probe.returncode != 0:
+            self.skipTest("the script runs on Ubuntu and needs GNU find")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "archives").mkdir()
+            for number in range(on_image):
+                name = f"already-on-the-image-with-a-long-name-{number}_1.2.3_amd64.deb"
+                (root / "archives" / name).touch()
+            script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+            script = script.replace("ARCHIVES=/var/cache/apt/archives", "ARCHIVES=archives")
+            (root / "install.sh").write_text(script, encoding="utf-8", newline="\n")
+            apt = "".join(f"touch -t 200001010000 archives/{name}; " for name in downloaded)
+            # sudo runs what only reads or copies; apt's configuration is skipped, apt is faked.
+            stubs = (
+                'sudo() { case "$1" in tee) cat >/dev/null ;; '
+                f'env) {apt}return 0 ;; *) "$@" ;; esac; }}\n'
+                'npx() { echo "browser: $*"; }\n'
+                "export -f sudo npx\n"
+                "QUILTOR_APT_CACHE=cache bash install.sh\n"
+            )
+            run = subprocess.run(
+                [bash, "-c", stubs], cwd=root, capture_output=True, text=True, check=False
+            )
+            kept = sorted(path.name for path in (root / "cache").glob("*.deb"))
+        self.assertEqual(run.returncode, 0, run.stdout[-500:] + run.stderr[-500:])
+        self.assertIn("browser: playwright install chromium", run.stdout)
+        return run, kept
+
+    def test_a_run_keeps_the_packages_apt_downloaded_whatever_their_time_stamp(self):
+        # F-257s2-1: `find -newer` kept nothing, because apt stamps a file with the mirror's time.
+        downloaded = ("libasound2_1.2_amd64.deb", "libnss3_3.9_amd64.deb", "xvfb_21.1_amd64.deb")
+        run, kept = self._run_linux_install(on_image=2, downloaded=downloaded)
+        self.assertIn("Kept 3 packages", run.stdout)
+        self.assertEqual(kept, sorted(downloaded))
+
+    def test_a_run_that_keeps_no_package_of_a_full_archive_still_installs_the_browser(self):
+        # F-257s1-4: `ls | head` under pipefail ended the script with 141.
+        run, kept = self._run_linux_install(on_image=2000)
+        self.assertIn("Kept 0 packages", run.stdout)
+        self.assertEqual(kept, [])
+
+    def test_the_cache_installs_a_newer_pair_over_an_image_that_holds_the_older_one(self):
+        # Run 51960139558: libasound2-data 0.6 Breaks the installed libasound2t64 0.5, comes first
+        # by name and was refused, although libasound2t64 0.6 lay next to it in the cache.
+        bash = find_bash()
+        if bash is None:
+            self.skipTest("needs bash (Git Bash on Windows; WSL's bash is not usable here)")
+        if shutil.which("dpkg") is None or shutil.which("dpkg-deb") is None:
+            self.skipTest("needs dpkg and dpkg-deb, which the Ubuntu runners have")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            admin = root / "system/var/lib/dpkg"
+            for directory in (admin / "info", admin / "updates", root / "cache", root / "image"):
+                directory.mkdir(parents=True)
+            (admin / "status").touch()
+
+            def package(target, name, version, relation):
+                control = root / "build" / f"{name}_{version}" / "DEBIAN" / "control"
+                control.parent.mkdir(parents=True)
+                control.write_text(
+                    f"Package: {name}\nVersion: {version}\nArchitecture: all\n"
+                    f"Maintainer: test <test@example.invalid>\n{relation}\nDescription: test\n",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                deb = f"{target}/{name}_{version}_all.deb"
+                built = [bash, "-c", f'dpkg-deb --build "build/{name}_{version}" "{deb}"']
+                subprocess.run(built, cwd=root, capture_output=True, check=True)
+
+            for target, version in (("image", "0.5"), ("cache", "0.6")):
+                breaks = "Breaks: asound-lib (<< 0.6)" if version == "0.6" else "Priority: optional"
+                package(target, "asound-data", version, breaks)
+                package(target, "asound-lib", version, f"Depends: asound-data (>= {version})")
+
+            script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+            script = script.replace("ARCHIVES=/var/cache/apt/archives", "ARCHIVES=archives")
+            (root / "install.sh").write_text(script, encoding="utf-8", newline="\n")
+            # dpkg is the real one, on a root of its own; apt fails, as with a blocked mirror.
+            stubs = (
+                'export PATH="$PATH:/usr/sbin:/sbin"\n'
+                'own() { command dpkg --root="$PWD/system" --force-not-root '
+                '--log="$PWD/dpkg.log" "$@"; }\n'
+                'sudo() { case "$1" in tee) cat >/dev/null ;; env) return 1 ;; '
+                'dpkg) shift; own "$@" ;; *) "$@" ;; esac; }\n'
+                'npx() { echo "browser: $*"; }\n'
+                "export -f own sudo npx\n"
+                "own --install image/*.deb >/dev/null || exit 9\n"
+                "QUILTOR_APT_CACHE=cache bash install.sh || exit $?\n"
+                "command dpkg-query --admindir=system/var/lib/dpkg -W "
+                "-f '${Package} ${Version} ${db:Status-Status}\\n'\n"
+            )
+            run = subprocess.run(
+                [bash, "-c", stubs], cwd=root, capture_output=True, text=True, check=False
+            )
+        self.assertEqual(run.returncode, 0, run.stdout[-900:] + run.stderr[-900:])
+        self.assertIn("browser: playwright install chromium", run.stdout)
+        self.assertIn("asound-data 0.6 installed\nasound-lib 0.6 installed\n", run.stdout)
+
+    def test_linux_browser_jobs_never_save_an_empty_apt_package_cache(self):
+        # An empty entry blocked its key for good: the first run kept 0 packages (D-257-F1).
+        sources = workflow_contract._workflow_sources()
+        script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+        guard = workflow_contract.PLAYWRIGHT_LINUX_SAVE_GUARD
+        for name in workflow_contract.PLAYWRIGHT_LINUX_CACHED_WORKFLOWS:
+            path = TEST_WORKFLOW.parent / name
+            with self.subTest(path=name):
+                self.assertIn(guard, sources[path])
+                self.assertIn("actions/cache/save@", sources[path])
+                self.assertIn("apt-debs-v2-", sources[path])
+                for label, original, replacement in (
+                    ("no guard", guard, "steps.apt-kept.outputs.count != ''"),
+                    ("no save step", "actions/cache/save@", "actions/other/save@"),
+                ):
+                    with self.subTest(mutation=label):
+                        mutated = dict(sources)
+                        mutated[path] = mutated[path].replace(original, replacement)
+                        with self.assertRaisesRegex(
+                            workflow_contract.WorkflowContractError, "only when the install kept"
+                        ):
+                            workflow_contract.validate_linux_playwright_install(mutated, script)
 
     def test_windows_browser_jobs_install_chromium_without_system_dependencies(self):
         sources = workflow_contract._workflow_sources()
@@ -1719,9 +2064,9 @@ class WorkflowBoundaryTests(unittest.TestCase):
 
         mutations = (
             (
-                "final Windows slot repeats the thirteenth",
-                "slot: 14\n            slots: 14",
-                "slot: 13\n            slots: 14",
+                "final Windows slot repeats the seventeenth",
+                "slot: 18\n            slots: 18",
+                "slot: 17\n            slots: 18",
                 "one entry per slot",
             ),
             (
@@ -1732,8 +2077,8 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ),
             (
                 "reused diagnostics name",
-                "diagnostics: windows-2025-14-of-14",
-                "diagnostics: windows-2025-13-of-14",
+                "diagnostics: windows-2025-18-of-18",
+                "diagnostics: windows-2025-17-of-18",
                 "one entry per slot",
             ),
             (
@@ -1754,6 +2099,24 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "needs.plan.outputs.run_browser == 'true'\n    runs-on: ${{ matrix.os }}",
                 "    runs-on: ${{ matrix.os }}",
                 "missing shard evidence",
+            ),
+            (
+                "the design suite left out whatever the plan says",
+                'if [ "$DESIGN_ON_EVERY_SYSTEM" = false ]; then',
+                "if true; then",
+                "missing shard evidence",
+            ),
+            (
+                "the design suite left out without a word",
+                '              echo "- $left_out" >> "$GITHUB_STEP_SUMMARY"\n',
+                "",
+                "missing shard evidence",
+            ),
+            (
+                "a second way to a zero without a run",
+                "          design_status=1\n",
+                "          design_status=1\n          design_status=0\n",
+                "leave the design suite out only where the plan says so",
             ),
             (
                 "discarded design status",
@@ -1777,6 +2140,38 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 mutated[TEST_WORKFLOW] = head + marker + job.replace(original, replacement, 1)
                 with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
                     workflow_contract.validate_cross_platform_browser_sharding(mutated)
+
+    def test_the_smoke_step_fails_when_either_process_fails(self):
+        sources = {TEST_WORKFLOW: TEST_WORKFLOW.read_text(encoding="utf-8")}
+        workflow_contract.validate_smoke_run(sources)
+        head, marker, job = sources[TEST_WORKFLOW].partition("\n  cross-platform-smoke:")
+        last = '[ "$first_status" -eq 0 ] && [ "$second_status" -eq 0 ]'
+        mutations = (
+            ("second process does not count", last, '[ "$first_status" -eq 0 ]'),
+            ("first process does not count", last, '[ "$second_status" -eq 0 ]'),
+            ("one of them is enough", last, last.replace("&&", "||")),
+            ("something runs after the check", last, f"{last}\n          echo done"),
+            ("discarded first status", "first_status=$?", "first_status=0"),
+            ("discarded second status", "second_status=$?", "second_status=0"),
+            (
+                "failure swallowed",
+                "product-2 --reporter=line",
+                "product-2 --reporter=line || true",
+            ),
+            (
+                "red step let through",
+                "      - name: Product smoke specs\n",
+                "      - name: Product smoke specs\n        continue-on-error: true\n",
+            ),
+        )
+        for name, original, replacement in mutations:
+            with self.subTest(name=name):
+                self.assertEqual(1, job.count(original))
+                mutated = {TEST_WORKFLOW: head + marker + job.replace(original, replacement)}
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "either of its two processes"
+                ):
+                    workflow_contract.validate_smoke_run(mutated)
 
     def test_worker_counts_come_from_one_setting_per_system(self):
         sources = {TEST_WORKFLOW: TEST_WORKFLOW.read_text(encoding="utf-8")}
@@ -1862,6 +2257,28 @@ class WorkflowBoundaryTests(unittest.TestCase):
         # The reason for format(): GitHub coerces a missing input to equal false.
         self.assertTrue(evaluate_github_expression("inputs.full_matrix == false", {}))
 
+    def test_the_design_suite_runs_on_every_system_unless_a_manual_run_leaves_it_out(self):
+        """T-559: evaluated as GitHub does, with the defaults each trigger declares."""
+        plan = workflow_contract._job_body(TEST_WORKFLOW.read_text(encoding="utf-8"), "plan")
+        decision = re.search(r"DESIGN_ON_EVERY_SYSTEM: \$\{\{ (.+) \}\}", plan)
+        assert decision is not None, "the plan job has no DESIGN_ON_EVERY_SYSTEM expression"
+        for name, event, ref, asked, expected in (
+            ("a manual run, default", "workflow_dispatch", "refs/heads/x", False, False),
+            ("a manual run that asks", "workflow_dispatch", "refs/heads/x", True, True),
+            ("the release's push to main", "push", "refs/heads/main", True, True),
+            ("a push to main never leaves it out", "push", "refs/heads/main", False, True),
+            ("a release dry run", "workflow_dispatch", "refs/heads/x", True, True),
+            ("the input is missing", "workflow_dispatch", "refs/heads/x", None, True),
+        ):
+            with self.subTest(name=name):
+                context = {
+                    "github.event_name": event,
+                    "github.ref": ref,
+                    "inputs.design_on_every_system": asked,
+                }
+                value = evaluate_github_expression(decision.group(1), context)
+                self.assertIs(_github_truthy(value), expected)
+
     def test_push_to_main_always_runs_the_full_matrix(self):
         sources = workflow_contract._workflow_sources()
         workflow_contract.validate_full_matrix_switch(sources)
@@ -1889,6 +2306,24 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "a missing input counts as false",
                 "format('{0}', inputs.full_matrix) != 'false'",
                 "inputs.full_matrix != false",
+                "plan job is missing its matrix decision",
+            ),
+            (
+                "a manual run with the design suite everywhere by default",
+                'as a release does"\n        type: boolean\n        default: false',
+                'as a release does"\n        type: boolean\n        default: true',
+                "workflow_dispatch must declare the boolean input design_on_every_system",
+            ),
+            (
+                "a caller without the design suite by default",
+                'leave it out only on purpose"\n        type: boolean\n        default: true',
+                'leave it out only on purpose"\n        type: boolean\n        default: false',
+                "workflow_call must declare the boolean input design_on_every_system",
+            ),
+            (
+                "a missing design input counts as false",
+                "format('{0}', inputs.design_on_every_system) != 'false'",
+                "inputs.design_on_every_system != false",
                 "plan job is missing its matrix decision",
             ),
             (
@@ -2007,7 +2442,7 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 self.assertIn(gate, runner_links)
         self.assertNotIn("build", runner_links)
 
-    def test_test_workflow_caches_npm_only(self):
+    def test_test_workflow_caches_npm_and_the_apt_packages_only(self):
         sources = workflow_contract._workflow_sources()
         workflow_contract.validate_test_caches(sources)
         install = "      - name: Install Chromium\n"
@@ -2024,6 +2459,12 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "      - uses: actions/cache/restore@0000000000000000000000000000000000000000\n"
                 + install,
                 "may not use actions/cache",
+            ),
+            (
+                "another path under actions/cache",
+                "          path: ~/.cache/quiltor-apt\n",
+                "          path: ~/.cache/ms-playwright\n",
+                "caches npm and the apt packages only",
             ),
         )
         for name, original, replacement, error in mutations:
@@ -2056,6 +2497,208 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 workflow_contract.WorkflowContractError, "differ from pyproject"
             ):
                 workflow_contract.validate_type_check_extras(sources, drifted)
+
+    def test_core_runs_the_desktop_bridge_tests_with_pywebview_required(self):
+        """T-644-F1: the only CI place that holds F-278s2-1 cannot be dropped or skipped."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_desktop_bridge_tests(sources)
+        workflow = sources[TEST_WORKFLOW]
+        command = workflow_contract.DESKTOP_BRIDGE_TESTS
+        required = workflow_contract.DESKTOP_BRIDGE_REQUIRED
+        self.assertIn(command, workflow)
+        start = workflow.index("      - name: Desktop bridge dispatcher\n")
+        end = workflow.index("      - name: Desktop window\n")
+        step = workflow[start:end]
+        install = workflow.index("      - name: Install the desktop packages\n")
+        cases = {
+            "the step removed": (workflow.replace(step, "", 1), "run the desktop bridge"),
+            "the skip tolerated": (
+                workflow.replace(f"          {required}\n", "", 1),
+                "must not tolerate a skip",
+            ),
+            "another variable value": (
+                workflow.replace(required, required.replace('"1"', '"0"'), 1),
+                "must not tolerate a skip",
+            ),
+            "another module": (
+                workflow.replace(command, command.replace("bridge_page", "bridge_pag*"), 1),
+                "run the desktop bridge",
+            ),
+            "before the install": (
+                workflow[:install] + step + workflow[install:].replace(step, "", 1),
+                "after the desktop packages",
+            ),
+            "without the desktop condition": (
+                workflow.replace(
+                    step,
+                    step.replace("needs.plan.outputs.run_desktop", "needs.plan.outputs.run_rust"),
+                    1,
+                ),
+                "desktop group's condition",
+            ),
+            "the command commented out and another run": (
+                workflow.replace(
+                    f"        run: {command}\n",
+                    f"        # run: {command}\n        run: echo skipped\n",
+                    1,
+                ),
+                "exactly this command",
+            ),
+            "the failure swallowed": (
+                workflow.replace(command, f"{command} || true", 1),
+                "exactly this command",
+            ),
+            "another suffix": (
+                workflow.replace(command, f"{command}; exit 0", 1),
+                "exactly this command",
+            ),
+            "the variable overridden in the command": (
+                workflow.replace(command, f"QUILTOR_TEST_REQUIRE_PYWEBVIEW=0 {command}", 1),
+                "exactly this command",
+            ),
+            "the whole step commented out": (
+                workflow.replace(step, "".join(f"#{line}\n" for line in step.splitlines()), 1),
+                "exactly this command",
+            ),
+            "the variable commented out": (
+                workflow.replace(f"          {required}\n", f"          # {required}\n", 1),
+                "must not tolerate a skip",
+            ),
+            "continuing on error": (
+                workflow.replace(
+                    step,
+                    step.replace(
+                        "        env:\n", "        continue-on-error: true\n        env:\n"
+                    ),
+                    1,
+                ),
+                "continue on error",
+            ),
+        }
+        for label, (mutated_workflow, error) in cases.items():
+            with self.subTest(case=label):
+                self.assertNotEqual(mutated_workflow, workflow)
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated_workflow
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_desktop_bridge_tests(mutated)
+
+    def test_the_repository_check_runs_the_desktop_bridge_contract(self):
+        """F-644-3: `workflow_contract.py check` must not lose the dispatcher step's contract."""
+        with patch.object(
+            workflow_contract,
+            "validate_desktop_bridge_tests",
+            side_effect=workflow_contract.WorkflowContractError("desktop bridge contract ran"),
+        ) as validator:
+            with self.assertRaisesRegex(
+                workflow_contract.WorkflowContractError, "desktop bridge contract ran"
+            ):
+                workflow_contract.validate_repository()
+        validator.assert_called_once()
+
+    def test_core_on_macos_runs_the_real_prints_and_tolerates_no_skip(self):
+        """T-616: every other CI run skips them, so this step must stay and must be able to fail."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_real_prints(sources)
+        workflow_contract.validate_required_step_conditions(sources)
+        workflow = sources[TEST_WORKFLOW]
+        step = workflow_contract.REAL_PRINTS_STEP + "\n"
+        install = workflow.index("      - name: Install the desktop packages\n")
+        for name, mutated, error in (
+            ("removed", workflow.replace(step, ""), "once, exactly"),
+            ("a skip tolerated", workflow.replace(" --fail-on-skip", ""), "once, exactly"),
+            (
+                "a red print hidden by the pipe",
+                workflow.replace(step, step.replace("set -euo pipefail", "set -eu")),
+                "once, exactly",
+            ),
+            (
+                "before the packages",
+                workflow[:install] + step + workflow[install:].replace(step, ""),
+                "after the desktop packages",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertNotEqual(mutated, workflow)
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_real_prints({**sources, TEST_WORKFLOW: mutated})
+
+    def test_core_on_macos_and_windows_runs_the_tools_tests_after_a_red_step(self):
+        """T-669: the only CI run of the tools tests on macos-15 and windows-2025."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_tools_tests(sources)
+        workflow_contract.validate_required_step_conditions(sources)
+        workflow = sources[TEST_WORKFLOW]
+        step = workflow_contract.TOOLS_STEP
+        self.assertEqual(workflow.count(step), 1)
+        start = workflow.index("  cross-platform-native:\n")
+        end = workflow.index("  cross-platform-browser:\n")
+        core = workflow[start:end]
+        node = core[
+            core.index("      - uses: actions/setup-node@") : core.index("      - run: npm ci")
+        ]
+
+        def in_core(old, new):
+            return workflow.replace(core, core.replace(old, new, 1), 1)
+
+        cases = {
+            "the step removed": (in_core(step, ""), "once, exactly"),
+            "hidden by a red step": (
+                in_core("        if: ${{ !cancelled() }}\n", ""),
+                "once, exactly",
+            ),
+            "another command": (in_core(step, f"{step} || true"), "once, exactly"),
+            "continuing on error": (
+                in_core(step, f"{step}\n        continue-on-error: true"),
+                "once, exactly",
+            ),
+            "commented out": (
+                in_core(step, "".join(f"#{line}\n" for line in step.splitlines()).rstrip()),
+                "once, exactly",
+            ),
+            "not on macOS": (in_core("[macos-15, windows-2025]", "[windows-2025]"), "macos-15"),
+            "not on Windows": (in_core("[macos-15, windows-2025]", "[macos-15]"), "windows-2025"),
+            "without Node": (in_core(node, ""), "setup-node"),
+            "without the packages": (in_core("      - run: npm ci\n", ""), "npm ci"),
+            "the packages after the suite": (
+                in_core("      - run: npm ci\n", "").replace(
+                    "      - name: Portable core\n",
+                    "      - run: npm ci\n      - name: Portable core\n",
+                ),
+                "npm ci",
+            ),
+        }
+        for label, (mutated_workflow, error) in cases.items():
+            with self.subTest(case=label):
+                self.assertNotEqual(mutated_workflow, workflow)
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated_workflow
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_tools_tests(mutated)
+
+    def test_the_repository_check_runs_the_tools_tests_contract(self):
+        with patch.object(
+            workflow_contract,
+            "validate_tools_tests",
+            side_effect=workflow_contract.WorkflowContractError("tools tests contract ran"),
+        ) as validator:
+            with self.assertRaisesRegex(
+                workflow_contract.WorkflowContractError, "tools tests contract ran"
+            ):
+                workflow_contract.validate_repository()
+        validator.assert_called_once()
+
+    def test_the_tools_step_condition_is_allowed_for_that_step_only(self):
+        sources = workflow_contract._workflow_sources()
+        mutated = dict(sources)
+        mutated[TEST_WORKFLOW] = sources[TEST_WORKFLOW].replace(
+            "      - name: Unit tests\n        if: matrix.slot == 1\n",
+            "      - name: Unit tests\n        if: ${{ !cancelled() }}\n",
+            1,
+        )
+        self.assertNotEqual(mutated[TEST_WORKFLOW], sources[TEST_WORKFLOW])
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "could skip a test"):
+            workflow_contract.validate_required_step_conditions(mutated)
 
     def test_browser_worker_defaults_are_bounded_and_overridable(self):
         product = (REPO_ROOT / "playwright.config.ts").read_text(encoding="utf-8")
@@ -3278,6 +3921,102 @@ class PathFilterContractTests(unittest.TestCase):
                 ):
                     workflow_contract.validate_path_filter(mutated)
 
+    def test_what_an_optional_job_calls_stays_harmless_and_still_checks(self):
+        """T-284: the six ways past the contract on the call, tried on the called workflow."""
+        sources = workflow_contract._workflow_sources()
+        path = TEST_WORKFLOW.parent / "llama-conformance.yml"
+        source = sources[path]
+        run = '          python tools/ci/llama_conformance.py "${args[@]}"\n'
+        read = "permissions:\n  contents: read\n"
+        for name, original, replacement, error in (
+            ("an option on by default", "default: false", "default: true", "off by default"),
+            ("an option that is no boolean", "type: boolean", "type: string", "off by default"),
+            ("a wider permission", read, read + "  id-token: write\n", "contents: read"),
+            (
+                "a wider permission on the job",
+                "    timeout-minutes: 30\n",
+                "    timeout-minutes: 30\n    permissions:\n      contents: write\n",
+                "contents: read",
+            ),
+            (
+                "a token",
+                "          SPIKE: ${{ inputs.spike }}\n",
+                "          SPIKE: ${{ inputs.spike }}\n          T: ${{ github.token }}\n",
+                "no token",
+            ),
+            (
+                "another upload path",
+                "/llama-answers-${{ matrix.release }}.jsonl",
+                "/**",
+                "may upload exactly",
+            ),
+            ("a check that cannot fail", run, run.rstrip() + " || true\n", "run its check once"),
+            ("no check", run, "          true\n", "run its check once"),
+            (
+                "a check under a condition",
+                "      - name: Run the conformance suite against llama-server "
+                "${{ matrix.release }}\n",
+                "      - name: Run the conformance suite against llama-server "
+                "${{ matrix.release }}\n        if: inputs.spike\n",
+                "run its check once",
+            ),
+            (
+                "a job under a condition",
+                "    runs-on: ubuntu-24.04\n",
+                "    if: github.event_name == 'pull_request'\n    runs-on: ubuntu-24.04\n",
+                "no job under a condition",
+            ),
+            (
+                "one group per branch again",
+                "github.event_name == 'pull_request' && github.ref || github.run_id",
+                "github.ref",
+                "cancelled only by its own pull request",
+            ),
+            (
+                "a cache",
+                '          python-version: "3.12.10"\n',
+                '          python-version: "3.12.10"\n          cache: pip\n',
+                "no cache",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(original, source)
+                mutated = {**sources, path: source.replace(original, replacement, 1)}
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, re.escape(error)
+                ):
+                    workflow_contract.validate_on_request_workflows(mutated)
+
+    def test_the_profile_proof_runs_on_request_and_uploads_nothing(self):
+        """T-303: the second optional job keeps the common form."""
+        sources = workflow_contract._workflow_sources()
+        call = "    if: inputs.pdf_sandbox_profile == true\n"
+        mutated = {**sources, TEST_WORKFLOW: sources[TEST_WORKFLOW].replace(call, "")}
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "on-request call"):
+            workflow_contract.validate_path_filter(mutated)
+        path = TEST_WORKFLOW.parent / "pdf-sandbox-profile.yml"
+        for name, addition, error in (
+            (
+                "an upload",
+                "      - uses: actions/upload-artifact@v7\n        with:\n          path: /etc\n",
+                "may upload exactly:\nnothing",
+            ),
+            (
+                "a second check that may fail",
+                "      - run: true\n        continue-on-error: true\n",
+                "run its check once",
+            ),
+            (
+                "a second job under a condition",
+                "  later:\n    if: always()\n    runs-on: ubuntu-24.04\n    steps: []\n",
+                "no job under a condition",
+            ),
+        ):
+            with self.subTest(name=name):
+                changed = {**sources, path: sources[path] + addition}
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_on_request_workflows(changed)
+
     def test_a_red_frontend_fails_the_gate_beside_green_browsers(self):
         """T-46: the browsers no longer wait for frontend; the real gate script still fails."""
         code, output, _ = run_gate_script(self.workflow, gate_values("true"))
@@ -3381,6 +4120,26 @@ class PathFilterContractTests(unittest.TestCase):
                     ),
                 ):
                     workflow_contract.validate_path_filter(sources)
+
+    def test_the_scanner_reads_every_file_of_exact_python_pins(self):
+        """F-681s1-2: the list in lint-tool.mjs is kept by hand, the files are found here."""
+        pin = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[^]]*\])?==", re.MULTILINE)
+        pinned = {
+            path
+            for path in path_filter.tracked_paths(REPO_ROOT)
+            if path.endswith((".txt", ".lock"))
+            and pin.search((REPO_ROOT / path).read_text(encoding="utf-8", errors="replace"))
+        }
+        source = workflow_contract.LINT_TOOL.read_text(encoding="utf-8")
+        scanned = set(
+            re.findall(r"[\w./-]+", workflow_contract._js_function(source, "osvLockfiles"))
+        )
+        locks = json.loads(
+            (REPO_ROOT / "distribution/dependency-locks.json").read_text(encoding="utf-8")
+        )["locks"]
+        scanned.update(lock["path"] for lock in locks)
+        self.assertIn("distribution/brand-tools.requirements.txt", pinned)
+        self.assertEqual(sorted(pinned - scanned), [])
 
     def test_a_new_lint_input_is_derived_without_maintenance(self):
         source = workflow_contract.LINT_TOOL.read_text(encoding="utf-8")
@@ -3528,7 +4287,13 @@ def run_gate_script(workflow, values):
         output = Path(directory) / "output"
         output.write_bytes(b"")
         # bash on Windows reads a POSIX path; as_posix() keeps C:/... which Git Bash accepts.
-        assignments = {**values, "GITHUB_OUTPUT": output.as_posix()}
+        assignments = {
+            **values,
+            "GITHUB_OUTPUT": output.as_posix(),
+            "GITHUB_STEP_SUMMARY": (Path(directory) / "summary").as_posix(),
+            "GITHUB_RUN_ID": "7",
+            "_".join(("GITHUB", "RUN", "ATTEMPT")): "2",
+        }
         preamble = "".join(f"{key}={shlex.quote(value)}\n" for key, value in assignments.items())
         # Bytes, not text: text mode on Windows would write \r\n, which bash rejects.
         completed = subprocess.run(
@@ -3545,7 +4310,11 @@ def run_gate_script(workflow, values):
 def gate_values(full_matrix, selected=None, results=None):
     """Gate inputs: every job green and selected as the given mode selects it, with overrides."""
 
-    values = {"PLAN_RESULT": "success", "FULL_MATRIX": full_matrix}
+    values = {
+        "PLAN_RESULT": "success",
+        "FULL_MATRIX": full_matrix,
+        "DESIGN_ON_EVERY_SYSTEM": "true",
+    }
     # Full mode selects everything but the smoke test; reduced mode swaps the full
     # cross-platform matrix for it.
     if full_matrix == "true":
@@ -3560,6 +4329,54 @@ def gate_values(full_matrix, selected=None, results=None):
             name, "success" if chosen == "true" else "skipped"
         )
     return values
+
+
+class BaselineTriggerContractTests(unittest.TestCase):
+    """T-543: the baseline run starts for its inputs and a new commit, not for every push."""
+
+    PATH = TEST_WORKFLOW.parent / "visual-baselines-bootstrap.yml"
+
+    def setUp(self):
+        self.sources = workflow_contract._workflow_sources()
+
+    def test_each_dropped_input_and_each_wider_trigger_is_refused(self):
+        source = self.sources[self.PATH]
+        paths = re.search(r"    paths:\n(?:      - .*\n)+", source)
+        assert paths is not None
+        for name, original, replacement, error in (
+            ("no filter", paths.group(0), "", "push paths"),
+            ("the client", '      - "packages/client/**"\n', "", "packages/client/"),
+            ("the texts", '      - "locales/**"\n', "", "locales/"),
+            ("the world", '      - "tests/world/**"\n', "", "tests/world/"),
+            ("the spec", '      - "tests/e2e/visual-baseline.spec.ts"\n', "", "baseline.spec.ts"),
+            (
+                "the pictures themselves",
+                '      - "tests/e2e/visual-baseline.spec.ts-snapshots/**"\n',
+                "",
+                "spec.ts-snapshots/",
+            ),
+            (
+                "what a program imports",
+                '      - "tools/quality/visual_baseline_reach.mjs"\n',
+                "",
+                "tools/quality/visual_baseline_reach.mjs",
+            ),
+            ("a dead pattern", '"locales/**"', '"locales/**"\n      - "gone/**"', "names no file"),
+            ("an exclusion", '"locales/**"', '"locales/**"\n      - "!locales/de/**"', "quoted"),
+            (
+                "an old commit starts it",
+                workflow_contract.BOOTSTRAP_NEW_COMMIT,
+                "",
+                "without a new commit",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(source.count(original), 1)
+                mutated = {**self.sources, self.PATH: source.replace(original, replacement)}
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, re.escape(error)
+                ):
+                    workflow_contract.validate_bootstrap_triggers(mutated)
 
 
 class FullMatrixVerdictContractTests(unittest.TestCase):
@@ -3583,7 +4400,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         self.assertLessEqual(workflow_contract.REDUCED_ONLY, set(workflow_contract.FILTERED_JOBS))
         self.assertEqual(
             workflow_contract.FULL_MATRIX_EXPANSIONS,
-            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 18},
+            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 22},
         )
 
     def test_full_mode_never_starts_more_macos_jobs_than_the_plan_runs(self):
@@ -3592,6 +4409,41 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         with patch.object(workflow_contract, "MACOS_CONCURRENT_LIMIT", 4):
             with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "5 macOS jobs"):
                 validate(self.sources)
+
+    def test_every_macos_job_of_the_workflow_counts_against_the_limit(self):
+        """T-190: read from test.yml, so one more macOS runner anywhere is red."""
+        validate = workflow_contract.validate_full_matrix_coverage
+        reach = "  visual-baseline-reach:\n    needs: plan\n"
+        condition = "    if: needs.plan.outputs.run_browser == 'true'\n"
+        called = TEST_WORKFLOW.parent / "llama-conformance.yml"
+        for name, path, original, replacement, error in (
+            (
+                "a Linux job moved to macOS",
+                TEST_WORKFLOW,
+                reach + condition + "    runs-on: ubuntu-24.04\n",
+                reach + condition + "    runs-on: macos-15\n",
+                "starts 6 macOS jobs",
+            ),
+            (
+                "an optional job's workflow moved to macOS",
+                called,
+                "    runs-on: ubuntu-24.04\n",
+                "    runs-on: macos-15\n",
+                "llama-conformance 1",
+            ),
+            (
+                "a runner the contract cannot read",
+                TEST_WORKFLOW,
+                reach + condition + "    runs-on: ubuntu-24.04\n",
+                reach + condition + "    runs-on: ${{ vars.RUNNER }}\n",
+                "visual-baseline-reach names no runner",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.sources[path].count(original), 1)
+                mutated = {**self.sources, path: self.sources[path].replace(original, replacement)}
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    validate(mutated)
 
     def test_c1_coverage_mutations(self):
         validate = workflow_contract.validate_full_matrix_coverage
@@ -3622,7 +4474,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 "            label: macos-15 / slot 4 of 4\n            slot: 4\n"
                 "            slots: 4\n            diagnostics: macos-15-4-of-4\n",
                 "",
-                "cross-platform-browser expands to 17 jobs",
+                "cross-platform-browser expands to 21 jobs",
             ),
             (
                 "a matrix the contract cannot count",
@@ -3679,15 +4531,23 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
             ),
             (
                 "full-success without the full-mode test",
-                '          if [ "$FULL_MATRIX" = "true" ]; then\n            verdict=full-success\n',
+                '          if [ "$FULL_MATRIX" = "true" ] && [ "$DESIGN_ON_EVERY_SYSTEM" = "true" ]; '
+                "then\n            verdict=full-success\n",
                 "          if true; then\n            verdict=full-success\n",
+                "must end with the verdict",
+            ),
+            (
+                "full-success without the design suite on every system",
+                '          if [ "$FULL_MATRIX" = "true" ] && [ "$DESIGN_ON_EVERY_SYSTEM" = "true" ]; '
+                "then\n",
+                '          if [ "$FULL_MATRIX" = "true" ]; then\n',
                 "must end with the verdict",
             ),
             (
                 "the verdict written before the status test",
                 '          if [ "$status" -ne 0 ]; then\n            exit 1\n          fi\n'
-                '          if [ "$FULL_MATRIX" = "true" ]; then\n',
-                '          if [ "$FULL_MATRIX" = "true" ]; then\n',
+                '          if [ "$FULL_MATRIX" = "true" ] &&',
+                '          if [ "$FULL_MATRIX" = "true" ] &&',
                 "must end with the verdict",
             ),
             (
@@ -3718,6 +4578,13 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(written, "verdict=full-success\n")
 
+        # Without the design suite on every system a full matrix is no release evidence (T-559).
+        for chosen in ("false", ""):
+            values = {**gate_values("true"), "DESIGN_ON_EVERY_SYSTEM": chosen}
+            code, output, written = run_gate_script(self.workflow, values)
+            self.assertEqual(code, 0, output)
+            self.assertEqual(written, "verdict=full-matrix-design-on-linux-only\n")
+
         values = gate_values("true", selected={"cross-platform-native": "false"}, results={})
         code, output, written = run_gate_script(self.workflow, values)
         self.assertEqual(code, 1, output)
@@ -3745,6 +4612,15 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         code, output, written = run_gate_script(self.workflow, values)
         self.assertEqual(code, 1, output)
         self.assertEqual(written, "")
+
+    def test_a_manual_run_is_named_after_its_inputs(self):
+        """T-345: the run list is the only place a run's inputs can be read later."""
+        validate = workflow_contract.validate_test_run_name
+        validate(self.sources)
+        self.assert_mutation_fails(
+            validate, "|| 'full matrix, design on Linux only')", "|| 'full matrix')", "its inputs"
+        )
+        self.assert_mutation_fails(validate, "run-name: >-\n", "x-name: >-\n", "its inputs")
 
     def test_c7_no_push_trigger(self):
         self.assert_mutation_fails(
@@ -4065,6 +4941,14 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "full_matrix: true",
             ),
             (
+                "a release without the design suite on every system",
+                w.validate_release_calls_full_matrix,
+                BUILD_WORKFLOW,
+                "      design_on_every_system: true\n",
+                "",
+                "design_on_every_system: true",
+            ),
+            (
                 "tests hang on release-context",
                 w.validate_release_calls_full_matrix,
                 BUILD_WORKFLOW,
@@ -4094,16 +4978,16 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "secrets handed to the tests",
                 w.validate_tests_call_permissions,
                 BUILD_WORKFLOW,
-                "      full_matrix: true\n    permissions:\n",
-                "      full_matrix: true\n    secrets: inherit\n    permissions:\n",
+                "      design_on_every_system: true\n    permissions:\n",
+                "      design_on_every_system: true\n    secrets: inherit\n    permissions:\n",
                 "no secrets",
             ),
             (
                 "tests with write permission",
                 w.validate_tests_call_permissions,
                 BUILD_WORKFLOW,
-                "      full_matrix: true\n    permissions:\n      contents: read\n",
-                "      full_matrix: true\n    permissions:\n      contents: write\n",
+                "      design_on_every_system: true\n    permissions:\n      contents: read\n",
+                "      design_on_every_system: true\n    permissions:\n      contents: write\n",
                 "exactly permissions: contents: read",
             ),
             # C-6
@@ -4564,8 +5448,8 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "a registry push in another workflow",
                 w.validate_write_jobs_need_tests_and_gate,
                 bootstrap,
-                '          git push origin "HEAD:$TARGET_BRANCH"\n',
-                '          git push origin "HEAD:$TARGET_BRANCH"\n          docker push ghcr.io/x\n',
+                "          bash tools/ci/push-baselines.sh ",
+                "          docker push ghcr.io/x\n          bash tools/ci/push-baselines.sh ",
                 "pushes to a registry",
             ),
             # C-19

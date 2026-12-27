@@ -22,6 +22,7 @@ from tempfile import mkdtemp
 from release_preflight import (
     PreflightError,
     _free_loopback_port,
+    _isolated_server_environment,
     _remove_temporary_data,
     _run,
     _stop_server,
@@ -41,18 +42,11 @@ def refresh_readme_screenshots(repo_root: Path, version: str) -> None:
     data_directory = Path(mkdtemp(prefix="quiltor-readme-screenshots-"))
     server: subprocess.Popen[bytes] | None = None
     try:
-        server_environment = os.environ.copy()
-        server_environment["QUILTOR_DATA_DIR"] = str(data_directory)
-        # Settings and sign-ins too; a model folder of this machine is not the run's to touch.
-        server_environment["QUILTOR_HOME"] = str(data_directory)
-        server_environment.pop("QUILTOR_MODELS_DIR", None)
-        # The screenshots never call a model; an explicit endpoint keeps an installed one idle.
-        server_environment["QUILTOR_AI_URL"] = "http://127.0.0.1:1"
         try:
             server = subprocess.Popen(
                 [sys.executable, "apps/web/server.py", str(port), "--no-open"],
                 cwd=repo_root,
-                env=server_environment,
+                env=_isolated_server_environment(data_directory),
             )
         except OSError as error:
             raise PreflightError(

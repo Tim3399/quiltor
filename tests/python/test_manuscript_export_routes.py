@@ -208,6 +208,12 @@ class ManuscriptExportUseCaseTests(unittest.TestCase):
         )
         self.documents.save.assert_not_called()
 
+    def test_the_writing_goals_are_no_unknown_data(self):
+        before = self.service.preview(self.database, "editor")["warnings"]
+        self.state.update(writingGoal={"wordTarget": 80_000}, writingDays={"2026-09-18": 412})
+        self.state["chapters"][0]["wordTarget"] = 2_000
+        self.assertEqual(self.service.preview(self.database, "editor")["warnings"], before)
+
     def test_empty_book_and_unknown_extension_data_are_explicit(self):
         self.state["customManuscript"] = {"secret": "not document text"}
         self.state["chapters"][0]["customChapter"] = "extra"

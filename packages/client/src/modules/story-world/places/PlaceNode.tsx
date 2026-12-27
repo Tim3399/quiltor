@@ -1,4 +1,4 @@
-import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
+import type { Node, NodeProps } from "@xyflow/react";
 import {
   ChevronsDownUp,
   ChevronsUpDown,
@@ -14,6 +14,7 @@ import { useI18n } from "../../../i18n";
 import type { SemanticZoomTier } from "../figures/relationships";
 import type { FigureNode } from "../model";
 import { StoryNodeCard, StoryNodeIdentity } from "../StoryNodeCard";
+import { PlaceAnchors } from "./PlaceAnchors";
 import { usePlaceMapVisualClip } from "./PlaceMapFrameContext";
 import { hasMapSize, type LevelRect } from "./placeLevels";
 import "./PlaceNode.css";
@@ -47,6 +48,21 @@ const placeCoordinateHandleStyle = {
   left: 6,
   transform: "translate(-50%, -50%)",
 } satisfies CSSProperties;
+
+// A busy server refuses a picture, and an <img> does not ask again by itself (T-691).
+const PICTURE_RETRY_MS = [1000, 2000, 4000, 8000, 16000];
+
+function MapPreview({ src }: { src: string }) {
+  const [attempt, setAttempt] = useState(0);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const askAgain = () => {
+    const wait = PICTURE_RETRY_MS[attempt];
+    if (wait !== undefined) timer.current = window.setTimeout(() => setAttempt(attempt + 1), wait);
+  };
+  // A new element asks the server anew; the same one keeps its failure.
+  return <img key={attempt} src={src} alt="" draggable={false} onError={askAgain} />;
+}
 
 export function PlaceNode({
   data,
@@ -130,20 +146,7 @@ export function PlaceNode({
           } as CSSProperties
         }
       >
-        <Handle
-          id="place-anchor"
-          type="target"
-          position={Position.Top}
-          isConnectable={false}
-          className="place-coordinate-handle place-node-pin__handle"
-        />
-        <Handle
-          id="place-anchor"
-          type="source"
-          position={Position.Bottom}
-          isConnectable={false}
-          className="place-coordinate-handle place-node-pin__handle"
-        />
+        <PlaceAnchors className="place-node-pin__handle" />
         <MapPin className="place-node-pin__mark" aria-hidden="true" />
         <span className="place-node-pin__tip" aria-hidden="true" />
         <div className="place-node-pin__label">
@@ -207,22 +210,7 @@ export function PlaceNode({
         setDisplayTransition((current) => (current === "card" ? null : current));
       }}
     >
-      <Handle
-        id="place-anchor"
-        type="target"
-        position={Position.Top}
-        isConnectable={false}
-        className="place-coordinate-handle"
-        style={placeCoordinateHandleStyle}
-      />
-      <Handle
-        id="place-anchor"
-        type="source"
-        position={Position.Bottom}
-        isConnectable={false}
-        className="place-coordinate-handle"
-        style={placeCoordinateHandleStyle}
-      />
+      <PlaceAnchors style={placeCoordinateHandleStyle} />
       <StoryNodeCard
         zoomTier={data.zoomTier}
         viewportZoom={data.zoom}
@@ -240,7 +228,7 @@ export function PlaceNode({
           // The preview is the signal: a place with a map looks different from
           // one without, without a badge or a label saying so.
           <span className="place-node__preview" aria-hidden="true">
-            <img src={data.mapPreview} alt="" draggable={false} />
+            <MapPreview key={data.mapPreview} src={data.mapPreview} />
           </span>
         ) : null}
         <StoryNodeIdentity

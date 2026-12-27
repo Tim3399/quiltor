@@ -7,6 +7,7 @@ Manuscripts using writing language `de-DE` currently have local:
 - word translation
 - spelling checks
 - grammar checks
+- style checks
 
 Selected text can be looked up. Insertion, replacement, and correction happen only after an explicit action and remain undoable.
 
@@ -32,6 +33,10 @@ Existing data in the former `data/language/` directory is migrated safely on fir
 no manual move is required.
 
 LanguageTool requires **Java 17+**. Browser spellchecking remains available without it.
+
+Under "Rules" in the **Grammar** tab spelling, punctuation, grammar and word choice can each be switched off. That applies from the next check and is stored with the world.
+
+In the writing aid's **Style** tab LanguageTool looks through a chapter for long sentences, filler words, passive voice, repetitions and stock phrases. The check runs only at the press of its button and apart from the grammar check; its marks stand in the text only while the tab is open. Under "Rules" the groups can be switched off and, where LanguageTool takes a number, the thresholds changed. Both are stored with the world. "Word lists" holds the words Quiltor should report or ignore, up to 500 per list. Quiltor finds your own words as you write, and without LanguageTool too. Percentages count per section: Quiltor checks a long text in sections of at most 20,000 characters.
 
 External LanguageTool-compatible services are only used when:
 

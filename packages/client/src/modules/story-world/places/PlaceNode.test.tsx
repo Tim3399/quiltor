@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { NodeProps } from "@xyflow/react";
 import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -452,5 +452,40 @@ describe("PlaceNode command order", () => {
     const pin = buttonLabels(true);
     expect(card.map((label) => label?.includes("anlegen"))).toEqual([false, true]);
     expect(pin.map((label) => label?.includes("anlegen"))).toEqual([false, true]);
+  });
+});
+
+describe("PlaceNode map picture", () => {
+  it("is asked for again after a refusal, and not for ever", () => {
+    vi.useFakeTimers();
+    const props = {
+      selected: false,
+      data: {
+        place: { id: "harbor", x: 0, y: 0, name: "Dämmerhafen", type: "ort", mapImageId: "m" },
+        mapPreview: "/api/map-picture",
+        measuring: false,
+        measureStart: false,
+        zoomTier: "card",
+        zoom: 1,
+      },
+    } as unknown as NodeProps<PlaceFlowNode>;
+    const { container } = render(
+      <I18nProvider>
+        <PlaceNode {...props} />
+      </I18nProvider>,
+    );
+    const picture = () => container.querySelector(".place-node__preview img") as HTMLImageElement;
+
+    let asked = picture();
+    for (let attempt = 0; attempt < 5; attempt++) {
+      fireEvent.error(asked);
+      act(() => void vi.advanceTimersByTime(16_000));
+      expect(picture(), `attempt ${attempt}`).not.toBe(asked);
+      asked = picture();
+    }
+    fireEvent.error(asked);
+    act(() => void vi.advanceTimersByTime(60_000));
+    expect(picture()).toBe(asked);
+    vi.useRealTimers();
   });
 });

@@ -1,4 +1,10 @@
-import { currentGpuState, GPU_RETURN_LIMIT_MS, type GpuState, QUICK_MS } from "./webgpu";
+import {
+  ASK_LIMIT_MS,
+  currentGpuState,
+  GPU_RETURN_LIMIT_MS,
+  type GpuState,
+  QUICK_MS,
+} from "./webgpu";
 
 // This page's GPU as the engine choice sees it (T-448): one state for every caller, so they
 // change together. A page loaded while Chromium refused the GPU would otherwise never offer the
@@ -17,12 +23,15 @@ let lastAsked = Number.NEGATIVE_INFINITY;
 let firstMissing: number | null = null;
 let watchers = 0;
 let generation = 0;
+let deadline: ReturnType<typeof setTimeout> | undefined;
 let timers: ReturnType<typeof setTimeout>[] = [];
 const listeners = new Set<() => void>();
 
 function set(next: GpuState) {
-  // Only `missing` is asked again, so nothing takes back a `ready`.
-  if (state === next) return;
+  // Only `missing` is asked again. An answer that comes after another question's takes back none
+  // of the others, least of all a `ready` (T-676).
+  const open = state === null || state === "silent" || state === "missing";
+  if (state === next || !open) return;
   state = next;
   if (next === "missing" && firstMissing === null) {
     firstMissing = performance.now();
@@ -35,14 +44,31 @@ function ask(): Promise<GpuState> {
   if (asking) return asking;
   lastAsked = performance.now();
   const page = generation;
+  const over = () => {
+    if (asking !== own) return;
+    clearTimeout(deadline);
+    asking = null;
+  };
   const answered = (found: GpuState) => {
     if (page !== generation) return found;
-    asking = null;
+    over();
     set(found);
     return state ?? found;
   };
-  asking = currentGpuState().then(answered, () => answered("missing"));
-  return asking;
+  const answer = currentGpuState().then(answered, () => answered("missing"));
+  const late = new Promise<GpuState>((resolve) => {
+    // Only a page without any answer is told `silent` (T-585), which holds nothing back: `missing`
+    // stays what it was. An answer that comes later still counts, but nobody waits for it: a lost
+    // question must not keep a page whose GPU came back from asking again (T-676).
+    deadline = setTimeout(() => {
+      over();
+      if (state === null) set("silent");
+      resolve(state ?? "silent");
+    }, ASK_LIMIT_MS);
+  });
+  const own = Promise.race([answer, late]);
+  asking = own;
+  return own;
 }
 
 /** Asks again if the GPU is missing, unless a hidden tab or a question just now makes it moot. */
@@ -112,15 +138,24 @@ export function subscribeGpu(listener: () => void): () => void {
   };
 }
 
-/** Whether this page ever had a hardware adapter; asks, or waits for the question, if unknown. */
-export async function gpuSeen(): Promise<boolean> {
+/** The state, waiting for the first answer while there is none. */
+export async function gpuAnswer(): Promise<GpuState> {
+  return state ?? ask();
+}
+
+/**
+ * Whether this page ever had a hardware adapter; asks, or waits for the question, if unknown. Null
+ * where the browser has not answered within ASK_LIMIT_MS: that is not a no (F-576-6).
+ */
+export async function gpuSeen(): Promise<boolean | null> {
   if (state === null || asking) await ask();
-  return state === "ready";
+  return state === "silent" ? null : state === "ready";
 }
 
 /** For tests: a page that has not asked yet. */
 export function forgetGpuPage(): void {
   clear();
+  clearTimeout(deadline);
   if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVisible);
   // A watch of the page before ends without counting against this one.
   generation += 1;

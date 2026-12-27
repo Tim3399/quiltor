@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+from quiltor.infrastructure.no_redirect import NoRedirect
 from quiltor.modules.identity.auth import (
     PENDING_LOGIN_TTL,
     SESSION_TTL,
@@ -127,17 +128,12 @@ def _rejection_code(error: urllib.error.HTTPError) -> str:
     return code
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
 class UrllibJsonTransport:
     """Certificate-verifying JSON transport with bounded, non-leaky errors."""
 
     def __init__(self) -> None:
         self._opener = urllib.request.build_opener(
-            _NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context())
+            NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context())
         )
 
     def request(
@@ -597,7 +593,15 @@ class StdlibIdentityGateway:
             if key not in self._sessions:
                 self._owner_sessions.pop(owner, None)
 
-    def create_session(self, sub: str, email: str, name: str, *, ttl: float | None = None) -> str:
+    def create_session(
+        self,
+        sub: str,
+        email: str,
+        name: str,
+        *,
+        ttl: float | None = None,
+        render_world: str | None = None,
+    ) -> str:
         if not isinstance(sub, str) or not sub or len(sub) > 255:
             raise ValueError("Invalid session subject.")
         session_id = self._token_factory(32)
@@ -618,6 +622,7 @@ class StdlibIdentityGateway:
                 sub=sub,
                 email=email,
                 name=name,
+                render_world=render_world,
                 created_at=now,
                 expires_at=now + lifetime,
                 session_id=session_id,

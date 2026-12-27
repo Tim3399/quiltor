@@ -198,6 +198,18 @@ describe("StoryboardSearchPanel", () => {
       expect(
         screen.getByRole("button", { name: "Ada Lovelace auf dem Storyboard platzieren" }),
       ).toBeVisible();
+      // Its heading says that the group is open and cannot be folded now (T-197).
+      const heading = screen.getByRole("button", { name: /^Figur/ });
+      expect(heading).toHaveAttribute("aria-expanded", "true");
+      expect(heading).toHaveAttribute("aria-disabled", "true");
+      expect(heading).toHaveAccessibleDescription(
+        "Während der Suche bleiben alle Gruppen aufgeklappt.",
+      );
+      fireEvent.click(heading);
+      expect(localStorage.getItem(collapsedKey("welt-a"))).toBe(`["person"]`);
+      cleanup();
+      renderPanel("welt-a");
+      expect(screen.getByRole("button", { name: /^Figur/ })).not.toHaveAttribute("aria-disabled");
     });
   });
 });

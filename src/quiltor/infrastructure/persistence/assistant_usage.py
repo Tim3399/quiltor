@@ -57,11 +57,12 @@ from __future__ import annotations
 import calendar
 import sqlite3
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
+from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
 from quiltor.modules.assistant.usage_cost import UsageTokens
 from quiltor.modules.assistant.usage_meter import USAGE_UNAVAILABLE, UsageRefused
@@ -270,25 +271,8 @@ class AssistantUsageLedger:
 
     # -- connection and schema ------------------------------------------------------------
 
-    def _connect(self) -> sqlite3.Connection:
-        conn = sqlite3.connect(self.path, timeout=15)
-        conn.row_factory = sqlite3.Row
-        try:
-            conn.execute("PRAGMA journal_mode = WAL")
-            conn.execute("PRAGMA synchronous = FULL")
-        except sqlite3.Error:
-            conn.close()
-            raise
-        return conn
-
-    @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        conn = self._connect()
-        try:
-            with conn:
-                yield conn
-        finally:
-            conn.close()
+    def _connection(self) -> AbstractContextManager[sqlite3.Connection]:
+        return connection(self.path)
 
     def _migrate(self) -> None:
         with self._connection() as conn:

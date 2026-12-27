@@ -1,6 +1,7 @@
+export { GRAPH_EDGE_COLORS, type GraphEdgeColor } from "../../shared";
 export * from "./cardPresentation";
 export * from "./connectionModel";
-export * from "./edgeColor";
+export * from "./edgeAppearanceLabels";
 export * from "./edgeLabelPlacement";
 export * from "./edgeLineStyle";
 export * from "./edgePresentation";
@@ -9,7 +10,8 @@ export * from "./GraphEdgeInspector";
 export * from "./GraphEdgeLineStyleSelect";
 export * from "./GraphRelationshipEdge";
 export * from "./GraphViewportChrome";
-export * from "./minimapFit";
 export * from "./keyboard";
 export * from "./measuredNodes";
+export * from "./minimapCornerFit";
+export * from "./minimapFit";
 export * from "./useArrangementLock";

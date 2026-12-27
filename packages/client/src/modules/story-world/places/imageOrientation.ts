@@ -128,7 +128,7 @@ function readTiff(bytes: Uint8Array, start: number, end: number): ExifOrientatio
   return null;
 }
 
-function ascii(bytes: Uint8Array, offset: number, expected: string): boolean {
+export function ascii(bytes: Uint8Array, offset: number, expected: string): boolean {
   return [...expected].every(
     (character, index) => bytes[offset + index] === character.charCodeAt(0),
   );

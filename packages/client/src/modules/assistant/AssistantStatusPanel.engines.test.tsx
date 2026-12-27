@@ -185,6 +185,7 @@ describe("the product's browser engine on a hosted server (D-T-275-F1)", () => {
   });
 
   it("without the premium role and without WebGPU says why neither engine can run", async () => {
+    vi.stubGlobal("isSecureContext", true);
     slots.product = true;
     vi.stubGlobal("navigator", {});
     renderPanel({ clientAi: true, multiUser: true }, false);
@@ -203,6 +204,19 @@ describe("the product's browser engine on a hosted server (D-T-275-F1)", () => {
         "Der KI-Assistent auf diesem Server steht nur mit Premium-Berechtigung zur Verfügung.",
       ),
     ).not.toBeInTheDocument();
+  });
+
+  it("names the missing https, not the browser, outside a secure context (T-685)", async () => {
+    vi.stubGlobal("isSecureContext", false);
+    renderPanel({ multiUser: true, clientAi: true });
+    await settle();
+
+    expect(
+      screen.getByText(
+        "Die KI im Browser braucht eine Verbindung über https. Rufe Quiltor über https auf, dann kann ein Browser mit WebGPU sie ausführen.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(NO_WEBGPU)).not.toBeInTheDocument();
   });
 
   it("on a computer of one's own there is no WebGPU note, only the computer", async () => {

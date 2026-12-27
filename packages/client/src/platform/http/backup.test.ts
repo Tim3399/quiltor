@@ -23,6 +23,18 @@ const savedStatus = {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("backup HTTP port", () => {
+  it("asks for the login pages in the language of the interface (T-227)", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(response({ ok: true }));
+    vi.stubGlobal("fetch", fetchMock);
+    localStorage.setItem("quiltor-interface-language", "en");
+    try {
+      await createBackupHttpGateway(createHttpApplicationState()).beginLogin();
+    } finally {
+      localStorage.clear();
+    }
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("/api/backup/login?ui_locales=en");
+  });
+
   it("preserves exact POST requests for selected and unselected worlds", async () => {
     const cases = [
       {
@@ -40,7 +52,7 @@ describe("backup HTTP port", () => {
         name: "begin login",
         invoke: (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.beginLogin(),
         response: { ok: true, authorizeUrl: "https://login.example.test" },
-        url: "/api/backup/login",
+        url: "/api/backup/login?ui_locales=de",
         body: () => "{}",
       },
       {
@@ -75,7 +87,7 @@ describe("backup HTTP port", () => {
 
         const query =
           worldId && (requestCase.name === "begin login" || requestCase.name === "sign out")
-            ? `?world=${encodeURIComponent(worldId)}`
+            ? `${requestCase.url.includes("?") ? "&" : "?"}world=${encodeURIComponent(worldId)}`
             : "";
         expect(fetchMock.mock.calls, requestCase.name).toStrictEqual([
           [
@@ -129,7 +141,7 @@ describe("backup HTTP port", () => {
     expect(fetchMock.mock.calls.map(([url]) => url)).toEqual([
       `/api/backup?world=${WORLD_ID}`,
       `/api/backup/login?world=${WORLD_ID}`,
-      `/api/backup/login?world=${WORLD_ID}`,
+      `/api/backup/login?ui_locales=de&world=${WORLD_ID}`,
       `/api/backup/logout?world=${WORLD_ID}`,
       `/api/backups?world=${WORLD_ID}`,
     ]);
@@ -296,6 +308,20 @@ describe("backup HTTP port", () => {
     const dropped = await backup.location();
     expect(dropped.storage).not.toHaveProperty("intervalSeconds");
     expect(dropped.storage).not.toHaveProperty("keep");
+  });
+
+  it("rejects a storage location that is not the application host's", async () => {
+    const storage = {
+      databasePath: "/quiltor/world.sqlite3",
+      backupDirectory: "/quiltor/backups",
+      lastSuccessfulBackup: null,
+      scope: "this-device",
+      canOpenFolder: false,
+    };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response({ ok: true, storage })));
+    const backup = createBackupHttpGateway(createHttpApplicationState());
+
+    await expect(backup.location()).rejects.toMatchObject({ code: "invalid_response" });
   });
 
   it("rejects malformed storage and preview success payloads", async () => {

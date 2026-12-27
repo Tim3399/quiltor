@@ -29,7 +29,7 @@ export function timelineMomentUsageText(
     {
       count: chapterReferences.length,
       chapters: chapterReferences
-        .map((chapter) => `„${chapter.title || t("untitled")}“`)
+        .map((chapter) => t("quotedText", { text: chapter.title || t("untitled") }))
         .join(", "),
     },
   );

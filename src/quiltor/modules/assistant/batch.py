@@ -15,6 +15,7 @@ from quiltor.modules.assistant.extraction_run import (
     missing_trace,
     partial_reply,
 )
+from quiltor.modules.assistant.kept_parts import KeptParts
 from quiltor.modules.assistant.ports import AssistantProgressStore, InferenceUnavailableError
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, UNTITLED_CHAPTER
 
@@ -24,6 +25,12 @@ from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, UNTITL
 # -- a fixed "N chapters per call" would just be a smaller version of the same fragile
 # constant this whole feature exists to get away from.
 BATCH_GROUP_TOKEN_BUDGET = 3500
+
+
+def reads_in_groups(run_batches: bool, chapter_ids: list[str] | None, mode: str) -> bool:
+    """Whether a request is taken group by group. Naming chapters makes a chat one call, also
+    with `runBatches`; an extraction is always taken in parts."""
+    return run_batches and (not chapter_ids or mode == "world_extraction")
 
 
 def estimate_batch_seconds(chapter_count: int, factor: float = 1.0) -> float:
@@ -140,8 +147,8 @@ def without_open_candidates(result: dict[str, Any], open_ids: set[str]) -> dict[
     ambiguous proposals' candidates.
 
     Earlier proposals stay folded into the next part's world, so the same name resolves to the
-    open proposal instead of becoming a second card with the same tempId (F-344-12). Only as a
-    candidate of another ambiguous mention it is wrong: it is not an element yet (F-344-10).
+    open proposal instead of becoming a second card (F-344-12). Only as a candidate of
+    another ambiguous mention it is wrong: it is not an element yet (F-344-10).
     """
 
     if not open_ids:
@@ -326,6 +333,7 @@ def run_batches(
     identity: str,
     count_tokens: Callable[[str], int],
     should_stop: Callable[[], bool] | None = None,
+    kept: KeptParts | None = None,
 ) -> dict[str, Any]:
     """Run an explicitly approved broad request through token-budgeted groups.
 
@@ -333,7 +341,7 @@ def run_batches(
     batching policy independent from process lifecycle and inference infrastructure.
     """
     # One state for the whole extraction (T-416); chat groups fail as a whole, as before.
-    run = ExtractionRun() if mode == "world_extraction" else None
+    run = ExtractionRun(kept=kept) if mode == "world_extraction" else None
     chapters = scoped_chapters(manuscript, chapter_ids)
     groups = _group_chapters_by_budget(
         chapters,
@@ -389,7 +397,6 @@ def run_batches(
                 run.skip(manuscript, group)
                 continue
             group_titles = ", ".join(titles[cid] for cid in group)
-            label = f"Kapitel {index}/{len(groups)}: {group_titles}"
             count.open_group(group_titles)
             merged_figures = _merge_accumulated(figures, accumulated)
 
@@ -424,7 +431,7 @@ def run_batches(
                     if isinstance(item, dict) and str(item.get("id")) not in known_ids
                 )
                 if result.get("message"):
-                    notes.append(f"{label}: {result['message']}")
+                    notes.append(f"{group_titles}: {result['message']}")
                 trace.extend(
                     [
                         {
@@ -462,7 +469,7 @@ def run_batches(
             accumulated.extend(proposals)
             earlier.append(result)
             if result.get("message"):
-                notes.append(f"{label}: {result['message']}")
+                notes.append(f"{group_titles}: {result['message']}")
             # The parts a chapter of this group was taken in, and what each carried (T-330).
             trace.extend(
                 step

@@ -18,14 +18,14 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.infrastructure.platform import process_presence as presence
 from quiltor.infrastructure.platform.process_presence import ProcessPresence, start_lock
-from quiltor.modules.assistant.jobs import AssistantJobRunner
+from quiltor.modules.assistant.jobs import LOOK_FOR_ENDED_SECONDS, AssistantJobRunner
 from tests.python.narrowing import present
 from tests.python.test_two_processes import HOLD_START_LOCK, ROOT, TwoProcessTestCase
 
@@ -49,6 +49,22 @@ job = store.claim_next_server()
 print(job["id"], me.name, flush=True)
 time.sleep(600)
 """.replace("WORLD_ID", WORLD)
+
+# A neighbour that joins like a server and holds a port, and does nothing else.
+PORT_HOLDER = """
+import socket, sys, time
+from pathlib import Path
+from quiltor.infrastructure.platform.process_presence import ProcessPresence, start_lock
+data = Path(sys.argv[1])
+with start_lock(data) as held:
+    me = ProcessPresence(data)
+    me.join(held)
+server = socket.socket()
+server.bind(("127.0.0.1", 0))
+server.listen()
+print(server.getsockname()[1], flush=True)
+time.sleep(600)
+"""
 
 
 def row(store: AssistantJobStore, job_id: str) -> dict[str, Any]:
@@ -415,6 +431,63 @@ class FileTests(unittest.TestCase):
             if holder.stdout:
                 holder.stdout.close()
 
+    def test_a_look_beside_a_start_under_way_does_not_wait_for_it(self):
+        # T-464: the running process looks again half a minute later instead.
+        dead = self.dead()
+        me = self.joined()
+        released: list[str] = []
+        waits: list[float] = []
+
+        def held(_descriptor: int, seconds: float, *_: Any) -> bool:
+            waits.append(seconds)
+            return False
+
+        with patch.object(presence, "_wait_for_lock", held):
+            me.release_ended(released.append, seconds=0)
+        self.assertEqual((waits, released), ([0], []))
+        me.release_ended(released.append, seconds=0)
+        self.assertEqual(released, ["d" * 32])
+        self.assertFalse(dead.exists())
+
+    def test_a_running_process_frees_the_job_of_a_neighbour_that_ends_later(self):
+        me = self.joined()
+        now = [1000.0]
+        store = AssistantJobStore(self.data / "assistant-jobs.sqlite3")
+        runner = AssistantJobRunner(
+            MagicMock(),
+            store_factory=lambda: store,
+            interaction_logger=MagicMock(),
+            world_access=MagicMock(),
+            structured_logger=MagicMock(),
+            metrics=MagicMock(),
+            clock=lambda: now[0],
+        )
+        runner.runner = me.name
+        runner.recover_on_start = False
+        runner.look_for_ended = lambda: me.release_ended(runner.release_runner, seconds=0)
+        self.addCleanup(runner.close)
+        runner.start()
+        # The neighbour claims a browser's job after this one's start, and is gone.
+        neighbour = AssistantJobStore(self.data / "assistant-jobs.sqlite3")
+        neighbour.runner = "d" * 32
+        with patch.object(store, "claim_next_client", return_value=None):
+            job, _ = neighbour.submit(
+                owner_sub="konto-a",
+                world_id=WORLD,
+                idempotency_key="k",
+                intent={},
+                execution={},
+                engine_kind="webllm",
+            )
+            present(neighbour.claim_next_client())
+            dead = self.dead()
+            now[0] += LOOK_FOR_ENDED_SECONDS
+            deadline = time.monotonic() + 10
+            while dead.exists() and time.monotonic() < deadline:
+                time.sleep(0.02)
+        self.assertEqual(row(store, job["id"])["error_type"], "client_unavailable")
+        self.assertFalse(dead.exists())
+
     def test_its_own_file_is_never_released_even_where_its_lock_looks_free(self):
         # A POSIX lock belongs to the process, so its own file looks free to it there.
         me = self.joined()
@@ -462,6 +535,18 @@ class NeighbourProcessTests(TwoProcessTestCase):
         job, name = present(process.stdout).readline().split()
         return process, job, name
 
+    def port_holder(self) -> tuple[subprocess.Popen[str], int]:
+        process = subprocess.Popen(
+            [sys.executable, "-c", PORT_HOLDER, str(self.home / "data")],
+            cwd=ROOT,
+            env=self.environment(),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            text=True,
+        )
+        self.processes.append(process)
+        return process, int(present(process.stdout).readline())
+
     def end(self, process: subprocess.Popen[str]) -> None:
         process.kill()
         process.wait(timeout=20)
@@ -495,9 +580,10 @@ class NeighbourProcessTests(TwoProcessTestCase):
 
     def test_a_start_refused_its_port_in_between_leaves_the_job_to_the_next_start(self):
         claimer, job, name = self.claimer("2")
-        living = self.started()
+        # No server: a living one would give the job back itself half a minute later (T-464).
+        _, port = self.port_holder()
         self.end(claimer)
-        refused = self.start(living.port)
+        refused = self.start(port)
         self.assertEqual(refused.process.wait(timeout=60), 1, refused.text())
         self.assertEqual(row(self.store(), job)["status"], "running")
         self.assertTrue((self.home / "data" / presence.DIRECTORY / f"{name}.lock").exists())

@@ -1,9 +1,10 @@
 import {
-  forwardRef,
   type ButtonHTMLAttributes,
+  forwardRef,
   type MouseEventHandler,
   type ReactNode,
 } from "react";
+import { classNames } from "../../internal/classNames";
 import "./SelectionCard.css";
 
 type SelectionCardActionSlotProps =
@@ -40,10 +41,6 @@ export type SelectionCardProps = Omit<
   className?: string;
   onSelect: MouseEventHandler<HTMLButtonElement>;
 } & SelectionCardActionSlotProps;
-
-function classNames(...names: Array<string | false | null | undefined>) {
-  return names.filter(Boolean).join(" ");
-}
 
 /**
  * A spacious, single-purpose selection action with optional independent trailing actions.

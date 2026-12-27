@@ -104,7 +104,7 @@ class DocxParserTests(unittest.TestCase):
                 {"from": 6, "to": 13, "kind": "italic"},
             ),
         )
-        self.assertEqual((parsed.source_words, parsed.source_paragraphs), (9, 4))
+        self.assertEqual((parsed.source_words, parsed.source_paragraphs), (10, 4))
 
     def test_reports_frozen_loss_warnings_and_fails_closed_on_tables(self):
         warning_body = (

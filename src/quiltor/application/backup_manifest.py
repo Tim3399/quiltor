@@ -23,6 +23,9 @@ DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 WORLD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CREATED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})?$")
 ENCODED_PATH_TOKEN_RE = re.compile(r"%(?:2e|2f|5c)", re.IGNORECASE)
+# The whole run before "2e", "2f" or "5c": "%%2e" is a token again once one "%" is gone. The
+# look behind starts a match at a run's first "%" only, which keeps the search linear.
+_PERCENT_BEFORE_TOKEN_RE = re.compile(r"(?<!%)%+(?=2e|2f|5c)", re.IGNORECASE)
 
 MANIFEST_FIELDS = frozenset(
     {"format", "encryption", "created", "world", "title", "message", "parent", "files", "id"}
@@ -50,6 +53,7 @@ _WINDOWS_RESERVED = frozenset(
     }
 )
 _CONFUSABLE_SEPARATORS = frozenset({"\u2044", "\u2215", "\u29f8", "\ufe68", "\uff0f", "\uff3c"})
+_UNPORTABLE_CHARACTERS = _CONFUSABLE_SEPARATORS | frozenset('<>:"/\\|?*')
 
 
 class BackupContractError(ValueError):
@@ -204,13 +208,28 @@ def _validate_logical_path(path: object) -> str:
         or not filename.casefold().endswith(".md")
         or len(filename.encode("utf-8")) > MAX_FILENAME_BYTES
         or any(ord(character) < 32 for character in filename)
-        or any(character in '<>:"|?*' for character in filename)
-        or any(character in _CONFUSABLE_SEPARATORS for character in filename)
+        or any(character in _UNPORTABLE_CHARACTERS for character in filename)
     ):
         raise _invalid()
     if filename.split(".", 1)[0].casefold() in _WINDOWS_RESERVED:
         raise _invalid()
     return path
+
+
+def portable_name(name: str, max_bytes: int | None = None) -> str:
+    """`name` without what `_validate_logical_path` refuses in a part of a file name, at most
+    `max_bytes` long. Whoever makes a file that a version takes along names it with this."""
+    name = "".join(
+        character
+        for character in name
+        if ord(character) >= 32 and character not in _UNPORTABLE_CHARACTERS
+    )
+    # After the removals: one between a letter and a combining mark kept the two apart.
+    name = unicodedata.normalize("NFC", name)
+    name = _PERCENT_BEFORE_TOKEN_RE.sub("", name)
+    if max_bytes is not None:
+        name = name.encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
+    return name
 
 
 def _descriptor(path: str, value: object, format_version: int) -> ManifestFile:
@@ -316,6 +335,41 @@ class ManifestFileDescriptor(TypedDict):
     size: int
 
 
+def version_file_paths(directory: str, filenames: Iterable[str]) -> tuple[dict[str, str], int]:
+    """The paths a version keeps the files of one text folder under, each with its name on the
+    disk, and how many it has to leave out (N3-F3).
+
+    Whoever makes a file there chooses its name: Finder stores "für" decomposed, which a version
+    refuses. Such a file goes under its composed name; one whose name is refused even then is
+    left out, so that one file never keeps the whole world from being kept. Of two names that
+    only differ in composition or case, the already composed one keeps the name.
+    """
+
+    kept: dict[str, str] = {}
+    taken: set[str] = set()
+    left_out = 0
+    composed_first = sorted(
+        filenames, key=lambda name: (unicodedata.normalize("NFC", name) != name, name)
+    )
+    for filename in composed_first:
+        composed = unicodedata.normalize("NFC", filename)
+        stem, suffix = composed[:-3], composed[-3:]
+        candidate, attempt = composed, 1
+        while True:
+            try:
+                path = _validate_logical_path(f"{directory}/{candidate}")
+            except (BackupContractError, UnicodeError):
+                left_out += 1
+                break
+            if path.casefold() not in taken:
+                taken.add(path.casefold())
+                kept[path] = filename
+                break
+            attempt += 1
+            candidate = f"{stem} ({attempt}){suffix}"
+    return kept, left_out
+
+
 def build_manifest_files(
     files: Iterable[tuple[str, bytes]],
 ) -> dict[str, ManifestFileDescriptor]:
@@ -355,7 +409,9 @@ __all__ = [
     "ValidatedBackupManifest",
     "build_manifest_files",
     "manifest_identifier",
+    "portable_name",
     "strict_json_loads",
     "validate_manifest",
     "verify_blob",
+    "version_file_paths",
 ]

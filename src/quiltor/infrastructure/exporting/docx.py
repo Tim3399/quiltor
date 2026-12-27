@@ -12,8 +12,8 @@ from xml.sax.saxutils import escape, quoteattr
 from quiltor.application.manuscript_export import (
     ExportLimitExceeded,
     InvalidExportContent,
-    word_count,
 )
+from quiltor.domain.white_space import word_count
 from quiltor.infrastructure.exporting._manuscript import (
     ExportChapter,
     formatted_runs,

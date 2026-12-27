@@ -84,6 +84,7 @@ test.describe("create and import whose answer is lost", () => {
   });
 
   test("asking again for an import gives the world the first request made", async ({ page }) => {
+    // world: worlds are counted by a unique title.
     const source = await createTestWorld(page, `Quelle ${crypto.randomUUID()}`);
     const archive = Buffer.from(
       await (await page.request.get(`/api/project-transfer/export?world=${source.id}`)).body(),
@@ -109,6 +110,7 @@ test.describe("create and import whose answer is lost", () => {
   });
 
   test("importing the same file again later is a second copy", async ({ page }) => {
+    // world: worlds are counted by a unique title.
     const source = await createTestWorld(page, `Quelle ${crypto.randomUUID()}`);
     const archive = Buffer.from(
       await (await page.request.get(`/api/project-transfer/export?world=${source.id}`)).body(),
@@ -148,6 +150,7 @@ test.describe("create and import whose answer is lost", () => {
   test("a world the author trashed meanwhile does not come back as the answer to a project import", async ({
     page,
   }) => {
+    // world: worlds are counted by a unique title.
     const source = await createTestWorld(page, `Quelle ${crypto.randomUUID()}`);
     const archive = Buffer.from(
       await (await page.request.get(`/api/project-transfer/export?world=${source.id}`)).body(),

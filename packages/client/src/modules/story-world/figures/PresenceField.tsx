@@ -43,10 +43,9 @@ export function PresenceField({
     -1,
   );
   const fieldLabel = activeMomentId
-    ? t("placeSinceMoment").replace(
-        "{title}",
-        timeline.find((moment) => moment.id === activeMomentId)?.title ?? "",
-      )
+    ? t("placeSinceMoment", {
+        title: timeline.find((moment) => moment.id === activeMomentId)?.title ?? "",
+      })
     : t("placeInitial");
   return (
     <div className="presence-field-group">
@@ -98,7 +97,7 @@ export function PresenceField({
                     key={`gap-${stop.momentId ?? "base"}`}
                     className="presence-journey-duration"
                   >
-                    {stopDateDiff(stops[index - 1], stop, timeline, state.timeSystem).label}
+                    {stopDateDiff(stops[index - 1], stop, timeline, t, state.timeSystem).label}
                   </small>,
                   button,
                 ]

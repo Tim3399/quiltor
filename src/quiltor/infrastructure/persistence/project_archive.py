@@ -448,7 +448,7 @@ def _validate_manifest(value: Any) -> dict[str, Any]:
         for kind in ("manuscript", "figures", "storyboards"):
             if isinstance(documents[kind], dict) and "revision" in documents[kind]:
                 raise InvalidProjectArchive("Transferred documents must not contain revisions.")
-            decoded[kind] = decode_document_v1(kind, documents[kind]).payload
+            decoded[kind] = decode_document_v1(kind, documents[kind], stored=True).payload
     except InvalidDocumentWireV1 as error:
         raise InvalidProjectArchive("A transferred document is invalid.") from error
     issue = story_time_anchor_issue(decoded["manuscript"], decoded["figures"])

@@ -1,5 +1,7 @@
 import type { Page } from "@playwright/test";
-import { createTestWorld, expect, test } from "./support/world-fixture";
+import { WORLD } from "../world/ids.generated";
+import { seedExampleWorld } from "./support/example-world";
+import { expect, test } from "./support/world-fixture";
 
 /**
  * T-454: the text the owner renders comes back to the editor one render later. A key that
@@ -19,10 +21,19 @@ async function delayRenders(page: Page, milliseconds: number) {
 }
 
 async function openChapter(page: Page, title: string) {
-  const world = await createTestWorld(page, title);
+  const world = await seedExampleWorld(page, { include: ["base", "edge"], title, open: false });
   await page.goto(`/?world=${world.id}`);
   const editor = page.getByLabel("Kapiteltext");
   await editor.waitFor();
+  // The test types into a chapter without text: the check part's empty one.
+  const row = page.locator(".binder-chapter-select", { hasText: world.text("ch.x-empty.title") });
+  if (!(await row.isVisible())) {
+    await page.getByRole("button", { name: "Kapitel", exact: true }).click();
+  }
+  await row.click();
+  // An empty editor's text is its placeholder; the title says it is the right chapter.
+  await expect(page.getByLabel("Kapiteltitel")).toHaveValue(world.text("ch.x-empty.title"));
+  await expect(editor).toHaveText("Schreib los …");
   return { world, editor };
 }
 
@@ -41,7 +52,10 @@ type StoredChapter = {
 
 async function stored(page: Page, worldId: string) {
   const response = await page.request.get(`/api/manuscript?world=${worldId}`);
-  return (await response.json()).payload.chapters[0] as StoredChapter;
+  const { chapters } = (await response.json()).payload;
+  return chapters.find(
+    (chapter: { id: string }) => chapter.id === WORLD.chapters.xEmptyChapter,
+  ) as StoredChapter;
 }
 
 test("typing through late renders loses and moves nothing, in the editor and on the server", async ({

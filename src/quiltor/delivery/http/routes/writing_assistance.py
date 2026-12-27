@@ -6,6 +6,8 @@ import re
 import threading
 import time
 from collections import defaultdict, deque
+from collections.abc import Callable
+from typing import Any
 
 from quiltor.application.errors import ApplicationError, RequestInvalid
 from quiltor.delivery.http import errors as http_errors
@@ -26,13 +28,15 @@ GRAMMAR_RATE_WINDOW_SECONDS = 60.0
 # other's place (F-268-28). The id is only a key, never a credential: anything that is not a
 # short token falls back to the session's one anonymous key, without an error.
 GRAMMAR_TAB_HEADER = "X-Quiltor-Tab"
+# What a check asks of the writing assistance: (app, language, text, payload) -> answer.
+_Run = Callable[[Any, str, str, dict], dict]
 _TAB_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
-def grammar_key(session_key: str, tab: str | None) -> str:
-    """The key under which only the newest check counts: the session and the tab."""
+def grammar_key(session_key: str, tab: str | None, kind: str = "") -> str:
+    """The key under which only the newest check counts: the session, the tab and the kind."""
     tab = (tab or "").strip()
-    return f"{session_key}\n{tab if _TAB_ID.fullmatch(tab) else ''}"
+    return f"{session_key}\n{tab if _TAB_ID.fullmatch(tab) else ''}\n{kind}"
 
 
 class GrammarSlot:
@@ -150,6 +154,17 @@ def lookup(handler, request: Request, app) -> None:
 
 @save("/api/writing-assistance/check")
 def check(handler, request: Request, app) -> None:
+    _run_check(handler, request, app, _grammar)
+
+
+@save("/api/writing-assistance/style")
+def check_style(handler, request: Request, app) -> None:
+    # The same LanguageTool, so the same places and the same rate as the grammar check. The key is
+    # its own: a style run and a grammar check of one tab do not replace each other.
+    _run_check(handler, request, app, _style, kind="style")
+
+
+def _run_check(handler, request: Request, app, run: _Run, kind: str = "") -> None:
     # Only a shared (hosted) server has someone to protect; locally the one user is not
     # throttled. Taken before the body is read, so a refused call costs no parsing.
     limited = not getattr(app, "installable", True)
@@ -157,14 +172,14 @@ def check(handler, request: Request, app) -> None:
     if limited:
         session = request.session
         tab = handler.headers.get(GRAMMAR_TAB_HEADER)
-        key = grammar_key(session.session_id or session.sub, tab)
+        key = grammar_key(session.session_id or session.sub, tab, kind)
         granted = grammar_limiter.acquire(session.sub, key)
         if isinstance(granted, int):
             handler._discard_unread_body()
             return _rate_limited(handler, granted)
         slot = granted
     try:
-        _check(handler, app, slot)
+        _check(handler, app, run, slot)
     finally:
         if slot is not None:
             grammar_limiter.release(slot)
@@ -182,15 +197,28 @@ def _superseded(handler) -> None:
     handler.send_json(error.payload(), error.status)
 
 
-def _check(handler, app, slot: GrammarSlot | None = None) -> None:
+def _grammar(app, language: str, text: str, payload: dict) -> dict:
+    words = payload.get("customWords", [])
+    groups_off = payload.get("groupsOff", [])
+    if not isinstance(words, list):
+        raise RequestInvalid("invalid project dictionary")
+    if not isinstance(groups_off, list):
+        raise RequestInvalid("invalid grammar check")
+    return app.writing_assistance.check(language, text, words[:5000], groups_off)
+
+
+def _style(app, language: str, text: str, payload: dict) -> dict:
+    groups_off = payload.get("groupsOff", [])
+    thresholds = payload.get("thresholds", {})
+    if not isinstance(groups_off, list) or not isinstance(thresholds, dict):
+        raise RequestInvalid("invalid style check")
+    return app.writing_assistance.check_style(language, text, groups_off, thresholds)
+
+
+def _check(handler, app, run: _Run, slot: GrammarSlot | None) -> None:
     try:
         payload = json_object(handler._read_json_body())
-        words = payload.get("customWords", [])
-        if not isinstance(words, list):
-            raise RequestInvalid("invalid project dictionary")
-        result = app.writing_assistance.check(
-            str(payload.get("language", "")), str(payload.get("text", "")), words[:5000]
-        )
+        result = run(app, str(payload.get("language", "")), str(payload.get("text", "")), payload)
         if slot is not None and slot.superseded:
             # A newer check of this tab took the place; this answer is stale. Say so with a
             # code of its own rather than hand back text the editor has moved past.

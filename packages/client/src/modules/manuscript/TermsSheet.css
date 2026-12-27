@@ -12,29 +12,6 @@
   font-size: var(--font-size-body-compact);
 }
 
-.add-term {
-  width: 100%;
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: var(--space-6);
-}
-
-.add-term__field {
-  min-width: 0;
-  margin: 0;
-}
-
-.add-term__input {
-  width: 100%;
-  min-width: 0;
-}
-
-.add-term__button {
-  flex: none;
-}
-
 /* Two sheets carry this list: the author's own terms here, and the figures and places in
    ElementsSheet.tsx. Both show the same kind of list -- one you switch on and off or remove
    from -- and should feel the same as well. */

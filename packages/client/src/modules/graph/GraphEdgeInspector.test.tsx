@@ -56,6 +56,32 @@ function renderInspector(overrides: Partial<ComponentProps<typeof GraphEdgeInspe
 }
 
 describe("GraphEdgeInspector", () => {
+  it("offers the two ends as a button only where it leads to the edge", () => {
+    const onOpen = vi.fn();
+    renderInspector({ onOpen, openLabel: "Open on the board" });
+
+    // What it does is in the name; sighted readers get it on focus, hover and touch.
+    const entry = screen.getByRole("button", { name: "Ada ↔ Bela, Open on the board" });
+    // The name says the action; a description would say it a second time.
+    expect(entry).not.toHaveAccessibleDescription();
+    expect(entry).toHaveTextContent("Ada ↔ Bela");
+    expect(entry).not.toHaveAttribute("title");
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.focus(entry);
+    expect(screen.getByRole("tooltip")).toHaveTextContent("Open on the board");
+    fireEvent.blur(entry);
+    expect(screen.queryByRole("tooltip")).not.toBeInTheDocument();
+    fireEvent.pointerDown(entry, { pointerType: "touch" });
+    expect(screen.getByRole("tooltip")).toBeVisible();
+    fireEvent.click(entry);
+    expect(onOpen).toHaveBeenCalledWith(entry);
+
+    cleanup();
+    renderInspector();
+    expect(screen.queryByRole("button", { name: /Ada ↔ Bela/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Relationship" })).not.toHaveAttribute("tabindex");
+  });
+
   it("edits the shared label and direction language", () => {
     const callbacks = renderInspector();
 
