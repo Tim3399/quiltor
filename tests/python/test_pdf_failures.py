@@ -294,12 +294,16 @@ class HangingRendererTests(unittest.TestCase):
 
 # Stands in for Playwright beside the real render script: a page that never gets ready, so
 # every wait ends at the timeout it was given, or at Playwright's own 30 s without one. It
-# either does not load, or loads and never says that the book is laid out.
+# either does not load, or loads after a while and never says that the book is laid out. The
+# closed browser leaves the timeout of the last wait.
 NEVER_READY_PLAYWRIGHT = """
 import { writeFileSync } from "node:fs";
+const passed = (ms) => new Promise((done) => setTimeout(done, ms));
+let given;
 const wait = async (step, { timeout = 30_000 } = {}) => {
-  if (process.env.STUCK_AT !== step) return;
-  await new Promise((done) => setTimeout(done, timeout));
+  given = timeout;
+  if (process.env.STUCK_AT !== step) return passed(300);
+  await passed(timeout);
   throw new Error(`page.${step}: Timeout ${timeout}ms exceeded.`);
 };
 const page = {
@@ -309,7 +313,7 @@ const page = {
 export const chromium = {
   launch: async () => ({
     newPage: async () => page,
-    close: async () => writeFileSync(process.env.CLOSED_FILE, "closed"),
+    close: async () => writeFileSync(process.env.CLOSED_FILE, String(given)),
   }),
 };
 """
@@ -349,6 +353,8 @@ class ScriptDeadlineTests(unittest.TestCase):
                     self.assertEqual(caught.exception.category, "timeout")
                     self.assertEqual(caught.exception.exit_code, 1, "the server ended the script")
                     self.assertTrue(closed.is_file(), "the browser was not closed")
+            # Both waits share the script's second: the page's loading is off the second one's time.
+            self.assertLess(int(closed.read_text(encoding="utf-8")), 1000)
 
 
 if __name__ == "__main__":
