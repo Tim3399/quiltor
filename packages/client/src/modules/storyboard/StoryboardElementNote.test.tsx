@@ -148,3 +148,53 @@ describe("a Storyboard reference card and its element's note (T-177)", () => {
     expect(two.state.selection.main.head).toBe(2);
   });
 });
+
+describe("the title of a reference or storyboard card", () => {
+  const board = (label: string | undefined, boardTitle: string): StoryboardFlowNodeData => ({
+    ...data(card("s1", "b1"), null),
+    item: {
+      id: "s1",
+      boardId: "b1",
+      kind: "storyboard",
+      x: 0,
+      y: 0,
+      label,
+      target: { kind: "storyboard", id: "b2" },
+    },
+    cardKind: "storyboard",
+    boardTitle,
+  });
+  const titles = (container: HTMLElement) =>
+    [...container.querySelectorAll(".storyboard-node__title")].map((title) => [
+      title.textContent,
+      title.getAttribute("title"),
+    ]);
+
+  it("can be read whole from its tooltip", () => {
+    const { container } = renderCards([data(card("a", "b1"), note("")), board("Alt", "Neu")]);
+    expect(titles(container)).toEqual([
+      ["Ankunft", "Ankunft"],
+      ["Neu", "Neu"],
+    ]);
+  });
+
+  it("is the card's stored label when its board's title is blank", () => {
+    const { container } = renderCards([board("Alt", " ")]);
+    expect(titles(container)).toEqual([["Alt", "Alt"]]);
+  });
+
+  it("names the note field too", () => {
+    const untitled = data({ ...card("a", "b1"), label: " " }, note(""));
+    renderCards([untitled, board(undefined, "")]);
+    expect(screen.getAllByRole("textbox", { name: "Notiz zu Ohne Titel" })).toHaveLength(2);
+  });
+
+  it("is the chapter list's word when the card has none", () => {
+    const untitled = data({ ...card("a", "b1"), label: " " }, note(""));
+    const { container } = renderCards([untitled, board(undefined, "")]);
+    expect(titles(container)).toEqual([
+      ["Ohne Titel", "Ohne Titel"],
+      ["Ohne Titel", "Ohne Titel"],
+    ]);
+  });
+});

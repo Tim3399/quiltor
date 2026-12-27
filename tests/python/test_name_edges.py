@@ -1,8 +1,8 @@
 """Names the server makes or takes are trimmed by the client's white space and by Python's.
 
 The client refuses a title that its `trim()` would still shorten, and `str.strip()` leaves a
-U+FEFF at the edge. The archive and EPUB readers go by `str.strip()`, which also takes U+0085
-and U+001C to U+001F.
+U+FEFF at the edge. The archive reader goes by `str.strip()`, which also takes U+0085 and
+U+001C to U+001F, and the EPUB writer refuses a title with U+001C to U+001F in it.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import _isolation  # noqa: F401
 from quiltor.application.errors import RequestInvalid
 from quiltor.application.manuscript_export import InvalidExportContent, ManuscriptExportUseCases
 from quiltor.application.manuscript_import import InvalidManuscriptSelection
+from quiltor.domain.white_space import trimmed_name
 from quiltor.infrastructure.exporting.docx import ExportChapter
 from quiltor.infrastructure.exporting.epub import EpubExportOptions, serialize_epub
 from quiltor.infrastructure.importing.docx import parse_docx_units
@@ -155,7 +156,9 @@ class ImportedWorldRoundTripTests(unittest.TestCase):
             "alice",
         )
         _title, archive = self.transfer.export(world["id"], "alice")
-        return self.transfer.import_archive(archive, "alice").title
+        back = self.transfer.import_archive(archive, "alice").title
+        self.assertEqual(world["title"], back, "the title before and after the archive")
+        return back
 
     def test_a_world_named_by_a_blank_file_name_comes_back_from_its_archive(self) -> None:
         text = docx(document(paragraph("Text")), styles=STYLES)
@@ -232,6 +235,82 @@ class ImportedNameLimitTests(unittest.TestCase):
                 preview(f"{BOM}\u0085{BOM}" + "x" * limit)
                 with self.assertRaises(InvalidManuscriptSelection):
                     preview("x" * (limit + 1))
+
+
+class StoredNameTests(unittest.TestCase):
+    """What an import stores is trimmed by both sets, and what is then blank is no name."""
+
+    def setUp(self) -> None:
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        paths = SQLitePaths.from_data_directory(Path(self.temporary.name))
+        self.repository = SQLiteManuscriptImportRepository(paths)
+
+    def test_every_chosen_name_is_trimmed_and_a_blank_one_refused(self) -> None:
+        text_docx = docx(document(paragraph("Text")), styles=STYLES)
+
+        def v1(title: str = "A", chapter: str = "B") -> tuple[str, str]:
+            selection = {
+                "title": title,
+                "chapters": [{"sourceIndexes": [0], "title": chapter}],
+            }
+            preview = self.repository.preview("Roman.docx", text_docx, selection)
+            return preview["title"], preview["chapters"][0]["title"]
+
+        def v2(title: str = "A", chapter: str = "B", folder: str = "C") -> tuple[str, str, str]:
+            selection = {
+                "title": title,
+                "chapters": [{"sourceIndexes": [0], "title": chapter, "folderPath": [folder]}],
+            }
+            preview = self.repository.preview_v2("Roman.md", b"Text", selection)
+            first = preview["chapters"][0]
+            return preview["title"], first["title"], first["folderPath"][0]
+
+        places = (
+            ("v1 project title", lambda name: v1(title=name)[0]),
+            ("v1 chapter title", lambda name: v1(chapter=name)[1]),
+            ("v2 project title", lambda name: v2(title=name)[0]),
+            ("v2 chapter title", lambda name: v2(chapter=name)[1]),
+            ("folder name", lambda name: v2(folder=name)[2]),
+        )
+        for edge in PYTHON_ONLY:
+            for place, stored in places:
+                with self.subTest(place=place, edge=edge):
+                    self.assertEqual(stored(f"{edge}Name{edge}"), "Name")
+                    with self.assertRaises(InvalidManuscriptSelection):
+                        stored(edge)
+
+    def test_a_heading_is_trimmed_and_a_blank_one_is_no_title(self) -> None:
+        # XML 1.0 and the text reader refuse U+001C to U+001F: U+0085 is what a file can carry.
+        edge = "\u0085"
+
+        def headed(heading: str) -> bytes:
+            body = paragraph(heading, style="Heading1") + paragraph("Text")
+            return docx(document(body), styles=STYLES)
+
+        def first(preview: dict) -> dict:
+            return preview["chapters"][0]
+
+        named, blank = headed(f"{edge}Hafen{edge}"), headed(edge)
+        self.assertEqual(first(self.repository.preview("Roman.docx", named))["title"], "Hafen")
+        self.assertEqual(first(self.repository.preview("Roman.docx", blank))["title"], "Kapitel 1")
+        self.assertEqual(first(self.repository.preview_v2("Roman.docx", named))["title"], "Hafen")
+        untitled = first(self.repository.preview_v2("Roman.docx", blank))
+        self.assertEqual(untitled["title"], "Roman")
+        # No title of its own, so the line stays in the text.
+        self.assertIn(edge, untitled["body"])
+        for source, title in ((f"# {edge}Hafen{edge}", "Hafen"), (f"# {edge}", "Roman")):
+            with self.subTest(markdown=source):
+                preview = self.repository.preview_v2("Roman.md", f"{source}\n\nText".encode())
+                self.assertEqual(first(preview)["title"], title)
+
+
+class TrimmedNameTests(unittest.TestCase):
+    def test_every_character_only_one_of_the_two_sets_takes_is_trimmed(self) -> None:
+        for edge in "\ufeff\u0085\u001c\u001d\u001e\u001f":
+            with self.subTest(edge=edge):
+                self.assertEqual(trimmed_name(f"{edge}Name{edge}"), "Name")
+                self.assertEqual(trimmed_name(edge), "")
 
 
 class MadeNameEdgeTests(unittest.TestCase):

@@ -1,4 +1,5 @@
 import { isRecord } from "../../shared/isRecord";
+import { randomId } from "../../shared/id";
 
 const NATIVE_BRIDGE_VERSION = 1 as const;
 const FILE_SAVE_OPERATION = "file.save" as const;
@@ -50,13 +51,8 @@ export interface NativeBridgeV1 {
   invoke(request: FileSaveRequest | SessionReopenRequest): Promise<unknown>;
 }
 
-let requestSequence = 0;
-
 export function nextNativeRequestId(): string {
-  const randomId = globalThis.crypto?.randomUUID?.();
-  if (randomId) return randomId;
-  requestSequence += 1;
-  return `file-save-${Date.now()}-${requestSequence}`;
+  return randomId();
 }
 
 export function fileSaveRequest(id: string, name: string, content: string): FileSaveRequest {

@@ -213,7 +213,7 @@ export function AssistantStatusPanel({
             <Alert className="assistant-offline-error" tone="danger">
               {installState.errorCode === "download_host_changed"
                 ? t("installAssistantHostChanged")
-                : t("installAssistantError").replace("{error}", installState.error)}
+                : t("installAssistantError", { error: installState.error })}
             </Alert>
           )}
         </Alert>

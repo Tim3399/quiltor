@@ -68,7 +68,7 @@ function AliasRow({
         <TextField
           fieldClassName="alias-text-field"
           className="alias-input"
-          label={t("editAlias").replace("{alias}", alias.alias)}
+          label={t("editAlias", { alias: alias.alias })}
           labelHidden
           aria-invalid={!!error}
           aria-describedby={error ? errorId : undefined}
@@ -98,7 +98,7 @@ function AliasRow({
       <IconButton
         className="alias-remove"
         tone="danger"
-        label={t("removeAlias").replace("{alias}", alias.alias)}
+        label={t("removeAlias", { alias: alias.alias })}
         icon={<Trash2 />}
         onClick={() => onPatch({ aliases: aliases.filter((item) => item !== alias) })}
       />

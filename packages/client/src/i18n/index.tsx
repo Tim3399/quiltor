@@ -29,9 +29,9 @@ const I18nContext = createContext<{
 function translate(locale: UiLocale, key: MessageKey, params?: Record<string, string | number>) {
   const message = messageCatalog(locale)[key];
   if (!params) return message;
-  return Object.entries(params).reduce(
-    (result, [name, value]) => result.replaceAll(`{${name}}`, String(value)),
-    message,
+  // In one pass and with a function: nothing in a value is read as a placeholder or as `$&`.
+  return message.replace(/\{(\w+)\}/g, (placeholder, name: string) =>
+    Object.hasOwn(params, name) ? String(params[name]) : placeholder,
   );
 }
 

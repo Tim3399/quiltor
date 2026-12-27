@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Translate } from "../../i18n";
 import { type AssistantJobWait, quiltorClient } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
+import { randomId } from "../../shared/id";
 import {
   candidateBlock,
   chosenElements,
@@ -135,7 +136,7 @@ export function useAssistantConversation({
         // scope of its own.
         const scoped = scopeAssistantProposals(
           response.proposals || [],
-          entry.before ? crypto.randomUUID() : entryId,
+          entry.before ? randomId() : entryId,
         );
         const first = entry.follows ?? entryId;
         const beside = current
@@ -199,7 +200,7 @@ export function useAssistantConversation({
                   resume || response.extraction?.complete !== false ? undefined : entry.resume,
               },
               {
-                id: crypto.randomUUID(),
+                id: randomId(),
                 follows: first,
                 question: entry.question,
                 mode: entry.mode,
@@ -341,9 +342,9 @@ export function useAssistantConversation({
       let id = retryId ?? "";
       // From here on whatever throws frees the lock, or no later request would go out (N10).
       try {
-        id ||= crypto.randomUUID();
+        id ||= randomId();
         const previous = retryId ? entries.find((entry) => entry.id === retryId) : undefined;
-        const idempotencyKey = previous?.requestId ?? crypto.randomUUID();
+        const idempotencyKey = previous?.requestId ?? randomId();
         const history =
           previous?.history ??
           entries
@@ -369,7 +370,7 @@ export function useAssistantConversation({
         const mode = previous?.mode ?? options?.mode ?? "chat";
         const runBatches =
           previous?.runBatches ?? (mode === "world_extraction" || Boolean(options?.batch));
-        const progressId = runBatches ? (previous?.progressId ?? crypto.randomUUID()) : undefined;
+        const progressId = runBatches ? (previous?.progressId ?? randomId()) : undefined;
         const batch =
           runBatches && progressId
             ? { runBatches: true, progressId, mode, resumeFrom: resume?.jobId }

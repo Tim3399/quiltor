@@ -489,7 +489,7 @@ function FigureWorkspaceInner({
       {selected && confirmDelete && (
         <ConfirmDialog
           title={t("deleteElement")}
-          description={t("deleteElementDescription").replace("{name}", selected.name)}
+          description={t("deleteElementDescription", { name: selected.name })}
           supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
@@ -501,7 +501,7 @@ function FigureWorkspaceInner({
       {deleteMoment && (
         <ConfirmDialog
           title={t("deleteMoment")}
-          description={t("deleteTimeMomentDescription").replace("{title}", deleteMoment.title)}
+          description={t("deleteTimeMomentDescription", { title: deleteMoment.title })}
           supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
