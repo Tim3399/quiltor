@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, TypedDict
+from typing import Literal, TypedDict
 
 from quiltor.domain.json_values import JsonObject
 
@@ -19,7 +19,7 @@ class DocumentLocation:
 
 @dataclass(frozen=True)
 class VersionedDocument:
-    state: dict[str, Any]
+    state: JsonObject
     revision: int
 
 

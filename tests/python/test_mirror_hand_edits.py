@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
@@ -215,7 +216,8 @@ class FirstRunTests(MirrorCase):
         self.assertEqual(result.revision, 2)
         self.assertEqual(result.warnings, ("backup.mirror_failed",))
         stored = self.services.documents.load("manuscript", self.location.database)
-        self.assertEqual(stored.state["chapters"][0]["body"], "Eins!")
+        state: dict[str, Any] = stored.state
+        self.assertEqual(state["chapters"][0]["body"], "Eins!")
         self.assertEqual(self.files()["02 - Brand.md"], b"geaendert")  # nothing proven, untouched
 
     def test_opening_after_a_migration_without_a_ledger_touches_nothing_that_differs(self):

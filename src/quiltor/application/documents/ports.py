@@ -7,6 +7,7 @@ from typing import Any, Literal, Protocol
 
 from quiltor.application.documents.types import AssistantInteraction, DocumentWriter, StoredDocument
 from quiltor.application.errors import ApplicationConflict
+from quiltor.domain.json_values import JsonObject
 
 DocumentKind = Literal["manuscript", "figures", "storyboards"]
 
@@ -34,7 +35,7 @@ class RevisionConflict(ApplicationConflict):
 
 
 class DocumentRepository(Protocol):
-    def load(self, kind: DocumentKind, database: Path) -> dict[str, Any]: ...
+    def load(self, kind: DocumentKind, database: Path) -> JsonObject: ...
 
     def migrate(self, database: Path) -> None:
         """Bring a staged world database to the current schema before it is read."""
