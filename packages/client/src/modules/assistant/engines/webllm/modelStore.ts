@@ -27,10 +27,19 @@ export const LOAD_SILENT = "the model load did not answer";
  * How long a load of a model that lies on this device may go without a sign (F-576s6-1). web-llm
  * asks the worker for the GPU without a deadline, so a load may never return, and every later ticket
  * would wait for the same one. By silence, not by total time, for a slow device takes long and says
- * so. Below the time a ticket has, so the ticket can say why. A download is not held to it: one
- * piece on a slow line may take longer. Placeholder, not measured.
+ * so. Below the time a ticket has, so the ticket can say why. Placeholder, not measured.
  */
 export const LOAD_SILENCE_MS = 90_000;
+
+/**
+ * The same while something is still to be downloaded (T-676). A sign comes only with each finished
+ * piece, up to about 200 MB, so this leaves a slow line its time; a load that is given up wrongly
+ * goes on from the pieces it has. Placeholder, not measured.
+ */
+export const DOWNLOAD_SILENCE_MS = 20 * 60_000;
+
+/** Why a load ends that the author's removal of the model overtook. */
+const REMOVED = "model not loaded";
 
 type StorageLike = { persist?: () => Promise<boolean> };
 
@@ -50,7 +59,7 @@ export interface ModelStore {
   discard(engine: WebllmEngine): Promise<void>;
   /** Whether a ticket waits for the GPU, for the panel to say so (T-433). */
   setWaiting(waiting: boolean, again?: boolean): void;
-  /** Unloads the engine and deletes the model from the browser's storage. */
+  /** Ends a load or the engine and deletes the model from the browser's storage. */
   remove(): Promise<void>;
 }
 
@@ -65,7 +74,16 @@ export function createModelStore(
     : navigator.storage,
 ): ModelStore {
   let state: ModelState = { phase: "unknown" };
-  let loading: Promise<WebllmEngine> | null = null;
+  let loading: { engine: Promise<WebllmEngine>; given: AbortController } | null = null;
+  /**
+   * The end of an engine, or of the model itself. No load starts before it is over (T-676): beside
+   * an old engine a new one would be a second GPU context, and beside the removal it would write
+   * into the cache that is being deleted.
+   */
+  let ending: Promise<void> | null = null;
+  let removing: Promise<void> | null = null;
+  /** Counts the loads and ends begun, so an answer of the cache asked before one is not used. */
+  let moves = 0;
   const listeners = new Set<() => void>();
   const set = (next: ModelState) => {
     state = next;
@@ -81,19 +99,35 @@ export function createModelStore(
     void (async () => storage?.persist?.())().catch(() => {});
   };
 
+  const end = (work: () => Promise<void>): Promise<void> => {
+    const before = ending;
+    moves += 1;
+    const own: Promise<void> = (before ? before.then(work) : work()).then(() => {
+      if (ending === own) ending = null;
+    });
+    ending = own;
+    return own;
+  };
+
   const load = () => {
-    loading ??= (async () => {
+    if (loading) return loading.engine;
+    moves += 1;
+    const given = new AbortController();
+    const run = async () => {
+      if (ending) await ending;
+      given.signal.throwIfAborted();
       askToPersist();
       set({ phase: "downloading", progress: 0 });
-      const given = new AbortController();
       let silence: ReturnType<typeof setTimeout> | undefined;
       let onDevice = false;
       let over = false;
       const alive = () => {
         clearTimeout(silence);
-        if (over || !onDevice) return;
-        silence = setTimeout(() => given.abort(new Error(LOAD_SILENT)), LOAD_SILENCE_MS);
+        if (over) return;
+        const limit = onDevice ? LOAD_SILENCE_MS : DOWNLOAD_SILENCE_MS;
+        silence = setTimeout(() => given.abort(new Error(LOAD_SILENT)), limit);
       };
+      alive();
       const nowOnDevice = () => {
         onDevice = true;
         alive();
@@ -116,15 +150,20 @@ export function createModelStore(
         set({ phase: "ready" });
         return engine;
       } catch (error) {
-        loading = null;
-        set({ phase: "error", message: message(error) });
+        // After a removal the phase is no longer this load's to tell.
+        if (loading?.given === given) {
+          loading = null;
+          set({ phase: "error", message: message(error) });
+        }
         throw error;
       } finally {
         over = true;
         clearTimeout(silence);
       }
-    })();
-    return loading;
+    };
+    const engine = run();
+    loading = { engine, given };
+    return engine;
   };
 
   return {
@@ -134,63 +173,83 @@ export function createModelStore(
       return () => listeners.delete(listener);
     },
     async refresh() {
-      if (loading || state.phase === "waiting") return;
+      if (loading || ending || state.phase === "waiting") return;
+      const asked = moves;
       try {
         const cached = await runtime.isCached();
-        if (!loading && state.phase !== ("waiting" as ModelState["phase"]))
+        if (asked === moves && state.phase !== ("waiting" as ModelState["phase"]))
           set(cached ? { phase: "cached", quiet: quiet() } : { phase: "absent" });
       } catch (error) {
-        if (!loading) set({ phase: "error", message: message(error) });
+        if (asked === moves) set({ phase: "error", message: message(error) });
       }
     },
     async download() {
       await load();
     },
     async engine() {
-      if (loading) return loading;
-      if (!(await runtime.isCached())) return null;
-      return load();
+      for (;;) {
+        if (loading) return loading.engine;
+        if (ending) {
+          await ending;
+          continue;
+        }
+        const asked = moves;
+        const cached = await runtime.isCached();
+        if (asked === moves) return cached ? load() : null;
+      }
     },
     async discard(engine) {
       const pending = loading;
       if (!pending) return;
       let current: WebllmEngine | null = null;
       try {
-        current = await pending;
+        current = await pending.engine;
       } catch {
         return;
       }
       if (current !== engine || loading !== pending) return;
       loading = null;
+      const gone = end(async () => {
+        try {
+          await engine.unload();
+        } catch {
+          // An engine that lost its pipeline may fail to unload; it is dropped either way.
+        }
+      });
       set({ phase: "cached", quiet: true });
-      try {
-        await engine.unload();
-      } catch {
-        // An engine that lost its pipeline may fail to unload; it is dropped either way.
-      }
+      await gone;
     },
     setWaiting(waiting, again = false) {
-      if (waiting) set({ phase: "waiting", again });
+      // A ticket may wait for the GPU with the model removed; its end would call it cached.
+      if (waiting) {
+        if (state.phase !== "absent") set({ phase: "waiting", again });
+      }
       // The model is on disk; a load that began meanwhile has its own phase.
       // `again` at the end: the GPU is still away, and the next ticket waits on (F-433-5).
       else if (state.phase === "waiting") set({ phase: "cached", quiet: again || undefined });
     },
-    async remove() {
+    remove() {
       const pending = loading;
       loading = null;
-      if (pending) {
+      // A load still under way ends here, also one that waits for an earlier removal; an engine
+      // that is loaded no longer listens to this.
+      pending?.given.abort(new Error(REMOVED));
+      if (removing) return removing;
+      removing = end(async () => {
         try {
-          await (await pending).unload();
+          await (await pending?.engine)?.unload();
         } catch {
-          // A load that failed has nothing to unload.
+          // A load that failed or was ended has nothing to unload.
         }
-      }
-      try {
-        await runtime.remove();
-        set({ phase: "absent" });
-      } catch (error) {
-        set({ phase: "error", message: message(error) });
-      }
+        try {
+          await runtime.remove();
+          set({ phase: "absent" });
+        } catch (error) {
+          set({ phase: "error", message: message(error) });
+        }
+        removing = null;
+      });
+      return removing;
     },
   };
 }
