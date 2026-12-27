@@ -136,7 +136,7 @@ describe("VersionsPanel", () => {
     });
     expect(await screen.findByText("+2 / -2 Zeilen")).toBeVisible();
     const shown = document.querySelectorAll(".diff-content > div");
-    expect([...shown].map((line) => line.textContent)).toEqual(lines.map((line) => line.trim()));
+    expect([...shown].map((line) => line.textContent)).toEqual(lines);
   });
 
   it("takes a dash at the start of a line for a removal only by line (T-692)", async () => {

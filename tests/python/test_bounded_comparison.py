@@ -180,9 +180,9 @@ class ComparisonWork(unittest.TestCase):
         for name, limit in limits.items():
             with self.subTest(name), patch.object(comparison, name, limit):
                 words = WordComparison()
-                words("x", "abc", "abd")
+                words("x", "abc", "xyz")
                 with self.assertRaises(TooMuchWork):
-                    words("x", "abc", "abd")
+                    words("x", "abc", "xyz")
 
     def test_a_mark_ends_with_its_line(self) -> None:
         self.assertEqual(
