@@ -185,7 +185,7 @@ export function ChapterTree({
       const title = chapter.title || t("untitled");
       const count = chapterWords(chapter);
       const words = chapter.wordTarget
-        ? t("wordsOfTarget", {
+        ? t(chapter.wordTarget === 1 ? "wordsOfOne" : "wordsOfTarget", {
             words: count.toLocaleString(locale),
             target: chapter.wordTarget.toLocaleString(locale),
           })

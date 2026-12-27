@@ -32,6 +32,24 @@ async function openDetails(page: Page) {
   await expect(chapterGoal(page)).toBeVisible();
 }
 
+/** The order of the parts in a date field: the browser decides it, not the page. */
+async function dateParts(page: Page) {
+  const probe = await page.context().newPage();
+  await probe.setContent('<button>vor</button><input type="date" value="2001-02-03">');
+  await probe.getByRole("button").focus();
+  const value = async () => (await probe.locator("input").inputValue()).split("-");
+  const order: string[] = [];
+  for (let step = 0; step < 3; step += 1) {
+    const before = await value();
+    await probe.keyboard.press("Tab");
+    await probe.keyboard.press("ArrowUp");
+    const changed = (await value()).findIndex((digits, at) => digits !== before[at]);
+    order.push(["year", "month", "day"][changed]);
+  }
+  await probe.close();
+  return order;
+}
+
 /** What a reload reads: the manuscript as the server has it. */
 async function stored(page: Page, world: string) {
   const answer = await page.request.get(`/api/manuscript?world=${world}`);
@@ -42,17 +60,21 @@ async function stored(page: Page, world: string) {
 test("Both goals survive a reload, when they are set and when they are taken away", async ({
   page,
 }) => {
-  const world = await seedManuscriptWorld(page, "Schreibziele", BOOK);
+  // With a second chapter in the book its bar and that of the chapter differ.
+  const second = { id: "c3", title: "Der Hafen", body: "Zwei Wörter.", note: "" };
+  const world = await seedManuscriptWorld(page, "Schreibziele", {
+    chapters: [...BOOK.chapters, second],
+  });
   const words = page.locator(".status-bar").getByText(/Wörter/);
-  await expect(words).toHaveText("7 Wörter gesamt");
+  await expect(words).toHaveText("9 Wörter gesamt");
 
   const trigger = await openToolbarOverflow(page, "Manuskript", "Schreibziele");
   await bookGoal(page).fill("5");
   await bookGoal(page).press("Enter");
   const bar = goals(page).getByRole("progressbar");
-  await expect(bar).toHaveAttribute("aria-valuetext", "7 von 5 Wörtern (140 %)");
+  await expect(bar).toHaveAttribute("aria-valuetext", "9 von 5 Wörtern (180 %)");
   await closeInto(page, trigger);
-  await expect(words).toHaveText("7 von 5 Wörtern");
+  await expect(words).toHaveText("9 von 5 Wörtern");
   await openDetails(page);
   await chapterGoal(page).fill("2.000");
   await chapterGoal(page).blur();
@@ -64,7 +86,7 @@ test("Both goals survive a reload, when they are set and when they are taken awa
     });
 
   await page.reload();
-  await expect(words).toHaveText("7 von 5 Wörtern");
+  await expect(words).toHaveText("9 von 5 Wörtern");
   await openDetails(page);
   await expect(chapterGoal(page)).toHaveValue("2000");
   await expect(page.getByRole("progressbar", { name: "Fortschritt des Kapitels" })).toHaveAttribute(
@@ -88,7 +110,7 @@ test("Both goals survive a reload, when they are set and when they are taken awa
   await expect.poll(() => stored(page, world.id)).toEqual({ book: undefined, chapter: undefined });
 
   await page.reload();
-  await expect(words).toHaveText("7 Wörter gesamt");
+  await expect(words).toHaveText("9 Wörter gesamt");
   await openDetails(page);
   await expect(chapterGoal(page)).toHaveValue("");
 });
@@ -129,14 +151,9 @@ test("A due date is typed, kept while it is half typed, and taken away", async (
   const date = goals(page).getByLabel("Fertig bis");
   const said = goals(page).getByRole("status");
   const book = async () => (await stored(page, world.id)).book;
-  // The page language decides the order of the parts, so they are typed by their names.
+  const parts = await dateParts(page);
+  expect([...parts].sort()).toEqual(["day", "month", "year"]);
   const part = async (name: "day" | "month" | "year") => {
-    const parts = await page.evaluate(() =>
-      new Intl.DateTimeFormat(navigator.language)
-        .formatToParts()
-        .map(({ type }) => type)
-        .filter((type) => type !== "literal"),
-    );
     // From the start of the field, whatever part had the focus before.
     await goals(page).getByLabel("Wörter pro Tag").focus();
     for (let step = 0; step <= parts.indexOf(name); step += 1) await page.keyboard.press("Tab");

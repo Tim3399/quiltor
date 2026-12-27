@@ -61,6 +61,8 @@ interface ManuscriptToolbarProps {
   onPreview: (preview: boolean) => void;
   onInsertSceneBreak: () => void;
   onOpenWritingGoals?: () => void;
+  /** Whether the replace bar could be seen now. */
+  canReplace?: boolean;
   onOpenReplace?: () => void;
 }
 
@@ -89,6 +91,7 @@ export function ManuscriptToolbar({
   onPreview,
   onInsertSceneBreak,
   onOpenWritingGoals,
+  canReplace,
   onOpenReplace,
 }: ManuscriptToolbarProps) {
   const { t } = useI18n();
@@ -236,8 +239,7 @@ export function ManuscriptToolbar({
                 icon={<Replace />}
                 label={t("searchAndReplace")}
                 shortcut={replaceShortcut(t)}
-                // Where the bar could not be seen.
-                disabled={!current || preview || historyOpen}
+                disabled={!canReplace}
                 onSelect={onOpenReplace}
               />
             )}

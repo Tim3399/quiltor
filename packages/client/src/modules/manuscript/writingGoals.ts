@@ -3,11 +3,6 @@ import { chaptersInBook } from "./binder/manuscriptTree";
 import type { Manuscript, WritingGoal } from "./model";
 import { chapterWords } from "./wordCount";
 
-/** The largest goals the contract accepts; see `domain/story_world/validation.py`. */
-export const MAX_CHAPTER_WORDS = 1_000_000;
-export const MAX_BOOK_WORDS = 10_000_000;
-export const MAX_DAILY_WORDS = 100_000;
-
 /**
  * A whole number as the author writes it, with or without separators between the thousands:
  * those of the interface language, or blanks. Anything else is null, so 1.5 is no 15.

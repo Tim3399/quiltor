@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { type ComponentProps, Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
@@ -14,6 +14,26 @@ const drawer = vi.hoisted(() => ({
   load: vi.fn<() => Promise<unknown>>(),
 }));
 
+const dialogs = vi.hoisted(() => {
+  const load = (name: string) => {
+    let arrive = () => {};
+    const loaded = new Promise<{ default: () => string }>((resolve) => {
+      arrive = () => resolve({ default: () => name });
+    });
+    return { name, load: () => loaded, arrive: () => arrive() };
+  };
+  return { palette: load("Suche"), versions: load("Versionen"), goals: load("Schreibziele") };
+});
+
+vi.mock("../../modules/search", () => ({ loadSearchDialog: dialogs.palette.load }));
+vi.mock("../../modules/history", async (original) => ({
+  ...(await original<typeof import("../../modules/history")>()),
+  loadVersionsDialog: dialogs.versions.load,
+}));
+vi.mock("../../modules/manuscript", async (original) => ({
+  ...(await original<typeof import("../../modules/manuscript")>()),
+  loadWritingGoalsDialog: dialogs.goals.load,
+}));
 vi.mock("../../modules/assistant", async (original) => ({
   ...(await original<typeof import("../../modules/assistant")>()),
   loadAssistantDrawer: () => drawer.load(),
@@ -93,6 +113,24 @@ function host({
 }
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+// F-204s12-1: a hidden workspace loses the focus, and the dialog has no place to give it back to.
+// A lazy component is loaded once per page, so each dialog has one test that sees it loading.
+it.each(["palette", "versions", "goals"] as const)(
+  "leaves the workspace in place while the dialog %s loads",
+  async (overlay) => {
+    const { name, arrive } = dialogs[overlay];
+    const view = render(host());
+    view.rerender(host({ overlay }));
+    await act(settle);
+    expect(screen.queryByText(name)).toBeNull();
+    expect(screen.queryByText("Alles lädt")).toBeNull();
+    expect(screen.getByText("Arbeitsbereich")).toBeVisible();
+    arrive();
+    expect(await screen.findByText(name)).toBeVisible();
+    expect(screen.getByText("Arbeitsbereich")).toBeVisible();
+  },
+);
 
 describe("the assistant drawer of a world with a running job", () => {
   // First: a lazy component is loaded once per page, so only this test sees it loading.
