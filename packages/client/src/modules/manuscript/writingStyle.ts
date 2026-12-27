@@ -67,7 +67,7 @@ export function withStyleWord(
   const other = field === "styleWords" ? "styleIgnoredWords" : "styleWords";
   const added = word.trim().replace(/\s+/g, " ");
   const list = manuscript[field] ?? [];
-  if (!added || list.length >= STYLE_WORDS.most) return {};
+  if (!added || added.length > STYLE_WORDS.longest || list.length >= STYLE_WORDS.most) return {};
   const same = (entry: string) => foldWord(entry) === foldWord(added);
   const patch: Pick<Manuscript, StyleWordField> = {};
   if (!list.some(same)) patch[field] = [...list, added];
@@ -77,6 +77,16 @@ export function withStyleWord(
 }
 
 const WORD_CHARACTER = "[\\p{L}\\p{M}\\p{N}]";
+const ENDS_IN_WORD = new RegExp(`${WORD_CHARACTER}$`, "u");
+const STARTS_IN_WORD = new RegExp(`^${WORD_CHARACTER}`, "u");
+
+/** Whether `at` lies inside a word of the text. */
+function insideWord(text: string, at: number): boolean {
+  return (
+    ENDS_IN_WORD.test(text.slice(Math.max(0, at - 2), at)) &&
+    STARTS_IN_WORD.test(text.slice(at, at + 2))
+  );
+}
 
 /** The places of `words` in the text, each as a whole word and in any case. */
 export function findWords(
@@ -100,7 +110,10 @@ export function findWords(
   });
 }
 
-/** The findings of `before` at their places in `after`; one the edit reached into is dropped. */
+/**
+ * The findings of `before` at their places in `after`. One the edit reached into is dropped, and
+ * so is one whose first or last word the edit made longer: "eben so" is not "ebenso".
+ */
 export function carryFindings(
   issues: WritingIssue[],
   before: string,
@@ -117,8 +130,15 @@ export function carryFindings(
     tail++;
   const shift = after.length - before.length;
   return issues.flatMap((issue) => {
-    if (issue.to <= head) return [issue];
-    if (issue.from < before.length - tail) return [];
-    return [{ ...issue, from: issue.from + shift, to: issue.to + shift }];
+    const unchanged = issue.to <= head;
+    if (!unchanged && issue.from < before.length - tail) return [];
+    const from = unchanged ? issue.from : issue.from + shift;
+    const to = unchanged ? issue.to : issue.to + shift;
+    const grown =
+      (issue.to === head && !insideWord(before, issue.to) && insideWord(after, to)) ||
+      (issue.from === before.length - tail &&
+        !insideWord(before, issue.from) &&
+        insideWord(after, from));
+    return grown ? [] : [unchanged ? issue : { ...issue, from, to }];
   });
 }

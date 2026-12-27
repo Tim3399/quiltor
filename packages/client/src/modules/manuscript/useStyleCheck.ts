@@ -5,8 +5,10 @@ import type { Chapter, Manuscript, WritingIssue } from "./model";
 import { isSuperseded, writingAssistanceErrorMessage } from "./writingAssistanceErrors";
 import { carryFindings, findWords, foldWord, styleCategory, styleSettings } from "./writingStyle";
 
+/** The longest chapter the server checks, in characters. */
+const LONGEST_TEXT = 200_000;
+
 type StyleResult = {
-  chapterId: string;
   body: string;
   /** The settings the run was made with, to say when they have changed since. */
   settings: string;
@@ -15,6 +17,11 @@ type StyleResult = {
 };
 
 type StyleRun = { chapterId: string; phase: "checking" | "error"; error: string };
+
+/** The finding that is open, with the text its place belongs to. */
+type StyleSelection = { chapterId: string; body: string; issue: WritingIssue };
+
+const ownWordId = (from: number) => `own-word-${from}`;
 
 /**
  * The style run of the chapter. It runs only when the author asks: a style pass is work of its
@@ -27,16 +34,17 @@ export function useStyleCheck(
 ) {
   const { t } = useI18n();
   const request = useRef<AbortController | null>(null);
-  const [result, setResult] = useState<StyleResult | null>(null);
+  // By chapter: the answer for one leaves the findings of another alone.
+  const [results, setResults] = useState<Record<string, StyleResult>>({});
   const [run, setRun] = useState<StyleRun | null>(null);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selection, setSelection] = useState<StyleSelection | null>(null);
   const available = !!status?.grammar?.available;
   const settings = styleSettings(manuscript);
   const settingsKey = JSON.stringify(settings);
 
   // Carried along during render, so no text is ever painted with the places of another one. An
   // answer to a text that was edited meanwhile takes the same way.
-  let shown = current && result?.chapterId === current.id ? result : null;
+  let shown = (current && results[current.id]) ?? null;
   if (shown && current && shown.body !== current.body) {
     shown = {
       ...shown,
@@ -44,7 +52,13 @@ export function useStyleCheck(
       issues: carryFindings(shown.issues, shown.body, current.body),
       edited: true,
     };
-    setResult(shown);
+    setResults({ ...results, [current.id]: shown });
+  }
+  let open = current && selection?.chapterId === current.id ? selection : null;
+  if (open && current && open.body !== current.body) {
+    const [issue] = carryFindings([open.issue], open.body, current.body);
+    open = issue ? { ...open, body: current.body, issue } : null;
+    setSelection(open);
   }
 
   useEffect(() => () => request.current?.abort(), []);
@@ -56,11 +70,15 @@ export function useStyleCheck(
     const own = new AbortController();
     request.current = own;
     const answered = (issues: WritingIssue[]) => {
-      setResult({ chapterId, body, settings: settingsKey, issues, edited: false });
+      const answer = { body, settings: settingsKey, issues, edited: false };
+      setResults((all) => ({ ...all, [chapterId]: answer }));
       setRun(null);
     };
-    setSelectedId(null);
+    setSelection(null);
     if (!body) return answered([]);
+    // The server counts characters, a string its halves: only a long text is counted in full.
+    if (body.length > LONGEST_TEXT && Array.from(body).length > LONGEST_TEXT)
+      return setRun({ chapterId, phase: "error", error: t("styleTooLong") });
     setRun({ chapterId, phase: "checking", error: "" });
     void quiltorClient.application.writingAssistance
       .checkStyle(body, settings, own.signal)
@@ -73,7 +91,7 @@ export function useStyleCheck(
         if (isSuperseded(error)) return setRun(null);
         const message = writingAssistanceErrorMessage(
           error,
-          "grammar",
+          "style",
           t,
           status?.grammar?.javaRequired,
         );
@@ -90,7 +108,7 @@ export function useStyleCheck(
     () =>
       findWords(body, styleWords).map(
         ({ from, to }): WritingIssue => ({
-          id: `own-word-${from}`,
+          id: ownWordId(from),
           from,
           to,
           ruleId: "",
@@ -112,6 +130,9 @@ export function useStyleCheck(
       ),
     ].filter(({ from, to }) => !ignored.has(foldWord(body.slice(from, to))));
   }, [found, off, ownWords, styleIgnoredWords, body]);
+  // The id of an own word is its place, so it moves with the text; that of a finding stays.
+  const selectedId =
+    open && (open.issue.category === "ownWord" ? ownWordId(open.issue.from) : open.issue.id);
   const ownRun = run?.chapterId === current?.id ? run : null;
   return {
     issues,
@@ -123,7 +144,8 @@ export function useStyleCheck(
     /** Text or settings are not those of the run any more. */
     outdated: shown !== null && (shown.edited || shown.settings !== settingsKey),
     check,
-    select: (issue: WritingIssue | null) => setSelectedId(issue?.id ?? null),
+    select: (issue: WritingIssue | null) =>
+      setSelection(issue && current ? { chapterId: current.id, body: current.body, issue } : null),
   };
 }
 

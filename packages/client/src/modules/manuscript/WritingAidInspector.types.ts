@@ -46,7 +46,7 @@ export interface WritingAidInspectorProps {
   grammarError: string;
   style: StyleCheck;
   /** Shows the place of a style finding in the text. */
-  onRevealIssue: (issue: WritingIssue) => void;
+  onRevealIssue?: (issue: WritingIssue, enter: boolean) => void;
   onStyleSettings: (patch: StyleSettingsPatch) => void;
   ambiguousMentions: AmbiguousMention[];
   symbolPicker: boolean;

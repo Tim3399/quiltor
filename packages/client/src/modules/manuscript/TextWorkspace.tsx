@@ -243,6 +243,11 @@ export function TextWorkspace({
       setInspectorOpen(true);
       setInspectorRegister("writingAid");
     },
+    // On a small screen the control column would lie over the text.
+    coversText: viewportMode === "compact",
+    writingAidShown:
+      !focus &&
+      (viewportMode === "compact" || (inspectorOpen && inspectorRegister === "writingAid")),
     onError: setExportError,
   });
   const search = useManuscriptSearch({
@@ -578,11 +583,20 @@ ${markdownBody(current.body, current.marks)}
       grammarPhase={writing.grammarPhase}
       grammarError={writing.grammarError}
       style={writing.style}
-      onRevealIssue={({ from, to }) => {
-        // On a small screen the control column lies over the text.
-        if (viewportMode === "compact") setInspectorOpen(false);
-        requestAnimationFrame(() => writing.editor.current?.reveal(from, to));
-      }}
+      onRevealIssue={
+        // An old version is shown in place of the text the findings belong to.
+        history.open
+          ? undefined
+          : ({ from, to }, enter) => {
+              // On a small screen the control column lies over the text, so it is left only on
+              // request: the message of the finding stands in it.
+              if (viewportMode === "compact") {
+                if (!enter) return;
+                setInspectorOpen(false);
+              }
+              requestAnimationFrame(() => writing.editor.current?.reveal(from, to, enter));
+            }
+      }
       onStyleSettings={(patch) => update((latest) => ({ ...latest, ...patch }))}
       ambiguousMentions={writing.ambiguousMentions}
       symbolPicker={writing.symbolPicker}

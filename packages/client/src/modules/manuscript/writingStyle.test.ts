@@ -70,6 +70,25 @@ describe("carryFindings", () => {
     expect(places(after)).toEqual(expected);
   });
 
+  it.each([
+    ["at its end", "Es war eben so.", "Es war ebenso."],
+    ["at its beginning", "Es war so eben.", "Es war soeben."],
+    ["by a letter behind it", "Es war eben.", "Es war ebene."],
+    ["by a letter before it", "Es war eben.", "Es war neben."],
+    ["by a letter outside the basic plane", "Es war eben .", "Es war eben\u{20000}."],
+  ])("drops a finding whose word grew %s", (_, before, after) => {
+    const from = before.indexOf("eben");
+    expect(carryFindings([finding(from, from + 4)], before, after)).toEqual([]);
+  });
+
+  it.each([
+    ["behind it", "Es war eben, so.", 7],
+    ["before it", "Es war «eben so.", 8],
+  ])("keeps a finding when only a sign comes %s", (_, after, from) => {
+    const kept = carryFindings([finding(7, 11)], "Es war eben so.", after);
+    expect(kept).toEqual([finding(from, from + 4)]);
+  });
+
   it("keeps the place of a repeated letter typed again", () => {
     const issue = finding(0, 2);
     expect(carryFindings([issue], "aa aa", "aa aaa")).toEqual([issue]);
@@ -119,5 +138,11 @@ describe("the author's own words", () => {
     const full = Array.from({ length: STYLE_WORDS.most }, (_, index) => `wort${index}`);
     const manuscript = { chapters: [], styleWords: full, styleIgnoredWords: ["eben"] };
     expect(withStyleWord(manuscript, "styleWords", "eben")).toEqual({});
+
+    const longest = "a".repeat(100);
+    expect(withStyleWord({ chapters: [] }, "styleWords", ` ${longest} `)).toEqual({
+      styleWords: [longest],
+    });
+    expect(withStyleWord({ chapters: [] }, "styleWords", `${longest}b`)).toEqual({});
   });
 });

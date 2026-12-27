@@ -37,6 +37,10 @@ interface WritingAssistanceOptions {
    * switched. One call that means both keeps the gap from coming back.
    */
   onShowWritingAid: () => void;
+  /** The writing aid lies over the text when it is open. */
+  coversText?: boolean;
+  /** The writing aid stands beside the text, or may be called up over it. */
+  writingAidShown?: boolean;
   onError: (message: string) => void;
 }
 
@@ -53,6 +57,8 @@ export function useWritingAssistance({
   figures,
   onUpdateCurrent,
   onShowWritingAid,
+  coversText = false,
+  writingAidShown = true,
   onError,
 }: WritingAssistanceOptions) {
   const { t } = useI18n();
@@ -473,8 +479,10 @@ export function useWritingAssistance({
     statusFailed,
     retryStatus,
     grammarIssues,
-    // One set of marks at a time, that of the open section: a mark is never both.
-    markedIssues: activeMode === "style" ? style.issues : grammarIssues,
+    // One set of marks at a time, that of the open section: a mark is never both. Style marks
+    // whole sentences, so they go with the writing aid.
+    markedIssues:
+      activeMode !== "style" ? grammarIssues : writingAidShown ? style.issues : NO_ISSUES,
     style,
     selectedIssue,
     setSelectedIssue,
@@ -508,7 +516,9 @@ export function useWritingAssistance({
       if (issue.style) style.select(issue);
       else setSelectedIssue(issue);
       setHelperMode(issue.style ? "style" : "check");
-      onShowWritingAid();
+      // A style mark is a whole sentence the author came to revise: a tap into it must not
+      // cover it. The finding is open once the writing aid is.
+      if (!issue.style || !coversText) onShowWritingAid();
     },
   };
 }

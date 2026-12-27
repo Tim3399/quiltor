@@ -82,9 +82,11 @@ test("a style run lists its findings by category and leads to the place", async 
     "TOO_LONG_SENTENCE_DE",
   ]);
 
-  // From the list to the text: the caret stands before the finding.
+  // The list opens the finding and shows its place; the focus stays until the author goes there.
   await page.getByRole("button", { name: "eben", exact: true }).nth(1).click();
   await expect(page.getByText("Ein Füllwort.")).toBeVisible();
+  await expect(chapterText(page)).not.toBeFocused();
+  await page.getByRole("button", { name: "Im Text zeigen", exact: true }).click();
   await expect(chapterText(page)).toBeFocused();
   await page.keyboard.type("nun ");
   await expect(chapterText(page)).toHaveText(body.replace("und eben", "und nun eben"));
@@ -228,13 +230,22 @@ test("own words are found where no LanguageTool answers", async ({ page }) => {
   await expect(marks(page)).toHaveText(["eben", "eben"]);
 });
 
-test("on a phone the way to a finding uncovers the text", async ({ page }) => {
+test("on a phone a marked sentence can be revised", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await world(page);
   await page.getByRole("button", { name: "Details", exact: true }).click();
   await openStyle(page);
   await page.getByRole("button", { name: "Stil prüfen", exact: true }).click();
   await page.getByRole("button", { name: "wurde geöfnet", exact: true }).click();
-  await expect(page.getByRole("tab", { name: "Stil", exact: true })).toBeHidden();
-  await expect(marks(page).filter({ hasText: "wurde geöfnet" })).toBeInViewport();
+  await expect(page.getByText("Ein Satz im Passiv.")).toBeVisible();
+  await page.getByRole("button", { name: "Im Text zeigen", exact: true }).click();
+  const styleTab = page.getByRole("tab", { name: "Stil", exact: true });
+  await expect(styleTab).toBeHidden();
+  const passive = marks(page).filter({ hasText: "wurde geöfnet" });
+  await expect(passive).toBeInViewport();
+  // A tap into the marked place puts the caret there and leaves the text free.
+  await passive.click();
+  await expect(chapterText(page)).toBeFocused();
+  await passive.click();
+  await expect(styleTab).toBeHidden();
 });

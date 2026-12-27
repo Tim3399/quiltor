@@ -226,6 +226,8 @@ class GrammarBackendSelectionTests(unittest.TestCase):
             chosen.install()
         with self.assertRaises(PermissionError):
             chosen.check("de-DE", "Ein Satz.", [])
+        with self.assertRaises(PermissionError):
+            chosen.check_style("de-DE", "Ein Satz.", [], {})
         chosen.close()  # must tolerate never having started
 
     def test_both_backends_satisfy_the_grammar_contract(self):
