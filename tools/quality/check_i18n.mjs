@@ -46,8 +46,9 @@ const allowedGerman = [
   // the author gets.
   { file: "platform/application/documents.ts", text: "Quiltor-" },
   { file: "platform/http/documents.ts", text: "Quiltor-" },
-  // A scene of the design gallery, not of the product.
+  // Scenes of the design gallery, not of the product.
   { file: "modules/story-world/StoryNodeFavouritesScene.tsx", text: "" },
+  { file: "modules/manuscript/WritingStyleScene.tsx", text: "" },
 ];
 
 const humanText = /[A-Za-zÄÖÜäöüß]/;

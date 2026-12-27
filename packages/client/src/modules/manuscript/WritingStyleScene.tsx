@@ -146,7 +146,7 @@ export default function WritingStyleScene({ theme }: { theme: "light" | "dark" }
           Mara wartete <span className="writing-issue is-style">{marked.style}</span> noch, und das{" "}
           <span className="writing-issue">{marked.grammar}</span> blieb zu.
         </p>
-        <div style={{ display: "flex", flexWrap: "wrap", gap: 32, alignItems: "start" }}>
+        <div className="design-story-row">
           <Panel available />
           <Panel available={false} />
           <Grammar />
