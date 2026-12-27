@@ -106,6 +106,9 @@ export type PlaceCanvasController = {
 /** How long the map-edge hint stays before it goes by itself. */
 const MAP_EDGE_HINT_MS = 6000;
 
+/** What React Flow adds to the `zIndex` of a selected node (`elevateNodesOnSelect`). */
+const SELECTED_NODE_RAISE = 1000;
+
 const NOTHING_DRAGGED: LivePositions = new Map();
 
 export function usePlaceCanvas({
@@ -492,9 +495,16 @@ export function usePlaceCanvas({
     setHeldPlaces({ selected: new Set([...heldPlaces.selected].filter((id) => heldIds.has(id))) });
   const heldNodes = useMemo(
     () =>
-      [...maps, ...pins].map(
-        (node) => ({ ...node, selected: heldPlaces.selected.has(node.id) }) as PlaceFlowNode,
-      ),
+      [...maps, ...pins].map((node) => {
+        const selected = heldPlaces.selected.has(node.id);
+        // A selected card comes to the front. A map stays the ground its places stand on: raised
+        // with them, it would cover them and take their clicks.
+        const zIndex =
+          selected && node.type === "placeMap"
+            ? (node.zIndex ?? 0) - SELECTED_NODE_RAISE
+            : node.zIndex;
+        return { ...node, selected, zIndex } as PlaceFlowNode;
+      }),
     [maps, pins, heldPlaces],
   );
 

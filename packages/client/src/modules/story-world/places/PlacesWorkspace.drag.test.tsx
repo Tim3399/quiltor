@@ -13,6 +13,7 @@ type MockNode = {
   id: string;
   position: { x: number; y: number };
   selected?: boolean;
+  zIndex?: number;
   measured?: { width: number; height: number };
 };
 type PositionChange = {
@@ -288,6 +289,27 @@ describe("places that come to rest (T-698)", () => {
     report(60, false);
     expect(shown("map").position).toEqual({ x: 0, y: 0 });
     expect(shown("pin").position).toEqual({ x: 240, y: 240 });
+  });
+
+  it("stay above their map when it is selected, and come forward when they are", () => {
+    render(content(mapped()));
+    /** As React Flow stacks them: a selected node stands 1000 higher. */
+    const height = (id: string) => (shown(id).zIndex ?? 0) + (shown(id).selected ? 1000 : 0);
+    const [map, pin] = [height("map"), height("pin")];
+    // The lines of measured distances are drawn at 0.
+    expect(map).toBeLessThan(0);
+    expect(map).toBeLessThan(pin);
+    act(() => props().onNodesChange([{ type: "select", id: "map", selected: true }]));
+    expect(shown("map").selected).toBe(true);
+    expect(height("map")).toBe(map);
+    act(() =>
+      props().onNodesChange([
+        { type: "select", id: "map", selected: false },
+        { type: "select", id: "pin", selected: true },
+      ]),
+    );
+    expect(height("map")).toBe(map);
+    expect(height("pin")).toBe(pin + 1000);
   });
 
   it("are not selected any more once another level was open (F-698s5-2)", () => {
