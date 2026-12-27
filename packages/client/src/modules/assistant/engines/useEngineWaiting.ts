@@ -26,3 +26,13 @@ export function useEngineUnready(slot: ClientEngineSlot | null): boolean {
   );
   return useSyncExternalStore(subscribe, () => unready?.get() ?? false);
 }
+
+/** Whether the engine is fetching its model right now: there is nothing for her to do. */
+export function useEngineDownloading(slot: ClientEngineSlot | null): boolean {
+  const downloading = slot?.downloading;
+  const subscribe = useCallback(
+    (listener: () => void) => downloading?.subscribe(listener) ?? (() => {}),
+    [downloading],
+  );
+  return useSyncExternalStore(subscribe, () => downloading?.get() ?? false);
+}

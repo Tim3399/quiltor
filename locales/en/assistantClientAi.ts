@@ -7,6 +7,8 @@ export const assistantClientAi = {
   assistantEngineServerLocked: "The server AI is only available with premium access.",
   assistantEngineBrowser: "In the browser",
   assistantEngineNone: "No AI available",
+  assistantEngineChecking: "Still checking whether this browser can run the AI.",
+  assistantPreparing: "Preparing the model",
   assistantNextStep: "Next step",
   assistantEngineBrowserUnsupported:
     "The AI in the browser needs WebGPU, which this browser does not offer. A current browser with WebGPU on a device with a graphics chip can run it.",

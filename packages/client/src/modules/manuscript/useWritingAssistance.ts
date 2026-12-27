@@ -112,6 +112,8 @@ export function useWritingAssistance({
     setQuery("");
     setResults([]);
     setGrammarIssues([]);
+    // Its issues are gone, so the last check says nothing about what is shown.
+    setCheckedText(null);
     setSelectedIssue(null);
     setGrammarPause(null);
   }
@@ -400,6 +402,7 @@ export function useWritingAssistance({
     if (current && body !== current.body) {
       setWritingSelection(null);
       setGrammarIssues([]);
+      setCheckedText(null);
       setSelectedIssue(null);
       grammarRequest.current?.abort();
       setGrammarPause(null);
