@@ -356,13 +356,16 @@ Rest wiederherstellen (bei gestopptem Container).
   Proxys, und die Grenze für Anmeldeversuche je Client-Adresse greift nicht. Netze und Namen
   sind nicht erlaubt. Das mitgelieferte Caddy hat im Docker-Netz eine wechselnde Adresse; gib
   dem Container eine feste oder trag die Adresse deines Proxys ein.
-- **Was der Server selbst begrenzt:** Ab 32 Anfrage-Threads belegen alle Anfragen ohne Konto
-  zusammen höchstens die Hälfte und ein Konto höchstens ein Viertel, mindestens 24, für API und
-  Dateien zusammen. Anmeldung, Sitzungsabfrage und Zustandsprüfung haben daneben 8 eigene Plätze,
-  höchstens 2 je Client-Adresse. Von großen Anfragen (über 256 KiB) dürfen die angekommenen Bytes
-  je Konto 80 MiB und zusammen 128 MiB belegen, von JSON-Anfragen eines Kontos zugleich höchstens
-  16 MiB. Was darüber liegt, bekommt `503` mit `Retry-After`, und die Verbindung wird geschlossen.
-- **Was der Proxy davor übernehmen muss:** Ein einzelner Client ohne Konto kann die Hälfte für
+- **Was der Server selbst begrenzt:** Ab 64 Anfrage-Threads belegt ein Konto höchstens ein
+  Viertel, aber mindestens 24, für API und Dateien zusammen, und alle Anfragen ohne Konto
+  zusammen höchstens drei Viertel abzüglich dieses Anteils (von 128: 32 und 64). Unter 64 Threads
+  wird nichts aufgeteilt. Anmeldung, Sitzungsabfrage und Zustandsprüfung haben neben dem Anteil
+  für Anfragen ohne Konto 8 eigene Plätze. Höchstens 2 je Client-Adresse gelten nur, wenn
+  `QUILTOR_TRUSTED_PROXIES` gesetzt ist; ohne die Angabe kann ein einzelner Client alle 8 belegen.
+  Von großen Anfragen (über 256 KiB) dürfen die angekommenen Bytes je Konto 80 MiB und zusammen
+  128 MiB belegen, von JSON-Anfragen eines Kontos zugleich höchstens 16 MiB. Was darüber liegt,
+  bekommt `503` mit `Retry-After`, und die Verbindung wird geschlossen.
+- **Was der Proxy davor übernehmen muss:** Ein einzelner Client ohne Konto kann den Anteil für
   Anfragen ohne Konto allein belegen und so anderen nicht angemeldeten Lesern die Seite
   nehmen. Grenzen je Client-Adresse für Verbindungen und Anfragen gehören in den Proxy.
 - **`QUILTOR_ASSISTANT_CLIENT_JOBS` über 16:** Der Server hat 16 Plätze für das Relay der

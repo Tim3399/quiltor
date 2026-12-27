@@ -123,11 +123,13 @@ MIN_REQUEST_WAIT_SECONDS = 0.5
 _DOCUMENT_PATHS = frozenset({"/api/manuscript", "/api/state", "/api/storyboards"})
 RELAY_POLL_PATH = "/api/assistant/relay/next"
 MAX_RELAY_POLL_THREADS = 16
-# How a hosted server's threads are shared (D-836): requests without an account hold at most
-# half of them together, one account at most a quarter, API and files together, and a page
-# load of 21 files fits into that. Signing in, the session answer and the health check have a
-# few of their own. With fewer than MIN_SHARED_THREADS only that reserve and the total hold.
-MIN_SHARED_THREADS = 32
+# How a hosted server's threads are shared (D-836, D-842): one account holds at most a quarter of
+# them but may hold MIN_ACCOUNT_THREADS, API and files together, so that a page load of 21 files
+# fits; requests without an account hold at most three quarters less that share. Together they
+# leave a quarter. Signing in, the session answer and the health check have a count of their own
+# beside the share of requests without an account, for requests that announce no body. With fewer
+# than MIN_SHARED_THREADS nothing is shared out.
+MIN_SHARED_THREADS = 64
 MIN_ACCOUNT_THREADS = 24
 RESERVED_THREADS = 8
 RESERVED_THREADS_PER_ADDRESS = 2
@@ -713,13 +715,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         host = authority_host(self.headers.get("Host", ""))
         if host and host not in LOOPBACK_HOSTS:
-            self._discard_unread_body()
-            self.send_json(
-                http_errors.for_status(
-                    403, code="request.untrusted_host", retryable=False
-                ).payload(),
-                403,
-            )
+            self._refuse_unread(403, "request.untrusted_host")
             return True
 
         origin = (self.headers.get("Origin") or "").strip()
@@ -759,12 +755,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _refuse_untrusted_origin(self) -> bool:
         """Answer 403 `request.untrusted_origin` without waiting for the body (D-38, D-836)."""
-        self.send_json(
-            http_errors.for_status(403, code="request.untrusted_origin", retryable=False).payload(),
-            403,
-            headers={"Connection": "close"},
-        )
-        self._discard_after_refusal()
+        self._refuse_unread(403, "request.untrusted_origin")
         return True
 
     def read_request_body(self, length: int) -> bytes:
@@ -1508,6 +1499,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._discard_unread_body(seconds=REFUSED_SHARE_DISCARD_SECONDS)
         self._request_body_read = True
 
+    def _announces_body(self) -> bool:
+        if self.headers.get("Transfer-Encoding") is not None:
+            return True
+        return (self.headers.get("Content-Length") or "0").strip() != "0"
+
+    def _refuse_unread(self, status: int, code: str) -> None:
+        """A refusal that waits for nothing: answered, what has arrived dropped, and closed."""
+        self.send_json(
+            http_errors.for_status(status, code=code, retryable=False).payload(),
+            status,
+            headers={"Connection": "close"},
+        )
+        self._discard_after_refusal()
+
     def _refuse_busy(self) -> None:
         """503 `server.busy` and the end of the connection, which would keep its thread while
         it waits for a next request: the same request is welcome in a moment."""
@@ -1529,7 +1534,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if self.reject_foreign_request():
             return
         path = self.path.split("?")[0]
-        query = parse_qs(urlparse(self.path).query)
+        try:
+            query = parse_qs(urlparse(self.path).query)
+        except ValueError:
+            # A target nobody can read, such as a broken IPv6 host in absolute form.
+            return self._refuse_unread(400, "request.invalid")
+        if path in _RESERVED_PATHS and self._announces_body():
+            # None of these takes a body, and none of them waits for one.
+            return self._refuse_unread(400, "request.invalid")
         registration = table.get(path)
         if (
             registration is not None
@@ -1567,10 +1579,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self._refuse_busy()
                 return self._discard_after_refusal()
             account = session.sub if shared and session is not None else ""
-            if shared and renews and session is not None:
-                # The provider may take long: inside the account's share (F-691s4-4).
-                session = identities.renewed(session)
-            self._dispatch_session(session, account, *route)
+            try:
+                if shared and renews and session is not None:
+                    # The provider may take long: inside the account's share (F-691s4-4).
+                    session = identities.renewed(session)
+                self._dispatch_session(session, account, *route)
+            except Exception:
+                # A failure before the body was read waits for it here, still counted: a share
+                # is given back when the thread is free (D-842).
+                if not self._request_body_read:
+                    self._discard_unread_body()
+                    self._request_body_read = True
+                raise
 
     def _dispatch_session(
         self, session, account: str, table: dict, registration, path: str, query: dict, on_miss
@@ -1756,11 +1776,12 @@ class Server(socketserver.ThreadingTCPServer):
         # The accepted requests that still hold one of those slots.
         self._slot_holders: set[object] = set()
         self.relay_poll_slots = threading.BoundedSemaphore(MAX_RELAY_POLL_THREADS)
-        many = MAX_HANDLER_THREADS >= MIN_SHARED_THREADS
-        half = MAX_HANDLER_THREADS // 2 if many else MAX_HANDLER_THREADS
-        quarter = max(MIN_ACCOUNT_THREADS, MAX_HANDLER_THREADS // 4)
-        self.anonymous_requests = Shares(half)
-        self.account_requests = Shares(quarter if many else MAX_HANDLER_THREADS)
+        account = max(MIN_ACCOUNT_THREADS, MAX_HANDLER_THREADS // 4)
+        anonymous = MAX_HANDLER_THREADS * 3 // 4 - account
+        if MAX_HANDLER_THREADS < MIN_SHARED_THREADS:
+            account = anonymous = MAX_HANDLER_THREADS
+        self.anonymous_requests = Shares(anonymous)
+        self.account_requests = Shares(account)
         self.reserve = Shares(RESERVED_THREADS_PER_ADDRESS, RESERVED_THREADS)
         self.documents = Shares(MAX_BODY)
         self.bodies = Shares(MAX_BODY_BYTES_PER_ACCOUNT, MAX_BODY_BYTES)
