@@ -227,6 +227,50 @@ describe("Storyboard card and the mouse wheel", () => {
     });
     expect(document.querySelector(".storyboard-node__body")).not.toHaveClass("nowheel");
   });
+
+  it("fades a note and names its whole text only while it does not fit (T-373)", () => {
+    const observers: Array<() => void> = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: () => void) {
+          observers.push(callback);
+        }
+        observe() {
+          return undefined;
+        }
+        disconnect() {
+          return undefined;
+        }
+      },
+    );
+    const scrollHeight = vi
+      .spyOn(HTMLElement.prototype, "scrollHeight", "get")
+      .mockReturnValue(400);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(120);
+    renderNode(
+      {
+        id: "n1",
+        kind: "reference",
+        boardId: "b1",
+        x: 0,
+        y: 0,
+        text: "Lange Notiz",
+        target: { kind: "entity", id: "ada" },
+      },
+      vi.fn(),
+    );
+    const note = () => document.querySelector(".storyboard-node__note");
+    expect(note()).toHaveAttribute("data-overflowing");
+    expect(note()).toHaveAttribute("title", "Lange Notiz");
+
+    scrollHeight.mockReturnValue(120);
+    act(() => {
+      for (const notify of observers) notify();
+    });
+    expect(note()).not.toHaveAttribute("data-overflowing");
+    expect(note()).not.toHaveAttribute("title");
+  });
 });
 
 describe("Card chrome", () => {

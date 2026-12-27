@@ -53,6 +53,7 @@ import {
   groupNode,
   insertStoryboardNodeAtLayerFront,
   keepMeasuredFlowNodes,
+  liftHeightBounds,
   moveStoryboardNodeInLayer,
   moveStoryboardNodes,
   noteNode,
@@ -473,14 +474,14 @@ function StoryboardWorkspaceInner({
     setBoardTrail([node.boardId]);
     setSelection(only(node.id));
     setSelectedEdgeId(null);
-    window.setTimeout(
-      () =>
-        flow.current?.setCenter(node.x + (node.width ?? 0) / 2, node.y + (node.height ?? 0) / 2, {
-          zoom: 1,
-          duration: 350,
-        }),
-      0,
-    );
+    window.setTimeout(() => {
+      // As high as it is drawn: a card grown with its note is higher than stored (T-373).
+      const height = flow.current?.getNode(node.id)?.measured?.height ?? node.height ?? 0;
+      flow.current?.setCenter(node.x + (node.width ?? 0) / 2, node.y + height / 2, {
+        zoom: 1,
+        duration: 350,
+      });
+    }, 0);
   }, [targetId, targetRequestId]);
 
   const positionAtCanvasCenter = useCallback(() => {
@@ -594,38 +595,22 @@ function StoryboardWorkspaceInner({
     [placeCandidate],
   );
 
-  // The heights the cards are drawn at: a card grown with its note moves with its frame only
-  // while it still fits inside it (T-373).
-  const latestFlowNodesRef = useLatest(flowNodes);
-  const measuredHeights = useCallback(
-    () =>
-      new Map(latestFlowNodesRef.current.map((node) => [node.id, node.measured?.height] as const)),
-    [],
-  );
-
-  const previewMoves = useCallback(
-    (positions: CardPlaces) => {
-      const previewNodes = moveStoryboardNodes(
-        latestStateRef.current.nodes,
-        positions,
-        measuredHeights(),
-      );
-      const previewPositions = new Map(
-        previewNodes.map((node) => [node.id, { x: node.x, y: node.y }] as const),
-      );
-      setFlowNodes((current) =>
-        current.map((node) => {
-          const previewPosition = previewPositions.get(node.id);
-          if (!previewPosition) return node;
-          if (node.position.x === previewPosition.x && node.position.y === previewPosition.y) {
-            return node;
-          }
-          return { ...node, position: previewPosition };
-        }),
-      );
-    },
-    [measuredHeights],
-  );
+  const previewMoves = useCallback((positions: CardPlaces) => {
+    const previewNodes = moveStoryboardNodes(latestStateRef.current.nodes, positions);
+    const previewPositions = new Map(
+      previewNodes.map((node) => [node.id, { x: node.x, y: node.y }] as const),
+    );
+    setFlowNodes((current) =>
+      current.map((node) => {
+        const previewPosition = previewPositions.get(node.id);
+        if (!previewPosition) return node;
+        if (node.position.x === previewPosition.x && node.position.y === previewPosition.y) {
+          return node;
+        }
+        return { ...node, position: previewPosition };
+      }),
+    );
+  }, []);
 
   const previewGroupMove = useCallback(
     (id: string, position: { x: number; y: number }) => {
@@ -638,16 +623,16 @@ function StoryboardWorkspaceInner({
   const commitMoves = useCallback(
     (positions: CardPlaces) =>
       changeFromLatest((current) => {
-        const nodes = moveStoryboardNodes(current.nodes, positions, measuredHeights());
+        const nodes = moveStoryboardNodes(current.nodes, positions);
         return nodes === current.nodes ? current : { ...current, nodes };
       }),
-    [changeFromLatest, measuredHeights],
+    [changeFromLatest],
   );
   const trackArrowKeys = useArrowKeyMoves(commitMoves);
   const onNodesChange = useCallback(
     (reported: NodeChange<StoryboardFlowNode>[]) => {
       const { changes, byKeys } = trackArrowKeys(reported);
-      setFlowNodes((current) => applyNodeChanges(changes, current));
+      setFlowNodes((current) => liftHeightBounds(applyNodeChanges(changes, current), changes));
       const picked = changes.filter((change) => change.type === "select");
       if (picked.length > 0) {
         const known = new Set(latestStateRef.current.nodes.map((node) => node.id));

@@ -113,7 +113,11 @@ export function SaveStatus({
           )}
         </Tooltip>
       ) : (
-        <span className="save-status-component__state">
+        <span
+          className="save-status-component__state"
+          // Where only the icon is in view, the pointer finds the word here.
+          title={labelVisibility === "responsive" ? label : undefined}
+        >
           <Icon aria-hidden="true" />
           <span>{label}</span>
         </span>

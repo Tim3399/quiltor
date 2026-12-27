@@ -432,7 +432,7 @@
         },
         "sub": "Controls the official sea routes.",
         "type": "organisation",
-        "x": 840,
+        "x": 920,
         "y": 80
       },
       {
@@ -453,7 +453,7 @@
         },
         "sub": "Its lines react to decisions still to come.",
         "type": "objekt",
-        "x": 1220,
+        "x": 1300,
         "y": 80
       },
       {
@@ -473,7 +473,7 @@
         },
         "sub": "A coastline that does not end at the sea.",
         "type": "objekt",
-        "x": 1220,
+        "x": 1300,
         "y": 310
       },
       {
@@ -625,7 +625,7 @@
         },
         "sub": "Reads the changes in living maps.",
         "type": "person",
-        "x": 840,
+        "x": 920,
         "y": 310
       },
       {
@@ -645,7 +645,7 @@
         },
         "sub": "Finds ways through the map fog.",
         "type": "tier",
-        "x": 1220,
+        "x": 1300,
         "y": 540
       },
       {
@@ -736,7 +736,7 @@
         },
         "sub": "Knows every current between jetty and cliff.",
         "type": "person",
-        "x": 840,
+        "x": 920,
         "y": 540
       },
       {
@@ -760,7 +760,7 @@
         },
         "sub": "The last jetty before the open water.",
         "type": "ort",
-        "x": 840,
+        "x": 920,
         "y": 770
       },
       {
@@ -1082,7 +1082,7 @@
     "nodes": [
       {
         "boardId": "main-storyboard",
-        "height": 1000,
+        "height": 1100,
         "id": "group-act-one",
         "kind": "group",
         "label": "I · North Harbour",
@@ -1094,7 +1094,7 @@
       },
       {
         "boardId": "main-storyboard",
-        "height": 1000,
+        "height": 1100,
         "id": "group-act-two",
         "kind": "group",
         "label": "II · Map Fog",
@@ -1177,7 +1177,7 @@
         },
         "width": 260,
         "x": 460,
-        "y": 790,
+        "y": 880,
         "zIndex": 1
       },
       {

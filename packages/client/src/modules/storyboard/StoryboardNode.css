@@ -36,12 +36,18 @@
   );
 }
 
-/* A growing card takes its floor and cap from the flow node around it (T-373). */
+/* A growing card takes its floor and cap from the flow node around it, and fills it: at rest
+   up to the cap, and while being resized the height under the pointer (T-373). */
+.storyboard-flow-node--growing {
+  display: flex;
+  flex-direction: column;
+}
+
 .storyboard-node--reference,
 .storyboard-node--storyboard {
+  flex: 1 1 auto;
   height: auto;
-  min-height: inherit;
-  max-height: inherit;
+  min-height: 0;
 }
 
 .storyboard-node--group {
@@ -202,10 +208,8 @@
 .storyboard-node--reference .storyboard-note-format,
 .storyboard-node--storyboard .storyboard-note-format {
   inset-block-start: calc(
-    var(--spacing-regular-tight) +
-    var(--font-size-body-emphasis) *
-    1.3 +
-    var(--spacing-compact-tight)
+    var(--spacing-regular-tight) + var(--font-size-body-emphasis) * 1.3 +
+      var(--spacing-compact-tight)
   );
 }
 

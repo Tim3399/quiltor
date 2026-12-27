@@ -81,6 +81,7 @@ vi.mock("@xyflow/react", async (importOriginal) => ({
     nodeTypes?: Record<string, ComponentType<Record<string, unknown>>>;
     onInit?: (instance: {
       fitView: () => Promise<void>;
+      getNode: () => undefined;
       setCenter: () => Promise<void>;
       setViewport: () => Promise<void>;
       screenToFlowPosition: (position: { x: number; y: number }) => { x: number; y: number };
@@ -101,6 +102,7 @@ vi.mock("@xyflow/react", async (importOriginal) => ({
   }) => {
     onInit?.({
       fitView: vi.fn(async () => undefined),
+      getNode: () => undefined,
       setCenter: vi.fn(async () => undefined),
       setViewport: vi.fn(async () => undefined),
       screenToFlowPosition: () => ({ x: 320, y: 180 }),
