@@ -504,6 +504,7 @@ class WebApplication:
             jobs = self.assistant_jobs
             jobs.runner = presence.name
             jobs.release_ended = lambda: presence.release_ended(jobs.release_runner)
+            jobs.look_for_ended = lambda: presence.release_ended(jobs.release_runner, seconds=0)
             start_stop.checkpoint()
             start_restore_sweep(
                 lambda level, name, fields: self.observability.logger.event(level, name, **fields)

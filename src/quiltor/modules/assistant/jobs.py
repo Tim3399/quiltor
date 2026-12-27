@@ -67,6 +67,9 @@ def runs_in_parts(payload: dict[str, Any]) -> bool:
 
 PRUNE_EVERY_SECONDS = 24 * 60 * 60
 
+#: How often a running process looks for neighbours that have ended (T-464).
+LOOK_FOR_ENDED_SECONDS = 30.0
+
 
 class _DeadlineInference:
     """The server engine for one job: before each call it checks the job's deadline.
@@ -335,6 +338,9 @@ class AssistantJobRunner:
         self.runner = ""
         #: Releases the jobs of processes that have ended, beside a neighbour (T-453).
         self.release_ended: Callable[[], None] | None = None
+        #: The same while this process runs, without waiting for a neighbour's start (T-464).
+        self.look_for_ended: Callable[[], None] | None = None
+        self._next_look = 0.0
 
     @property
     def store(self) -> AssistantJobStore:
@@ -363,6 +369,7 @@ class AssistantJobRunner:
                 self._fold(self.usage_meter)
             if self.release_ended is not None:
                 self.release_ended()
+            self._next_look = self._clock() + LOOK_FOR_ENDED_SECONDS
             self._stop.clear()
             self._thread = threading.Thread(
                 target=self._run, name="quiltor-assistant-jobs", daemon=True
@@ -512,8 +519,20 @@ class AssistantJobRunner:
         with suppress(Exception):
             self.store.prune()
 
+    def _look_for_ended_when_due(self) -> None:
+        """A process beside this one may end at any time, not only before this one starts
+        (T-464): what it left open is given back, so its jobs do not wait for the next start."""
+        if self.look_for_ended is None or self._clock() < self._next_look:
+            return
+        self._next_look = self._clock() + LOOK_FOR_ENDED_SECONDS
+        # A folder that cannot be read must not end the worker; the next look tries again.
+        with suppress(Exception):
+            self.look_for_ended()
+
     def _run_clients(self) -> None:
         while not self._stop.is_set():
+            # Here and not beside the server's jobs: one of those may hold its thread for hours.
+            self._look_for_ended_when_due()
             if not self._client_slots.acquire(timeout=0.5):
                 continue
             job = self._claim(self.store.claim_next_client, "client")
@@ -532,7 +551,22 @@ class AssistantJobRunner:
             with self._active_lock:
                 self._unstarted.discard(job_id)
                 self._active_threads[job_id] = thread
-            thread.start()
+            try:
+                thread.start()
+            except Exception as exc:  # noqa: BLE001 - no thread left: the worker outlives it
+                self._not_started(job, exc)
+
+    def _not_started(self, job: dict[str, Any], exc: Exception) -> None:
+        """A claimed client job whose thread the system refused: it fails at once, so its account
+        and its slot are free again (F-414-7)."""
+        self.structured_logger.event(
+            "error", "assistant.client_job_not_started", error_type=type(exc).__name__
+        )
+        with self._active_lock:
+            self._active_threads.pop(str(job["id"]), None)
+        self._fail(job, ClientEngineFailure("client_unavailable"))
+        self._client_slots.release()
+        self._stop.wait(timeout=CLAIM_RETRY_SECONDS)
 
     def _run_client_job(self, job: dict[str, Any]) -> None:
         job_id = str(job["id"])
