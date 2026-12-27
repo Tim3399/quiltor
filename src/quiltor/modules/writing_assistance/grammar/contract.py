@@ -6,7 +6,7 @@ preference -- see this package's __init__.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from typing import Protocol, runtime_checkable
 
 LANGUAGETOOL_VERSION = "6.6"
@@ -41,9 +41,11 @@ class GrammarBackend(Protocol):
         text: str,
         groups_off: Collection[object],
         thresholds: Mapping[str, object],
+        stopped: Callable[[], bool] = lambda: False,
     ) -> dict:
         """Look at the style of `text` in a run of its own, or raise. The `category` of an issue
-        is a key of `STYLE_RULES`."""
+        is a key of `STYLE_RULES`, `paragraphs` says how many were `checked` of how many in
+        all. Once `stopped` answers yes nothing more is looked at."""
         ...
 
     def close(self) -> None:

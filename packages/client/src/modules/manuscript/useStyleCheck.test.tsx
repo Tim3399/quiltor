@@ -101,6 +101,22 @@ describe("useStyleCheck", () => {
     expect(assistance.checkStyle).not.toHaveBeenCalled();
   });
 
+  it("says how far a run came that did not reach the end, and keeps what it found", async () => {
+    const issues = [finding(0, 2, "repeatedWord")];
+    const answer = (checked: number) => ({ issues, paragraphs: { checked, total: 3 } });
+    assistance.checkStyle.mockResolvedValueOnce(answer(2)).mockResolvedValueOnce(answer(3));
+    const { result } = setup({ current: chapter("Es war so.") });
+    await act(async () => result.current.check());
+    expect(result.current).toMatchObject({
+      checked: true,
+      phase: "idle",
+      unfinished: { checked: 2, total: 3 },
+    });
+    expect(result.current.issues).toHaveLength(1);
+    await act(async () => result.current.check());
+    expect(result.current.unfinished).toBeNull();
+  });
+
   it("carries its findings through an edit and says that the text has changed", async () => {
     assistance.checkStyle.mockResolvedValue({ issues: [finding(7, 11, "repeatedWord")] });
     const { result, rerender } = setup({ current: chapter("Es war eben so.") });

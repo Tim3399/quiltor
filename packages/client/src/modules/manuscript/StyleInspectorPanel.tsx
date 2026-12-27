@@ -41,6 +41,7 @@ const CATEGORY_LABELS: Record<StyleCategory, MessageKey> = {
   indefiniteMan: "styleIndefiniteMan",
   conjunctionBeginning: "styleConjunctionBeginning",
   simpleText: "styleSimpleText",
+  shortSentences: "styleShortSentences",
   other: "styleOther",
 };
 
@@ -139,6 +140,11 @@ export function StyleInspectorPanel({
       {phase === "error" && <Alert tone="danger">{style.error}</Alert>}
       {available && !style.checked && phase === "idle" && (
         <p className="style-note muted">{t("styleIntro")}</p>
+      )}
+      {style.unfinished && !checking && phase !== "error" && (
+        <Alert tone="warning" role="status">
+          {t("styleUnfinished", style.unfinished)}
+        </Alert>
       )}
       {style.outdated && !checking && <p className="style-note muted">{t("styleOutdated")}</p>}
       <div ref={list}>

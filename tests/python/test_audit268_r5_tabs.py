@@ -170,6 +170,39 @@ class TabHeaderThroughTheRouteTests(GrammarHarness):
         assert isinstance(document, dict)
         self.assertEqual(document["error"]["code"], "writing_assistance.superseded")
 
+    def test_a_replaced_style_run_hears_of_it_while_it_runs_also_on_a_local_app(self) -> None:
+        style = "/api/writing-assistance/style"
+        alice = self.login("alice")
+        for hosted in (True, False):
+            entered, asked, answers = threading.Event(), threading.Event(), []
+
+            def check(_language, text, _off, _thresholds, stopped, entered=entered, asked=asked):
+                if not entered.is_set():
+                    entered.set()
+                    asked.wait(10)
+                    answers.append(stopped())  # noqa: B023
+                return OK_RESULT
+
+            with (
+                self.subTest(hosted=hosted),
+                patch.object(type(self.application), "installable", not hosted),
+                patch.dict("os.environ", {"QUILTOR_GRAMMAR_MAX_PER_MINUTE": "2"}),
+                patch.object(self.application.writing_assistance, "check_style", check),
+            ):
+                first: list[int] = []
+                thread = threading.Thread(
+                    target=lambda first=first: first.append(self._check(alice, "tab", style)[0])
+                )
+                thread.start()
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(self._check(alice, "tab", style)[0], 200)
+                asked.set()
+                thread.join(10)
+                self.assertEqual((answers, first), ([True], [429]))
+                # The local app holds nobody back.
+                again = self._check(alice, "tab", style)[0]
+                self.assertEqual(again, 429 if hosted else 200)
+
     def test_the_older_check_of_one_tab_ends_as_superseded_without_retry_after(self) -> None:
         (status, document, headers), second = self._race("tab-a", "tab-a")
         self.assertEqual(second[0], 200, second[1])

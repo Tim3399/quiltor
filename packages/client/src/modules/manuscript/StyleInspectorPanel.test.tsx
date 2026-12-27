@@ -40,6 +40,7 @@ function panel(over: Partial<StyleInspectorPanelProps> = {}, check: object = {})
     phase: "idle",
     error: "",
     checked: true,
+    unfinished: null,
     outdated: false,
     check: vi.fn(),
     select: vi.fn(),
@@ -210,6 +211,15 @@ describe("StyleInspectorPanel", () => {
     expect(screen.getByText("Text oder Regeln haben sich seit der Prüfung geändert.")).toBeTruthy();
     rerender({ style: { ...props.style, phase: "error", error: "Ging nicht." } });
     expect(screen.getByText("Ging nicht.")).toBeTruthy();
+  });
+
+  it("says beside the finds how much of the chapter was checked", () => {
+    const { props, rerender } = panel({}, { unfinished: { checked: 12, total: 40 } });
+    const said = "12 von 40 Absätzen geprüft. Für die übrigen kam rechtzeitig keine Antwort.";
+    expect(screen.getByText(said)).toBeTruthy();
+    expect(group("Passiv1")).toBeTruthy();
+    rerender({ style: { ...props.style, phase: "checking" } });
+    expect(screen.queryByText(said)).toBeNull();
   });
 
   it("puts a single word on the list of ignored words, and no sentence", () => {
