@@ -35,9 +35,9 @@
   flex: 1;
   flex-direction: column;
 }
-/* The small garden goes before the list has less than 240 px: 380 px are those and its own
-   height, --height-garden-small, rounded up. A query takes no custom property. */
-@container binder-tree-room (height < 380px) {
+/* The small garden goes before the list has less than 160 px: 293 px are those and its own
+   height, --height-garden-small. A query takes no custom property. */
+@container binder-tree-room (height < 293px) {
   .binder-tree-garden {
     display: none;
   }

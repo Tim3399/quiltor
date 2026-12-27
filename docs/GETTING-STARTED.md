@@ -61,10 +61,10 @@ in the book. Set-aside chapters can be selected explicitly; deleted chapters are
 ## Let the writing garden grow
 
 On every day you write at least 100 words, something grows in your writing garden. From the first
-such day on, it stands small below the list of chapters. To open it large, click it, or choose
-**More actions → Writing garden** or **Search & commands**. After two days without writing the
-garden rests, and the next word wakes it. What has grown stays. **Change the daily minimum** sets
-how many words a day needs.
+such day on, it stands small below the list of chapters if there is enough room. To open it large,
+click it; **More actions → Writing garden** and **Search & commands** always open it. After two days
+without writing the garden rests, and the next word wakes it. What has grown stays. **Change the
+daily minimum** sets how many words a day needs.
 
 ## Keep drafts and get deleted things back
 
