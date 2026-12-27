@@ -552,13 +552,14 @@ describe("the job contract (T-305)", () => {
 
   it("sends an extraction on the browser's engine as the request contract has it", async () => {
     const fetchMock = answered({ ok: true, created: true, job: completedJob() });
-    const { question, chapterIds, runBatches, progressId, engine } = extractionRequestFixture;
+    const { question, chapterIds, runBatches, progressId, resumeFrom, engine } =
+      extractionRequestFixture;
     await application.assistant.chat(
       question,
       [],
       undefined,
       chapterIds,
-      { runBatches, progressId, mode: "world_extraction" },
+      { runBatches, progressId, resumeFrom, mode: "world_extraction" },
       "request-contract",
       undefined,
       engine as AssistantEngineWire,
@@ -580,7 +581,9 @@ describe("the job contract (T-305)", () => {
       created,
     );
     await vi.advanceTimersByTimeAsync(1_000);
-    expect((await reply).extraction).toEqual(partialFixture.job.result.extraction);
+    const { extraction, resume } = await reply;
+    expect(extraction).toEqual(partialFixture.job.result.extraction);
+    expect(resume).toEqual({ jobId: partialFixture.job.id, part: 3 });
     expect(created).toHaveBeenCalledWith(
       expect.objectContaining({ id: queuedFixture.job.id, status: "queued", engine: "server" }),
     );
@@ -591,6 +594,12 @@ describe("the job contract (T-305)", () => {
       const error = await failure(fixture);
       expect(error.params).toEqual({ engineError: fixture.job.engineError });
     }
+  });
+
+  it("hands on where a failed extraction can be gone on from (T-346)", async () => {
+    const { ok, job } = failedExtractionFixture;
+    const error = await failure({ ok, job: { ...job, resumePart: 4 } });
+    expect(error.params.resume).toEqual({ jobId: job.id, part: 4 });
   });
 
   it("hands on a usage limit with its reset", async () => {

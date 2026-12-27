@@ -16,7 +16,12 @@ import type { Workspace } from "../../shared";
 import type { FigureState } from "../story-world";
 import { CREATE_NEW, candidateBlock } from "./candidateChoice";
 import type { AssistantBatchProgress, AssistantEntry } from "./conversationTypes";
-import { ExtractionMissingAnnouncement, ExtractionMissingNotice } from "./ExtractionMissingNotice";
+import {
+  ExtractionMissingAnnouncement,
+  ExtractionMissingNotice,
+  ResumeButton,
+} from "./ExtractionMissingNotice";
+import { resumeOffered } from "./extractionResume";
 import { useEngineWaiting } from "./engines/useEngineWaiting";
 import { resolveAssistantMessage } from "./formatting";
 import type {
@@ -54,6 +59,7 @@ export function AssistantConversation({
   endRef,
   onDraftChange,
   onRetry,
+  onResume,
   onSendExplicit,
   onRunBatch,
   onOpenChapterPicker,
@@ -77,6 +83,8 @@ export function AssistantConversation({
   endRef: RefObject<HTMLDivElement | null>;
   onDraftChange: (value: string) => void;
   onRetry: (entryId: string) => void;
+  /** Go on from the finished parts of the entry's extraction (T-346). */
+  onResume: (entryId: string) => void;
   onSendExplicit: (question: string) => void;
   onRunBatch: (entryId: string) => void;
   onOpenChapterPicker: () => void;
@@ -119,6 +127,7 @@ export function AssistantConversation({
           sending={sending}
           unsendable={unsendable}
           onRetry={onRetry}
+          onResume={onResume}
           onSendExplicit={onSendExplicit}
           onRunBatch={onRunBatch}
           onOpenChapterPicker={onOpenChapterPicker}
@@ -182,6 +191,7 @@ function AssistantExchange({
   sending,
   unsendable,
   onRetry,
+  onResume,
   onSendExplicit,
   onRunBatch,
   onOpenChapterPicker,
@@ -198,6 +208,8 @@ function AssistantExchange({
   sending: boolean;
   unsendable: boolean;
   onRetry: (entryId: string) => void;
+  /** Go on from the finished parts of the entry's extraction (T-346). */
+  onResume: (entryId: string) => void;
   onSendExplicit: (question: string) => void;
   onRunBatch: (entryId: string) => void;
   onOpenChapterPicker: () => void;
@@ -210,6 +222,13 @@ function AssistantExchange({
 }) {
   const { t } = useI18n();
   const reply = entry.reply;
+  const resume = resumeOffered(entry)
+    ? {
+        part: entry.resume.part,
+        disabled: Boolean(sending || unsendable),
+        onResume: () => onResume(entry.id),
+      }
+    : undefined;
   return (
     <article className="assistant-exchange">
       <p className="assistant-question">{entry.question}</p>
@@ -225,19 +244,24 @@ function AssistantExchange({
           className="assistant-error"
           tone="danger"
           action={
-            <Button
-              appearance="ghost"
-              tone="danger"
-              size="compact"
-              disabled={sending || unsendable}
-              icon={<RotateCw />}
-              onClick={() => onRetry(entry.id)}
-            >
-              {t("retry")}
-            </Button>
+            resume ? (
+              <ResumeButton {...resume} tone="danger" />
+            ) : (
+              <Button
+                appearance="ghost"
+                tone="danger"
+                size="compact"
+                disabled={sending || unsendable}
+                icon={<RotateCw />}
+                onClick={() => onRetry(entry.id)}
+              >
+                {t("retry")}
+              </Button>
+            )
           }
         >
           {entry.error}
+          {resume && ` ${t("extractionResumeHint", { part: resume.part })}`}
         </Alert>
       )}
       {reply && (
@@ -251,7 +275,7 @@ function AssistantExchange({
               {t("planningContextNotice")}
             </div>
           )}
-          <ExtractionMissingNotice reply={reply} />
+          <ExtractionMissingNotice reply={reply} resume={entry.error ? undefined : resume} />
           <p>{resolveAssistantMessage(reply, t)}</p>
           {!!reply.clarification?.candidates.length && (
             <div className="assistant-broadscope">

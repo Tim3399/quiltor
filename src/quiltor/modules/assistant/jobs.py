@@ -11,6 +11,7 @@ from typing import Any
 from quiltor.application.observability import Metrics, StructuredLogger
 from quiltor.modules.assistant.batch import reads_in_groups
 from quiltor.modules.assistant.engines import SERVER, ClientEngineFailure
+from quiltor.modules.assistant.kept_parts import KeptParts, fingerprint
 from quiltor.modules.assistant.ports import (
     AssistantInteractionLogger,
     AssistantJobStore,
@@ -290,6 +291,7 @@ class AssistantJobRunner:
         extraction_job_seconds: float | None = None,
         usage_meter: UsageMeter | None = None,
         clock: Callable[[], float] = time.monotonic,
+        release: str = "",
     ) -> None:
         if not 1 <= client_slots <= MAX_CLIENT_JOB_SLOTS:
             raise ValueError(f"client_slots must be from 1 to {MAX_CLIENT_JOB_SLOTS}.")
@@ -307,6 +309,8 @@ class AssistantJobRunner:
         # for a single local owner, whose calls are never metered.
         self.usage_meter = usage_meter
         self._clock = clock
+        # The product version: another one may ask the model differently (T-346).
+        self._release = release
         self._client_slots = threading.BoundedSemaphore(client_slots)
         self._store: AssistantJobStore | None = None
         self._store_lock = threading.Lock()
@@ -644,6 +648,37 @@ class AssistantJobRunner:
         finally:
             assistant.inference = inference
 
+    def _kept_parts(
+        self, job: dict[str, Any], payload: dict[str, Any], assistant: Any
+    ) -> KeptParts | None:
+        """The finished parts this extraction goes on from (T-346): its own after a restart of
+        the server, else those of the job it names. None for a job without parts to keep."""
+        if payload.get("mode") != "world_extraction" or not runs_in_parts(payload):
+            return None
+        job_id = str(job["id"])
+        model = getattr(getattr(assistant, "inference", None), "model_identity", "")
+        of = fingerprint(
+            payload, model=model if isinstance(model, str) else "", release=self._release
+        )
+
+        def save(state: dict[str, Any]) -> None:
+            # A part that cannot be kept is asked again later; it does not end this run.
+            with suppress(Exception):
+                self.store.keep_parts(job_id, state, claimed_at=job.get("startedAt"))
+
+        own = payload.get("kept")
+        if isinstance(own, dict):
+            return KeptParts(of, own, save)
+        earlier = str(payload.get("resumeFrom") or "")
+        if not earlier:
+            return KeptParts(of, None, save)
+        state = self.store.kept_parts(
+            earlier, str(job.get("_ownerSub") or ""), str(job.get("_worldId") or "")
+        )
+        kept = KeptParts(of, state, save)
+        kept.adopt()
+        return kept
+
     def _execute(self, job: dict[str, Any], assistant: Any) -> None:
         started = time.monotonic()
         job_id = str(job["id"])
@@ -658,6 +693,7 @@ class AssistantJobRunner:
             if not self.world_access.exists(owner_sub, world_id):
                 raise FileNotFoundError("The world for this assistant job no longer exists.")
             assistant.reload()
+            kept = self._kept_parts(job, payload, assistant)
             with self._job_deadline(
                 assistant, engine, runs_in_parts(payload), owner_sub=owner_sub, job_id=job_id
             ):
@@ -677,6 +713,7 @@ class AssistantJobRunner:
                     world_revision=int(payload.get("worldRevision") or 0),
                     # Checked between the parts of an extraction and between batch groups (T-330).
                     should_stop=lambda: self.store.cancel_requested(job_id),
+                    **({"kept": kept} if kept is not None else {}),
                 )
             if self.store.cancel_requested(job_id):
                 self.store.finish_success(job_id, {}, "", claimed_at=job.get("startedAt"))
@@ -721,7 +758,12 @@ class AssistantJobRunner:
             )
             response = {"ok": True, "interactionId": interaction_id, **result}
             terminal = self.store.finish_success(
-                job_id, response, interaction_id, claimed_at=job.get("startedAt")
+                job_id,
+                response,
+                interaction_id,
+                claimed_at=job.get("startedAt"),
+                # Only while a later run has something left to ask.
+                keep_parts=kept is not None and kept.gap and bool(result.get("extraction")),
             )
             if terminal is None:
                 self._discarded(job_id)

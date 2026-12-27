@@ -596,6 +596,7 @@ def build_assistant_services(
         debug_enabled=debug_enabled,
     )
     tickets = RelayTicketStore()
+    version_file = resources.version_file()
     lifecycle = lifecycle if lifecycle is not None else WorldLifecycleLocks()
     interactions = LockedAssistantInteractionLogger(assistant, lock, lifecycle)
     jobs = AssistantJobRunner(
@@ -621,6 +622,7 @@ def build_assistant_services(
             os.environ.get("QUILTOR_ASSISTANT_CLIENT_JOBS", "")
         ),
         server_job_gate=server_job_gate,
+        release=version_file.read_text(encoding="utf-8").strip() if version_file.exists() else "",
     )
     return AssistantServices(runtime, jobs, tickets)
 

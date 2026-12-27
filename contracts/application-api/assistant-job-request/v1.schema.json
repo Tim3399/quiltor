@@ -43,6 +43,11 @@
     "runBatches": {
       "type": "boolean"
     },
+    "resumeFrom": {
+      "description": "Only for world_extraction: the id of the ended job to go on from. If a chapter, the world, the model or an option has changed since, or the job is gone, the run starts with the first part.",
+      "type": "string",
+      "maxLength": 64
+    },
     "progressId": {
       "type": "string",
       "maxLength": 64

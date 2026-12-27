@@ -82,7 +82,9 @@ class JobFixtureTests(unittest.TestCase):
     def test_a_partial_extraction(self):
         result = fixture("assistant-job/partial")["job"]["result"]
         job_id = self._claimed(progress_id="progress-1")
-        self._same(self.store.finish_success(job_id, result, "interaction-7"), "partial")
+        self.store.keep_parts(job_id, {"of": "x", "next": 3, "parts": []})
+        job = self.store.finish_success(job_id, result, "interaction-7", keep_parts=True)
+        self._same(job, "partial")
 
     def test_a_failure_of_the_authors_own_engine(self):
         job_id = self._claimed(WEBLLM)
@@ -162,10 +164,14 @@ class JobRequestTests(_LiveServerTestCase):
         self.assertEqual(call.kwargs["mode"], "chat")
 
     def test_an_extraction_keeps_its_scope_and_its_progress_id(self):
-        status, answer, assistant = self._post("extraction")
+        with patch.object(AssistantJobStore, "kept_parts", return_value=None) as kept:
+            status, answer, assistant = self._post("extraction")
         self.assertEqual(status, 202, answer)
         self.assertEqual(answer["job"]["progressId"], "progress-1")
         self.assertEqual(assistant.complete.call_args.args[4:7], (["c2"], True, "progress-1"))
+        self.assertEqual(
+            kept.call_args.args[0], fixture("assistant-job-request/extraction")["resumeFrom"]
+        )
 
 
 if __name__ == "__main__":

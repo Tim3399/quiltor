@@ -15,6 +15,7 @@ from quiltor.modules.assistant.extraction_run import (
     missing_trace,
     partial_reply,
 )
+from quiltor.modules.assistant.kept_parts import KeptParts
 from quiltor.modules.assistant.ports import AssistantProgressStore, InferenceUnavailableError
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, UNTITLED_CHAPTER
 
@@ -332,6 +333,7 @@ def run_batches(
     identity: str,
     count_tokens: Callable[[str], int],
     should_stop: Callable[[], bool] | None = None,
+    kept: KeptParts | None = None,
 ) -> dict[str, Any]:
     """Run an explicitly approved broad request through token-budgeted groups.
 
@@ -339,7 +341,7 @@ def run_batches(
     batching policy independent from process lifecycle and inference infrastructure.
     """
     # One state for the whole extraction (T-416); chat groups fail as a whole, as before.
-    run = ExtractionRun() if mode == "world_extraction" else None
+    run = ExtractionRun(kept=kept) if mode == "world_extraction" else None
     chapters = scoped_chapters(manuscript, chapter_ids)
     groups = _group_chapters_by_budget(
         chapters,

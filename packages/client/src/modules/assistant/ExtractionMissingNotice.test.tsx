@@ -1,5 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   I18nProvider,
   type MessageKey,
@@ -152,6 +152,39 @@ describe("what a world extraction did not read (T-416)", () => {
       expect(paragraphs[paragraphs.length - 1].textContent).toBe(text);
       unmount();
     }
+  });
+
+  it("offers to go on from the first part without an answer (T-346)", () => {
+    const onResume = vi.fn();
+    const at = (reasons: ExtractionMissing["reason"][], disabled = false) => (
+      <I18nProvider>
+        <ExtractionMissingNotice
+          reply={partial(
+            reasons.map((reason) => entry({ reason })),
+            [],
+          )}
+          resume={{ part: 4, disabled, onResume }}
+        />
+      </I18nProvider>
+    );
+    const last = () => {
+      const paragraphs = screen.getByRole("status").querySelectorAll("p");
+      return paragraphs[paragraphs.length - 1].textContent;
+    };
+    const { rerender } = render(at(["timeout"]));
+    const hint =
+      "„Weiter ab Teil 4“ behält, was davor gelesen wurde. Haben sich Kapitel, Welt oder KI seitdem geändert, beginnt die KI von vorn.";
+    expect(last()).toBe(hint);
+    fireEvent.click(screen.getByRole("button", { name: "Weiter ab Teil 4" }));
+    expect(onResume).toHaveBeenCalledTimes(1);
+
+    rerender(at(["timeout", "too_long"], true));
+    expect(last()).toBe(
+      `${hint} Bei zu langen Kapiteln hilft das nicht. Teile sie vorher in kürzere auf.`,
+    );
+    expect(screen.getByRole("button", { name: "Weiter ab Teil 4" })).toBeDisabled();
+    rerender(at([]));
+    expect(last()).toBe(hint);
   });
 
   it("shows five places and folds the rest (F-416-14)", () => {

@@ -233,6 +233,10 @@ export const assistant = {
     "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal.",
   extractionMissingAgainMany:
     "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal.",
+  // Going on from the finished parts (T-346).
+  extractionResume: "Weiter ab Teil {part}",
+  extractionResumeHint:
+    "„Weiter ab Teil {part}“ behält, was davor gelesen wurde. Haben sich Kapitel, Welt oder KI seitdem geändert, beginnt die KI von vorn.",
   extractionReasonTimeout: "die KI hat zu lange gebraucht",
   extractionReasonValidation: "die Antwort war nicht lesbar",
   extractionReasonEngine: "die KI war nicht erreichbar",

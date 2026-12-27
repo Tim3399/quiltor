@@ -11,6 +11,12 @@ import {
 import type { AssistantEntry, AssistantSendOptions } from "./conversationTypes";
 import { assistantErrorMessage } from "./engineErrors";
 import { useEngineChoice } from "./engines/useEngineChoice";
+import {
+  replyRestored,
+  replySetAside,
+  resumeOfFailure,
+  reviewCarriedOver,
+} from "./extractionResume";
 import { replyReferences, resolveAssistantMessage } from "./formatting";
 import { openJob, readAssistantHistory, writeAssistantHistory } from "./historyStore";
 import type { AssistantClaimStatus, AssistantProposal, AssistantReply } from "./model";
@@ -19,6 +25,12 @@ import { type AssistantProposalApplyResult, scopeAssistantProposals } from "./pr
 import { useBatchProgress } from "./useBatchProgress";
 import { useRelayLoop } from "./useRelayLoop";
 import { useResumeClientJob } from "./useResumeClientJob";
+
+/** The failed run's own finished parts, else those it was going on from. */
+function resumeAfter(entry: AssistantEntry, error: unknown): AssistantEntry["resume"] {
+  const own = resumeOfFailure(error);
+  return own ? { ...own, chapterIds: entry.chapterIds } : entry.resume;
+}
 
 function isLeftBeforeJob(entry: AssistantEntry): boolean {
   return Boolean(entry.requestId) && !entry.jobId && !entry.reply && !entry.error;
@@ -78,7 +90,7 @@ export function useAssistantConversation({
   }, [entries]);
 
   const storeReply = useCallback(
-    (entryId: string, response: AssistantReply) => {
+    (entryId: string, { resume, ...response }: AssistantReply) => {
       const proposals = scopeAssistantProposals(response.proposals || [], entryId);
       const reply = {
         ...response,
@@ -89,28 +101,33 @@ export function useAssistantConversation({
         })),
       };
       persistEntries((current) =>
-        current.map((entry) =>
-          entry.id === entryId
-            ? {
-                ...entry,
-                reply,
-                error: undefined,
-                requestId: undefined,
-                jobId: undefined,
-                history: undefined,
-                chapterIds: undefined,
-                runBatches: undefined,
-                progressId: undefined,
-                jobNotice: undefined,
-                claimStatuses: Object.fromEntries(
-                  (reply.proposalEnvelopes || []).map((envelope, index) => [
-                    index,
-                    envelope.claimStatus || "unresolved",
-                  ]),
-                ),
-              }
-            : entry,
-        ),
+        current.map((entry) => {
+          if (entry.id !== entryId) return entry;
+          const carried = reviewCarriedOver(entry, reply);
+          return {
+            ...entry,
+            reply,
+            resume: resume && { ...resume, chapterIds: entry.chapterIds },
+            error: undefined,
+            requestId: undefined,
+            jobId: undefined,
+            history: undefined,
+            chapterIds: undefined,
+            runBatches: undefined,
+            progressId: undefined,
+            jobNotice: undefined,
+            ...carried,
+            claimStatuses: {
+              ...Object.fromEntries(
+                (reply.proposalEnvelopes || []).map((envelope, index) => [
+                  index,
+                  envelope.claimStatus || "unresolved",
+                ]),
+              ),
+              ...carried.claimStatuses,
+            },
+          };
+        }),
       );
     },
     [persistEntries],
@@ -148,7 +165,8 @@ export function useAssistantConversation({
           current.map((entry) =>
             entry.id === pending.id
               ? {
-                  ...entry,
+                  ...replyRestored(entry),
+                  resume: resumeAfter(entry, error),
                   error: message,
                   requestId: undefined,
                   jobId: undefined,
@@ -187,7 +205,9 @@ export function useAssistantConversation({
     persistEntries((current) =>
       current.some(isLeftBeforeJob)
         ? current.map((entry) =>
-            isLeftBeforeJob(entry) ? { ...entry, error: t("assistantLeftBeforeAnswer") } : entry,
+            isLeftBeforeJob(entry)
+              ? { ...replyRestored(entry), error: t("assistantLeftBeforeAnswer") }
+              : entry,
           )
         : current,
     );
@@ -260,22 +280,28 @@ export function useAssistantConversation({
                   ]
                 : []),
             ]);
+        const resume = options?.resume ? previous?.resume : undefined;
         const chapterIds =
           previous?.chapterIds ??
+          resume?.chapterIds ??
           options?.chapterIds ??
           (forcedChapterIds.length ? [...forcedChapterIds] : undefined);
         const mode = previous?.mode ?? options?.mode ?? "chat";
         const runBatches =
           previous?.runBatches ?? (mode === "world_extraction" || Boolean(options?.batch));
         const progressId = runBatches ? (previous?.progressId ?? crypto.randomUUID()) : undefined;
-        const batch = runBatches && progressId ? { runBatches: true, progressId, mode } : undefined;
+        const batch =
+          runBatches && progressId
+            ? { runBatches: true, progressId, mode, resumeFrom: resume?.jobId }
+            : undefined;
 
         if (retryId) {
           persistEntries((current) =>
             current.map((entry) =>
               entry.id === id
                 ? {
-                    ...entry,
+                    ...(resume ? replySetAside(entry) : entry),
+                    resume,
                     error: undefined,
                     requestId: idempotencyKey,
                     jobId: undefined,
@@ -356,7 +382,8 @@ export function useAssistantConversation({
           current.map((entry) =>
             entry.id === id
               ? {
-                  ...entry,
+                  ...replyRestored(entry),
+                  resume: resumeAfter(entry, error),
                   error: message,
                   requestId: keepRequestId ? entry.requestId : undefined,
                   jobId: undefined,

@@ -39,6 +39,7 @@
     "error": "",
     "errorType": "",
     "httpStatus": null,
+    "resumePart": 3,
     "interactionId": "interaction-7",
     "cancelRequested": false,
     "engine": "server",

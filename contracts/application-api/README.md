@@ -230,6 +230,13 @@ answer the same shape without `created`. A failed job names its reason as a code
 failed or an extraction ended on its own account. The client words the code and never shows
 `error` or `detail`.
 
+A world extraction keeps its finished parts with the job, as long as the job is kept, when
+something was left unread. `resumePart` then names the first part without an answer, and a new
+request that names the job as `resumeFrom` takes the parts before it as they were answered,
+without asking a model again. The server compares what both runs read: the chosen chapters, the
+world, the engine and its model, the language and the product version. Anything else than equal
+starts with the first part.
+
 `GET /api/assistant/usage` (`assistant-usage/v1.schema.json`) tells a hosted account how much
 of its day and month limit of the server assistant is used: `percent` (integer 0 to 100,
 rounded down, capped; a limit of 0 is 100) and `resetAt` (UTC, `…Z`) for each. It never

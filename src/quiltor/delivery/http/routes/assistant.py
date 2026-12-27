@@ -254,6 +254,10 @@ def _prepare_request(
         # Part of the request's identity: the same key with another engine is another job.
         "engine": engine.public(),
     }
+    # The ended extraction whose finished parts this one goes on from (T-346).
+    resume_from = str(payload.get("resumeFrom") or "")[:64]
+    if resume_from and mode == "world_extraction":
+        intent["resumeFrom"] = resume_from
     execution = {
         **intent,
         "worldId": world.id,
