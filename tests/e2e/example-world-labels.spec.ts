@@ -56,7 +56,7 @@ const ENGLISH_VIEW: Record<Workspace, string> = {
 const CONTENT: Record<Workspace, string> = {
   Text: ".cm-content",
   Figuren: ".react-flow__node",
-  Timeline: ".timeline-workspace",
+  Timeline: ".timeline-workspace h1",
   Orte: ".react-flow__node",
   Storyboard: ".storyboard-flow .react-flow__node",
 };
@@ -70,7 +70,10 @@ async function openWorld(page: Page, language: Language) {
   }, language);
   await mockExampleWorld(page, { lang: language });
   await page.goto("/?world=example-world");
-  await expect(page.getByRole("contentinfo", { name: NAMES[language].status })).toBeVisible();
+  // The first load of a busy CI machine takes longer than an assertion waits by itself.
+  await expect(page.getByRole("contentinfo", { name: NAMES[language].status })).toBeVisible({
+    timeout: 20_000,
+  });
 }
 
 /**

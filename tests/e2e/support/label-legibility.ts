@@ -3,10 +3,15 @@ import type { Page } from "@playwright/test";
 /**
  * The only places where a label may be shortened or faded on purpose (T-373). Each names itself
  * as shortened: the whole text is its own tooltip, or that of the element around it, and it
- * ends in an ellipsis or a fade. A tab is never one of them, and of the selects only the two below
+ * ends in an ellipsis or a fade. A select still shows four letters of it (D-859). A tab is never one of them, and of the selects only the two below
  * on a phone.
  */
-const SHORTENED_ON_PURPOSE: readonly { selector: string; reason: string; maxWidth?: number }[] = [
+const SHORTENED_ON_PURPOSE: readonly {
+  selector: string;
+  reason: string;
+  maxWidth?: number;
+  letters?: number;
+}[] = [
   {
     selector: ".story-node .node-name",
     reason: "a card of a figure or place has no room for a long name (T-124)",
@@ -19,11 +24,13 @@ const SHORTENED_ON_PURPOSE: readonly { selector: string; reason: string; maxWidt
     selector: ".storyboard-board-select .ui-select-option__label",
     reason: "a phone's toolbar is one row (T-104); the list names every board in full (D-854)",
     maxWidth: 719,
+    letters: 4,
   },
   {
     selector: ".timeline-time-system-select .ui-select-option__label",
     reason: "a phone's toolbar is one row (T-104); the list names every calendar in full (D-854)",
     maxWidth: 719,
+    letters: 4,
   },
 ];
 
@@ -44,7 +51,8 @@ const SHORTENED_ON_PURPOSE: readonly { selector: string; reason: string; maxWidt
  * - `empty` -- the view holds no label at all, so nothing was checked.
  *
  * `panelsCover`: at a fitted or unzoomed canvas its panels (controls, minimap, attribution) may
- * lie over nothing; zoomed, content runs under them and can be panned out again.
+ * lie over nothing, and a label or its card past the canvas edge is `cut`; zoomed, content runs
+ * under the panels and past the edge and can be panned out again.
  * `cardsPile`: zoomed all the way out, the cards of a canvas lie on one another.
  */
 export async function labelFindings(
@@ -57,9 +65,7 @@ export async function labelFindings(
     pile: cardsPile,
     onPurpose: SHORTENED_ON_PURPOSE.filter(
       ({ maxWidth }) => !maxWidth || (page.viewportSize()?.width ?? Infinity) <= maxWidth,
-    )
-      .map(({ selector }) => selector)
-      .join(", "),
+    ).map(({ selector, letters = 0 }) => ({ selector, letters })),
   };
   return page.evaluate(({ tol, panels, pile, onPurpose }) => {
     const found: string[] = [];
@@ -179,8 +185,20 @@ export async function labelFindings(
       }
       return null;
     };
+    /** Whether the box still shows that many letters and the ellipsis. */
+    const readable = (element: Element, letters: number) => {
+      const child = [...element.childNodes].find((node) => node.textContent?.trim());
+      if (!letters || !child) return true;
+      const range = document.createRange();
+      range.setStart(child, 0);
+      range.setEnd(child, Math.min(letters, child.textContent?.length ?? 0));
+      const ellipsis = parseFloat(getComputedStyle(element).fontSize);
+      return element.clientWidth + tol >= range.getBoundingClientRect().width + ellipsis;
+    };
     const intended = (element: Element, text: string) =>
-      element.matches(onPurpose) &&
+      onPurpose.some(
+        ({ selector, letters }) => element.matches(selector) && readable(element, letters),
+      ) &&
       (element.closest("[title]")?.getAttribute("title") ?? "").replace(/\s+/g, " ").includes(text);
     const quote = (text: string) => `"${text.length > 40 ? `${text.slice(0, 39)}…` : text}"`;
     for (const { element, text } of labels) {
@@ -216,6 +234,18 @@ export async function labelFindings(
         if (node.classList.contains("react-flow")) {
           canvas = true;
           if (offX || offY) away = true;
+          // In a fitted view nothing has been panned there: a label or its card is cut.
+          // A card is judged by its own box: the text of an ellipsis runs past it unseen.
+          const card = element.closest(".react-flow__node")?.getBoundingClientRect() ?? box;
+          if (
+            panels &&
+            (card.left < rect.left - tol ||
+              card.right > rect.right + tol ||
+              card.top < rect.top - tol ||
+              card.bottom > rect.bottom + tol)
+          ) {
+            found.push(`cut: ${quote(text)} in ${name(element)} by the canvas edge`);
+          }
           continue;
         }
         const scrollsX =
@@ -289,35 +319,7 @@ export async function labelFindings(
       }
       return false;
     };
-    for (const { element, text } of labels) {
-      if (
-        scrolledAway.has(element) ||
-        !(element instanceof HTMLElement || element instanceof SVGElement)
-      )
-        continue;
-      // A label that lets the pointer through is still there to be read: it takes it while
-      // it is probed.
-      const taken = element.style.pointerEvents;
-      element.style.pointerEvents = "auto";
-      for (const { x, y } of probes(element)) {
-        const hit = document.elementFromPoint(x, y);
-        if (!hit || element.contains(hit) || hit.contains(element)) continue;
-        if (layer(hit) && layer(hit) !== layer(element)) continue;
-        // What is faded out, as a format bar at rest, hides nothing although it takes the pointer.
-        if (faded(hit)) continue;
-        if (coverAt(x, y) && !coverAt(x, y)?.contains(element)) continue;
-        const card = element.closest(".react-flow__node");
-        const other = hit.closest(".react-flow__node");
-        if (pile && card && other && card !== other) continue;
-        // Another label on top of it is an overlap, told below.
-        if (labels.some((other) => other.element !== element && other.element.contains(hit)))
-          continue;
-        found.push(`covered: ${quote(text)} in ${name(element)} by ${name(hit)}`);
-        break;
-      }
-      element.style.pointerEvents = taken;
-    }
-
+    const overlapping: Set<Element>[] = [];
     for (let a = 0; a < labels.length; a += 1) {
       for (let b = a + 1; b < labels.length; b += 1) {
         const one = labels[a];
@@ -347,11 +349,68 @@ export async function labelFindings(
               ? two
               : null;
         if (!onTop) continue;
+        overlapping.push(new Set([one.element, two.element]));
         found.push(
           `overlap: ${quote(one.text)} in ${name(one.element)} and ${quote(two.text)} in ${name(two.element)}`,
         );
       }
     }
+    // What lets the pointer through still covers what lies under it: while probing, all take it.
+    const pointer = document.head.appendChild(document.createElement("style"));
+    pointer.textContent = "*, *::before, *::after { pointer-events: auto !important; }";
+    // Whether something is painted between the hit element and the label's surroundings.
+    const paints = (hit: Element, label: Element, x: number, y: number) => {
+      for (
+        let node: Element | null = hit;
+        node && !node.contains(label);
+        node = node.parentElement
+      ) {
+        if (node instanceof SVGElement) {
+          if (node instanceof SVGSVGElement) continue;
+          const { fill, stroke, strokeOpacity } = getComputedStyle(node);
+          if (fill !== "none" || (stroke !== "none" && Number(strokeOpacity) > 0)) return true;
+          continue;
+        }
+        const { backgroundColor, backgroundImage } = getComputedStyle(node);
+        if (backgroundImage !== "none" || !/^transparent$|^rgba\(.*, 0\)$/.test(backgroundColor))
+          return true;
+        if (/^(img|canvas|video)$/i.test(node.nodeName)) return true;
+        const text = textBox(node);
+        if (text && x >= text.left && x <= text.right && y >= text.top && y <= text.bottom) {
+          return true;
+        }
+      }
+      return false;
+    };
+    for (const { element, text } of labels) {
+      if (scrolledAway.has(element)) continue;
+      for (const { x, y } of probes(element)) {
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || element.contains(hit) || hit.contains(element)) continue;
+        if (layer(hit) && layer(hit) !== layer(element)) continue;
+        // What is faded out, as a format bar at rest, or paints nothing hides nothing.
+        if (faded(hit) || !paints(hit, element, x, y)) continue;
+        if (coverAt(x, y) && !coverAt(x, y)?.contains(element)) continue;
+        const card = element.closest(".react-flow__node");
+        const other = hit.closest(".react-flow__node");
+        if (pile && card && other && card !== other) continue;
+        // Circles of the overview tier lie on one another by design, their names with them.
+        if (element.closest(".zoom-overview") && hit.closest(".zoom-overview")) continue;
+        // Another label on top of it that was told as an overlap is not told twice.
+        if (
+          labels.some(
+            (one) =>
+              one.element !== element &&
+              one.element.contains(hit) &&
+              overlapping.some((pair) => pair.has(element) && pair.has(one.element)),
+          )
+        )
+          continue;
+        found.push(`covered: ${quote(text)} in ${name(element)} by ${name(hit)}`);
+        break;
+      }
+    }
+    pointer.remove();
     if (labels.length === 0) found.push("empty: no label in view");
     return [...new Set(found)].sort();
   }, options);

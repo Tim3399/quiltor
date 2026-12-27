@@ -5,6 +5,7 @@ export * from "./edgeAppearanceLabels";
 export * from "./edgeLabelPlacement";
 export * from "./edgeLineStyle";
 export * from "./edgePresentation";
+export * from "./floatingReserve";
 export * from "./GraphEdgeColorSelect";
 export * from "./GraphEdgeInspector";
 export * from "./GraphEdgeLineStyleSelect";
