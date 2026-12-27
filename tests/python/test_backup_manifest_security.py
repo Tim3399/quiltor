@@ -529,6 +529,11 @@ class BackupManifestSecurityTests(unittest.TestCase):
         self.store.adopt_label(self.context, entry, "manual")
         self.assertFalse(elsewhere.exists())
 
+    def test_a_folder_in_place_of_the_labels_does_not_fail_a_done_restore(self) -> None:
+        (self.context.root / snapshots.LABELS_NAME).mkdir(parents=True)
+        entry = {"id": "0" * 64, "message": "Cloud sync"}
+        self.store.adopt_label(self.context, entry, "manual")
+
     def test_a_link_met_once_the_folder_is_held_gets_nothing(self) -> None:
         payload = b"a chapter"
         shard = self.store._blob_path(self.context, hashlib.sha256(payload).hexdigest()).parent

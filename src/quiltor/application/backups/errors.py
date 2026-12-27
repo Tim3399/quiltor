@@ -30,13 +30,18 @@ class BackupGatewayError(ApplicationGatewayError):
 
 class BackupServerFailed(BackupGatewayError):
     """A gateway failure the backup server's own answer caused, as the gateway saw it. A sync
-    route answers it with sync.unavailable; other gateway failures keep their code (F-537-4)."""
+    route answers it with sync.unavailable; other gateway failures keep their code (F-537-4).
+    `status` is the HTTP status of a refusal."""
+
+    status: int | None = None
 
 
 class BackupServerAnswer(RuntimeError):
     """The backup server answered, but not with something usable: a refusal without its own
     code, an answer too large, or one of the wrong shape. Its fault, not a defect here: the
-    gateway turns it into a BackupGatewayError (T-537)."""
+    gateway turns it into a BackupGatewayError (T-537). `status` is that of a refusal."""
+
+    status: int | None = None
 
 
 class BackupServerRefusedSignIn(BackupServerAnswer):

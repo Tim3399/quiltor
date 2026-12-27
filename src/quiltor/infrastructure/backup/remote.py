@@ -213,7 +213,9 @@ def _request(
         if absent_ok and exc.code == 404:
             return b""
         refused = BackupServerRefusedSignIn if exc.code in (401, 403) else BackupServerAnswer
-        raise refused(f"Backup endpoint rejected the request ({exc.code}).") from exc
+        rejected = refused(f"Backup endpoint rejected the request ({exc.code}).")
+        rejected.status = exc.code
+        raise rejected from exc
     except (OSError, http.client.HTTPException) as exc:
         # urllib wraps what fails while connecting, but not a timeout, a reset or a refusal while
         # the answer is read, nor an answer cut off mid-chunk (IncompleteRead, F-518-4). Raw, those would pass for a failure of our own storage (T-518).
