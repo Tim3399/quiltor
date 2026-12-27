@@ -4,7 +4,7 @@ import {
   type StoredMapImage,
 } from "../application";
 import { currentMessages } from "./locale";
-import { base64, type HttpApplicationState, requestJson, withWorldQuery } from "./request";
+import { base64, type HttpApplicationState, postJson, withWorldQuery } from "./request";
 
 const uploads = new WeakMap<HttpApplicationState, Map<string, number>>();
 
@@ -33,10 +33,8 @@ export function createPlaceMapsHttpGateway(state: HttpApplicationState): PlaceMa
       const worldId = state.activeWorldId;
       countUpload(state, worldId, 1);
       try {
-        return await requestJson<StoredMapImage>(withWorldQuery(state, "/api/place-maps"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ data: await base64(content) }),
+        return await postJson<StoredMapImage>(withWorldQuery(state, "/api/place-maps"), {
+          data: await base64(content),
         });
       } catch (error) {
         if (error instanceof ApplicationGatewayError && error.code === "request.invalid") {
