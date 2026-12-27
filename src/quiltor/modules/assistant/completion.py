@@ -123,7 +123,6 @@ class CompletionRuntime(Protocol):
     _extraction_world: dict[str, Any] | None
     # Set by the hull before each part: how many parts it may still make; None outside one.
     _extraction_parts_left: int | None
-    # Set by an extraction call: the parts the remaining chapters still need, this one included.
 
     def _invoke_with_growth(
         self, payload: dict[str, Any], prompt_tokens: int
@@ -595,8 +594,8 @@ def complete_request(
     into the world, instead of being cut off (T-330). A part that fails leaves its stretch of the
     manuscript unread (T-416): ``run`` keeps what is missing for the whole job. A group called
     with the job's ``run`` returns what it managed, ``{}`` for nothing; called without one, this
-    is the whole job and reports what is missing itself. A part the request has ``kept`` from an earlier run is
-    taken as it was answered then, without a call (T-346)."""
+    is the whole job and reports what is missing itself. A part the request has ``kept`` from an
+    earlier run is taken as it was answered then, without a call (T-346)."""
     chapter_ids, should_stop = request.chapter_ids, request.should_stop
     parts = request.extraction and not request.run_batches and bool(chapter_ids)
     job = run if run is not None else ExtractionRun(kept=request.kept)
@@ -1452,7 +1451,7 @@ def _pack(
 
 
 def _fitted(call: _Call, frame: _Frame, plan: dict[str, Any], candidates: list[Any]) -> _Fitted:
-    """Divide the window between the world and the excerpts, by one budget per part (T-307)."""
+    """Divide the window between the world and the excerpts, by one budget for the prompt (T-307)."""
 
     def prompt_for(world_json: str, header: str, packed_json: str) -> tuple[str, int, int]:
         content = f"{header}:\n{world_json}\n\nRAG CONTEXT (content excerpts only):\n{packed_json}\n\nTASK CONTRACT:\n{json.dumps(call.contract, ensure_ascii=False)}\n\nREQUEST:\n{call.question}\n/no_think"

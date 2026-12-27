@@ -6,7 +6,7 @@ import { randomId } from "./id";
  * the uses apart. Without the lock API (an insecure context) no page counts as open.
  */
 
-/** The id of a page: a random id without dashes, as the draft keys carry it. */
+/** A random id without dashes, as the draft keys carry it: for a page, and for a writer of saves. */
 export const newRandomId = (): string => randomId().replaceAll("-", "");
 
 export function locks(): LockManager | undefined {
