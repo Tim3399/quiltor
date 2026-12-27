@@ -3594,7 +3594,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         self.assertLessEqual(workflow_contract.REDUCED_ONLY, set(workflow_contract.FILTERED_JOBS))
         self.assertEqual(
             workflow_contract.FULL_MATRIX_EXPANSIONS,
-            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 18},
+            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 19},
         )
 
     def test_full_mode_never_starts_more_macos_jobs_than_the_plan_runs(self):
@@ -3633,7 +3633,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 "            label: macos-15 / slot 4 of 4\n            slot: 4\n"
                 "            slots: 4\n            diagnostics: macos-15-4-of-4\n",
                 "",
-                "cross-platform-browser expands to 17 jobs",
+                "cross-platform-browser expands to 18 jobs",
             ),
             (
                 "a matrix the contract cannot count",
