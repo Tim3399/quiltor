@@ -83,13 +83,15 @@ export function WritingAidInspector({
           </TabList>
         </WritingTabScroller>
         <TabPanel className="writing-aid-tabs__panel" value={activeMode}>
-          {statusFailed && activeMode !== "insert" ? (
+          {statusFailed && activeMode !== "insert" && (
             <Alert className="writing-status-error" tone="danger" title={t("writingStatusError")}>
               <Button size="compact" icon={<RotateCw />} onClick={onRetryStatus}>
                 {t("retry")}
               </Button>
             </Alert>
-          ) : activeMode === "lookup" ? (
+          )}
+          {statusFailed &&
+          (activeMode === "lookup" || activeMode === "check") ? null : activeMode === "lookup" ? (
             <WritingLookupPanel
               selectionTool={selectionTool}
               writingLocale={writingLocale}

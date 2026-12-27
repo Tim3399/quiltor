@@ -7,7 +7,8 @@ interface WritingCheckProps {
   busyLabel: string;
   busy: boolean;
   disabled?: boolean;
-  onCheck: () => void;
+  /** Left out where there is no such check: then neither button nor result. */
+  onCheck?: () => void;
   /** What the last run says, beside the button; left out while there is nothing to run. */
   result?: string;
   children: ReactNode;
@@ -25,22 +26,24 @@ export function WritingCheck({
 }: WritingCheckProps) {
   return (
     <div className="grammar-tool">
-      <div className="grammar-heading">
-        <Button
-          appearance="primary"
-          onClick={onCheck}
-          disabled={disabled}
-          loading={busy}
-          loadingLabel={busyLabel}
-        >
-          {busy ? busyLabel : label}
-        </Button>
-        {result !== undefined && (
-          <span className="grammar-status muted" role="status">
-            {result}
-          </span>
-        )}
-      </div>
+      {onCheck && (
+        <div className="grammar-heading">
+          <Button
+            appearance="primary"
+            onClick={onCheck}
+            disabled={disabled}
+            loading={busy}
+            loadingLabel={busyLabel}
+          >
+            {busy ? busyLabel : label}
+          </Button>
+          {result !== undefined && (
+            <span className="grammar-status muted" role="status">
+              {result}
+            </span>
+          )}
+        </div>
+      )}
       {busy && <ProgressBar label={busyLabel} />}
       {children}
     </div>

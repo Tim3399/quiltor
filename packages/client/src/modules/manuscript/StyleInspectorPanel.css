@@ -6,3 +6,8 @@
   display: grid;
   gap: var(--space-5);
 }
+.style-words {
+  min-width: 0;
+  display: grid;
+  gap: var(--space-6);
+}

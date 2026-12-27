@@ -179,4 +179,49 @@ describe("useStyleCheck", () => {
     await held.fail(refused("writing_assistance.superseded"));
     expect(result.current).toMatchObject({ phase: "idle", error: "" });
   });
+
+  it("finds the author's own words without LanguageTool and as the text is written", () => {
+    const manuscript = { styleWords: ["eben"] };
+    const { result, rerender } = setup({
+      current: chapter("Es war eben so."),
+      manuscript,
+      status: missing,
+    });
+    expect(result.current.issues).toMatchObject([
+      { from: 7, to: 11, category: "ownWord", style: true },
+    ]);
+    expect(result.current).toMatchObject({ checked: false, outdated: false });
+    rerender({ current: chapter("Eben war es eben so."), manuscript, status: missing });
+    expect(result.current.issues.map(({ from }) => from)).toEqual([0, 12]);
+    expect(assistance.checkStyle).not.toHaveBeenCalled();
+  });
+
+  it("reports a place once, as the author's word", async () => {
+    assistance.checkStyle.mockResolvedValue({
+      issues: [finding(7, 11, "fillerWord"), finding(0, 15, "longSentence")],
+    });
+    const { result } = setup({
+      current: chapter("Es war eben so."),
+      manuscript: { styleWords: ["eben"] },
+    });
+    await act(async () => result.current.check());
+    expect(result.current.issues.map(({ category }) => category)).toEqual([
+      "ownWord",
+      "longSentence",
+    ]);
+  });
+
+  it("leaves out an ignored word at once, but not a finding that merely contains it", async () => {
+    assistance.checkStyle.mockResolvedValue({
+      issues: [finding(0, 4, "fillerWord"), finding(0, 12, "passive")],
+    });
+    const current = chapter("Eben war es.");
+    const { result, rerender } = setup({ current });
+    await act(async () => result.current.check());
+    expect(result.current.issues).toHaveLength(2);
+    rerender({ current, manuscript: { styleIgnoredWords: ["eben"] } });
+    expect(result.current.issues.map(({ category }) => category)).toEqual(["passive"]);
+    // It is no rule of the run, so the run is still up to date.
+    expect(result.current.outdated).toBe(false);
+  });
 });

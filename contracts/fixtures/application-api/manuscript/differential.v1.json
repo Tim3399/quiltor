@@ -21,6 +21,18 @@
       "null": "reject"
     },
     {
+      "id": "style-words",
+      "path": "/payload/styleWords",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "style-ignored-words",
+      "path": "/payload/styleIgnoredWords",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
       "id": "style-groups-off",
       "path": "/payload/styleGroupsOff",
       "absent": "accept",
@@ -821,6 +833,98 @@
       "operation": "set",
       "path": "/payload/grammarGroupsOff",
       "value": { "$special": "list", "of": "a", "count": 51 },
+      "expect": "reject"
+    },
+    {
+      "id": "style-words-empty-word",
+      "operation": "set",
+      "path": "/payload/styleWords",
+      "value": [""],
+      "expect": "reject"
+    },
+    {
+      "id": "style-words-not-a-string",
+      "operation": "set",
+      "path": "/payload/styleWords",
+      "value": [{ "w": "eben" }],
+      "expect": "reject"
+    },
+    {
+      "id": "style-words-at-max",
+      "operation": "set",
+      "path": "/payload/styleWords",
+      "value": { "$special": "list", "of": "a", "count": 500 },
+      "expect": "accept"
+    },
+    {
+      "id": "style-words-above-max",
+      "operation": "set",
+      "path": "/payload/styleWords",
+      "value": { "$special": "list", "of": "a", "count": 501 },
+      "expect": "reject"
+    },
+    {
+      "id": "style-words-longest-word",
+      "operation": "set",
+      "path": "/payload/styleWords",
+      "value": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "expect": "accept"
+    },
+    {
+      "id": "style-words-word-too-long",
+      "operation": "set",
+      "path": "/payload/styleWords",
+      "value": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "expect": "reject"
+    },
+    {
+      "id": "style-ignored-words-empty-word",
+      "operation": "set",
+      "path": "/payload/styleIgnoredWords",
+      "value": [""],
+      "expect": "reject"
+    },
+    {
+      "id": "style-ignored-words-not-a-string",
+      "operation": "set",
+      "path": "/payload/styleIgnoredWords",
+      "value": [{ "w": "eben" }],
+      "expect": "reject"
+    },
+    {
+      "id": "style-ignored-words-at-max",
+      "operation": "set",
+      "path": "/payload/styleIgnoredWords",
+      "value": { "$special": "list", "of": "a", "count": 500 },
+      "expect": "accept"
+    },
+    {
+      "id": "style-ignored-words-above-max",
+      "operation": "set",
+      "path": "/payload/styleIgnoredWords",
+      "value": { "$special": "list", "of": "a", "count": 501 },
+      "expect": "reject"
+    },
+    {
+      "id": "style-ignored-words-longest-word",
+      "operation": "set",
+      "path": "/payload/styleIgnoredWords",
+      "value": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "expect": "accept"
+    },
+    {
+      "id": "style-ignored-words-word-too-long",
+      "operation": "set",
+      "path": "/payload/styleIgnoredWords",
+      "value": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
       "expect": "reject"
     },
     {

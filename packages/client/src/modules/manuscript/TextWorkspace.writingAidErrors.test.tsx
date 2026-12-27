@@ -138,6 +138,25 @@ describe("TextWorkspace writing aid failures", () => {
     expect(rendered.getByLabelText("Suchbegriff")).toBeTruthy();
   });
 
+  it("still finds the author's own words when the status cannot be loaded", async () => {
+    vi.spyOn(writingAssistanceApi, "status").mockRejectedValue(new TypeError("Failed to fetch"));
+    const view = renderWritingAid({
+      manuscript: { ...manuscript, styleWords: ["welt"] },
+      figures,
+      onChange: vi.fn(),
+      focus: false,
+      onFocus: vi.fn(),
+      inspectorOpen: true,
+    });
+    const rendered = within(view.container);
+    await rendered.findByText("Der Zustand der Schreibhilfe konnte nicht geladen werden.");
+    fireEvent.click(rendered.getByRole("tab", { name: "Stil" }));
+    expect(rendered.getByRole("button", { name: "Erneut versuchen" })).toBeTruthy();
+    expect(rendered.getByRole("button", { name: "Welt" })).toBeTruthy();
+    fireEvent.click(rendered.getByRole("tab", { name: "Grammatik" }));
+    expect(rendered.queryByRole("button", { name: "Text prüfen" })).toBeNull();
+  });
+
   it("says Java is missing instead of offering a LanguageTool install that cannot work", async () => {
     vi.spyOn(writingAssistanceApi, "status").mockResolvedValue(
       status({

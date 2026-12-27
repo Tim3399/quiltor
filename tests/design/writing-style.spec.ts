@@ -15,6 +15,7 @@ for (const theme of themes) {
     await openScene(page, theme);
     const panel = page.locator('[data-scene-part="findings"]');
     await panel.getByText("Regeln", { exact: true }).click();
+    await panel.getByText("Wortlisten", { exact: true }).click();
     await panel.getByRole("button", { name: "Eben", exact: true }).click();
     await expect(panel.getByText("Dieses Füllwort lässt sich oft streichen.")).toBeVisible();
 

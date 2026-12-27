@@ -3,7 +3,7 @@ import { useI18n } from "../../i18n";
 import { quiltorClient, type WritingAssistanceStatus } from "../../platform";
 import type { Chapter, Manuscript, WritingIssue } from "./model";
 import { isSuperseded, writingAssistanceErrorMessage } from "./writingAssistanceErrors";
-import { carryFindings, styleCategory, styleSettings } from "./writingStyle";
+import { carryFindings, findWords, foldWord, styleCategory, styleSettings } from "./writingStyle";
 
 type StyleResult = {
   chapterId: string;
@@ -83,10 +83,35 @@ export function useStyleCheck(
 
   const found = shown?.issues;
   const off = manuscript.styleGroupsOff;
-  const issues = useMemo(
-    () => (found ?? []).filter((issue) => !off?.includes(styleCategory(issue))),
-    [found, off],
+  const body = current?.body ?? "";
+  const { styleWords, styleIgnoredWords } = manuscript;
+  // The author's own words need no LanguageTool and no run: they are found as the text stands.
+  const ownWords = useMemo(
+    () =>
+      findWords(body, styleWords).map(
+        ({ from, to }): WritingIssue => ({
+          id: `own-word-${from}`,
+          from,
+          to,
+          ruleId: "",
+          category: "ownWord",
+          message: t("styleOwnWordFound"),
+          replacements: [],
+          style: true,
+        }),
+      ),
+    [body, styleWords, t],
   );
+  const issues = useMemo(() => {
+    const ignored = new Set(styleIgnoredWords?.map(foldWord));
+    const own = new Set(ownWords.map(({ from, to }) => `${from}-${to}`));
+    return [
+      ...ownWords,
+      ...(found ?? []).filter(
+        (issue) => !off?.includes(styleCategory(issue)) && !own.has(`${issue.from}-${issue.to}`),
+      ),
+    ].filter(({ from, to }) => !ignored.has(foldWord(body.slice(from, to))));
+  }, [found, off, ownWords, styleIgnoredWords, body]);
   const ownRun = run?.chapterId === current?.id ? run : null;
   return {
     issues,

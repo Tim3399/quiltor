@@ -138,6 +138,8 @@
     "activeSymbols": ["„", "“", "…"],
     "grammarGroupsOff": ["punctuation"],
     "styleGroupsOff": ["passive"],
+    "styleWords": ["plötzlich"],
+    "styleIgnoredWords": ["eben", "nun ja"],
     "styleThresholds": { "longSentence": 30 },
     "extension": { "source": "contract-fixture" }
   }

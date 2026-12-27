@@ -5,15 +5,20 @@ import type { WritingAssistanceStatus } from "../../platform";
 import { GrammarAttribution, GrammarMissing } from "./GrammarAvailability";
 import type { Chapter, Manuscript, WritingIssue } from "./model";
 import { NumberSetting } from "./NumberSetting";
+import { StyleWordList } from "./StyleWordList";
 import type { StyleCheck } from "./useStyleCheck";
 import type { GrammarPhase } from "./WritingAidInspector.types";
 import { WritingCheck, WritingFinding, WritingFindings, WritingRules } from "./WritingCheck";
 import {
+  SHOWN_CATEGORIES,
   STYLE_CATEGORIES,
   STYLE_THRESHOLDS,
+  STYLE_WORDS,
   type StyleCategory,
+  type StyleWordField,
   styleCategory,
   withGroup,
+  withStyleWord,
 } from "./writingStyle";
 import "./StyleInspectorPanel.css";
 
@@ -22,6 +27,7 @@ const STEP = 20;
 const LONGEST_LABEL = 80;
 
 const CATEGORY_LABELS: Record<StyleCategory, MessageKey> = {
+  ownWord: "styleOwnWord",
   longSentence: "styleLongSentence",
   fillerWord: "styleFillerWord",
   passive: "stylePassive",
@@ -38,7 +44,10 @@ const THRESHOLD_LABELS: Partial<Record<StyleCategory, MessageKey>> = {
   phrase: "stylePhraseMost",
 };
 
-export type StyleSettingsPatch = Pick<Manuscript, "styleGroupsOff" | "styleThresholds">;
+export type StyleSettingsPatch = Pick<
+  Manuscript,
+  "styleGroupsOff" | "styleThresholds" | StyleWordField
+>;
 
 export interface StyleInspectorPanelProps {
   current: Chapter;
@@ -69,9 +78,10 @@ export function StyleInspectorPanel({
   const [folded, setFolded] = useState<StyleCategory[]>([]);
   const [limits, setLimits] = useState<Partial<Record<StyleCategory, number>>>({});
   const available = !!status?.grammar?.available;
+  const supported = status?.grammar?.supported !== false;
   const { issues, selected, phase } = style;
   const checking = phase === "checking";
-  const groups = STYLE_CATEGORIES.map((category) => ({
+  const groups = SHOWN_CATEGORIES.map((category) => ({
     category,
     found: issues
       .filter((issue) => styleCategory(issue) === category)
@@ -95,7 +105,7 @@ export function StyleInspectorPanel({
       busyLabel={t("styleChecking")}
       busy={checking}
       disabled={!available}
-      onCheck={style.check}
+      onCheck={supported ? style.check : undefined}
       result={
         !available || phase === "error"
           ? undefined
@@ -106,7 +116,12 @@ export function StyleInspectorPanel({
               : t("styleNothingFound")
       }
     >
-      <GrammarMissing status={status} phase={grammarPhase} onInstall={onInstall} />
+      {/* Before the status is known nothing is said to be missing. */}
+      {status && supported && (
+        <GrammarMissing status={status} phase={grammarPhase} onInstall={onInstall} />
+      )}
+      {!supported && <p className="style-note muted">{t("styleUnsupported")}</p>}
+      {status && !available && <p className="style-note muted">{t("styleOwnWordsOnly")}</p>}
       {!available && grammarPhase === "error" && (
         <Alert tone="danger">{grammarError || t("grammarCheckError")}</Alert>
       )}
@@ -135,19 +150,33 @@ export function StyleInspectorPanel({
               }
             >
               <WritingFindings>
-                {found.slice(0, limit).map((issue) => (
-                  <WritingFinding
-                    key={issue.id}
-                    text={shortened(current.body.slice(issue.from, issue.to))}
-                    open={selected?.id === issue.id}
-                    onSelect={() => {
-                      style.select(issue);
-                      onReveal(issue);
-                    }}
-                  >
-                    <p>{issue.message}</p>
-                  </WritingFinding>
-                ))}
+                {found.slice(0, limit).map((issue) => {
+                  const text = current.body.slice(issue.from, issue.to);
+                  return (
+                    <WritingFinding
+                      key={issue.id}
+                      text={shortened(text)}
+                      open={selected?.id === issue.id}
+                      onSelect={() => {
+                        style.select(issue);
+                        onReveal(issue);
+                      }}
+                    >
+                      <p>{issue.message}</p>
+                      {canBeIgnored(text, manuscript) && (
+                        <Button
+                          appearance="ghost"
+                          size="compact"
+                          onClick={() =>
+                            onSettings(withStyleWord(manuscript, "styleIgnoredWords", text))
+                          }
+                        >
+                          {t("styleIgnoreWord", { word: text })}
+                        </Button>
+                      )}
+                    </WritingFinding>
+                  );
+                })}
               </WritingFindings>
               {found.length > limit && (
                 <Button
@@ -162,18 +191,34 @@ export function StyleInspectorPanel({
           );
         })}
       </div>
-      <WritingRules label={t("writingRules")}>
-        {STYLE_CATEGORIES.map((category) => (
-          <StyleRule
-            key={category}
-            category={category}
-            manuscript={manuscript}
-            onSettings={onSettings}
-          />
-        ))}
+      <WritingRules label={t("styleWordLists")}>
+        <p className="style-note muted">{t("styleWordsHint")}</p>
+        <StyleWordList field="styleWords" manuscript={manuscript} onSettings={onSettings} />
+        <StyleWordList field="styleIgnoredWords" manuscript={manuscript} onSettings={onSettings} />
       </WritingRules>
+      {supported && (
+        <WritingRules label={t("writingRules")}>
+          {STYLE_CATEGORIES.map((category) => (
+            <StyleRule
+              key={category}
+              category={category}
+              manuscript={manuscript}
+              onSettings={onSettings}
+            />
+          ))}
+        </WritingRules>
+      )}
       <GrammarAttribution status={status} />
     </WritingCheck>
+  );
+}
+
+/** Only a single word goes on the list of ignored words from here; a sentence never comes again. */
+function canBeIgnored(text: string, { styleIgnoredWords }: Manuscript): boolean {
+  return (
+    /^[\p{L}\p{M}\p{N}’'-]+$/u.test(text) &&
+    text.length <= STYLE_WORDS.longest &&
+    (styleIgnoredWords?.length ?? 0) < STYLE_WORDS.most
   );
 }
 

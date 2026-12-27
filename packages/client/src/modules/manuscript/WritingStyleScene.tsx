@@ -37,6 +37,7 @@ const finding = (category: string, text: string, message: string, at = 0): Writi
 };
 
 const issues = [
+  finding("ownWord", "Lampe", "Steht auf deiner Liste der Wörter, die Quiltor melden soll."),
   finding("fillerWord", "eben", "Dieses Füllwort lässt sich oft streichen."),
   finding("fillerWord", "Eben", "Dieses Füllwort lässt sich oft streichen."),
   finding("longSentence", SENTENCE, "Dieser Satz hat mehr als 25 Wörter."),
@@ -72,10 +73,13 @@ function Panel({ available }: { available: boolean }) {
     chapters: [current],
     styleThresholds: { longSentence: 25 },
     styleGroupsOff: ["phrase"],
+    styleWords: ["Lampe", "irgendwie"],
+    styleIgnoredWords: ["halt"],
   });
   const [selected, setSelected] = useState<WritingIssue | null>(null);
   const style: StyleCheck = {
-    issues: available ? issues : [],
+    // Without LanguageTool the author's own words are still found.
+    issues: available ? issues : issues.slice(0, 1),
     selected,
     phase: "idle",
     error: "",

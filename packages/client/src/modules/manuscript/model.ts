@@ -145,5 +145,8 @@ export interface Manuscript {
   styleGroupsOff?: string[];
   /** The author's thresholds of the style run, by rule group. */
   styleThresholds?: Record<string, number>;
+  /** Words the author wants the style tab to report, and words it leaves alone. */
+  styleWords?: string[];
+  styleIgnoredWords?: string[];
   [key: string]: unknown;
 }

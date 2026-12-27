@@ -753,6 +753,18 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
         "payload_invalid",
         "/payload/styleGroupsOff",
     ),
+    "style words not a list": (
+        "manuscript",
+        envelope("manuscript", _set(("styleWords",), "eben")),
+        "payload_invalid",
+        "/payload/styleWords",
+    ),
+    "ignored style word too long": (
+        "manuscript",
+        envelope("manuscript", _set(("styleIgnoredWords",), ["a" * 101])),
+        "payload_invalid",
+        "/payload/styleIgnoredWords",
+    ),
     "style thresholds not an object": (
         "manuscript",
         envelope("manuscript", _set(("styleThresholds",), [30])),

@@ -176,4 +176,69 @@ describe("StyleInspectorPanel", () => {
     rerender({ style: { ...props.style, phase: "error", error: "Ging nicht." } });
     expect(screen.getByText("Ging nicht.")).toBeTruthy();
   });
+
+  it("puts a single word on the list of ignored words, and no sentence", () => {
+    const { props, rerender } = panel(
+      { manuscript: { chapters: [current], styleWords: ["Eben", "nun"] } },
+      { selected: first },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "„eben“ ignorieren" }));
+    expect(props.onSettings).toHaveBeenCalledExactlyOnceWith({
+      styleIgnoredWords: ["eben"],
+      styleWords: ["nun"],
+    });
+    rerender({ style: { ...props.style, selected: passive } });
+    expect(screen.getByText("Hinweis 28")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /ignorieren$/ })).toBeNull();
+  });
+
+  it("adds a word to a list and removes it", () => {
+    const { props } = panel({
+      manuscript: { chapters: [current], styleWords: ["nun"], styleIgnoredWords: ["ja"] },
+    });
+    fireEvent.click(screen.getByText("Wortlisten"));
+    const field = screen.getByLabelText("Diese Wörter melden", { selector: "input" });
+    fireEvent.change(field, { target: { value: " plötzlich " } });
+    fireEvent.click(screen.getByRole("button", { name: "Wort zum Melden hinzufügen" }));
+    expect(props.onSettings).toHaveBeenLastCalledWith({ styleWords: ["nun", "plötzlich"] });
+    expect(field).toHaveValue("");
+    // Nothing changes, so nothing is saved.
+    fireEvent.change(field, { target: { value: "Nun" } });
+    fireEvent.click(screen.getByRole("button", { name: "Wort zum Melden hinzufügen" }));
+    expect(props.onSettings).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "ja entfernen" }));
+    expect(props.onSettings).toHaveBeenLastCalledWith({ styleIgnoredWords: [] });
+  });
+
+  it("says when a list is full", () => {
+    const styleWords = Array.from({ length: 500 }, (_, index) => `wort${index}`);
+    panel({ manuscript: { chapters: [current], styleWords } });
+    fireEvent.click(screen.getByText("Wortlisten"));
+    expect(screen.getByText("Die Liste ist mit 500 Wörtern voll.")).toBeTruthy();
+    expect(screen.getByLabelText("Diese Wörter melden", { selector: "input" })).toBeDisabled();
+    expect(screen.getByLabelText("Diese Wörter ignorieren", { selector: "input" })).toBeEnabled();
+  });
+
+  it("shows the author's own words where there is no LanguageTool", () => {
+    const own = { ...finding("ownWord", 8, 12), message: "Von dir" };
+    const { rerender } = panel({ status: missing }, { issues: [own], checked: false });
+    expect(group("Eigene Wörter1")).toBeTruthy();
+    expect(screen.getByText("Die Wörter auf deiner Liste findet Quiltor trotzdem.")).toBeTruthy();
+
+    // An edition without the check offers neither the check nor its rules.
+    const grammar = missing.grammar && { ...missing.grammar, supported: false };
+    rerender({ status: { ...missing, grammar } });
+    expect(group("Eigene Wörter1")).toBeTruthy();
+    expect(screen.getByText("Diese Ausgabe von Quiltor enthält keine Stilprüfung.")).toBeTruthy();
+    expect(screen.queryByText(/noch nicht installiert/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stil prüfen" })).toBeNull();
+    expect(screen.queryByText("Regeln")).toBeNull();
+    expect(screen.getByText("Wortlisten")).toBeTruthy();
+
+    // Not known yet: nothing is said to be missing.
+    rerender({ status: null });
+    expect(screen.queryByText(/noch nicht installiert/)).toBeNull();
+    expect(group("Eigene Wörter1")).toBeTruthy();
+  });
 });

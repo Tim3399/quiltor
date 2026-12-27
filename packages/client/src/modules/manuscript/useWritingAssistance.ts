@@ -400,7 +400,7 @@ export function useWritingAssistance({
   const grammarSupported = status?.grammar?.supported !== false;
   const helperModes: HelperMode[] = grammarSupported
     ? ["lookup", "check", "style", "insert"]
-    : ["lookup", "insert"];
+    : ["lookup", "style", "insert"];
   const activeMode: HelperMode = helperModes.includes(helperMode) ? helperMode : "lookup";
 
   const onEditorChange = (

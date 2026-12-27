@@ -14,7 +14,10 @@ export const STYLE_CATEGORIES = [
 /** The rule groups of the grammar check (`grammar/groups.py`). */
 export const GRAMMAR_GROUPS = ["grammar", "spelling", "punctuation", "style"] as const;
 
-export type StyleCategory = (typeof STYLE_CATEGORIES)[number];
+/** The author's own words stand first; Quiltor looks for them itself. */
+export const SHOWN_CATEGORIES = ["ownWord", ...STYLE_CATEGORIES] as const;
+
+export type StyleCategory = (typeof SHOWN_CATEGORIES)[number];
 
 /** Only where LanguageTool takes a number, with its range and its preset. */
 export const STYLE_THRESHOLDS: Partial<
@@ -29,7 +32,7 @@ export const STYLE_THRESHOLDS: Partial<
 
 /** A category of a later server is shown among the other findings. */
 export function styleCategory(issue: WritingIssue): StyleCategory {
-  return STYLE_CATEGORIES.find((category) => category === issue.category) ?? "other";
+  return SHOWN_CATEGORIES.find((category) => category === issue.category) ?? "other";
 }
 
 /** The list with `name` switched on or off; names this version does not know stay. */
@@ -43,6 +46,58 @@ export function styleSettings(manuscript: Manuscript) {
     groupsOff: manuscript.styleGroupsOff ?? [],
     thresholds: manuscript.styleThresholds ?? {},
   };
+}
+
+/** The limits of a word list, those of the document contract. */
+export const STYLE_WORDS = { most: 500, longest: 100 };
+
+export type StyleWordField = "styleWords" | "styleIgnoredWords";
+
+/** The form in which two words are the same: spelling counts, case does not. */
+export function foldWord(word: string): string {
+  return word.trim().replace(/\s+/g, " ").toLocaleLowerCase("de-DE");
+}
+
+/** Adds a word to one of the two lists and takes it out of the other: it is never both. */
+export function withStyleWord(
+  manuscript: Manuscript,
+  field: StyleWordField,
+  word: string,
+): Pick<Manuscript, StyleWordField> {
+  const other = field === "styleWords" ? "styleIgnoredWords" : "styleWords";
+  const added = word.trim().replace(/\s+/g, " ");
+  const list = manuscript[field] ?? [];
+  if (!added || list.length >= STYLE_WORDS.most) return {};
+  const same = (entry: string) => foldWord(entry) === foldWord(added);
+  const patch: Pick<Manuscript, StyleWordField> = {};
+  if (!list.some(same)) patch[field] = [...list, added];
+  if (manuscript[other]?.some(same))
+    patch[other] = manuscript[other].filter((entry) => !same(entry));
+  return patch;
+}
+
+const WORD_CHARACTER = "[\\p{L}\\p{M}\\p{N}]";
+
+/** The places of `words` in the text, each as a whole word and in any case. */
+export function findWords(
+  text: string,
+  words: string[] | undefined,
+): { from: number; to: number }[] {
+  const sought = (words ?? [])
+    .map((word) => word.trim())
+    .filter(Boolean)
+    // The longest first, so that "eben noch" is found where "eben" is sought too.
+    .sort((first, second) => second.length - first.length)
+    .map((word) => word.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&").replace(/\s+/g, "\\s+"));
+  if (!sought.length) return [];
+  const pattern = new RegExp(
+    `(^|(?!${WORD_CHARACTER})[^])(${sought.join("|")})(?!${WORD_CHARACTER})`,
+    "giu",
+  );
+  return Array.from(text.matchAll(pattern), (match) => {
+    const from = match.index + (match[1] ?? "").length;
+    return { from, to: from + (match[2] ?? "").length };
+  });
 }
 
 /** The findings of `before` at their places in `after`; one the edit reached into is dropped. */

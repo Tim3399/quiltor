@@ -97,6 +97,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: var(--space-12);
 }
 .writing-tab-scroll {
   width: 100%;

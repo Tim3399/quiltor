@@ -151,6 +151,9 @@ interface ManuscriptPayloadWireV1 {
   styleGroupsOff?: string[];
   /** The author's thresholds of the style run, by rule group. */
   styleThresholds?: Record<string, number>;
+  /** Words the author wants the style tab to report, and words it leaves alone. */
+  styleWords?: string[];
+  styleIgnoredWords?: string[];
   [key: string]: unknown;
 }
 
@@ -161,6 +164,8 @@ export type ManuscriptWireV1 = DocumentEnvelopeWireV1<ManuscriptPayloadWireV1>;
 const writingLists = {
   grammarGroupsOff: { most: 50, longest: 100 },
   styleGroupsOff: { most: 50, longest: 100 },
+  styleWords: { most: 500, longest: 100 },
+  styleIgnoredWords: { most: 500, longest: 100 },
 };
 
 const importWarningCodes = [

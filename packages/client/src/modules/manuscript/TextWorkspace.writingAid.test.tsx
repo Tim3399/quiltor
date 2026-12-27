@@ -346,7 +346,8 @@ describe("TextWorkspace writing aid", () => {
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
     expect(rendered.queryByRole("button", { name: "Text prüfen" })).toBeNull();
     expect(rendered.queryByRole("tab", { name: "Grammatik" })).toBeNull();
-    expect(rendered.queryByRole("tab", { name: "Stil" })).toBeNull();
+    // The author's own words need no LanguageTool.
+    expect(rendered.getByRole("tab", { name: "Stil" })).toBeTruthy();
     expect(rendered.getByRole("tab", { name: "Wörterbuch" })).toBeTruthy();
     expect(rendered.getByRole("tab", { name: "Einfügen" })).toBeTruthy();
   });

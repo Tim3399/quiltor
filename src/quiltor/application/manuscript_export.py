@@ -143,6 +143,8 @@ class ManuscriptExportUseCases:
             "grammarGroupsOff",
             "styleGroupsOff",
             "styleThresholds",
+            "styleWords",
+            "styleIgnoredWords",
             "importSource",
         }
         counts = {

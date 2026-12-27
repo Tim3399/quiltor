@@ -178,6 +178,56 @@ test("a rule group switched off stays off, also after a reload", async ({ page, 
   await expect(marks(page)).toHaveText(["geöfnet"]);
 });
 
+test("own words are found as they are written, ignored ones are left out, and both are kept", async ({
+  page,
+  tool,
+}) => {
+  await world(page);
+  await openStyle(page);
+  const runs = tool.checks.length;
+  await page.getByText("Wortlisten", { exact: true }).click();
+  await page.getByRole("textbox", { name: "Diese Wörter melden", exact: true }).fill("tor");
+  await page.getByRole("button", { name: "Wort zum Melden hinzufügen" }).click();
+  await expect(marks(page)).toHaveText(["Tor"]);
+  await expect(page.getByRole("button", { name: /^Eigene Wörter\s*1$/ })).toBeVisible();
+  expect(tool.checks).toHaveLength(runs);
+
+  await page.getByRole("button", { name: "Stil prüfen", exact: true }).click();
+  await expect(marks(page)).toHaveText(["eben", "Tor", "wurde geöfnet", "eben"]);
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      (response.request().postData() ?? "").includes('"styleIgnoredWords":["eben"]') &&
+      (response.request().postData() ?? "").includes('"styleWords":["tor"]') &&
+      response.ok(),
+  );
+  await page.getByRole("button", { name: "eben", exact: true }).first().click();
+  await page.getByRole("button", { name: "„eben“ ignorieren" }).click();
+  await expect(marks(page)).toHaveText(["Tor", "wurde geöfnet"]);
+  await saved;
+
+  await page.reload();
+  await expect(chapterText(page)).toHaveText(body);
+  await openStyle(page);
+  await expect(marks(page)).toHaveText(["Tor"]);
+  await page.getByRole("button", { name: "Stil prüfen", exact: true }).click();
+  await expect(marks(page)).toHaveText(["Tor", "wurde geöfnet"]);
+});
+
+test("own words are found where no LanguageTool answers", async ({ page }) => {
+  await page.route("**/api/writing-assistance/status*", (route) => route.abort());
+  await world(page);
+  await openStyle(page);
+  await expect(
+    page.getByText("Der Zustand der Schreibhilfe konnte nicht geladen werden."),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stil prüfen", exact: true })).toBeDisabled();
+  await page.getByText("Wortlisten", { exact: true }).click();
+  await page.getByRole("textbox", { name: "Diese Wörter melden", exact: true }).fill("eben");
+  await page.getByRole("button", { name: "Wort zum Melden hinzufügen" }).click();
+  await expect(marks(page)).toHaveText(["eben", "eben"]);
+});
+
 test("on a phone the way to a finding uncovers the text", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await world(page);

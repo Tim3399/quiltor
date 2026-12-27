@@ -36,7 +36,7 @@ LanguageTool benötigt **Java 17+**. Ohne LanguageTool bleibt die Rechtschreibpr
 
 Im Reiter **Grammatik** lassen sich unter „Regeln“ Rechtschreibung, Zeichensetzung, Grammatik sowie Wortwahl und Ausdruck einzeln abschalten. Das gilt ab der nächsten Prüfung und wird mit der Welt gespeichert.
 
-Im Reiter **Stil** der Schreibhilfe prüft LanguageTool ein Kapitel auf lange Sätze, Füllwörter, Passiv, Wiederholungen und Phrasen. Die Prüfung läuft nur auf Knopfdruck und getrennt von der Grammatikprüfung; ihre Markierungen stehen nur im Text, solange der Reiter offen ist. Unter „Regeln“ lassen sich die Gruppen abschalten und, wo LanguageTool eine Zahl annimmt, die Schwellen ändern. Beides wird mit der Welt gespeichert. Anteile in Prozent gelten je Abschnitt: Einen langen Text prüft Quiltor in Abschnitten von höchstens 20 000 Zeichen.
+Im Reiter **Stil** der Schreibhilfe prüft LanguageTool ein Kapitel auf lange Sätze, Füllwörter, Passiv, Wiederholungen und Phrasen. Die Prüfung läuft nur auf Knopfdruck und getrennt von der Grammatikprüfung; ihre Markierungen stehen nur im Text, solange der Reiter offen ist. Unter „Regeln“ lassen sich die Gruppen abschalten und, wo LanguageTool eine Zahl annimmt, die Schwellen ändern. Beides wird mit der Welt gespeichert. Unter „Wortlisten“ stehen die Wörter, die Quiltor melden oder ignorieren soll, je Liste bis zu 500. Eigene Wörter findet Quiltor schon beim Schreiben und auch ohne LanguageTool. Anteile in Prozent gelten je Abschnitt: Einen langen Text prüft Quiltor in Abschnitten von höchstens 20 000 Zeichen.
 
 Externe LanguageTool-kompatible Dienste werden ausschließlich verwendet, wenn:
 

@@ -3,11 +3,14 @@ import fixture from "../../../../../contracts/fixtures/writing-style.v1.json";
 import type { WritingIssue } from "./model";
 import {
   carryFindings,
+  findWords,
   GRAMMAR_GROUPS,
   STYLE_CATEGORIES,
   STYLE_THRESHOLDS,
+  STYLE_WORDS,
   styleCategory,
   withGroup,
+  withStyleWord,
 } from "./writingStyle";
 
 const finding = (from: number, to: number, category = "fillerWord"): WritingIssue => ({
@@ -70,5 +73,51 @@ describe("carryFindings", () => {
   it("keeps the place of a repeated letter typed again", () => {
     const issue = finding(0, 2);
     expect(carryFindings([issue], "aa aa", "aa aaa")).toEqual([issue]);
+  });
+});
+
+describe("the author's own words", () => {
+  const found = (text: string, words: string[]) =>
+    findWords(text, words).map(({ from, to }) => `${from}:${text.slice(from, to)}`);
+
+  it("are found as whole words, in any case", () => {
+    expect(found("Eben, eben eben. Nebenan ebene «eben» 👍eben", ["eben"])).toEqual([
+      "0:Eben",
+      "6:eben",
+      "11:eben",
+      "32:eben",
+      "40:eben",
+    ]);
+    expect(found("Über den Übergang, über", ["über"])).toEqual(["0:Über", "19:über"]);
+  });
+
+  it("may have several parts, and the longer one is found first", () => {
+    expect(found("eben  noch, eben", ["eben", "eben noch"])).toEqual(["0:eben  noch", "12:eben"]);
+  });
+
+  it("are taken as they are written, not as a pattern", () => {
+    expect(found("axb a.b (x) C++", ["a.b", "(x)", "C++"])).toEqual(["4:a.b", "8:(x)", "12:C++"]);
+    expect(found("Text", [" ", ""])).toEqual([]);
+    expect(found("Text", [])).toEqual([]);
+    expect(findWords("Text", undefined)).toEqual([]);
+  });
+
+  it("stand in one of the two lists only, and once", () => {
+    const manuscript = { chapters: [], styleWords: ["Eben", "nun"], styleIgnoredWords: ["ja"] };
+    expect(withStyleWord(manuscript, "styleIgnoredWords", " eben ")).toEqual({
+      styleIgnoredWords: ["ja", "eben"],
+      styleWords: ["nun"],
+    });
+    expect(withStyleWord(manuscript, "styleWords", "EBEN")).toEqual({});
+    expect(withStyleWord(manuscript, "styleWords", "  ")).toEqual({});
+    expect(withStyleWord({ chapters: [] }, "styleWords", "nun  ja")).toEqual({
+      styleWords: ["nun ja"],
+    });
+  });
+
+  it("never grow past what the document may hold", () => {
+    const full = Array.from({ length: STYLE_WORDS.most }, (_, index) => `wort${index}`);
+    const manuscript = { chapters: [], styleWords: full, styleIgnoredWords: ["eben"] };
+    expect(withStyleWord(manuscript, "styleWords", "eben")).toEqual({});
   });
 });
