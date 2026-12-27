@@ -31,7 +31,9 @@ async function openChapter(page: Page, title: string) {
     await page.getByRole("button", { name: "Kapitel", exact: true }).click();
   }
   await row.click();
-  await expect(editor).toHaveText("");
+  // An empty editor's text is its placeholder; the title says it is the right chapter.
+  await expect(page.getByLabel("Kapiteltitel")).toHaveValue(world.text("ch.x-empty.title"));
+  await expect(editor).toHaveText("Schreib los …");
   return { world, editor };
 }
 
