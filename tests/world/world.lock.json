@@ -2201,7 +2201,7 @@
       "id": "item-x-aside",
       "kind": "chapter",
       "parentFolderId": "act-two",
-      "position": 6
+      "position": 10
     },
     "world.manuscript.structure.items[item-x-chronicle]": {
       "chapterId": "x-chronicle",
@@ -2222,28 +2222,28 @@
       "id": "item-x-kai",
       "kind": "chapter",
       "parentFolderId": "act-two",
-      "position": 10
+      "position": 9
     },
     "world.manuscript.structure.items[item-x-kettenwache]": {
       "chapterId": "x-kettenwache",
       "id": "item-x-kettenwache",
       "kind": "chapter",
       "parentFolderId": "act-two",
-      "position": 7
+      "position": 6
     },
     "world.manuscript.structure.items[item-x-long-title]": {
       "chapterId": "x-long-title",
       "id": "item-x-long-title",
       "kind": "chapter",
       "parentFolderId": "act-two",
-      "position": 9
+      "position": 8
     },
     "world.manuscript.structure.items[item-x-siegel]": {
       "chapterId": "x-siegel",
       "id": "item-x-siegel",
       "kind": "chapter",
       "parentFolderId": "act-two",
-      "position": 8
+      "position": 7
     },
     "world.manuscript.trash[c-prologue]": {
       "chapter": {

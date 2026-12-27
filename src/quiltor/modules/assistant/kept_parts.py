@@ -1,14 +1,15 @@
 """The finished parts of a world extraction, kept so that a later run goes on from part k (T-346).
 
 A kept part is what the model answered, with the paragraphs it cites, and which text it had
-carried. The next run goes through
-the same loop and takes a kept part where it would call the model, so folding, order and
-duplicates are settled by the same code either way. Two hashes decide whether it may: one over
-everything the run reads (`fingerprint`), one over what this part was asked with (`part_key`).
+carried. The next run goes through the same loop and takes a kept part where it would call the
+model, so folding, order and duplicates are settled by the same code either way. Two hashes
+decide whether it may: one over everything the run reads (`fingerprint`), one over what this part
+was asked with (`part_key`).
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any

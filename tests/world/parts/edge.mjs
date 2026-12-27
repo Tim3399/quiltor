@@ -185,22 +185,6 @@ export function describeEdge(api, world) {
     })),
   };
 
-  // A chapter set aside: kept in the manuscript and left out of the book.
-  manuscript.chapters.push({
-    id: "x-aside",
-    title: t("ch.x-aside.title"),
-    body: t("ch.x-aside.body"),
-    note: t("ch.x-aside.note"),
-    inBook: false,
-  });
-  manuscript.structure.items.push({
-    id: "item-x-aside",
-    kind: "chapter",
-    chapterId: "x-aside",
-    parentFolderId: "act-two",
-    position: manuscript.structure.items.filter((item) => item.parentFolderId === "act-two").length,
-  });
-
   // A chapter in the bin whose folder no longer exists.
   manuscript.trash.push({
     chapter: {
@@ -269,8 +253,29 @@ export function describeEdge(api, world) {
   describeExportBook(api, world);
   describeFanOut(api, world);
   describeQuayChapter(api, world);
+  describeChapterSetAside(api, world);
 
   return world;
+}
+
+/** A chapter set aside: kept in the manuscript and left out of the book. */
+function describeChapterSetAside(api, world) {
+  const { t } = api;
+  const { manuscript } = world;
+  manuscript.chapters.push({
+    id: "x-aside",
+    title: t("ch.x-aside.title"),
+    body: t("ch.x-aside.body"),
+    note: t("ch.x-aside.note"),
+    inBook: false,
+  });
+  manuscript.structure.items.push({
+    id: "item-x-aside",
+    kind: "chapter",
+    chapterId: "x-aside",
+    parentFolderId: "act-two",
+    position: manuscript.structure.items.filter((item) => item.parentFolderId === "act-two").length,
+  });
 }
 
 /**
@@ -714,6 +719,7 @@ export const PURPOSE = {
       `one of eight places stacked on one point (T-129)${spec.important ? "; the favourite" : ""}`,
     ]),
   ),
+  "x-aside": "chapter set aside: kept in the manuscript, left out of the book (T-276)",
   "x-long-name": "person whose name is one unbreakable word of 65 letters (T-129, T-183)",
   "x-long-place": "long place name inside Nordhafen (cut as North Harb... in T-173 B)",
   "x-long-org": "long organisation name with an apostrophe (cut in T-173 B)",
