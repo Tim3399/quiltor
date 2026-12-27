@@ -117,5 +117,16 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], viewport: baselineViewports.compact },
       testIgnore: singleViewportSpecs,
     },
+    // Safari's engine moves the focus by its own rules (T-685). Opt-in: the gate image and CI
+    // install no WebKit.
+    ...(process.env.QUILTOR_E2E_WEBKIT
+      ? [
+          {
+            name: "webkit-plain-http",
+            testMatch: "**/plain-http-copy.spec.ts",
+            use: { ...devices["Desktop Safari"], launchOptions: {} },
+          },
+        ]
+      : []),
   ],
 });
