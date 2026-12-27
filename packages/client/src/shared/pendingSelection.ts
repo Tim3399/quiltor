@@ -61,8 +61,8 @@ export const pendingSelection = ViewPlugin.fromClass(
     // Observers run before the handlers, and these before CodeMirror's own: a composition does not
     // count as begun yet, and this input itself does not hold the selection yet.
     eventObservers: {
-      beforeinput: (_event, view) => takeNativeCaret(view),
-      compositionstart: (_event, view) => takeNativeCaret(view),
+      beforeinput: (_event, view) => takeNativeSelection(view),
+      compositionstart: (_event, view) => takeNativeSelection(view),
     },
     eventHandlers: {
       keydown(event) {
@@ -76,15 +76,18 @@ export const pendingSelection = ViewPlugin.fromClass(
 );
 
 /**
- * Takes over the caret the browser shows while the state still holds the selection it has just
- * left. CodeMirror reads such a caret at the next ordinary key press, frame or `selectionchange`.
- * Text that comes before all of them, from dictation or a phone's keyboard (key code 229), was
- * read as typed over the whole selection: put in before bold words, it became bold with them.
+ * Takes over the caret or the smaller selection the browser shows while the state still holds the
+ * selection the author has just left. CodeMirror reads it at the next ordinary key press, frame or
+ * `selectionchange`. Text that comes before all of them, from dictation or an accent key (key code
+ * 229), was read as typed over the whole old selection: bold words spread over it or lost their bold.
+ *
+ * Not covered: Chrome on Android from 126. There CodeMirror takes the text from an EditContext, and
+ * whether these events reach the editor's content for it is not known.
  */
-function takeNativeCaret(view: EditorView) {
+function takeNativeSelection(view: EditorView) {
   if (view.state.selection.main.empty) return;
   const { selection } = withPendingSelection(view, {});
-  if (selection instanceof EditorSelection && selection.main.empty) view.dispatch({ selection });
+  if (selection) view.dispatch({ selection });
 }
 
 /**

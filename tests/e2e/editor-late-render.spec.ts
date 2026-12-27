@@ -137,46 +137,59 @@ async function readCaretsLate(page: Page) {
 // Home does not move the caret on macOS (D-589).
 const lineStart = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
 
-/** The ways text reaches the editor without an ordinary key press. */
-const INPUTS = {
+const wordRight =
+  process.platform === "darwin" ? "Alt+Shift+ArrowRight" : "Control+Shift+ArrowRight";
+
+/** What a phone's keyboard or an accent key sends: code 229, at which the editor reads nothing. */
+async function pressUnnamedKey(page: Page, commands: string[] = []) {
+  const browser = await page.context().newCDPSession(page);
+  await browser.send("Input.dispatchKeyEvent", {
+    type: "rawKeyDown",
+    windowsVirtualKeyCode: 229,
+    commands,
+  });
+}
+
+/** An accent, and then the letter it becomes. */
+async function compose(page: Page) {
+  const browser = await page.context().newCDPSession(page);
+  await browser.send("Input.imeSetComposition", {
+    text: "´",
+    selectionStart: 1,
+    selectionEnd: 1,
+  });
+  await browser.send("Input.insertText", { text: "é" });
+}
+
+/** The ways to change the text at a caret, with "fett" as the bold word the caret has left. */
+const INPUTS: Record<
+  string,
+  { leave: string; put: (page: Page) => Promise<unknown>; text: string; bold: string }
+> = {
   "a dictated word": {
-    put: (page: Page) => page.keyboard.insertText("a "),
+    leave: lineStart,
+    put: (page) => page.keyboard.insertText("a "),
     text: "a fett",
     bold: "fett",
   },
   "a composed letter": {
-    put: async (page: Page) => {
-      const browser = await page.context().newCDPSession(page);
-      // A phone's keyboard and an accent key announce themselves with key code 229.
-      await browser.send("Input.dispatchKeyEvent", {
-        type: "rawKeyDown",
-        windowsVirtualKeyCode: 229,
-      });
-      await browser.send("Input.imeSetComposition", {
-        text: "´",
-        selectionStart: 1,
-        selectionEnd: 1,
-      });
-      await browser.send("Input.insertText", { text: "é" });
+    leave: lineStart,
+    put: async (page) => {
+      await pressUnnamedKey(page);
+      await compose(page);
     },
     text: "éfett",
     bold: "fett",
   },
   "a composition without any key": {
-    put: async (page: Page) => {
-      const browser = await page.context().newCDPSession(page);
-      await browser.send("Input.imeSetComposition", {
-        text: "´",
-        selectionStart: 1,
-        selectionEnd: 1,
-      });
-      await browser.send("Input.insertText", { text: "é" });
-    },
+    leave: lineStart,
+    put: compose,
     text: "éfett",
     bold: "fett",
   },
   "a pasted word": {
-    put: (page: Page) =>
+    leave: lineStart,
+    put: (page) =>
       page.evaluate(() => {
         const clipboardData = new DataTransfer();
         clipboardData.setData("text/plain", "a ");
@@ -187,12 +200,37 @@ const INPUTS = {
     text: "a fett",
     bold: "fett",
   },
-  "a deletion": {
-    put: (page: Page) => page.evaluate(() => void document.execCommand("forwardDelete")),
+  "the Delete key": {
+    leave: lineStart,
+    put: (page) => page.keyboard.press("Delete"),
     text: "ett",
     bold: "ett",
   },
-} as const;
+  "the Backspace key": {
+    leave: "ArrowRight",
+    put: (page) => page.keyboard.press("Backspace"),
+    text: "fet",
+    bold: "fet",
+  },
+  "a phone's deletion forwards": {
+    leave: lineStart,
+    put: (page) => pressUnnamedKey(page, ["deleteForward"]),
+    text: "ett",
+    bold: "ett",
+  },
+  "a phone's deletion backwards": {
+    leave: "ArrowRight",
+    put: (page) => pressUnnamedKey(page, ["deleteBackward"]),
+    text: "fet",
+    bold: "fet",
+  },
+};
+
+/** The ways to put in text without an ordinary key press. */
+const KEYLESS: Record<string, { put: (page: Page) => Promise<unknown>; text: string }> = {
+  "a dictated word": { put: (page) => page.keyboard.insertText("neu"), text: "neu" },
+  "a composed letter": { put: compose, text: "é" },
+};
 
 /** Saving waits for a pause in typing, and a busy machine takes its time. */
 const SAVED = { timeout: 20_000 };
@@ -229,7 +267,7 @@ for (const [where, { content, bold }] of Object.entries(EDITORS)) {
     }) => {
       const { editor, saved } = await boldWord(page, "Schnell vor dem Fetten");
       await readCaretsLate(page);
-      await page.keyboard.press(lineStart);
+      await page.keyboard.press(input.leave);
       await input.put(page);
       await expect(editor).toHaveText(input.text);
       await expect(editor.locator(bold)).toHaveText(input.bold);
@@ -258,13 +296,37 @@ for (const [where, { content, bold }] of Object.entries(EDITORS)) {
     expect(marks?.map((mark) => text.slice(mark.from, mark.to))).toEqual(["fett"]);
   });
 
-  test(`a word put in over a selection that still stands replaces it in ${where}`, async ({
-    page,
-  }) => {
-    const { editor, saved } = await boldWord(page, "Über die Auswahl");
-    await readCaretsLate(page);
-    await page.keyboard.insertText("neu");
-    await expect(editor).toHaveText("neu");
-    await expect.poll(async () => (await saved()).text, SAVED).toBe("neu");
-  });
+  for (const [name, input] of Object.entries(KEYLESS)) {
+    test(`a bold word stays bold when ${name} replaces a selection just made smaller in ${where}`, async ({
+      page,
+    }) => {
+      const { editor, saved } = await boldWord(page, "Kleinere Auswahl");
+      await page.keyboard.press("ArrowRight");
+      await page.keyboard.type(" gedruckt");
+      await expect.poll(async () => (await saved()).text, SAVED).toBe("fett gedruckt");
+      await page.keyboard.press("Shift+Home");
+      const selected = () => page.evaluate(() => getSelection()?.toString() ?? "");
+      await expect.poll(selected).toBe("fett gedruckt");
+      await readCaretsLate(page);
+      await page.keyboard.press(wordRight);
+      // Windows goes to the start of the next word, the others to the end of this one.
+      const rest = await selected();
+      expect(rest.trim()).toBe("gedruckt");
+      await input.put(page);
+      const text = `${"fett gedruckt".slice(0, -rest.length)}${input.text}`;
+      await expect(editor).toHaveText(text);
+      await expect(editor.locator(bold)).toHaveText("fett");
+      await expect.poll(async () => (await saved()).text, SAVED).toBe(text);
+      const { marks } = await saved();
+      expect(marks?.map((mark) => text.slice(mark.from, mark.to))).toEqual(["fett"]);
+    });
+
+    test(`${name} over a selection that still stands replaces it in ${where}`, async ({ page }) => {
+      const { editor, saved } = await boldWord(page, "Über die Auswahl");
+      await readCaretsLate(page);
+      await input.put(page);
+      await expect(editor).toHaveText(input.text);
+      await expect.poll(async () => (await saved()).text, SAVED).toBe(input.text);
+    });
+  }
 }
