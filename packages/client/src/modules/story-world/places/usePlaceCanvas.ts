@@ -3,7 +3,6 @@ import {
   type CoordinateExtent,
   type Edge,
   type FitViewOptions,
-  getViewportForBounds,
   type NodeChange,
   type ReactFlowInstance,
   useUpdateNodeInternals,
@@ -30,7 +29,6 @@ import type { PlaceGroundNode } from "./PlaceGround";
 import type { MapBox, PlaceMapFlowNode } from "./PlaceMapNode";
 import { type PlaceFlowNode, placePosition } from "./PlaceNode";
 import {
-  atMapEdge,
   createGroundNode,
   createPinNodes,
   createPlaceFlowNodes,
@@ -48,6 +46,8 @@ import {
 } from "./placeDragModel";
 import type { ImageCrop } from "./placeImageCrop";
 import type { ResizeGesture } from "./placeMap";
+import { useMapBounds } from "./useMapBounds";
+import { useMapReveal } from "./useMapReveal";
 import { useMeasuredStretches } from "./useMeasuredStretches";
 
 export type PlaceCanvasController = {
@@ -105,9 +105,6 @@ export type PlaceCanvasController = {
     dragged?: PlaceFlowNode[],
   ) => void;
 };
-
-/** How long the map-edge hint stays before it goes by itself. */
-const MAP_EDGE_HINT_MS = 6000;
 
 /** What React Flow adds to the `zIndex` of a selected node (`elevateNodesOnSelect`). */
 const SELECTED_NODE_RAISE = 1000;
@@ -203,70 +200,9 @@ export function usePlaceCanvas({
     [level, mapImageUrl, snapToGrid, picturesVisible, viewportZoom],
   );
   const levelGround = useMemo(() => groundRect(level), [level]);
-  /**
-   * How far the view may travel while standing inside a map.
-   *
-   * A map is the ground of the level it opens onto, so the sheet is the world
-   * down here and there is nothing beyond its edges to go and look at. The
-   * extent is the sheet exactly -- no slack, because slack is somewhere past
-   * the edge to end up, and not ending up there is the whole of what this is
-   * for. Nothing needs reaching out there either: the ground is not something
-   * that gets dragged or resized, it is what everything else stands on.
-   *
-   * Only where there is a picture. A level without one is the open grid it has
-   * always been, and holding a view to nothing would just be a smaller canvas.
-   */
-  /**
-   * The furthest out the view may go while it is held to the ground.
-   *
-   * The scale at which the sheet fills the surface it is drawn on, so zooming
-   * out stops where the sheet stops -- but never above life size. A sheet smaller
-   * than the surface opens at life size with a margin round it (D-782); a floor
-   * above that would make the first zoom gesture jump, even one that zooms out.
-   * Measured from the surface rather than assumed, and re-measured when it
-   * changes size, because the answer is different on a phone and on a wide window.
-   */
-  const [surface, setSurface] = useState<{ width: number; height: number } | null>(null);
-  const minZoom = useMemo(() => {
-    if (!boundToGround || !levelGround || !surface) return undefined;
-    if (!(levelGround.width > 0) || !(levelGround.height > 0)) return undefined;
-    const fills = Math.max(surface.width / levelGround.width, surface.height / levelGround.height);
-    return Number.isFinite(fills) && fills > 0 ? Math.min(fills, 1) : undefined;
-  }, [boundToGround, levelGround, surface]);
-
-  const translateExtent = useMemo<CoordinateExtent | undefined>(() => {
-    if (!boundToGround || !levelGround) return undefined;
-    return [
-      [levelGround.x, levelGround.y],
-      [levelGround.x + levelGround.width, levelGround.y + levelGround.height],
-    ];
-  }, [boundToGround, levelGround]);
+  const bounds = useMapBounds(boundToGround ? levelGround : undefined);
+  const { surface, minZoom } = bounds;
   const latestGroundRef = useLatest(levelGround);
-
-  // The hint belongs to the moment of arriving at the edge, not to the edge:
-  // a view that opens on it, or rests there, has nothing new to say.
-  const [edgeArrival, setMapEdgeReached] = useState(false);
-  const wasAtMapEdge = useRef(false);
-  // True while the fit that frames an entered level moves the view: landing on the edge that way
-  // is where the view opens, not an arrival the user made (T-572).
-  const fitting = useRef(false);
-  // Without a bound there is no edge: the hint is derived away rather than reset
-  // from an effect, and the arrival memory starts over.
-  const edgeExists = boundToGround && minZoom !== undefined;
-  const mapEdgeReached = edgeArrival && edgeExists;
-  useEffect(() => {
-    if (!edgeExists) wasAtMapEdge.current = false;
-  }, [edgeExists]);
-  useEffect(() => {
-    if (!edgeArrival) return undefined;
-    // An arrival outlives a lost bound only until the next tick, so rebinding
-    // does not bring back a hint from before.
-    const timer = window.setTimeout(
-      () => setMapEdgeReached(false),
-      edgeExists ? MAP_EDGE_HINT_MS : 0,
-    );
-    return () => window.clearTimeout(timer);
-  }, [edgeArrival, edgeExists]);
 
   // Arriving on a level should show what is on it, at the size it deserves:
   // without this you land at whatever zoom the level above happened to be at,
@@ -512,38 +448,7 @@ export function usePlaceCanvas({
     [maps, pins, heldPlaces],
   );
 
-  const framedExpansion = useRef<typeof expandRequest>(undefined);
-  useEffect(() => {
-    if (!expandRequest || framedExpansion.current === expandRequest || !surface) return;
-    const map = maps.find((node) => node.id === expandRequest.id);
-    if (!map?.width || !map.height || !flow.current) return;
-    const width = map.width;
-    const height = map.height;
-    // Wait until the map and the inspector's new canvas width have landed. The
-    // map already has its real size; only the camera travels to reveal it.
-    const settle = window.setTimeout(() => {
-      framedExpansion.current = expandRequest;
-      const reduced =
-        typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-      const token = getComputedStyle(document.documentElement)
-        .getPropertyValue("--motion-medium")
-        .trim();
-      const milliseconds = Number.parseFloat(token) * (token.endsWith("ms") ? 1 : 1000);
-      const duration = reduced ? 0 : Number.isFinite(milliseconds) ? milliseconds : 300;
-      // fitBounds uses the canvas-wide maxZoom and has no per-call cap. The
-      // public projection helper lets this one reveal stop at natural size.
-      const viewport = getViewportForBounds(
-        { ...map.position, width, height },
-        surface.width,
-        surface.height,
-        minZoom ?? 0.08,
-        1,
-        0.18,
-      );
-      void flow.current?.setViewport(viewport, { duration });
-    }, 60);
-    return () => window.clearTimeout(settle);
-  }, [expandRequest, maps, minZoom, surface]);
+  useMapReveal({ request: expandRequest, maps, surface, minZoom, flow });
 
   const { measurePointNodes, edges, targetedLength } = useMeasuredStretches({
     measuring,
@@ -615,10 +520,7 @@ export function usePlaceCanvas({
     if (!pendingFit || (nodes.length === 0 && maps.length === 0)) return;
     const settle = window.setTimeout(() => {
       setPendingFit(false);
-      fitting.current = true;
-      Promise.resolve(flow.current?.fitView(latestFitOptionsRef.current)).finally(() => {
-        fitting.current = false;
-      });
+      bounds.whileFitting(() => flow.current?.fitView(latestFitOptionsRef.current));
     }, 60);
     return () => window.clearTimeout(settle);
   }, [nodes, maps.length]);
@@ -780,14 +682,11 @@ export function usePlaceCanvas({
       const zoom = instance.getZoom();
       setViewportZoom(zoom);
       setZoomTier(semanticZoomTier(zoom));
-      wasAtMapEdge.current = atMapEdge(zoom, minZoom);
+      bounds.startAt(zoom);
     },
     onMove: (viewport) => {
       const zoom = roundedBoardZoom(viewport.zoom, 10_000);
-      const atEdge = atMapEdge(zoom, minZoom);
-      if (atEdge && !wasAtMapEdge.current && !fitting.current) setMapEdgeReached(true);
-      if (!atEdge) setMapEdgeReached(false);
-      wasAtMapEdge.current = atEdge;
+      bounds.moveTo(zoom);
       setViewportZoom((current) => (current === zoom ? current : zoom));
       setZoomTier((current) => {
         const next = semanticZoomTier(zoom);
@@ -801,10 +700,10 @@ export function usePlaceCanvas({
     boundToGround,
     setBoundToGround,
     hasGround: Boolean(levelGround),
-    mapEdgeReached,
-    translateExtent,
+    mapEdgeReached: bounds.edgeReached,
+    translateExtent: bounds.translateExtent,
     minZoom,
-    onSurfaceResize: setSurface,
+    onSurfaceResize: bounds.setSurface,
     toFlowPosition: (client) => flow.current?.screenToFlowPosition(client),
     onNodesChange: (reported) => {
       const { changes, byKeys } = trackArrowKeys(reported);
