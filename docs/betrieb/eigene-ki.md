@@ -22,7 +22,7 @@ Auf einem gehosteten Server bleibt die KI im Browser auch mit Premium wählbar: 
 nicht an den Server schicken will, rechnet im eigenen Browser. Wer Quiltor auf dem eigenen
 Rechner betreibt, hat das Modell schon dort; eine KI im Browser brächte nichts dazu.
 
-### Welche Geräte die KI im Browser rechnen können
+## Welche Geräte die KI im Browser rechnen können
 
 Die Seite prüft das Gerät, bevor sie das Modell zum Herunterladen anbietet oder eine Anfrage
 stellt. Sie sagt den Grund, wenn es nicht reicht. Nötig sind:

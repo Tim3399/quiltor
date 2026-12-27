@@ -22,7 +22,7 @@ On a hosted server the AI in the browser stays available with the premium role t
 does not want to send their text to the server computes in their own browser. Running Quiltor
 on one's own computer already puts the model there; an AI in the browser would add nothing.
 
-### Which devices can run the AI in the browser
+## Which devices can run the AI in the browser
 
 The page checks the device before it offers the model for download or sends a request, and says
 why when it is not enough. It needs:
