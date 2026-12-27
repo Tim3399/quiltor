@@ -87,8 +87,16 @@ export const designAuditProfiles = {
     },
   },
   DetailPanel: {
-    priority: "P1",
-    coverage: { default: ["Delete"], disabled: ["DeleteBlocked"] },
+    priority: "P0",
+    coverage: {
+      default: ["Default"],
+      variants: ["WithTabs", "Drawer"],
+      empty: ["Empty"],
+      disabled: ["Drawer"],
+      keyboard: ["WithTabs", "Drawer"],
+      longContent: ["WithTabs"],
+      responsive: ["Default", "Drawer"],
+    },
   },
   Dialog: {
     priority: "P0",
