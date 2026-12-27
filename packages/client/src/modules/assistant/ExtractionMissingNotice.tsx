@@ -3,6 +3,7 @@ import { useState } from "react";
 import { Alert, Button, Disclosure } from "../../design";
 import { type MessageKey, type Translate, useI18n } from "../../i18n";
 import type { AssistantReply, ExtractionMissing } from "./model";
+import { shortened } from "./shortened";
 import "./ExtractionMissingNotice.css";
 
 const REASONS: Record<ExtractionMissing["reason"], MessageKey> = {
@@ -25,15 +26,6 @@ const SCOPES: Record<ExtractionMissing["scope"], MessageKey> = {
 const TITLE_CHARS = 60;
 const START_CHARS = 40;
 const LINES = 5;
-
-/** At most `max` characters, up to a whole word where there is one. */
-function shortened(text: string, max: number): string {
-  const characters = [...text];
-  if (characters.length <= max) return text;
-  const head = characters.slice(0, max).join("");
-  const word = head.lastIndexOf(" ");
-  return (word > max / 2 ? head.slice(0, word) : head).trimEnd();
-}
 
 function line(item: ExtractionMissing, t: Translate): string {
   const title = shortened(item.chapterTitle, TITLE_CHARS);

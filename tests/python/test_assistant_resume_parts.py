@@ -19,6 +19,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from quiltor.infrastructure.persistence import assistant_jobs
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.modules.assistant import kept_parts
 from quiltor.modules.assistant.engines import SERVER, WEBLLM
@@ -412,11 +413,15 @@ class MovedTests(ResumeTestCase):
         other = request(resumeFrom=first["id"], language="en")
         self.assertNotIn("resumePart", self.run_job(Engine({"A": late}), other))
         self.assertEqual(self.stored_request(first["id"]), before)
+        # The second part fails: this job has a part of its own, and took none (F-N20s8-3).
+        self.assertEqual(self.run_job(Engine({"B": late}), other)["resumePart"], 2)
+        self.assertEqual(self.stored_request(first["id"]), before)
 
-    def _going_on(self) -> tuple[AssistantJobStore, str, str]:
+    def _going_on(self, runner: str = "") -> tuple[AssistantJobStore, str, str]:
         """A browser's job that went on from an ended one and has stored their parts."""
         first = self.run_job(Engine({"C": late}), request())
         store = AssistantJobStore(self.path)
+        store.runner = runner
         job, _ = store.submit(
             owner_sub="alice",
             world_id=WORLD_ID,
@@ -445,12 +450,115 @@ class MovedTests(ResumeTestCase):
         self.assertEqual(self.stored_request(first), {})
         self.assertEqual(present(store.get(later, "alice", WORLD_ID))["resumePart"], 4)
 
+    def test_they_move_too_when_a_neighbour_releases_the_job(self):
+        store, first, later = self._going_on("ended-process")
+        self.assertEqual(store.release_runner("ended-process"), 1)
+        self.assertEqual(self.stored_request(first), {})
+        self.assertEqual(present(store.get(later, "alice", WORLD_ID))["resumePart"], 4)
+
+    def test_a_job_started_again_still_names_where_its_parts_came_from(self):
+        states: list[dict[str, Any]] = []
+        own = {"of": "x", "next": 3, "parts": [], "from": "job-1"}
+        KeptParts("x", own, states.append).lost(again=True)
+        self.assertEqual(states[-1]["from"], "job-1")
+        # Another release reads anew: the parts of the first job stay there.
+        KeptParts("y", own, states.append).lost(again=True)
+        self.assertNotIn("from", states[-1])
+
+    def test_the_later_job_is_read_once_whatever_else_has_ended(self):
+        AssistantJobStore(self.path)
+        with closing(sqlite3.connect(self.path)) as database:
+            plan = database.execute(
+                f"EXPLAIN QUERY PLAN {assistant_jobs.MOVE_PARTS}", {"now": ""}
+            ).fetchall()
+        steps = " | ".join(str(step[3]) for step in plan)
+        self.assertIn("LIST SUBQUERY", steps)
+        self.assertNotIn("CORRELATED", steps)
+
     def test_a_world_that_is_gone_gets_no_parts_again(self):
         store, first, later = self._going_on()
         self.assertEqual(store.forget_world("alice", WORLD_ID), [later])
         store.keep_parts(later, {"of": "x", "next": 9, "parts": []})
         self.assertEqual(self.stored_request(later), {})
         self.assertIsNone(store.get(first, "alice", WORLD_ID))
+
+
+class BoundTests(ResumeTestCase):
+    """What the ended jobs of one account take in the queue file (F-N20s8-2)."""
+
+    LIMIT = 10_000
+
+    def setUp(self) -> None:
+        super().setUp()
+        limit = patch.object(assistant_jobs, "MAX_ENDED_BYTES", self.LIMIT)
+        limit.start()
+        self.addCleanup(limit.stop)
+        self.store = AssistantJobStore(self.path)
+
+    def running(self, owner: str) -> str:
+        self.count += 1
+        job, _ = self.store.submit(
+            owner_sub=owner,
+            world_id=WORLD_ID,
+            idempotency_key=f"key-{self.count}",
+            intent={},
+            execution={},
+            engine_kind=WEBLLM,
+        )
+        present(self.store.claim_next_client())
+        return job["id"]
+
+    def ended(self, owner: str, earlier: str = "", *, whole: bool = False) -> str:
+        """A job that ends with an answer of 2000 characters, and 2000 of parts unless whole."""
+        job = self.running(owner)
+        if not whole:
+            kept = {"of": "x", "next": 2, "parts": ["ä" * 1000]}
+            self.store.keep_parts(job, {**kept, "from": earlier} if earlier else kept)
+        present(self.store.finish_success(job, {"message": "x" * 2000}, "", keep_parts=not whole))
+        return job
+
+    def held(self, owner: str) -> tuple[int, list[str]]:
+        with closing(sqlite3.connect(self.path)) as database:
+            rows = database.execute(
+                "SELECT id, request_json, result_json FROM assistant_jobs "
+                "WHERE owner_sub=? ORDER BY finished_at",
+                (owner,),
+            ).fetchall()
+        size = sum(len(text.encode()) for row in rows for text in row[1:] if text)
+        return size, [row[0] for row in rows]
+
+    def test_the_oldest_go_and_another_accounts_jobs_stay(self):
+        others = [self.ended("bob"), self.ended("bob")]
+        ways: list[tuple[str, dict[str, Any]]] = [
+            ("fresh partial jobs", {}),
+            ("a chain that goes on", {"chain": True}),
+            ("whole answers, as published", {"whole": True}),
+        ]
+        for way, options in ways:
+            with self.subTest(way):
+                jobs: list[str] = []
+                for _ in range(12):
+                    earlier = jobs[-1] if options.get("chain") else ""
+                    jobs.append(self.ended("alice", earlier, whole=bool(options.get("whole"))))
+                    self.assertLessEqual(self.held("alice")[0], self.LIMIT)
+                left = self.held("alice")[1]
+                self.assertGreater(len(left), 1)
+                self.assertEqual(left, jobs[-len(left) :])
+        self.assertEqual(self.held("bob")[1], others)
+
+    def test_two_accounts_whose_jobs_end_at_once_are_counted_apart(self):
+        jobs = {owner: [self.ended(owner), self.running(owner)] for owner in ("alice", "bob")}
+        with patch.object(assistant_jobs, "MAX_ENDED_BYTES", 6000):
+            self.store.recover_interrupted()
+        for owner, both in jobs.items():
+            self.assertEqual(self.held(owner)[1], both)
+
+    def test_the_answer_that_just_came_stays_whatever_its_size(self):
+        with patch.object(assistant_jobs, "MAX_ENDED_BYTES", 100):
+            first = self.ended("alice")
+            self.assertEqual(self.held("alice")[1], [first])
+            second = self.ended("alice")
+            self.assertEqual(self.held("alice")[1], [second])
 
 
 if __name__ == "__main__":
