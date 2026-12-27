@@ -42,7 +42,7 @@ export function FigureInspector({
   onSelectMoment,
   onOpenEdge,
 }: FigureInspectorProps) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const [tab, setTab] = useState<InspectorTab>("card");
   const [deleteEdge, setDeleteEdge] = useState<{ edge: FigureEdge; name: string } | null>(null);
 
@@ -96,7 +96,7 @@ export function FigureInspector({
         <ConfirmDialog
           title={t("deleteConnection")}
           description={t("deleteConnectionDescription", { name: deleteEdge.name })}
-          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", t) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("deleteConnection")}

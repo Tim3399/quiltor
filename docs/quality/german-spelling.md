@@ -14,9 +14,11 @@ found by the author, not by a tool.
 - Not read: comments, identifiers, `locales/en`. Developer-facing text is English and may
   quote a German string.
 
-The same command also fails when German text stands in the client's code at all (T-299): labels,
-sentences and names of saved files come from `locales`. `tools/quality/german_literals.mjs` holds
-the words it knows, and `check_i18n.mjs` the few lines that stay, each with its reason.
+The same command also fails when it finds a German word it knows, an umlaut or a German quotation
+mark in the client's code (T-299): labels, sentences and names of saved files come from `locales`.
+`tools/quality/german_literals.mjs` holds the words, and `check_i18n.mjs` the few lines that stay,
+each with its reason. A German word that is not on the list passes, so add the ones a finding
+brings.
 
 ## The list
 

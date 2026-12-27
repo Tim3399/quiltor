@@ -79,6 +79,8 @@ export const shared = {
   holdToConfirm: "{label}\u00a0· gedrückt halten",
   keepHolding: "Weiter halten …",
   undoHint: "Lässt sich mit {shortcut} rückgängig machen.",
+  keyControl: "Strg",
+  keyShift: "Umschalt",
   unsaved: "Ungespeichert",
   saving: "Speichert …",
   saved: "Gespeichert",

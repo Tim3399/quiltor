@@ -235,7 +235,7 @@ export function ManuscriptToolbar({
               <MenuItem
                 icon={<Replace />}
                 label={t("searchAndReplace")}
-                shortcut={replaceShortcut(locale)}
+                shortcut={replaceShortcut(t)}
                 // Where the bar could not be seen.
                 disabled={!current || preview || historyOpen}
                 onSelect={onOpenReplace}
