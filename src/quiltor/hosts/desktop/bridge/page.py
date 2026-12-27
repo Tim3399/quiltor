@@ -16,6 +16,7 @@ from collections.abc import Callable
 from typing import Any
 
 from .api import INVOKE, NativeBridge
+from .port import open_port
 
 PAGE_FUNCTIONS = (INVOKE,)
 
@@ -54,8 +55,14 @@ def create_bridged_window(
     *args: Any,
     **kwargs: Any,
 ) -> Any:
-    """Create the window with a sealed ``js_api`` and expose only the contract's functions."""
+    """Create the window with a sealed ``js_api`` and expose only the contract's functions.
+
+    A bridge that knows the app's origin gets the port of ``port.py`` as well (T-277).
+    """
     window = create_window(*args, js_api=SealedApi(), **kwargs)
     bridge.attach(window)
     window.expose(*page_functions(bridge))
+    origin = bridge.origin()
+    if origin is not None:
+        open_port(window, bridge, origin)
     return window

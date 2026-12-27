@@ -21,6 +21,18 @@ to get a thread that drives the page, and nothing else.
      the window's address that lets any address through, or an address that does not follow the
      navigation, this step is red as well.
 
+  G  in the same start, before the other origin: the port of T-277, which needs no `eval`. The page
+     starts without a key, takes it from the refusal, saves a file (the save dialog is replaced in
+     this process), gets a new key with the next load, and signs in again through it. The page of
+     the other origin asks through the port as well: judged here in the host, no code was made and
+     no dialog asked for. What it left in pywebview's state does not run in the app's next page,
+     and messages pywebview cannot read leave the window alive.
+
+  H  in the same start, between the two: the app's own client on that port. It loses its session,
+     what is typed then comes out as a file through "Entwurf retten", the app's own button signs in
+     again and the text is saved. The host wrote the file, and no request took the old way. This
+     step asks the shipped `dist/`: with one older than the client's sources it is red.
+
 A window that never loads is a failure too: nothing was measured.
 
     python tests/desktop/window_smoke.py [--watch-seconds 95]
@@ -62,6 +74,8 @@ VALUE = "kept"
 LOAD_SECONDS = 90
 START_SECONDS = 180
 PDF_SECONDS = 130
+#: What the port adds to the start that loses its session: two loads and a save of 100 MB.
+PORT_SECONDS = 240
 #: The store is written behind; a window closed at once could lose what any browser would lose.
 SETTLE_SECONDS = 3
 
@@ -90,7 +104,8 @@ class Page:
         self.calls = 0
 
     def evaluate(self, expression: str) -> Any:
-        return read_page(self.window, expression)
+        # Longer than the product's limit: one of the scripts here hands over 100 MB.
+        return read_page(self.window, expression, 60)
 
     def wait_for(self, expression: str, seconds: float) -> Any:
         deadline = time.monotonic() + seconds
@@ -160,9 +175,49 @@ class Page:
             "error": f"no answer within {seconds:.0f} s"
         }
 
+    def listen(self) -> None:
+        """Keep what the port sends to this page, with the time it came."""
+        self.evaluate(
+            "(function () { if (window.__native) return; window.__native = [];"
+            "window.addEventListener('quiltor:native', function (event) {"
+            "window.__native.push(Object.assign(JSON.parse(event.detail),"
+            " { at: performance.now() })); }); })()"
+        )
 
-#: The identity the window's app runs with, taken from the call that builds the window's address.
-RUNNING: dict[str, Any] = {}
+    def send(self, key: str, operation: str, payload: str) -> str:
+        """Write a request to the port; `payload` is a JavaScript expression. Gives its ID."""
+        self.calls += 1
+        name = f"port-{self.calls}"
+        self.evaluate(
+            "(function () { var state = window.pywebview.state;"
+            f"var request = {{ version: 1, id: {json.dumps(name)},"
+            f" operation: {json.dumps(operation)}, payload: {payload} }};"
+            "window.__sent = performance.now();"
+            f"state.quiltorRequest = {{ key: {json.dumps(key)}, request: request }};"
+            "state.__pywebviewHaltUpdate__quiltorRequest = null; return true; })()"
+        )
+        return name
+
+    def heard(self, name: str, kind: str, seconds: float = 30) -> dict:
+        return (
+            self.wait_for(
+                "(window.__native || []).filter(function (one) {"
+                f" return one.id === {json.dumps(name)} && one.kind === {json.dumps(kind)}; }})[0]"
+                " || null",
+                seconds,
+            )
+            or {}
+        )
+
+    def key(self) -> str:
+        """The current key, the way a page without one gets it: from a refusal."""
+        refused = self.heard(self.send("", "session.reopen", "{}"), "refused")
+        return str((refused.get("greeting") or {}).get("key", ""))
+
+
+#: The identity the window's app runs with, taken from the call that builds the window's address;
+#: the open codes the bridge has made (`codes`) and the file names it was asked for (`asked`).
+RUNNING: dict[str, Any] = {"codes": 0, "asked": []}
 
 
 def end_session() -> None:
@@ -207,8 +262,131 @@ def reopen(page: Page, result: dict[str, Any]) -> None:
         result["spent"] = page.status("GET", f"/api/whoami?code={code}")
     result["whoamiAfter"] = page.status("GET", "/api/whoami")
     result["saveAfter"] = page.call("PUT", path, document).get("status")
-    # Last: the window leaves the app's own page for good.
+    port(page, result)
+    client(page, result, world)
+    # The window leaves the app's own page; the way back is part of what is measured.
     foreign(page, result)
+    malformed(page, result)
+
+
+def port(page: Page, result: dict[str, Any]) -> None:
+    """The app's own page on the port, in the protocol's own words (T-277)."""
+    folder: Path = RUNNING["folder"]
+    page.listen()
+    key = page.key()
+    result["portKeyFromRefusal"] = bool(key)
+    text = "# Kapitel\n\nÜber dem Hafen.\n".encode()
+    small = {"name": "Kapitel.md", "content": base64.b64encode(text).decode(), "encoding": "base64"}
+    name = page.send(key, "file.save", json.dumps(small))
+    result["portAccepted"] = bool(page.heard(name, "accepted"))
+    result["portSaved"] = page.heard(name, "answer").get("answer")
+    saved = folder / "Kapitel.md"
+    result["portBytes"] = saved.is_file() and saved.read_bytes() == text
+    # How long the page waits until a very large export is accepted: the client's limit.
+    name = page.send(
+        key,
+        "file.save",
+        "{ name: 'Gross.bin', content: 'QUJD'.repeat(33333333), encoding: 'base64' }",
+    )
+    accepted = page.heard(name, "accepted", 90)
+    result["portLargeSeconds"] = (
+        round((accepted["at"] - page.evaluate("window.__sent")) / 1000, 2) if accepted else None
+    )
+    result["portLargeSaved"] = page.heard(name, "answer", 90).get("answer")
+    large = folder / "Gross.bin"
+    result["portLargeBytes"] = large.stat().st_size if large.is_file() else 0
+    large.unlink(missing_ok=True)
+    # A new load, a new key.
+    page.evaluate("(window.__before = true, window.setTimeout(function () { location.reload(); }))")
+    page.wait_for("window.__before !== true", 30)
+    wait_until_loaded(page)
+    page.listen()
+    refused = page.heard(page.send(key, "session.reopen", "{}"), "refused")
+    fresh = str((refused.get("greeting") or {}).get("key", ""))
+    result["portOldKeyRefused"] = bool(fresh) and fresh != key
+    end_session()
+    answer = page.heard(page.send(fresh, "session.reopen", "{}"), "answer").get("answer") or {}
+    code = (answer.get("result") or {}).get("code")
+    result["portReopen"] = "code" if code else answer
+    if code:
+        result["portSpent"] = page.status("GET", f"/api/whoami?code={code}")
+    result["portWhoami"] = page.status("GET", "/api/whoami")
+
+
+def client(page: Page, result: dict[str, Any], world: str) -> None:
+    """The shipped client itself on the port (T-277): its own buttons, no request of the smoke's."""
+    home = page.evaluate("location.origin")
+    page.evaluate("(localStorage.setItem('quiltor-interface-language', 'de'), true)")
+    page.window.load_url(f"{home}/?world={world}")
+    if not page.wait_for(
+        "!!(document.querySelector('.prose-editor .cm-content') && window.pywebview"
+        " && window.pywebview.state && window.pywebview.api && window.pywebview.api.invoke)",
+        LOAD_SECONDS,
+    ):
+        raise NotMeasured("the window never showed the chapter")
+    page.listen()
+    page.evaluate(
+        "(function () { var api = window.pywebview.api, invoke = api.invoke; window.__invoked = 0;"
+        "api.invoke = function (request) { window.__invoked += 1; return invoke(request); };"
+        "window.__press = function (name) {"
+        "var found = Array.from(document.querySelectorAll('button')).filter(function (one) {"
+        "return !one.disabled && (one.getAttribute('aria-label') || one.textContent).trim()"
+        " === name; })[0]; if (found) found.click(); return !!found; }; return true; })()"
+    )
+
+    def press(name: str) -> bool:
+        return bool(page.wait_for(f"window.__press({json.dumps(name)})", 30))
+
+    end_session()
+    page.evaluate(
+        "(function () { document.querySelector('.prose-editor .cm-content').focus();"
+        "return document.execCommand('insertText', false, 'Im Fenster getippt. '); })()"
+    )
+    # What was typed can be taken out while the window is signed out: a file through the dialog.
+    asked = len(RUNNING["asked"])
+    pressed = press("Entwurf retten") and press("Manuskripttext herunterladen")
+    folder: Path = RUNNING["folder"]
+    deadline = time.monotonic() + 30
+    while pressed and time.monotonic() < deadline and len(RUNNING["asked"]) == asked:
+        time.sleep(0.4)
+    result["clientSaid"] = bool(
+        page.wait_for("document.body.innerText.indexOf('wurde heruntergeladen') >= 0", 30)
+    )
+    files = [folder / name for name in RUNNING["asked"][asked:]]
+    result["clientFile"] = [
+        file.is_file() and "Im Fenster getippt." in file.read_text(encoding="utf-8")
+        for file in files
+    ]
+    press("Dialog schließen")
+    result["clientSignIn"] = press("Erneut anmelden")
+    path = f"/api/manuscript?world={world}"
+    deadline = time.monotonic() + 30
+    kept = False
+    while not kept and time.monotonic() < deadline:
+        time.sleep(1)
+        document = page.call("GET", path)["json"] or {}
+        kept = "Im Fenster getippt." in json.dumps(document, ensure_ascii=False)
+    result["clientTextSaved"] = kept
+    result["clientHeard"] = page.evaluate(
+        "window.__native.map(function (one) { return one.kind; })"
+        ".filter(function (kind) { return kind !== 'greeting'; })"
+    )
+    result["clientInvoked"] = page.evaluate("window.__invoked")
+
+
+def malformed(page: Page, result: dict[str, Any]) -> None:
+    """Messages pywebview fails on before the port sees them. On macOS its handler has no `try`."""
+    page.listen()
+    result["afterMalformed"] = "the app ended"
+    RUNNING["report"].write_text(json.dumps(result), encoding="utf-8")
+    page.evaluate(
+        "(function () { var call = window.pywebview._jsApiCallback;"
+        "call('pywebviewStateUpdate', {}, '1');"
+        "call('pywebviewStateDelete', 5, '3'); call('pywebviewStateDelete', 'none', '4');"
+        "return true; })()"
+    )
+    time.sleep(1)
+    result["afterMalformed"] = "alive" if page.key() else "the port is silent"
 
 
 def foreign(page: Page, result: dict[str, Any]) -> None:
@@ -231,6 +409,7 @@ def foreign(page: Page, result: dict[str, Any]) -> None:
         def log_message(self, format: str, *args: Any) -> None:
             pass
 
+    home = page.evaluate("location.origin")
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
@@ -246,6 +425,26 @@ def foreign(page: Page, result: dict[str, Any]) -> None:
         )
         if result["foreignHasBridge"]:
             result["foreignBridge"] = page.bridge("session.reopen", {})
+        page.listen()
+        codes, asked = RUNNING["codes"], len(RUNNING["asked"])
+        for key in ("", "guessed"):
+            page.send(key, "session.reopen", "{}")
+            page.send(key, "file.save", '{ name: "x.md", content: "QQ==", encoding: "base64" }')
+        # Written unescaped into the next page by pywebview's own state: then the marker is there.
+        page.evaluate("(window.pywebview.state.note = \"';window.__smokeMarker=1;'\", true)")
+        time.sleep(3)  # longer than an operation waits before it starts
+        result["foreignCodes"] = RUNNING["codes"] - codes
+        result["foreignAsked"] = len(RUNNING["asked"]) - asked
+        result["foreignHeard"] = page.evaluate("window.__native")
+        page.window.load_url(f"{home}/")
+        wait_until_loaded(page)
+        result["homeAgain"] = page.evaluate("location.origin") == home
+        result["markerAfterForeign"] = page.wait_for(
+            "window.pywebview && window.pywebview.state ? typeof window.__smokeMarker : ''", 30
+        )
+        result["stateAfterForeign"] = page.evaluate(
+            "window.pywebview.state ? window.pywebview.state.note || '' : 'no state'"
+        )
     finally:
         server.shutdown()
         server.server_close()
@@ -319,6 +518,7 @@ def export(page: Page, result: dict[str, Any], watch_seconds: float) -> None:
 
 def drive(window: Any, step: str, report: Path, watch_seconds: float) -> None:
     result: dict[str, Any] = {}
+    RUNNING["report"] = report
     try:
         page = Page(window)
         wait_until_loaded(page)
@@ -341,6 +541,30 @@ def drive(window: Any, step: str, report: Path, watch_seconds: float) -> None:
         window.destroy()
 
 
+def count_what_the_bridge_does(app: Any, folder: Path) -> None:
+    """Count the open codes, and answer the save dialog. In this process only, no setting."""
+    from quiltor.hosts.desktop.bridge import NativeBridge
+
+    RUNNING["folder"] = folder
+    make_open_code = app.bridge_open_code
+
+    def bridge_open_code(identity: Any) -> Any:
+        issue = make_open_code(identity)
+
+        def counted() -> str:
+            RUNNING["codes"] += 1
+            return issue()
+
+        return counted
+
+    def choose_path(_bridge: Any, name: str) -> str:
+        RUNNING["asked"].append(name)
+        return str(folder / name)
+
+    app.bridge_open_code = bridge_open_code
+    setattr(NativeBridge, "choose_path", choose_path)  # noqa: B010 -- a stand-in
+
+
 def window_main(step: str, report: Path, watch_seconds: float) -> None:
     sys.path.insert(0, str(ROOT / "src"))
     import webview  # pyright: ignore[reportMissingImports] -- desktop extra
@@ -355,6 +579,7 @@ def window_main(step: str, report: Path, watch_seconds: float) -> None:
             return make_url(port, identity)
 
         app.owner_url = owner_url
+        count_what_the_bridge_does(app, report.parent)
 
     start = webview.start
 
@@ -389,7 +614,8 @@ def start_once(home: Path, name: str, step: str, watch_seconds: float) -> dict[s
     if os.environ.get("SMOKE_DIAGNOSE") == "1":
         diagnose(name)
     process = subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL)
-    limit = START_SECONDS + (PDF_SECONDS + watch_seconds if step == "export" else 0)
+    more = {"export": PDF_SECONDS + watch_seconds, "reopen": PORT_SECONDS}
+    limit = START_SECONDS + more.get(step, 0)
     try:
         process.wait(limit)
     except subprocess.TimeoutExpired:
@@ -448,6 +674,47 @@ def check(failures: list[str], condition: bool, message: str) -> None:
     print(("ok    " if condition else "FAIL  ") + message, flush=True)
     if not condition:
         failures.append(message)
+
+
+def check_port(failures: list[str], result: dict[str, Any]) -> None:
+    def holds(name: str, expected: object, message: str) -> None:
+        value = result.get(name)
+        step = "H" if name.startswith("client") else "G"
+        check(failures, value == expected, f"{step}: {message} ({json.dumps(value)})")
+
+    saved = {"status": "saved"}
+    holds("portKeyFromRefusal", True, "a page without a key gets it with the refusal")
+    holds("portAccepted", True, "a request with the key is accepted")
+    check(
+        failures,
+        (result.get("portSaved") or {}).get("result") == saved,
+        f"G: the save is answered ({json.dumps(result.get('portSaved'))})",
+    )
+    holds("portBytes", True, "the file holds what the page sent")
+    print(f"note  G: 100 MB accepted after {result.get('portLargeSeconds')} s", flush=True)
+    check(
+        failures,
+        (result.get("portLargeSaved") or {}).get("result") == saved,
+        f"G: a save of 100 MB is answered ({json.dumps(result.get('portLargeSaved'))})",
+    )
+    holds("portLargeBytes", 99_999_999, "and all of it is written")
+    holds("portOldKeyRefused", True, "after a load the old key is refused and a new one given")
+    holds("portReopen", "code", "the new key gets an open code")
+    holds("portSpent", 200, "spending it signs the window in again")
+    holds("portWhoami", 200, "the window is signed in again")
+    holds("clientSaid", True, "the app's own export says that it was written")
+    holds("clientFile", [True], "one file with the typed text came out of it")
+    holds("clientSignIn", True, "the app offers to sign in again")
+    holds("clientTextSaved", True, "and saves the text typed meanwhile")
+    holds("clientHeard", ["accepted", "answer"] * 2, "both went through the port at first try")
+    holds("clientInvoked", 0, "and none through the exposed function")
+    holds("foreignCodes", 0, "the page of another origin made the host give no code")
+    holds("foreignAsked", 0, "nor ask where to save a file")
+    holds("foreignHeard", [], "and heard nothing from the port")
+    holds("homeAgain", True, "the window goes back to the app")
+    holds("markerAfterForeign", "undefined", "what that page left behind does not run there")
+    holds("stateAfterForeign", "", "and is not kept")
+    holds("afterMalformed", "alive", "messages pywebview cannot read leave the window alive")
 
 
 def run(watch_seconds: float) -> int:
@@ -519,6 +786,7 @@ def run(watch_seconds: float) -> int:
         foreign_answer.get("ok") is False and refusal == "native_bridge.capability_unavailable",
         f"F: the page of another origin gets no code ({json.dumps(foreign_answer)})",
     )
+    check_port(failures, reopened)
     # What the file promises: that a PDF, or a failed attempt at one, leaves the window signed
     # in (T-458).
     check(failures, exported.get("saveAfter") == 200, "E: saving works long after the PDF")

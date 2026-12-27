@@ -75,6 +75,7 @@ def _through_a_hidden_window(module: Any, finish: Finish) -> bytes:
     window = contextlib.nullcontext(MagicMock())
     with (
         patch.object(module, "printable_window", lambda _url, _timeout: window),
+        patch.object(module, "read_page", lambda _window, _expression: None),
         patch.object(module, "validate_paper_mm", lambda _value: PAPER),
         patch.object(module, "_print", lambda _window, target, *_rest: _write(target, finish)),
     ):

@@ -22,6 +22,35 @@ USUAL = "http://127.0.0.1:8843"
 #: The PDF failed and the session is gone: what a failed print can cost a window (T-458).
 FAILED = {"pdf": 500, "pdfBytes": 114, "pdfPages": 0, "saveAfter": 401, "whoamiAfter": 401}
 
+SAVED = {"ok": True, "result": {"status": "saved"}}
+#: What a healthy step G reports (T-277).
+PORT: dict[str, Any] = {
+    "portKeyFromRefusal": True,
+    "portAccepted": True,
+    "portSaved": SAVED,
+    "portBytes": True,
+    "portLargeSeconds": 1.5,
+    "portLargeSaved": SAVED,
+    "portLargeBytes": 99_999_999,
+    "portOldKeyRefused": True,
+    "portReopen": "code",
+    "portSpent": 200,
+    "portWhoami": 200,
+    "clientSaid": True,
+    "clientFile": [True],
+    "clientSignIn": True,
+    "clientTextSaved": True,
+    "clientHeard": ["accepted", "answer", "accepted", "answer"],
+    "clientInvoked": 0,
+    "foreignCodes": 0,
+    "foreignAsked": 0,
+    "foreignHeard": [],
+    "homeAgain": True,
+    "markerAfterForeign": "undefined",
+    "stateAfterForeign": "",
+    "afterMalformed": "alive",
+}
+
 
 def _load() -> Any:
     spec = importlib.util.spec_from_file_location("window_smoke_under_test", SMOKE)
@@ -58,6 +87,7 @@ def _starts(export: dict[str, Any]) -> dict[str, dict[str, Any]]:
                 "ok": False,
                 "error": {"code": "native_bridge.capability_unavailable"},
             },
+            **PORT,
         },
     }
 
@@ -115,6 +145,15 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
         self.assertIn("FAIL  E: the book comes out as a PDF of several pages", text)
         self.assertIn("ok    E: saving works long after the PDF", text)
         self.assertIn("ok    E: still signed in long after the PDF", text)
+
+    def test_every_result_of_the_port_is_a_check(self):
+        """T-277: a value that is missing or wrong is red, but for the time of the large save."""
+        for name in PORT:
+            with self.subTest(name=name), patch.dict(PORT):
+                del PORT[name]
+                made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3}
+                code, text = self._run("macos", {**made, "saveAfter": 200, "whoamiAfter": 200})
+                self.assertEqual(code, 0 if name == "portLargeSeconds" else 1, text)
 
     def test_windows_without_a_pdf_fails_on_the_pdf_and_the_session(self):
         code, text = self._run("windows", FAILED)

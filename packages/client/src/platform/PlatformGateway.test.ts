@@ -3,6 +3,7 @@ import { createPlatformGateway } from "./createPlatformGateway";
 import type { PlatformGateway } from "./PlatformGateway";
 import { createQuiltorClient } from "./QuiltorClient";
 import { createApplicationGatewayStub } from "./testing/createApplicationGatewayStub";
+import { installDesktopHost } from "./testing/desktopHost";
 
 describe("PlatformGateway", () => {
   beforeEach(() => {
@@ -168,7 +169,7 @@ describe("PlatformGateway", () => {
         result: { status: "saved" },
       }),
     );
-    window.pywebview = { api: { invoke } };
+    installDesktopHost(invoke);
     const platform: PlatformGateway = createPlatformGateway();
 
     await expect(platform.files.save("book.md", new Blob(["hello"]))).resolves.toEqual({
@@ -195,7 +196,7 @@ describe("PlatformGateway", () => {
         result: { code: "b1Zk0xQ2u9d7" },
       }),
     );
-    window.pywebview = { api: { invoke } };
+    installDesktopHost(invoke);
 
     await expect(platform.session.openCode()).resolves.toBe("b1Zk0xQ2u9d7");
     expect(invoke).toHaveBeenCalledWith(
@@ -207,7 +208,7 @@ describe("PlatformGateway", () => {
     const platform = createPlatformGateway();
     expect(platform.session.reopensInPlace()).toBe(false);
 
-    window.pywebview = { api: { invoke: vi.fn() } };
+    installDesktopHost(vi.fn());
 
     expect(platform.session.reopensInPlace()).toBe(true);
   });

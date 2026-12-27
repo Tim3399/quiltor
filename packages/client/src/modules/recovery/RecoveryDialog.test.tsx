@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, uiLocaleStorageKey } from "../../i18n";
 import { quiltorClient } from "../../platform";
@@ -102,6 +102,26 @@ describe("failed-save recovery", () => {
     renderDialog();
     fireEvent.click(screen.getByRole("button", { name: "Manuskripttext herunterladen" }));
     expect(await screen.findByText(/Die Datei konnte nicht geschrieben werden/)).toBeVisible();
+  });
+
+  it("gives its buttons back when the desktop window never takes the file (T-277)", async () => {
+    vi.useFakeTimers();
+    const state: Record<string, unknown> = {};
+    window.pywebview = { state };
+    try {
+      renderDialog();
+      fireEvent.click(screen.getByRole("button", { name: "Manuskripttext herunterladen" }));
+      await vi.waitFor(() => expect(state).toHaveProperty("quiltorRequest"));
+      await act(() => vi.advanceTimersByTimeAsync(10_900));
+      expect(screen.getByRole("button", { name: "Manuskripttext kopieren" })).toBeDisabled();
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(screen.getByRole("button", { name: "Manuskripttext kopieren" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Manuskripttext herunterladen" })).toBeEnabled();
+      expect(screen.getByText(/Die Ausgabe ist fehlgeschlagen/)).toBeVisible();
+    } finally {
+      delete window.pywebview;
+      vi.useRealTimers();
+    }
   });
 
   it.each([

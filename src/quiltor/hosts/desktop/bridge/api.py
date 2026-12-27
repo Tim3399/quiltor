@@ -92,12 +92,17 @@ def _internal[Method: Callable[..., Any]](method: Method) -> Method:
     return method
 
 
-def _request_id(request: Any) -> str:
+def usable_request_id(request: Any) -> str | None:
+    """The ID a page can wait for, or None."""
     if type(request) is dict:
         candidate = request.get("id")
         if isinstance(candidate, str) and 0 < len(candidate) <= _MAX_REQUEST_ID_LENGTH:
             return candidate
-    return _INVALID_REQUEST_ID
+    return None
+
+
+def _request_id(request: Any) -> str:
+    return usable_request_id(request) or _INVALID_REQUEST_ID
 
 
 def _success(request_id: str, result: dict[str, Any]) -> dict[str, Any]:
@@ -115,6 +120,11 @@ def _failure(
     if params:
         error["params"] = params
     return {"version": BRIDGE_VERSION, "id": request_id, "ok": False, "error": error}
+
+
+def not_ready(request_id: str) -> dict[str, Any]:
+    """The answer for a request that was not carried out and can be sent again."""
+    return _failure(request_id, "native_bridge.not_ready", retryable=True)
 
 
 def default_directory() -> Path:
@@ -140,6 +150,11 @@ class NativeBridge:
         self._origin = origin
         self._capabilities = capabilities
         self._directory = Path(directory) if directory is not None else default_directory()
+
+    @_internal
+    def origin(self) -> str | None:
+        """The origin of the app's own pages, if the host named one."""
+        return self._origin
 
     @_internal
     def attach(self, window: Any) -> None:

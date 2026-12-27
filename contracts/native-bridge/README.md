@@ -41,3 +41,35 @@ A request names its operation, and the payload must be the one of that operation
 with an empty payload, or a `session.reopen` with a file payload, is not a valid request. A
 response carries no operation, only the ID of its request, so the schema cannot tie a result to
 an operation: the caller that sent the request reads the result as its operation's.
+
+## Transport (T-277)
+
+The envelope above travels without `eval`. `contracts/fixtures/native-bridge/transport.v1.json`
+holds one example of each message; the host's and the client's tests both read it.
+
+**Page to host.** The page sets `window.pywebview.state.quiltorRequest` to `{ key, request }`. The
+port keeps nothing, and no other name of that state does anything. A request without an ID of 1 to
+128 characters is dropped.
+
+**Host to page.** The host dispatches the event `quiltor:native` on `window`, and only on a page of
+the app's own origin. Its `detail` is a JSON text:
+
+| `kind`     | Carries                    | When                                                |
+| ---------- | -------------------------- | --------------------------------------------------- |
+| `greeting` | `greeting`                 | after every load                                    |
+| `accepted` | `id`                       | at once, before the operation starts                |
+| `refused`  | `id`, `answer`, `greeting` | the key was missing, stale or wrong                 |
+| `answer`   | `id`, `answer`             | when the operation is done; `answer` is version 1's |
+
+- `greeting` is `{ number, key }`. Every load ends the old key. Two greetings can overtake each
+  other, so the page takes one only if its number is higher than the last one it took.
+- A refused request was not carried out: its answer is `native_bridge.not_ready`, and the page may
+  send it once more with the key it came with.
+- An `answer` can arrive before its `accepted`, or without it. It settles the request either way;
+  one that comes too late, or for an unknown ID, is dropped.
+- The page waits 10 seconds for `accepted`, and one second more for each started 10 MB of a file.
+  Then the request has failed (`native_bridge.invoke_failed`). An accepted `file.save` has no
+  limit, as its dialog is open; `session.reopen` has 10 seconds in all; an accepted `browser.open`
+  has 10 more and then counts as not opened, without a second try in the page.
+- `browser.open` starts only once the page has its `accepted`. Otherwise the host answers
+  `native_bridge.not_ready`, so an address is never opened by the host and by the page.

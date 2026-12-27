@@ -9,10 +9,13 @@ for something its sandbox would refuse.
 import importlib.util
 import json
 import os
+import sys
+import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
@@ -257,14 +260,47 @@ class BookDocumentContractTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "pagination error"):
             hidden_window._wait_until_rendered(window, 1)
 
-    def test_a_page_that_never_answered_is_named_after_the_limit(self):
+    def test_the_last_cause_is_named_after_the_limit(self):
+        """F-277s4-2: did not load, did not answer, or the error of the page's own script."""
         waiting = json.dumps({"value": {"state": "waiting"}})
-        cases = ((None, r"ready after 0\.1s\. It did not answer"), (waiting, r"after 0\.1s\.$"))
-        for answer, message in cases:
-            with self.subTest(answer=answer):
-                window = SimpleNamespace(run_js=lambda _script, answer=answer: answer)
+        failed = json.dumps({"error": "TypeError: no book"})
+        gone = RuntimeError("Main window failed to start")
+        start = r"ready after 0\.4s\."
+        for answers, message in (
+            ((None,), start + " The page did not answer the script"),
+            ((gone,), start + " The page did not load: Main window failed"),
+            ((None, failed), start + " The page's script failed: TypeError: no book"),
+            ((failed, None), start + " The page did not answer the script"),
+            ((None, waiting), start + "$"),
+        ):
+            with self.subTest(message=message):
+                run_js = MagicMock(side_effect=(*answers, *(answers[-1:] * 9)))
                 with self.assertRaisesRegex(RuntimeError, message):
-                    hidden_window._wait_until_rendered(window, 0.1)
+                    hidden_window._wait_until_rendered(SimpleNamespace(run_js=run_js), 0.4)
+                self.assertGreaterEqual(run_js.call_count, len(answers))
+
+    def test_a_blocked_page_ends_the_export_and_its_window(self):
+        """F-277s4-1: neither the question nor the closing of the window waits for good."""
+        over = threading.Event()
+        self.addCleanup(over.set)
+        loaded = threading.Event()
+        loaded.set()
+        # Both end by themselves, so that without the limits this test is red and does not hang.
+        window = MagicMock(events=SimpleNamespace(before_load=loaded))
+        window.run_js.side_effect = lambda _script: over.wait(6) and None
+        window.destroy.side_effect = lambda: over.wait(6)
+        webview = SimpleNamespace(create_window=lambda *_args, **_options: window)
+        before = time.monotonic()
+        with (
+            patch.dict(sys.modules, webview=webview),
+            patch.object(hidden_window, "CLOSE_SECONDS", 0.1),
+            self.assertRaisesRegex(RuntimeError, "did not answer the script"),
+            hidden_window.printable_window("http://127.0.0.1:1/", 0.1),
+        ):
+            self.fail("the book was never ready")
+        self.assertLess(time.monotonic() - before, 4)
+        window.run_js.assert_called_once()
+        window.destroy.assert_called_once_with()
 
     def test_paper_geometry_rejects_missing_non_finite_and_implausible_dimensions(self):
         invalid = (
