@@ -234,9 +234,8 @@ class SandboxSwitchTests(unittest.TestCase):
 
                 chromium = SimpleNamespace(launch=launch)
                 playwright = ModuleType("playwright.sync_api")
-                playwright.sync_playwright = lambda engine=chromium: nullcontext(  # type: ignore[attr-defined]
-                    SimpleNamespace(chromium=engine)
-                )
+                started = nullcontext(SimpleNamespace(chromium=chromium))
+                vars(playwright)["sync_playwright"] = lambda started=started: started
                 modules = {"playwright": ModuleType("playwright"), playwright.__name__: playwright}
                 with (
                     patch.dict(sys.modules, modules),
