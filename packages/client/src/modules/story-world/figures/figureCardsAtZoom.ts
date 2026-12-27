@@ -45,11 +45,8 @@ export function cardsAtZoom(touch: boolean, pillWidth: (card: FitCard) => number
  * it. In another tier a copy of the card is drawn as a pill, out of sight, for the measurement:
  * a guess would give another view than the next press of the fit button, which knows the width.
  */
-function drawnPillWidth(canvas: HTMLElement | null, card: FitCard, marker: number): number {
+function drawnPillWidth(node: HTMLElement | undefined, card: FitCard, marker: number): number {
   if (card.height === marker) return card.width;
-  const node = [...(canvas?.querySelectorAll<HTMLElement>(".react-flow__node") ?? [])].find(
-    (element) => element.dataset.id === card.id,
-  );
   const drawn = node?.querySelector<HTMLElement>(".story-node");
   if (!node || !drawn) return PILL_MAX_WIDTH;
   const pill = drawn.cloneNode(true) as HTMLElement;
@@ -66,10 +63,20 @@ function drawnPillWidth(canvas: HTMLElement | null, card: FitCard, marker: numbe
 export function figureCardsAtZoom(canvas: HTMLElement | null): CardsAtZoom {
   const touch = window.matchMedia?.(TOUCH).matches ?? false;
   const widths = new Map<string | undefined, number>();
+  let nodes: Map<string | undefined, HTMLElement> | undefined;
+  const nodeOf = (card: FitCard) => {
+    nodes ??= new Map(
+      [...(canvas?.querySelectorAll<HTMLElement>(".react-flow__node") ?? [])].map((element) => [
+        element.dataset.id,
+        element,
+      ]),
+    );
+    return nodes.get(card.id);
+  };
   return cardsAtZoom(touch, (card) => {
     const known = widths.get(card.id);
     if (known !== undefined) return known;
-    const width = drawnPillWidth(canvas, card, touch ? MARKER.touch : MARKER.mouse);
+    const width = drawnPillWidth(nodeOf(card), card, touch ? MARKER.touch : MARKER.mouse);
     widths.set(card.id, width);
     return width;
   });
