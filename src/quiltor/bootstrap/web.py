@@ -310,8 +310,8 @@ def csp_mode(configured: str, profile: str = "local") -> str:
     An operator may step back to `report-only` while a blocked resource is reported, or widen
     connect-src with QUILTOR_CSP_CONNECT_EXTRA when a model host changes (D-197); both are the
     documented ways out (docker-compose.yml). The desktop window stays on `report-only` until an
-    export under `enforce` has been proven in WebView2 and WKWebView: pywebview builds its
-    bridge with `new Function`.
+    export under `enforce` has been proven in WebView2 and WKWebView. pywebview evaluates text
+    in the page for a function it offers there; since T-277 it offers none.
     """
     configured = configured.strip()
     if configured and configured not in CSP_MODES:

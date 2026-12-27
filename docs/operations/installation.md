@@ -238,6 +238,9 @@ what a killed window leaves is deleted by a later start that needs one. Where fi
 (some network shares), a killed window's folder `quiltor-window-…` stays in the system's temporary
 folder for good.
 
+On Windows the window needs Microsoft's WebView2 runtime, which Windows 11 brings along. Where it is
+missing, Quiltor says so at the start and offers the download page.
+
 The book PDF of the desktop app is printed by the window's own web view: on Windows WebView2
 (checked in CI), on macOS WKWebView. On Linux WebKitGTK prints; so far that is
 checked only in a container with a virtual display. `QUILTOR_PDF_RENDERER=system_browser` uses an

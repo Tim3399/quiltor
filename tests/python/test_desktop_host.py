@@ -20,12 +20,11 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
-from quiltor.hosts.desktop import app
+from quiltor.hosts.desktop import app, web_view
 from quiltor.hosts.desktop.bridge import (
     BRIDGE_VERSION,
     BROWSER_OPEN,
     FILE_SAVE,
-    INVOKE,
     SESSION_REOPEN,
     NativeBridge,
     api,
@@ -86,9 +85,77 @@ class PywebviewDownloadTests(unittest.TestCase):
         self.assertTrue(webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"])
         self.assertEqual(len(webview.settings), 3)
 
+    def test_a_local_file_in_the_window_reads_no_other(self):
+        """F-277s10-2: pywebview's default would let it."""
+        webview = SimpleNamespace(settings={"ALLOW_FILE_URLS": True})
+        app.keep_local_files_closed(webview)
+        self.assertEqual(webview.settings, {"ALLOW_FILE_URLS": False})
+
+    def test_main_sets_both_before_the_window_is_made(self):
+        calls = [
+            ast.unparse(node.func)
+            for node in sorted(
+                (node for node in ast.walk(_main_function()) if isinstance(node, ast.Call)),
+                key=lambda node: node.lineno,
+            )
+        ]
+        made = calls.index("create_bridged_window")
+        self.assertLess(calls.index("keep_pywebview_downloads_off"), made)
+        self.assertLess(calls.index("keep_local_files_closed"), made)
+        # Nothing has started yet when the author learns that there is no window.
+        self.assertLess(calls.index("offer_missing_web_view"), calls.index("_start_server"))
+
+
+class _Webview:
+    """pywebview as far as the choice of its web view goes: made on the first use of `screens`."""
+
+    def __init__(self, choice: str) -> None:
+        self.renderer: str | None = None
+        self._choice = choice
+
+    @property
+    def screens(self) -> list[Any]:
+        self.renderer = self._choice
+        return []
+
+
+class MissingWebViewTests(unittest.TestCase):
+    """F-277s10-1: a clear message instead of an empty window, with the way to WebView2."""
+
+    def offered(self, renderer: str, *, ok: bool = True, windows: bool = True):
+        with (
+            patch.object(system, "WEB_VIEW_CAN_BE_MISSING", windows),
+            patch.object(system, "ask_author", return_value=ok) as ask,
+            patch.object(web_view.webbrowser, "open") as browser,
+        ):
+            return web_view.offer_missing_web_view(_Webview(renderer)), ask, browser
+
+    def test_windows_without_webview2_offers_the_download(self):
+        missing, ask, browser = self.offered("mshtml")
+        self.assertTrue(missing)
+        ask.assert_called_once_with("Quiltor", web_view.MISSING_WEB_VIEW)
+        browser.assert_called_once_with(web_view.DOWNLOAD_PAGE)
+
+    def test_cancel_opens_no_page_and_still_no_window(self):
+        missing, _, browser = self.offered("mshtml", ok=False)
+        self.assertTrue(missing)
+        browser.assert_not_called()
+
+    def test_with_webview2_or_on_another_system_nothing_is_said(self):
+        for renderer, windows in (("edgechromium", True), ("gtkwebkit2", False)):
+            with self.subTest(renderer=renderer):
+                missing, ask, _ = self.offered(renderer, windows=windows)
+                self.assertFalse(missing)
+                ask.assert_not_called()
+
+    def test_both_languages_name_what_is_missing(self):
+        self.assertEqual(set(web_view.MISSING_WEB_VIEW), {"de", "en"})
+        for text in web_view.MISSING_WEB_VIEW.values():
+            self.assertIn("Microsoft Edge WebView2", text)
+
     def test_the_bridge_is_handed_to_the_window(self):
-        # create_bridged_window attaches the bridge and exposes only the contract's functions
-        # (T-644); test_desktop_bridge_page drives what it builds through pywebview.
+        # create_bridged_window attaches the bridge and opens its port (T-644, T-277);
+        # test_desktop_bridge_page drives what it builds through pywebview.
         bridged = next(
             (
                 node
@@ -452,13 +519,12 @@ class NativeBridgeTests(unittest.TestCase):
             }
         )
 
-    def _home_bridge(self, open_code=lambda: "code", address: Any = ..., **keywords: Any):
-        """A bridge whose window shows `address` (the app's own page unless said otherwise)."""
+    def _home_bridge(self, open_code=lambda: "code", **keywords: Any):
+        """A bridge with its window."""
         bridge = NativeBridge(
             self.capabilities, open_code=open_code, origin=self.ORIGIN, **keywords
         )
-        shown = f"{self.ORIGIN}/" if address is ... else address
-        bridge.attach(SimpleNamespace(get_current_url=lambda: shown))
+        bridge.attach(SimpleNamespace())
         return bridge
 
     def test_a_window_without_a_session_gets_a_fresh_open_code(self):
@@ -497,13 +563,12 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertEqual(response["id"], _fixture("session-reopen-request.v1.json")["id"])
 
     def test_session_reopen_without_a_source_of_codes_is_unavailable(self):
-        window = SimpleNamespace(get_current_url=lambda: f"{self.ORIGIN}/")
         for bridge in (
             NativeBridge(self.capabilities, origin=self.ORIGIN),
             NativeBridge(self.capabilities, open_code=lambda: "", origin=self.ORIGIN),
             NativeBridge(self.capabilities, open_code=lambda: "code"),
         ):
-            bridge.attach(window)
+            bridge.attach(SimpleNamespace())
             self.assertEqual(
                 self._reopen(bridge)["error"]["code"], "native_bridge.capability_unavailable"
             )
@@ -515,51 +580,6 @@ class NativeBridgeTests(unittest.TestCase):
 
         self.assertEqual(response["error"]["code"], "native_bridge.not_ready")
         self.assertTrue(response["error"]["retryable"])
-
-    def test_session_reopen_gives_no_code_to_a_foreign_document(self):
-        # F-460s1-3: pywebview injects the bridge into whatever the window loads.
-        issued: list[str] = []
-
-        def issue() -> str:
-            issued.append("code")
-            return "code"
-
-        for address in (
-            "https://example.org/",
-            "http://127.0.0.1:9999/",
-            "http://127.0.0.1:8843.example.org/",
-            "http://127.0.0.1:8843@example.org/",
-            "https://127.0.0.1:8843/",
-            "file:///tmp/dropped.html",
-            "about:blank",
-            "",
-            None,
-        ):
-            with self.subTest(address=address):
-                response = self._reopen(self._home_bridge(open_code=issue, address=address))
-                self.assertEqual(response["error"]["code"], "native_bridge.capability_unavailable")
-        self.assertEqual(issued, [], "a code was issued before the address was checked")
-
-    def test_session_reopen_gives_no_code_when_the_window_cannot_say_where_it_is(self):
-        def broken() -> str:
-            raise RuntimeError("no web view yet")
-
-        bridge = NativeBridge(self.capabilities, open_code=lambda: "code", origin=self.ORIGIN)
-        bridge.attach(SimpleNamespace(get_current_url=broken))
-
-        self.assertEqual(
-            self._reopen(bridge)["error"]["code"], "native_bridge.capability_unavailable"
-        )
-        bridge.attach(SimpleNamespace())
-        self.assertEqual(
-            self._reopen(bridge)["error"]["code"], "native_bridge.capability_unavailable"
-        )
-
-    def test_session_reopen_answers_from_any_page_of_the_app(self):
-        for address in (f"{self.ORIGIN}/", f"{self.ORIGIN}/#/figures", f"{self.ORIGIN}/?x=1"):
-            with self.subTest(address=address):
-                response = self._reopen(self._home_bridge(address=address))
-                self.assertEqual(response["result"], {"code": "code"})
 
     def test_the_bridge_of_the_window_is_built_from_the_running_identity(self):
         # F-460-1: what main() passes, pinned by what it calls; the code itself is proven below
@@ -603,15 +623,15 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertEqual(self.bridge._directory, folder)
 
     def test_the_bridge_marks_everything_but_invoke_as_host_plumbing(self):
-        # A second line only: pywebview never sees the bridge, page.py exposes invoke by name
-        # (T-644). What the page reaches is proven in test_desktop_bridge_page.
+        # A second line only: pywebview never sees the bridge (T-644). What the page reaches is
+        # proven in test_desktop_bridge_page.
         exposed = [
             name
             for name in dir(self.bridge)
             if not name.startswith("_")
             and getattr(getattr(self.bridge, name), "_serializable", True)
         ]
-        self.assertEqual(exposed, [INVOKE])
+        self.assertEqual(exposed, ["invoke"])
 
 
 HOME = "http://127.0.0.1:8000"
@@ -625,17 +645,16 @@ ADDRESSES = json.loads(
 
 class BrowserOpenTests(unittest.TestCase):
     def setUp(self):
-        self.bridge = self._bridge(f"{HOME}/")
+        self.bridge = self._bridge()
         patcher = unittest.mock.patch("quiltor.hosts.desktop.bridge.api.webbrowser.open")
         self.opened = patcher.start()
         self.opened.return_value = True
         self.addCleanup(patcher.stop)
 
-    def _bridge(self, address: str | None) -> NativeBridge:
-        """A bridge whose window shows ``address``; ``None``: no window yet."""
+    def _bridge(self, window: bool = True) -> NativeBridge:
         bridge = NativeBridge(MagicMock(), origin=HOME)
-        if address is not None:
-            bridge.attach(SimpleNamespace(get_current_url=lambda: address))
+        if window:
+            bridge.attach(SimpleNamespace())
         return bridge
 
     def _open(self, url: Any, request_id: str = "browser-open-test", bridge=None):
@@ -674,7 +693,7 @@ class BrowserOpenTests(unittest.TestCase):
                     and re.fullmatch(rule["pattern"], url) is not None
                 )
                 self.opened.reset_mock()
-                response = self._open(url, bridge=self._bridge(f"{HOME}/"))
+                response = self._open(url, bridge=self._bridge())
                 self.assertEqual(by_schema, expected, "the schema's verdict")
                 if expected:
                     self.assertEqual(response.get("result"), {"status": "opened"})
@@ -693,24 +712,8 @@ class BrowserOpenTests(unittest.TestCase):
             self.assertEqual(response["error"]["code"], "native_bridge.invalid_request")
         self.opened.assert_not_called()
 
-    def test_only_the_apps_own_page_may_open_an_address(self):
-        for address in (
-            "https://foreign.example/page",
-            "http://127.0.0.1:8001/",
-            "http://127.0.0.1:8000.evil.example/",
-            "file:///tmp/x.html",
-            "",
-        ):
-            with self.subTest(address=address):
-                response = self._open("https://quiltor.app/", bridge=self._bridge(address))
-                self.assertEqual(
-                    response.get("error"),
-                    {"code": "native_bridge.capability_unavailable", "retryable": False},
-                )
-        self.opened.assert_not_called()
-
     def test_nothing_is_opened_while_there_is_no_window(self):
-        response = self._open("https://quiltor.app/", bridge=self._bridge(None))
+        response = self._open("https://quiltor.app/", bridge=self._bridge(window=False))
 
         self.assertEqual(
             response.get("error"), {"code": "native_bridge.not_ready", "retryable": True}
@@ -760,14 +763,11 @@ class BrowserOpenTests(unittest.TestCase):
             ],
         )
 
-    def test_a_call_refused_for_its_caller_uses_up_no_start(self):
+    def test_a_call_before_there_is_a_window_uses_up_no_start(self):
         self._clock()
-        shown = ["https://foreign.example/"]
         bridge = NativeBridge(MagicMock(), origin=HOME)
-        refused = [self._open("https://quiltor.app/", bridge=bridge)]
-        bridge.attach(SimpleNamespace(get_current_url=lambda: shown[0]))
-        refused += [self._open("https://quiltor.app/", bridge=bridge) for _ in range(3)]
-        shown[0] = f"{HOME}/"
+        refused = [self._open("https://quiltor.app/", bridge=bridge) for _ in range(4)]
+        bridge.attach(SimpleNamespace())
 
         opened = [self._open("https://quiltor.app/", bridge=bridge) for _ in range(2)]
 
@@ -827,11 +827,10 @@ class BrowserOpenTests(unittest.TestCase):
             answers.append(self._open(address))
             # The third on this bridge: over the limit.
             answers.append(self._open(address))
-            answers.append(self._open(address, bridge=self._bridge(None)))
+            answers.append(self._open(address, bridge=self._bridge(window=False)))
             self.opened.side_effect = OSError("no browser")
-            answers.append(self._open(address, bridge=self._bridge(f"{HOME}/")))
+            answers.append(self._open(address, bridge=self._bridge()))
             answers.append(self._open("javascript:secret-state"))
-            answers.append(self._open(address, bridge=self._bridge("https://foreign.example/")))
 
         self.assertEqual(self.opened.call_count, 3)
         codes = [answer.get("error", {}).get("code", "opened") for answer in answers]
@@ -844,7 +843,6 @@ class BrowserOpenTests(unittest.TestCase):
                 "native_bridge.not_ready",
                 "native_bridge.internal_error",
                 "native_bridge.invalid_request",
-                "native_bridge.capability_unavailable",
             ],
         )
         self.assertNotIn("secret-state", json.dumps(answers))

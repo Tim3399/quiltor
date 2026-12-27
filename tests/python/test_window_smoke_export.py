@@ -45,7 +45,7 @@ PORT: dict[str, Any] = {
     "clientSignIn": True,
     "clientTextSaved": True,
     "clientHeard": ["accepted", "answer", "accepted", "answer"],
-    "clientInvoked": 0,
+    "homeFunctions": [],
     "foreignRefused": 4,
     "foreignCodes": 0,
     "foreignAsked": 0,
@@ -87,11 +87,7 @@ def _starts(export: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "whoamiAfter": 200,
             "saveAfter": 200,
             "foreignOrigin": "http://127.0.0.1:50001",
-            "foreignHasBridge": True,
-            "foreignBridge": {
-                "ok": False,
-                "error": {"code": "native_bridge.capability_unavailable"},
-            },
+            "foreignFunctions": [],
             **PORT,
         },
     }

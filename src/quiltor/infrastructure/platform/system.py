@@ -26,9 +26,11 @@ def _select():
 _impl = _select()
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = _impl.TRAY_SUPPORTS_BACKGROUND_THREAD
+WEB_VIEW_CAN_BE_MISSING = _impl.WEB_VIEW_CAN_BE_MISSING
 RENAME_REFUSES_EXISTING_TARGET = _impl.RENAME_REFUSES_EXISTING_TARGET
 MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS = _impl.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS
 hold_directory_no_follow = _impl.hold_directory_no_follow
+ask_author = _impl.ask_author
 app_directories = _impl.app_directories
 reveal_in_file_manager = _impl.reveal_in_file_manager
 spawn_flags = _impl.spawn_flags
@@ -57,7 +59,9 @@ __all__ = [
     "MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS",
     "RENAME_REFUSES_EXISTING_TARGET",
     "TRAY_SUPPORTS_BACKGROUND_THREAD",
+    "WEB_VIEW_CAN_BE_MISSING",
     "app_directories",
+    "ask_author",
     "bind_child_lifetime",
     "executable_name",
     "force_utf8_streams",

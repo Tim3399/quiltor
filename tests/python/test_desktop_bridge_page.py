@@ -1,4 +1,4 @@
-"""The desktop page reaches the native bridge by the contract's names only (T-644, F-278s2-1).
+"""The desktop page reaches the native bridge through the port only (T-644, F-278s2-1, T-277).
 
 pywebview resolves a call from the page by exact name among the exposed functions, or else as a
 dotted attribute path on ``js_api``, private names included. These tests drive pywebview's own
@@ -34,11 +34,9 @@ from quiltor.hosts.desktop.bridge import (
     BRIDGE_VERSION,
     BROWSER_OPEN,
     FILE_SAVE,
-    INVOKE,
     NativeBridge,
 )
 from quiltor.hosts.desktop.bridge.page import (
-    PAGE_FUNCTIONS,
     SealedApi,
     create_bridged_window,
 )
@@ -56,7 +54,7 @@ NO_PYWEBVIEW = (
 )
 ORIGIN = "http://127.0.0.1:8000"
 
-# Names a page could send that are not one of the contract's functions. The first group is
+# Names a page could call; none of them is there. The first group is
 # the reviewer's probe (F-278s2-1): attribute paths through the bridge to the GUI module.
 REFUSED_NAMES = (
     "_window.gui.os.system",
@@ -84,7 +82,7 @@ REFUSED_NAMES = (
     "__getattribute__",
     "__reduce_ex__",
     "__dir__",
-    "INVOKE",
+    "invoke",
     "Invoke",
     "invoke ",
     ".invoke",
@@ -95,7 +93,7 @@ REFUSED_NAMES = (
 
 # One successful request per contract operation, and what it must answer. The loop over the
 # schema fails for an operation without an entry. `session.reopen` (T-460) needs a bridge that has
-# an open code and the window's origin, and a window that shows that origin.
+# an open code.
 SUCCESS_CASES: dict[str, dict[str, Any]] = {
     "file.save": {
         "bridge": {},
@@ -107,12 +105,12 @@ SUCCESS_CASES: dict[str, dict[str, Any]] = {
         "result": {"status": "saved"},
     },
     "session.reopen": {
-        "bridge": {"open_code": lambda: "open-code-1", "origin": ORIGIN},
+        "bridge": {"open_code": lambda: "open-code-1"},
         "payload": {},
         "result": {"code": "open-code-1"},
     },
     "browser.open": {
-        "bridge": {"origin": ORIGIN},
+        "bridge": {},
         "payload": {"url": "https://login.example.test/authorize"},
         "result": {"status": "opened"},
     },
@@ -141,7 +139,7 @@ class SealedApiTests(unittest.TestCase):
 
     def test_no_name_resolves_on_the_sealed_api(self):
         sealed = SealedApi()
-        for name in (*REFUSED_NAMES, *PAGE_FUNCTIONS):
+        for name in REFUSED_NAMES:
             first = name.split(".")[0]
             with self.subTest(name=name):
                 self.assertIsNone(getattr(sealed, first, None))
@@ -173,7 +171,11 @@ class PywebviewDispatcherTests(unittest.TestCase):
         thread = patch.object(util, "Thread", _Inline)
         thread.start()
         self.addCleanup(thread.stop)
-        self.bridge, self.window = self._bridged(origin=ORIGIN)
+        # What webview.start() sets; into any other web view the port sends nothing.
+        renderer = patch("webview.renderer", "edgechromium")
+        renderer.start()
+        self.addCleanup(renderer.stop)
+        self.bridge, self.window = self._bridged()
 
     def _bridged(self, **bridge_arguments: Any) -> tuple[NativeBridge, Any]:
         """A bridge and the window create_bridged_window builds for it, effects recorded."""
@@ -181,7 +183,7 @@ class PywebviewDispatcherTests(unittest.TestCase):
 
         capabilities = MagicMock()
         capabilities.is_available.return_value = True
-        bridge = NativeBridge(capabilities, directory=self.home, **bridge_arguments)
+        bridge = NativeBridge(capabilities, directory=self.home, origin=ORIGIN, **bridge_arguments)
 
         def window_factory(*args: Any, **kwargs: Any) -> Any:
             return Window("master", *args, **kwargs)
@@ -195,7 +197,6 @@ class PywebviewDispatcherTests(unittest.TestCase):
         )
         window.evaluate_js = lambda script, *a, **k: self.answers.append(script)
         window.run_js = lambda script: self.events.append(script) or "delivered"
-        window.get_current_url = lambda: f"{ORIGIN}/"
         window.load_url = self._record("window.load_url")
         window.destroy = self._record("window.destroy")
         window.create_file_dialog = self._record("window.create_file_dialog")
@@ -211,14 +212,26 @@ class PywebviewDispatcherTests(unittest.TestCase):
     def _page_calls(self, name: str, params: Any, window: Any = None) -> None:
         self.util.js_bridge_call(window or self.window, name, params, "probe")
 
-    def _answer(self) -> dict[str, Any]:
-        self.assertEqual(len(self.answers), 1, self.answers)
-        match = re.search(r"\(\{value: '(.*)'\}\)$", self.answers[0], re.DOTALL)
-        self.assertIsNotNone(match, self.answers[0])
-        assert match is not None
-        return json.loads(match.group(1).replace("\\'", "'").replace("\\\\", "\\"))
+    def _asks(self, operation: str, payload: Any, window: Any = None) -> dict[str, Any]:
+        """The answer to one request, sent as the client does: with the key of the last load."""
+        window = window or self.window
+        self.events.clear()
+        window.events.loaded.set()
+        key = self._heard(1)[0]["greeting"]["key"]
+        request = {
+            "version": BRIDGE_VERSION,
+            "id": "op",
+            "operation": operation,
+            "payload": payload,
+        }
+        self._writes("quiltorRequest", {"key": key, "request": request}, window)
+        accepted, answer = self._heard(3)[1:]
+        self.assertEqual(accepted, {"kind": "accepted", "id": "op"})
+        self.assertEqual((answer["kind"], answer["id"]), ("answer", "op"))
+        self.assertEqual(self.answers, [], "the port must not need evaluate_js")
+        return answer["answer"]
 
-    def test_names_outside_the_contract_are_refused_before_anything_runs(self):
+    def test_no_name_a_page_calls_runs_anything(self):
         for name in REFUSED_NAMES:
             self.effects.clear()
             self.answers.clear()
@@ -231,7 +244,7 @@ class PywebviewDispatcherTests(unittest.TestCase):
                 self.assertEqual(self.effects, [], "a native stand-in ran")
                 self.assertEqual(self.answers, [], "the page got an answer")
 
-    def test_the_page_is_offered_exactly_the_contract_functions(self):
+    def test_the_page_is_offered_no_function(self):
         scripts: list[str] = []
         self.window.run_js = scripts.append
         self.window.js_api_endpoint = None  # set by Window._initialize at webview.start()
@@ -243,9 +256,9 @@ class PywebviewDispatcherTests(unittest.TestCase):
             for script in scripts
             for match in re.findall(r'\{"func": "[^"]*", "params": \[[^\]]*\]\}', script)
         ]
-        self.assertEqual(listed, [{"func": INVOKE, "params": ["request"]}])
-        self.assertEqual(PAGE_FUNCTIONS, (INVOKE,))
-        self.assertEqual(sorted(self.window._functions), [INVOKE])
+        self.assertTrue(scripts)
+        self.assertEqual(listed, [])
+        self.assertEqual(self.window._functions, {})
         self.assertIsInstance(self.window._js_api, SealedApi)
         self.assertIs(self.bridge._window, self.window)
 
@@ -255,47 +268,15 @@ class PywebviewDispatcherTests(unittest.TestCase):
         launcher.start()
         self.addCleanup(launcher.stop)
         for operation in sorted(_schema_operations()):
-            self.answers.clear()
             with self.subTest(operation=operation):
                 self.assertIn(operation, SUCCESS_CASES, "no successful request for this operation")
                 case = SUCCESS_CASES[operation]
                 bridge, window = self._bridged(**case["bridge"])
                 bridge.choose_path = lambda name: str(self.home / name)
-                self._page_calls(
-                    INVOKE,
-                    [
-                        {
-                            "version": BRIDGE_VERSION,
-                            "id": "op",
-                            "operation": operation,
-                            "payload": case["payload"],
-                        }
-                    ],
-                    window,
-                )
                 self.assertEqual(
-                    self._answer(),
+                    self._asks(operation, case["payload"], window),
                     {"version": BRIDGE_VERSION, "id": "op", "ok": True, "result": case["result"]},
                 )
-
-    def test_a_call_with_another_number_of_arguments_gets_the_bridges_refusal(self):
-        # F-644s1-1: no TypeError and no traceback with install paths reaches the page.
-        request = {"version": BRIDGE_VERSION, "id": "x", "operation": FILE_SAVE, "payload": {}}
-        shapes = {
-            "no argument": [],
-            "two arguments": [request, request],
-            "a string spread into characters": "abc",
-            "the request without its list": request,
-        }
-        for label, params in shapes.items():
-            self.answers.clear()
-            with self.subTest(shape=label):
-                self._page_calls(INVOKE, params)
-                self.assertNotIn("isError", self.answers[0] if self.answers else "")
-                answer = self._answer()
-                self.assertFalse(answer["ok"])
-                self.assertEqual(answer["error"]["code"], "native_bridge.invalid_request")
-                self.assertEqual(self.effects, [])
 
     def test_file_save_works_through_the_dispatcher(self):
         target = self.home / "Kapitel.md"
@@ -305,23 +286,9 @@ class PywebviewDispatcherTests(unittest.TestCase):
             return str(target)
 
         self.bridge.choose_path = choose
-        request = {
-            "version": BRIDGE_VERSION,
-            "id": "file-save-7",
-            "operation": FILE_SAVE,
-            "payload": {
-                "name": "Kapitel.md",
-                "content": base64.b64encode(b"# Kapitel\n").decode("ascii"),
-                "encoding": "base64",
-            },
-        }
+        answer = self._asks(FILE_SAVE, SUCCESS_CASES[FILE_SAVE]["payload"])
 
-        self._page_calls(INVOKE, [request])
-
-        self.assertEqual(
-            self._answer(),
-            {"version": 1, "id": "file-save-7", "ok": True, "result": {"status": "saved"}},
-        )
+        self.assertEqual(answer["result"], {"status": "saved"})
         self.assertEqual(self.effects, [("bridge.choose_path", ("Kapitel.md",))])
         self.assertEqual(target.read_bytes(), b"# Kapitel\n")
 
@@ -331,22 +298,9 @@ class PywebviewDispatcherTests(unittest.TestCase):
             "quiltor.hosts.desktop.bridge.api.webbrowser.open",
             side_effect=lambda url: not self.effects.append(("webbrowser", (url,))),
         ):
-            self._page_calls(
-                INVOKE,
-                [
-                    {
-                        "version": BRIDGE_VERSION,
-                        "id": "browser-open-7",
-                        "operation": BROWSER_OPEN,
-                        "payload": {"url": address},
-                    }
-                ],
-            )
+            answer = self._asks(BROWSER_OPEN, {"url": address})
 
-        self.assertEqual(
-            self._answer(),
-            {"version": 1, "id": "browser-open-7", "ok": True, "result": {"status": "opened"}},
-        )
+        self.assertEqual(answer["result"], {"status": "opened"})
         self.assertEqual(self.effects, [("webbrowser", (address,))])
 
     def _heard(self, count: int) -> list[dict[str, Any]]:
@@ -358,8 +312,8 @@ class PywebviewDispatcherTests(unittest.TestCase):
         details = [re.findall(r"detail: (\".*\") \}", script) for script in self.events]
         return [json.loads(json.loads(detail)) for (detail,) in details]
 
-    def _writes(self, name: Any, value: Any) -> None:
-        self._page_calls("pywebviewStateUpdate", {"key": name, "value": value})
+    def _writes(self, name: Any, value: Any, window: Any = None) -> None:
+        self._page_calls("pywebviewStateUpdate", {"key": name, "value": value}, window)
 
     def test_the_port_carries_a_request_through_the_dispatcher(self):
         request = {"version": BRIDGE_VERSION, "id": "p", "operation": FILE_SAVE, "payload": {}}
@@ -420,11 +374,8 @@ class PywebviewDispatcherTests(unittest.TestCase):
         self.assertEqual(len({greeting["key"] for greeting in greetings}), 2)
 
     def test_an_unknown_operation_is_answered_with_a_structured_refusal(self):
-        self._page_calls(
-            INVOKE,
-            [{"version": BRIDGE_VERSION, "id": "x", "operation": "shell.run", "payload": {}}],
-        )
-        self.assertEqual(self._answer()["error"]["code"], "native_bridge.unsupported_operation")
+        answer = self._asks("shell.run", {})
+        self.assertEqual(answer["error"]["code"], "native_bridge.unsupported_operation")
         self.assertEqual(self.effects, [])
 
 

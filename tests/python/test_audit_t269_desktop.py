@@ -14,6 +14,7 @@ import json
 import os
 import socket
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -29,7 +30,7 @@ from quiltor.bootstrap import LOOPBACK_HOSTS, build_identity, build_web_applicat
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.bootstrap.web import DESKTOP, HOSTED, LOCAL, content_security_policy, csp_mode
 from quiltor.hosts.desktop import app as desktop_app
-from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, NativeBridge
+from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, NativeBridge, port
 from quiltor.hosts.web import server
 from quiltor.modules.identity.service import LocalIdentity
 from tests.python import test_backup_routes as backup_routes
@@ -122,7 +123,7 @@ class ContentSecurityPolicyTests(unittest.TestCase):
         self.assertEqual(csp_mode("report-only", LOCAL), "report-only")
 
     def test_s269_1_the_desktop_window_stays_report_only(self):
-        """D-198: pywebview builds its bridge with `new Function`; enforce is unproven there."""
+        """D-198: enforce is unproven there. Nothing of ours needs `eval` any more (T-277)."""
         self.assertEqual(csp_mode("", DESKTOP), "report-only")
 
 
@@ -743,12 +744,27 @@ class NativeBridgeTests(unittest.TestCase):
         }
         self.assertEqual(published, {"invoke"})
 
-    @unittest.expectedFailure
     def test_s269_5_a_page_on_a_foreign_origin_cannot_use_the_bridge(self):
-        """S269-5: invoke never asks which page is calling."""
-        self.bridge.attach(SimpleNamespace(get_current_url=lambda: "https://evil.example/"))
-        answer = self._save("book.pdf")
-        self.assertFalse(answer["ok"])
+        """S269-5: closed with T-277. Such a page can write to the port, but has no key."""
+        self.bridge.attach(SimpleNamespace())  # a request let through would ask for a path
+        outbox = MagicMock()
+        greeter = port.Greeter(outbox)
+        receive = port.Receiver(self.bridge, outbox, greeter)
+        request = {
+            "version": BRIDGE_VERSION,
+            "id": "audit",
+            "operation": FILE_SAVE,
+            "payload": {"name": "book.pdf", "content": "eA==", "encoding": "base64"},
+        }
+        for key in (None, "", "guessed"):
+            with self.subTest(key=key):
+                receive({"key": key, "request": request})
+                self.assertEqual(outbox.put.call_args.args[0]["kind"], "refused")
+        for thread in threading.enumerate():
+            if thread.name == "quiltor-bridge-request":
+                thread.join(10)
+        self.assertEqual(self.asked, [])
+        self.assertFalse(self.target.exists())
 
 
 if __name__ == "__main__":

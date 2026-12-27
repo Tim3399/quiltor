@@ -41,6 +41,8 @@ export const common = {
   fileSaveDialogFailed: "The save dialog could not be opened. Try again.",
   fileSaveWriteFailed:
     "The file could not be written. Check storage space and write permissions, and try again.",
+  fileSaveNotConnected:
+    "The window has no connection to the program. No file was saved. Restart Quiltor and try again.",
   fileSaveNotReady: "The desktop app is not ready yet. Try again in a moment.",
   fileSaveUnavailable: "Saving is not available in this version of the desktop app.",
   errorBackupPreviewFailed: "The backup could not be opened for preview. It may be damaged.",

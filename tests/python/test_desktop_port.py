@@ -6,12 +6,15 @@ drives the port is judged in `test_desktop_bridge_page.py`.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
+import types
 import unittest
 from pathlib import Path
 from typing import Any
@@ -300,7 +303,11 @@ class DeliveryTests(PortCase):
 @unittest.skipUnless(NODE, "Node.js required to run the script")
 class EventScriptTests(unittest.TestCase):
     def run_in(
-        self, origin: str, message: dict[str, Any], takes: bool = True, ready: str = "complete"
+        self,
+        origin: str | None,
+        message: dict[str, Any],
+        takes: bool = True,
+        ready: str = "complete",
     ) -> dict[str, Any]:
         assert NODE
         script = port.event_script(ORIGIN, message)
@@ -341,12 +348,90 @@ class EventScriptTests(unittest.TestCase):
                 self.assertEqual((result["value"], result["early"]), ("delivered", 1))
 
     def test_a_page_of_another_origin_hears_nothing(self):
-        for origin in ("http://127.0.0.1:8844", "http://localhost:8843", "null", f"{ORIGIN}.evil"):
+        # What `location.origin` says at each address: "null" for a file, about:blank and data:.
+        for origin in (
+            "https://example.org",
+            "http://127.0.0.1",
+            "http://127.0.0.1:9999",
+            "http://127.0.0.1:8844",
+            "http://127.0.0.1:8843.example.org",
+            "http://127.0.0.1:8843@example.org",
+            "https://127.0.0.1:8843",
+            "http://localhost:8843",
+            "file://",
+            "null",
+            "",
+            None,
+        ):
             for message in FIXTURE["messages"].values():
                 with self.subTest(origin=origin, kind=message["kind"]):
                     self.assertEqual(
                         self.run_in(origin, message), {"value": None, "heard": [], "early": 0}
                     )
+
+
+class WebViewTests(unittest.TestCase):
+    """The key goes only into a web view that runs a script itself (F-277s10-1)."""
+
+    def sent_into(self, renderer: str | None) -> int:
+        window = MagicMock()
+        ran = threading.Event()
+        window.run_js.side_effect = lambda _script: ran.set()
+        modules = {
+            "webview": types.SimpleNamespace(renderer=renderer),
+            "webview.state": types.SimpleNamespace(State=object),
+        }
+        loaded = window.events.loaded
+        loaded.__iadd__.return_value = loaded
+        ended = threading.Event()
+        end = port.Delivery.end
+
+        def noted(delivery: port.Delivery, arrived: bool) -> None:
+            end(delivery, arrived)
+            ended.set()
+
+        with patch.dict(sys.modules, modules), patch.object(port.Delivery, "end", noted):
+            port.open_port(window, MagicMock(), ORIGIN)
+            loaded.__iadd__.call_args.args[0]()  # the page has loaded: a greeting goes out
+            self.assertTrue(ended.wait(10))
+        return window.run_js.call_count
+
+    def test_each_web_view_we_support_gets_the_greeting(self):
+        for renderer in ("edgechromium", "gtkwebkit2", "wkwebview"):
+            with self.subTest(renderer=renderer):
+                self.assertEqual(self.sent_into(renderer), 1)
+
+    def test_any_other_web_view_gets_nothing(self):
+        for renderer in ("mshtml", "cef", "qtwebengine", None):
+            with self.subTest(renderer=renderer):
+                self.assertEqual(self.sent_into(renderer), 0)
+
+
+class OnlyWayTests(unittest.TestCase):
+    """No code of ours lets pywebview evaluate text in the page or call a function of the host.
+
+    On Windows nothing else would show it: WebView2 lets injected code past the content policy.
+    """
+
+    def test_the_source_uses_nothing_of_pywebview_that_needs_eval(self):
+        source = Path(__file__).resolve().parents[2] / "src" / "quiltor"
+        # A function of `expose` answers with `eval`; `dom` and `evaluate_js` run their script in it.
+        refused = {"evaluate_js", "expose", "dom"}
+        files = sorted(source.rglob("*.py"))
+        self.assertGreater(len(files), 100)
+        found = []
+        for file in files:
+            for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"), str(file))):
+                # An object handed over as `js_api` answers the page with `eval` too.
+                if isinstance(node, ast.keyword) and node.arg == "js_api":
+                    if ast.unparse(node.value) != "SealedApi()":
+                        found.append(f"{file.relative_to(source).as_posix()} js_api")
+                    continue
+                name = getattr(node, "attr", getattr(node, "value", None))
+                if isinstance(name, str) and name in refused:
+                    line = getattr(node, "lineno", 0)
+                    found.append(f"{file.relative_to(source).as_posix()}:{line} {name}")
+        self.assertEqual(found, [])
 
 
 class FixtureTests(PortCase):

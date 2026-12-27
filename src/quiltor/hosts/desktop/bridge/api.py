@@ -1,7 +1,7 @@
 """Versioned native operations exposed to the desktop WebView.
 
-The page sees one function, ``invoke``, which ``page.py`` exposes by name and which calls
-:meth:`NativeBridge.invoke`; pywebview never sees this object (T-644). Every call uses the
+The page writes its requests to the port of ``port.py``, which hands those with the current key to
+:meth:`NativeBridge.invoke`; pywebview never sees this object (T-644). Every request uses the
 ``host.native-bridge`` v1 request/response envelope registered under
 ``contracts/native-bridge``. Keeping the envelope at this boundary lets future
 desktop capabilities evolve without publishing arbitrary Python objects or
@@ -20,13 +20,11 @@ from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.infrastructure.platform.adapters.documents import write_atomically
 
 BRIDGE_VERSION = 1
-INVOKE = "invoke"
 FILE_SAVE = "file.save"
 SESSION_REOPEN = "session.reopen"
 BROWSER_OPEN = "browser.open"
@@ -83,9 +81,9 @@ def _open_in_system_browser(url: str) -> bool:
 def _internal[Method: Callable[..., Any]](method: Method) -> Method:
     """Mark host plumbing that must never be offered to the page.
 
-    pywebview no longer sees the bridge (``page.py`` exposes ``invoke`` alone), so this marker
-    is a second line only: it would keep these methods off ``window.pywebview.api`` if the
-    bridge were ever handed to pywebview as ``js_api`` again.
+    pywebview does not see the bridge (``page.py``), so this marker is a second line only: it
+    would keep these methods off ``window.pywebview.api`` if the bridge were ever handed to
+    pywebview as ``js_api`` again.
     """
     # setattr because functions declare no such attribute.
     setattr(method, "_serializable", False)  # noqa: B010
@@ -134,7 +132,11 @@ def default_directory() -> Path:
 
 
 class NativeBridge:
-    """Strict v1 dispatcher behind the page's ``invoke`` (wired in ``page.py``)."""
+    """Strict v1 dispatcher behind the window's port (wired in ``page.py``).
+
+    It does not ask which page a request comes from: the port has checked the key, which only the
+    app's own page is told.
+    """
 
     def __init__(
         self,
@@ -225,26 +227,10 @@ class NativeBridge:
             return _failure(request_id, "native_bridge.capability_unavailable")
         if self._window is None:
             return _failure(request_id, "native_bridge.not_ready", retryable=True)
-        if not self._window_is_home():
-            return _failure(request_id, "native_bridge.capability_unavailable")
         code = self._open_code()
         if not code:
             return _failure(request_id, "native_bridge.capability_unavailable")
         return _success(request_id, {"code": code})
-
-    def _window_is_home(self) -> bool:
-        """Whether the window shows a page of the app itself, not a document that got in.
-
-        pywebview hands the bridge to every document the window loads and checks no origin, so
-        this is the check: the code goes to the app's own origin only (F-460s1-3). Anything
-        unreadable counts as foreign.
-        """
-        try:
-            address = self._window.get_current_url()
-            parts = urlsplit(address) if isinstance(address, str) else None
-        except Exception:  # noqa: BLE001 -- a window that cannot say where it is gets nothing
-            return False
-        return parts is not None and f"{parts.scheme}://{parts.netloc}" == self._origin
 
     def _open_browser(self, request_id: str, payload: Any) -> dict[str, Any]:
         # The address may carry a sign-in state, so it is never logged or echoed.
@@ -253,11 +239,8 @@ class NativeBridge:
         url = payload.get("url")
         if not is_openable_url(url):
             return _failure(request_id, "native_bridge.invalid_request")
-        # As for session.reopen: pywebview hands the bridge to every document the window loads.
         if self._window is None:
             return _failure(request_id, "native_bridge.not_ready", retryable=True)
-        if not self._window_is_home():
-            return _failure(request_id, "native_bridge.capability_unavailable")
         if not self._may_open():
             return _failure(request_id, "native_bridge.rate_limited", retryable=True)
         if not _open_in_system_browser(str(url)):

@@ -8,6 +8,7 @@ import platform
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import cast
 
@@ -17,6 +18,8 @@ from quiltor.infrastructure.platform.constants import APP_NAME, PROCESS_START_UN
 from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = True
+# WebView2 is a part of its own, and old or stripped systems lack it.
+WEB_VIEW_CAN_BE_MISSING = True
 # os.rename onto an existing file fails (WinError 183) instead of replacing it.
 RENAME_REFUSES_EXISTING_TARGET = True
 # Python has no dir_fd here: a folder is made and written in by path, and a junction swapped in
@@ -44,6 +47,21 @@ def reveal_in_file_manager(path: Path) -> None:
     if sys.platform != "win32":
         raise OSError("Opening a path with its default handler is implemented for Windows only.")
     os.startfile(str(path))  # noqa: S606 - opens a local path with its default handler
+
+
+def ask_author(title: str, texts: Mapping[str, str]) -> bool:
+    """A native message with OK and Cancel, in German or English like Windows itself."""
+    import ctypes
+
+    windll = getattr(ctypes, "windll", None)
+    if windll is None:
+        return False
+    german = windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x07
+    ok_cancel, error_icon, to_front = 0x1, 0x10, 0x10000
+    answer = windll.user32.MessageBoxW(
+        None, texts["de" if german else "en"], title, ok_cancel | error_icon | to_front
+    )
+    return answer == 1
 
 
 def who_refuses(path: str) -> Refusal:

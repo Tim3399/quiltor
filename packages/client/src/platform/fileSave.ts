@@ -1,10 +1,11 @@
 import { messageCatalog, readUiLocale } from "../i18n";
 import type { PlatformGateway, SaveFileResult } from "./PlatformGateway";
 
-/** Bridge codes from src/quiltor/hosts/desktop/bridge/api.py that an author can act on. */
+/** Codes an author can act on: the bridge's (hosts/desktop/bridge/api.py) and desktopFileGateway's. */
 const SAVE_FAILURE_MESSAGES = {
   "file.dialog_failed": "fileSaveDialogFailed",
   "file.write_failed": "fileSaveWriteFailed",
+  "native_bridge.not_connected": "fileSaveNotConnected",
   "native_bridge.not_ready": "fileSaveNotReady",
   "native_bridge.capability_unavailable": "fileSaveUnavailable",
 } as const;
