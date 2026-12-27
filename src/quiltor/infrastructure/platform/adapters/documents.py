@@ -9,6 +9,8 @@ import stat
 from contextlib import suppress
 from pathlib import Path
 
+from quiltor.infrastructure.platform.adapters.no_follow import search_flag
+
 # As many links in a row as Linux follows before it reports a loop.
 _MAX_LINKS = 40
 # A descriptor of a link itself, to read owner and target from one object. Linux only.
@@ -125,7 +127,7 @@ def _own_link_target(path: str) -> str:
     folder, name = os.path.split(path)
     # O_SEARCH (macOS) asks for no more than passing through; the folder above may be swapped,
     # so the folder is held and everything is asked of it.
-    search = getattr(os, "O_SEARCH", os.O_RDONLY) | getattr(os, "O_DIRECTORY", 0)
+    search = search_flag("O_SEARCH") | getattr(os, "O_DIRECTORY", 0)
     held = os.open(folder or os.curdir, search)
     try:
         status = os.fstat(held)
