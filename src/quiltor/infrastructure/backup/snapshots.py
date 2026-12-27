@@ -1110,6 +1110,7 @@ class SnapshotStore:
                 # else (no such route, too many requests) would meet the next label too.
                 if failure.status != 500:
                     return
+                continue  # that one label stays due, the others are asked about
             except (BackupServerAnswer, BackupContractError):
                 continue  # no answer about this label: it stays due
             self._labels_answered.add(key)
@@ -1126,9 +1127,14 @@ class SnapshotStore:
         if kind != "manual" or not _named_over(entry):
             return
         # Words the display only, and the restore is done: nothing here may undo it.
-        with contextlib.suppress(OSError, BackupContractError):
+        try:
             if entry["id"] not in self._labels(ctx):
                 self._append_label(ctx, entry["id"], "manual")
+        except (OSError, BackupContractError) as error:
+            if self._structured_logger is not None:
+                self._structured_logger.event(
+                    "warning", "backup.label_failed", error_type=type(error).__name__
+                )
 
     def upload(
         self,

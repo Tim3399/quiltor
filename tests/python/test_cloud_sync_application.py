@@ -516,6 +516,11 @@ class CloudSyncApplicationTest(unittest.TestCase):
                     self._save("a", f"Then {status}")
                     self._sync("a")
                 self.assertEqual(asked, sent.call_count)
+        # The 500 answered nothing: both labels go with the next push.
+        with patch.object(self.remote, "put_label") as sent:
+            self._save("a", "Working again")
+            self._sync("a")
+        self.assertEqual(2, sent.call_count)
 
     def test_a_refusal_by_name_is_not_asked_about_again(self):
         for code in ("sync.label_unknown_version", "sync.label_refused"):
