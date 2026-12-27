@@ -313,7 +313,8 @@ test("the shipped world is the base world and nothing else", () => {
 });
 
 /** Every id the world gives out, with the list it comes from. */
-function worldIds({ manuscript, figures, storyboards }) {
+function worldIds({ manuscript, figures, storyboards, exportBook }) {
+  const book = exportBook?.manuscript;
   return [
     ...manuscript.chapters.map((chapter) => `chapter:${chapter.id}`),
     ...manuscript.trash.map((entry) => `chapter:${entry.chapter.id}`),
@@ -326,6 +327,9 @@ function worldIds({ manuscript, figures, storyboards }) {
     ...storyboards.boards.map((board) => `board:${board.id}`),
     ...storyboards.nodes.map((card) => `card:${card.id}`),
     ...storyboards.edges.map((edge) => `boardEdge:${edge.id}`),
+    ...(book?.chapters.map((chapter) => `chapter:${chapter.id}`) ?? []),
+    ...(book?.structure.folders.map((folder) => `folder:${folder.id}`) ?? []),
+    ...(book?.structure.items.map((item) => `item:${item.id}`) ?? []),
   ];
 }
 
@@ -424,6 +428,26 @@ test("the check part carries the edge cases the suites rely on", () => {
     const card = (id) => storyboards.nodes.find((item) => item.id === id);
     assert.ok(!figures.nodes.some((item) => item.id === card("x-ref-deleted").target.id));
     assert.equal(card("x-ref-trashed").target.id, "c-prologue", lang);
+  }
+});
+
+test("the export book holds the cases the export specs rely on (T-223)", () => {
+  for (const lang of LANGUAGES) {
+    const { exportBook } = buildExampleWorld(lang, { include: PARTS });
+    const { chapters, structure } = exportBook.manuscript;
+    const [departure, arrival, aside] = chapters;
+    const item = (id) =>
+      structure.items.find((entry) => (entry.chapterId ?? entry.folderId) === id);
+    assert.ok(item(arrival.id).position < item(departure.id).position, `${lang}: stored in order`);
+    assert.equal(item(item(arrival.id).parentFolderId).parentFolderId, "x-export-part", lang);
+    assert.equal(aside.inBook, false, lang);
+    assert.ok(departure.note, `${lang}: no planning note`);
+    assert.ok(arrival.body.codePointAt(0) > 0xffff, `${lang}: no letter of two UTF-16 units`);
+    assert.deepEqual(
+      arrival.marks.map((mark) => [mark.kind, arrival.body.slice(mark.from, mark.to)]),
+      ["bold", "italic"].map((kind) => [kind, DICTIONARIES[lang][`ch.x-export-arrival.${kind}`]]),
+      lang,
+    );
   }
 });
 
