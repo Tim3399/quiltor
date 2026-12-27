@@ -33,6 +33,7 @@ from quiltor.infrastructure.backup import SnapshotStore, remote
 from quiltor.infrastructure.backup.adapters import HttpRemoteBackupGateway
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.module_loader import load_module_from_path
+from tests.python.narrowing import described_files
 from tests.python.request_timeout import REQUEST_TIMEOUT
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"
@@ -144,7 +145,7 @@ class BackupProtocolTest(unittest.TestCase):
         self.assertEqual(result["status"]["transferredSnapshotId"], entry["id"])
         self.assertEqual(
             set(self._stored()),
-            {record["sha256"] for record in entry["files"].values()},
+            {record["sha256"] for record in described_files(entry).values()},
         )
         self.assertEqual(self._stored(kind="snapshots"), [f"{entry['id']}.json"])
 
@@ -274,7 +275,7 @@ class BackupProtocolTest(unittest.TestCase):
         manifests = remote.snapshots(ctx, self._authorization(ctx))
         self.assertEqual(len(manifests), 1)
         self.assertEqual(manifests[0]["message"], "Erster Stand")
-        digest = manifests[0]["files"]["manuscripts/01 - Kapitel.md"]["sha256"]
+        digest = described_files(manifests[0])["manuscripts/01 - Kapitel.md"]["sha256"]
         self.assertEqual(
             remote.fetch_blob(ctx, digest, self._authorization(ctx)),
             chapter.read_bytes(),
@@ -298,7 +299,9 @@ class BackupProtocolTest(unittest.TestCase):
             if call.args[0] == "PUT" and "/blobs/" in call.args[2]
         ]
 
-        unchanged = self.store.entries(ctx)[0]["files"]["manuscripts/01 - Eins.md"]["sha256"]
+        unchanged = described_files(self.store.entries(ctx)[0])["manuscripts/01 - Eins.md"][
+            "sha256"
+        ]
         self.assertFalse(
             [path for path in uploaded if unchanged in path],
             "an unchanged file was uploaded a second time",

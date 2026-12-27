@@ -14,11 +14,13 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 from unittest.mock import call, patch
 
 import _isolation  # noqa: F401
 
 from quiltor.application.backups import BackupAuthorization
+from quiltor.application.synchronization.types import SavedSync
 from quiltor.application.worlds.types import OpenedWorld
 from quiltor.bootstrap import build_identity
 from quiltor.hosts.web import server
@@ -478,7 +480,9 @@ class MapImageSweepTests(unittest.TestCase):
     def test_a_sync_state_that_cannot_be_listed_keeps_every_image(self) -> None:
         state = self.services.synchronization._state
         assert isinstance(state, JsonSyncStateStore)
-        state.save(self.world_id, ENDPOINT, "account", {"pending": {"generation": 2}})
+        state.save(
+            self.world_id, ENDPOINT, "account", cast(SavedSync, {"pending": {"generation": 2}})
+        )
         self.age()
         with (
             self.unlistable(state.root),
@@ -694,8 +698,8 @@ class MapImageSweepTests(unittest.TestCase):
     def test_a_synchronized_world_stays_in_step(self) -> None:
         sync = self.services.synchronization
         state = sync._state
-        base = {"baseGeneration": 1, "baseSnapshotId": "a" * 64}
-        in_step = {**base, "baseFingerprint": sync.fingerprint(self.context())}
+        base: SavedSync = {"baseGeneration": 1, "baseSnapshotId": "a" * 64}
+        in_step: SavedSync = {**base, "baseFingerprint": sync.fingerprint(self.context())}
         state.save(self.world_id, ENDPOINT, "in-step", in_step)
         state.save(self.world_id, ENDPOINT, "changed", {**base, "baseFingerprint": "other"})
         self.age()
@@ -711,7 +715,10 @@ class MapImageSweepTests(unittest.TestCase):
 
     def test_a_sync_state_that_cannot_be_saved_does_not_hide_the_removal(self) -> None:
         sync = self.services.synchronization
-        in_step = {"baseGeneration": 1, "baseFingerprint": sync.fingerprint(self.context())}
+        in_step: SavedSync = {
+            "baseGeneration": 1,
+            "baseFingerprint": sync.fingerprint(self.context()),
+        }
         sync._state.save(self.world_id, ENDPOINT, "in-step", in_step)
         self.age()
         with (
@@ -751,7 +758,10 @@ class MapImageSweepTests(unittest.TestCase):
         for unfinished in ("pending", "pendingPull"):
             with self.subTest(unfinished):
                 self.services.synchronization._state.save(
-                    self.world_id, ENDPOINT, "account", {unfinished: {"generation": 2}}
+                    self.world_id,
+                    ENDPOINT,
+                    "account",
+                    cast(SavedSync, {unfinished: {"generation": 2}}),
                 )
                 self.age()
                 self.open_world()

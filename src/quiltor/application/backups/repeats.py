@@ -7,11 +7,11 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
 
+from quiltor.application.backup_manifest import SnapshotManifest
 from quiltor.application.backups.errors import ConflictingRestoreRequest, RestoreTargetChanged
 from quiltor.application.backups.ports import BackupRepository
-from quiltor.application.backups.types import RestoreReceipt
+from quiltor.application.backups.types import RestoreAnswer, RestoreReceipt
 from quiltor.application.documents.ports import DocumentRepository
 from quiltor.application.server_time import wire_time
 
@@ -79,11 +79,15 @@ class RestoreRepeats:
         return found
 
 
-def restore_answer(entry: dict[str, Any], *, dated: bool = False) -> dict[str, Any]:
+def restore_answer(entry: SnapshotManifest, *, dated: bool = False) -> RestoreAnswer:
     """What a restore answers, known before it begins: the receipt is written with the world.
     Dated, it names the version's moment with the server's offset (F-R2-2)."""
 
-    answer = {"ok": True, "restored": entry["id"], "files": len(entry.get("files", {}))}
+    answer: RestoreAnswer = {
+        "ok": True,
+        "restored": entry["id"],
+        "files": len(entry.get("files", {})),
+    }
     return {**answer, "created": wire_time(entry.get("created", ""))} if dated else answer
 
 

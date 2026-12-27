@@ -8,6 +8,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
@@ -66,7 +67,8 @@ class DocumentSaveStatusTests(unittest.TestCase):
         self.assertEqual(headers["ETag"], '"1"')
         persisted = self.services.documents.load("manuscript", self.location.database)
         self.assertEqual(persisted.revision, 1)
-        self.assertEqual(persisted.state["chapters"][0]["body"], "Neu.")
+        state: dict[str, Any] = persisted.state
+        self.assertEqual(state["chapters"][0]["body"], "Neu.")
         saved = self.services.documents.save_with_status("manuscript", document, 1, self.location)
         self.assertEqual(saved.revision, 2)
         self.assertEqual(saved.warnings, ())
