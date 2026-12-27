@@ -1,10 +1,11 @@
 import { Plus, Skull, Trash2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Button, IconButton, ListboxSelect, TextArea, TextField } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { normalizeEntityAliasV1 } from "../../../shared";
 import type { EntityAlias, FigureKind, FigureNode, FigureState } from "../model";
 import { NodePriorityActions } from "../NodePriorityActions";
+import { useNameDraft } from "../useNameDraft";
 import { authoredFigureLabel } from "./figureLabel";
 import { PresenceField } from "./PresenceField";
 
@@ -225,25 +226,7 @@ export function FigureCardPanel({
   onSelectMoment,
 }: FigureCardPanelProps) {
   const { t } = useI18n();
-  const [nameDraft, setNameDraft] = useState(figure.name);
-  const nameDraftOwnerId = useRef(figure.id);
-  const skipNameCommit = useRef(false);
-
-  useEffect(() => {
-    const ownerChanged = nameDraftOwnerId.current !== figure.id;
-    nameDraftOwnerId.current = figure.id;
-    skipNameCommit.current = false;
-    setNameDraft((current) => (ownerChanged || current !== figure.name ? figure.name : current));
-  }, [figure.id, figure.name]);
-
-  const commitName = () => {
-    if (skipNameCommit.current) {
-      skipNameCommit.current = false;
-      return;
-    }
-    if (nameDraft === figure.name) return;
-    onPatch({ name: nameDraft });
-  };
+  const nameField = useNameDraft(figure, onPatch);
 
   return (
     <>
@@ -264,24 +247,7 @@ export function FigureCardPanel({
           onChange={(type) => onPatch({ type })}
         />
       </div>
-      <TextField
-        fieldClassName="figure-card-field"
-        label={t("name")}
-        value={nameDraft}
-        onChange={(event) => setNameDraft(event.target.value)}
-        onBlur={commitName}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-            event.preventDefault();
-            event.currentTarget.blur();
-          }
-          if (event.key === "Escape") {
-            skipNameCommit.current = true;
-            setNameDraft(figure.name);
-            event.currentTarget.blur();
-          }
-        }}
-      />
+      <TextField fieldClassName="figure-card-field" label={t("name")} {...nameField} />
       <AliasEditor figure={figure} onPatch={onPatch} />
       <TextField
         fieldClassName="figure-card-field"

@@ -7,7 +7,6 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import {
   Button,
   IconButton,
@@ -22,6 +21,7 @@ import type { Workspace } from "../../../shared";
 import { NoteEditor, noteFocusCopy } from "../../notes";
 import type { FigureNode, FigureState } from "../model";
 import { NodePriorityActions } from "../NodePriorityActions";
+import { useNameDraft } from "../useNameDraft";
 import { PlaceHistory } from "./PlaceHistory";
 import { PlaceMapSection } from "./PlaceMapSection";
 import { hasMapSize } from "./placeLevels";
@@ -64,17 +64,7 @@ export function PlaceInspector({
   onExpandMap?: (place: FigureNode) => void;
 }) {
   const { t } = useI18n();
-  const [nameDraft, setNameDraft] = useState(selected?.name ?? "");
-  const nameDraftOwnerId = useRef(selected?.id ?? null);
-  const skipNameCommit = useRef(false);
-
-  useEffect(() => {
-    const ownerChanged = nameDraftOwnerId.current !== (selected?.id ?? null);
-    nameDraftOwnerId.current = selected?.id ?? null;
-    skipNameCommit.current = false;
-    const nextName = selected?.name ?? "";
-    setNameDraft((current) => (ownerChanged || current !== nextName ? nextName : current));
-  }, [selected?.id, selected?.name]);
+  const nameField = useNameDraft(selected, onPatch);
 
   /**
    * Whether this element is a map rather than a place.
@@ -87,15 +77,6 @@ export function PlaceInspector({
    * had still on it.
    */
   const isMap = Boolean(selected?.mapImageId);
-
-  const commitName = () => {
-    if (skipNameCommit.current) {
-      skipNameCommit.current = false;
-      return;
-    }
-    if (!selected || nameDraft === selected.name) return;
-    onPatch({ name: nameDraft });
-  };
 
   return (
     <>
@@ -119,24 +100,7 @@ export function PlaceInspector({
       ) : (
         <>
           <SidePanelBody className="places-place-fields">
-            <TextField
-              id="place-name"
-              label={t("name")}
-              value={nameDraft}
-              onChange={(event) => setNameDraft(event.target.value)}
-              onBlur={commitName}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  event.currentTarget.blur();
-                }
-                if (event.key === "Escape") {
-                  skipNameCommit.current = true;
-                  setNameDraft(selected.name);
-                  event.currentTarget.blur();
-                }
-              }}
-            />
+            <TextField id="place-name" label={t("name")} {...nameField} />
             {isMap ? null : (
               <TextArea
                 id="place-short-description"
