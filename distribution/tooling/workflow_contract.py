@@ -1252,11 +1252,13 @@ def validate_smoke_run(sources: dict[Path, str]) -> None:
     """The smoke specs run in two processes; the step is red when either of them is (T-696)."""
     job = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-smoke")
     _, _, rest = job.partition("\n      - name: Product smoke specs\n")
-    script = rest.partition("\n      - name: ")[0].partition("        run: |\n")[2]
+    step = rest.partition("\n      - name: ")[0]
+    script = step.partition("        run: |\n")[2]
     lines = [line.strip() for line in script.replace("\\\n", " ").splitlines() if line.strip()]
     commands = lines[1:5:2]
     if (
         "continue-on-error" in job
+        or re.search(r"^ {8}[\"']?if[\"']?\s*:", step, re.MULTILINE)
         or lines[:1] != ["set +e"]
         or not all(command.startswith("npx playwright test ") for command in commands)
         or any(mark in command for command in commands for mark in "|;&")

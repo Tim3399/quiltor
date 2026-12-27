@@ -121,6 +121,8 @@ class PushBaselinesTests(unittest.TestCase):
         code, output = self.script()
         self.assertEqual(code, 0, output)
         self.assertIn("::notice::", output)
+        # A push of commits that were known already has no run that could make them.
+        self.assertIn("dispatch this workflow", output)
         self.assertEqual(self.branch(), head)
 
     def test_a_branch_that_already_has_the_pictures_gets_no_commit(self) -> None:

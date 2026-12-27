@@ -1005,8 +1005,10 @@ A started run still looks first and ends after one small job when no picture is 
 **A push during the run.** The pictures take 3 to 7 minutes, and the branch may move meanwhile.
 `tools/ci/push-baselines.sh` then puts the picture commit on top of the new head and pushes again, at
 most three times and never with force. When the new commits changed one of the paths above, it stops
-without a push: that push has a run of its own, which makes the pictures. When the branch was
-rewritten, or holds another version of a picture, the job is red and asks for a dispatch.
+without a push: that push has a run of its own, which makes the pictures. Only a push that moves the
+branch to commits pushed before, such as a fast-forward to the release branch, has none; dispatch the
+workflow for the branch then, as the notice says. When the branch was rewritten, or holds another
+version of a picture, the job is red and asks for a dispatch.
 
 **A missing picture is noticed without this run.** `visual-baseline-reach` in Test compares the
 names in the spec with the files of every system, runs in every full matrix and on every pull
