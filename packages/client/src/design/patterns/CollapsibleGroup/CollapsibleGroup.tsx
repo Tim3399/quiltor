@@ -11,6 +11,11 @@ export interface CollapsibleGroupProps {
   icon?: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /**
+   * The group stays as it is for now, for example open while a search shows its hits. The header
+   * keeps its state and its focus, says that it is unavailable and shows no chevron.
+   */
+  locked?: boolean;
   className?: string;
   children: ReactNode;
 }
@@ -27,6 +32,7 @@ export function CollapsibleGroup({
   icon,
   open,
   onOpenChange,
+  locked = false,
   className = "",
   children,
 }: CollapsibleGroupProps) {
@@ -40,7 +46,10 @@ export function CollapsibleGroup({
           id={`${id}-trigger`}
           aria-expanded={open}
           aria-controls={contentId}
-          onClick={() => onOpenChange(!open)}
+          aria-disabled={locked || undefined}
+          onClick={() => {
+            if (!locked) onOpenChange(!open);
+          }}
         >
           <ChevronRight className="collapsible-group__chevron" aria-hidden="true" />
           {icon && (
