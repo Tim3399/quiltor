@@ -114,13 +114,13 @@ class RenderSessionUnderOidcTests(HostedHarness):
         world = self.create_world(session, "Alices Buch")
         other = self.create_world(session, "Alices zweites Buch")
         owner = {SESSION_COOKIE: session}
-        path = f"/api/manuscript?world={world}"
+        manuscript = f"/api/manuscript?world={world}"
         saved: list[tuple[int, dict]] = []
 
         def save(_cookie: str) -> None:
-            document = self.json_request("GET", path, cookies=owner)[1]
+            document = self.json_request("GET", manuscript, cookies=owner)[1]
             status, answer, _, _ = self.json_request(
-                "PUT", path, document, headers={"Origin": PUBLIC_URL}, cookies=owner
+                "PUT", manuscript, document, headers={"Origin": PUBLIC_URL}, cookies=owner
             )
             saved.append((status, answer))
 
@@ -132,7 +132,7 @@ class RenderSessionUnderOidcTests(HostedHarness):
         headers = {"Origin": f"http://127.0.0.1:{self.port}", "Cookie": self.seen[0][0]}
 
         def revision() -> object:
-            return self.json_request("GET", path, cookies=owner)[1]["revision"]
+            return self.json_request("GET", manuscript, cookies=owner)[1]["revision"]
 
         before = revision()
 
@@ -140,14 +140,6 @@ class RenderSessionUnderOidcTests(HostedHarness):
             status, document, _, _ = self.json_request(method, path, body, headers=headers)
             return status, document
 
-        # A save by the author during the export does not end it.
-        owner = {SESSION_COOKIE: session}
-        path = f"/api/manuscript?world={world}"
-        document = self.json_request("GET", path, cookies=owner)[1]
-        status, saved, _, _ = self.json_request(
-            "PUT", path, document, headers={"Origin": PUBLIC_URL}, cookies=owner
-        )
-        self.assertEqual(status, 200, saved)
         for path in (f"/api/manuscript?world={world}", f"/api/state?world={world}"):
             with self.subTest(read=path):
                 self.assertEqual(ask("GET", path)[0], 200)
