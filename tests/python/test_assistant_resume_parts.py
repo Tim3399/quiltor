@@ -495,8 +495,7 @@ class BoundTests(ResumeTestCase):
         self.addCleanup(limit.stop)
         self.store = AssistantJobStore(self.path)
 
-    def ended(self, owner: str, earlier: str = "", *, whole: bool = False) -> str:
-        """A job that ends with an answer of 2000 characters, and 2000 of parts unless whole."""
+    def running(self, owner: str) -> str:
         self.count += 1
         job, _ = self.store.submit(
             owner_sub=owner,
@@ -507,13 +506,16 @@ class BoundTests(ResumeTestCase):
             engine_kind=WEBLLM,
         )
         present(self.store.claim_next_client())
+        return job["id"]
+
+    def ended(self, owner: str, earlier: str = "", *, whole: bool = False) -> str:
+        """A job that ends with an answer of 2000 characters, and 2000 of parts unless whole."""
+        job = self.running(owner)
         if not whole:
             kept = {"of": "x", "next": 2, "parts": ["ä" * 1000]}
-            self.store.keep_parts(job["id"], {**kept, "from": earlier} if earlier else kept)
-        present(
-            self.store.finish_success(job["id"], {"message": "x" * 2000}, "", keep_parts=not whole)
-        )
-        return job["id"]
+            self.store.keep_parts(job, {**kept, "from": earlier} if earlier else kept)
+        present(self.store.finish_success(job, {"message": "x" * 2000}, "", keep_parts=not whole))
+        return job
 
     def held(self, owner: str) -> tuple[int, list[str]]:
         with closing(sqlite3.connect(self.path)) as database:
@@ -543,6 +545,13 @@ class BoundTests(ResumeTestCase):
                 self.assertGreater(len(left), 1)
                 self.assertEqual(left, jobs[-len(left) :])
         self.assertEqual(self.held("bob")[1], others)
+
+    def test_two_accounts_whose_jobs_end_at_once_are_counted_apart(self):
+        jobs = {owner: [self.ended(owner), self.running(owner)] for owner in ("alice", "bob")}
+        with patch.object(assistant_jobs, "MAX_ENDED_BYTES", 6000):
+            self.store.recover_interrupted()
+        for owner, both in jobs.items():
+            self.assertEqual(self.held(owner)[1], both)
 
     def test_the_answer_that_just_came_stays_whatever_its_size(self):
         with patch.object(assistant_jobs, "MAX_ENDED_BYTES", 100):

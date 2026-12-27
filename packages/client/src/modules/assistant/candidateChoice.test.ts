@@ -107,6 +107,9 @@ describe("candidate choice (T-344)", () => {
     expect(chosen("herr").change(1, AMBIGUOUS)).toMatchObject({ into: { id: "herr" } });
     expect(chosen("herr").change(2, DEPENDENT)).toMatchObject({ relationship: { from: "herr" } });
     expect(chosen("oda").change(1, AMBIGUOUS)).toBeNull();
+    // A candidate that bears the name itself stands there once.
+    world.nodes = [{ ...node, id: "oda", name: "Herr Brandt" }];
+    expect(chosen("").offer(1)).toHaveLength(2);
   });
 });
 
