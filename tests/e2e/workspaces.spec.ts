@@ -1845,6 +1845,8 @@ test("Chapter folders stay hierarchical and usable at compact width", async ({
       .getByRole("menu", { name: /^Aktionen: / })
       .getByRole("menuitem", { name: "Ordner löschen; Inhalte bleiben erhalten" }),
   ).toBeVisible();
+  // The focus stays in the tree, on a neighbour of the row that went (F-N25s1-8).
+  await expect(page.locator("[data-binder-item]:focus")).toHaveCount(1);
   await page.getByRole("menu", { name: /^Aktionen: / }).press("Escape");
 
   const nestedChapter = binder

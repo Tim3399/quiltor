@@ -64,11 +64,7 @@
     overflow: clip;
   }
   .timeline-time-settings-popover .timeline-time-settings-panel {
-    max-height: calc(
-      88dvh -
-      var(--spacing-regular-tight) -
-      var(--spacing-regular-tight) -
-      var(--space-1)
-    );
+    min-height: 0;
+    max-height: none;
   }
 }

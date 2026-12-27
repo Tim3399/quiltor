@@ -130,7 +130,6 @@ export const manuscript = {
   untitledFolder: "Untitled folder",
   folderName: "Folder name",
   renameFolder: "Rename folder",
-  deleteFolder: "Delete folder",
   deleteFolderKeepsContents: "Delete folder; keep its contents",
   expandFolder: "Expand folder",
   collapseFolder: "Collapse folder",
