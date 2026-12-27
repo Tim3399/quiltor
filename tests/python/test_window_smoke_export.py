@@ -57,6 +57,12 @@ PORT: dict[str, Any] = {
 }
 
 
+#: The table of the papers, with one that is only shown: macOS told the paper as it is.
+PAPERS: list[dict[str, Any]] = [
+    {"paper": paper, "told": "by the rule", "status": 200, "sheets": 3, "pages": 3}
+    for paper in ([152.4, 228.6], [148, 210], [139.7, 215.9], [180, 255], [210, 148])
+] + [{"paper": [148, 210], "told": "as it is", "status": 200, "sheets": 3, "pages": 6}]
+
 #: What a start under the enforced policy reports when all is well.
 CLEAN: dict[str, Any] = {
     "policies": ["Content-Security-Policy"],
@@ -106,7 +112,7 @@ def _starts(export: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "kept": False,
         },
         "4-read-again": {**healthy, "origin": USUAL, "value": "kept"},
-        "5-export": {**healthy, **printed, **export},
+        "5-export": {**healthy, **printed, "papers": PAPERS, **export},
         "7-no-ai": {**healthy, **NO_AI},
         "6-reopen": {
             **healthy,
@@ -193,6 +199,19 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
             with self.subTest(pages=pages, sheets=sheets):
                 code, text = self._run("linux", {**kept, "pdfPages": pages, "pdfSheets": sheets})
                 self.assertEqual(code, expected, text)
+
+    def test_every_paper_needs_a_page_for_each_sheet(self):
+        """T-619-F3: the rule holds for every paper the app offers, not for A5 alone."""
+        made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3, "pdfSheets": 3}
+        healthy = {**made, "saveAfter": 200, "whoamiAfter": 200}
+        self.assertEqual(self._run("macos", healthy)[0], 0)
+        for at, row in enumerate(PAPERS[:5]):
+            for wrong in ([], [{**row, "pages": 6}], [{**row, "status": 500}]):
+                with self.subTest(paper=row["paper"], wrong=wrong):
+                    papers = PAPERS[:at] + wrong + PAPERS[at + 1 :]
+                    code, text = self._run("macos", {**healthy, "papers": papers})
+                    self.assertEqual(code, 1, text)
+                    self.assertIn(f"FAIL  E: on {row['paper'][0]} x {row['paper'][1]} mm", text)
 
     def test_what_the_policy_refuses_or_leaves_unsaid_is_red(self):
         """T-277, part 5: a web view that sends no report at all must not look like a clean one."""

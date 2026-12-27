@@ -11,8 +11,11 @@ looks like a small correct decision on its own.
 
 import ast
 import builtins
+import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
@@ -382,6 +385,53 @@ class ContractCompletenessTests(unittest.TestCase):
             ):
                 self.assertTrue(windows.ask_author("Quiltor", {"de": "Text", "en": "text"}))
                 self.assertEqual(dll.user32.MessageBoxW.call_args.args[1:3], (wanted, "Quiltor"))
+
+    def test_on_macos_a_page_message_reaches_our_handler_and_not_pywebviews(self):
+        """T-277-F4: an error in pywebview's handler there ends the app. Stand-ins for pyobjc."""
+
+        class NSObject:
+            @classmethod
+            def alloc(cls):
+                return cls()
+
+            def init(self):
+                return self
+
+        class Hook(list):
+            def __iadd__(self, item):
+                self.append(item)
+                return self
+
+        handlers: dict[str, Any] = {"jsBridge": "pywebview", "browserDelegate": "pywebview"}
+        controller = SimpleNamespace(
+            removeScriptMessageHandlerForName_=handlers.pop,
+            addScriptMessageHandler_name_=lambda handler, name: handlers.update({name: handler}),
+        )
+        view = MagicMock()
+        view.configuration().userContentController.return_value = controller
+        cocoa = SimpleNamespace(BrowserView=SimpleNamespace(instances={}))
+        window = SimpleNamespace(uid="master", events=SimpleNamespace(before_show=Hook()))
+        modules = {
+            "Foundation": SimpleNamespace(NSObject=NSObject),
+            "webview": MagicMock(),
+            "webview.platforms": MagicMock(),
+            "webview.platforms.cocoa": cocoa,
+        }
+        taken: list[object] = []
+
+        self.addCleanup(macos._page_messages.cache_clear)
+        macos._page_messages.cache_clear()
+        with patch.dict(sys.modules, modules):
+            macos.take_page_messages(window, taken.append)
+            (hook,) = window.events.before_show
+            # pywebview builds the window's view only now, before it calls the hook.
+            cocoa.BrowserView.instances["master"] = SimpleNamespace(webview=view)
+            hook()
+        handlers["jsBridge"].userContentController_didReceiveScriptMessage_(
+            controller, SimpleNamespace(body=lambda: "a message")
+        )
+        self.assertEqual(taken, ["a message"])
+        self.assertEqual(handlers["browserDelegate"], "pywebview")
 
     def test_executable_name_differs_only_on_windows(self):
         self.assertEqual(macos.executable_name("llama-server"), "llama-server")
