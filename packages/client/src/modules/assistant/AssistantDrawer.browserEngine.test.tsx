@@ -171,8 +171,8 @@ describe("a stored browser choice survives capabilities that are not there yet (
     expect(api.chat).not.toHaveBeenCalled();
   });
 
-  it("keeps it while only the whoami fallback stands in, which says nothing of clientAi", async () => {
-    const fallback = { multiUser: true, signOut: false, deviceSync: true };
+  it("keeps it while the server has not said, so nothing is known of clientAi", async () => {
+    const fallback = { multiUser: false, signOut: false, deviceSync: true };
     const { store } = renderDrawer({ stored: "webllm", first: fallback });
     await screen.findByRole("radio", { name: "Im Browser" });
     expect(screen.getByRole("radio", { name: "Im Browser" })).toBeChecked();

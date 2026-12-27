@@ -285,13 +285,12 @@ export function App() {
     documentsLoad?.state === "loaded" && documentsLoad.worldId === session.world?.id;
   const workspace = useWorkspaceController();
   const overlays = useOverlayController();
-  const shell = useShellStatus();
   // What this server lets the client offer (T-102); null until known, so nothing
   // sync-only or sign-out flashes up before the answer. The user flags are read again only
   // on an action of the author, such as opening the assistant drawer (D-722).
-  const { instance: capabilities, user: userCapabilities } = useCapabilities(
-    overlays.assistantOpen,
-  );
+  const serverCapabilities = useCapabilities(overlays.assistantOpen);
+  const { instance: capabilities, user: userCapabilities } = serverCapabilities;
+  const shell = useShellStatus(serverCapabilities);
   // Whether a newer version of a family waits for the author's decision (rule 2).
   const isHeld = useCallback(
     (family: DocumentFamily) => pendingLoadsRef.current.includes(family),

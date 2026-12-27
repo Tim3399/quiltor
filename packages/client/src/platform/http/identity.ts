@@ -34,9 +34,6 @@ export function createIdentityHttpGateway(): IdentityGateway {
         sub?: string;
         email?: string;
         name?: string;
-        multiUser?: boolean;
-        /** False on a hosted server, which offers no device sync (D-61). */
-        syncAvailable?: boolean;
       }>("/api/whoami"),
     // Any route resolves `?code=`: the server sets the cookie and bounces to the same path.
     reopen: async (code) => {

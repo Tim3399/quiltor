@@ -69,7 +69,6 @@ def status(handler, request: Request, app) -> None:
             "clientEngines": sorted(CLIENT_ENGINE_KINDS) if app.client_ai else [],
             "installed": app.assistant_installation.is_configured(),
             # False on a hosted server: the operator installs, the client shows no button.
-            "installable": app.installable,
             "chunks": app.story_world.knowledge_chunk_count(manuscript, figures)
             + len(build_storyboard_knowledge(storyboards)),
         }

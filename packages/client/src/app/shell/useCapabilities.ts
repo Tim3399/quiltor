@@ -12,21 +12,13 @@ function fromServer(instance: InstanceCapabilitiesV1): InstanceCapabilities {
   };
 }
 
-// The sources the client read before T-102, for a server without the endpoint.
-async function fromWhoami(): Promise<InstanceCapabilities> {
-  try {
-    const whoami = await quiltorClient.application.identity.current();
-    const multiUser = whoami.ok && whoami.multiUser === true;
-    return { multiUser, signOut: multiUser, deviceSync: whoami.syncAvailable ?? true };
-  } catch {
-    return { multiUser: false, signOut: false, deviceSync: true };
-  }
-}
+// What the page goes by while no server has said: nothing about accounts, and sync as before.
+const UNKNOWN: InstanceCapabilities = { multiUser: false, signOut: false, deviceSync: true };
 
 type Loaded = {
   instance: InstanceCapabilities;
   user: UserCapabilities;
-  /** False while the whoami fallback stands in for the server's answer. */
+  /** False while `UNKNOWN` stands in for the server's answer. */
   known: boolean;
 };
 
@@ -52,32 +44,33 @@ async function load(): Promise<{ loaded: Loaded; error?: unknown }> {
       return { loaded: { instance: fromServer(answer.instance), user: answer.user, known: true } };
     }
   } catch (failure) {
-    // 404 from an older server, or no network: fall back below.
+    // A failed request, or no network: nothing is known yet.
     error = failure;
   }
-  return { loaded: { instance: await fromWhoami(), user: NO_USER, known: false }, error };
+  return { loaded: { instance: UNKNOWN, user: NO_USER, known: false }, error };
 }
 
-// The capabilities are asked again while only the whoami fallback stands in for them: it says
-// nothing about the browser engine, and a stored choice of it must not stay blocked because one
-// request failed (D-T-275-F5). On this timer only while no server was reached; after an answered
-// failure the author's next action asks (F-584s8-1).
+// The capabilities are asked again while the server has not said: a stored choice of the browser
+// engine must not stay blocked because one request failed (D-T-275-F5). On this timer only while
+// no server was reached; after an answered failure the author's next action asks (F-584s8-1).
 export const CAPABILITIES_RETRY_MS = 5000;
 
 /**
  * `instance` is null until the start request is through, and stays as the server first
- * answered it; while the whoami fallback stands in, a re-read replaces it. `user` is read
+ * answered it; while `known` is false, a re-read replaces it. `user` is read
  * again so a premium role granted or withdrawn shows without a reload (T-102 D,
  * F-102-2), and only on an action of the author: when the assistant drawer is
  * opened, and when the window gains focus or becomes visible. No timer asks:
  * every request may refresh the token, so it would keep the OIDC session alive
  * past its idle limit (D-T-102-F1, F-102-8, D-722). Once the instance is known, only a
  * multi-user server has a session and roles to re-read. A 401 or 404 ends re-reading for good; any
- * other failure keeps what was known.
+ * other failure keeps what was known. `refresh` is one such re-read.
  */
 export function useCapabilities(drawerOpen = false): {
   instance: InstanceCapabilities | null;
   user: UserCapabilities;
+  known: boolean;
+  refresh: () => void;
 } {
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [stopped, setStopped] = useState(false);
@@ -159,5 +152,10 @@ export function useCapabilities(drawerOpen = false): {
     };
   }, [rereading, refresh]);
 
-  return { instance: loaded?.instance ?? null, user: loaded?.user ?? NO_USER };
+  return {
+    instance: loaded?.instance ?? null,
+    user: loaded?.user ?? NO_USER,
+    known: loaded?.known ?? false,
+    refresh,
+  };
 }

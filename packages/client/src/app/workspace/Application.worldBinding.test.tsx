@@ -19,7 +19,7 @@ vi.mock("../shell/useShellStatus", () => ({
 vi.mock("../shell/useCapabilities", () => ({
   useCapabilities: () =>
     shell.syncAvailable === null
-      ? { instance: null }
+      ? { instance: null, user: {}, known: false, refresh: vi.fn() }
       : capabilitiesStub({ deviceSync: shell.syncAvailable }),
 }));
 vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
