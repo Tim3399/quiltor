@@ -1,0 +1,1 @@
+import{a as e}from"./manuscriptTree-DVPg8EaP.js";import{n as t}from"./wordCount-CKq_i2NQ.js";var n=1e6,r=1e7,i=n=>e(n).reduce((e,n)=>e+t(n.body),0);function a(e,t){let{writingGoal:n,...r}=e,i=Object.fromEntries(Object.entries({...n,...t}).filter(([,e])=>e!==void 0));return Object.keys(i).length?{...r,writingGoal:i}:r}export{a as i,n,i as r,r as t};
