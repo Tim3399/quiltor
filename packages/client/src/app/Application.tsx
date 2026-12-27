@@ -953,6 +953,13 @@ export function App() {
     endOutcome();
     releaseDocuments({ clear: false, force: true });
   }, [endOutcome, releaseDocuments]);
+  // The documents are let go of already.
+  const leaveWorld = useCallback(() => {
+    setRecoveryFamily(null);
+    overlays.close();
+    overlays.closeAssistant();
+    session.close();
+  }, [overlays.close, overlays.closeAssistant, session.close]);
   const returnToWorldSelection = useCallback(async () => {
     setBlockedAction(null);
     try {
@@ -966,11 +973,8 @@ export function App() {
       setBlockedAction("exitWorldUnsaved");
       return;
     }
-    setRecoveryFamily(null);
-    overlays.close();
-    overlays.closeAssistant();
-    session.close();
-  }, [flushAll, overlays.close, overlays.closeAssistant, releaseDocuments, session.close]);
+    leaveWorld();
+  }, [flushAll, leaveWorld, releaseDocuments]);
   // The preview is gone, so there is nothing to save: release it and open a fresh one.
   const openFreshExample = useCallback(async () => {
     setBlockedAction(null);
@@ -979,20 +983,9 @@ export function App() {
       setBlockedAction(session.previewExpired ? "examplePreviewUnsaved" : "exitWorldSaveFailed");
       return;
     }
-    setRecoveryFamily(null);
-    overlays.close();
-    overlays.closeAssistant();
-    session.close();
+    leaveWorld();
     await session.openExample(locale);
-  }, [
-    locale,
-    overlays.close,
-    overlays.closeAssistant,
-    releaseDocuments,
-    session.close,
-    session.openExample,
-    session.previewExpired,
-  ]);
+  }, [leaveWorld, locale, releaseDocuments, session.openExample, session.previewExpired]);
   const unsavedDocuments = useCallback(
     () =>
       (
