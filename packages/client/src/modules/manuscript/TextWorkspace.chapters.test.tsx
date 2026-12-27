@@ -87,8 +87,10 @@ describe("TextWorkspace chapter binder", () => {
       inspectorOpen: false,
     });
     const garden = within(view.container).getByText("garden");
-    expect(garden.nextElementSibling).toHaveTextContent("Papierkorb");
-    expect(garden.previousElementSibling).toHaveTextContent("Prolog");
+    const sideOf = (text: string) =>
+      garden.compareDocumentPosition(within(view.container).getAllByText(text)[0]);
+    expect(sideOf("Papierkorb")).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(sideOf("Prolog")).toBe(Node.DOCUMENT_POSITION_PRECEDING);
     fireEvent.click(within(view.container).getByRole("button", { name: "Weitere Aktionen" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Schreibgarten" }));
     expect(onOpenGarden).toHaveBeenCalledOnce();

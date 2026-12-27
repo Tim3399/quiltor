@@ -76,8 +76,8 @@ export function ChapterBinder({
         chapterActions={chapterActions}
         chapterFilter={chapterFilter}
         onChapterFilter={onChapterFilter}
+        garden={garden}
       />
-      {garden}
       {onOpenTrash && (
         <Button
           className="chapter-binder__trash"
