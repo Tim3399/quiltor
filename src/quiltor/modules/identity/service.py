@@ -81,11 +81,6 @@ class Identity:
     def __init__(self, sessions: IdentityGateway, render_tokens: RenderTokenStore) -> None:
         self.auth = sessions
         self._render_tokens = render_tokens
-        # Session ids that a render token redeemed into, with their world. Only
-        # these may write from the render's own loopback origin on a hosted
-        # server (T-370); every other session keeps the public-origin check.
-        self._render_sessions: dict[str, str] = {}
-        self._render_sessions_lock = threading.Lock()
 
     @property
     def render_tokens(self) -> RenderTokenStore:
@@ -97,29 +92,10 @@ class Identity:
     def redeem_render_token(self, token: str) -> str | None:
         return self._render_tokens.redeem(token)
 
-    def _remember_render_session(self, session_id: str, world_id: str) -> None:
-        with self._render_sessions_lock:
-            known = list(self._render_sessions)
-        gone = [key for key in known if self.auth.get_session(key) is None]
-        with self._render_sessions_lock:
-            for key in gone:
-                self._render_sessions.pop(key, None)
-            self._render_sessions[session_id] = world_id
-
     def is_render_session(self, session_id: str | None) -> bool:
         """Whether this cookie value is a live session a render token redeemed into."""
-        return self.render_world(session_id) is not None
-
-    def render_world(self, session_id: str | None) -> str | None:
-        """The one world a render session may read; None for every other session (T-555).
-
-        No time limit of its own: the session store alone ends a render session, and as long
-        as it accepts one, the limit holds.
-        """
-        if not session_id:
-            return None
-        with self._render_sessions_lock:
-            return self._render_sessions.get(session_id)
+        session = self.auth.get_session(session_id)
+        return session is not None and session.render_world is not None
 
     def is_premium(self, session: auth.SessionData) -> bool:
         """Whether this session may use the server-side assistant."""
@@ -150,14 +126,20 @@ class Identity:
         # exists so the headless render can act as the requesting user for the
         # one page load it needs.
         ttl = self._render_tokens.ttl_seconds
-        session_id = self.auth.create_session(sub, "", "", ttl=ttl)
-        self._remember_render_session(session_id, world_id)
+        # Only such a session may write from the render's own loopback origin on a hosted
+        # server (T-370), and it may read this one world (T-555). No time limit of its own:
+        # the session store alone ends it.
+        session_id = self.auth.create_session(sub, "", "", ttl=ttl, render_world=world_id)
         queue_session_cookie(handler, session_id, max_age=ttl)
         return self.auth.get_session(session_id)
 
     def resolve_passive(self, handler) -> auth.SessionData | None:
         """The session for a route that must not keep a login alive (T-584)."""
         return self.resolve(handler)
+
+    def resolve_unspent(self, handler) -> auth.SessionData | None:
+        """The session for a HEAD: no token or code is redeemed, nothing renewed or set."""
+        return self.auth.get_session(handler.get_cookie(SESSION_COOKIE))
 
     def keep_signed_in(self, handler) -> None:
         """Hand the request's own proof of identity back, where a render may have cost it."""
@@ -360,6 +342,12 @@ class LocalIdentity(Identity):
             # happens to visit from posting to us.
             return self._master_session(handler)
         return None
+
+    def resolve_unspent(self, handler) -> auth.SessionData | None:
+        session = super().resolve_unspent(handler)
+        if session is None and self.trust_loopback and handler.server_bound_to_loopback():
+            return self.auth.owner_session(self.master_sub)[1]
+        return session
 
     def _spend_presented_code(self, handler) -> None:
         """A code that arrives with a live session is spent all the same (F-460s1-2).

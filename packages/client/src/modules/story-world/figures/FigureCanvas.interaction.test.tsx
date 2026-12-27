@@ -86,7 +86,6 @@ const node: FigureFlowNode = {
     figure: { id: "ada", x: 0, y: 0, name: "Ada", type: "person" },
     deceased: false,
     guests: [],
-    zoomTier: "detail",
   },
 };
 
@@ -96,6 +95,7 @@ function controller(edges: Edge[] = []): FigureCanvasController {
     edges,
     zoomTier: "detail",
     nodeZoom: createBoardZoom(),
+    fitViewOptions: { padding: 0.1 },
     snapToGrid: true,
     gridOverride: false,
     setSnapToGrid: vi.fn(),

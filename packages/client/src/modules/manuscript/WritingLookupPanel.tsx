@@ -99,14 +99,17 @@ export function WritingLookupPanel({
   onApplyValue,
 }: WritingLookupPanelProps) {
   const { t, locale } = useI18n();
-  // Tied to the results it was copied from: a new search does not stand under the message.
-  const [failedCopy, setFailedCopy] = useState<WritingAssistanceLookupResult[] | null>(null);
+  // Tied to the tool and results it was copied from: a new search or another tool drops it.
+  const [failedCopy, setFailedCopy] = useState<{
+    tool: typeof selectionTool;
+    results: WritingAssistanceLookupResult[];
+  } | null>(null);
   const copyValue = async (value: string) => {
     try {
       await quiltorClient.platform.clipboard.writeText(value);
       setFailedCopy(null);
     } catch {
-      setFailedCopy(results);
+      setFailedCopy({ tool: selectionTool, results });
     }
   };
   const capabilities = useInstanceCapabilities();
@@ -240,7 +243,9 @@ export function WritingLookupPanel({
               <p className="writing-apply-hint" role="status">
                 {replaceTarget ? t("valueReplacesSelection") : t("valueInsertsAtCursor")}
               </p>
-              {failedCopy === results && <Alert tone="danger">{t("writingCopyFailed")}</Alert>}
+              {failedCopy?.results === results && failedCopy.tool === selectionTool && (
+                <Alert tone="danger">{t("writingCopyFailed")}</Alert>
+              )}
               {results.map((result) => (
                 <article key={`${result.source}-${result.lemma}-${result.values.join("|")}`}>
                   <header>

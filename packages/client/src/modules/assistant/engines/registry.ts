@@ -10,10 +10,16 @@ import type { AssistantEngineWire, ClientEngineExecutor, ClientEngineKind } from
  */
 export type ClientEngineSlot = {
   executor: ClientEngineExecutor;
+  /** For a job an earlier page left open, where that differs: nobody asked this page for it. */
+  resumeExecutor?: ClientEngineExecutor;
   wire(): AssistantEngineWire;
   Panel?: ComponentType;
   /** Whether a job on this engine waits for the GPU right now, as a store to subscribe to. */
   waiting?: { subscribe(listener: () => void): () => void; get(): boolean };
+  /** Whether the engine has nothing to answer with until the author does something (T-288). */
+  unready?: { subscribe(listener: () => void): () => void; get(): boolean };
+  /** True while the model is being fetched. */
+  downloading?: { subscribe(listener: () => void): () => void; get(): boolean };
 };
 
 export type ClientEngineSlots = Partial<Record<ClientEngineKind, ClientEngineSlot>>;

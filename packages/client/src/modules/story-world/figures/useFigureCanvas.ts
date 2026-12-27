@@ -2,6 +2,7 @@ import {
   applyNodeChanges,
   type Connection,
   type Edge,
+  type FitViewOptions,
   type NodeChange,
   type ReactFlowInstance,
   useUpdateNodeInternals,
@@ -11,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
+import { useCornerFitOptions } from "../../graph";
 import { type BoardZoom, createBoardZoom, roundedBoardZoom } from "../boardZoom";
 import type { FigureKind, FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
@@ -22,6 +24,7 @@ import {
   createJourneyFlowEdges,
   createRelationshipFlowEdges,
 } from "./figureCanvasModel";
+import { figureCardsAtZoom } from "./figureCardsAtZoom";
 import { FIGURE_ELEMENT_TYPES } from "./figureTypes";
 import { presenceByPlace } from "./presence";
 import {
@@ -33,6 +36,10 @@ import {
   type SemanticZoomTier,
   semanticZoomTier,
 } from "./relationships";
+
+/** The room round the first view: React Flow's own. Round a tidied-up board it is larger. */
+const FIT_PADDING = 0.1;
+const ALIGNED_PADDING = 0.2;
 
 export type UseFigureCanvasOptions = {
   state: FigureState;
@@ -57,6 +64,8 @@ export type FigureCanvasController = {
   zoomTier: SemanticZoomTier;
   /** The zoom the cards are sized for; the tier above is read from it (T-372). */
   nodeZoom: BoardZoom;
+  /** The first view and the dock's fit button: no card lies under the minimap (T-684). */
+  fitViewOptions: FitViewOptions;
   snapToGrid: boolean;
   gridOverride: boolean;
   setSnapToGrid: (value: boolean | ((current: boolean) => boolean)) => void;
@@ -96,6 +105,8 @@ export function useFigureCanvas({
   const [nodeZoom] = useState(createBoardZoom);
   const flow = useRef<ReactFlowInstance<FigureFlowNode, Edge> | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
+  const cornerFitOptions = useCornerFitOptions(figureCardsAtZoom);
+  const fitViewOptions = useMemo(() => cornerFitOptions(FIT_PADDING), [cornerFitOptions]);
   // Writable: commitNodePosition and alignAllNodes move it ahead to the value they hand to
   // onChange, so a second change before the next commit builds on the first.
   const latestStateRef = useLatest(state);
@@ -119,13 +130,11 @@ export function useFigureCanvas({
     () => presenceByPlace(state.nodes, presence, timeline, activeMomentId),
     [state.nodes, presence, timeline, activeMomentId],
   );
-  // The cards never get the zoom: the surface carries it as CSS variables, written from the
-  // board's own zoom (nodeZoom), so a step of the wheel inside a tier renders neither a card
-  // nor the board (T-372).
-  const derivedNodes = useMemo(
-    () => createFigureFlowNodes(state.nodes, zoomTier),
-    [state.nodes, zoomTier],
-  );
+  // The nodes know neither the zoom nor its tier. The surface carries the zoom as CSS variables,
+  // written from the board's own zoom (nodeZoom), so a step of the wheel inside a tier renders
+  // neither a card nor the board (T-372). The tier reaches the cards through the canvas: a new
+  // tier keeps these nodes, their measured sizes and the edges between them (T-393).
+  const derivedNodes = useMemo(() => createFigureFlowNodes(state.nodes), [state.nodes]);
   // Read only, by the derivedNodes effect below.
   const nodeContextRef = useLatest({ timeline, activeMomentId, guestsByPlace });
   const [nodes, setFlowNodes] = useState<FigureFlowNode[]>(() =>
@@ -287,9 +296,9 @@ export function useFigureCanvas({
       updateNodeInternals(next.nodes.map((node) => node.id));
       // Tidying up can push cards out of the viewport. Whoever arranges wants to see the
       // result, so the viewport follows the new arrangement.
-      flow.current?.fitView({ duration: 350, padding: 0.2 });
+      flow.current?.fitView(cornerFitOptions(ALIGNED_PADDING, { duration: 350 }));
     });
-  }, [onChange, updateNodeInternals]);
+  }, [cornerFitOptions, onChange, updateNodeInternals]);
   const addNode = useCallback(
     (kind: FigureKind) => {
       const center = flow.current?.screenToFlowPosition({
@@ -336,6 +345,7 @@ export function useFigureCanvas({
     edges,
     zoomTier,
     nodeZoom,
+    fitViewOptions,
     snapToGrid,
     gridOverride,
     setSnapToGrid,

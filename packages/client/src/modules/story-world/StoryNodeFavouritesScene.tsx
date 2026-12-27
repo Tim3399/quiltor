@@ -68,7 +68,7 @@ function SceneNode({ data }: NodeProps<FigureFlowNode>) {
   const item = data.figure;
   return (
     <StoryNodeCard
-      zoomTier={data.zoomTier}
+      zoomTier="overview"
       viewportZoom={ZOOM}
       kind={item.type || "person"}
       important={!!item.important}
@@ -98,7 +98,7 @@ export function StoryNodeFavouritesScene({ theme }: { theme: "light" | "dark" })
     document.documentElement.style.colorScheme = theme;
   }, [theme]);
   // Favourites first: see the note above.
-  const nodes = createFigureFlowNodes([...FAVOURITES, ...ORDINARY], "overview");
+  const nodes = createFigureFlowNodes([...FAVOURITES, ...ORDINARY]);
   return (
     <main
       className="design-story-page"

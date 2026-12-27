@@ -4,6 +4,7 @@ import {
   Button,
   Checkbox,
   Disclosure,
+  FieldHelp,
   IconButton,
   Select,
   SidePanelBody,
@@ -247,67 +248,98 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
             step={0.25}
             onChange={(fontSizePt) => patch({ fontSizePt })}
           />
-          <NumberSetting
-            label={t("lineHeight")}
-            value={settings.lineHeight}
-            min={1}
-            max={3}
-            step={0.05}
-            onChange={(lineHeight) => patch({ lineHeight })}
-          />
-          <Select
-            label={t("textAlignment")}
-            value={settings.alignment}
-            onChange={(event) =>
-              patch({ alignment: event.target.value as BookLayoutSettings["alignment"] })
-            }
+          <FieldHelp label={t("fieldHelp", { field: t("lineHeight") })} text={t("lineHeightHelp")}>
+            <NumberSetting
+              label={t("lineHeight")}
+              value={settings.lineHeight}
+              min={1}
+              max={3}
+              step={0.05}
+              onChange={(lineHeight) => patch({ lineHeight })}
+            />
+          </FieldHelp>
+          <FieldHelp
+            label={t("fieldHelp", { field: t("textAlignment") })}
+            text={t("textAlignmentHelp")}
           >
-            <option value="justify">{t("alignmentJustify")}</option>
-            <option value="left">{t("alignmentLeft")}</option>
-          </Select>
-          <Toggle
-            label={t("hyphenation")}
-            checked={settings.hyphenation}
-            onChange={(hyphenation) => patch({ hyphenation })}
-          />
-          <Toggle
-            label={t("firstLineIndent")}
-            checked={settings.firstLineIndent}
-            onChange={(firstLineIndent) => patch({ firstLineIndent })}
-          />
-          <NumberSetting
-            label={t("firstLineIndentEm")}
-            value={settings.firstLineIndentEm}
-            min={0}
-            max={5}
-            step={0.05}
-            disabled={!settings.firstLineIndent}
-            onChange={(firstLineIndentEm) => patch({ firstLineIndentEm })}
-          />
-          <NumberSetting
-            label={t("paragraphSpacingEm")}
-            value={settings.paragraphSpacingEm}
-            min={0}
-            max={5}
-            step={0.05}
-            onChange={(paragraphSpacingEm) => patch({ paragraphSpacingEm })}
-          />
-          <NumberSetting
-            label={t("widows")}
-            value={settings.widows}
-            min={1}
-            max={10}
-            step={1}
-            onChange={(widows) => patch({ widows })}
-          />
-          <NumberSetting
-            label={t("orphans")}
-            value={settings.orphans}
-            min={1}
-            max={10}
-            step={1}
-            onChange={(orphans) => patch({ orphans })}
-          />
+            <Select
+              label={t("textAlignment")}
+              value={settings.alignment}
+              onChange={(event) =>
+                patch({ alignment: event.target.value as BookLayoutSettings["alignment"] })
+              }
+            >
+              <option value="justify">{t("alignmentJustify")}</option>
+              <option value="left">{t("alignmentLeft")}</option>
+            </Select>
+          </FieldHelp>
+          <FieldHelp
+            label={t("fieldHelp", { field: t("hyphenation") })}
+            text={t("hyphenationHelp")}
+          >
+            <Toggle
+              label={t("hyphenation")}
+              checked={settings.hyphenation}
+              onChange={(hyphenation) => patch({ hyphenation })}
+            />
+          </FieldHelp>
+          <FieldHelp
+            label={t("fieldHelp", { field: t("firstLineIndent") })}
+            text={t("firstLineIndentHelp")}
+          >
+            <Toggle
+              label={t("firstLineIndent")}
+              checked={settings.firstLineIndent}
+              onChange={(firstLineIndent) => patch({ firstLineIndent })}
+            />
+          </FieldHelp>
+          <FieldHelp
+            label={t("fieldHelp", { field: t("firstLineIndentEm") })}
+            text={t("firstLineIndentEmHelp")}
+          >
+            <NumberSetting
+              label={t("firstLineIndentEm")}
+              value={settings.firstLineIndentEm}
+              min={0}
+              max={5}
+              step={0.05}
+              disabled={!settings.firstLineIndent}
+              onChange={(firstLineIndentEm) => patch({ firstLineIndentEm })}
+            />
+          </FieldHelp>
+          <FieldHelp
+            label={t("fieldHelp", { field: t("paragraphSpacingEm") })}
+            text={t("paragraphSpacingEmHelp")}
+          >
+            <NumberSetting
+              label={t("paragraphSpacingEm")}
+              value={settings.paragraphSpacingEm}
+              min={0}
+              max={5}
+              step={0.05}
+              onChange={(paragraphSpacingEm) => patch({ paragraphSpacingEm })}
+            />
+          </FieldHelp>
+          <FieldHelp label={t("fieldHelp", { field: t("widows") })} text={t("widowsHelp")}>
+            <NumberSetting
+              label={t("widows")}
+              value={settings.widows}
+              min={1}
+              max={10}
+              step={1}
+              onChange={(widows) => patch({ widows })}
+            />
+          </FieldHelp>
+          <FieldHelp label={t("fieldHelp", { field: t("orphans") })} text={t("orphansHelp")}>
+            <NumberSetting
+              label={t("orphans")}
+              value={settings.orphans}
+              min={1}
+              max={10}
+              step={1}
+              onChange={(orphans) => patch({ orphans })}
+            />
+          </FieldHelp>
         </Disclosure>
 
         <Disclosure summary={t("chapterLayout")}>

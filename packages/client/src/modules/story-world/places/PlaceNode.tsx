@@ -1,4 +1,4 @@
-import { Handle, type Node, type NodeProps, Position } from "@xyflow/react";
+import type { Node, NodeProps } from "@xyflow/react";
 import {
   ChevronsDownUp,
   ChevronsUpDown,
@@ -14,6 +14,7 @@ import { useI18n } from "../../../i18n";
 import type { SemanticZoomTier } from "../figures/relationships";
 import type { FigureNode } from "../model";
 import { StoryNodeCard, StoryNodeIdentity } from "../StoryNodeCard";
+import { PlaceAnchors } from "./PlaceAnchors";
 import { usePlaceMapVisualClip } from "./PlaceMapFrameContext";
 import { hasMapSize, type LevelRect } from "./placeLevels";
 import "./PlaceNode.css";
@@ -130,20 +131,7 @@ export function PlaceNode({
           } as CSSProperties
         }
       >
-        <Handle
-          id="place-anchor"
-          type="target"
-          position={Position.Top}
-          isConnectable={false}
-          className="place-coordinate-handle place-node-pin__handle"
-        />
-        <Handle
-          id="place-anchor"
-          type="source"
-          position={Position.Bottom}
-          isConnectable={false}
-          className="place-coordinate-handle place-node-pin__handle"
-        />
+        <PlaceAnchors className="place-node-pin__handle" />
         <MapPin className="place-node-pin__mark" aria-hidden="true" />
         <span className="place-node-pin__tip" aria-hidden="true" />
         <div className="place-node-pin__label">
@@ -207,22 +195,7 @@ export function PlaceNode({
         setDisplayTransition((current) => (current === "card" ? null : current));
       }}
     >
-      <Handle
-        id="place-anchor"
-        type="target"
-        position={Position.Top}
-        isConnectable={false}
-        className="place-coordinate-handle"
-        style={placeCoordinateHandleStyle}
-      />
-      <Handle
-        id="place-anchor"
-        type="source"
-        position={Position.Bottom}
-        isConnectable={false}
-        className="place-coordinate-handle"
-        style={placeCoordinateHandleStyle}
-      />
+      <PlaceAnchors style={placeCoordinateHandleStyle} />
       <StoryNodeCard
         zoomTier={data.zoomTier}
         viewportZoom={data.zoom}

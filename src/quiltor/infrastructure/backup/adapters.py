@@ -159,8 +159,8 @@ class OidcBackupLoginGateway:
     def status(self, endpoint: str) -> dict[str, Any]:
         return self._runtime.status(endpoint)
 
-    def begin(self, endpoint: str, redirect_uri: str) -> str:
-        return self._runtime.begin(endpoint, redirect_uri)
+    def begin(self, endpoint: str, redirect_uri: str, ui_locale: str | None = None) -> str:
+        return self._runtime.begin(endpoint, redirect_uri, ui_locale)
 
     def sign_out(self, endpoint: str) -> None:
         try:

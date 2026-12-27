@@ -1,6 +1,7 @@
 """Read-only local version-history application slice."""
 
 from quiltor.application.history.errors import (
+    HistoryComparisonBusy,
     HistoryRequestInvalid,
     HistoryRevisionNotFound,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "ChapterTimelineInputs",
     "DiffFile",
     "DiffInputs",
+    "HistoryComparisonBusy",
     "HistoryContext",
     "HistoryReader",
     "HistoryRequestInvalid",

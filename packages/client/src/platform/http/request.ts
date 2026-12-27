@@ -1,8 +1,11 @@
 import type { ApplicationErrorCategory } from "../../shared";
 import { ApplicationGatewayError, NetworkFailure } from "../application";
+import { askAgainWhileExporting } from "./askAgain";
 import { currentMessages } from "./locale";
 
 export { newRequestKey } from "../application/requestKeys";
+
+export const BOOK_PDF_PATH = "/api/book.pdf";
 
 export type HttpApplicationState = {
   activeWorldId: string;
@@ -65,7 +68,7 @@ export function applicationCodeForHttpStatus(
   if (status === 403) return "forbidden";
   if (status === 404) return "not_found";
   if (status === 409) return "conflict";
-  if (status === 400 || status === 422) return "invalid_request";
+  if (status === 400 || status === 422 || status === 428) return "invalid_request";
   if (status != null && status >= 500) return "unavailable";
   return "unknown";
 }
@@ -106,6 +109,7 @@ function localizedStructuredErrorMessage(
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1) return undefined;
     return messages.errorAssistantTooManyJobs.replace("{limit}", String(limit));
   }
+  if (code === "document.revision_required") return messages.errorRevisionRequired;
   if (code === "storage.read_only") return messages.errorStorageReadOnly;
   if (code === "cloud.quota_exceeded") return messages.cloudQuotaExceeded;
   if (code === "cloud.read_only") return messages.cloudReadOnly;
@@ -115,6 +119,7 @@ function localizedStructuredErrorMessage(
     return messages.cloudStaleComparison;
   if (code === "storage.full") return messages.errorStorageFull;
   if (code === "pdf.render_busy") return messages.errorPdfRenderBusy;
+  if (code === "history.comparison_busy") return messages.errorHistoryComparisonBusy;
   if (code === "server.storage_low") return messages.errorServerStorageLow;
   if (code === "storage.locked") return messages.errorStorageLocked;
   if (code === "storage.unavailable") return messages.errorStorageUnavailable;
@@ -162,7 +167,9 @@ function localizedStructuredErrorMessage(
     return messages.errorManuscriptImportLimitExceeded;
   if (code === "manuscript_import.unsupported_content")
     return messages.errorManuscriptImportUnsupportedContent;
-  if (code === "manuscript_import.tracked_move") return messages.errorManuscriptImportTrackedMove;
+  if (code === "manuscript_import.tracked_changes") {
+    return messages.errorManuscriptImportTrackedChanges;
+  }
   if (code === "manuscript_import.invalid_selection")
     return messages.errorManuscriptImportInvalidSelection;
   if (code === "manuscript_import.preview_mismatch")
@@ -271,6 +278,24 @@ export async function readJson(response: Response): Promise<unknown> {
   return response.json().catch(() => null);
 }
 
+/** `readJson` that tells of every piece of the body as it arrives. */
+async function readJsonInPieces(response: Response, onPiece: () => void): Promise<unknown> {
+  if (!response.body) return readJson(response);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return JSON.parse(text + decoder.decode());
+      onPiece();
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return null;
+  }
+}
+
 /** Serialize before delegating, preserving synchronous JSON serialization errors. */
 export function postJson<T>(
   url: string,
@@ -287,9 +312,20 @@ export function postJson<T>(
   return requestJson<T>(url, init);
 }
 
-/** Small shared HTTP boundary. Port-specific decoders remain with their owning adapter. */
-export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  return decodedJson<T>(await fetchOrFail(url, { cache: "no-store", ...init }));
+/**
+ * Small shared HTTP boundary. Port-specific decoders remain with their owning adapter.
+ * `onArriving` is told when the answer begins and of every piece of it.
+ */
+export async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  onArriving?: () => void,
+): Promise<T> {
+  const response = await fetchOrFail(url, { cache: "no-store", ...init });
+  onArriving?.();
+  const data = await (onArriving ? readJsonInPieces(response, onArriving) : readJson(response));
+  if (!response.ok) throw httpResponseError(response, data);
+  return data as T;
 }
 
 /** A TypeError of the network call itself becomes a `NetworkFailure`; an abort passes as it is. */
@@ -309,16 +345,12 @@ async function orNetworkFailure<T>(call: () => Promise<T>): Promise<T> {
  * `NetworkFailure` (T-425). `networkCalls.test.ts` names the few calls that may go without it.
  */
 export function fetchOrFail(input: string, init?: RequestInit): Promise<Response> {
-  return orNetworkFailure(() => fetch(input, init));
+  const call = () => orNetworkFailure(() => fetch(input, init));
+  // The export's own refusal is its answer.
+  return input === BOOK_PDF_PATH ? call() : askAgainWhileExporting(call, init?.signal);
 }
 
 /** The body of a download; a connection lost on the way is a `NetworkFailure` as well. */
 export function readBlob(response: Response): Promise<Blob> {
   return orNetworkFailure(() => response.blob());
-}
-
-async function decodedJson<T>(response: Response): Promise<T> {
-  const data = await readJson(response);
-  if (!response.ok) throw httpResponseError(response, data);
-  return data as T;
 }

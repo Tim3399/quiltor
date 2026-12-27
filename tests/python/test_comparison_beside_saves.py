@@ -14,7 +14,6 @@ from urllib.parse import quote
 import _isolation  # noqa: F401
 
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
-from quiltor.infrastructure.persistence.sqlite import config
 from tests.python.test_example_world_preview import _Server
 
 WAIT = 30
@@ -54,7 +53,6 @@ class ComparisonBesideSaves(unittest.TestCase):
         root = Path(temporary.name).resolve()
         self.server = _Server(root)
         self.addCleanup(self.server.close)
-        self.paths = config.SQLitePaths.from_data_directory(root)
         self.threads: list[threading.Thread] = []
         self.addCleanup(self._join)
         status, answer, _ = self.server.json(
@@ -126,13 +124,12 @@ class ComparisonBesideSaves(unittest.TestCase):
         self.assertIn("Zweite", box[1]["diff"])
         self.assertNotIn("Dritte", box[1]["diff"])
 
-    def test_two_comparisons_run_at_once_and_a_third_waits_without_blocking_saves(self) -> None:
+    def test_an_account_compares_once_at_a_time_and_saves_go_on(self) -> None:
         held = Held(self, "_render")
-        boxes = [self._compare(), self._compare()]
-        for _ in boxes:
-            self.assertTrue(held.entered.acquire(timeout=WAIT))
+        boxes = [self._compare()]
+        self.assertTrue(held.entered.acquire(timeout=WAIT))
         boxes.append(self._compare())
-        self.assertFalse(held.entered.acquire(timeout=1), "a third comparison rendered")
+        self.assertFalse(held.entered.acquire(timeout=1), "a second comparison rendered")
 
         self.assertTrue(self._keep_version("zwei")["created"])
         self._save("Dritte Fassung.", "Bleibt gleich.")
@@ -140,9 +137,26 @@ class ComparisonBesideSaves(unittest.TestCase):
 
         held.release.set()
         self._join()
-        self.assertEqual([200, 200, 200], [box[0] for box in boxes])
+        self.assertEqual([200, 200], [box[0] for box in boxes])
+
+    def test_a_comparison_that_waited_too_long_is_told_so(self) -> None:
+        held = Held(self, "_render")
+        first = self._compare()
+        self.assertTrue(held.entered.acquire(timeout=WAIT))
+        with patch.object(self.server.application.application.history._comparisons, "_wait", 0.1):
+            status, answer, _ = self.server.json(
+                "GET", f"/api/history/diff?ref=WORK&world={self.world}"
+            )
+        self.assertEqual(503, status, answer)
+        self.assertEqual("history.comparison_busy", answer["error"]["code"])
+        self.assertTrue(answer["error"]["retryable"])
+        held.release.set()
+        self._join()
+        self.assertEqual(200, first[0], first)
 
     def test_a_version_reads_the_world_once(self) -> None:
+        # The ordinary case. A world whose mirrors had a refused name is read a second time,
+        # after they were written anew (N3-F2).
         real = SnapshotStore._collect
         for changed in (True, False):
             with self.subTest(changed=changed):
@@ -239,14 +253,14 @@ class ComparisonBesideSaves(unittest.TestCase):
                 self.assertEqual(200, box[0], box)
                 self.assertTrue(expected(box[1]), box[1])
 
-    def test_chapter_history_shares_the_two_slots(self) -> None:
+    def test_chapter_history_shares_the_place_of_the_account(self) -> None:
         held = Held(self, "_chapter_record")
         rendering = Held(self, "_render")
-        boxes = [self._compare(), self._ask("chapter-comparison?chapterId=a")]
+        boxes = [self._compare()]
         self.assertTrue(rendering.entered.acquire(timeout=WAIT))
-        self.assertTrue(held.entered.acquire(timeout=WAIT))
+        boxes.append(self._ask("chapter-comparison?chapterId=a"))
         boxes.append(self._ask("chapter-timeline?chapterId=a"))
-        self.assertFalse(held.entered.acquire(timeout=1), "a third request read versions")
+        self.assertFalse(held.entered.acquire(timeout=1), "a second request read versions")
         self._save("Dritte Fassung.", "Bleibt gleich.")
         self.assertFalse(held.expired or rendering.expired, "the save waited for a request")
 

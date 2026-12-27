@@ -78,6 +78,10 @@ function FigureWorkspaceInner({
   const { locale, t } = useI18n();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  // The entry of the figure's list that opened a relationship: the relationship's panel takes the
+  // focus and hands it back there. A new object per opening, so the same entry works twice.
+  const [openedFrom, setOpenedFrom] = useState<{ entry: HTMLElement } | null>(null);
+  const edgePanelRef = useRef<HTMLElement>(null);
   const [connecting, setConnecting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [relationshipsVisible, setRelationshipsVisible] = useState(true);
@@ -111,6 +115,16 @@ function FigureWorkspaceInner({
     setSelectedId(id);
     setSelectedEdgeId(null);
   }, []);
+  const edgePanelOpen = Boolean(visibleSelectedEdge);
+  if (openedFrom && !edgePanelOpen) setOpenedFrom(null);
+  useEffect(() => {
+    if (!openedFrom) return;
+    edgePanelRef.current?.focus();
+    return () => {
+      // The focus went with the panel. Anywhere else it was put there on purpose and stays.
+      if (document.activeElement === document.body) openedFrom.entry.focus();
+    };
+  }, [openedFrom]);
   const closeNodeMenu = useCallback(() => setNodeMenu(null), []);
   // Stable, because the board places every edge label again when it changes: an inline
   // handler did that on every zoom step and handed React Flow all edges anew (T-372).
@@ -334,6 +348,7 @@ function FigureWorkspaceInner({
               selectedEdge && visibleSelectedEdge && selectedEdgeLabel ? (
                 <Panel position="top-right" className="graph-edge-inspector-panel">
                   <GraphEdgeInspector
+                    panelRef={edgePanelRef}
                     sourceLabel={
                       state.nodes.find((node) => node.id === visibleSelectedEdge.from)?.name ??
                       t("unknown")
@@ -393,7 +408,9 @@ function FigureWorkspaceInner({
         </div>
         {inspectorOpen && (
           <SidePanel
-            className={`figure-inspector ${selected ? "has-selection" : ""}`}
+            className={`figure-inspector ${selected ? "has-selection" : ""}${
+              openedFrom && edgePanelOpen ? " is-behind-relationship" : ""
+            }`}
             label={t("figureInspectorLabel")}
             width="fill"
           >
@@ -426,6 +443,11 @@ function FigureWorkspaceInner({
                 onPatch={(patch) => patchNode(selected.id, patch)}
                 onState={onChange}
                 onDelete={() => setConfirmDelete(true)}
+                onOpenEdge={(id, entry) => {
+                  setRelationshipsVisible(true);
+                  setSelectedEdgeId(id);
+                  setOpenedFrom({ entry });
+                }}
                 onSelectMoment={(id) => {
                   setPlaying(false);
                   setActiveMomentId(id);

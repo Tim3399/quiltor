@@ -292,6 +292,7 @@ describe("HTTP application errors", () => {
     ["world.quota", "Lösche eine Welt und leere den Papierkorb"],
     ["server.busy", "Der Server ist gerade ausgelastet. Versuche es gleich erneut."],
     ["pdf.render_busy", "Gerade entstehen zu viele Buch-PDFs."],
+    ["history.comparison_busy", "Gerade laufen noch andere Vergleiche."],
     ["world.preview_quota", "Es sind schon zu viele unveränderte Beispielwelten offen."],
     ["server.storage_low", "Auf diesem Server kann gerade nichts Neues angelegt werden"],
   ])("gives %s a concrete recovery message", async (code, messageStart) => {
@@ -309,6 +310,26 @@ describe("HTTP application errors", () => {
       code,
       category: "unavailable",
       message: expect.stringContaining(messageStart),
+    });
+  });
+
+  it("tells the author how to keep the text of a save the server cannot place (T-556)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(
+            JSON.stringify({ error: { code: "document.revision_required", retryable: false } }),
+            { status: 428, headers: { "Content-Type": "application/json" } },
+          ),
+        ),
+    );
+
+    await expect(requestJson("/api/manuscript")).rejects.toMatchObject({
+      code: "document.revision_required",
+      category: "invalid_request",
+      message: expect.stringMatching(/nicht gespeichert.*„Entwurf retten“/),
     });
   });
 

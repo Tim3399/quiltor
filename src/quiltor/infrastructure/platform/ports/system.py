@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Literal, Protocol, runtime_checkable
+from typing import BinaryIO, Literal, Protocol, runtime_checkable
 
 from quiltor.infrastructure.platform.ports.directories import AppDirectories
 from quiltor.infrastructure.platform.ports.process_locks import ProcessLocks
@@ -13,10 +14,26 @@ from quiltor.infrastructure.platform.ports.process_locks import ProcessLocks
 Refusal = Literal["holder", "rights", "nobody"]
 
 
+class HeldDirectory(Protocol):
+    """A folder that stays the one that was looked at while files are written in it."""
+
+    def open(self, name: str, mode: Literal["r+b", "a+b"]) -> BinaryIO:
+        """The file `name` in it, to read and write; an empty one is made where there is none."""
+        ...
+
+    def put(self, name: str, payload: bytes, *, prefix: str) -> None:
+        """Make `payload` the content of `name` in one step, on disk before it gets the name.
+
+        `prefix` names the file it is written to first, which is gone again if this fails.
+        """
+        ...
+
+
 @runtime_checkable
 class SystemAdapter(Protocol):
     TRAY_SUPPORTS_BACKGROUND_THREAD: bool
     RENAME_REFUSES_EXISTING_TARGET: bool
+    MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS: bool
 
     def app_directories(self) -> AppDirectories: ...
 
@@ -44,6 +61,15 @@ class SystemAdapter(Protocol):
 
     def machine_arch(self) -> str: ...
 
+    def hold_directory_no_follow(self, path: Path) -> AbstractContextManager[HeldDirectory]:
+        """Make `path` and its missing parents, and hold it to write in.
+
+        Where `MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS`, a link at any component raises OSError
+        (ELOOP or ENOTDIR) and nothing is made or written behind it, even one put there while
+        this runs or while the folder is held.
+        """
+        ...
+
     def process_start(self, pid: int) -> str | None:
         """When `pid` started, as an opaque token; None if no such process runs.
 
@@ -56,4 +82,4 @@ class SystemAdapter(Protocol):
         ...
 
 
-__all__ = ["Refusal", "SystemAdapter"]
+__all__ = ["HeldDirectory", "Refusal", "SystemAdapter"]

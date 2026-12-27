@@ -54,6 +54,8 @@ class ParsedUnitManuscript:
     source_words: int
     source_paragraphs: int
     warnings: tuple[dict[str, Any], ...]
+    # Changes of a Word file that the import accepted; no loss, so no warning (T-202).
+    tracked_changes: int = 0
 
 
 class ManuscriptImportRepository(Protocol):

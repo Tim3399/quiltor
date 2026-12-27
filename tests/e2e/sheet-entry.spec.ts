@@ -15,6 +15,7 @@ import { createTestWorld, expect, test } from "./support/world-fixture";
 test("A sheet stays out of sight until its entry animation runs, then settles inside the viewport", async ({
   page,
 }) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Sheet-Eintritt");
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();

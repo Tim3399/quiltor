@@ -72,10 +72,7 @@ class PlaceMapImageTests(unittest.TestCase):
 
 
 class BodyReadingTests(_LiveAuthServerTestCase):
-    # S268-101: _read_json_body (hosts/web/server.py:454-456) maps only
-    # JSONDecodeError to 400. Deeply nested JSON raises RecursionError, which falls
-    # through to 500 (delivery/http/errors.py:139).
-    @unittest.expectedFailure
+    # S268-101: nesting deeper than the parser goes is the request's fault, not a defect.
     def test_deeply_nested_json_is_a_400_not_a_500(self):
         session = self._login("user-nested")
         world = self._create_world(session)

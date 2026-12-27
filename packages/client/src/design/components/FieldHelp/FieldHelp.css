@@ -1,0 +1,17 @@
+.ui-field-help {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--spacing-compact-base);
+  align-items: start;
+}
+
+.ui-field-help__text {
+  grid-column: 1 / -1;
+}
+
+.ui-field-help__text p {
+  margin: 0 0 var(--spacing-field-group);
+  color: var(--muted);
+  font-size: var(--font-size-metadata);
+  line-height: 1.45;
+}

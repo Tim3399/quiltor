@@ -3,6 +3,7 @@ import {
   graphConnectionHandles,
   graphConnectionKey,
   graphConnectionKind,
+  graphEdgeAppearanceLabels,
   graphEdgeLineStyle,
   graphRelationshipKind,
 } from "../../graph";
@@ -37,28 +38,22 @@ export function relationshipInspectorLabels(t: (key: MessageKey) => string) {
     title: t("relationship"),
     directed: t("directed"),
     conflict: t("relationConflict"),
-    lineStyle: t("edgeLineStyle"),
-    lineStyleOptions: {
-      solid: t("edgeLineSolid"),
-      dashed: t("edgeLineDashed"),
-      dotted: t("edgeLineDotted"),
-    },
-    color: t("edgeColor"),
-    colorOptions: {
-      auto: t("edgeColorAuto"),
-      ink: t("edgeColorInk"),
-      gold: t("edgeColorGold"),
-      rose: t("edgeColorRose"),
-      moss: t("edgeColorMoss"),
-      blue: t("edgeColorBlue"),
-    },
+    ...graphEdgeAppearanceLabels(t),
   };
 }
 
+/** The zoom at which each tier begins. */
+const TIER_BEGINS = { overview: 0, compact: 0.34, detail: 0.68 } as const;
+
 export function semanticZoomTier(zoom: number): SemanticZoomTier {
-  if (zoom < 0.34) return "overview";
-  if (zoom < 0.68) return "compact";
+  if (zoom < TIER_BEGINS.compact) return "overview";
+  if (zoom < TIER_BEGINS.detail) return "compact";
   return "detail";
+}
+
+/** The smallest zoom of the tier that `zoom` shows. */
+export function semanticZoomTierStart(zoom: number): number {
+  return TIER_BEGINS[semanticZoomTier(zoom)];
 }
 
 /*

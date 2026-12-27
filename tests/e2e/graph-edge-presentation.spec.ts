@@ -338,6 +338,7 @@ test("Figures and storyboard share direction colours, markers and compact edge l
     "Graph geometry and pointer selection use one run in a stable desktop viewport.",
   );
 
+  // world: exact positions, and labels collide over the whole surface.
   const world = await createTestWorld(page, `Kantenstil ${crypto.randomUUID()}`);
   const worldId = encodeURIComponent(world.id);
   await seedVersionedDocument(page, `/api/state?world=${worldId}`, (revision) =>

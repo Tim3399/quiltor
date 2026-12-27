@@ -421,6 +421,35 @@ class AmbiguousCreateTests(unittest.TestCase):
         result = resolve_proposals([refused, *hanging], world, keep_ambiguous=True)
         self.assertEqual((result.proposals, result.discarded), ([], 3))
 
+    def test_a_tempid_of_the_other_kind_still_names_what_an_earlier_part_made(self):
+        # F-N1s5-1: one counter for everything, so an element takes the number of a moment.
+        moment = {"title": "Fund des Siegels", "date": "", "note": ""}
+        world = {
+            "nodes": [{"id": "port", "type": "ort", "name": "Hafen"}],
+            "edges": [],
+            "timeline": [{"id": "new:1", **moment}],
+            "presence": [],
+        }
+        reply = [
+            _brandt("new:1", "Bruno Kahl"),
+            {"kind": "set_presence", "elementId": "new:1", "placeId": "port", "momentId": "new:1"},
+            {"kind": "mark_deceased", "elementId": "new:1", "momentId": "new:1"},
+        ]
+        result = resolve_proposals(reply, world, keep_ambiguous=True)
+        self.assertEqual(
+            [(p["kind"], p["elementId"], p["momentId"]) for p in result.proposals[1:]],
+            [("set_presence", "new:1-2", "new:1"), ("mark_deceased", "new:1-2", "new:1")],
+        )
+
+        figures = copy.deepcopy(FIGURES)
+        figures["nodes"].append({"id": "new:1", "type": "person", "name": "Alma Berg"})
+        create = {"kind": "create_timeline_moment", "tempId": "new:1", "moment": moment}
+        result = resolve_proposals(
+            [create, _relation("new:1", "iven")], figures, keep_ambiguous=True
+        )
+        self.assertEqual([p.get("tempId") for p in result.proposals], ["new:1-2", None])
+        self.assertEqual(self.cards_and_ends(result.proposals), ([], [("new:1", "iven")]))
+
     def test_each_proposal_shows_its_own_outcome(self):
         # Oda is in the world already, so her create leaves a decision and no proposal. The next
         # create showed that decision: "existing", resolved to Oda.

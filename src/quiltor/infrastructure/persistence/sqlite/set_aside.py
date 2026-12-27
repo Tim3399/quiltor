@@ -18,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
+from quiltor.infrastructure.persistence.sqlite.connection import holds_something
 from quiltor.infrastructure.persistence.sqlite.revision_floor import DAMAGED_DIR
 from quiltor.infrastructure.persistence.sqlite.world_state import (
     FileState,
@@ -56,25 +57,32 @@ def _gather(path: Path, aside: Path) -> None:
     """Bring a log that stayed at the world's place to the file that was put aside.
 
     A stop between the two moves leaves them apart, and the file alone may look broken although
-    the world is whole. A log the file already has is never replaced.
+    the world is whole. A log the file already has is never replaced; an empty one is none.
     """
 
-    if _log_of(path).exists() and not _log_of(aside).exists():
+    if _log_of(path).exists() and not holds_something(_log_of(aside)):
         _move(_log_of(path), _log_of(aside))
-    # The index of the log is rebuilt from it; beside another log it would be wrong.
+    # An index without its log is of no use. One that stays beside a log is harmless: the first
+    # connection to the file rebuilds it from the log.
     if _log_of(path, "-shm").exists() and not _log_of(path).exists():
         world_catalog._retry_while_held(lambda: _log_of(path, "-shm").unlink(missing_ok=True))
 
 
 def _put_back(aside: Path, path: Path) -> None:
-    """The log first, then the file; never over a file or a log that is there by now."""
+    """The log first, then the file; never over a file or a log that is there by now.
 
-    if path.exists() or (_log_of(path).exists() and _log_of(aside).exists()):
+    An empty log is none, at either place.
+    """
+
+    log_there = holds_something(_log_of(path))
+    if path.exists() or (log_there and holds_something(_log_of(aside))):
         raise world_held()
-    if _log_of(aside).exists():
+    if _log_of(aside).exists() and not log_there:
         _move(_log_of(aside), _log_of(path))
-    with contextlib.suppress(OSError):
-        _log_of(aside, "-shm").unlink(missing_ok=True)
+    # A log that is still there is empty.
+    for suffix in ("-wal", "-shm"):
+        with contextlib.suppress(OSError):
+            _log_of(aside, suffix).unlink(missing_ok=True)
     # Not os.replace: under Windows this refuses a file that has appeared meanwhile.
     world_catalog._retry_while_held(lambda: os.rename(aside, path))
     with contextlib.suppress(OSError):

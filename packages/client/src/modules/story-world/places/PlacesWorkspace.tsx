@@ -1,6 +1,6 @@
 import { ReactFlowProvider } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Button, ConfirmDialog, Sheet, SidePanel, Toast } from "../../../design";
+import { Button, ConfirmDialog, Sheet, SidePanel, Toast, useMediaMatch } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { applicationErrorMessage, quiltorClient, type StoredMapImage } from "../../../platform";
 import type { Workspace } from "../../../shared";
@@ -133,9 +133,7 @@ function PlacesWorkspaceInner({
     name: string;
     childCount: number;
   } | null>(null);
-  const [compact, setCompact] = useState(
-    () => typeof matchMedia === "function" && matchMedia(PLACE_COMPACT_MEDIA_QUERY).matches,
-  );
+  const compact = useMediaMatch(PLACE_COMPACT_MEDIA_QUERY);
   // Written by patchPlace and removePlace too: each moves it ahead to the state it passes on.
   const latestStateRef = useLatest(state);
 
@@ -444,14 +442,6 @@ function PlacesWorkspaceInner({
     setSelectedId(targetId);
     centerOnPlaceRef.current(item);
   }, [targetId, targetRequestId]);
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const media = matchMedia(PLACE_COMPACT_MEDIA_QUERY);
-    const updateCompact = () => setCompact(media.matches);
-    updateCompact();
-    media.addEventListener("change", updateCompact);
-    return () => media.removeEventListener("change", updateCompact);
-  }, []);
   useWorkspaceKeydown(
     measuring
       ? (event) => {

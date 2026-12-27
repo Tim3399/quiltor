@@ -75,7 +75,13 @@ export interface HistoryGateway {
     ref?: string,
     word?: boolean,
     all?: boolean,
-  ): Promise<{ ok: boolean; diff: string; newFiles: string[]; mode: "word" | "line" }>;
+  ): Promise<{
+    ok: boolean;
+    diff: string;
+    newFiles: string[];
+    /** How it was compared: by line also where words were asked for and the texts are too long. */
+    mode: "word" | "line";
+  }>;
   textVersion(
     ref: string,
     chapter: number,

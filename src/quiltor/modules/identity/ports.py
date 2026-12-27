@@ -88,7 +88,13 @@ class IdentityGateway(Protocol):
     ) -> dict[str, Any]: ...
 
     def create_session(
-        self, sub: str, email: str, name: str, *, ttl: float | None = None
+        self,
+        sub: str,
+        email: str,
+        name: str,
+        *,
+        ttl: float | None = None,
+        render_world: str | None = None,
     ) -> str: ...
 
     def get_session(self, session_id: str | None) -> SessionData | None: ...

@@ -13,6 +13,8 @@ export const baselineViewports = {
  * unless it is added here.
  */
 const singleViewportSpecs = [
+  // The clipboard and the https hint at a plain http address: no viewport changes either.
+  "**/plain-http-copy.spec.ts",
   // Every block sets its own viewport and isMobile through test.use, so the three projects
   // ran the very same test three times.
   "**/mobile-workspace-tabs.spec.ts",
@@ -20,6 +22,8 @@ const singleViewportSpecs = [
   // world list and one bar; no viewport changes what is sent or kept. The narrow layouts of
   // the world list are covered by world-gate-responsive.spec.ts.
   "**/example-world-preview.spec.ts",
+  // Sets its own two viewports and both schemes (T-288).
+  "**/assistant-no-model.spec.ts",
   // The helper that seeds saved versions, checked by one request (T-561): no page is looked at.
   "**/example-world-history.spec.ts",
   // The cleanup of the shared world fixture (T-561): what the server still has after a test does
@@ -40,6 +44,10 @@ const singleViewportSpecs = [
   "**/timeline-strip-layout.spec.ts",
   // Sets the two phone sizes it measures itself (T-410); the three projects would repeat it.
   "**/timeline-strip-map-share.spec.ts",
+  // Sets the window sizes it measures itself (T-684); the three projects would repeat it.
+  "**/figure-board-minimap.spec.ts",
+  // Sets its own window sizes and zooms (T-261); the three projects would repeat it.
+  "**/figure-relationship-keyboard.spec.ts",
   // Sets each window width it measures itself (F-R2-1); the three projects would repeat it.
   "**/app-bar-workspace-tabs.spec.ts",
   // The answer of a world command is lost between server and page (T-431): what is sent, kept
@@ -124,5 +132,16 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], viewport: baselineViewports.compact },
       testIgnore: singleViewportSpecs,
     },
+    // Safari's engine moves the focus by its own rules (T-685). Opt-in: the gate image and CI
+    // install no WebKit.
+    ...(process.env.QUILTOR_E2E_WEBKIT
+      ? [
+          {
+            name: "webkit-plain-http",
+            testMatch: "**/plain-http-copy.spec.ts",
+            use: { ...devices["Desktop Safari"], launchOptions: {} },
+          },
+        ]
+      : []),
   ],
 });

@@ -168,9 +168,9 @@ class HostedDeviceSyncTest(_SyncServer):
         )
         self.assertEqual(status, 200, raw[:400])
 
-    def test_whoami_says_sync_is_not_available(self):
-        _, _, raw = self.request("GET", "/api/whoami")
-        self.assertIs(json.loads(raw)["syncAvailable"], False)
+    def test_the_capabilities_say_sync_is_not_available(self):
+        _, _, raw = self.request("GET", "/api/capabilities")
+        self.assertIs(json.loads(raw)["instance"]["deviceSync"], False)
 
 
 class LocalDeviceSyncTest(_SyncServer):
@@ -205,12 +205,12 @@ class LocalDeviceSyncTest(_SyncServer):
         self.assertEqual(status, 200, raw[:400])
         self.assertEqual(json.loads(raw)["world"]["backupUrl"], "https://sync.example")
 
-    def test_whoami_says_sync_is_available(self):
+    def test_the_capabilities_say_sync_is_available(self):
         for profile in ("local", "desktop"):
             self.application.operation_profile = profile
             with self.subTest(profile=profile):
-                _, _, raw = self.request("GET", "/api/whoami")
-                self.assertIs(json.loads(raw)["syncAvailable"], True)
+                _, _, raw = self.request("GET", "/api/capabilities")
+                self.assertIs(json.loads(raw)["instance"]["deviceSync"], True)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider, translateUiMessage } from "../../../../i18n";
 import { createGpuWatch } from "./gpuReturn";
-import { createModelStore, type ModelState, type ModelStore } from "./modelStore";
+import { createModelStore, LOAD_SILENT, type ModelState, type ModelStore } from "./modelStore";
 import { createWebllmPanel } from "./WebllmPanel";
 import type { WebllmEngine } from "./webllmTypes";
 
@@ -36,6 +36,39 @@ describe("WebLLM panel (T-61 part 7)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Modell herunterladen" }));
     expect(store.download).toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Modell entfernen" })).not.toBeInTheDocument();
+  });
+
+  it("words a load that stopped answering, and offers it again (F-576s6-1)", () => {
+    const store = storeIn({ phase: "error", message: LOAD_SILENT });
+    renderPanel(store);
+    expect(screen.getByText(translateUiMessage("de", "webllmLoadSilent"))).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(LOAD_SILENT))).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Modell herunterladen" }));
+    expect(store.download).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that the page ended at work and loads only on a click (T-585)", () => {
+    const guard = {
+      check: vi.fn(async () => true),
+      interrupted: () => true,
+      subscribe: () => () => {},
+    };
+    const text = translateUiMessage("de", "webllmInterrupted");
+    const cached = storeIn({ phase: "cached" });
+    const absent = storeIn({ phase: "absent" });
+    for (const [store, name] of [
+      [cached, "Erneut versuchen"],
+      [absent, "Modell herunterladen"],
+    ] as const) {
+      const Panel = createWebllmPanel(store, guard);
+      render(<Panel />, { wrapper: I18nProvider });
+      expect(screen.getByText(text)).toBeInTheDocument();
+      expect(guard.check).toHaveBeenCalled();
+      expect(store.download).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(store.download).toHaveBeenCalledTimes(1);
+      cleanup();
+    }
   });
 
   it("shows the download's progress", () => {

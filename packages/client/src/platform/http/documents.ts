@@ -23,7 +23,9 @@ import { saveBlob } from "../fileSave";
 import type { PlatformGateway } from "../PlatformGateway";
 import { createDocumentTransport } from "./documentTransport";
 import { currentMessages } from "./locale";
+import { whileExporting } from "./askAgain";
 import {
+  BOOK_PDF_PATH,
   fetchOrFail,
   type HttpApplicationState,
   httpResponseError,
@@ -263,12 +265,14 @@ export function createDocumentsHttpGateway(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), BOOK_PDF_TIMEOUT_MS);
     try {
-      const response = await fetchOrFail("/api/book.pdf", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(withWorldBody(state, {})),
-        signal: controller.signal,
-      });
+      const response = await whileExporting(() =>
+        fetchOrFail(BOOK_PDF_PATH, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(withWorldBody(state, {})),
+          signal: controller.signal,
+        }),
+      );
       if (!response.ok) throw httpResponseError(response, await readJson(response));
       return await readBlob(response);
     } catch (error) {

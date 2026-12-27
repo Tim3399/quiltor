@@ -27,6 +27,7 @@ function bar(batchProgress: AssistantBatchProgress) {
         endRef={createRef()}
         onDraftChange={none}
         onRetry={none}
+        onResume={none}
         onSendExplicit={none}
         onRunBatch={none}
         onOpenChapterPicker={none}

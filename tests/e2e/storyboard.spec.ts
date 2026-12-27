@@ -131,6 +131,7 @@ test("storyboard boards and notes survive a reload", async ({ page }, testInfo) 
     "The persistence path is viewport-independent and only needs one run.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard E2E ${crypto.randomUUID()}`);
   const boardTitle = `Akt Zwei ${crypto.randomUUID()}`;
   const noteText = `Mara findet den Nordhafen ${crypto.randomUUID()}`;
@@ -183,6 +184,7 @@ test("uncritical storyboard cards can be deleted and restored from the keyboard"
     "Keyboard deletion, undo, and persistence are viewport-independent and only need one run.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Delete Keys ${crypto.randomUUID()}`);
   const editorText = `Schutztext ${crypto.randomUUID()}`;
   await openStoryboard(page, world.id);
@@ -286,6 +288,7 @@ test("no key deletes or undoes on the storyboard behind a modal dialog (T-462)",
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "Keyboard handling is viewport-independent.");
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Behind Dialog ${crypto.randomUUID()}`);
   await openStoryboard(page, world.id);
   const toolbar = page.getByRole("toolbar", { name: "Storyboard-Werkzeuge" });
@@ -340,6 +343,7 @@ test("a world reference can be dragged onto the empty storyboard centre", async 
     "Native drag and drop only needs one run in a stable desktop viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Drag E2E ${crypto.randomUUID()}`);
   const referenceNote = `Wendepunkt am Hafen ${crypto.randomUUID()}`;
 
@@ -398,6 +402,7 @@ test("an empty note can be placed freely on the storyboard from the library", as
     "Native palette dragging only needs one run in a stable desktop viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Note Drag E2E ${crypto.randomUUID()}`);
   await openStoryboard(page, world.id);
 
@@ -503,6 +508,7 @@ test("the compact element library places a note from the keyboard", async ({ pag
     "The keyboard fallback is checked in the compact 390px viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Note Keyboard ${crypto.randomUUID()}`);
   await openStoryboard(page, world.id);
   const library = await openStoryboardLibrary(page);
@@ -570,6 +576,7 @@ test("the element library stays fully usable in the compact landscape viewport",
   );
   await page.setViewportSize({ width: 740, height: 390 });
 
+  // world: twelve figures of its own, more than the library can show at this height.
   const world = await createTestWorld(page, `Storyboard Library Landscape ${crypto.randomUUID()}`);
   const worldId = encodeURIComponent(world.id);
   const storyWorldResponse = await page.request.get(`/api/state?world=${worldId}`);
@@ -645,6 +652,7 @@ test("the focused world search stays usable with the on-screen keyboard showing"
   );
   await page.setViewportSize({ width: 390, height: 390 });
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Search Keyboard ${crypto.randomUUID()}`);
   const worldId = encodeURIComponent(world.id);
   const storyWorldResponse = await page.request.get(`/api/state?world=${worldId}`);
@@ -780,6 +788,7 @@ test("storyboard cards are dragged by the head; the note content stays a working
     "Pointer dragging only needs one run in a stable desktop viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Card Drag E2E ${crypto.randomUUID()}`);
   await openStoryboard(page, world.id);
 
@@ -872,6 +881,7 @@ test("the mouse wheel scrolls a storyboard card's content instead of zooming", a
     "Mouse wheel interaction only needs one run in a stable desktop viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Wheel Scroll E2E ${crypto.randomUUID()}`);
   await openStoryboard(page, world.id);
 
@@ -1048,6 +1058,7 @@ test("the layer controls stay reachable in the compact storyboard", async ({ pag
     "This contract checks the compact 390px viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Layers Compact ${crypto.randomUUID()}`);
   await openStoryboard(page, world.id);
 
@@ -1083,6 +1094,7 @@ test("storyboard edges can be labelled, directed, reversed and reloaded", async 
     "Native edge interaction only needs one run in a stable desktop viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Edge E2E ${crypto.randomUUID()}`);
   const edgeLabel = `führt zu ${crypto.randomUUID()}`;
   await openStoryboard(page, world.id);

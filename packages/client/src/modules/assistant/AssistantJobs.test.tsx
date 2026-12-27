@@ -1,5 +1,7 @@
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { translateUiMessage } from "../../i18n";
+import type { AssistantJobWait } from "../../platform";
 import { api, askQuestion, job, preferences, reply, setup } from "./AssistantDrawer.testSupport";
 import type { AssistantReply } from "./model";
 
@@ -99,7 +101,7 @@ describe("assistant job lifecycle", () => {
     setup("world-resume");
 
     expect(await screen.findByText("Tarek ist ein Ritter.")).toBeInTheDocument();
-    expect(api.wait).toHaveBeenCalledWith("job-1", expect.any(AbortSignal));
+    expect(api.wait).toHaveBeenCalledWith("job-1", expect.any(AbortSignal), expect.any(Function));
     expect(api.chat).not.toHaveBeenCalled();
   });
 
@@ -140,6 +142,34 @@ describe("assistant job lifecycle", () => {
     expect(progress).toHaveAttribute("aria-valuenow", "1");
     expect(progress).toHaveAttribute("aria-valuetext", "1 von etwa 3 Teilen fertig");
     expect(api.chat).not.toHaveBeenCalled();
+  });
+
+  it("says what an open job waits for, and no longer once it goes on (T-585)", async () => {
+    let tell: (wait: AssistantJobWait) => void = () => {};
+    let answer: (value: AssistantReply) => void = () => {};
+    vi.mocked(api.chat).mockImplementation((...args) => {
+      tell = args[8] ?? tell;
+      return new Promise((resolve) => {
+        answer = resolve;
+      });
+    });
+    setup();
+    await screen.findByText("Was soll ich in der Welt nachtragen?");
+    await askQuestion("Wer ist Tarek?");
+    await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(1));
+    const queued = translateUiMessage("de", "assistantJobQueued");
+    const unreachable = translateUiMessage("de", "assistantJobUnreachable");
+    act(() => tell("queued"));
+    expect(screen.getByText(queued)).toBeInTheDocument();
+    act(() => tell("unreachable"));
+    expect(screen.getByText(unreachable)).toBeInTheDocument();
+    expect(screen.queryByText(queued)).not.toBeInTheDocument();
+    act(() => tell(null));
+    expect(screen.queryByText(unreachable)).not.toBeInTheDocument();
+    act(() => tell("unreachable"));
+    await act(async () => answer(reply({ message: "Tarek ist ein Ritter." })));
+    expect(await screen.findByText("Tarek ist ein Ritter.")).toBeInTheDocument();
+    expect(screen.queryByText(unreachable)).not.toBeInTheDocument();
   });
 
   it("retries the same question after an error", async () => {
@@ -189,6 +219,8 @@ describe("assistant job lifecycle", () => {
     setup();
     await screen.findByText("Was soll ich in der Welt nachtragen?");
     await askQuestion("Wer ist Tarek?");
+    // Acknowledged: the mock names the job as soon as it is asked.
+    await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(1));
     fireEvent.click(screen.getByLabelText("Anfrage abbrechen"));
 
     expect(await screen.findByText("Anfrage abgebrochen.")).toBeInTheDocument();

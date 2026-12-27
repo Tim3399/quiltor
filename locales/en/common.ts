@@ -18,6 +18,8 @@ export const common = {
   errorConflict:
     "The saved version changed. Preserve your draft and compare it with the saved version.",
   errorInvalidRequest: "The request is invalid.",
+  errorRevisionRequired:
+    "Your text was not saved because it is unclear which version it should replace. Use “Rescue draft” to save it, then reload the page.",
   errorInvalidResponse: "Quiltor received an invalid response.",
   errorUnreachable: "Quiltor can't be reached right now. Check your connection and try again.",
   errorUnavailable: "Quiltor is temporarily unavailable. Try again in a moment.",
@@ -35,6 +37,7 @@ export const common = {
   errorServerStorageLow:
     "Nothing new can be added on this server right now because it is short of storage. You can go on editing and saving your worlds. Try again later.",
   errorPdfRenderBusy: "Too many book PDFs are being made right now. Try again in a minute.",
+  errorHistoryComparisonBusy: "Other comparisons are still running. Try again in a moment.",
   errorBackupPreviewFailed: "The backup could not be opened for preview. It may be damaged.",
   errorBackupContentIntegrity:
     "This version is damaged and cannot be restored. Your current state is unchanged.",

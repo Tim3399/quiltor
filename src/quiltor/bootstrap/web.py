@@ -36,7 +36,7 @@ from quiltor.bootstrap.application import (
     build_writing_assistance_service,
 )
 from quiltor.bootstrap.map_image_sweeps import MapImageSweeps
-from quiltor.delivery.http.world_quota import disk_low
+from quiltor.delivery.http.world_quota import storage_low
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.inference.endpoint import DEFAULT_MODEL_NAME
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
@@ -143,7 +143,6 @@ class AssistantRouteServices:
     identity: Identity
     # None where one person owns the server: the limit only protects a shared one.
     max_open_jobs: int | None
-    installable: bool = True
     # Whether jobs may name a client engine (T-61, QUILTOR_ASSISTANT_CLIENT_AI).
     client_ai: bool = True
     # Hands the model calls of client-engine jobs to the browser (T-61).
@@ -167,6 +166,8 @@ class BackupRouteServices:
     lock: AbstractContextManager[bool]
     backup_authorization: BackupAuthorizationSource
     syncable: bool = True
+    # A hosted server does not tell where its folders are (S268-10).
+    hosted: bool = field(default=False, kw_only=True)
     # After a successful restore: damage met later is new and is logged again (D-536).
     forget_world_damage: Callable[[str], None] = lambda _world_id: None
     # The way back to a world whose file cannot be read (T-439-2).
@@ -226,7 +227,6 @@ class IdentityRouteServices:
     identity: Identity
     observability: ObservabilityServices
     version: str
-    syncable: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -385,8 +385,7 @@ def operation_profile_for(*, multi_user: bool, process_role: ProcessRole | None)
 def assistant_installable(app: WebApplication) -> bool:
     """Whether a request may install the assistant runtime and model (T-101).
 
-    The status route and GET /api/capabilities both report this, so the two
-    answers cannot drift apart (T-102).
+    GET /api/capabilities is the one place that says so (T-102, T-188).
 
     Both axes count as well (T-102 D2, D-105 F7): without them the install
     route starts nothing (`LocalAssistantInstallation.start_async` answers
@@ -509,6 +508,7 @@ class WebApplication:
             jobs = self.assistant_jobs
             jobs.runner = presence.name
             jobs.release_ended = lambda: presence.release_ended(jobs.release_runner)
+            jobs.look_for_ended = lambda: presence.release_ended(jobs.release_runner, seconds=0)
             start_stop.checkpoint()
             start_restore_sweep(
                 lambda level, name, fields: self.observability.logger.event(level, name, **fields)
@@ -671,10 +671,9 @@ class WebApplication:
                 self.lock,
                 self.identity,
                 self.assistant_max_open_jobs if self.identity.multi_user else None,
-                assistant_installable(self),
                 self.assistant_client_ai,
                 self.assistant_services.relay_tickets,
-                lambda: not self.syncable and disk_low(self.application.worlds.data_directory),
+                lambda: storage_low(self.syncable, self.application.worlds),
             )
         if path.startswith("/api/sync"):
             return SynchronizationRouteServices(
@@ -695,6 +694,7 @@ class WebApplication:
                 self.syncable,
                 self.forget_world_damage,
                 self.application.damaged_worlds,
+                hosted=self.operation_profile == HOSTED,
                 world_lifecycle=self.world_lifecycle,
             )
         if path.startswith("/api/place-map"):
@@ -747,11 +747,13 @@ class WebApplication:
                 test_hooks=self.test_hooks,
                 window_store_kept=self.window_store_kept,
             )
-        return IdentityRouteServices(self.identity, self.observability, self.version, self.syncable)
+        return IdentityRouteServices(self.identity, self.observability, self.version)
 
 
 #: Set by docker-compose.yml: this deployment has no one-user mode to fall back to.
 OIDC_REQUIRED_ENV = "QUILTOR_OIDC_REQUIRED"
+_REQUIRED = {"1", "true", "yes", "on"}
+_NOT_REQUIRED = {"", "0", "false", "no", "off"}
 _SIGN_IN_VARIABLES = (
     "QUILTOR_OIDC_ISSUER",
     "QUILTOR_OIDC_CLIENT_ID",
@@ -764,10 +766,14 @@ def _require_sign_in_configuration() -> None:
     """Refuse the start where sign-in is required and not configured (T-686).
 
     Compose cannot refuse it: it would refuse the backup endpoint alone as well. Without the
-    refusal an empty issuer would silently mean the local identity.
+    refusal an empty issuer would silently mean the local identity. So would a value nobody
+    understands: it refuses the start as well.
     """
-    if os.environ.get(OIDC_REQUIRED_ENV, "").strip() != "1":
+    required = os.environ.get(OIDC_REQUIRED_ENV, "").strip().lower()
+    if required in _NOT_REQUIRED:
         return
+    if required not in _REQUIRED:
+        raise RuntimeError(f"{OIDC_REQUIRED_ENV} must be 1 or 0.")
     missing = [name for name in _SIGN_IN_VARIABLES if not os.environ.get(name, "").strip()]
     if missing:
         raise RuntimeError(f"Set {', '.join(missing)} before starting (.env, see .env.example).")

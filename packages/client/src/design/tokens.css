@@ -53,6 +53,9 @@
   --blur-dialog: 2px;
   --blur-popover: 24px;
   --blur-sheet: 32px;
+  /* An area that waits for something else: seen, not read (T-288). */
+  --blur-veil: 2px;
+  --opacity-veil: 0.55;
 
   /* Numeric spacing scale. Component owners consume the semantic --spacing-* roles below;
      these values remain the single geometry authority and a migration bridge for product CSS. */

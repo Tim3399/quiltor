@@ -16,8 +16,13 @@ const roots = Object.freeze(["packages/client/src", "apps"]);
  *
  * Pairs like 719/720 and 1050/1099 are deliberate: `max-width: 719px` and `min-width: 720px`
  * share the same edge.
+ *
+ * 1399 and 1599 are the app bar's: from 1400px a failed save keeps every label beside its
+ * buttons, from 1600px an ended session does too, with its third button (T-566).
  */
-export const BREAKPOINTS = Object.freeze([359, 480, 640, 719, 720, 820, 900, 1050, 1099]);
+export const BREAKPOINTS = Object.freeze([
+  359, 480, 640, 719, 720, 820, 900, 1050, 1099, 1399, 1599,
+]);
 
 /**
  * Exceptions that grew up here, each with its reason.

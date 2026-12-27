@@ -40,6 +40,7 @@ import { TermsSheet } from "./TermsSheet";
 import { moveChapterToTrash, restoreTrashedChapter } from "./trash";
 import { useChapterHistory } from "./useChapterHistory";
 import { useManuscriptSearch } from "./useManuscriptSearch";
+import { usePassageTarget } from "./usePassageTarget";
 import { useWorkspaceSizing } from "./useWorkspaceSizing";
 import { useWritingAssistance } from "./useWritingAssistance";
 import { WorkspaceLayout } from "./WorkspaceLayout";
@@ -74,6 +75,7 @@ export function TextWorkspace({
   targetId,
   targetRequestId,
   textSearch,
+  passage,
   openChapterTrashToken = 0,
   chapterFilter: controlledChapterFilter,
   onChapterFilter,
@@ -235,6 +237,14 @@ export function TextWorkspace({
     editor: writing.editor,
     onCurrentId: setCurrentId,
   });
+  const { passageMissing, dismissPassageMissing } = usePassageTarget({
+    passage,
+    targetId,
+    targetRequestId,
+    targetExists: chapters.some((chapter) => chapter.id === targetId),
+    current,
+    editor: writing.editor,
+  });
   const { layoutRef, editorBalance } = useWorkspaceSizing({
     viewportMode,
     focus,
@@ -346,7 +356,7 @@ export function TextWorkspace({
       setPdfFailure(
         code === "pdf.sandbox_unavailable"
           ? "bookPdfSandboxError"
-          : // Every one-shot render token is taken: a minute later some have expired (D-667).
+          : // Another PDF is being rendered (T-550) or every one-shot token is taken (D-667).
             code === "pdf.render_busy"
             ? "bookPdfBusyError"
             : code === BOOK_PDF_TIMEOUT_CODE ||
@@ -690,7 +700,7 @@ ${markdownBody(current.body, current.marks)}
           onClose={() => setExportPreset(null)}
         />
       )}
-      {(pdfState === "error" || exportError || lastDeletedId) && (
+      {(pdfState === "error" || exportError || lastDeletedId || passageMissing) && (
         <ToastRegion label={t("manuscript")}>
           {!!lastDeletedId && (
             <Toast
@@ -728,6 +738,11 @@ ${markdownBody(current.body, current.marks)}
               dismissLabel={t("closeMessage")}
             >
               {t(pdfFailure)}
+            </Toast>
+          )}
+          {passageMissing && (
+            <Toast onDismiss={dismissPassageMissing} dismissLabel={t("closeMessage")}>
+              {t("passageGone")}
             </Toast>
           )}
           {!!exportError && (

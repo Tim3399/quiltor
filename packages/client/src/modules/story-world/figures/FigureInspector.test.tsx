@@ -33,6 +33,7 @@ describe("FigureInspector", () => {
           onState={vi.fn()}
           onDelete={vi.fn()}
           onSelectMoment={vi.fn()}
+          onOpenEdge={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -56,6 +57,7 @@ describe("FigureInspector", () => {
           onState={onState}
           onDelete={vi.fn()}
           onSelectMoment={vi.fn()}
+          onOpenEdge={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -137,6 +139,7 @@ describe("FigureInspector", () => {
           onState={vi.fn()}
           onDelete={vi.fn()}
           onSelectMoment={vi.fn()}
+          onOpenEdge={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -166,6 +169,7 @@ describe("FigureInspector", () => {
           onState={onState}
           onDelete={vi.fn()}
           onSelectMoment={vi.fn()}
+          onOpenEdge={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -198,6 +202,7 @@ describe("FigureInspector", () => {
           onState={onState}
           onDelete={vi.fn()}
           onSelectMoment={vi.fn()}
+          onOpenEdge={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -242,6 +247,7 @@ describe("FigureInspector", () => {
           onState={vi.fn()}
           onDelete={vi.fn()}
           onSelectMoment={vi.fn()}
+          onOpenEdge={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -289,6 +295,7 @@ describe("FigureInspector", () => {
           onState={vi.fn()}
           onDelete={vi.fn()}
           onSelectMoment={vi.fn()}
+          onOpenEdge={vi.fn()}
         />
       </I18nProvider>,
     );

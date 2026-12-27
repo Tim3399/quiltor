@@ -80,6 +80,8 @@ export function useWritingAssistance({
   // checked once more. A newer check, an edit or a switched item drops it, so one pause never
   // yields two retries. A fresh object per 429, so a second pause restarts the timer.
   const [grammarPause, setGrammarPause] = useState<{ ms: number } | null>(null);
+  // The chapter text the last answered check was about.
+  const [checkedText, setCheckedText] = useState<{ id: string; body: string } | null>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the vocabulary only reads `manuscript.words`; depending on the whole manuscript would rebuild it on every keystroke
   const vocabulary = useMemo(
     () => writingVocabulary(manuscript, figures),
@@ -110,6 +112,8 @@ export function useWritingAssistance({
     setQuery("");
     setResults([]);
     setGrammarIssues([]);
+    // Its issues are gone, so the last check says nothing about what is shown.
+    setCheckedText(null);
     setSelectedIssue(null);
     setGrammarPause(null);
   }
@@ -301,6 +305,7 @@ export function useWritingAssistance({
           currentRef.current.body === revision
         ) {
           setGrammarIssues(result.issues);
+          setCheckedText({ id: chapterId, body: revision });
           setGrammarPhase("idle");
         }
       })
@@ -399,6 +404,7 @@ export function useWritingAssistance({
     if (current && body !== current.body) {
       setWritingSelection(null);
       setGrammarIssues([]);
+      setCheckedText(null);
       setSelectedIssue(null);
       grammarRequest.current?.abort();
       setGrammarPause(null);
@@ -411,6 +417,14 @@ export function useWritingAssistance({
     if (again) onUpdateCurrent(patch, true);
     else onUpdateCurrent(patch);
   };
+
+  // "No open issues" must not be said about a text whose check is still to come (F-268-29).
+  const grammarDue =
+    grammarPause !== null ||
+    (manuscript.grammarMode === "automatic" &&
+      !!current?.body &&
+      !!status?.grammar?.available &&
+      (checkedText?.id !== current.id || checkedText.body !== current.body));
 
   return {
     editor,
@@ -442,7 +456,7 @@ export function useWritingAssistance({
     grammarIssues,
     selectedIssue,
     setSelectedIssue,
-    grammarPhase,
+    grammarPhase: grammarPhase === "idle" && grammarDue ? ("pending" as const) : grammarPhase,
     grammarError,
     vocabulary,
     ambiguousMentions,

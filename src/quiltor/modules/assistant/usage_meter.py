@@ -51,6 +51,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol
 
+from quiltor.modules.assistant.budget import prompt_text
 from quiltor.modules.assistant.ports import (
     IncompleteInferenceResponse,
     InferenceContextTooLargeError,
@@ -290,14 +291,6 @@ class UsageMeter:
         return True
 
 
-def _prompt_text(payload: Mapping[str, Any]) -> str:
-    parts = []
-    for message in payload.get("messages") or []:
-        if isinstance(message, dict) and isinstance(message.get("content"), str):
-            parts.append(message["content"])
-    return "\n".join(parts)
-
-
 def _count(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
@@ -384,7 +377,7 @@ class MeteredInference:
         if price is None:
             held, version = 0, UNMETERED_PRICE_VERSION
         else:
-            estimated = self._inference.count_tokens(_prompt_text(payload))
+            estimated = self._inference.count_tokens(prompt_text(payload))
             max_tokens = _count(payload.get("max_tokens")) or 0
             held, version = hold_micro(price, estimated, max_tokens), price.version
         with self._lock:

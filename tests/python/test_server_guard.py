@@ -17,12 +17,11 @@ import json
 import os
 import socket
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
@@ -31,6 +30,7 @@ from quiltor.hosts.web import server
 from quiltor.modules.identity.service import SESSION_COOKIE, LocalIdentity
 from tests.python import late_body
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.web_support import build_test_application, make_directories
 
 
@@ -51,15 +51,10 @@ class _LiveLocalServerTestCase(unittest.TestCase):
 
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
     def tearDown(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
         self.application.close()
         self.environment_patch.stop()
         self.temp.cleanup()
@@ -318,8 +313,12 @@ class BodyContentTypeTests(_LiveLocalServerTestCase):
             "Content-Length": str(len(body)),
         }
         handler.rfile = io.BytesIO(body)
+        handler.connection = MagicMock()
 
-        with self.assertRaisesRegex(ValueError, "Content-Type"):
+        with (
+            patch.object(server.Handler, "read_request_body", side_effect=AssertionError("kept")),
+            self.assertRaisesRegex(ValueError, "Content-Type"),
+        ):
             handler._read_json_body()
 
         self.assertEqual(handler.rfile.read(), b"")

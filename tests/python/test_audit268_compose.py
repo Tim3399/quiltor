@@ -299,6 +299,27 @@ class EachServiceStartsWithoutTheVariablesOfTheOther(unittest.TestCase):
             ["QUILTOR_OIDC_CLIENT_SECRET"],
         )
 
+    def test_every_way_to_say_yes_requires_the_sign_in(self):
+        for value in ("true", "yes", "ON", " 1 "):
+            with self.subTest(value=value):
+                said = self.start_the_app({"QUILTOR_OIDC_REQUIRED": value}).stderr
+                self.assertNotIn("the start went on", said)
+                self.assertIn("QUILTOR_OIDC_ISSUER", said.splitlines()[-1])
+
+    def test_every_way_to_say_no_leaves_the_local_mode(self):
+        for value in ("", " ", "0", "false", "No", "off"):
+            with self.subTest(value=value):
+                said = self.start_the_app({"QUILTOR_OIDC_REQUIRED": value}).stderr
+                self.assertIn("the start went on", said)
+
+    def test_a_value_that_is_neither_refuses_the_start_and_names_the_variable(self):
+        """Even with a complete sign-in: a typing error must not wait for the day it is not."""
+        complete = dict.fromkeys(REQUIRED_APP_VARIABLES, "1")
+        result = self.start_the_app({"QUILTOR_OIDC_REQUIRED": "ture", **complete})
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("the start went on", result.stderr)
+        self.assertIn("QUILTOR_OIDC_REQUIRED", result.stderr.splitlines()[-1])
+
     def test_the_app_starts_with_all_of_them_and_elsewhere_without_any(self):
         complete = {name: "1" for name in ("QUILTOR_OIDC_REQUIRED", *REQUIRED_APP_VARIABLES)}
         for given in (complete, {}):

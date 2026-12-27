@@ -385,7 +385,9 @@ class AssistantToolLoopTests(unittest.TestCase):
         )
 
         self.assertIsNone(result.failure)
-        sent = calls[1][0]["messages"][-1]["content"]
+        # What is left is under ROUND_MINIMUM, so the request for the answer follows the results.
+        sent = calls[1][0]["messages"][-2]["content"]
+        self.assertTrue(sent.startswith("READ TOOL RESULTS"), sent[:80])
         self.assertEqual(sent.count('"code":"result_too_large"'), 1)
         self.assertIn("klein klein", sent)
         self.assertIn("kurz kurz", sent)

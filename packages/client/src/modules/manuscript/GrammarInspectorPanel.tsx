@@ -77,9 +77,11 @@ export function GrammarInspectorPanel({
           <span className="grammar-status muted" role="status">
             {phase === "checking"
               ? ""
-              : issues.length
-                ? t("grammarIssueCount").replace("{count}", String(issues.length))
-                : t("grammarReady")}
+              : phase === "pending"
+                ? t("grammarPending")
+                : issues.length
+                  ? t("grammarIssueCount").replace("{count}", String(issues.length))
+                  : t("grammarReady")}
           </span>
         )}
       </div>

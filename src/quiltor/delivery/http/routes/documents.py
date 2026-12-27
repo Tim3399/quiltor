@@ -24,6 +24,7 @@ from quiltor.application.errors import PdfExportUnavailable, PdfRenderBusy
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import positive_env_int, refuse_growth_over_quota
+from quiltor.domain.white_space import word_count
 
 # Book PDFs a hosted server renders at once, one per account (T-550): the server's memory is
 # small and every render is a browser. An operator with more memory raises it.
@@ -157,6 +158,11 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
         )
         return handler.send_api_error(400, error_code="document.revision_mismatch")
     expected = header_revision if header_revision is not None else wire.revision
+    if expected is None:
+        # Nobody could say what this save would overwrite (T-556). The envelope may leave the
+        # revision out, a save over HTTP may not; saves from inside the server do not come here.
+        _log_rejected(handler, kind, "document.revision_required", reason="revision_missing")
+        return handler.send_api_error(428, error_code="document.revision_required")
     payload = wire.payload
 
     with app.lock:
@@ -199,7 +205,7 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
     now = datetime.now().strftime("%H:%M:%S")
     if kind == "manuscript":
         chapters = payload["chapters"]
-        words = sum(len((c.get("body") or "").split()) for c in chapters)
+        words = sum(word_count(c.get("body") or "") for c in chapters)
         print(f"  · {now}  Manuscript saved — {len(chapters)} chapters, {words} words")
     elif kind == "figures":
         print(

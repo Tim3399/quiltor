@@ -104,6 +104,8 @@ extend-ignore-re = [
   # Deliberate misspellings: the grammar and autocomplete tests feed them in on purpose.
   "\\bHelo\\b",
   "suggest\\(\"Trak\"",
+  # ... and a mistyped "true" the hosted start refuses (test_audit268_compose.py).
+  "\"QUILTOR_OIDC_REQUIRED\": \"ture\"",
   # Unicode character name in a fixture id (CYRILLIC LETTER TJE).
   "cyrillic-tje",
 
@@ -260,6 +262,7 @@ lokales = "lokales"
 sie = "sie"
 falke = "falke"
 modell = "modell"
+modells = "modells"
 ende = "ende"
 ordner = "ordner"
 suche = "suche"

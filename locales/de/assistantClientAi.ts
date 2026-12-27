@@ -8,11 +8,20 @@ export const assistantClientAi = {
   assistantEngineBrowser: "Im Browser",
   // Kopf des Assistenten, wenn keine Engine nutzbar ist: gehostet, ohne Premium, ohne WebGPU (D-T-275-F1).
   assistantEngineNone: "Keine KI verfügbar",
+  assistantEngineChecking: "Es wird noch geprüft, ob dieser Browser die KI ausführen kann.",
+  assistantPreparing: "Modell wird vorbereitet",
+  assistantNextStep: "Nächster Schritt",
   // Gehostet ohne WebGPU (Safari, Firefox, ältere Geräte): Die KI im Browser fehlt im Umschalter (D-T-275-F1).
   assistantEngineBrowserUnsupported:
     "Die KI im Browser braucht WebGPU, und dieser Browser bietet es nicht an. Ein aktueller Browser mit WebGPU auf einem Gerät mit Grafikchip kann es.",
   assistantEngineNeedsHttps:
     "Die KI im Browser braucht eine Verbindung über https. Rufe Quiltor über https auf, dann kann ein Browser mit WebGPU sie ausführen.",
+  // WebGPU ist da, aber das Modell passt nicht auf das Gerät (T-585).
+  assistantEngineBrowserTooLittleMemory:
+    "Der KI im Browser steht auf diesem Gerät nicht genug Speicher zur Verfügung. Auf einem Computer mit mehr Speicher kann sie laufen.",
+  // WebGPU ist da, seine Grenzen reichen der Engine aber nicht (D-585-5).
+  assistantEngineBrowserGpuTooLimited:
+    "Die KI im Browser braucht mehr Grafikfähigkeiten, als dieser Browser bereitstellt. In einem anderen aktuellen Browser auf diesem Gerät kann sie laufen.",
   assistantEngineOwnKey: "Eigener Schlüssel",
   errorAssistantClientJobRunning:
     "Es läuft schon ein Auftrag mit deiner eigenen KI, vielleicht in einem anderen Tab oder Browser. Ist der geschlossen, endet der Auftrag nach einigen Minuten von selbst.",
@@ -29,6 +38,21 @@ export const assistantClientAi = {
     "Die KI im Browser konnte nicht antworten. Versuche es noch einmal oder lade die Seite neu.",
   assistantEngineErrorGpuNotBack:
     "Die Grafikkarte ist nicht rechtzeitig zurückgekommen, die Anfrage wurde nicht beantwortet. Warte kurz und stelle sie noch einmal. Hilft das nicht, lade die Seite neu.",
+  // Ein offener Auftrag, dessen Seite beim Laden oder Rechnen abgestürzt ist (T-585).
+  assistantEngineErrorInterrupted:
+    "Die Seite wurde unerwartet beendet, während die KI im Browser an dieser Anfrage gearbeitet hat. Quiltor hat sie nicht von selbst neu gestartet. Du kannst es erneut versuchen. Endet die Seite dabei wieder, reicht der Speicher dieses Geräts vermutlich nicht aus.",
+  // Das Laden aus dem Speicher des Browsers dauert länger als die Zeit der Anfrage, oder es steht (T-576).
+  assistantEngineErrorLoadNotDone:
+    "Das Modell war nicht rechtzeitig geladen, die Anfrage wurde nicht beantwortet. Stelle sie noch einmal, sobald das Modell oben als geladen angezeigt wird.",
+  // Nur die Zeit der Anfrage war um; das Modell bleibt geladen (T-576).
+  assistantEngineErrorAnswerNotDone:
+    "Die Antwort hat zu lange gedauert, die Anfrage wurde nicht beantwortet. Das Modell bleibt geladen. Stelle sie noch einmal oder verlange weniger auf einmal.",
+  assistantEngineErrorLoadSilent:
+    "Der Browser hat beim Laden des Modells nicht mehr reagiert, die Anfrage wurde nicht beantwortet. Stelle sie noch einmal, dann lädt Quiltor das Modell neu. Hilft das nicht, starte den Browser neu.",
+  assistantEngineErrorGpuNoAnswer:
+    "Der Browser hat nicht geantwortet, ob die Grafikkarte bereit ist, die Anfrage wurde nicht beantwortet. Lade die Seite neu und stelle sie noch einmal. Hilft das nicht, starte den Browser neu.",
+  assistantEngineErrorGpuSilent:
+    "Die Grafikkarte hat während der Antwort nicht mehr reagiert, die Anfrage wurde abgebrochen. Lade die Seite neu und stelle sie noch einmal. Hilft das nicht, starte den Browser neu.",
   assistantEngineErrorClientUnavailable:
     "Dieser Browser hat den Auftrag nicht übernommen. Lass den Tab mit dem Assistenten geöffnet und versuche es noch einmal.",
   assistantEngineErrorProvider:
@@ -58,5 +82,10 @@ export const assistantClientAi = {
     "Die Grafikkarte ist gerade nicht verfügbar. Quiltor wartet und macht von selbst weiter, das kann etwas mehr als zwei Minuten dauern. Du kannst die Anfrage abbrechen.",
   // Am laufenden Auftrag im Gespräch; der lange Text steht im Panel (D-390).
   webllmWaitingShort: "Wartet auf die Grafikkarte …",
+  // Beim letzten Laden oder Rechnen ist die Seite abgestürzt (T-585).
+  webllmInterrupted:
+    "Die Seite wurde unerwartet beendet, während das Modell geladen oder gerechnet hat. Quiltor lädt es deshalb nicht von selbst neu.",
+  webllmLoadSilent:
+    "Der Browser hat beim Laden des Modells nicht mehr reagiert. Lade es noch einmal. Hilft das nicht, starte den Browser neu.",
   webllmError: "Das Modell ließ sich nicht laden: {error}",
 };

@@ -1,0 +1,11 @@
+{
+  "worldId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "question": "Wer ist Tarek?",
+  "history": [
+    {
+      "role": "user",
+      "content": "Wo spielt Kapitel 1?"
+    }
+  ],
+  "language": "de"
+}

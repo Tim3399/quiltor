@@ -80,7 +80,8 @@ KNOWN_KEYS: dict[str, str] = {
         "Default: 120."
     ),
     "QUILTOR_ASSISTANT_RELAY_JOB_MINUTES": (
-        "Minutes one assistant job on the user's own AI may take in all, 1-120. Default: 20."
+        "Minutes one assistant job on the user's own AI may take in all, 1-120. Default: 40 on "
+        "the in-browser AI, 20 on a cloud provider."
     ),
     "QUILTOR_ASSISTANT_CLIENT_AI": (
         "Whether assistant jobs may run on the user's own AI (in-browser or cloud engine): 1 or "
@@ -121,7 +122,7 @@ KNOWN_KEYS: dict[str, str] = {
     ),
     "QUILTOR_MIN_FREE_BYTES": (
         "Hosted instances: free disk in bytes below which nothing new is taken; saving goes on. "
-        "Default: 512 MB."
+        "Default: 512 MiB."
     ),
     "QUILTOR_MAX_HANDLER_THREADS": "Most request-handler threads at once; further connections get 503. Default: 128.",
     "QUILTOR_GRAMMAR_MAX_CONCURRENT": "Grammar checks one account may run at once. Default: 2.",

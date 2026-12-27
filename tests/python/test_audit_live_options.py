@@ -14,7 +14,6 @@ from __future__ import annotations
 import http.client
 import os
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -26,6 +25,7 @@ from quiltor.delivery.http import routes as api_routes
 from quiltor.hosts.web import server
 from quiltor.infrastructure.platform.ports import AppDirectories
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 
 api_routes.load()
 
@@ -64,13 +64,10 @@ class OptionsPreflightTests(unittest.TestCase):
         )
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.app)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
     def tearDown(self) -> None:
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
         self.app.close()
         self.env.stop()
         self.temp.cleanup()

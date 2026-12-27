@@ -258,6 +258,34 @@ types to numbers, so a missing input (`null`) _equals_ `false`, and the plain
 `inputs.full_matrix != false` would reduce the matrix exactly when the input has gone missing.
 `format('{0}', null)` is `''`, which is not `'false'`.
 
+**The design suite on Windows and macOS** is a second switch, `design_on_every_system` (T-559,
+the user's decision of 2026-12-16: Linux only, except on a merge into main and a release). On Linux the
+suite always runs.
+
+| Run                                       | Design suite on Windows and macOS |
+| ----------------------------------------- | --------------------------------- |
+| push to main, `release.yml` (dry run too) | runs; the call passes `true`      |
+| manual run of Test                        | left out, unless the input is set |
+| pull request                              | no Windows or macOS matrix at all |
+
+Left out, each slot says so in its log and in the run's summary, and the verdict is
+`full-matrix-design-on-linux-only`, never `full-success`: such a run is no release evidence. The
+planner assigns the product suite first and the design suite onto what is left, so the slots stay
+even without it: `test-shards.mjs plan` on the suites of v3.27.0 gives 3.1 minutes of product and
+unit tests on every Windows slot and 7.6 on every macOS slot, with 1.2 and 3.4 minutes of design
+tests on top when they run.
+
+**Reading a run afterwards** (T-345). GitHub gives the inputs of a manual run back nowhere, so its
+name carries them: `Test of <branch>: full matrix`, `full matrix, design on Linux only` or
+`reduced matrix` (`display_title` in the API). `browser-e2e` writes the verdict into the summary
+with the run and its attempt.
+
+**On request only.** Two jobs start with a manual run that asks for them, and no gate waits for
+them: `llama_conformance` (`docs/architecture/local-ai-conformance.md`) and `pdf_sandbox_profile`
+(T-303), which loads the AppArmor profile of `docs/operations/installation.md` on an Ubuntu 24.04
+runner that keeps its restriction, and expects a PDF export to end in `sandbox_unavailable`
+without the profile and in a PDF with it.
+
 No job but `plan` reads `github.event_name`. `workflow_contract.py` checks both inputs (boolean,
 default true), the expression and that rule. `test_release.py` evaluates the expression from
 test.yml with GitHub's comparison rules for these cases:
@@ -278,9 +306,9 @@ test.yml with GitHub's comparison rules for these cases:
 | OIDC browser sessions (on a pull request only when it reaches them) | 1                           | 1                      |
 | Core on macOS and Windows                                           | 2                           | 2                      |
 | Linux browser slots + `browser-e2e` aggregator                      | 6 + 1                       | 6 + 1                  |
-| Browser on Windows (14 slots) and macOS (4 slots)                   | 18                          | --                     |
+| Browser on Windows (18 slots) and macOS (4 slots)                   | 22                          | --                     |
 | Smoke on Windows and macOS                                          | --                          | 2                      |
-| **Total**                                                           | **34** (was 23)             | **18** (was 23)        |
+| **Total**                                                           | **38** (was 23)             | **18** (was 23)        |
 
 Why this cut:
 
@@ -292,7 +320,7 @@ Why this cut:
   with slots 2 and 3 (6.5). Windows has run the whole product suite that way for a long time, so
   the tests do not depend on each other's order there. **Should the first CI run show
   order-dependent failures on Linux anyway, they belong to T-34 (flakes), not back into T-33.**
-- **Windows has fourteen slots since T-539 (D-661), after thirteen (T-439-2, D-590), twelve, ten (T-266), nine (T-220) and eight.** Chromium exhausted the Windows runner's network buffers after
+- **Windows has eighteen slots since T-696, after fourteen (T-539, D-661), thirteen (T-439-2, D-590), twelve, ten (T-266), nine (T-220) and eight.** Chromium exhausted the Windows runner's network buffers after
   more than 115 product tests, even with serialized contexts. The slots keep each product
   process below that; the design shard runs as its own process afterwards.
 - **Fewer setups, the same tests.** Product and design used to have separate Windows and macOS
@@ -309,8 +337,21 @@ Why this cut:
   documented limit is 20 (5 macOS; the full matrix uses 4 since T-38's third macOS browser slot,
   which adds one job to each peak). The peak stays under it, as it already
   did -- see "Runner queue" for why that does not remove the occasional 20-minute wait.
-  **That no longer holds since the slots grew:** with 6 Linux, 14 Windows and 4 macOS slots plus Core,
-  the full matrix asks for more than 20 jobs at once, so three to five of them wait for a runner.
+  **That no longer holds since the slots grew:** with 6 Linux, 18 Windows and 4 macOS slots plus Core
+  on two systems, the full matrix asks for about 30 jobs at once, so about ten of them wait for a runner.
+
+### Tools tests on macOS and Windows
+
+"Tools tests", the last step of `cross-platform-native` ("Core on macos-15" and "Core on
+windows-2025"), runs `npm run test:tools` (T-669). Linux runs the same tests inside
+`npm run check`; this is the only CI run on the two other systems.
+
+- **Not hidden by a red step.** Its condition is `!cancelled()`, the one step condition outside
+  the uploads that uses a status function.
+- **Setup first.** The job sets up Node and runs `npm ci` before the Backend suite, so a red
+  suite cannot leave them out.
+- **Contract.** `validate_tools_tests` in `workflow_contract.py` holds the step word for word,
+  both systems and the setup.
 
 ### Shards by duration
 
@@ -336,7 +377,8 @@ path`), plus a wall factor per suite and system: wall time of the slots over the
   (2.5 min), the audit rules in Linux slot 6 (9 s), measured in the run on 15e0b43.
 - **Windows** keeps its cap: at most 100 product tests per slot (the network buffers ran out
   above 115). The slots grew with the suite: eight, then nine (T-220), ten (T-266, D-188),
-  twelve (D-392, D-443), thirteen (T-439-2, D-590) and fourteen (T-528, D-661), each time because
+  twelve (D-392, D-443), thirteen (T-439-2, D-590), fourteen (T-528, D-661) and eighteen (T-696, four at once so that
+  waiting branches fit too), each time because
   the product suite no longer fitted the slots below it at the cap. The cap stays at 100, because
   it is measured, not chosen. No count of tests is kept here: the planner refuses a suite that
   does not fit (`N tests do not fit S slots of at most 100`), and `tools/dev/test-shards.test.mjs`
@@ -364,8 +406,9 @@ cuts the suites finer:
 | macOS   | 3            | 4          | 6.2 min (unit tests in slot 1)   | 4 + Core on macos-15 = **5**, the limit     |
 | Windows | 8            | 12 (D-443) | 5.4 min with eight slots         | 12 + Core on windows-2025                   |
 
-- **macOS stays at the limit of five concurrent jobs.** `workflow_contract.py` counts Core on
-  macos-15 plus every macOS browser slot (`MACOS_CONCURRENT_LIMIT`) and fails above five.
+- **macOS stays at the limit of five concurrent jobs.** `workflow_contract.py` counts every
+  macOS runner test.yml asks for, matrices and called workflows included, except the smoke job
+  full mode skips, and fails above five (`MACOS_CONCURRENT_LIMIT`).
   Release Build's `macos-direct` needs the tests, so it never overlaps.
 - **The desktop window runs inside Core** (T-458): after the backend suite and cargo, Core installs
   the release's locked desktop packages and starts the real app six times in the system's web view
@@ -377,6 +420,10 @@ cuts the suites finer:
   the book's pagination, `package-lock.json`, the bridge's test module); `dist/` alone does not
   select it. Under Windows the book PDF must come out with more than one page; under macOS it is
   reported only until a runner has printed (T-459).
+- **The real WKWebView prints run there too, on macOS** (T-616): three tests of
+  `test_wkwebview_concurrent_prints.py` that every other run skips for want of pyobjc. They use the
+  same locked packages and download nothing. A skip is red. The module's tests that can raise a
+  system alert stay a manual step.
 - **Contracts that moved with it** (C-1 and the slot checks): `slot: [1, 2, 3, 4, 5, 6]`,
   `--slots 6 --offset 6=9000`, the `-of-6` artifact names, 6 + 12 matrix expansions, the audit
   step on `matrix.slot == 6`, and `release_preflight.py`'s coverage line.
@@ -510,9 +557,10 @@ On Windows and macOS a pull request runs `npx vitest run` and these product spec
 | `tests/e2e/editor-session-state.spec.ts`  | Keeps cursor, scroll and selection per chapter: Home/End are Cmd+Arrow on macOS, and the state is stored beside the manuscript files. |
 | `tests/e2e/chapter-version-diff.spec.ts`  | Compares chapter versions: select-all is Cmd+A on macOS, and the versions come from files written and read back.                      |
 
-The specs share one process per system, so together they must stay below the Windows limit
-(above 115 product tests in one process the network buffers ran out). No count is kept here:
-`npx playwright test --list` with these paths prints it.
+The specs run in two processes one after the other, each with at most 100 tests, the cap of the
+matrix slots (above 115 product tests in one Windows process the network buffers ran out). The
+second runs even when the first fails. No count is kept here: `tools/dev/test-shards.test.mjs`
+lists what each process runs and goes red above the cap.
 
 Left out on purpose: `workspaces.spec.ts` (more tests than the Windows limit on its own) and
 the design suite, whose system differences the visual baseline already samples. Everything left
@@ -616,8 +664,7 @@ The paths come from `git diff --name-only --no-renames HEAD^1 HEAD` on the merge
 builds for the pull request, two commits deep and checked out sparse (`VERSION` only: the step
 needs the history, not the pull request's files). That is exactly what the pull request changes
 against the current base, with no API page limit, so "more files than the API returns" cannot
-happen; a rename counts as both paths. A crash of the script itself fails `plan`, every job is
-skipped and `browser-e2e` is red.
+happen; a rename counts as both paths.
 
 ### The base decides
 
@@ -685,13 +732,13 @@ red when any filtered job does, not only a browser slot.
 
 `browser-e2e` also carries the workflow's verdict. In full mode it additionally requires every
 filtered job to be selected except the reduced-only smoke test (`REDUCED_ONLY`), and writes
-`verdict=full-success` only after that; `workflow_call.outputs.verdict` points at it, with
+`verdict=full-success` only after that and only with the design suite on every system; `workflow_call.outputs.verdict` points at it, with
 `permissions: {}`. A push to main no longer starts this workflow: `release.yml` calls it with
-`full_matrix: true`, so the check is reported as `Full test matrix / browser-e2e` there and as
+`full_matrix: true` and `design_on_every_system: true`, so the check is reported as `Full test matrix / browser-e2e` there and as
 `browser-e2e` on a pull request. Only pull requests cancel superseded runs; every other run has a
 group of its own (before, 13 of the last 60 main pushes were cancelled by a newer push). The
 release now runs the full matrix once, beside its own gate, instead of twice at the same time.
-`workflow_contract.py` holds the verdict, the expansions (6 Linux slots, 2 core runners, 18
+`workflow_contract.py` holds the verdict, the expansions (6 Linux slots, 2 core runners, 22
 cross-platform browser slots), the triggers, the concurrency, the allowed step conditions and
 that a full-mode run skips nothing.
 
@@ -809,7 +856,8 @@ Steps, per value and system (needs the user's approval for every push):
 
 1. On a throw-away branch, change the one setting in the `env:` block of `test.yml`. Change one
    system at a time, so a red run points at it.
-2. Push and start `Test` (`workflow_dispatch` with `full_matrix: true` for Windows and macOS).
+2. Push and start `Test` (`workflow_dispatch` with `full_matrix: true` for Windows and macOS, and
+   with `design_on_every_system: true`, or the design suite is not measured there).
 3. Repeat to at least **three runs** per value. One green run says nothing about a flake that
    shows once in ten.
 4. Per run, read the slowest slot's "Run product and design shards" step and its whole job from
@@ -935,6 +983,26 @@ What changed, and what did not:
 Most of the product suite's time is what the tests check -- persistence reloads, theme and
 viewport loops, axe scans, screenshots -- not duplicated setup. The brief expected minutes;
 locally it is about 11 % on the product suite and 44 % on the backend.
+
+## Generate visual baselines: when it runs (T-543)
+
+The workflow used to start on every push outside `main`; with one push per task branch, 25 runs
+stood in the queue in one night. It now starts
+
+- on a push that changes what the pictures are made from: the client, the texts, the test world,
+  the spec with its pictures, and the tools and configurations that take them. The workflow lists
+  the paths; `validate_bootstrap_triggers` derives them from the imports and is red when one is
+  missing;
+- and only when that push brings a commit no earlier push had. A reset, or a new branch on a
+  commit that was already pushed, shows a skipped run and takes no runner;
+- on a dispatch, always.
+
+A started run still looks first and ends after one small job when no picture is missing.
+
+**A missing picture is noticed without this run.** `visual-baseline-reach` in Test compares the
+names in the spec with the files of every system, runs in every full matrix and on every pull
+request that selects the browser group, and is red until the picture is there. A dispatch of
+"Generate visual baselines" for the branch fills it.
 
 ## Generate visual baselines: why runs go red (T-231)
 

@@ -455,7 +455,7 @@ class FittedWorld:
         return SHORTENED_WORLD_HEADER if self.shortened else COMPLETE_WORLD_HEADER
 
 
-def _dump(value: Any) -> str:
+def as_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
@@ -471,7 +471,7 @@ class _ScopeFit:
         self.scope = scope
         self.entries = [dict(entry) if isinstance(entry, dict) else entry for entry in entries]
         self.count = count
-        self.tokens = [count(_dump(entry)) for entry in self.entries]
+        self.tokens = [count(as_json(entry)) for entry in self.entries]
         self.removed: set[int] = set()
         self.shortened: dict[str, int] = {}
         rank = {ident: position for position, ident in enumerate(dict.fromkeys(relevant))}
@@ -502,7 +502,7 @@ class _ScopeFit:
                 self.shortened[field] = self.shortened.get(field, 0) + 1
                 changed = True
         if changed:
-            self.tokens[index] = self.count(_dump(entry))
+            self.tokens[index] = self.count(as_json(entry))
 
     def stages(self) -> tuple[tuple[str, ...], ...]:
         # The named stages, then everything else that is not an "always" field.
@@ -561,7 +561,7 @@ def fit_world_state(
     holds within its own scope only. The output keeps the world's own order.
     """
     full = structured_world_state(figures, contract)
-    full_tokens = count(_dump(full))
+    full_tokens = count(as_json(full))
     if full_tokens <= target:
         return FittedWorld(full, full_tokens, False)
     relevant = relevant or {}
@@ -596,4 +596,4 @@ def fit_world_state(
         state["shortened"] = shortened
     if truncated:
         state["truncated"] = truncated
-    return FittedWorld(state, count(_dump(state)), bool(shortened or truncated))
+    return FittedWorld(state, count(as_json(state)), bool(shortened or truncated))

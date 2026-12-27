@@ -53,6 +53,7 @@ test("A skipped assistant relationship remains retryable after its elements are 
     }),
   );
 
+  // world: accepting creates figures the shared world already has.
   const world = await createTestWorld(page, "Vorschläge erneut übernehmen");
   const readStoredWorld = async () => {
     const response = await page.request.get(`/api/state?world=${world.id}`);

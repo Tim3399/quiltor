@@ -250,6 +250,7 @@ export function describeEdge(api, world) {
 
   describeLongChapters(api, world);
   describeLongTitle(api, world);
+  describeExportBook(api, world);
   describeFanOut(api, world);
 
   return world;
@@ -295,6 +296,98 @@ function describeFanOut(api, world) {
       lineStyle: "solid",
     })),
   );
+
+  // A place where ten people have been, enough to make its inspector scroll (T-121).
+  figures.nodes.push(node("x-hafen-gedraengt", "ort", 4640, 885));
+  const crowd = [...FAN_OUT.map((spec) => spec.id), "x-hinrik", "x-jorun"];
+  figures.presence.push(
+    ...crowd.map((elementId, index) => ({
+      id: `x-presence-crowd-${index + 1}`,
+      elementId,
+      placeId: "x-hafen-gedraengt",
+    })),
+  );
+}
+
+/**
+ * A small book of its own for the export specs (T-223): a folder in a folder, chapters stored in
+ * another order than the book's, a chapter left out of the book, a planning note, and marks behind
+ * a letter of two UTF-16 units, one of them from a line break on. It stands beside the manuscript, not in it: the exports count and
+ * compare a whole book, and the lists of the other specs stay as they are.
+ */
+function describeExportBook(api, world) {
+  const { t, mark } = api;
+  const arrival = t("ch.x-export-arrival.body");
+  world.exportBook = {
+    title: t("x.export.title"),
+    author: t("x.export.author"),
+    manuscript: {
+      chapters: [
+        {
+          id: "x-export-departure",
+          title: t("ch.x-export-departure.title"),
+          body: t("ch.x-export-departure.body"),
+          note: t("ch.x-export-departure.note"),
+        },
+        {
+          id: "x-export-arrival",
+          title: t("ch.x-export-arrival.title"),
+          body: arrival,
+          note: "",
+          marks: [
+            mark(arrival, "ch.x-export-arrival.bold", "bold"),
+            mark(arrival, "ch.x-export-arrival.italic", "italic"),
+          ],
+        },
+        {
+          id: "x-export-aside",
+          title: t("ch.x-export-aside.title"),
+          body: t("ch.x-export-aside.body"),
+          note: "",
+          inBook: false,
+        },
+      ],
+      trash: [],
+      words: [],
+      activeSymbols: [],
+      structure: {
+        folders: [
+          { id: "x-export-part", title: t("folder.x-export-part") },
+          { id: "x-export-section", title: t("folder.x-export-section") },
+        ],
+        items: [
+          { id: "item-x-export-part", kind: "folder", folderId: "x-export-part", position: 0 },
+          {
+            id: "item-x-export-section",
+            kind: "folder",
+            folderId: "x-export-section",
+            parentFolderId: "x-export-part",
+            position: 0,
+          },
+          {
+            id: "item-x-export-arrival",
+            kind: "chapter",
+            chapterId: "x-export-arrival",
+            parentFolderId: "x-export-section",
+            position: 0,
+          },
+          {
+            id: "item-x-export-departure",
+            kind: "chapter",
+            chapterId: "x-export-departure",
+            parentFolderId: "x-export-section",
+            position: 1,
+          },
+          {
+            id: "item-x-export-aside",
+            kind: "chapter",
+            chapterId: "x-export-aside",
+            position: 1,
+          },
+        ],
+      },
+    },
+  };
 }
 
 /** A chapter whose title is far longer than any list is wide (T-540), appended to act two. */
@@ -593,6 +686,10 @@ export const PURPOSE = {
   "x-empty-chapter": "chapter without text and without a note",
   "x-long-title":
     "chapter without text whose title is long and holds one long compound word; lists wrap it, never scroll sideways (T-540)",
+  "x-export-arrival":
+    "export book, first in reading order, stored second; bold and italic behind a letter of two UTF-16 units (T-223)",
+  "x-export-departure": "export book, second in reading order; a scene break and a planning note",
+  "x-export-aside": "export book, chapter that is left out of the book (T-223)",
   "x-trash-orphan": "chapter in the bin whose folder no longer exists",
   "x-chronicle":
     "chapter with three texts; seedExampleWorldWithHistory saves them as versions, the first creates it (T-86)",
@@ -620,6 +717,8 @@ export const PURPOSE = {
     "long chapter, 8,000 to 9,000 words, days 12 to 17 of the Tide Reckoning; checkpoints a-* (T-355)",
   "x-siegel":
     "long chapter, 5,500 to 6,500 words, days 25 to 30 of the Tide Reckoning; checkpoints b-* (T-355)",
+  "x-hafen-gedraengt":
+    "a place where ten people have been, its inspector has to scroll (T-121, T-276)",
   "x-die-acht":
     "organisation with eight outgoing relations of one kind, all on one trunk; their labels must sit on the edges' own parts (T-579)",
   ...Object.fromEntries(

@@ -86,6 +86,32 @@ PRAGMA user_version = 1;
 """
 
 
+#: What `request_json` becomes when a job ends without a result of its own: the snapshot goes,
+#: the finished parts of an extraction stay as long as the job, for a run that goes on (T-346).
+KEPT_PARTS = """CASE
+      WHEN NOT json_valid(request_json) THEN '{}'
+      WHEN json_type(request_json, '$.kept')='object'
+        THEN json_object('kept', json_extract(request_json, '$.kept'))
+      ELSE '{}' END"""
+
+
+def _kept(row: sqlite3.Row) -> dict[str, Any] | None:
+    """The parts an ended job left behind."""
+    if row["status"] not in ("completed", "failed"):
+        return None
+    try:
+        kept = json.loads(row["request_json"]).get("kept")
+    except (ValueError, AttributeError):
+        return None
+    return kept if isinstance(kept, dict) else None
+
+
+def _resume_part(row: sqlite3.Row) -> int | None:
+    """The part a later run goes on from; None where it would begin with the first anyway."""
+    part = (_kept(row) or {}).get("next")
+    return part if isinstance(part, int) and part > 1 else None
+
+
 def _now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -158,6 +184,7 @@ class AssistantJobStore:
                 result = json.loads(row["result_json"])
             except ValueError:
                 result = None
+        resume_part = _resume_part(row)
         return {
             "id": row["id"],
             "status": row["status"],
@@ -185,6 +212,8 @@ class AssistantJobStore:
             "httpStatus": row["http_status"] or None,
             # Only on a job a usage limit refused or stopped (T-584): when it resets, UTC.
             **({"resetAt": row["reset_at"]} if row["reset_at"] else {}),
+            # Only on an extraction that kept finished parts and left some unread (T-346).
+            **({"resumePart": resume_part} if resume_part is not None else {}),
             "interactionId": row["interaction_id"] or None,
             "cancelRequested": bool(row["cancel_requested"]),
             "engine": row["engine_kind"],
@@ -223,7 +252,8 @@ class AssistantJobStore:
         time, with or without the limit above.
 
         `admit` runs after the key lookup, so a retry gets its job and never this refusal;
-        an exception it returns is raised and nothing is stored (usage limits, T-584).
+        an exception it returns is raised and nothing is stored: usage limits (T-584), a nearly
+        full disk (T-553).
         """
 
         key = idempotency_key.strip()
@@ -331,6 +361,36 @@ class AssistantJobStore:
         if not isinstance(value, dict):
             raise ValueError(f"Assistant job {job_id} has an invalid request payload.")
         return value
+
+    def kept_parts(self, job_id: str, owner_sub: str, world_id: str) -> dict[str, Any] | None:
+        """The finished parts an ended job of this account and world left behind (T-346)."""
+        with self._connection() as conn:
+            row = conn.execute(
+                "SELECT status, request_json FROM assistant_jobs "
+                "WHERE id=? AND owner_sub=? AND world_id=?",
+                (job_id, owner_sub, world_id),
+            ).fetchone()
+        return _kept(row) if row is not None else None
+
+    def keep_parts(
+        self, job_id: str, kept: dict[str, Any], *, claimed_at: str | None = None
+    ) -> None:
+        """Write the finished parts of a running job beside its request; `claimed_at` as in
+        finish_success."""
+        with self._connection() as conn:
+            conn.execute(
+                """
+                UPDATE assistant_jobs
+                SET request_json=json_set(request_json, '$.kept', json(:kept))
+                WHERE id=:id AND status='running'
+                  AND (:claimed_at IS NULL OR started_at=:claimed_at)
+                """,
+                {
+                    "id": job_id,
+                    "kept": json.dumps(kept, ensure_ascii=False, separators=(",", ":")),
+                    "claimed_at": claimed_at,
+                },
+            )
 
     def claim_next_server(self) -> dict[str, Any] | None:
         """Atomically claim one queued server-engine job when none is running.
@@ -451,8 +511,10 @@ class AssistantJobStore:
         interaction_id: str,
         *,
         claimed_at: str | None = None,
+        keep_parts: bool = False,
     ) -> dict[str, Any] | None:
-        """Commit success unless cancellation won the race at the boundary.
+        """Commit success unless cancellation won the race at the boundary. `keep_parts`: the
+        extraction left parts unread, so the finished ones stay for a run that goes on.
 
         With `claimed_at`, only while the job is still the one claimed then: a job another
         process has released meanwhile keeps what happened to it since (T-453).
@@ -461,12 +523,13 @@ class AssistantJobStore:
         return self._finish(
             job_id,
             claimed_at,
-            """
+            f"""
             UPDATE assistant_jobs
             SET status='completed', result_json=:result, error='', error_type='',
-                http_status=0, interaction_id=:interaction_id, finished_at=:now, request_json='{}'
+                http_status=0, interaction_id=:interaction_id, finished_at=:now,
+                request_json={KEPT_PARTS if keep_parts else "'{}'"}
             WHERE id=:id
-            """,
+            """,  # noqa: S608 - a constant of this module, no input
             {
                 "result": json.dumps(result, ensure_ascii=False, separators=(",", ":")),
                 "interaction_id": interaction_id,
@@ -490,13 +553,13 @@ class AssistantJobStore:
         return self._finish(
             job_id,
             claimed_at,
-            """
+            f"""
             UPDATE assistant_jobs
             SET status='failed', result_json=NULL, error=:error, error_type=:error_type,
                 http_status=:http_status, interaction_id=:interaction_id, finished_at=:now,
-                request_json='{}', reset_at=:reset_at
+                request_json={KEPT_PARTS}, reset_at=:reset_at
             WHERE id=:id
-            """,
+            """,  # noqa: S608 - a constant of this module, no input
             {
                 "error": error,
                 "error_type": error_type,
@@ -550,13 +613,13 @@ class AssistantJobStore:
 
         with self._connection() as conn:
             conn.executemany(
-                """
+                f"""
                 UPDATE assistant_jobs
-                SET status='failed', finished_at=?, request_json='{}',
+                SET status='failed', finished_at=?, request_json={KEPT_PARTS},
                     error='The browser computing this job is no longer connected.',
                     error_type='client_unavailable', http_status=503
                 WHERE id=? AND engine_kind!='server' AND status='queued'
-                """,
+                """,  # noqa: S608 - a constant of this module, no input
                 [(_now(), job_id) for job_id in job_ids],
             )
 
@@ -584,23 +647,23 @@ class AssistantJobStore:
                 (now, runner),
             ).rowcount
             released += conn.execute(
-                """
+                f"""
                 UPDATE assistant_jobs
-                SET status='failed', finished_at=?, request_json='{}',
+                SET status='failed', finished_at=?, request_json={KEPT_PARTS},
                     error='The browser computing this job is no longer connected.',
                     error_type='client_unavailable', http_status=503
                 WHERE status='running' AND runner=? AND runner_started_at=started_at AND engine_kind!='server'
-                """,
+                """,  # noqa: S608 - a constant of this module, no input
                 (now, runner),
             ).rowcount
             released += conn.execute(
-                """
+                f"""
                 UPDATE assistant_jobs
-                SET status='failed', finished_at=?, request_json='{}',
+                SET status='failed', finished_at=?, request_json={KEPT_PARTS},
                     error='The process computing this job ended twice.',
                     error_type='runtime_unavailable', http_status=503
                 WHERE status='running' AND runner=? AND runner_started_at=started_at AND engine_kind='server' AND replays>=1
-                """,
+                """,  # noqa: S608 - a constant of this module, no input
                 (now, runner),
             ).rowcount
             released += conn.execute(
@@ -636,13 +699,13 @@ class AssistantJobStore:
                 (now,),
             )
             conn.execute(
-                """
+                f"""
                 UPDATE assistant_jobs
-                SET status='failed', finished_at=?, request_json='{}',
+                SET status='failed', finished_at=?, request_json={KEPT_PARTS},
                     error='The browser computing this job is no longer connected.',
                     error_type='client_unavailable', http_status=503
                 WHERE engine_kind!='server' AND status IN ('queued','running')
-                """,
+                """,  # noqa: S608 - a constant of this module, no input
                 (now,),
             )
             conn.execute(

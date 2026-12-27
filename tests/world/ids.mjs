@@ -9,7 +9,9 @@ export const IDS_FILE = "tests/world/ids.generated.ts";
 const camel = (id) => id.replace(/-([a-z0-9])/g, (_, letter) => letter.toUpperCase());
 
 export function renderIdsFile() {
-  const { manuscript, figures, storyboards } = buildExampleWorld("de", { include: PARTS });
+  const { manuscript, figures, storyboards, exportBook } = buildExampleWorld("de", {
+    include: PARTS,
+  });
   const groups = {
     figures: figures.nodes.map((node) => node.id),
     relationships: figures.edges.map((edge) => edge.id),
@@ -19,6 +21,7 @@ export function renderIdsFile() {
       ...manuscript.trash.map((entry) => entry.chapter.id),
     ],
     folders: manuscript.structure.folders.map((folder) => folder.id),
+    exportBook: exportBook.manuscript.chapters.map((chapter) => chapter.id),
     boards: storyboards.boards.map((board) => board.id),
     cards: storyboards.nodes.map((card) => card.id),
   };

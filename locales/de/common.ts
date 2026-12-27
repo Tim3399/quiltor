@@ -19,6 +19,8 @@ export const common = {
   errorConflict:
     "Die gespeicherte Fassung hat sich geändert. Bewahre deinen Entwurf auf und vergleiche ihn mit der gespeicherten Fassung.",
   errorInvalidRequest: "Die Anfrage ist ungültig.",
+  errorRevisionRequired:
+    "Dein Text wurde nicht gespeichert, weil unklar ist, welche Fassung er ersetzen soll. Rette ihn mit „Entwurf retten“ und lade danach die Seite neu.",
   errorInvalidResponse: "Quiltor hat eine ungültige Antwort erhalten.",
   errorUnreachable:
     "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
@@ -39,6 +41,8 @@ export const common = {
     "Auf diesem Server kann gerade nichts Neues angelegt werden, weil der Speicherplatz knapp ist. Deine Welten kannst du weiter bearbeiten und speichern. Versuche es später noch einmal.",
   errorPdfRenderBusy:
     "Gerade entstehen zu viele Buch-PDFs. Versuche es in einer Minute noch einmal.",
+  errorHistoryComparisonBusy:
+    "Gerade laufen noch andere Vergleiche. Versuche es gleich noch einmal.",
   errorBackupPreviewFailed:
     "Die Sicherung konnte nicht für die Vorschau geöffnet werden. Sie wurde möglicherweise beschädigt.",
   errorBackupContentIntegrity:

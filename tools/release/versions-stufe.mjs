@@ -15,8 +15,9 @@
 //
 // Nothing is pulled and nothing is pushed. Containers, network and volume carry the prefix
 // `t364-` and are removed at the end, also after a failure. A second run beside another one
-// takes its own --prefix and --port-base. The image `quiltor:t364-vorlauf` stays until
-// --remove-image says otherwise, so a repeat run can use --skip-build.
+// takes its own --prefix (`t364-` and more, for example `t364-b-`) and --port-base; its image
+// carries that prefix too. The image `quiltor:<prefix>vorlauf` stays until --remove-image says
+// otherwise, so a repeat run can use --skip-build.
 //
 // The hosted mode here has a local identity: no OIDC issuer, which the product allows. What
 // the stage proves is the hosted transport -- public URL, origin check, proxy compression,
@@ -30,14 +31,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { resolveKbRoot } from "../../team/hooks/kb-root.mjs";
+import { stageNames } from "./stage-names.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
-const KB = resolveKbRoot({
-  projectDir: root,
-  config: JSON.parse(readFileSync(join(root, "team", "team.config.json"), "utf8")),
-}).path;
-
 const { values } = parseArgs({
   options: {
     sha: { type: "string", default: "HEAD" },
@@ -51,20 +48,22 @@ const { values } = parseArgs({
     "remove-image": { type: "boolean", default: false },
     prefix: { type: "string", default: "t364-" },
     "port-base": { type: "string", default: "18480" },
-    image: { type: "string", default: "quiltor:t364-vorlauf" },
+    image: { type: "string" },
     "rundgang-dir": { type: "string" },
   },
 });
 
-const IMAGE = values.image;
+// First of all, so that a wrong prefix stops the run before anything is made or removed.
+const names = stageNames(values.prefix);
+const { app: APP, proxy: PROXY, network: NETWORK, volume: VOLUME } = names;
+const IMAGE = values.image ?? names.image;
+const KB = resolveKbRoot({
+  projectDir: root,
+  config: JSON.parse(readFileSync(join(root, "team", "team.config.json"), "utf8")),
+}).path;
 // The local identity of the hosted container: a 64-character hex token, new for every run and
 // never written to the protocol. The scripts send it as a bearer token.
 const STAGE_TOKEN = randomBytes(32).toString("hex");
-const PREFIX = values.prefix;
-const NETWORK = `${PREFIX}net`;
-const VOLUME = `${PREFIX}data`;
-const APP = `${PREFIX}app`;
-const PROXY = `${PREFIX}proxy`;
 const SPECS = [
   "editor-session-state",
   "save-error-id",

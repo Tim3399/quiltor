@@ -1,8 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
-import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
 import { syncAvailability } from "./support/device-sync";
-import { createTestWorld, expect, test } from "./support/world-fixture";
+import { seedExampleWorld } from "./support/example-world";
+import { expect, test } from "./support/world-fixture";
 
 // Each tab of "Versionen & Sicherungen" in both themes, plus the versions tab of an installation
 // without device sync. The chapter panel has its own spec (chapter-versions-design.spec.ts). The
@@ -37,19 +37,7 @@ const tabs = [
 
 async function openDialog(page: Page, theme: "light" | "dark", syncAvailable: boolean) {
   await syncAvailability(page, syncAvailable);
-  const world = await createTestWorld(page, `Versionen gestalten ${crypto.randomUUID()}`);
-  const saved = await page.request.put(`/api/manuscript?world=${world.id}`, {
-    headers: { "If-Match": '"0"' },
-    data: encodeManuscriptV1(
-      {
-        chapters: [
-          { id: "anfang", title: "Ankunft am Hafen", body: "Der Morgen lag still.", note: "" },
-        ],
-      },
-      0,
-    ),
-  });
-  expect(saved.ok(), await saved.text()).toBe(true);
+  const world = await seedExampleWorld(page, { open: false });
   const held = await page.request.post("/api/backup", {
     data: { worldId: world.id, message: "Vor der Überarbeitung", push: false },
   });

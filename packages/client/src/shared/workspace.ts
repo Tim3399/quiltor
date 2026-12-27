@@ -10,6 +10,8 @@ export type WorkspaceTarget = {
   workspace: Workspace;
   id: string;
   textSearch?: TextSearchTarget;
+  /** The text of a cited passage: the chapter opens at it (T-432). */
+  passage?: string;
 };
 
 export type ViewportMode = "wide" | "regular" | "compact";

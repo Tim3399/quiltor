@@ -79,14 +79,50 @@ function utf8Bytes(text: string): number {
 /** The answer to one ticket, refused here when it would be larger than the server takes. */
 export function relayAnswerFor(request: RelayRequestV1, result: ClientEngineResult): RelayAnswerV1 {
   const base = { ticket: request.ticket, seq: request.seq };
-  if ("error" in result) return { ...base, error: result.error };
-  const answer: RelayAnswerV1 = { ...base, output: result };
   // The whole body counts against the server's limit, not only the text: a body above it is
-  // refused unread (413), and the job would wait for an answer that never comes.
-  if (utf8Bytes(JSON.stringify(answer)) > request.limits.maxOutputBytes) {
+  // refused unread (413), and the job would wait for an answer that never comes. That holds for
+  // a provider's error as much as for its output (T-241).
+  const fits = (answer: RelayAnswerV1) =>
+    utf8Bytes(JSON.stringify(answer)) <= request.limits.maxOutputBytes;
+  if ("error" in result) {
+    const answer: RelayAnswerV1 = { ...base, error: result.error };
+    if (fits(answer)) return answer;
+    const { code, status } = result.error;
+    return {
+      ...base,
+      error: { code, ...(status === undefined ? {} : { status }), detail: "error too large" },
+    };
+  }
+  const answer: RelayAnswerV1 = { ...base, output: result };
+  if (!fits(answer)) {
     return { ...base, error: { code: "provider_error", detail: "output too large" } };
   }
   return answer;
+}
+
+/**
+ * Tells the server that the model is still writing the answer to this ticket (T-585). One report at
+ * a time; a lost one is made up for by the next, and a refused one is the last: the ticket is over,
+ * which the answer then finds out itself.
+ */
+function progressReporter(
+  relay: AssistantRelayGateway,
+  { ticket, seq }: RelayRequestV1,
+  signal: AbortSignal,
+): () => void {
+  let quiet = false;
+  return () => {
+    if (quiet || signal.aborted) return;
+    quiet = true;
+    relay.relayAnswer({ ticket, seq, progress: true }, signal).then(
+      ({ kind }) => {
+        quiet = kind === "ended";
+      },
+      () => {
+        quiet = false;
+      },
+    );
+  };
 }
 
 /**
@@ -122,7 +158,12 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
     const takenAt = performance.now();
     let result: ClientEngineResult;
     try {
-      result = await executor.execute(request.payload, signal, request.limits);
+      result = await executor.execute(
+        request.payload,
+        signal,
+        { ...request.limits, takenAt },
+        progressReporter(relay, request, signal),
+      );
     } catch (error) {
       result = {
         error: {

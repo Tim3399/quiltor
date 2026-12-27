@@ -1,4 +1,10 @@
 name: Test
+# What a manual run was asked for, in the run list and in the API's display_title: GitHub gives a
+# run's inputs back nowhere else (T-345). Every other event keeps GitHub's own title.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && format('Test of {0}: {1}', github.ref_name,
+  !inputs.full_matrix && 'reduced matrix' || inputs.design_on_every_system && 'full matrix'
+  || 'full matrix, design on Linux only') || '' }}
 
 permissions:
   contents: read
@@ -21,6 +27,13 @@ on:
         description: "Run the full Windows and macOS matrix"
         type: boolean
         default: true
+      # T-559, the user's decision of 2026-12-16: a manual run compares the design suite on Linux
+      # only; a push to main, and so every release, runs it on every system. Without it the
+      # verdict is not full-success.
+      design_on_every_system:
+        description: "Full matrix: run the design suite on Windows and macOS too, as a release does"
+        type: boolean
+        default: false
       # Optional, on request only (T-179, D-167): starts llama-conformance.yml beside the run.
       # Dispatch only -- a caller such as release.yml cannot ask for it.
       llama_conformance:
@@ -35,10 +48,19 @@ on:
         description: "Test the apt cache: block the Ubuntu archives in the Linux browser jobs"
         type: boolean
         default: false
+      # Optional, on request only (T-303): starts pdf-sandbox-profile.yml beside the run.
+      pdf_sandbox_profile:
+        description: "Also prove the documented AppArmor profile with a PDF export"
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       full_matrix:
         description: "Run the full matrix (release mode); reduce only on purpose"
+        type: boolean
+        default: true
+      design_on_every_system:
+        description: "Run the design suite on Windows and macOS too; leave it out only on purpose"
         type: boolean
         default: true
       block_ubuntu_mirror:
@@ -81,6 +103,7 @@ jobs:
       contents: read # the sparse checkout of the path filter on a pull request
     outputs:
       full_matrix: ${{ steps.decide.outputs.full_matrix }}
+      design_on_every_system: ${{ steps.decide.outputs.design_on_every_system }}
       # One run_<group> per group of .github/test-paths.json. Full mode is true without asking
       # the filter; otherwise only a literal 'false' from a finished filter switches a group off.
       run_checks: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_checks == 'false' && 'false' || 'true') }}
@@ -95,7 +118,11 @@ jobs:
       - id: decide
         env:
           FULL_MATRIX: ${{ inputs.full_matrix == true || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name != 'pull_request' && format('{0}', inputs.full_matrix) != 'false') }}
-        run: echo "full_matrix=$FULL_MATRIX" >> "$GITHUB_OUTPUT"
+          # Compared as text for the same reason: only a literal false leaves the suite out.
+          DESIGN_ON_EVERY_SYSTEM: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || format('{0}', inputs.design_on_every_system) != 'false' }}
+        run: |
+          echo "full_matrix=$FULL_MATRIX" >> "$GITHUB_OUTPUT"
+          echo "design_on_every_system=$DESIGN_ON_EVERY_SYSTEM" >> "$GITHUB_OUTPUT"
 
       # The path filter reads paths only on a pull request in reduced mode. It needs the git
       # history two commits deep -- the merge commit GitHub builds for the pull request and its
@@ -439,15 +466,10 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10"
-      # T-338: runners on image 20261116.376.1 ran out of root disk ("Free space left: 0 MB")
-      # six to seven minutes into the design shard, while 20261116.133.1 runners on the same SHA
-      # stayed green. Drop preinstalled toolsets this job never uses before anything is installed.
-      - name: Free runner disk space
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
-          df -h /
+      # Shows a disk that runs short; "Run product and design shards" prints the end value. Nothing
+      # is removed: 84 G were free here and the slot needs about 2 G (T-347, run 52027365387).
+      - name: Free disk at the start of the slot
+        run: df -h /
       - run: npm ci
       # apt with a time limit; from the cache if the mirror does not answer, otherwise one mirror
       # switch; red if that fails too.
@@ -669,6 +691,7 @@ jobs:
         id: gate
         env:
           FULL_MATRIX: ${{ needs.plan.outputs.full_matrix }}
+          DESIGN_ON_EVERY_SYSTEM: ${{ needs.plan.outputs.design_on_every_system }}
           PLAN_RESULT: ${{ needs.plan.result }}
           RESULT_BACKEND: ${{ needs['backend'].result }}
           SELECTED_BACKEND: ${{ needs.plan.outputs.run_python != 'false' }}
@@ -735,11 +758,15 @@ jobs:
           if [ "$status" -ne 0 ]; then
             exit 1
           fi
-          if [ "$FULL_MATRIX" = "true" ]; then
+          if [ "$FULL_MATRIX" = "true" ] && [ "$DESIGN_ON_EVERY_SYSTEM" = "true" ]; then
             verdict=full-success
+          elif [ "$FULL_MATRIX" = "true" ]; then
+            verdict=full-matrix-design-on-linux-only
           else
             verdict=reduced-success
           fi
+          # The attempt belongs to the evidence: a rerun of red jobs reaches a verdict too (T-345).
+          echo "- Verdict: \`$verdict\`, run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
 
   # When a platform has no baseline set, visual-baseline.spec.ts skips itself there -- and
@@ -783,6 +810,15 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10"
+
+      # Node and the packages for the tools tests, the last step. Set up before the first test
+      # step, so a red suite cannot leave them out.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: "22.23.2"
+          cache: npm
+
+      - run: npm ci
 
       # The components belong to the action, not to rustup. Without them the first `cargo`
       # call installs the toolchain, then reads rust-toolchain.toml and adds clippy after the
@@ -841,6 +877,27 @@ jobs:
         timeout-minutes: 15
         run: python tests/desktop/window_smoke.py
 
+      # The real WKWebView print (T-612) needs pyobjc, which only the desktop lock above brings, so
+      # the backend suite skips it. Here a skip can only mean that broke. The class is named: the
+      # module's other classes skip on purpose, two of them because they can raise a system alert.
+      - name: Concurrent WKWebView prints
+        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true'
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/wkwebview-prints.log"
+          tests=tests.python.test_wkwebview_concurrent_prints.ConcurrentPrintTests
+          python -m unittest -v "$tests" 2>&1 | tee "$log"
+          node tools/dev/report-skips.mjs --fail-on-skip "$log" "$tests"
+
+      # The only CI run of the tools tests on macOS and Windows (T-669); Linux runs them inside
+      # `npm run check`. `!cancelled()`: a red step before does not hide them.
+      # workflow_contract.py holds this step and the setup it needs.
+      - name: Tools tests
+        if: ${{ !cancelled() }}
+        run: npm run test:tools
+
   # The full Windows and macOS matrix: the complete product and design suites on both systems.
   # Each slot runs one product and one design shard on the same runner, so the packages, Chromium
   # and the Windows media feature are set up once per slot instead of once per suite.
@@ -849,7 +906,7 @@ jobs:
   # tests run once per system, in slot 1, which the assignment counts as offset: 3.1 minutes on
   # Windows and 2.5 on macOS, measured in the run on 15e0b43.
   #
-  # Windows runs fourteen slots and at most 100 product tests per slot (--max-tests below):
+  # Windows runs eighteen slots and at most 100 product tests per slot (--max-tests below):
   # Chromium exhausted the runner's network buffers after more than 115 product tests even with
   # serialized browser contexts. The planner refuses a suite that does not fit the slots, and
   # tools/dev/test-shards.test.mjs plans the live suites with this shape: a slot is added when
@@ -891,88 +948,112 @@ jobs:
             diagnostics: macos-15-4-of-4
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 1 of 14
+            label: windows-2025 / slot 1 of 18
             slot: 1
-            slots: 14
-            diagnostics: windows-2025-1-of-14
+            slots: 18
+            diagnostics: windows-2025-1-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 2 of 14
+            label: windows-2025 / slot 2 of 18
             slot: 2
-            slots: 14
-            diagnostics: windows-2025-2-of-14
+            slots: 18
+            diagnostics: windows-2025-2-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 3 of 14
+            label: windows-2025 / slot 3 of 18
             slot: 3
-            slots: 14
-            diagnostics: windows-2025-3-of-14
+            slots: 18
+            diagnostics: windows-2025-3-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 4 of 14
+            label: windows-2025 / slot 4 of 18
             slot: 4
-            slots: 14
-            diagnostics: windows-2025-4-of-14
+            slots: 18
+            diagnostics: windows-2025-4-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 5 of 14
+            label: windows-2025 / slot 5 of 18
             slot: 5
-            slots: 14
-            diagnostics: windows-2025-5-of-14
+            slots: 18
+            diagnostics: windows-2025-5-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 6 of 14
+            label: windows-2025 / slot 6 of 18
             slot: 6
-            slots: 14
-            diagnostics: windows-2025-6-of-14
+            slots: 18
+            diagnostics: windows-2025-6-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 7 of 14
+            label: windows-2025 / slot 7 of 18
             slot: 7
-            slots: 14
-            diagnostics: windows-2025-7-of-14
+            slots: 18
+            diagnostics: windows-2025-7-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 8 of 14
+            label: windows-2025 / slot 8 of 18
             slot: 8
-            slots: 14
-            diagnostics: windows-2025-8-of-14
+            slots: 18
+            diagnostics: windows-2025-8-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 9 of 14
+            label: windows-2025 / slot 9 of 18
             slot: 9
-            slots: 14
-            diagnostics: windows-2025-9-of-14
+            slots: 18
+            diagnostics: windows-2025-9-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 10 of 14
+            label: windows-2025 / slot 10 of 18
             slot: 10
-            slots: 14
-            diagnostics: windows-2025-10-of-14
+            slots: 18
+            diagnostics: windows-2025-10-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 11 of 14
+            label: windows-2025 / slot 11 of 18
             slot: 11
-            slots: 14
-            diagnostics: windows-2025-11-of-14
+            slots: 18
+            diagnostics: windows-2025-11-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 12 of 14
+            label: windows-2025 / slot 12 of 18
             slot: 12
-            slots: 14
-            diagnostics: windows-2025-12-of-14
+            slots: 18
+            diagnostics: windows-2025-12-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 13 of 14
+            label: windows-2025 / slot 13 of 18
             slot: 13
-            slots: 14
-            diagnostics: windows-2025-13-of-14
+            slots: 18
+            diagnostics: windows-2025-13-of-18
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 14 of 14
+            label: windows-2025 / slot 14 of 18
             slot: 14
-            slots: 14
-            diagnostics: windows-2025-14-of-14
+            slots: 18
+            diagnostics: windows-2025-14-of-18
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 15 of 18
+            slot: 15
+            slots: 18
+            diagnostics: windows-2025-15-of-18
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 16 of 18
+            slot: 16
+            slots: 18
+            diagnostics: windows-2025-16-of-18
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 17 of 18
+            slot: 17
+            slots: 18
+            diagnostics: windows-2025-17-of-18
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 18 of 18
+            slot: 18
+            slots: 18
+            diagnostics: windows-2025-18-of-18
     env:
       PYTHONPATH: src
     steps:
@@ -1049,6 +1130,7 @@ jobs:
           SYSTEM: ${{ matrix.system }}
           SLOT: ${{ matrix.slot }}
           SLOTS: ${{ matrix.slots }}
+          DESIGN_ON_EVERY_SYSTEM: ${{ needs.plan.outputs.design_on_every_system }}
         shell: bash
         run: |
           set +e
@@ -1068,11 +1150,19 @@ jobs:
               npx playwright test --test-list "$lists/product.txt" --output=test-results/product --reporter=line,json
             product_status=$?
 
-            echo "Design browser tests of slot $SLOT"
-            PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/design.json \
-              npx playwright test --config playwright.design.config.ts \
-              --test-list "$lists/design.txt" --output=test-results/design --reporter=line,json
-            design_status=$?
+            if [ "$DESIGN_ON_EVERY_SYSTEM" = false ]; then
+              # The only way to a zero without a run (T-559); the verdict is not full-success then.
+              left_out="Design suite not run in slot $SLOT on $SYSTEM: this run asked for it on Linux only (design_on_every_system)."
+              echo "$left_out"
+              echo "- $left_out" >> "$GITHUB_STEP_SUMMARY"
+              design_status=0
+            else
+              echo "Design browser tests of slot $SLOT"
+              PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/design.json \
+                npx playwright test --config playwright.design.config.ts \
+                --test-list "$lists/design.txt" --output=test-results/design --reporter=line,json
+              design_status=$?
+            fi
           fi
           df -h . 2>&1
 
@@ -1103,8 +1193,9 @@ jobs:
   # The reduced matrix's stand-in for the job above: on a pull request, one runner per system
   # runs the unit tests and the product specs where the systems differ most -- the pixel
   # comparison against this system's baselines, opening a world and a chapter, and manuscript
-  # import and export, which read and write files. They run in one process, and a Windows process
-  # breaks above 115 product tests (see the browser job above), so this set is kept below that.
+  # import and export, which read and write files. A Windows process breaks above 115 product
+  # tests (see the browser job above), so they run in two processes of at most 100 tests each, which
+  # test-shards.test.mjs counts.
   # A Windows- or macOS-only failure in the rest of the suites shows up on main, which always
   # runs the full matrix.
   cross-platform-smoke:
@@ -1186,16 +1277,22 @@ jobs:
         env:
           PLAYWRIGHT_WORKERS: ${{ matrix.os == 'windows-2025' && env.WORKERS_WINDOWS || env.WORKERS_MACOS }}
         shell: bash
-        run: >-
-          npx playwright test
-          tests/e2e/visual-baseline.spec.ts
-          tests/e2e/world-gate-responsive.spec.ts
-          tests/e2e/chapter-navigation.spec.ts
-          tests/e2e/manuscript-import.spec.ts
-          tests/e2e/manuscript-export.spec.ts
-          tests/e2e/editor-session-state.spec.ts
-          tests/e2e/chapter-version-diff.spec.ts
-          --output=test-results/product --reporter=line
+        run: |
+          set +e
+          npx playwright test \
+            tests/e2e/visual-baseline.spec.ts \
+            tests/e2e/world-gate-responsive.spec.ts \
+            tests/e2e/chapter-navigation.spec.ts \
+            tests/e2e/manuscript-import.spec.ts \
+            --output=test-results/product-1 --reporter=line
+          first_status=$?
+          npx playwright test \
+            tests/e2e/manuscript-export.spec.ts \
+            tests/e2e/editor-session-state.spec.ts \
+            tests/e2e/chapter-version-diff.spec.ts \
+            --output=test-results/product-2 --reporter=line
+          second_status=$?
+          [ "$first_status" -eq 0 ] && [ "$second_status" -eq 0 ]
 
       - name: Upload browser diagnostics
         if: failure()
@@ -1222,3 +1319,11 @@ jobs:
     uses: ./.github/workflows/llama-conformance.yml # zizmor: ignore[self-repository]
     with:
       spike: ${{ inputs.llama_spike == true }}
+
+  # The AppArmor profile operators are told to load, proven on a real Ubuntu 24.04 (T-303). Same
+  # form as the job above: on request only, and no gate waits for it.
+  pdf-sandbox-profile:
+    if: inputs.pdf_sandbox_profile == true
+    permissions:
+      contents: read
+    uses: ./.github/workflows/pdf-sandbox-profile.yml # zizmor: ignore[self-repository]
