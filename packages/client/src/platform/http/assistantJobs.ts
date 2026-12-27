@@ -136,6 +136,10 @@ async function cancelJob(
   return decodeAssistantJobV1(response.job, applicationCodeForHttpStatus(response.job.httpStatus));
 }
 
+function isOver({ status }: AssistantJobState): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled";
+}
+
 function terminalReply(job: AssistantJobState): AssistantReply {
   const resume = job.resumePart ? { resume: { jobId: job.id, part: job.resumePart } } : {};
   if (job.status === "completed" && job.result) return { ...job.result, ...resume };
@@ -214,9 +218,7 @@ async function waitForJob(
       await delay(POLL_MS, signal);
       continue;
     }
-    if (job.status === "completed" || job.status === "failed" || job.status === "cancelled") {
-      return terminalReply(job);
-    }
+    if (isOver(job)) return terminalReply(job);
     queuedSince = job.status === "queued" ? (queuedSince ?? performance.now()) : null;
     const queued = queuedSince !== null && performance.now() - queuedSince >= QUEUED_AFTER_MS;
     onWait(queued ? "queued" : null);
@@ -257,13 +259,7 @@ export function createAssistantJobsHttpGateway(state: HttpApplicationState): Ass
         return created;
       });
       const created = await untilAborted(creating, signal);
-      if (
-        created.job.status === "completed" ||
-        created.job.status === "failed" ||
-        created.job.status === "cancelled"
-      ) {
-        return terminalReply(created.job);
-      }
+      if (isOver(created.job)) return terminalReply(created.job);
       return waitForJob(state, created.job.id, signal, onWait);
     },
   };
