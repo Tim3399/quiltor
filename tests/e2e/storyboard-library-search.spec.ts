@@ -36,12 +36,14 @@ const measure = (page: Page) =>
     const width = text.getBoundingClientRect().width;
     text.remove();
     const padding = Number.parseFloat(style.paddingLeft) + Number.parseFloat(style.paddingRight);
-    return { width, room: input.clientWidth - padding };
+    // Chromium keeps the room of the button that clears the field, one em, while the field is empty.
+    const clear = Number.parseFloat(style.fontSize);
+    return { width, room: input.clientWidth - padding - clear };
   });
 
 for (const [language, placeholder] of [
-  ["de", "Name oder Titel …"],
-  ["en", "Name or title …"],
+  ["de", "Suchbegriff …"],
+  ["en", "Search term …"],
 ] as const) {
   for (const hasTouch of [false, true]) {
     test.describe(`${language}, ${hasTouch ? "touch" : "mouse"}`, () => {

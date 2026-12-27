@@ -38,7 +38,7 @@ export function Locked() {
       title="Ort"
       count={1}
       open
-      locked
+      lockedReason="Während der Suche bleiben alle Gruppen aufgeklappt."
       onOpenChange={() => {}}
     >
       <ul>
