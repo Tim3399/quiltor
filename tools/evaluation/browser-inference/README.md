@@ -49,6 +49,9 @@ prefill and decode times, token counts, schema validity, browser, GPU and memory
   PYTHONPATH=src py -3.12 tools/evaluation/browser-inference/export_prompt.py
   ```
 
+  The counts below were measured before T-304 changed the request's schema; a machine with the
+  tokenizer writes new ones into `prompt.json`.
+
   | Variant | Prompt tokens (Qwen3 tokenizer) | Content                                |
   | ------- | ------------------------------- | -------------------------------------- |
   | `base`  | 4276                            | the request alone                      |
