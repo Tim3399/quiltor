@@ -14,7 +14,6 @@ from urllib.parse import quote
 import _isolation  # noqa: F401
 
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
-from quiltor.infrastructure.persistence.sqlite import config
 from tests.python.test_example_world_preview import _Server
 
 WAIT = 30
@@ -54,7 +53,6 @@ class ComparisonBesideSaves(unittest.TestCase):
         root = Path(temporary.name).resolve()
         self.server = _Server(root)
         self.addCleanup(self.server.close)
-        self.paths = config.SQLitePaths.from_data_directory(root)
         self.threads: list[threading.Thread] = []
         self.addCleanup(self._join)
         status, answer, _ = self.server.json(
@@ -143,6 +141,8 @@ class ComparisonBesideSaves(unittest.TestCase):
         self.assertEqual([200, 200, 200], [box[0] for box in boxes])
 
     def test_a_version_reads_the_world_once(self) -> None:
+        # The ordinary case. A world whose mirrors had a refused name is read a second time,
+        # after they were written anew (N3-F2).
         real = SnapshotStore._collect
         for changed in (True, False):
             with self.subTest(changed=changed):
