@@ -11,6 +11,7 @@ export * from "./components/Chip";
 export * from "./components/Dialog";
 export * from "./components/Disclosure";
 export * from "./components/EmptyState";
+export * from "./components/FieldHelp";
 export * from "./components/ListboxSelect";
 export * from "./components/Menu";
 export * from "./components/PageState";

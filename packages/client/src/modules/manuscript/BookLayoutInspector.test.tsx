@@ -54,6 +54,23 @@ describe("BookLayoutInspector", () => {
     });
   });
 
+  it.each([
+    "Zeilenhöhe",
+    "Ausrichtung",
+    "Silbentrennung",
+    "Erste Zeile einrücken",
+    "Einzug (em)",
+    "Absatzabstand (em)",
+    "Hurenkinder",
+    "Schusterjungen",
+  ])("explains %s on request", (field) => {
+    render(<InspectorHarness />);
+    const button = screen.getByRole("button", { name: `Hilfe zu ${field}` });
+    fireEvent.click(button);
+    const text = document.getElementById(button.getAttribute("aria-controls") ?? "");
+    expect(text?.textContent).toMatch(/\./);
+  });
+
   it("does not persist an empty or out-of-range numeric draft", () => {
     render(<InspectorHarness />);
     const fontSize = screen.getByLabelText("Schriftgröße (pt)");

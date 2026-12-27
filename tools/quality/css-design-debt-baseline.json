@@ -36,6 +36,7 @@
       "ui-dropdown-menu",
       "empty-state-component",
       "ui-field",
+      "ui-field-help",
       "icon-button",
       "ui-select-control",
       "ui-select-listbox",

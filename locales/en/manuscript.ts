@@ -72,6 +72,22 @@ export const manuscript = {
   paragraphSpacingEm: "Paragraph spacing (em)",
   widows: "Widows",
   orphans: "Orphans",
+  fieldHelp: "Help for {field}",
+  lineHeightHelp:
+    "The distance between lines as a multiple of the font size. A higher value opens up the page, and the book needs more pages.",
+  textAlignmentHelp:
+    "Justified stretches every line to both margins, so the gaps between words vary. Left aligned keeps the gaps even and leaves the right edge ragged.",
+  hyphenationHelp:
+    "Breaks long words at the end of a line. Justified text then has fewer wide gaps between words.",
+  firstLineIndentHelp:
+    "Indents the first line of a paragraph. A new paragraph is then visible without extra space.",
+  firstLineIndentEmHelp: "How far the first line is indented. 1 em equals the font size.",
+  paragraphSpacingEmHelp:
+    "Extra space after each paragraph. At 0 paragraphs follow each other without a gap.",
+  widowsHelp:
+    "At least this many lines of a split paragraph stand at the top of the new page. From 2 on, a last line never stands there alone.",
+  orphansHelp:
+    "At least this many lines of a split paragraph stand at the foot of the page. From 2 on, a first line is never left there alone.",
   chapterLayout: "Chapter opening",
   chapterStart: "Start chapters on",
   chapterStartNextPage: "Next page",
