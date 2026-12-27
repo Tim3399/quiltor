@@ -211,8 +211,8 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   const { t } = useI18n();
   const { item } = data;
   const isNoteCard = item.kind === "note";
-  // A reference or storyboard card is called what its title line says (T-662).
   const { ref: noteRef, overflowing } = useOverflowing();
+  // A reference or storyboard card is called what its title line says (T-662).
   const name =
     item.kind === "reference" || item.kind === "storyboard"
       ? cardTitle(data, t("untitled"))
