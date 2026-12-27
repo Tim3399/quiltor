@@ -426,6 +426,11 @@ function validateMarks(value: unknown, body: string, path: string): void {
   }
 }
 
+// A folder, in the tree and in the place a trashed chapter came from. Each names its folders
+// once; the two look at the title and at a second folder of that id in another order.
+const folderId = stringOf({ min: 1, max: 200 });
+const folderTitle = stringOf({ max: 1000 });
+
 /** The chapters in the trash, each with the place it came from. */
 function trashedChapters(
   value: unknown,
@@ -482,10 +487,10 @@ function trashedChapters(
     const originalFolderPath = originalFolderPathValues.map((folderValue, folderIndex) => {
       const folderPath = `${entryPath}.originalFolderPath[${folderIndex}]`;
       const folder = wireRecord(folderValue, folderPath);
-      const folderId = wireString(folder.id, `${folderPath}.id`, { min: 1, max: 200 });
-      if (folderIds.has(folderId)) throw new WireContractError(`${folderPath}.id`);
-      folderIds.add(folderId);
-      wireString(folder.title, `${folderPath}.title`, { max: 1000 });
+      const id = folderId(folder.id, `${folderPath}.id`);
+      if (folderIds.has(id)) throw new WireContractError(`${folderPath}.id`);
+      folderIds.add(id);
+      folderTitle(folder.title, `${folderPath}.title`);
       return folder as ChapterFolderWireV1;
     });
     const originalParent = treeItem.parentFolderId;
@@ -515,8 +520,8 @@ function validateStructure(value: unknown, chapterIds: ReadonlySet<string>, path
   for (const [index, folderValue] of folders.entries()) {
     const folderPath = `${path}.folders[${index}]`;
     const folder = wireRecord(folderValue, folderPath);
-    const id = wireString(folder.id, `${folderPath}.id`, { min: 1, max: 200 });
-    wireString(folder.title, `${folderPath}.title`, { max: 1000 });
+    const id = folderId(folder.id, `${folderPath}.id`);
+    folderTitle(folder.title, `${folderPath}.title`);
     if (folderIds.has(id)) throw new WireContractError(`${folderPath}.id`);
     folderIds.add(id);
   }
@@ -599,7 +604,6 @@ function validateStructure(value: unknown, chapterIds: ReadonlySet<string>, path
   }
 }
 
-/** V1 editor offsets are UTF-16 code units and may not split a surrogate pair. */
 function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV1 {
   const payload = wireRecord(value, path);
   const canonicalImportSource =

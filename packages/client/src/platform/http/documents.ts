@@ -194,7 +194,7 @@ function decodeManuscriptExportPreview(
   return {
     ...base,
     preset: "epub",
-    fileName: "Quiltor-Manuskript.epub",
+    fileName: EXPORT_FILE_NAMES.epub,
     metadata: {
       title: metadata.title,
       author: metadata.author,

@@ -3,8 +3,6 @@ import { comparableJson, isSameDocumentV1, quiltorClient } from "../../platform"
 import { isRecord } from "../../shared/isRecord";
 import { DOCUMENT_FAMILIES, type DocumentFamily } from "./documentFamilies";
 
-export type { DocumentFamily };
-
 /**
  * Unsaved work kept on this device (T-58 P7b, D-102, T-427): the server did not confirm a
  * save, or the page is going while something is unsaved. A reload or a closed tab would lose
@@ -269,8 +267,8 @@ function worldTitleOf(value: unknown): string {
 }
 
 function readKey(key: string, family: DocumentFamily): PageDraft | null {
-  try {
-    const raw = storage().get(key);
+  return guarded((store) => {
+    const raw = store.get(key);
     const parsed = raw ? (JSON.parse(raw) as Partial<PageDraft> | null) : null;
     if (
       !parsed ||
@@ -289,9 +287,7 @@ function readKey(key: string, family: DocumentFamily): PageDraft | null {
       ...(marks.length > 0 ? { saves: marks } : {}),
       ...(title ? { worldTitle: title } : {}),
     };
-  } catch {
-    return null;
-  }
+  }, null);
 }
 
 /** Every readable draft of this holder, v1 ones included, the newest first. */

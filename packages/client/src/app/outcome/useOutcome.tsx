@@ -14,20 +14,19 @@ import {
   type StoredRevisions,
 } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
-import { DOCUMENT_FAMILIES, type DocumentFamily } from "../workspace/documentFamilies";
+import {
+  byFamily,
+  DOCUMENT_FAMILIES,
+  type DocumentFamily,
+  documentGateway,
+} from "../workspace/documentFamilies";
 import { leaveField } from "./fields";
 import { readStoredDocuments, type StoredDocuments } from "./loadStored";
 import { OutcomeCheck, outcomeView } from "./OutcomeCheck";
 import { OutcomeAnnouncement, OutcomeNotice, type OutcomeTrouble } from "./OutcomeNotice";
 
-function ownRevisions(): StoredRevisions {
-  const { manuscript, storyWorld, storyboards } = quiltorClient.application;
-  return {
-    manuscript: manuscript.revision() ?? 0,
-    figures: storyWorld.revision() ?? 0,
-    storyboards: storyboards.revision() ?? 0,
-  };
-}
+const ownRevisions = (): StoredRevisions =>
+  byFamily((family) => documentGateway(family).revision() ?? 0);
 
 /** Focus for an area that takes none of its own; a click into it must not focus it later. */
 function focusOnce(area: HTMLElement) {

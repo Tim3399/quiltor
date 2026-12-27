@@ -2,7 +2,8 @@ import type { Translate } from "../../i18n";
 import type { Manuscript } from "../../modules/manuscript";
 import { manuscriptText } from "../../modules/recovery";
 import { FileSaveError, quiltorClient, saveFailureMessage } from "../../platform";
-import type { DocumentFamily, PageDraft } from "./draftStore";
+import type { DocumentFamily } from "./documentFamilies";
+import type { PageDraft } from "./draftStore";
 
 /** Whether the chapters can be read, whatever else in the manuscript this version refuses (T-700). */
 function hasReadableChapters(value: unknown): value is Pick<Manuscript, "chapters"> {
