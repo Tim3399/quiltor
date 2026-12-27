@@ -6,6 +6,11 @@
   stroke-linecap: round;
 }
 
+/* React Flow gives the pointer to selectable lines only; a click opens a relationship. */
+.react-flow__edge.graph-relationship-edge {
+  cursor: pointer;
+}
+
 .react-flow__edge.graph-relationship-edge.edge-directed {
   --graph-relationship-edge-color: var(--graph-edge-directed-stroke);
 }
