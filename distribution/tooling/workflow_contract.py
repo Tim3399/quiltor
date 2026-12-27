@@ -1248,6 +1248,30 @@ def validate_full_matrix_switch(sources: dict[Path, str]) -> None:
         raise WorkflowContractError("the cross-platform smoke test must run on the reduced matrix")
 
 
+def validate_smoke_run(sources: dict[Path, str]) -> None:
+    """The smoke specs run in two processes; the step is red when either of them is (T-696)."""
+    job = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-smoke")
+    _, _, rest = job.partition("\n      - name: Product smoke specs\n")
+    script = rest.partition("\n      - name: ")[0].partition("        run: |\n")[2]
+    lines = [line.strip() for line in script.replace("\\\n", " ").splitlines() if line.strip()]
+    commands = lines[1:5:2]
+    if (
+        "continue-on-error" in job
+        or lines[:1] != ["set +e"]
+        or not all(command.startswith("npx playwright test ") for command in commands)
+        or any(mark in command for command in commands for mark in "|;&")
+        or lines[2:3] + lines[4:]
+        != [
+            "first_status=$?",
+            "second_status=$?",
+            '[ "$first_status" -eq 0 ] && [ "$second_status" -eq 0 ]',
+        ]
+    ):
+        raise WorkflowContractError(
+            "test.yml:cross-platform-smoke must fail when either of its two processes fails"
+        )
+
+
 PATH_FILTER_CONDITION = (
     "steps.decide.outputs.full_matrix != 'true' && github.event_name == 'pull_request'"
 )
@@ -1750,8 +1774,9 @@ def validate_on_request_workflows(sources: dict[Path, str]) -> None:
 
     test.yml holds the call word for word; this holds the workflow behind it: every option is a
     boolean that is off by default, it reads the repository and holds no token or secret, it
-    keeps no cache another run could take, no other manual run cancels it (T-365), its check runs unconditionally and word for word, and
-    its one upload takes exactly the named file.
+    keeps no cache another run could take, no other manual run cancels it (T-365), its check runs
+    word for word and under no condition, neither of the step nor of its job (a skipped job
+    leaves the run green), and its one upload takes exactly the named file.
     """
 
     for name, spec in OPTIONAL_JOBS.items():
@@ -1785,6 +1810,8 @@ def validate_on_request_workflows(sources: dict[Path, str]) -> None:
             raise WorkflowContractError(f"{file} may be cancelled only by its own pull request")
         if re.search(r"actions/cache|^\s+cache:", code, re.MULTILINE):
             raise WorkflowContractError(f"{file} may keep no cache")
+        if re.search(r"""^    ["']?if["']?\s*:""", code, re.MULTILINE):
+            raise WorkflowContractError(f"{file} may put no job under a condition")
         steps = [_without_comments(step) for _, job in _job_blocks(source) for step in _steps(job)]
         if steps.count(spec["check"]) != 1 or "continue-on-error" in code:
             raise WorkflowContractError(
@@ -3439,7 +3466,9 @@ def validate_bootstrap_never_on_main(sources: dict[Path, str]) -> None:
     if not gap or gap[0] != BOOTSTRAP_GUARD:
         raise WorkflowContractError("the bootstrap gap job must refuse main in its first step")
     steps = _steps(_job_body(bootstrap, "bootstrap"))
-    pushing = [index for index, step in enumerate(steps) if "git push" in step]
+    pushing = [
+        index for index, step in enumerate(steps) if re.search(r"git push|push-baselines", step)
+    ]
     if len(pushing) != 1 or pushing[0] == 0 or steps[pushing[0] - 1] != BOOTSTRAP_GUARD:
         raise WorkflowContractError(
             "the bootstrap must refuse main in the step right before it pushes"
@@ -3692,6 +3721,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_windows_port_range(sources)
         validate_windows_playwright_install(sources)
         validate_full_matrix_switch(sources)
+        validate_smoke_run(sources)
         validate_path_filter(sources)
         validate_on_request_workflows(sources)
         validate_frontend_gates_once(sources)

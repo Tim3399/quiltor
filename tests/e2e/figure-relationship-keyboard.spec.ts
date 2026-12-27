@@ -86,6 +86,7 @@ for (const zoom of [0.5, 1]) {
       await page.keyboard.press(key);
       await expect(boardPanel, `after ${key}`).toBeFocused();
       await expect(boardPanel).toContainText(ends);
+      await expect(page.locator(".figure-inspector"), "beside the canvas it stays").toBeVisible();
       await expect(edge).toHaveClass(/\bselected\b/);
       await page.keyboard.press("Tab");
       await expect(boardPanel.getByRole("textbox", { name: "Beziehung benennen" })).toBeFocused();

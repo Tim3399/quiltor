@@ -47,6 +47,7 @@ on:
       - "tests/e2e/visual-baseline.spec.ts-snapshots/**"
       - "tests/playwright/workers.ts"
       - "tests/world/**"
+      - "tools/ci/push-baselines.sh"
       - "tools/dev/capture-twice.mjs"
       - "tools/dev/playwright-linux.sh"
       - "tools/dev/warm-vite.mjs"
@@ -119,7 +120,7 @@ jobs:
     strategy:
       # Meant one after another: all three jobs write to the same branch. It is not strict --
       # in runs 41862696026, 41868308165, 41870500032 and 41870510335 ubuntu ran while macOS
-      # waited for a runner -- so the push below never forces and fails on a moved branch.
+      # waited for a runner -- so the push below never forces and puts its commit on a moved branch.
       max-parallel: 1
       fail-fast: false
       matrix:
@@ -259,9 +260,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$snapshots"
           git commit -m "test(e2e): generate baselines for ${{ matrix.os }}"
-          # Refuse to combine the verified snapshot commit with branch changes that arrived
-          # during the run. A later workflow invocation will verify the new branch head.
-          git push origin "HEAD:$TARGET_BRANCH"
+          # A push that arrived during the run starts none of its own unless it changed an input
+          # (the paths above), so the pictures go on top of it; never with force.
+          bash tools/ci/push-baselines.sh "$TARGET_BRANCH" \
+            .github/workflows/visual-baselines-bootstrap.yml
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

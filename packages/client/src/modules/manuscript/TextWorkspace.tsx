@@ -589,6 +589,7 @@ ${markdownBody(current.body, current.marks)}
                 historyProjection={history.projection}
                 historySnapshotReady={history.snapshotReady}
                 historyState={history.state}
+                onHistoryRetry={history.retry}
                 previousChapter={
                   previousChapter
                     ? {

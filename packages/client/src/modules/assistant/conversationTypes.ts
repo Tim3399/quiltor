@@ -30,8 +30,10 @@ export type AssistantEntry = {
   mode?: AssistantMode;
   /** The ended extraction this one can go on from, with the chapters it was about (T-346). */
   resume?: ExtractionResume & { chapterIds?: string[] };
-  /** The partial reply while a run goes on from it; it comes back if that run brings none. */
+  /** The earlier reply while its extraction runs again; the author's marks are its marks. */
   before?: AssistantReply;
+  /** The entry whose extraction was sent again, when the answer stands below it (D-827). */
+  follows?: string;
   dismissed?: number[];
   proposalEdits?: Record<number, AssistantProposal>;
   claimStatuses?: Record<number, AssistantClaimStatus>;

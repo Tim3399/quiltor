@@ -4,6 +4,7 @@ import { ApplicationGatewayError } from "../../platform";
 import { api, preferences, reply, setup } from "./AssistantDrawer.testSupport";
 import type { AssistantEntry } from "./conversationTypes";
 import type { AssistantProposal, AssistantReply } from "./model";
+import { applyAssistantProposalsWithResult } from "./proposals";
 
 // Going on from the finished parts of a world update (T-346).
 
@@ -81,26 +82,6 @@ describe("going on from part k", () => {
     expect(stored()[0].before).toBeUndefined();
   });
 
-  it("keeps what the author did with the proposals that stand unchanged", async () => {
-    await updated(partial);
-    const [entry] = stored();
-    entry.dismissed = [0, 1];
-    entry.claimStatuses = { 0: "objective_fact", 1: "narrator_claim" };
-    preferences.set(KEY, JSON.stringify([entry]));
-    cleanup();
-    setup(WORLD);
-    vi.mocked(api.chat).mockResolvedValueOnce(extraction(["Ada", "Dora", "Cora"], true));
-    await screen.findByRole("button", { name: GO_ON });
-    goOn();
-    await screen.findByText("3 Namen");
-    expect(stored()[0].dismissed).toEqual([0]);
-    expect(stored()[0].claimStatuses).toEqual({
-      0: "objective_fact",
-      1: "unresolved",
-      2: "unresolved",
-    });
-  });
-
   it("brings the partial reply back when the run fails, and goes on from the newer job", async () => {
     await updated(partial);
     vi.mocked(api.chat).mockRejectedValueOnce(
@@ -135,38 +116,188 @@ describe("going on from part k", () => {
       },
     });
   const less = () => ({ ...extraction(["Dora"], false), resume: { jobId: "job-2", part: 3 } });
+  const failure = () => new ApplicationGatewayError("Assistant request failed.", "unavailable");
+
+  /** Opens the world with this one entry in its conversation. */
+  function opened(entry: Partial<AssistantEntry>) {
+    cleanup();
+    preferences.set(
+      KEY,
+      JSON.stringify([
+        { id: "entry", question: "Aktualisiere", mode: "world_extraction", applied: [], ...entry },
+      ]),
+    );
+    return setup(WORLD);
+  }
+
+  it("gives the partial reply back with the author's work when the text changed", async () => {
+    opened({
+      reply: extraction(["Ada", "Bela"], false),
+      resume: { jobId: "job-1", part: 2 },
+      dismissed: [1],
+      claimStatuses: { 0: "objective_fact", 1: "unresolved" },
+    });
+    vi.mocked(api.chat).mockResolvedValueOnce(outdated());
+    await screen.findByRole("button", { name: GO_ON });
+    goOn();
+    expect(await screen.findByText(/^Während die KI las.*von vorher wieder da/)).toBeVisible();
+    expect(screen.getByText(PARTIAL)).toBeVisible();
+    expect(screen.getAllByRole("button", { name: GO_ON })).toHaveLength(1);
+    expect(stored()).toHaveLength(1);
+    expect(stored()[0]).toMatchObject({
+      dismissed: [1],
+      claimStatuses: { 0: "objective_fact", 1: "unresolved" },
+      resume: { jobId: "job-1", part: 2 },
+    });
+    expect(stored()[0].before).toBeUndefined();
+  });
+
+  it("puts a smaller partial answer below the reply it does not replace", async () => {
+    await updated(partial);
+    vi.mocked(api.chat).mockResolvedValueOnce(less());
+    goOn();
+    await waitFor(() => expect(stored()).toHaveLength(2));
+    const [earlier, later] = stored();
+    expect(earlier.reply?.proposals).toHaveLength(2);
+    expect([earlier.error, earlier.resume, earlier.before]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(later).toMatchObject({ follows: earlier.id, resume: { jobId: "job-2", part: 3 } });
+    expect(screen.getByText(/^Neuer Durchgang/)).toBeVisible();
+    // Only the newer run is gone on from.
+    expect(screen.getAllByRole("button", { name: /^Weiter ab Teil/ })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: "Weiter ab Teil 3" })).toBeVisible();
+  });
+
+  it.each<[string, Partial<AssistantEntry>]>([
+    ["applied one", { applied: [0] }],
+    ["dismissed one", { dismissed: [0] }],
+    ["edited one", { proposalEdits: { 0: create("Adele") } }],
+    ["classified one", { claimStatuses: { 0: "objective_fact" } }],
+    ["chose for one", { candidateChoices: { 0: "new" } }],
+  ])("keeps the earlier reply below a complete answer once the author %s", async (_, work) => {
+    // After an error the button stands there also when a proposal was applied.
+    const resume = work.applied ? undefined : { jobId: "job-1", part: 2 };
+    opened({ reply: extraction(["Ada", "Bela"], false), error: "Aus", resume, ...work });
+    // Fewer on purpose: complete and small must not take the place either.
+    vi.mocked(api.chat).mockResolvedValueOnce(extraction(["Cora"], true));
+    fireEvent.click(
+      await screen.findByRole("button", { name: resume ? GO_ON : "Erneut versuchen" }),
+    );
+    await waitFor(() => expect(stored()).toHaveLength(2));
+    const [earlier, later] = stored();
+    expect(earlier).toMatchObject(JSON.parse(JSON.stringify(work)));
+    expect(earlier.reply?.proposals.map((item) => "element" in item && item.element.name)).toEqual([
+      "Ada",
+      "Bela",
+    ]);
+    expect(earlier.error).toBeUndefined();
+    expect(later).toMatchObject({
+      applied: [],
+      dismissed: [],
+      proposalEdits: {},
+      claimStatuses: { 0: "unresolved" },
+    });
+    expect(later.candidateChoices).toBeUndefined();
+    expect(later.reply?.proposals).toHaveLength(1);
+  });
 
   it.each([
-    ["the world changed meanwhile", outdated, /^Während die KI las/, "job-1", 2],
-    [
-      "it ends partial with fewer proposals",
-      less,
-      /^Dieser Durchgang kam nicht zu Ende/,
-      "job-2",
-      3,
-    ],
+    ["outdated", outdated, 1],
+    ["smaller", less, 2],
+    ["complete", () => extraction(["Cora", "Bela", "Ada"], true), 2],
   ])(
-    "gives the partial reply back with the author's work when %s",
-    async (_, answer, words, jobId, part) => {
-      await updated(partial);
-      const [entry] = stored();
-      entry.dismissed = [1];
-      entry.claimStatuses = { 0: "objective_fact", 1: "unresolved" };
-      preferences.set(KEY, JSON.stringify([entry]));
-      cleanup();
-      setup(WORLD);
-      vi.mocked(api.chat).mockResolvedValueOnce(answer());
+    "loses nothing when an applied reply is tried again and the answer is %s (F-N20s2-1)",
+    async (_, answer, count) => {
+      const { onApply } = opened({
+        reply: extraction(["Ada", "Bela"], false),
+        resume: { jobId: "job-1", part: 2 },
+        claimStatuses: { 0: "objective_fact", 1: "objective_fact" },
+        proposalEdits: { 1: create("Belinda") },
+      });
+      vi.mocked(api.chat).mockRejectedValueOnce(failure()).mockResolvedValueOnce(answer());
       await screen.findByRole("button", { name: GO_ON });
       goOn();
-      expect(await screen.findByText(words)).toBeVisible();
-      expect(screen.getByText(PARTIAL)).toBeVisible();
-      expect(screen.getAllByRole("button", { name: `Weiter ab Teil ${part}` })).toHaveLength(1);
-      expect(stored()[0]).toMatchObject({
-        dismissed: [1],
-        claimStatuses: { 0: "objective_fact", 1: "unresolved" },
-        resume: { jobId, part },
-      });
-      expect(stored()[0].before).toBeUndefined();
+      await screen.findByRole("button", { name: GO_ON });
+      fireEvent.click(screen.getAllByRole("button", { name: "Übernehmen" })[0]);
+      expect(onApply).toHaveBeenCalledTimes(1);
+      fireEvent.click(await screen.findByRole("button", { name: "Erneut versuchen" }));
+      await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(stored()[0].reply).toBeDefined());
+      expect(stored()).toHaveLength(count);
+      const [earlier, later] = stored();
+      expect(earlier).toMatchObject({ applied: [0], proposalEdits: { 1: create("Belinda") } });
+      expect(earlier.reply?.proposals).toHaveLength(2);
+      if (later) expect(later).toMatchObject({ applied: [], proposalEdits: {} });
+      expect(onApply).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("waits for the job of such a try after a reload", async () => {
+    opened({ reply: extraction(["Ada", "Bela"], false), applied: [0], error: "Aus" });
+    vi.mocked(api.chat).mockImplementationOnce(() => new Promise(() => {}));
+    fireEvent.click(await screen.findByRole("button", { name: "Erneut versuchen" }));
+    await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(1));
+    const [entry] = stored();
+    expect(entry.reply).toBeUndefined();
+    vi.mocked(api.wait).mockResolvedValueOnce(extraction(["Cora"], true));
+    opened({ ...entry, jobId: "job-2" });
+    await waitFor(() => expect(stored()).toHaveLength(2));
+    expect(stored()[0]).toMatchObject({ applied: [0] });
+    expect(stored()[0].reply?.proposals).toHaveLength(2);
+  });
+
+  it("makes one element of the same proposal in both replies", async () => {
+    const both = extraction(["Cora", "Bela", "ada "], true);
+    both.proposals.push({
+      kind: "update_element",
+      elementId: "new:Bela",
+      patch: { label: "Wirt" },
+    });
+    opened({
+      reply: extraction(["Ada", "Bela"], false),
+      resume: { jobId: "job-1", part: 2 },
+      dismissed: [0],
+    });
+    vi.mocked(api.chat).mockResolvedValueOnce(both);
+    await screen.findByRole("button", { name: GO_ON });
+    goOn();
+    await waitFor(() => expect(stored()).toHaveLength(2));
+    const [first, second] = stored().map((entry) => entry.reply?.proposals ?? []);
+    const empty = { nodes: [], edges: [], timeline: [] };
+    const names = (proposals: AssistantProposal[]) =>
+      applyAssistantProposalsWithResult(
+        applyAssistantProposalsWithResult(empty, first, (key) => key).state,
+        proposals,
+        (key) => key,
+      );
+    const { state, appliedIndices } = names(second);
+    expect(state.nodes.map((node) => node.name)).toEqual(["Ada", "Bela", "Cora"]);
+    // What hangs on it reaches the one that is there.
+    expect(state.nodes[1].label).toBe("Wirt");
+    expect(appliedIndices).toHaveLength(4);
+  });
+
+  it.each([
+    ["manuscript", GO_ON, { jobId: "job-1", part: 2 }],
+    // With another world no part fits any more.
+    ["figures", "Erneut versuchen", undefined],
+  ])(
+    "after a first run without a reply, an answer outdated by the %s keeps what still fits",
+    async (document, button, resume) => {
+      opened({ error: "Aus", resume: { jobId: "job-1", part: 2 } });
+      const answer = outdated();
+      if (answer.staleContext) answer.staleContext.changedDocuments = [document];
+      vi.mocked(api.chat).mockResolvedValueOnce(answer);
+      await screen.findByRole("button", { name: GO_ON });
+      goOn();
+      expect(await screen.findByText(/^Während die KI las/)).toBeVisible();
+      expect(screen.getByText(/^Während die KI las/)).not.toHaveTextContent("wieder da");
+      expect(screen.getByRole("button", { name: button })).toBeVisible();
+      expect(stored()[0].resume).toEqual(resume);
+      expect(stored()[0].reply).toBeUndefined();
     },
   );
 

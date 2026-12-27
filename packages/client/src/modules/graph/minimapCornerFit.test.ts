@@ -1,10 +1,12 @@
 import { getViewportForBounds } from "@xyflow/react";
 import { describe, expect, it } from "vitest";
-import { type Box, type CardsAtZoom, cornerFitPadding, type FitCard } from "./minimapCornerFit";
+import { type Box, type CardsAtZoom, cornerFit, type FitCard } from "./minimapCornerFit";
 
 const ZOOM = { min: 0.08, max: 2.2 };
 type Size = { width: number; height: number };
-const asMeasured: CardsAtZoom = { coarsest: () => 0, box: (card) => card };
+const asMeasured: CardsAtZoom = { tiers: [0], box: (card) => card };
+const PLAIN = { padding: 0.1, minZoom: ZOOM.min, maxZoom: ZOOM.max };
+type Fit = ReturnType<typeof cornerFit>;
 const card = (x: number, y: number): Box => ({ x, y, width: 200, height: 100 });
 
 /** The wide window's minimap, 14px from the canvas's lower right corner. */
@@ -15,8 +17,8 @@ const minimapOn = (canvas: { width: number; height: number }): Box => ({
   height: 152,
 });
 
-/** The view a padding gives, and the cards that lie under the minimap in it. */
-function view(cards: FitCard[], canvas: Size, padding: unknown, drawn = asMeasured) {
+/** The view React Flow makes of a fit, and the cards that lie under the minimap in it. */
+function view(cards: FitCard[], canvas: Size, fit: Fit = PLAIN, drawn = asMeasured) {
   const x = Math.min(...cards.map((c) => c.x));
   const y = Math.min(...cards.map((c) => c.y));
   const width = Math.max(...cards.map((c) => c.x + c.width)) - x;
@@ -25,9 +27,9 @@ function view(cards: FitCard[], canvas: Size, padding: unknown, drawn = asMeasur
     { x, y, width, height },
     canvas.width,
     canvas.height,
-    ZOOM.min,
-    ZOOM.max,
-    padding as number,
+    fit.minZoom,
+    fit.maxZoom,
+    fit.padding,
   );
   const boxes = cards.map((c) => {
     const box = drawn.box(c, at.zoom);
@@ -56,21 +58,21 @@ function view(cards: FitCard[], canvas: Size, padding: unknown, drawn = asMeasur
 
 const canvas = { width: 700, height: 500 };
 const fitted = (cards: FitCard[], on: Size = canvas, drawn = asMeasured) =>
-  view(cards, on, cornerFitPadding(cards, on, minimapOn(on), ZOOM, 0.1, drawn), drawn);
+  view(cards, on, cornerFit(cards, on, minimapOn(on), ZOOM, 0.1, drawn), drawn);
 
 describe("the fit that keeps clear of the minimap's corner (T-684, D-811)", () => {
   it("is the plain fit where no card lies under the minimap", () => {
     // The lower right corner of the board is empty.
     const cards = [card(0, 0), card(600, 0), card(0, 500)];
-    expect(view(cards, canvas, 0.1).under).toBe(0);
-    expect(cornerFitPadding(cards, canvas, minimapOn(canvas), ZOOM, 0.1)).toBe(0.1);
+    expect(view(cards, canvas).under).toBe(0);
+    expect(cornerFit(cards, canvas, minimapOn(canvas), ZOOM, 0.1)).toEqual(PLAIN);
   });
 
   it("moves the board and keeps its size where the canvas has the room", () => {
     // A wide world: the last card lies partly under the minimap, and there is room above.
     const cards = [card(0, 0), card(700, 120), card(1400, 300)];
     const low = { width: 700, height: 420 };
-    const plain = view(cards, low, 0.1);
+    const plain = view(cards, low);
     expect(plain.under).toBe(1);
     const found = fitted(cards, low);
     expect(found.under).toBe(0);
@@ -85,8 +87,8 @@ describe("the fit that keeps clear of the minimap's corner (T-684, D-811)", () =
     const cards = [card(0, 0), card(600, 700), card(800, 1300)];
     const broad = { width: 900, height: 500 };
     const crowded = { ...minimapOn(broad), x: 560, width: 326 };
-    const plain = view(cards, broad, 0.1);
-    const found = view(cards, broad, cornerFitPadding(cards, broad, crowded, ZOOM, 0.1));
+    const plain = view(cards, broad);
+    const found = view(cards, broad, cornerFit(cards, broad, crowded, ZOOM, 0.1));
     expect(1000 * plain.zoom + plain.x).toBeGreaterThan(crowded.x);
     expect(Math.abs(1000 * found.zoom + found.x - (crowded.x - 10))).toBeLessThanOrEqual(2);
     expect(Math.abs(found.y - plain.y)).toBeLessThanOrEqual(2);
@@ -95,7 +97,7 @@ describe("the fit that keeps clear of the minimap's corner (T-684, D-811)", () =
 
   it("shrinks where a move is not enough, no more than it has to, and stays on the canvas", () => {
     const cards = [card(0, 0), card(600, 500)];
-    const plain = view(cards, canvas, 0.1);
+    const plain = view(cards, canvas);
     expect(plain.under).toBe(1);
     const found = fitted(cards);
     expect(found.under).toBe(0);
@@ -103,17 +105,20 @@ describe("the fit that keeps clear of the minimap's corner (T-684, D-811)", () =
     expect(found.left).toBeGreaterThanOrEqual(8);
     expect(found.top).toBeGreaterThanOrEqual(8);
     // Larger than what a strip across the canvas leaves, above the minimap or beside it.
-    const above = view(cards, canvas, { x: 0.1, top: 0.1, bottom: "176px" });
-    const beside = view(cards, canvas, { y: 0.1, left: 0.1, right: "226px" });
+    const above = view(cards, canvas, { ...PLAIN, padding: { x: 0.1, top: 0.1, bottom: "176px" } });
+    const beside = view(cards, canvas, {
+      ...PLAIN,
+      padding: { y: 0.1, left: 0.1, right: "226px" },
+    });
     expect(found.zoom).toBeGreaterThanOrEqual(Math.max(above.zoom, beside.zoom));
   });
 
   it("does not shrink into a coarser way of drawing the cards, but moves as far as it can", () => {
     const cards = [card(0, 0), card(600, 500)];
-    const plain = view(cards, canvas, 0.1);
+    const plain = view(cards, canvas);
     const free = fitted(cards);
     // The cards change just above the zoom that would free the last of them.
-    const drawn: CardsAtZoom = { ...asMeasured, coarsest: () => free.zoom + 0.02 };
+    const drawn: CardsAtZoom = { ...asMeasured, tiers: [0, free.zoom + 0.02] };
     const found = fitted(cards, canvas, drawn);
     expect(found.under).toBe(1);
     expect(Math.abs(found.zoom - plain.zoom)).toBeLessThan(0.002);
@@ -122,39 +127,39 @@ describe("the fit that keeps clear of the minimap's corner (T-684, D-811)", () =
     expect(Math.min(found.left, found.top)).toBeGreaterThanOrEqual(8);
   });
 
-  it("never ends below the zoom at which the cards change, however the pixels are rounded", () => {
-    const cards = [card(0, 0), card(700, 120), card(1400, 300)];
-    const low = { width: 700, height: 420 };
-    const plain = view(cards, low, 0.1);
-    const drawn: CardsAtZoom = { ...asMeasured, coarsest: () => plain.zoom };
-    const found = fitted(cards, low, drawn);
+  it("tries the smallest zoom of the tier itself (F-N4s5-2)", () => {
+    const cards = [card(0, 0), card(600, 500)];
+    // The first zoom, of those the fit tries one after the other, that frees the cards.
+    const free = fitted(cards).zoom;
+    // The tier begins just above it: only its own start is left to free them.
+    const drawn: CardsAtZoom = { ...asMeasured, tiers: [0, free + 0.0001] };
+    const found = fitted(cards, canvas, drawn);
     expect(found.under).toBe(0);
-    expect(found.zoom).toBeGreaterThanOrEqual(plain.zoom);
-    expect(found.zoom).toBeCloseTo(plain.zoom, 2);
+    expect(found.zoom).toBeCloseTo(free + 0.0001, 9);
   });
 
   it("reckons with the size the cards have at the new zoom, not with the measured one", () => {
     // Measured, the last card stays clear beside the minimap; drawn at the new zoom it does not.
     const cards = [card(0, 0), card(100, 700)];
     const wider: CardsAtZoom = {
-      coarsest: () => 0,
+      tiers: [0],
       box: (c) => ({ x: c.x, y: c.y, width: c.width + 200, height: c.height }),
     };
-    expect(view(cards, canvas, 0.1).under).toBe(0);
-    expect(view(cards, canvas, 0.1, wider).under).toBe(1);
+    expect(view(cards, canvas).under).toBe(0);
+    expect(view(cards, canvas, PLAIN, wider).under).toBe(1);
     expect(fitted(cards, canvas, wider).under).toBe(0);
   });
 
   it("holds for a world of one card, and for one without any", () => {
     const only = [card(300, 300)];
-    expect(view(only, canvas, 0.1).under).toBe(1);
+    expect(view(only, canvas).under).toBe(1);
     const found = fitted(only);
     expect(found.under).toBe(0);
-    expect(found.zoom).toBeCloseTo(view(only, canvas, 0.1).zoom, 1);
-    expect(cornerFitPadding([], canvas, minimapOn(canvas), ZOOM, 0.1)).toBe(0.1);
+    expect(found.zoom).toBeCloseTo(view(only, canvas).zoom, 1);
+    expect(cornerFit([], canvas, minimapOn(canvas), ZOOM, 0.1)).toEqual(PLAIN);
   });
 
   it("is the plain fit without a minimap", () => {
-    expect(cornerFitPadding([card(0, 0), card(600, 500)], canvas, null, ZOOM, 0.1)).toBe(0.1);
+    expect(cornerFit([card(0, 0), card(600, 500)], canvas, null, ZOOM, 0.1)).toEqual(PLAIN);
   });
 });

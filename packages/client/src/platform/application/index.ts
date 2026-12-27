@@ -64,6 +64,7 @@ export {
   ApplicationGatewayError,
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
+  isComparisonBusy,
   NetworkFailure,
   SAVE_TIMEOUT_CODE,
 } from "./errors";

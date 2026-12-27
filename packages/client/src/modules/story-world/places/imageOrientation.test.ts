@@ -63,10 +63,7 @@ describe("orientationTransform", () => {
     // The whole picture fills the canvas.
     const quarter = value >= 5;
     expect([canvas.width, canvas.height]).toEqual(quarter ? [height, width] : [width, height]);
-    const far = drawn(width, height);
-    expect(liesOn(row, far) || liesOn(column, far)).toBe(false);
-    expect(far.every((at, axis) => at >= 0 && at <= [canvas.width, canvas.height][axis])).toBe(
-      true,
-    );
+    const [x, y] = drawn(0, 0);
+    expect(drawn(width, height)).toEqual([canvas.width - x, canvas.height - y]);
   });
 });

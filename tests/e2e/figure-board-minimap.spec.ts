@@ -7,7 +7,8 @@ import { expect, test } from "./support/transient-network";
  * T-684: in the first view of the figure board, and after its fit button, no card lies under the
  * minimap. The view gives way by the smallest amount for that and never shows the cards in a
  * coarser tier (D-811): in all these sizes a move is enough, so the zoom stays that of React
- * Flow's plain fit.
+ * Flow's plain fit of the cards as they are drawn there. The button gives the same view from
+ * every tier (F-N4s5-1).
  *
  * At 900px, the regular width, a low window puts cards under the minimap; on a wide window the
  * test world's lower right corner is empty. At 800px the minimap is the smaller one.
@@ -20,11 +21,9 @@ const SIZES = [
   // with are larger than the ones it was worked out from, the second D-807 was decided on.
   { width: 900, height: 760, canvas: { width: 680, height: 520 }, plainFitCovers: true },
   { width: 1440, height: 900, canvas: { width: 1240, height: 640 }, plainFitCovers: false },
+  // The full cards fit below their tier, the names alone above theirs: the names stay.
+  { width: 1440, height: 900, canvas: { width: 1208, height: 572 }, tier: "zoom-compact" },
 ];
-
-/** What the first fit measures: every card in its detail size, whatever tier it ends in. */
-const CARD = { width: 200, height: 96 };
-const FAVOURITE = { width: 240, height: 112 };
 
 type Rect = { left: number; top: number; right: number; bottom: number };
 const overlap = (a: Rect, b: Rect) =>
@@ -33,7 +32,7 @@ const overlap = (a: Rect, b: Rect) =>
 const tierOf = (area: Locator) =>
   area.evaluate((element) => [...element.classList].find((name) => name.startsWith("zoom-")));
 
-for (const { width, height, canvas, plainFitCovers } of SIZES) {
+for (const { width, height, canvas, plainFitCovers, tier: heldTier } of SIZES) {
   const name = canvas ? `a ${canvas.width}x${canvas.height} canvas` : `${width}x${height}`;
   test(`At ${name} the board keeps its cards clear of the minimap and in their size`, async ({
     page,
@@ -101,20 +100,21 @@ for (const { width, height, canvas, plainFitCovers } of SIZES) {
     };
 
     const { size, view, minimap, cards } = await settled();
-    // The fit without any regard to the minimap, from the cards as the first fit measures them.
-    const boxes = figures.map((figure) => ({
-      x: figure.x,
-      y: figure.y,
-      ...(figure.important ? FAVOURITE : CARD),
+    // The fit without any regard to the minimap, of the cards as they are drawn in this view.
+    const board = cards.map((card) => ({
+      left: (card.left - view.x) / view.zoom,
+      top: (card.top - view.y) / view.zoom,
+      right: (card.right - view.x) / view.zoom,
+      bottom: (card.bottom - view.y) / view.zoom,
     }));
-    const x = Math.min(...boxes.map((card) => card.x));
-    const y = Math.min(...boxes.map((card) => card.y));
+    const x = Math.min(...board.map((card) => card.left));
+    const y = Math.min(...board.map((card) => card.top));
     const plain = getViewportForBounds(
       {
         x,
         y,
-        width: Math.max(...boxes.map((card) => card.x + card.width)) - x,
-        height: Math.max(...boxes.map((card) => card.y + card.height)) - y,
+        width: Math.max(...board.map((card) => card.right)) - x,
+        height: Math.max(...board.map((card) => card.bottom)) - y,
       },
       size.width,
       size.height,
@@ -122,13 +122,6 @@ for (const { width, height, canvas, plainFitCovers } of SIZES) {
       2.2,
       0.1,
     );
-    // And what it would cover, with the cards as they are drawn there.
-    const board = cards.map((card) => ({
-      left: (card.left - view.x) / view.zoom,
-      top: (card.top - view.y) / view.zoom,
-      right: (card.right - view.x) / view.zoom,
-      bottom: (card.bottom - view.y) / view.zoom,
-    }));
     const covered = board.some((card) =>
       overlap(
         {
@@ -151,15 +144,29 @@ for (const { width, height, canvas, plainFitCovers } of SIZES) {
     if (plainFitCovers !== undefined) expect(covered, "the plain fit covers").toBe(plainFitCovers);
     expect(Math.abs(view.zoom - plain.zoom), "the zoom given up").toBeLessThan(0.01);
     const tier = await tierOf(area);
-    expect(tier).toBe(plain.zoom < 0.68 ? "zoom-compact" : "zoom-detail");
+    expect(tier).toBe(heldTier ?? (plain.zoom < 0.68 ? "zoom-compact" : "zoom-detail"));
 
-    // The button fits the cards as they are now, and the second press those the first one left.
-    for (const press of ["first", "second"]) {
+    // From a nearer and from a farther view, each with other card sizes than the fit ends in.
+    const zoom = async () => (await measure()).view.zoom;
+    const press = async (from: string) => {
       await page.locator(".figure-stage .react-flow__controls-fitview").click();
+      await expect.poll(zoom, `the zoom after a press from ${from}`).toBeCloseTo(view.zoom, 4);
       const pressed = await settled();
-      expect(under(pressed), `under the minimap after the ${press} press`).toEqual([]);
-      expect(await tierOf(area), `the tier after the ${press} press`).toBe(tier);
-      expect(Math.abs(pressed.view.zoom - plain.zoom)).toBeLessThan(0.03);
+      expect(under(pressed), `under the minimap after a press from ${from}`).toEqual([]);
+      expect(await tierOf(area), `the tier after a press from ${from}`).toBe(tier);
+      expect(Math.abs(pressed.view.x - view.x), `from ${from}`).toBeLessThanOrEqual(1.5);
+      expect(Math.abs(pressed.view.y - view.y), `from ${from}`).toBeLessThanOrEqual(1.5);
+    };
+    for (const [from, wheel] of [
+      ["nearer", -400],
+      ["farther", 700],
+    ] as const) {
+      // The board moves first, so that the view of the press is not the one from before it.
+      await flow.locator(".react-flow__pane").hover({ position: { x: 6, y: 6 } });
+      await page.mouse.wheel(0, wheel);
+      await expect.poll(async () => Math.abs((await zoom()) - view.zoom)).toBeGreaterThan(0.1);
+      await press(from);
     }
+    await press("the fitted view");
   });
 }
