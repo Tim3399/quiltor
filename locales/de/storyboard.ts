@@ -19,7 +19,7 @@ export const storyboard = {
   storyboardSearchGroupsOpen: "Während der Suche bleiben alle Gruppen aufgeklappt.",
   storyboardSearchEmpty: "Keine passenden Inhalte gefunden.",
   storyboardSearchHint: "Ziehe einen Treffer auf die Fläche, um ihn zu verknüpfen.",
-  storyboardToggleLibrary: "Elementbibliothek ein-/ausblenden",
+  storyboardToggleLibrary: "Elementbibliothek",
   storyboardMoveForward: "Element nach vorne",
   storyboardMoveBackward: "Element nach hinten",
   storyboardMoveFrameForward: "Rahmen nach vorne",

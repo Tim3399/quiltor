@@ -1347,7 +1347,7 @@ describe("resizing a map with a scale", () => {
     expect(stored(onChange).mapScale?.unitsPer100px).toBeCloseTo(0.125, 10);
     expect(screen.queryByText("Maßstab neu messen?")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Orte rückgängig" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rückgängig" }));
     expect(screen.getByTestId("frame")).toHaveTextContent("1500x1000@0.15");
   });
 
@@ -1384,7 +1384,7 @@ describe("resizing a map with a scale", () => {
     render(<HistoryPlaces onChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Testverzerrung Nordhafen" }));
     expect(screen.getByText("Maßstab neu messen?")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Orte rückgängig" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rückgängig" }));
     expect(screen.getByTestId("frame")).toHaveTextContent("1500x1000@0.15");
     expect(screen.queryByText("Maßstab neu messen?")).not.toBeInTheDocument();
   });

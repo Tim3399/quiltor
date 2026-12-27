@@ -1,16 +1,13 @@
 import {
   Copy,
-  Ellipsis,
   Grid3X3,
   Image,
   ImageOff,
   ImagePlus,
   MapPinPlus,
   MoreHorizontal,
-  Redo2,
   Ruler,
   Trash2,
-  Undo2,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -73,8 +70,9 @@ export function PlaceToolbar({
   onDelete: () => void;
 }) {
   const { t } = useI18n();
-  // Seven touch buttons need about 366 px here; below 381 px undo and redo move into a menu.
-  const historyInMenu = useMediaMatch("(max-width: 380px)");
+  // Seven touch buttons need about 366 px here; below 381 px the measuring toggle waits in the
+  // view menu so that undo and redo stay in the row (T-258).
+  const measureInMenu = useMediaMatch("(max-width: 380px)");
   return (
     <WorkspaceToolbar className="places-toolbar" label={t("places")}>
       <WorkspaceToolbarTitle
@@ -108,15 +106,17 @@ export function PlaceToolbar({
         }
         view={
           <>
-            <WorkspaceToolbarGroup label={t("measureDistance")}>
-              <ToolbarButton
-                label={t("measureDistance")}
-                appearance="ghost"
-                icon={<Ruler />}
-                aria-pressed={measuring}
-                onClick={onMeasuringToggle}
-              />
-            </WorkspaceToolbarGroup>
+            {!measureInMenu && (
+              <WorkspaceToolbarGroup label={t("measureDistance")}>
+                <ToolbarButton
+                  label={t("measureDistance")}
+                  appearance="ghost"
+                  icon={<Ruler />}
+                  aria-pressed={measuring}
+                  onClick={onMeasuringToggle}
+                />
+              </WorkspaceToolbarGroup>
+            )}
             <WorkspaceToolbarGroup label={t("placeViewMenu")}>
               <DropdownMenu
                 label={t("placeViewMenu")}
@@ -139,6 +139,14 @@ export function PlaceToolbar({
                   label={picturesVisible ? t("hideMapPictures") : t("showMapPictures")}
                   onSelect={() => onPicturesVisibleChange(!picturesVisible)}
                 />
+                {measureInMenu && (
+                  <MenuItem
+                    icon={<Ruler />}
+                    checked={measuring}
+                    label={t("measureDistance")}
+                    onSelect={onMeasuringToggle}
+                  />
+                )}
                 <MenuItem
                   disabled={!hasGround}
                   checked={boundToGround}
@@ -150,19 +158,17 @@ export function PlaceToolbar({
           </>
         }
         history={
-          !historyInMenu && (
-            <WorkspaceToolbarGroup label={`${t("undoPlaces")} / ${t("redoPlaces")}`}>
-              <UndoRedoControls
-                label={`${t("undoPlaces")} / ${t("redoPlaces")}`}
-                undoLabel={t("undoPlaces")}
-                redoLabel={t("redoPlaces")}
-                canUndo={canUndo}
-                canRedo={canRedo}
-                onUndo={() => onUndo?.()}
-                onRedo={() => onRedo?.()}
-              />
-            </WorkspaceToolbarGroup>
-          )
+          <WorkspaceToolbarGroup label={t("placesHistoryLabel")}>
+            <UndoRedoControls
+              label={t("placesHistoryLabel")}
+              undoLabel={t("undoPlaces")}
+              redoLabel={t("redoPlaces")}
+              canUndo={canUndo}
+              canRedo={canRedo}
+              onUndo={() => onUndo?.()}
+              onRedo={() => onRedo?.()}
+            />
+          </WorkspaceToolbarGroup>
         }
         actions={
           <WorkspaceToolbarGroup label={t("placeActions")}>
@@ -191,35 +197,6 @@ export function PlaceToolbar({
               />
             </DropdownMenu>
           </WorkspaceToolbarGroup>
-        }
-        overflow={
-          historyInMenu && (
-            <DropdownMenu
-              label={t("toolbarMoreActions")}
-              renderTrigger={({ ref, ...triggerProps }) => (
-                <ToolbarButton
-                  {...triggerProps}
-                  ref={ref}
-                  label={t("toolbarMoreActions")}
-                  labelMode="hidden"
-                  icon={<Ellipsis />}
-                />
-              )}
-            >
-              <MenuItem
-                icon={<Undo2 />}
-                label={t("undoPlaces")}
-                disabled={!canUndo}
-                onSelect={() => onUndo?.()}
-              />
-              <MenuItem
-                icon={<Redo2 />}
-                label={t("redoPlaces")}
-                disabled={!canRedo}
-                onSelect={() => onRedo?.()}
-              />
-            </DropdownMenu>
-          )
         }
       />
     </WorkspaceToolbar>

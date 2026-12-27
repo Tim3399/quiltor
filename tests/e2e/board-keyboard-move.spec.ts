@@ -26,7 +26,7 @@ const BOARDS: Board[] = [
     surface: ".figure-workspace",
     endpoint: "state",
     card: WORLD.figures.mara,
-    undo: "Figurenboard rückgängig",
+    undo: "Rückgängig",
     place: own,
   },
   {
@@ -35,7 +35,7 @@ const BOARDS: Board[] = [
     surface: ".places-workspace",
     endpoint: "state",
     card: WORLD.figures.leuchtturm,
-    undo: "Orte rückgängig",
+    undo: "Rückgängig",
     place: ({ mapX = Number.NaN, mapY = Number.NaN }) => ({ x: mapX, y: mapY }),
   },
   {

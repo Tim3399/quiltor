@@ -1,8 +1,9 @@
 // Timeline-only wording. "Timeline", "Zeitpunkt", "Beziehung", "Gerichtet", and the moment
 // actions live in shared.ts because the figures and places areas also use them.
 export const timeline = {
-  timelineUndo: "Timeline rückgängig",
-  timelineRedo: "Timeline wiederholen",
+  timelineUndo: "Rückgängig",
+  timelineRedo: "Wiederholen",
+  timelineHistoryLabel: "Timeline-Verlauf",
   timelineEmptyTitle: "Noch keine Timeline",
   timelineEmptyHelp: "Ein Zeitpunkt hält fest, was sich ab dort in der Welt ändert.",
   timelinePrevious: "Vorheriger Zeitpunkt",

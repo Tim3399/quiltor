@@ -9,11 +9,9 @@ import {
   PanelLeft,
   PanelRight,
   Printer,
-  Redo2,
   Replace,
   Sprout,
   Target,
-  Undo2,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -98,8 +96,9 @@ export function ManuscriptToolbar({
   onOpenReplace,
 }: ManuscriptToolbarProps) {
   const { t } = useI18n();
-  // Seven touch buttons fit down to 360 px; below that undo and redo move into the menu.
-  const historyInMenu = useMediaMatch("(max-width: 359px)");
+  // Seven touch buttons fit down to 360 px; below that the focus toggle waits in the menu so
+  // that undo and redo stay in the row (T-258).
+  const focusInMenu = useMediaMatch("(max-width: 359px)");
 
   return (
     <WorkspaceToolbar className="manuscript-toolbar" label={t("manuscript")}>
@@ -143,14 +142,16 @@ export function ManuscriptToolbar({
                     if (current) onInspectorOpen(!inspectorOpen);
                   }}
                 />
-                <ToolbarButton
-                  label={t("focus")}
-                  icon={<Focus />}
-                  collapseAt="medium"
-                  aria-pressed={focus}
-                  disabled={preview}
-                  onClick={() => onFocus(!focus)}
-                />
+                {!focusInMenu && (
+                  <ToolbarButton
+                    label={t("focus")}
+                    icon={<Focus />}
+                    collapseAt="medium"
+                    aria-pressed={focus}
+                    disabled={preview}
+                    onClick={() => onFocus(!focus)}
+                  />
+                )}
               </WorkspaceToolbarGroup>
             )}
             {focus && (
@@ -167,18 +168,16 @@ export function ManuscriptToolbar({
           </>
         }
         history={
-          !historyInMenu && (
-            <UndoRedoControls
-              className="manuscript-toolbar-group"
-              label={t("manuscript")}
-              undoLabel={t("undoManuscript")}
-              redoLabel={t("redoManuscript")}
-              onUndo={() => onUndo?.()}
-              onRedo={() => onRedo?.()}
-              canUndo={!preview && canUndo}
-              canRedo={!preview && canRedo}
-            />
-          )
+          <UndoRedoControls
+            className="manuscript-toolbar-group"
+            label={t("manuscript")}
+            undoLabel={t("undoManuscript")}
+            redoLabel={t("redoManuscript")}
+            onUndo={() => onUndo?.()}
+            onRedo={() => onRedo?.()}
+            canUndo={!preview && canUndo}
+            canRedo={!preview && canRedo}
+          />
         }
         overflow={
           // Secondary by frequency: writing happens with chapters, panels, focus and history at
@@ -199,19 +198,13 @@ export function ManuscriptToolbar({
               />
             )}
           >
-            {historyInMenu && (
+            {focusInMenu && !focus && (
               <>
                 <MenuItem
-                  icon={<Undo2 />}
-                  label={t("undoManuscript")}
-                  disabled={preview || !canUndo}
-                  onSelect={() => onUndo?.()}
-                />
-                <MenuItem
-                  icon={<Redo2 />}
-                  label={t("redoManuscript")}
-                  disabled={preview || !canRedo}
-                  onSelect={() => onRedo?.()}
+                  icon={<Focus />}
+                  label={t("focus")}
+                  disabled={preview}
+                  onSelect={() => onFocus(true)}
                 />
                 <MenuSeparator />
               </>

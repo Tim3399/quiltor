@@ -19,7 +19,7 @@ export const storyboard = {
   storyboardSearchGroupsOpen: "All groups stay open while you search.",
   storyboardSearchEmpty: "No matching content found.",
   storyboardSearchHint: "Drag a result onto the canvas to link it.",
-  storyboardToggleLibrary: "Toggle element library",
+  storyboardToggleLibrary: "Element library",
   storyboardMoveForward: "Bring item forward",
   storyboardMoveBackward: "Send item backward",
   storyboardMoveFrameForward: "Bring frame forward",

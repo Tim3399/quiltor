@@ -206,9 +206,9 @@ export function FigureToolbar({
             </>
           }
           history={
-            <WorkspaceToolbarGroup label={`${t("undoDiagram")} / ${t("redoDiagram")}`}>
+            <WorkspaceToolbarGroup label={t("figuresHistoryLabel")}>
               <UndoRedoControls
-                label={`${t("undoDiagram")} / ${t("redoDiagram")}`}
+                label={t("figuresHistoryLabel")}
                 undoLabel={t("undoDiagram")}
                 redoLabel={t("redoDiagram")}
                 canUndo={canUndo}

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
 import { PlaceToolbar } from "./PlaceToolbar";
@@ -58,5 +58,39 @@ describe("places toolbar title", () => {
     renderToolbar(3, 0);
     expect(screen.getByText("3 Orte")).toBeInTheDocument();
     expect(screen.queryByText(/auf Karte/)).toBeNull();
+  });
+});
+
+describe("places toolbar on a phone", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const stubWidth = (width: number) =>
+    vi.stubGlobal(
+      "matchMedia",
+      (query: string) =>
+        ({
+          matches: query === "(max-width: 380px)" ? width <= 380 : false,
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+
+  it("keeps undo and redo in the row at every width (T-258)", () => {
+    for (const width of [1280, 320]) {
+      stubWidth(width);
+      renderToolbar(1);
+      expect(screen.getByRole("button", { name: "Rückgängig" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Wiederholen" })).toBeInTheDocument();
+      cleanup();
+    }
+  });
+
+  it("moves the measuring toggle into the view menu below 381 px", () => {
+    stubWidth(320);
+    renderToolbar(1);
+    expect(screen.queryByRole("button", { name: "Distanz messen" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Ansicht" }));
+    expect(screen.getByRole("menuitemcheckbox", { name: "Distanz messen" })).toBeInTheDocument();
   });
 });

@@ -987,7 +987,7 @@ async function storyboardScenario(s: Session): Promise<void> {
   const base = async () => {
     await start();
     if (s.layout !== "wide" && (await appears(library, 500))) {
-      await s.tap(s.button("Elementbibliothek ein-/ausblenden"));
+      await s.tap(s.button("Elementbibliothek"));
       await expect(library).toBeHidden();
       await stillCanvas(page);
     }
@@ -1029,7 +1029,7 @@ async function storyboardScenario(s: Session): Promise<void> {
     await base();
     const library = page.getByRole("complementary", { name: "Elementbibliothek" });
     // Open by default on wide screens, closed on narrow ones.
-    if (!(await appears(library, 500))) await s.tap(s.button("Elementbibliothek ein-/ausblenden"));
+    if (!(await appears(library, 500))) await s.tap(s.button("Elementbibliothek"));
     await expect(library).toBeVisible();
     await s.view("workspace.storyboard/library");
   });
