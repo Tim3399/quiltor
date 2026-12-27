@@ -19,137 +19,175 @@ def load(db_path: Path | None = None, conn: sqlite3.Connection | None = None) ->
     with nullcontext(conn) if conn is not None else connection(db_path) as database:
         settings = database.execute("SELECT * FROM figure_settings WHERE id=1").fetchone()
         result = decode_extra(settings["extra_json"]) if settings else {}
-        raw_collections = result.pop(temporal.COLLECTIONS_KEY, [])
-        temporal_collections = set(raw_collections) if isinstance(raw_collections, list) else set()
+        collections = _taken_collections(result)
         if settings:
             result["canvasSize"] = {
                 "w": settings["canvas_width"],
                 "h": settings["canvas_height"],
             }
-        timeline = []
-        for row in database.execute("SELECT * FROM timeline_moments ORDER BY time,position"):
-            moment, fields = temporal.decode(row["extra_json"])
-            moment["id"] = row["id"]
-            if fields is None or "title" in fields:
-                moment["title"] = row["title"]
-            if fields is None or "date" in fields:
-                moment["date"] = row["legacy_date"]
-            if fields is None or "note" in fields:
-                moment["note"] = row["note"]
-            moment["time"] = row["time"]
-            moment["position"] = row["position"]
-            timeline.append(moment)
-        nodes = []
-        for row in database.execute("SELECT * FROM figures ORDER BY position"):
-            node = decode_extra(row["extra_json"])
-            persisted_kind = node.get("type", row["kind"])
-            node.update(
-                id=row["id"],
-                x=row["x"],
-                y=row["y"],
-                type=persisted_kind,
-                label=row["label"],
-                name=row["name"],
-                sub=row["subtitle"],
-                accent=row["accent"],
-                dash=bool(row["dashed"]),
-                pinned=bool(row["pinned"]),
-            )
-            if row["death_moment_id"] is not None:
-                node["diedMomentId"] = row["death_moment_id"]
-            profile = database.execute(
-                "SELECT * FROM profiles WHERE figure_id=?", (row["id"],)
-            ).fetchone()
-            if profile:
-                profile_state = decode_extra(profile["extra_json"])
-                profile_state["notes"] = profile["notes"]
-                profile_state["fields"] = [
-                    {
-                        **decode_extra(field["extra_json"]),
-                        "id": field["field_id"],
-                        "key": field["label"],
-                        "value": field["value"],
-                    }
-                    for field in database.execute(
-                        """
-                        SELECT * FROM profile_fields
-                        WHERE figure_id=? ORDER BY position
-                        """,
-                        (row["id"],),
-                    )
-                ]
-                node["profile"] = profile_state
-            aliases = []
-            for alias_row in database.execute(
-                "SELECT * FROM entity_aliases WHERE element_id=? ORDER BY rowid",
-                (row["id"],),
-            ):
-                alias = decode_extra(alias_row["extra_json"])
-                alias.update(alias=alias_row["alias"], source=alias_row["source"])
-                aliases.append(alias)
-            if aliases:
-                node["aliases"] = aliases
-            nodes.append(node)
-        edges = []
-        for row in database.execute("SELECT * FROM connections ORDER BY rowid"):
-            edge = decode_extra(row["extra_json"])
-            raw_collections = edge.pop(temporal.COLLECTIONS_KEY, [])
-            edge_collections = set(raw_collections) if isinstance(raw_collections, list) else set()
-            edge.update(
-                id=row["id"],
-                **{"from": row["source_id"]},
-                to=row["target_id"],
-                label=row["label"],
-                style=row["style"],
-                directed=bool(row["directed"]),
-            )
-            versions = []
-            for version_row in database.execute(
-                """
-                SELECT relationship_states.*
-                FROM relationship_states
-                JOIN timeline_moments
-                  ON timeline_moments.id=relationship_states.moment_id
-                WHERE relationship_states.relationship_id=?
-                ORDER BY timeline_moments.time,timeline_moments.position
-                """,
-                (row["id"],),
-            ):
-                version, fields = temporal.decode(version_row["extra_json"])
-                version["momentId"] = version_row["moment_id"]
-                values = {
-                    "from": version_row["source_id"],
-                    "to": version_row["target_id"],
-                    "active": bool(version_row["active"]),
-                    "label": version_row["label"],
-                    "directed": bool(version_row["directed"]),
-                    "style": version_row["style"],
-                }
-                for field, value in values.items():
-                    if fields is None or field in fields:
-                        version[field] = value
-                versions.append(version)
-            if versions or "versions" in edge_collections:
-                edge["versions"] = versions
-            edges.append(edge)
-        presence = []
-        for row in database.execute("SELECT * FROM presence_states ORDER BY rowid"):
-            entry, fields = temporal.decode(row["extra_json"])
-            entry.update(
-                id=row["id"],
-                elementId=row["element_id"],
-                placeId=row["place_id"],
-            )
-            if row["moment_id"] is not None or (fields is not None and "momentId" in fields):
-                entry["momentId"] = row["moment_id"]
-            presence.append(entry)
+        timeline = _load_timeline(database)
+        nodes = _load_figures(database)
+        edges = _load_connections(database)
+        presence = _load_presence(database)
         result.update(nodes=nodes, edges=edges)
         result["timeSystem"] = time_system.load(database)
-        if timeline or "timeline" in temporal_collections:
+        if timeline or "timeline" in collections:
             result["timeline"] = timeline
-        if presence or "presence" in temporal_collections:
+        if presence or "presence" in collections:
             result["presence"] = presence
         return result
+
+
+def _taken_collections(extra: dict[str, Any]) -> set[Any]:
+    """The names of the lists that were stored empty, taken out of ``extra``."""
+    names = extra.pop(temporal.COLLECTIONS_KEY, [])
+    return set(names) if isinstance(names, list) else set()
+
+
+def _load_timeline(database: sqlite3.Connection) -> list[dict[str, Any]]:
+    timeline = []
+    for row in database.execute("SELECT * FROM timeline_moments ORDER BY time,position"):
+        moment, fields = temporal.decode(row["extra_json"])
+        moment["id"] = row["id"]
+        if fields is None or "title" in fields:
+            moment["title"] = row["title"]
+        if fields is None or "date" in fields:
+            moment["date"] = row["legacy_date"]
+        if fields is None or "note" in fields:
+            moment["note"] = row["note"]
+        moment["time"] = row["time"]
+        moment["position"] = row["position"]
+        timeline.append(moment)
+    return timeline
+
+
+def _load_figures(database: sqlite3.Connection) -> list[dict[str, Any]]:
+    nodes = []
+    for row in database.execute("SELECT * FROM figures ORDER BY position"):
+        node = decode_extra(row["extra_json"])
+        persisted_kind = node.get("type", row["kind"])
+        node.update(
+            id=row["id"],
+            x=row["x"],
+            y=row["y"],
+            type=persisted_kind,
+            label=row["label"],
+            name=row["name"],
+            sub=row["subtitle"],
+            accent=row["accent"],
+            dash=bool(row["dashed"]),
+            pinned=bool(row["pinned"]),
+        )
+        if row["death_moment_id"] is not None:
+            node["diedMomentId"] = row["death_moment_id"]
+        profile = _load_profile(database, row["id"])
+        if profile is not None:
+            node["profile"] = profile
+        aliases = _load_aliases(database, row["id"])
+        if aliases:
+            node["aliases"] = aliases
+        nodes.append(node)
+    return nodes
+
+
+def _load_profile(database: sqlite3.Connection, figure_id: str) -> dict[str, Any] | None:
+    row = database.execute("SELECT * FROM profiles WHERE figure_id=?", (figure_id,)).fetchone()
+    if not row:
+        return None
+    profile = decode_extra(row["extra_json"])
+    profile["notes"] = row["notes"]
+    profile["fields"] = [
+        {
+            **decode_extra(field["extra_json"]),
+            "id": field["field_id"],
+            "key": field["label"],
+            "value": field["value"],
+        }
+        for field in database.execute(
+            """
+            SELECT * FROM profile_fields
+            WHERE figure_id=? ORDER BY position
+            """,
+            (figure_id,),
+        )
+    ]
+    return profile
+
+
+def _load_aliases(database: sqlite3.Connection, figure_id: str) -> list[dict[str, Any]]:
+    aliases = []
+    for row in database.execute(
+        "SELECT * FROM entity_aliases WHERE element_id=? ORDER BY rowid", (figure_id,)
+    ):
+        alias = decode_extra(row["extra_json"])
+        alias.update(alias=row["alias"], source=row["source"])
+        aliases.append(alias)
+    return aliases
+
+
+def _load_connections(database: sqlite3.Connection) -> list[dict[str, Any]]:
+    edges = []
+    for row in database.execute("SELECT * FROM connections ORDER BY rowid"):
+        edge = decode_extra(row["extra_json"])
+        collections = _taken_collections(edge)
+        edge.update(
+            id=row["id"],
+            **{"from": row["source_id"]},
+            to=row["target_id"],
+            label=row["label"],
+            style=row["style"],
+            directed=bool(row["directed"]),
+        )
+        versions = _load_versions(database, row["id"])
+        if versions or "versions" in collections:
+            edge["versions"] = versions
+        edges.append(edge)
+    return edges
+
+
+def _load_versions(database: sqlite3.Connection, relationship_id: str) -> list[dict[str, Any]]:
+    versions = []
+    for row in database.execute(
+        """
+        SELECT relationship_states.*
+        FROM relationship_states
+        JOIN timeline_moments
+          ON timeline_moments.id=relationship_states.moment_id
+        WHERE relationship_states.relationship_id=?
+        ORDER BY timeline_moments.time,timeline_moments.position
+        """,
+        (relationship_id,),
+    ):
+        version, fields = temporal.decode(row["extra_json"])
+        version["momentId"] = row["moment_id"]
+        values = {
+            "from": row["source_id"],
+            "to": row["target_id"],
+            "active": bool(row["active"]),
+            "label": row["label"],
+            "directed": bool(row["directed"]),
+            "style": row["style"],
+        }
+        for field, value in values.items():
+            if fields is None or field in fields:
+                version[field] = value
+        versions.append(version)
+    return versions
+
+
+def _load_presence(database: sqlite3.Connection) -> list[dict[str, Any]]:
+    presence = []
+    for row in database.execute("SELECT * FROM presence_states ORDER BY rowid"):
+        entry, fields = temporal.decode(row["extra_json"])
+        entry.update(
+            id=row["id"],
+            elementId=row["element_id"],
+            placeId=row["place_id"],
+        )
+        if row["moment_id"] is not None or (fields is not None and "momentId" in fields):
+            entry["momentId"] = row["moment_id"]
+        presence.append(entry)
+    return presence
 
 
 _KINDS = frozenset({"person", "tier", "ort", "organisation", "objekt", "konzept"})
