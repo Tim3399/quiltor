@@ -83,14 +83,19 @@ class ChangedTitles(TypedDict):
     profiles: list[str]
 
 
-class HistoryEntry(TypedDict):
-    """A version as the history lists it (contracts/application-api/history)."""
+class VersionLine(TypedDict):
+    """What every list of versions says about one."""
 
     hash: str
     shortHash: str
     date: str
     subject: str
     kind: SnapshotKind
+
+
+class HistoryEntry(VersionLine):
+    """A version as the history lists it (contracts/application-api/history)."""
+
     changes: NotRequired[ChangedTitles]
 
 
@@ -129,12 +134,7 @@ class ChapterComparison(TypedDict):
 ChapterChange = Literal["created", "edited", "deleted", "unknown"]
 
 
-class ChapterTimelineEntry(TypedDict):
-    hash: str
-    shortHash: str
-    date: str
-    subject: str
-    kind: SnapshotKind
+class ChapterTimelineEntry(VersionLine):
     change: ChapterChange
 
 
@@ -164,4 +164,5 @@ __all__ = [
     "HistoryDiff",
     "HistoryEntry",
     "TextMark",
+    "VersionLine",
 ]
