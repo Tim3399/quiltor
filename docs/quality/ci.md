@@ -524,9 +524,10 @@ On Windows and macOS a pull request runs `npx vitest run` and these product spec
 | `tests/e2e/editor-session-state.spec.ts`  | Keeps cursor, scroll and selection per chapter: Home/End are Cmd+Arrow on macOS, and the state is stored beside the manuscript files. |
 | `tests/e2e/chapter-version-diff.spec.ts`  | Compares chapter versions: select-all is Cmd+A on macOS, and the versions come from files written and read back.                      |
 
-The specs share one process per system, so together they must stay below the Windows limit
-(above 115 product tests in one process the network buffers ran out). No count is kept here:
-`npx playwright test --list` with these paths prints it.
+The specs run in two processes one after the other, each with at most 100 tests, the cap of the
+matrix slots (above 115 product tests in one Windows process the network buffers ran out). The
+second runs even when the first fails. No count is kept here: `tools/dev/test-shards.test.mjs`
+lists what each process runs and goes red above the cap.
 
 Left out on purpose: `workspaces.spec.ts` (more tests than the Windows limit on its own) and
 the design suite, whose system differences the visual baseline already samples. Everything left
