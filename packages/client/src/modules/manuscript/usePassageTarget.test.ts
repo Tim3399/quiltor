@@ -40,6 +40,23 @@ describe("passageRange: the cited part, or nothing (F-N19s1-5)", () => {
   });
 });
 
+describe("passageRange: a passage that stands is found (D-819)", () => {
+  it("goes to the first place of a passage that stands twice", () => {
+    const body = "Sie schwieg.\n\nLang.\n\nSie schwieg.";
+    expect(passageRange(body, "Sie schwieg.")).toEqual({ from: 0, to: 12 });
+  });
+  it("goes to the first of two cited paragraphs that are equally good", () => {
+    const body = "Nein.\n\nSie ging fort.\n\nDoch.";
+    expect(passageRange(body, "Nein.\n\nSie ging.\n\nDoch.")).toEqual({ from: 0, to: 5 });
+  });
+  it("prefers a long paragraph over short lines elsewhere", () => {
+    const long = "Der lange Absatz steht hier.";
+    const body = `Ja.\n\nNein.\n\nMitte.\n\n${long}\n\nJa, sagte sie.\n\nNein.`;
+    const from = body.indexOf(long);
+    expect(passageRange(body, `${long}\n\nJa.\n\nNein.`)).toEqual({ from, to: from + long.length });
+  });
+});
+
 describe("usePassageTarget: the notice (F-N19s1-10, -11)", () => {
   const editor = { current: null };
   const base = {
