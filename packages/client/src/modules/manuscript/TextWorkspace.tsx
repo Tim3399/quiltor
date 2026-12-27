@@ -8,7 +8,7 @@ import {
   quiltorClient,
   saveTextFile,
 } from "../../platform";
-import { shortcut } from "../../shared";
+import { currentViewportMode, shortcut } from "../../shared";
 import { uid } from "../../shared/id";
 import { BookDocument } from "./BookDocument";
 import { BookLayoutInspector } from "./BookLayoutInspector";
@@ -84,11 +84,7 @@ export function TextWorkspace({
   canUndo = false,
   canRedo = false,
   onSave,
-  viewportMode = window.innerWidth < 720
-    ? "compact"
-    : window.innerWidth < 1100
-      ? "regular"
-      : "wide",
+  viewportMode = currentViewportMode(),
   binderOpen: controlledBinderOpen,
   onBinderOpen,
   inspectorOpen: controlledInspectorOpen,
@@ -118,8 +114,10 @@ export function TextWorkspace({
   const [localChapterFilter, setLocalChapterFilter] = useState<"all" | "in-book" | "set-aside">(
     "all",
   );
-  const [localBinderOpen, setLocalBinderOpen] = useState(() => window.innerWidth >= 720);
-  const [localInspectorOpen, setLocalInspectorOpen] = useState(() => window.innerWidth >= 1100);
+  const [localBinderOpen, setLocalBinderOpen] = useState(() => currentViewportMode() !== "compact");
+  const [localInspectorOpen, setLocalInspectorOpen] = useState(
+    () => currentViewportMode() === "wide",
+  );
   const [pdfState, setPdfState] = useState<"idle" | "loading" | "error">("idle");
   const [pdfFailure, setPdfFailure] = useState<
     "bookPdfError" | "bookPdfSandboxError" | "bookPdfTimeoutError" | "bookPdfBusyError"
