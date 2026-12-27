@@ -126,6 +126,15 @@ describe("VersionsPanel", () => {
     expect(marks("ins")).toEqual([" ", " Drei.¶"]);
   });
 
+  it.each(["\u2028", "\u2029", "\r"])("marks and counts words around %j (T-692)", async (sign) => {
+    const path = "manuscripts/01 - Anfang.md";
+    const line = `[-Eins${sign}zwei-]{+Drei${sign}vier fünf+} sechs`;
+    renderDialog({ diff: [`diff --git a/${path} b/${path}`, "@@", line].join("\n") });
+    expect(await screen.findByText("+3 / -2 Wörter")).toBeVisible();
+    expect(document.querySelector(".diff-content del")?.textContent).toBe(`Eins${sign}zwei`);
+    expect(document.querySelector(".diff-content ins")?.textContent).toBe(`Drei${sign}vier fünf`);
+  });
+
   it("says so when what did not change may stand there as changed (T-692)", async () => {
     const { loadDiff } = renderDialog();
     loadDiff.mockResolvedValue({

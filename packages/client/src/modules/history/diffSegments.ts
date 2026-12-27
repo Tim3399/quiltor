@@ -34,8 +34,8 @@ function segmentStats(lines: string[], word: boolean) {
     if (removedBreak) stats.removedBreaks++;
     if (addedBreak) stats.addedBreaks++;
     const text = removedBreak || addedBreak ? line.slice(0, -3) + line.slice(-2) : line;
-    for (const match of text.matchAll(/\{\+(.*?)\+\}/g)) stats.added += wordCount(match[1] ?? "");
-    for (const match of text.matchAll(/\[-(.*?)-\]/g)) stats.removed += wordCount(match[1] ?? "");
+    for (const match of text.matchAll(/\{\+(.*?)\+\}/gs)) stats.added += wordCount(match[1] ?? "");
+    for (const match of text.matchAll(/\[-(.*?)-\]/gs)) stats.removed += wordCount(match[1] ?? "");
   }
   return stats;
 }
