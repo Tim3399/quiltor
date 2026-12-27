@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import type { Manuscript } from "../../packages/client/src/modules/manuscript";
+import { buildExampleWorld } from "../world/index.mjs";
 import { seedManuscriptWorld } from "./support/seed";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { expect, test } from "./support/world-fixture";
@@ -90,6 +91,18 @@ test("It rests on the third day after, and the first word wakes it", async ({ pa
   await openChapters(page);
   await expect(small(page)).toHaveAccessibleName(
     "Schreibgarten: 2 Tage gewachsen. Noch 99 Wörter, dann wächst etwas.",
+  );
+});
+
+test("A hundred days, a kept one and a raised minimum are counted as written", async ({ page }) => {
+  const { writingGarden: garden } = buildExampleWorld("de", { include: ["edge"] });
+  if (!garden) throw new Error("The check part describes no writing garden.");
+  const { today, ...record } = garden;
+  await page.clock.setFixedTime(new Date(`${today}T12:00:00`));
+  await seedManuscriptWorld(page, "Schreibgarten", { ...BOOK, ...record });
+  await openChapters(page);
+  await expect(small(page)).toHaveAccessibleName(
+    "Schreibgarten: 100 Tage gewachsen. Noch 200 Wörter, dann wächst etwas.",
   );
 });
 
