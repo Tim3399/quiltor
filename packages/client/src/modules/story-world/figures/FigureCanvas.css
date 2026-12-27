@@ -176,3 +176,8 @@
     padding: var(--space-20);
   }
 }
+
+/* React Flow gives the pointer to selectable lines only; a click opens a relationship. */
+.figure-workspace .react-flow__edge.graph-relationship-edge {
+  cursor: pointer;
+}

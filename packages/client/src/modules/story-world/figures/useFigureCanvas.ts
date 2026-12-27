@@ -99,6 +99,8 @@ export type FigureCanvasController = {
   onNodeClick: (node: FigureFlowNode) => void;
   /** Enter, Space or Escape on the focused card, once React Flow has changed the selection. */
   onNodeKey: (id: string, key: "Enter" | " " | "Escape") => void;
+  /** The end of a rectangle drawn with Shift: it may have left the inspector's figure out. */
+  onSelectionEnd: () => void;
   /** `dragged` are all cards the drag moved, the one under the pointer among them. */
   onNodeDragStop: (node: FigureFlowNode, dragged?: readonly FigureFlowNode[]) => void;
 };
@@ -210,8 +212,12 @@ export function useFigureCanvas({
   };
   const onNodeKey: FigureCanvasController["onNodeKey"] = (id, key) => {
     const chosen = ringed().includes(id);
-    if (!chosen) followRing();
-    else if (key !== "Escape") onSelectNode(id);
+    if (key !== "Escape") {
+      // As a click: also where the lock is closed and React Flow has selected nothing.
+      const { elementsSelectable, multiSelectionActive } = store.getState();
+      if (chosen || !elementsSelectable || !multiSelectionActive) onSelectNode(id);
+      else followRing();
+    } else if (!chosen) followRing();
     else {
       // React Flow selects a card that was not selected on Escape too. That chooses none.
       const before = new Set(nodes.filter((node) => node.selected).map((node) => node.id));
@@ -514,6 +520,7 @@ export function useFigureCanvas({
     onNodesChange,
     onNodeClick,
     onNodeKey,
+    onSelectionEnd: followRing,
     onNodeDragStop: (node, dragged = [node]) => {
       commitNodePositions(new Map([[node.id, node.position]]));
       // A drag too short to move a card is reported here alone.
