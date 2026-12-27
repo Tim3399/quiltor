@@ -555,6 +555,7 @@ test("Timeline: the time system select gives way between 641 and 820px, whatever
     content:
       ".timeline-time-system-select, .timeline-time-system-select * { letter-spacing: 40px !important; }",
   });
+  await expect(select).toHaveCSS("letter-spacing", "40px");
   const messages: string[] = [];
   for (const width of [820, 768, 719, 680, 641]) {
     await page.setViewportSize({ width, height: 900 });
@@ -562,9 +563,19 @@ test("Timeline: the time system select gives way between 641 and 820px, whatever
     for (const finding of await page.evaluate(toolbarRowFindings, TOLERANCE)) {
       messages.push(`${width}px: ${finding.message}`);
     }
+    const selectWidth = (await select.boundingBox())?.width ?? 0;
+    const settings = await page.locator(".timeline-time-settings-trigger").boundingBox();
+    const undo = await page
+      .getByRole("button", { name: "Timeline rückgängig", exact: true })
+      .boundingBox();
+    if (!settings || !undo) throw new Error(`${width}px: a toolbar button is not rendered`);
+    const gap = undo.x - (settings.x + settings.width);
+    // Neither rule above sees these two: a control squeezed to nothing, one lying on another.
+    if (selectWidth < 60) messages.push(`${width}px: the select is only ${selectWidth}px wide`);
+    if (gap < 0) messages.push(`${width}px: the settings button lies ${-gap}px on undo`);
     test.info().annotations.push({
-      type: "select width",
-      description: `${width}px: ${Math.round((await select.boundingBox())?.width ?? 0)}px`,
+      type: "timeline toolbar",
+      description: `${width}px: select ${Math.round(selectWidth)}px, settings to undo ${Math.round(gap)}px`,
     });
   }
   expect(messages).toEqual([]);
