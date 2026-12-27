@@ -254,8 +254,12 @@ class StopSignalTests(unittest.TestCase):
                     socket.create_connection(httpd.server_address, timeout=10),
                     patch.object(threading.Thread, "start", start_and_signal),
                 ):
-                    # An exception here would leave the accept half done (F-609s1-1).
-                    httpd._handle_request_noblock()
+                    # An exception here would leave the accept half done (F-609s1-1). Uncaught,
+                    # a KeyboardInterrupt would end the whole test run.
+                    try:
+                        httpd._handle_request_noblock()
+                    except KeyboardInterrupt:
+                        self.fail("the handler raised into the accept")
                 self.assertEqual(len(started), 1, "the request was dropped")
                 with self.assertRaises(KeyboardInterrupt):
                     httpd.service_actions()
