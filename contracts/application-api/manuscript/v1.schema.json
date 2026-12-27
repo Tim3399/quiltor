@@ -253,7 +253,11 @@
         "chapterTitleSizePt": { "type": "number", "minimum": 6, "maximum": 72 },
         "dropCap": { "type": "boolean" },
         "chapterFirstIndent": { "type": "boolean" },
-        "sceneSymbol": { "type": "string", "maxLength": 32, "pattern": "^(?:$|.*\\S.*)$" },
+        "sceneSymbol": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^(?:$|[\\s\\S]*\\S[\\s\\S]*)$"
+        },
         "sceneSpaceBeforeMm": { "type": "number", "minimum": 0, "maximum": 100 },
         "sceneSpaceAfterMm": { "type": "number", "minimum": 0, "maximum": 100 },
         "pageNumbers": { "type": "boolean" },

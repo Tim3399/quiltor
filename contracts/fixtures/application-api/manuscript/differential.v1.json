@@ -170,6 +170,13 @@
       "expect": "reject"
     },
     {
+      "id": "book-layout-line-terminator-scene-symbol",
+      "operation": "set",
+      "path": "/payload/bookLayout/sceneSymbol",
+      "value": "*\n",
+      "expect": "accept"
+    },
+    {
       "id": "book-layout-scene-symbol-byte-order-mark",
       "operation": "set",
       "path": "/payload/bookLayout/sceneSymbol",
