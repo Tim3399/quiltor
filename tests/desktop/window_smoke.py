@@ -33,6 +33,10 @@ to get a thread that drives the page, and nothing else.
      again and the text is saved. The host wrote the file. This step asks the shipped `dist/`: with
      one older than the client's sources it is red.
 
+  P  every start runs under the enforced content policy, and nothing is refused in it; the second
+     and a seventh start, without the browser AI, try what it allows and what not
+     (`window_policy.py`).
+
 A window that never loads is a failure too: nothing was measured.
 
     python tests/desktop/window_smoke.py [--watch-seconds 95]
@@ -61,11 +65,14 @@ import webbrowser
 import zlib
 from collections.abc import Callable
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
+import window_policy  # noqa: E402 -- beside this file
+
 from quiltor.infrastructure.pdf.read_page import read_page  # noqa: E402 -- the checkout's own
 from quiltor.infrastructure.platform import system  # noqa: E402
 
@@ -570,12 +577,15 @@ def drive(window: Any, step: str, report: Path, watch_seconds: float) -> None:
             export(page, result, watch_seconds)
         if step == "reopen":
             reopen(page, result)
+        if step in ("policy", "no-ai"):
+            window_policy.probe(page, step, result, RUNNING["reports"])
         result["finished"] = True
     except NotMeasured as error:
         result["notMeasured"] = str(error)
     except Exception:
         result["notMeasured"] = traceback.format_exc()
     finally:
+        result["policies"] = sorted(RUNNING.get("policies", ()))
         report.write_text(json.dumps(result), encoding="utf-8")
         # A window that does not close must not hold the run up.
         watchdog = threading.Timer(30, lambda: os._exit(0))
@@ -656,6 +666,7 @@ def window_main(step: str, report: Path, watch_seconds: float) -> None:
 
     from quiltor.hosts.desktop import app
 
+    window_policy.install(os.environ["SMOKE_REPORTS"], RUNNING)
     if step == "reopen":
         make_url = app.owner_url
 
@@ -692,9 +703,13 @@ def kill_tree(process: subprocess.Popen[bytes]) -> None:
     process.wait(20)
 
 
-def start_once(home: Path, name: str, step: str, watch_seconds: float) -> dict[str, Any]:
+def start_once(
+    home: Path, name: str, step: str, watch_seconds: float, reports: window_policy.Reports
+) -> dict[str, Any]:
     report = home.parent / f"{name}.json"
     environment = os.environ | {"QUILTOR_HOME": str(home), "PYTHONUTF8": "1"}
+    environment |= {"QUILTOR_CSP": "enforce", "SMOKE_REPORTS": reports.url}
+    environment["QUILTOR_ASSISTANT_CLIENT_AI"] = "0" if step == "no-ai" else "1"
     environment.pop("QUILTOR_DATA_DIR", None)
     environment.pop("QUILTOR_MODELS_DIR", None)
     command = [sys.executable, str(Path(__file__).resolve()), "--window", step]
@@ -712,8 +727,9 @@ def start_once(home: Path, name: str, step: str, watch_seconds: float) -> dict[s
     with suppress(OSError, ValueError):
         result = json.loads(report.read_text(encoding="utf-8"))
     result["closed"] = report.with_suffix(".closed").exists()
-    print(f"{name}: {json.dumps(result)}", flush=True)
     time.sleep(3)  # the web view's own processes end a moment later
+    result |= reports.take()
+    print(f"{name}: {json.dumps(result)}", flush=True)
     return result
 
 
@@ -822,28 +838,36 @@ def run(watch_seconds: float) -> int:
     folder = Path(tempfile.mkdtemp(prefix="quiltor-smoke-"))
     home = folder / "home"
     try:
-        first = start_once(home, "1-store", "store", watch_seconds)
-        second = start_once(home, "2-read", "read", watch_seconds)
-        with taken_port():
-            other = start_once(home, "3-other-port", "read", watch_seconds)
-        third = start_once(home, "4-read-again", "read", watch_seconds)
-        exported = start_once(home, "5-export", "export", watch_seconds)
-        reopened = start_once(home, "6-reopen", "reopen", watch_seconds)
+        with window_policy.Reports() as reports:
+
+            def start(name: str, step: str) -> dict[str, Any]:
+                return start_once(home, name, step, watch_seconds, reports)
+
+            first = start("1-store", "store")
+            second = start("2-read", "policy")
+            with taken_port():
+                other = start("3-other-port", "read")
+            third = start("4-read-again", "read")
+            exported = start("5-export", "export")
+            reopened = start("6-reopen", "reopen")
+            without_ai = start("7-no-ai", "no-ai")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
-    for name, result in (
-        ("first start", first),
-        ("second start", second),
-        ("start on another port", other),
-        ("start after that", third),
-        ("start with the export", exported),
-        ("start that loses its session", reopened),
+    for name, step, result in (
+        ("first start", "store", first),
+        ("second start", "policy", second),
+        ("start on another port", "read", other),
+        ("start after that", "read", third),
+        ("start with the export", "export", exported),
+        ("start that loses its session", "reopen", reopened),
+        ("start without the browser AI", "no-ai", without_ai),
     ):
         reason = result.get("notMeasured")
         check(failures, not reason, f"{name}: measured{f' -- {reason}' if reason else ''}")
         check(failures, result.get("whoami") == 200, f"{name}: signed in")
         check(failures, result["closed"], f"{name}: the window closed and the app ended")
+        window_policy.judge(step, name, result, partial(check, failures))
     check(failures, first.get("stored") == VALUE, "A: the page could store something")
     check(failures, second.get("origin") == first.get("origin") == usual, "A: both on 8843")
     check(failures, second.get("value") == VALUE, "A: it is there after closing and starting")
@@ -906,7 +930,9 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--watch-seconds", type=float, default=95)
     parser.add_argument(
-        "--window", choices=["store", "read", "export", "reopen"], help=argparse.SUPPRESS
+        "--window",
+        choices=["store", "read", "policy", "export", "reopen", "no-ai"],
+        help=argparse.SUPPRESS,
     )
     parser.add_argument("--report", type=Path, help=argparse.SUPPRESS)
     arguments = parser.parse_args()

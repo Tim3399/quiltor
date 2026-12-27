@@ -412,7 +412,7 @@ test.yml:
   full mode skips, and fails above five (`MACOS_CONCURRENT_LIMIT`).
   Release Build's `macos-direct` needs the tests, so it never overlaps.
 - **The desktop window runs inside Core** (T-458): after the backend suite and cargo, Core installs
-  the release's locked desktop packages and starts the real app six times in the system's web view
+  the release's locked desktop packages and starts the real app seven times in the system's web view
   (`tests/desktop/window_smoke.py`). A job of its own would be a sixth macOS job. A window that
   never loads is red. Before the window, the same packages run the desktop bridge's dispatcher
   tests (`tests/python/test_desktop_bridge_page.py`, T-644) with `QUILTOR_TEST_REQUIRE_PYWEBVIEW=1`,
@@ -421,7 +421,11 @@ test.yml:
   the content policy, the client's side of the bridge, the book's pagination, `package-lock.json`,
   the bridge's test module); `dist/` alone does not
   select it. The book PDF must come out with more than one page on every system, macOS included
-  since T-277.
+  since T-277. Every start runs under the enforced content policy, also where the app's default is
+  still `report-only`: whatever a page asks for that the policy refuses is reported to the smoke and
+  is red, the page of the printed book included. A second policy that only reports shows that
+  reports arrive (`tests/desktop/window_policy.py`). Not judged: whether a system reports from a
+  worker; there the start of a WebAssembly module in the worker is the proof.
 - **The real WKWebView prints run there too, on macOS** (T-616): three tests of
   `test_wkwebview_concurrent_prints.py` that every other run skips for want of pyobjc. They use the
   same locked packages and download nothing. A skip is red. The module's tests that can raise a

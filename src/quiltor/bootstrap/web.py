@@ -349,7 +349,8 @@ def content_security_policy(
         return None
     policy = json.loads(CSP_POLICY_FILE.read_text(encoding="utf-8"))
     directives = {name: list(values) for name, values in policy["directives"].items()}
-    if client_ai:  # the model hosts are only there for the browser's own AI (T-287)
+    if client_ai:  # both are only there for the browser's own AI (T-287, T-277)
+        directives["script-src"] += policy["clientAiScriptSrc"]
         directives["connect-src"] += policy["webllmHosts"]
     if test_hooks:
         directives["connect-src"].append(policy["testHooksOrigin"])
