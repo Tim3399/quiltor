@@ -141,7 +141,9 @@ def runtime_for(engine: Any) -> AssistantRuntime:
     )
 
 
-def extract(engine: Engine, letters: str, **options: Any) -> dict[str, Any]:
+def extract(
+    engine: Engine, letters: str, figures: dict[str, Any] | None = None, **options: Any
+) -> dict[str, Any]:
     """One group per letter, each of one part, over the route the product takes."""
     engine.heavy = {body(letter) for letter in letters}
     chapters = [
@@ -151,7 +153,7 @@ def extract(engine: Engine, letters: str, **options: Any) -> dict[str, Any]:
     return runtime_for(engine).complete(
         EXTRACTION,
         {"chapters": chapters},
-        {"nodes": [], "edges": [], "timeline": []},
+        figures or {"nodes": [], "edges": [], "timeline": []},
         chapter_ids=[str(chapter["id"]) for chapter in chapters],
         mode="world_extraction",
         run_batches=True,
@@ -189,6 +191,37 @@ class PerJobTests(unittest.TestCase):
         result = extract(Engine({"A": late}), "AB")
         self.assertEqual(names(result), [NAMES["B"]])
         self.assertEqual(missing(result), [("c-A", "chapter", "timeout")])
+
+    def test_an_open_card_of_one_group_takes_a_shorter_form_in_the_next(self):
+        # F-N1s6-1 (T-397): which cards are open is known across the chapter groups of the job.
+        def brandt(name: str) -> dict[str, Any]:
+            return {**person(name), "tempId": "new:b"}
+
+        knows_iven = {
+            "kind": "create_relationship",
+            "relationship": {
+                "from": "new:b", "to": "iven", "label": "kennt", "directed": True,
+                "lineStyle": "solid", "relationshipKind": "general", "color": "auto",
+            },
+        }  # fmt: skip
+        proposals = {"A": [brandt("Herr Brandt")], "B": [brandt("Brandt"), knows_iven]}
+        engine = Engine()
+        engine.reply = lambda letter: {**REPLY, "proposals": proposals[letter]}
+        karl = {"id": "x-karl", "type": "person", "name": "Karl Brandt"}
+        result = extract(engine, "AB", {**FIGURES, "nodes": [*FIGURES["nodes"], karl]})
+        self.assertEqual(engine.calls, ["A", "B"])
+        self.assertEqual(result["extraction"]["groupCount"], 2)
+        cards = [item for item in result["proposals"] if item["kind"] == "create_element"]
+        self.assertEqual(
+            [(item["tempId"], item["element"]["name"]) for item in cards],
+            [("new:b", "Herr Brandt")],
+        )
+        ends = [
+            (item["relationship"]["from"], item["relationship"]["to"])
+            for item in result["proposals"]
+            if item["kind"] == "create_relationship"
+        ]
+        self.assertEqual(ends, [("new:b", "iven")])
 
     def test_a_job_without_one_answered_part_fails_with_its_first_error(self):
         engine = Engine({"A": late, "B": lambda: ClientEngineFailure("provider_error", "401")})

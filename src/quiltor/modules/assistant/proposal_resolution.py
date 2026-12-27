@@ -317,9 +317,9 @@ def resolve_proposals(
 
     The proposals of an extraction's earlier parts stand in ``figures`` under their tempIds. The
     model numbers each part anew: a tempId used again gets a number of its own (T-382). Only a
-    shorter form of a name that is still an open choice stays that card (T-397); ``open_choices``
-    holds the tempIds of those. Creates are resolved first, so a proposal may stand before the
-    create it hangs on."""
+    shorter form of a name that is still an open choice stays that card (T-397), unless the form
+    is itself the name or alias of others; ``open_choices`` holds the tempIds of those cards.
+    Creates are resolved first, so a proposal may stand before the create it hangs on."""
 
     if not isinstance(value, list):
         return ProposalResolutionResult([], frozenset(), (), None, 0)

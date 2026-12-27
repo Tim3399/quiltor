@@ -320,6 +320,23 @@ class AmbiguousCreateTests(unittest.TestCase):
                     ([("new:b", first), ("new:b-2", second)], [("new:b-2", "iven")]),
                 )
 
+    def test_a_name_that_others_go_by_is_a_choice_of_its_own(self):
+        # F-N1s6-3: "Brandt" is an alias of two figures. That says whom it names, so the open
+        # "Herr Brandt" is no candidate and does not take it, although the form is a shorter one.
+        figures = with_people("Karl Brandt")
+        for node in figures["nodes"]:
+            if node["id"] in {"oda", "x-karl"}:
+                node["aliases"] = [{"alias": "Brandt", "source": "manual"}]
+        proposals = self.two_parts(
+            [_brandt("new:b", "Herr Brandt")],
+            [_brandt("new:b", "Brandt"), _relation("new:b", "iven")],
+            figures,
+        )
+        self.assertEqual(
+            self.cards_and_ends(proposals),
+            ([("new:b", "Herr Brandt"), ("new:b-2", "Brandt")], [("new:b-2", "iven")]),
+        )
+
     def test_a_card_that_waits_for_no_choice_takes_no_other_form(self):
         # "Herr Falk" was the only Falk when he was proposed; by the second part there are two.
         proposals = self.two_parts(
@@ -381,6 +398,28 @@ class AmbiguousCreateTests(unittest.TestCase):
             [_brandt("new:p", " "), _relation("new:p", "iven")], world, keep_ambiguous=True
         )
         self.assertEqual((result.proposals, result.discarded), ([], 2))
+
+    def test_what_hangs_on_a_refused_moment_does_not_fall_to_the_earlier_one(self):
+        world = {
+            "nodes": [
+                {"id": "alma", "type": "person", "name": "Alma Berg"},
+                {"id": "port", "type": "ort", "name": "Hafen"},
+            ],
+            "edges": [],
+            "timeline": [{"id": "new:m", "title": "Fund", "date": "", "note": ""}],
+            "presence": [],
+        }
+        refused = {
+            "kind": "create_timeline_moment",
+            "tempId": "new:m",
+            "moment": {"title": " ", "date": "", "note": ""},
+        }
+        hanging = [
+            {"kind": "set_presence", "elementId": "alma", "placeId": "port", "momentId": "new:m"},
+            {"kind": "mark_deceased", "elementId": "alma", "momentId": "new:m"},
+        ]
+        result = resolve_proposals([refused, *hanging], world, keep_ambiguous=True)
+        self.assertEqual((result.proposals, result.discarded), ([], 3))
 
     def test_each_proposal_shows_its_own_outcome(self):
         # Oda is in the world already, so her create leaves a decision and no proposal. The next
