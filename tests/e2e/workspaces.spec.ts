@@ -255,6 +255,11 @@ test("Menus and submenus hold the shared keyboard, focus and viewport contract",
   );
   test.setTimeout(90_000);
 
+  // The chapter context can only be chosen while something can answer (T-288).
+  await page.route("**/api/assistant/status*", (route) =>
+    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 0 } }),
+  );
+
   // The world opens at the first size, so only the later sizes need a fresh load of their own.
   await page.setViewportSize({ width: 1280, height: 800 });
   await openBlankWorld(page, "Menü-Vertragswelt");

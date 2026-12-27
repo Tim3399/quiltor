@@ -35,7 +35,7 @@ export function LongContent() {
   );
 }
 
-/** What waits for a next step stays in sight, veiled and without input, below the note (T-288). */
+/** What waits for a next step stays readable, dimmed and disabled, below the note (T-288). */
 export function AboveVeiledArea() {
   return (
     <div style={{ display: "grid", gap: 12 }}>
@@ -43,11 +43,11 @@ export function AboveVeiledArea() {
         <p>Zuerst wird das Modell geladen, danach geht das Gespräch weiter.</p>
         <Button icon={<Download />}>Modell laden</Button>
       </Alert>
-      <div className="material-veiled" inert>
+      <fieldset className="material-veiled" disabled style={{ border: 0, margin: 0, padding: 0 }}>
         <p>Wer ist Ada Quill?</p>
         <p>Ada Quill führt die Sternwarte am Hafen.</p>
         <Button>Vorschlag übernehmen</Button>
-      </div>
+      </fieldset>
     </div>
   );
 }

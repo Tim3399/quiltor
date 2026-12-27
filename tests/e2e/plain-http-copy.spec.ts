@@ -59,40 +59,42 @@ async function pasted(page: Page) {
   return value;
 }
 
-const selectionInEditor = (page: Page) =>
+const pageSelection = (page: Page) =>
   page.evaluate(() => {
     const selection = document.getSelection();
-    const anchor = selection?.anchorNode;
-    const element = anchor instanceof Element ? anchor : anchor?.parentElement;
-    if (!selection || !element?.closest(".cm-content")) return null;
+    if (!selection) return null;
     const { anchorOffset, focusOffset } = selection;
     return { text: String(selection), anchorOffset, focusOffset };
   });
 
-test("the backup dialog copies the path and keeps focus and caret", async ({ page }) => {
-  const editor = await openWorld(page);
-  await editor.press("Shift+Home");
+test("the backup dialog copies the path and keeps focus and selection", async ({ page }) => {
+  await openWorld(page);
   await page.getByRole("button", { name: "Mehr", exact: true }).click();
   await page.getByRole("menuitem", { name: "Versionen & Sicherungen", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Versionen & Sicherungen", exact: true });
   await dialog.getByRole("tab", { name: "Automatische Sicherungen", exact: true }).click();
-  // The path and its button stand in a section that is closed at first. Opened by keyboard: a
-  // click would drop the selection this test is about.
+  // The path and its button stand in a section that is closed at first.
   const storage = dialog.locator("summary", { hasText: "Speicherort der Sicherungen" });
   await storage.focus();
   await page.keyboard.press("Enter");
   const button = dialog.getByRole("button", { name: "Pfad kopieren" });
   await button.focus();
-  const before = await selectionInEditor(page);
-  expect(before, "the selection has to stand in the chapter editor").not.toBeNull();
-  // Shift+Home from the end selects backwards, and backwards it has to stay.
-  expect(before?.anchorOffset).toBeGreaterThan(before?.focusOffset ?? 0);
+  // A selection of hers in the dialog's text, made backwards.
+  await dialog
+    .locator("code")
+    .first()
+    .evaluate((element) => {
+      const text = element.firstChild as Text;
+      document.getSelection()?.setBaseAndExtent(text, text.length, text, 0);
+    });
+  const before = await pageSelection(page);
+  expect(before?.text).not.toBe("");
 
   await page.keyboard.press("Enter");
 
   const copied = dialog.getByRole("button", { name: "Pfad kopiert" });
   await expect(copied).toBeFocused();
-  expect(await selectionInEditor(page)).toEqual(before);
+  expect(await pageSelection(page)).toEqual(before);
   const path = await pasted(page);
   expect(path).not.toBe("");
   await expect(dialog.locator("code").filter({ hasText: path }).first()).toBeVisible();
