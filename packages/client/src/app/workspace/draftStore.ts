@@ -269,8 +269,8 @@ function worldTitleOf(value: unknown): string {
 }
 
 function readKey(key: string, family: DocumentFamily): PageDraft | null {
-  try {
-    const raw = storage().get(key);
+  return guarded((store) => {
+    const raw = store.get(key);
     const parsed = raw ? (JSON.parse(raw) as Partial<PageDraft> | null) : null;
     if (
       !parsed ||
@@ -289,9 +289,7 @@ function readKey(key: string, family: DocumentFamily): PageDraft | null {
       ...(marks.length > 0 ? { saves: marks } : {}),
       ...(title ? { worldTitle: title } : {}),
     };
-  } catch {
-    return null;
-  }
+  }, null);
 }
 
 /** Every readable draft of this holder, v1 ones included, the newest first. */
