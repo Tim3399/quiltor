@@ -47,6 +47,7 @@ from quiltor.application.backup_manifest import (
     MAX_TEXT_FILE_BYTES,
     MAX_TOTAL_BYTES,
     BackupContractError,
+    ManifestFile,
     SnapshotKind,
     SnapshotManifest,
     build_manifest_files,
@@ -238,6 +239,16 @@ def _damaged_content() -> BackupContractError:
     return BackupContractError(
         "backup_content_integrity", "Backup content failed integrity verification."
     )
+
+
+def _fetched_blob(record: ManifestFile, fetch: Callable[[str], bytes]) -> bytes:
+    try:
+        payload = fetch(record.digest)
+    except (ApplicationGatewayError, OSError) as exc:
+        raise BackupContractError(
+            "backup_content_unavailable", "Backup content could not be retrieved."
+        ) from exc
+    return verify_blob(record, payload)
 
 
 def _missing_chapter(*, available: bool) -> ChapterRecord:
@@ -579,6 +590,13 @@ class SnapshotStore:
         if len(payload) > MAX_BLOB_BYTES or hashlib.sha256(payload).hexdigest() != digest:
             raise _damaged_content()
         return payload
+
+    def _held_blob(self, ctx: HistoryContext, record: ManifestFile) -> bytes | None:
+        """A file of a version from the local history; None where it is missing or damaged."""
+        try:
+            return verify_blob(record, self._read_blob(ctx, record.digest))
+        except BackupContractError:
+            return None
 
     def _index_path(self, ctx: HistoryContext) -> Path:
         path = ctx.root / "index.jsonl"
@@ -1314,18 +1332,9 @@ class SnapshotStore:
         for record in sorted(validated.files, key=lambda item: item.logical_path):
             payload = fetched.get(record.digest)
             if payload is None:
-                try:
-                    payload = verify_blob(record, self._read_blob(ctx, record.digest))
-                except BackupContractError:
-                    try:
-                        raw = fetch(record.digest)
-                    except (ApplicationGatewayError, OSError) as exc:
-                        raise BackupContractError(
-                            "backup_content_unavailable",
-                            "Backup content could not be retrieved.",
-                        ) from exc
-                    payload = verify_blob(record, raw)
-                    fetched[record.digest] = payload
+                payload = self._held_blob(ctx, record)
+            if payload is None:
+                payload = fetched[record.digest] = _fetched_blob(record, fetch)
             total += len(payload)
             if total > MAX_TOTAL_BYTES:
                 raise _damaged_content()
@@ -1351,22 +1360,11 @@ class SnapshotStore:
         payloads: dict[str, bytes] = {}
         total = 0
         for record in sorted(validated.files, key=lambda item: item.logical_path):
-            payload: bytes | None = None
-            try:
-                payload = self._read_blob(ctx, record.digest)
-                verify_blob(record, payload)
-            except BackupContractError:
-                payload = None
+            payload = self._held_blob(ctx, record)
             if payload is None:
                 if fetch is None:
                     raise _damaged_content()
-                try:
-                    payload = fetch(record.digest)
-                except (ApplicationGatewayError, OSError) as exc:
-                    raise BackupContractError(
-                        "backup_content_unavailable", "Backup content could not be retrieved."
-                    ) from exc
-                payload = verify_blob(record, payload)
+                payload = _fetched_blob(record, fetch)
             total += len(payload)
             if total > MAX_TOTAL_BYTES:
                 raise _damaged_content()
