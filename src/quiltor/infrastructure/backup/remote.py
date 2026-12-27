@@ -349,6 +349,24 @@ def _base(ctx: Any) -> str:
     return canonical_endpoint(ctx.endpoint_url)
 
 
+def _get(
+    ctx: Any,
+    path: str,
+    authorization: BackupAuthorization,
+    timeout: int = TIMEOUT_METADATA,
+    *,
+    absent_ok: bool = False,
+) -> bytes:
+    """What the endpoint holds at `path` below the world of `ctx`."""
+    url = f"/v1/worlds/{ctx.root.name}/{path}"
+    return _request("GET", _base(ctx), url, None, "", timeout, authorization, absent_ok=absent_ok)
+
+
+def _put_json(ctx: Any, path: str, payload: bytes, authorization: BackupAuthorization) -> None:
+    url = f"/v1/worlds/{ctx.root.name}/{path}"
+    _request("PUT", _base(ctx), url, payload, "application/json", TIMEOUT_METADATA, authorization)
+
+
 def push(
     ctx: Any,
     entry: Mapping[str, object],
@@ -381,44 +399,21 @@ def push(
             TIMEOUT_BLOB,
             authorization,
         )
-    _request(
-        "PUT",
-        base,
-        f"/v1/worlds/{world}/snapshots/{validated.identifier}",
-        json.dumps(validated.document, ensure_ascii=False).encode("utf-8"),
-        "application/json",
-        TIMEOUT_METADATA,
-        authorization,
-    )
+    manifest = json.dumps(validated.document, ensure_ascii=False).encode("utf-8")
+    _put_json(ctx, f"snapshots/{validated.identifier}", manifest, authorization)
 
 
 def put_label(ctx: Any, snapshot_id: str, kind: str, authorization: BackupAuthorization) -> None:
     """Tell the endpoint who named a pushed snapshot (T-163). An endpoint from before labels
     refuses the path; the caller goes on without."""
-    _request(
-        "PUT",
-        _base(ctx),
-        f"/v1/worlds/{ctx.root.name}/labels/{snapshot_id}",
-        json.dumps({"id": snapshot_id, "kind": kind}).encode("utf-8"),
-        "application/json",
-        TIMEOUT_METADATA,
-        authorization,
-    )
+    payload = json.dumps({"id": snapshot_id, "kind": kind}).encode("utf-8")
+    _put_json(ctx, f"labels/{snapshot_id}", payload, authorization)
 
 
 def label(ctx: Any, snapshot_id: str, authorization: BackupAuthorization) -> str:
     """The kind the endpoint holds for a snapshot; "" where it holds none, as an endpoint
     from before labels does for every one."""
-    body = _request(
-        "GET",
-        _base(ctx),
-        f"/v1/worlds/{ctx.root.name}/labels/{snapshot_id}",
-        None,
-        "",
-        TIMEOUT_METADATA,
-        authorization,
-        absent_ok=True,
-    )
+    body = _get(ctx, f"labels/{snapshot_id}", authorization, absent_ok=True)
     if not body:
         return ""
     parsed = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
@@ -431,17 +426,8 @@ def label(ctx: Any, snapshot_id: str, authorization: BackupAuthorization) -> str
 def existing_blobs(ctx: Any, authorization: BackupAuthorization) -> list[str]:
     """Digests the endpoint already holds. A server that does not implement the
     hint returns nothing and every blob is simply re-sent -- correct, just slower."""
-    world = ctx.root.name
     try:
-        body = _request(
-            "GET",
-            _base(ctx),
-            f"/v1/worlds/{world}/blobs",
-            None,
-            "",
-            TIMEOUT_METADATA,
-            authorization,
-        )
+        body = _get(ctx, "blobs", authorization)
     except RuntimeError:
         return []
     try:
@@ -476,15 +462,7 @@ def worlds(base_url: str, authorization: BackupAuthorization) -> list[RemoteWorl
 def snapshots(ctx: Any, authorization: BackupAuthorization) -> list[SnapshotManifest]:
     """Manifests stored at the endpoint, oldest first. Used to restore a world
     onto a machine whose local history is empty."""
-    body = _request(
-        "GET",
-        _base(ctx),
-        f"/v1/worlds/{ctx.root.name}/snapshots",
-        None,
-        "",
-        TIMEOUT_METADATA,
-        authorization,
-    )
+    body = _get(ctx, "snapshots", authorization)
     parsed = strict_json_loads(body, maximum_bytes=MAX_LIST_BYTES)
     if (
         type(parsed) is not dict
@@ -504,12 +482,4 @@ def fetch_blob(ctx: Any, digest: str, authorization: BackupAuthorization) -> byt
         raise BackupContractError(
             "backup_content_integrity", "Backup content failed integrity verification."
         )
-    return _request(
-        "GET",
-        _base(ctx),
-        f"/v1/worlds/{ctx.root.name}/blobs/{digest}",
-        None,
-        "",
-        TIMEOUT_BLOB,
-        authorization,
-    )
+    return _get(ctx, f"blobs/{digest}", authorization, TIMEOUT_BLOB)
