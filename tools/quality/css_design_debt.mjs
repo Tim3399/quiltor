@@ -19,6 +19,7 @@ export const cssDesignOwnerClassesByComponent = Object.freeze({
   DropdownMenu: Object.freeze(["ui-dropdown-menu"]),
   EmptyState: Object.freeze(["empty-state-component"]),
   Field: Object.freeze(["ui-field"]),
+  FieldHelp: Object.freeze(["ui-field-help"]),
   IconButton: Object.freeze(["icon-button"]),
   ListboxSelect: Object.freeze(["ui-select-control", "ui-select-listbox"]),
   Menu: Object.freeze(["ui-menu"]),

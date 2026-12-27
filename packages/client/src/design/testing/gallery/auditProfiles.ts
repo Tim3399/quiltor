@@ -136,6 +136,10 @@ export const designAuditProfiles = {
       longContent: ["LongContent"],
     },
   },
+  FieldHelp: {
+    priority: "P2",
+    coverage: { default: ["Closed"], longContent: ["Open"] },
+  },
   IconButton: {
     priority: "P0",
     coverage: {

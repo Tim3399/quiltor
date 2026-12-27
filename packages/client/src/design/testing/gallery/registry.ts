@@ -6,6 +6,7 @@ import * as DetailPanelStories from "../../components/DetailPanel/DetailPanel.st
 import * as DialogStories from "../../components/Dialog/Dialog.story";
 import * as DisclosureStories from "../../components/Disclosure/Disclosure.story";
 import * as EmptyStateStories from "../../components/EmptyState/EmptyState.story";
+import * as FieldHelpStories from "../../components/FieldHelp/FieldHelp.story";
 import * as ListboxSelectStories from "../../components/ListboxSelect/ListboxSelect.story";
 import * as MenuStories from "../../components/Menu/Menu.story";
 import * as PageStateStories from "../../components/PageState/PageState.story";
@@ -100,6 +101,7 @@ export const designStories: readonly DesignStory[] = [
   ...collectStories("Navigation", "WorkspaceToolbar", WorkspaceToolbarStories),
   ...collectStories("Forms", "Checkbox", CheckboxStories),
   ...collectStories("Forms", "Field", FieldStories),
+  ...collectStories("Forms", "FieldHelp", FieldHelpStories),
   ...collectStories("Forms", "Select", SelectStories),
   ...collectStories("Forms", "TextArea", TextAreaStories),
   ...collectStories("Forms", "TextField", TextFieldStories),
