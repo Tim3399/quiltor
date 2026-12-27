@@ -404,11 +404,11 @@ as worlds once they become the account's own.
 Every page carries a Content Security Policy and `X-Frame-Options: DENY`. `QUILTOR_CSP`
 picks the mode:
 
-| Deployment                                | Default       | Way out                                                |
-| ----------------------------------------- | ------------- | ------------------------------------------------------ |
-| Hosted (with Keycloak)                    | `enforce`     | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
-| Web without Keycloak (local, self-hosted) | `enforce`     | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
-| Desktop app                               | `report-only` | –                                                      |
+| Deployment                                | Default   | Way out                                                |
+| ----------------------------------------- | --------- | ------------------------------------------------------ |
+| Hosted (with Keycloak)                    | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
+| Web without Keycloak (local, self-hosted) | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
+| Desktop app (from 3.27)                   | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
 
 - `enforce` blocks what the policy does not allow. `report-only` only reports it in the
   browser console: a way out while you report a problem, not a setting to keep. `off` sends

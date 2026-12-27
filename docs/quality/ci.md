@@ -423,9 +423,9 @@ test.yml:
   the content policy, the client's side of the bridge, the book's pagination, `package-lock.json`,
   the bridge's test module); `dist/` alone does not
   select it. The book PDF must come out with one page for each sheet of the book on every system, in
-  the three formats the app offers and in two custom sizes (T-619). On macOS the step also
-  prints, without judging it, what WebKit and AppKit make of a paper told as it is. Every start runs under the enforced content policy, also
-  where the app's default is still `report-only`: whatever a page asks for that the policy refuses
+  the three formats the app offers and in two custom sizes (T-619). On macOS the step also prints,
+  without judging it, what WebKit and AppKit make of a paper told as it is. Every start runs under
+  the content policy as the app ships it, enforced: whatever a page asks for that the policy refuses
   is reported to the smoke and is red, the page of the printed book included. A second policy that
   only reports shows that reports arrive (`tests/desktop/window_policy.py`). Not judged: whether a
   system reports from a worker; there the start of a WebAssembly module in the worker is the proof.

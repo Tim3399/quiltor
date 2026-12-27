@@ -806,7 +806,8 @@ def start_once(
 ) -> dict[str, Any]:
     report = home.parent / f"{name}.json"
     environment = os.environ | {"QUILTOR_HOME": str(home), "PYTHONUTF8": "1"}
-    environment |= {"QUILTOR_CSP": "enforce", "SMOKE_REPORTS": reports.url}
+    environment["SMOKE_REPORTS"] = reports.url
+    environment.pop("QUILTOR_CSP", None)  # the policy as it ships
     environment["QUILTOR_ASSISTANT_CLIENT_AI"] = "0" if step == "no-ai" else "1"
     environment.pop("QUILTOR_DATA_DIR", None)
     environment.pop("QUILTOR_MODELS_DIR", None)
