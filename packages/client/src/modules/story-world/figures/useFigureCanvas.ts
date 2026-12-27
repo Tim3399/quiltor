@@ -2,6 +2,7 @@ import {
   applyNodeChanges,
   type Connection,
   type Edge,
+  type FitViewOptions,
   type NodeChange,
   type ReactFlowInstance,
   useUpdateNodeInternals,
@@ -11,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
+import { useCornerFitOptions } from "../../graph";
 import { type BoardZoom, createBoardZoom, roundedBoardZoom } from "../boardZoom";
 import type { FigureKind, FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
@@ -33,6 +35,10 @@ import {
   type SemanticZoomTier,
   semanticZoomTier,
 } from "./relationships";
+
+/** The room round the first view: React Flow's own. Round a tidied-up board it is larger. */
+const FIT_PADDING = 0.1;
+const ALIGNED_PADDING = 0.2;
 
 export type UseFigureCanvasOptions = {
   state: FigureState;
@@ -57,6 +63,8 @@ export type FigureCanvasController = {
   zoomTier: SemanticZoomTier;
   /** The zoom the cards are sized for; the tier above is read from it (T-372). */
   nodeZoom: BoardZoom;
+  /** The first view and the dock's fit button: no card lies under the minimap (T-684). */
+  fitViewOptions: FitViewOptions;
   snapToGrid: boolean;
   gridOverride: boolean;
   setSnapToGrid: (value: boolean | ((current: boolean) => boolean)) => void;
@@ -96,6 +104,8 @@ export function useFigureCanvas({
   const [nodeZoom] = useState(createBoardZoom);
   const flow = useRef<ReactFlowInstance<FigureFlowNode, Edge> | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
+  const cornerFitOptions = useCornerFitOptions();
+  const fitViewOptions = useMemo(() => cornerFitOptions(FIT_PADDING), [cornerFitOptions]);
   // Writable: commitNodePosition and alignAllNodes move it ahead to the value they hand to
   // onChange, so a second change before the next commit builds on the first.
   const latestStateRef = useLatest(state);
@@ -287,9 +297,9 @@ export function useFigureCanvas({
       updateNodeInternals(next.nodes.map((node) => node.id));
       // Tidying up can push cards out of the viewport. Whoever arranges wants to see the
       // result, so the viewport follows the new arrangement.
-      flow.current?.fitView({ duration: 350, padding: 0.2 });
+      flow.current?.fitView(cornerFitOptions(ALIGNED_PADDING, { duration: 350 }));
     });
-  }, [onChange, updateNodeInternals]);
+  }, [cornerFitOptions, onChange, updateNodeInternals]);
   const addNode = useCallback(
     (kind: FigureKind) => {
       const center = flow.current?.screenToFlowPosition({
@@ -336,6 +346,7 @@ export function useFigureCanvas({
     edges,
     zoomTier,
     nodeZoom,
+    fitViewOptions,
     snapToGrid,
     gridOverride,
     setSnapToGrid,

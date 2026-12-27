@@ -11,5 +11,6 @@ export * from "./GraphRelationshipEdge";
 export * from "./GraphViewportChrome";
 export * from "./keyboard";
 export * from "./measuredNodes";
+export * from "./minimapCornerFit";
 export * from "./minimapFit";
 export * from "./useArrangementLock";

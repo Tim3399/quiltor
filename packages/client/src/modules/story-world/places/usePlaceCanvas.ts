@@ -15,11 +15,12 @@ import { useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
 import {
   type MeasuredSizes,
-  minimapFitReserve,
   NO_MEASURED_SIZES,
   rememberMeasured,
+  useMinimapFitReserve,
   withMeasured,
 } from "../../graph";
+import { roundedBoardZoom } from "../boardZoom";
 import { GRID_SIZE, type SemanticZoomTier, semanticZoomTier } from "../figures/relationships";
 import type { FigureNode, FigureState, MapScale } from "../model";
 import type { PlaceGroundNode } from "./PlaceGround";
@@ -587,6 +588,7 @@ export function usePlaceCanvas({
     if (ground && boundToGround) return [{ id: ground.id }];
     return [...nodes, ...pins].map((node) => ({ id: node.id }));
   }, [ground, boundToGround, nodes, pins]);
+  const minimapReserve = useMinimapFitReserve();
   const fitViewOptions = useMemo(
     // Capped at life size: fitting to a single card would otherwise magnify it
     // until the level around it is gone, which is the opposite of framing.
@@ -595,14 +597,14 @@ export function usePlaceCanvas({
     // to frame, centred and at most at life size, so there is no corner to keep clear: reserving
     // the strip there only slid the sheet up and showed its lower edge (T-572).
     () => {
-      const reserve = ground && boundToGround ? 0 : minimapFitReserve();
+      const reserve = ground && boundToGround ? 0 : minimapReserve;
       return {
         padding: reserve ? { x: 0.12, top: 0.12, bottom: `${reserve}px` as const } : 0.12,
         maxZoom: 1,
         ...(fitTargets.length ? { nodes: fitTargets } : {}),
       };
     },
-    [fitTargets, ground, boundToGround],
+    [fitTargets, ground, boundToGround, minimapReserve],
   );
   const latestFitOptionsRef = useLatest(fitViewOptions);
 
@@ -802,7 +804,7 @@ export function usePlaceCanvas({
       wasAtMapEdge.current = atMapEdge(zoom, minZoom);
     },
     onMove: (viewport) => {
-      const zoom = Math.round(viewport.zoom * 10_000) / 10_000;
+      const zoom = roundedBoardZoom(viewport.zoom, 10_000);
       const atEdge = atMapEdge(zoom, minZoom);
       if (atEdge && !wasAtMapEdge.current && !fitting.current) setMapEdgeReached(true);
       if (!atEdge) setMapEdgeReached(false);

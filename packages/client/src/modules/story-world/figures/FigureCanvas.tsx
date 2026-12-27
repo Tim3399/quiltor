@@ -235,6 +235,7 @@ export function FigureCanvas({
         connectionMode: ConnectionMode.Loose,
         connectionLineType: ConnectionLineType.SmoothStep,
         defaultEdgeOptions: DEFAULT_EDGE_OPTIONS,
+        fitViewOptions: controller.fitViewOptions,
         onInit: controller.onInit,
         onMove: (_, viewport) => controller.onMove(viewport),
         onNodeClick: (_, node: FigureFlowNode) => onSelectNode(node.id),

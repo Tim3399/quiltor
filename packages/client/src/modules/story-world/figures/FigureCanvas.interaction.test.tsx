@@ -96,6 +96,7 @@ function controller(edges: Edge[] = []): FigureCanvasController {
     edges,
     zoomTier: "detail",
     nodeZoom: createBoardZoom(),
+    fitViewOptions: { padding: 0.1 },
     snapToGrid: true,
     gridOverride: false,
     setSnapToGrid: vi.fn(),

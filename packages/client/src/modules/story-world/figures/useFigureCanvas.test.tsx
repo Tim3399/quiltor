@@ -54,6 +54,31 @@ const dragEnd = (id: string, x: number, y: number) =>
   ({ id, position: { x, y } }) as unknown as FigureFlowNode;
 
 describe("useFigureCanvas", () => {
+  it("frames a tidied-up board like the first view, with more room round it (T-684)", () => {
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((run) => {
+      run(0);
+      return 0;
+    });
+    const { result } = setup(vi.fn());
+    const fitView = vi.fn();
+    act(() =>
+      result.current.onInit({ getZoom: () => 1, fitView } as unknown as ReactFlowInstance<
+        FigureFlowNode,
+        Edge
+      >),
+    );
+    act(() => result.current.alignAllNodes());
+
+    // No card is measured here, so both are their plain padding.
+    expect(result.current.fitViewOptions.padding).toBe(0.1);
+    expect(fitView).toHaveBeenCalledTimes(1);
+    expect(fitView.mock.calls[0][0]).toMatchObject({ duration: 350, padding: 0.2 });
+    // Worked out at the fit, not when the options are made: only then are the cards measured.
+    for (const options of [result.current.fitViewOptions, fitView.mock.calls[0][0]]) {
+      expect(Object.getOwnPropertyDescriptor(options, "padding")?.get).toBeTypeOf("function");
+    }
+  });
+
   it("builds a second drag end on the first when both land before the next commit", () => {
     vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
     const onChange = vi.fn();

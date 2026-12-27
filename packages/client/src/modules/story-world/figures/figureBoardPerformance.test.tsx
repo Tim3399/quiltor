@@ -140,7 +140,7 @@ describe("figure board performance", () => {
   it("sizes the cards by the tier they show when the view opens just under a tier boundary", () => {
     const { result } = renderFigureCanvas();
 
-    // 0.337 rounds to 0.34, the compact tier; the fitted view itself is still the overview.
+    // 0.337 lies nearer to 0.34, where the compact tier begins; the view is still the overview.
     act(() =>
       result.current.onInit({ getZoom: () => 0.337 } as unknown as Parameters<
         typeof result.current.onInit

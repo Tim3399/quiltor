@@ -13,6 +13,13 @@ describe("the zoom a board keeps after a move", () => {
     expect(semanticZoomTier(roundedBoardZoom(zoom))).toBe(semanticZoomTier(zoom));
   });
 
+  it("stays in the tier with the finer steps of the places board, too", () => {
+    expect(roundedBoardZoom(0.67996, 10_000)).toBe(0.6799);
+    expect(roundedBoardZoom(0.33996, 10_000)).toBe(0.3399);
+    expect(roundedBoardZoom(0.67994, 10_000)).toBe(0.6799);
+    expect(roundedBoardZoom(1.23456, 10_000)).toBe(1.2346);
+  });
+
   it.each([
     [0.34, 0.34],
     [0.68, 0.68],
