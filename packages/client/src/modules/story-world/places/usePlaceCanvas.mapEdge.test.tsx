@@ -113,18 +113,28 @@ describe("the map edge hint", () => {
   it("reserves the strip of the minimap as it stands after the window changed its width (T-407)", () => {
     const matchMedia = window.matchMedia;
     let width = 1440;
-    const listeners = new Set<() => void>();
+    const matches = (query: string) => width <= Number(query.match(/max-width: (\d+)px/)?.[1]);
+    // Per query, as in a browser: a query calls its own listeners, and only when it flips.
+    const listeners = new Map<string, Set<() => void>>();
+    const listenersOf = (query: string) => {
+      const known = listeners.get(query) ?? new Set();
+      listeners.set(query, known);
+      return known;
+    };
     window.matchMedia = ((query: string) => ({
       get matches() {
-        return width <= Number(query.match(/max-width: (\d+)px/)?.[1]);
+        return matches(query);
       },
-      addEventListener: (_: string, listener: () => void) => listeners.add(listener),
-      removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+      addEventListener: (_: string, listener: () => void) => listenersOf(query).add(listener),
+      removeEventListener: (_: string, listener: () => void) => listenersOf(query).delete(listener),
     })) as never;
     const resize = (next: number) =>
       act(() => {
+        const before = [...listeners.keys()].filter(matches);
         width = next;
-        for (const listener of listeners) listener();
+        for (const [query, own] of listeners) {
+          if (before.includes(query) !== matches(query)) for (const listener of own) listener();
+        }
       });
     try {
       const view = mount();
@@ -138,7 +148,7 @@ describe("the map edge hint", () => {
       resize(1440);
       expect(view.result.current.fitViewOptions.padding).toEqual(wide);
       view.unmount();
-      expect(listeners.size).toBe(0);
+      expect([...listeners.values()].map((own) => own.size)).toEqual([0, 0]);
     } finally {
       window.matchMedia = matchMedia;
     }
