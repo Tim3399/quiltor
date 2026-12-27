@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backup_manifest import manifest_identifier
 from quiltor.application.backups.periodic_bytes import PERIODIC_BYTES_NAME, periodic_bytes
 from quiltor.bootstrap.web import periodic_allowance
 from quiltor.delivery.http import world_quota
@@ -85,6 +86,19 @@ class AccountBytesTests(_Case):
         only, _ = self.store.periodic_holdings(self._context(), self._entries())
         self.assertTrue(only[entry["id"]])
         self.store._count_less(self._context(), entry)
+        self.assertLessEqual(periodic_bytes(self.history), self._truth())
+
+    def test_an_entry_that_gets_no_label_has_counted_them_again_already(self):
+        # An entry without a label is nobody's automatic version: what it names counts from the
+        # moment it is in the index, whether or not anything is written after it.
+        held = self._periodic()[-1]
+        before = periodic_bytes(self.history)
+        # The same files under another moment, as a transfer or a copy brings them.
+        body = {key: value for key, value in held.items() if key != "id"}
+        body["created"] = "2001-01-01T00:00:00"
+        other = {**body, "id": manifest_identifier(body, body["format"])}
+        self.store._append_entry(self._context(), other)
+        self.assertLess(periodic_bytes(self.history), before)
         self.assertLessEqual(periodic_bytes(self.history), self._truth())
 
     def test_two_writers_that_each_count_less_never_end_above_the_truth(self):

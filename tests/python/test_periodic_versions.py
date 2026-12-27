@@ -253,10 +253,16 @@ class LimitTests(_Case):
         self.assertEqual(held, self._periodic())
 
     def test_no_allowance_turns_them_off(self):
+        for text in ("eins", "zwei", "drei"):
+            self._sitting(text)
+        # Old enough that an allowance of nothing would thin them.
+        self._later(days=40)
         self.worker.account_allowance = 0
-        count = len(self._entries())
-        self._sitting("zwei")
-        self.assertEqual(count, len(self._entries()))
+        held = self._entries()
+        self.assertGreater(len(self._periodic()), 1)
+        self._sitting("vier")
+        # Off makes none and thins none.
+        self.assertEqual(held, self._entries())
 
     def test_old_sittings_thin_out_to_one_a_day(self):
         for hour in range(3):
