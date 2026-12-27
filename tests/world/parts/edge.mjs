@@ -252,6 +252,7 @@ export function describeEdge(api, world) {
   describeLongTitle(api, world);
   describeExportBook(api, world);
   describeFanOut(api, world);
+  describeQuayChapter(api, world);
 
   return world;
 }
@@ -407,6 +408,33 @@ function describeLongTitle(api, world) {
     id: "item-x-long-title",
     kind: "chapter",
     chapterId: "x-long-title",
+    parentFolderId: "act-two",
+    position: actTwo.length,
+  });
+}
+
+/**
+ * A long chapter with one sentence in the middle of its filler (T-276): a cited passage has to be
+ * scrolled to.
+ */
+function describeQuayChapter({ t }, world) {
+  const { manuscript } = world;
+  const actTwo = manuscript.structure.items.filter(
+    (item) => item.kind === "chapter" && item.parentFolderId === "act-two",
+  );
+  const filler = Array.from({ length: 60 }, (_, number) =>
+    t("ch.x-kai.filler").replace("{n}", String(number)),
+  );
+  manuscript.chapters.push({
+    id: "x-kai",
+    title: t("ch.x-kai.title"),
+    body: [...filler, t("ch.x-kai.cited"), ...filler].join("\n\n"),
+    note: "",
+  });
+  manuscript.structure.items.push({
+    id: "item-x-kai",
+    kind: "chapter",
+    chapterId: "x-kai",
     parentFolderId: "act-two",
     position: actTwo.length,
   });
@@ -690,6 +718,8 @@ export const PURPOSE = {
     "export book, first in reading order, stored second; bold and italic behind a letter of two UTF-16 units (T-223)",
   "x-export-departure": "export book, second in reading order; a scene break and a planning note",
   "x-export-aside": "export book, chapter that is left out of the book (T-223)",
+  "x-kai":
+    "long chapter with one sentence between 120 filler paragraphs, for a jump to a cited passage (T-276)",
   "x-trash-orphan": "chapter in the bin whose folder no longer exists",
   "x-chronicle":
     "chapter with three texts; seedExampleWorldWithHistory saves them as versions, the first creates it (T-86)",

@@ -83,6 +83,9 @@ export const texts = {
     "Wie die Hafenmeisterin im Nebel der zweiten Springflut das Gezeitenarchivbestandsverzeichnis wiederfand und niemandem davon erzählte",
   "ch.x-orphan.title": "Verworfener Entwurf",
   "ch.x-orphan.body": "Ein Entwurf aus einem Ordner, den es nicht mehr gibt.",
+  "ch.x-kai.title": "Am Kai",
+  "ch.x-kai.filler": "Absatz {n} erzählt vom Hafen.",
+  "ch.x-kai.cited": "Anna wartete am Kai auf das Schiff aus Lübeck.",
   "ch.x-chronicle.title": "Die Chronik des Hafens",
   "ch.x-chronicle.body-1": "Die Chronik beginnt mit dem ersten Schiff im Nebel.",
   "ch.x-chronicle.body-2":

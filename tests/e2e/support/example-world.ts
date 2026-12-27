@@ -48,6 +48,11 @@ const DOCUMENTS = [
   { endpoint: "storyboards", contract: "quiltor.storyboards", key: "storyboards" },
 ] as const;
 
+/** A text of the test world by key, for a spec that needs it before a world exists. */
+export function exampleWorldText(lang: WorldLanguage, key: string): string {
+  return textOf(lang)(key);
+}
+
 function textOf(lang: WorldLanguage) {
   return (key: string) => {
     const text = DICTIONARIES[lang][key];
