@@ -1388,6 +1388,8 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "'Acquire::http::Timeout \"30\";'",
                 "'Acquire::Queue-Mode \"host\";'",
             ),
+            ("no install from the cache", "    install_from_cache\n", ""),
+            ("no kept packages", "save_to_cache\n\nnpx", "npx"),
             (
                 "a third attempt",
                 "\nnpx playwright install chromium",
@@ -1555,6 +1557,277 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 copy.write_text(changed, encoding="utf-8")
                 with self.assertRaisesRegex(dependency_lock_contract.DependencyLockError, message):
                     dependency_lock_contract.validate_test_locks(Path(directory))
+
+    def test_linux_browser_jobs_restore_the_apt_package_cache(self):
+        sources = workflow_contract._workflow_sources()
+        script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+        for name in workflow_contract.PLAYWRIGHT_LINUX_CACHED_WORKFLOWS:
+            path = TEST_WORKFLOW.parent / name
+            with self.subTest(path=name):
+                self.assertIn(workflow_contract.PLAYWRIGHT_LINUX_CACHE_PATH, sources[path])
+                mutated = dict(sources)
+                mutated[path] = mutated[path].replace(
+                    workflow_contract.PLAYWRIGHT_LINUX_CACHE_PATH, "path: ~/.cache/other"
+                )
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "apt package cache"
+                ):
+                    workflow_contract.validate_linux_playwright_install(mutated, script)
+
+    def test_the_apt_cache_fallback_can_be_neither_dropped_nor_widened(self):
+        sources = workflow_contract._workflow_sources()
+        script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+        baselines = TEST_WORKFLOW.parent / "visual-baselines-bootstrap.yml"
+        key_line = "          key: ${{ steps.apt-cache-key.outputs.key }}\n"
+        restore = re.compile(
+            r"      - name: Restore the apt package cache\n.*?" + re.escape(key_line), re.DOTALL
+        )
+        block = re.compile(r"      - name: Block the Ubuntu archives.*?          CONF\n", re.DOTALL)
+
+        def changed(path, change):
+            mutated = dict(sources)
+            mutated[path] = change(mutated[path])
+            self.assertNotEqual(mutated[path], sources[path])
+            return mutated
+
+        def after_install(source):
+            found = restore.search(source)
+            assert found is not None
+            step = found.group(0)
+            run = "        run: bash tools/dev/playwright-linux.sh\n"
+            return source.replace(step, "", 1).replace(run, run + step, 1)
+
+        workflows = {
+            "restore gone from one job": changed(TEST_WORKFLOW, lambda s: restore.sub("", s, 1)),
+            "restore gone from both jobs": changed(TEST_WORKFLOW, lambda s: restore.sub("", s)),
+            "restore gone from the baselines": changed(baselines, lambda s: restore.sub("", s)),
+            "a fallback key": changed(
+                TEST_WORKFLOW,
+                lambda s: restore.sub(r"\g<0>          restore-keys: apt-debs-v2-\n", s, 1),
+            ),
+            "a fallback key in the baselines": changed(
+                baselines,
+                lambda s: restore.sub(r"\g<0>          restore-keys: apt-debs-\n", s),
+            ),
+            "another restore key": changed(
+                TEST_WORKFLOW,
+                lambda s: restore.sub(
+                    lambda m: m.group(0).replace(key_line, "          key: apt-debs\n"), s, 1
+                ),
+            ),
+            "restore after the install": changed(TEST_WORKFLOW, after_install),
+            "no image version in the key": changed(
+                TEST_WORKFLOW, lambda s: s.replace("-${ImageVersion:-unknown}", "")
+            ),
+            "no architecture in the key": changed(
+                TEST_WORKFLOW, lambda s: s.replace("-${RUNNER_ARCH:-unknown}", "")
+            ),
+            "no way to test the cache": changed(TEST_WORKFLOW, lambda s: block.sub("", s)),
+        }
+        for label, mutated in workflows.items():
+            with self.subTest(mutation=label):
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "apt package cache"
+                ):
+                    workflow_contract.validate_linux_playwright_install(mutated, script)
+
+        run = "        run: bash tools/dev/playwright-linux.sh\n"
+
+        def second_restore(source):
+            fallback = r"\g<0>\g<0>          restore-keys: apt-debs-v2-\n"
+            return restore.sub(fallback, source, 1)
+
+        def folder_on_the_step(source):
+            env = "        env:\n          QUILTOR_APT_CACHE: /tmp/apt\n"
+            return source.replace(run, env + run, 1)
+
+        def folder_on_the_job(source):
+            at = source.rindex("    steps:\n", 0, source.index(run))
+            return source[:at] + "    env:\n      QUILTOR_APT_CACHE: /tmp/apt\n" + source[at:]
+
+        for path in (TEST_WORKFLOW, baselines):
+            for label, change, word in (
+                ("a second restore step", second_restore, "restore-keys"),
+                ("another folder on the install step", folder_on_the_step, "QUILTOR_APT_CACHE"),
+                ("another folder on the job", folder_on_the_job, "QUILTOR_APT_CACHE"),
+            ):
+                with self.subTest(mutation=label, workflow=path.name):
+                    with self.assertRaisesRegex(
+                        workflow_contract.WorkflowContractError,
+                        f"{re.escape(path.name)} must not set {word}",
+                    ):
+                        workflow_contract.validate_linux_playwright_install(
+                            changed(path, change), script
+                        )
+
+        save = re.compile(
+            r"      - name: Save the apt package cache\n.*?" + re.escape(key_line), re.DOTALL
+        )
+
+        def another_step(step, source):
+            other = "          key: apt-debs-v2-another-image\n"
+            return step.sub(lambda m: m[0] + m[0].replace(key_line, other), source, 1)
+
+        for path in (TEST_WORKFLOW, baselines):
+            for half, step in (("restore", restore), ("save", save)):
+                with self.subTest(mutation=f"a {half} step with its own key", workflow=path.name):
+                    with self.assertRaisesRegex(
+                        workflow_contract.WorkflowContractError,
+                        f"{re.escape(path.name)}:.* exactly one {half} step",
+                    ):
+                        workflow_contract.validate_linux_playwright_install(
+                            changed(path, lambda s, step=step: another_step(step, s)), script
+                        )
+
+        for label, original, replacement in (
+            ("dead cache branch", "  if has_cache; then\n", "  if false; then\n"),
+            ("never a cache", 'compgen -G "$CACHE_DIR/*.deb" >/dev/null', "false"),
+            ("downloads not kept", "  'APT::Keep-Downloaded-Packages \"true\";' |", "  'x' |"),
+            ("another directory", "$HOME/.cache/quiltor-apt", "$HOME/.cache/other"),
+            ("dpkg failure swallowed", '"$CACHE_DIR"/*.deb\n', '"$CACHE_DIR"/*.deb || echo x\n'),
+        ):
+            with self.subTest(mutation=label):
+                self.assertIn(original, script)
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "install them when apt fails"
+                ):
+                    workflow_contract.validate_linux_playwright_install(
+                        sources, script.replace(original, replacement, 1)
+                    )
+
+    def _run_linux_install(self, *, on_image: int, downloaded: tuple[str, ...] = ()):
+        """
+        Run playwright-linux.sh against a fake apt archive; return the run and what it kept.
+
+        The stubbed apt leaves `downloaded` there with an old time stamp, as apt does with the
+        Last-Modified time of the mirror.
+        """
+        bash = find_bash()
+        if bash is None:
+            self.skipTest("needs bash (Git Bash on Windows; WSL's bash is not usable here)")
+        probe = subprocess.run(
+            [bash, "-c", "find . -maxdepth 0 -printf x"], capture_output=True, check=False
+        )
+        if probe.returncode != 0:
+            self.skipTest("the script runs on Ubuntu and needs GNU find")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "archives").mkdir()
+            for number in range(on_image):
+                name = f"already-on-the-image-with-a-long-name-{number}_1.2.3_amd64.deb"
+                (root / "archives" / name).touch()
+            script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+            script = script.replace("ARCHIVES=/var/cache/apt/archives", "ARCHIVES=archives")
+            (root / "install.sh").write_text(script, encoding="utf-8", newline="\n")
+            apt = "".join(f"touch -t 200001010000 archives/{name}; " for name in downloaded)
+            # sudo runs what only reads or copies; apt's configuration is skipped, apt is faked.
+            stubs = (
+                'sudo() { case "$1" in tee) cat >/dev/null ;; '
+                f'env) {apt}return 0 ;; *) "$@" ;; esac; }}\n'
+                'npx() { echo "browser: $*"; }\n'
+                "export -f sudo npx\n"
+                "QUILTOR_APT_CACHE=cache bash install.sh\n"
+            )
+            run = subprocess.run(
+                [bash, "-c", stubs], cwd=root, capture_output=True, text=True, check=False
+            )
+            kept = sorted(path.name for path in (root / "cache").glob("*.deb"))
+        self.assertEqual(run.returncode, 0, run.stdout[-500:] + run.stderr[-500:])
+        self.assertIn("browser: playwright install chromium", run.stdout)
+        return run, kept
+
+    def test_a_run_keeps_the_packages_apt_downloaded_whatever_their_time_stamp(self):
+        # F-257s2-1: `find -newer` kept nothing, because apt stamps a file with the mirror's time.
+        downloaded = ("libasound2_1.2_amd64.deb", "libnss3_3.9_amd64.deb", "xvfb_21.1_amd64.deb")
+        run, kept = self._run_linux_install(on_image=2, downloaded=downloaded)
+        self.assertIn("Kept 3 packages", run.stdout)
+        self.assertEqual(kept, sorted(downloaded))
+
+    def test_a_run_that_keeps_no_package_of_a_full_archive_still_installs_the_browser(self):
+        # F-257s1-4: `ls | head` under pipefail ended the script with 141.
+        run, kept = self._run_linux_install(on_image=2000)
+        self.assertIn("Kept 0 packages", run.stdout)
+        self.assertEqual(kept, [])
+
+    def test_the_cache_installs_a_newer_pair_over_an_image_that_holds_the_older_one(self):
+        # Run 51960139558: libasound2-data 0.6 Breaks the installed libasound2t64 0.5, comes first
+        # by name and was refused, although libasound2t64 0.6 lay next to it in the cache.
+        bash = find_bash()
+        if bash is None:
+            self.skipTest("needs bash (Git Bash on Windows; WSL's bash is not usable here)")
+        if shutil.which("dpkg") is None or shutil.which("dpkg-deb") is None:
+            self.skipTest("needs dpkg and dpkg-deb, which the Ubuntu runners have")
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            admin = root / "system/var/lib/dpkg"
+            for directory in (admin / "info", admin / "updates", root / "cache", root / "image"):
+                directory.mkdir(parents=True)
+            (admin / "status").touch()
+
+            def package(target, name, version, relation):
+                control = root / "build" / f"{name}_{version}" / "DEBIAN" / "control"
+                control.parent.mkdir(parents=True)
+                control.write_text(
+                    f"Package: {name}\nVersion: {version}\nArchitecture: all\n"
+                    f"Maintainer: test <test@example.invalid>\n{relation}\nDescription: test\n",
+                    encoding="utf-8",
+                    newline="\n",
+                )
+                deb = f"{target}/{name}_{version}_all.deb"
+                built = [bash, "-c", f'dpkg-deb --build "build/{name}_{version}" "{deb}"']
+                subprocess.run(built, cwd=root, capture_output=True, check=True)
+
+            for target, version in (("image", "0.5"), ("cache", "0.6")):
+                breaks = "Breaks: asound-lib (<< 0.6)" if version == "0.6" else "Priority: optional"
+                package(target, "asound-data", version, breaks)
+                package(target, "asound-lib", version, f"Depends: asound-data (>= {version})")
+
+            script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+            script = script.replace("ARCHIVES=/var/cache/apt/archives", "ARCHIVES=archives")
+            (root / "install.sh").write_text(script, encoding="utf-8", newline="\n")
+            # dpkg is the real one, on a root of its own; apt fails, as with a blocked mirror.
+            stubs = (
+                'export PATH="$PATH:/usr/sbin:/sbin"\n'
+                'own() { command dpkg --root="$PWD/system" --force-not-root '
+                '--log="$PWD/dpkg.log" "$@"; }\n'
+                'sudo() { case "$1" in tee) cat >/dev/null ;; env) return 1 ;; '
+                'dpkg) shift; own "$@" ;; *) "$@" ;; esac; }\n'
+                'npx() { echo "browser: $*"; }\n'
+                "export -f own sudo npx\n"
+                "own --install image/*.deb >/dev/null || exit 9\n"
+                "QUILTOR_APT_CACHE=cache bash install.sh || exit $?\n"
+                "command dpkg-query --admindir=system/var/lib/dpkg -W "
+                "-f '${Package} ${Version} ${db:Status-Status}\\n'\n"
+            )
+            run = subprocess.run(
+                [bash, "-c", stubs], cwd=root, capture_output=True, text=True, check=False
+            )
+        self.assertEqual(run.returncode, 0, run.stdout[-900:] + run.stderr[-900:])
+        self.assertIn("browser: playwright install chromium", run.stdout)
+        self.assertIn("asound-data 0.6 installed\nasound-lib 0.6 installed\n", run.stdout)
+
+    def test_linux_browser_jobs_never_save_an_empty_apt_package_cache(self):
+        # An empty entry blocked its key for good: the first run kept 0 packages (D-257-F1).
+        sources = workflow_contract._workflow_sources()
+        script = (REPO_ROOT / "tools/dev/playwright-linux.sh").read_text(encoding="utf-8")
+        guard = workflow_contract.PLAYWRIGHT_LINUX_SAVE_GUARD
+        for name in workflow_contract.PLAYWRIGHT_LINUX_CACHED_WORKFLOWS:
+            path = TEST_WORKFLOW.parent / name
+            with self.subTest(path=name):
+                self.assertIn(guard, sources[path])
+                self.assertIn("actions/cache/save@", sources[path])
+                self.assertIn("apt-debs-v2-", sources[path])
+                for label, original, replacement in (
+                    ("no guard", guard, "steps.apt-kept.outputs.count != ''"),
+                    ("no save step", "actions/cache/save@", "actions/other/save@"),
+                ):
+                    with self.subTest(mutation=label):
+                        mutated = dict(sources)
+                        mutated[path] = mutated[path].replace(original, replacement)
+                        with self.assertRaisesRegex(
+                            workflow_contract.WorkflowContractError, "only when the install kept"
+                        ):
+                            workflow_contract.validate_linux_playwright_install(mutated, script)
 
     def test_windows_browser_jobs_install_chromium_without_system_dependencies(self):
         sources = workflow_contract._workflow_sources()
@@ -2079,7 +2352,7 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 self.assertIn(gate, runner_links)
         self.assertNotIn("build", runner_links)
 
-    def test_test_workflow_caches_npm_only(self):
+    def test_test_workflow_caches_npm_and_the_apt_packages_only(self):
         sources = workflow_contract._workflow_sources()
         workflow_contract.validate_test_caches(sources)
         install = "      - name: Install Chromium\n"
@@ -2096,6 +2369,12 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "      - uses: actions/cache/restore@0000000000000000000000000000000000000000\n"
                 + install,
                 "may not use actions/cache",
+            ),
+            (
+                "another path under actions/cache",
+                "          path: ~/.cache/quiltor-apt\n",
+                "          path: ~/.cache/ms-playwright\n",
+                "caches npm and the apt packages only",
             ),
         )
         for name, original, replacement, error in mutations:

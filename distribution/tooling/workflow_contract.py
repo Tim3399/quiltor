@@ -772,7 +772,14 @@ PLAYWRIGHT_LINUX_EVIDENCE = (
     "the browser's system packages are missing\"\n"
     "    exit 1\n",
     "npx playwright install chromium",
+    # An unreachable mirror (D-176): the packages of an earlier install come from the cache.
+    "    install_from_cache\n    npx playwright install chromium\n    exit 0\n",
+    'sudo dpkg --skip-same-version --auto-deconfigure --install "$CACHE_DIR"/*.deb',
+    "save_to_cache\n\nnpx playwright install chromium",
 )
+PLAYWRIGHT_LINUX_CACHE_PATH = "path: ~/.cache/quiltor-apt"
+PLAYWRIGHT_LINUX_CACHED_WORKFLOWS = ("test.yml", "visual-baselines-bootstrap.yml")
+PLAYWRIGHT_LINUX_SAVE_GUARD = "steps.apt-kept.outputs.count != '0'"
 
 
 def _linux_steps(job: str) -> list[str] | None:
@@ -786,6 +793,96 @@ def _linux_steps(job: str) -> list[str] | None:
     return [step for step in steps if "if: runner.os != 'Linux'" not in step]
 
 
+# The steps around the apt cache, held whole: a dropped step, a `restore-keys`, another key or
+# directory would leave the jobs green until the day the mirror does not answer (T-257).
+APT_CACHE_KEY_RUN = (
+    '        run: echo "key=apt-debs-v2-${ImageOS:-unknown}-${RUNNER_ARCH:-unknown}-'
+    "${ImageVersion:-unknown}-playwright-$(node -p "
+    '"require(\'@playwright/test/package.json\').version")" >> "$GITHUB_OUTPUT"\n'
+)
+APT_CACHE_WITH = (
+    "        with:\n"
+    "          path: ~/.cache/quiltor-apt\n"
+    "          key: ${{ steps.apt-cache-key.outputs.key }}\n"
+)
+APT_BLOCK_STEP = (
+    "      - name: Block the Ubuntu archives (test of the apt cache)\n"
+    "        if: inputs.block_ubuntu_mirror\n"
+    "        run: |\n"
+    "          sudo tee /etc/apt/apt.conf.d/98quiltor-block >/dev/null <<'CONF'\n"
+    '          Acquire::http::Proxy "http://127.0.0.1:9/";\n'
+    '          Acquire::https::Proxy "http://127.0.0.1:9/";\n'
+    "          CONF\n"
+)
+PLAYWRIGHT_LINUX_CACHE_EVIDENCE = (
+    "  'APT::Keep-Downloaded-Packages \"true\";' |\n",
+    'CACHE_DIR="${QUILTOR_APT_CACHE:-$HOME/.cache/quiltor-apt}"\n',
+    'has_cache() {\n  compgen -G "$CACHE_DIR/*.deb" >/dev/null\n}\n',
+    "  has_cache || return 1\n  sudo dpkg --configure -a\n"
+    '  sudo dpkg --skip-same-version --auto-deconfigure --install "$CACHE_DIR"/*.deb\n}\n',
+    "  if has_cache; then\n"
+    '    echo "::warning::apt did not finish within ${FIRST_LIMIT}s; installing the packages of the cache"\n'
+    "    install_from_cache\n"
+    "    npx playwright install chromium\n"
+    "    exit 0\n"
+    "  fi\n",
+)
+
+
+def _bare_steps(job: str) -> list[str]:
+    """The job's steps without blank and comment lines; a key after those still belongs to one."""
+
+    return [
+        "".join(
+            line
+            for line in step.splitlines(keepends=True)
+            if line.strip() and not re.match(r" {0,6}#", line)
+        )
+        for step in _steps(job)
+    ]
+
+
+def _require_apt_cache_steps(workflow: str, name: str, job: str) -> None:
+    """Name the key, restore, (block,) install, count and save: each whole, in this order."""
+
+    linux = "        if: runner.os == 'Linux'\n"
+    condition = "" if workflow == "test.yml" else linux
+    guard = f"steps.apt-cache.outputs.cache-hit != 'true' && {PLAYWRIGHT_LINUX_SAVE_GUARD}"
+    if condition:
+        guard = f"runner.os == 'Linux' && {guard}"
+    expected = [
+        "      - name: Name the apt package cache\n        id: apt-cache-key\n"
+        + condition
+        + APT_CACHE_KEY_RUN,
+        "      - name: Restore the apt package cache\n        id: apt-cache\n"
+        + condition
+        + "        uses: actions/cache/restore@PIN\n"
+        + APT_CACHE_WITH,
+        *([APT_BLOCK_STEP] if workflow == "test.yml" else []),
+        f"        run: bash {PLAYWRIGHT_LINUX}\n",
+        "      - name: Count the kept apt packages\n        id: apt-kept\n"
+        + condition
+        + "        run: echo \"count=$(find ~/.cache/quiltor-apt -name '*.deb' 2>/dev/null"
+        ' | wc -l)" >> "$GITHUB_OUTPUT"\n',
+        "      - name: Save the apt package cache\n"
+        f"        if: {guard}\n"
+        "        uses: actions/cache/save@PIN\n" + APT_CACHE_WITH,
+    ]
+    steps = [re.sub(r"@[0-9a-f]{40}[^\n]*", "@PIN", step) for step in _bare_steps(job)]
+    position = 0
+    for wanted in expected:
+        whole = wanted.startswith("      - ")
+        for index in range(position, len(steps)):
+            if steps[index] == wanted if whole else wanted in steps[index]:
+                position = index + 1
+                break
+        else:
+            raise WorkflowContractError(
+                f"{workflow}:{name} must keep the apt package cache steps whole and in order; "
+                f"missing, changed or out of place: {wanted.strip().splitlines()[0]}"
+            )
+
+
 def validate_linux_playwright_install(sources: dict[Path, str], script: str | None = None) -> None:
     """
     On Ubuntu, Chromium's apt packages install with a time limit and exactly one mirror switch.
@@ -796,7 +893,49 @@ def validate_linux_playwright_install(sources: dict[Path, str], script: str | No
     """
 
     for path, source in sources.items():
+        # The steps above are compared one by one; a second restore step or another folder would
+        # pass beside them, so neither word may appear anywhere outside a comment.
+        if path.name in PLAYWRIGHT_LINUX_CACHED_WORKFLOWS:
+            widened = re.search(
+                r"^[^#\n]*\b(restore-keys|QUILTOR_APT_CACHE)\b", source, re.MULTILINE
+            )
+            if widened:
+                raise WorkflowContractError(
+                    f"{path.name} must not set {widened.group(1)}: the apt package cache has one "
+                    "folder and no fallback key"
+                )
         for name, job in _job_blocks(source):
+            if (
+                path.name in PLAYWRIGHT_LINUX_CACHED_WORKFLOWS
+                and f"bash {PLAYWRIGHT_LINUX}" in job
+                and PLAYWRIGHT_LINUX_CACHE_PATH not in job
+            ):
+                raise WorkflowContractError(
+                    f"{path.name}:{name} installs Chromium without restoring the apt package "
+                    "cache: a Ubuntu mirror that does not answer would turn the job red"
+                )
+            if path.name in PLAYWRIGHT_LINUX_CACHED_WORKFLOWS and f"bash {PLAYWRIGHT_LINUX}" in job:
+                # An empty entry blocks its key for good (D-257-F1), so the save is conditional.
+                saves = [
+                    step
+                    for step in re.split(r"^      - ", job, flags=re.MULTILINE)[1:]
+                    if "actions/cache/save@" in step
+                ]
+                if not saves or any(PLAYWRIGHT_LINUX_SAVE_GUARD not in step for step in saves):
+                    raise WorkflowContractError(
+                        f"{path.name}:{name} must save the apt package cache only when the "
+                        f"install kept packages ({PLAYWRIGHT_LINUX_SAVE_GUARD})"
+                    )
+            if path.name in PLAYWRIGHT_LINUX_CACHED_WORKFLOWS and f"bash {PLAYWRIGHT_LINUX}" in job:
+                _require_apt_cache_steps(path.name, name, job)
+                # A second step with its own key would bring another image's packages.
+                for half in ("restore", "save"):
+                    found = sum(f"actions/cache/{half}@" in step for step in _bare_steps(job))
+                    if found != 1:
+                        raise WorkflowContractError(
+                            f"{path.name}:{name} must have exactly one {half} step for the apt "
+                            f"package cache, not {found}"
+                        )
             steps = _linux_steps(job)
             if steps is None:
                 continue
@@ -811,6 +950,12 @@ def validate_linux_playwright_install(sources: dict[Path, str], script: str | No
         if evidence not in text:
             raise WorkflowContractError(
                 f"{PLAYWRIGHT_LINUX} must bound apt and fail after one mirror switch: "
+                + evidence.strip().splitlines()[0]
+            )
+    for evidence in PLAYWRIGHT_LINUX_CACHE_EVIDENCE:
+        if evidence not in text:
+            raise WorkflowContractError(
+                f"{PLAYWRIGHT_LINUX} must keep apt's packages and install them when apt fails: "
                 + evidence.strip().splitlines()[0]
             )
     if len(re.findall(r'\binstall_deps "\$', text)) != 2:
@@ -1612,7 +1757,7 @@ def validate_contract_steps(sources: dict[Path, str]) -> None:
 
 def validate_test_caches(sources: dict[Path, str]) -> None:
     """
-    test.yml caches npm and nothing else.
+    test.yml caches npm and the apt packages of the Linux browser jobs, nothing else.
 
     A browser cache would save at most the 7-27 s Chromium download per job, a pip cache less
     than half a minute (docs/quality/ci.md, "Caches"). Neither is worth the cache-poisoning
@@ -1620,8 +1765,17 @@ def validate_test_caches(sources: dict[Path, str]) -> None:
     """
 
     workflow = sources[WORKFLOW_ROOT / "test.yml"]
-    if re.search(r"uses:\s+actions/cache(?:/[a-z]+)?@", workflow):
-        raise WorkflowContractError("test.yml may not use actions/cache; it caches npm only")
+    # The one exception (D-176): the .deb files of Playwright's system packages, for an Ubuntu
+    # mirror that does not answer. See "Caches" in docs/quality/ci.md. It uses restore and save
+    # as separate steps, never the combined action, which saves whatever the directory holds.
+    for step in re.split(r"^      - ", workflow, flags=re.MULTILINE)[1:]:
+        if not re.search(r"uses:\s+actions/cache(?:/[a-z]+)?@", step):
+            continue
+        if re.search(r"uses:\s+actions/cache@", step) or PLAYWRIGHT_LINUX_CACHE_PATH not in step:
+            raise WorkflowContractError(
+                "test.yml may not use actions/cache; it caches npm and the apt packages only, "
+                "with actions/cache/restore and actions/cache/save"
+            )
     caches = set(re.findall(r"^\s+cache:\s*([^\s#]+)", workflow, re.MULTILINE))
     if caches - {"npm"}:
         raise WorkflowContractError(
@@ -1988,6 +2142,12 @@ STEP_CONDITIONS = (
 )
 # Status functions are for collecting results after a test step, so only uploads may use them.
 UPLOAD_CONDITIONS = ("failure()", "always()", "${{ !cancelled() }}")
+# The one step a manual input switches on: it blocks the Ubuntu archives to test the apt cache.
+MIRROR_BLOCK_STEP = "name: Block the Ubuntu archives"
+MIRROR_BLOCK_CONDITION = "inputs.block_ubuntu_mirror"
+APT_CACHE_SAVE_CONDITION = (
+    "steps.apt-cache.outputs.cache-hit != 'true' && steps.apt-kept.outputs.count != '0'"
+)
 
 
 def validate_required_step_conditions(sources: dict[Path, str]) -> None:
@@ -2007,6 +2167,12 @@ def validate_required_step_conditions(sources: dict[Path, str]) -> None:
         for step in re.split(r"^      - ", body, flags=re.MULTILINE)[1:]:
             for condition in re.findall(r"^(?:        )?if:[ ]*([^\n]*)$", step, re.MULTILINE):
                 if any(pattern.fullmatch(condition) for pattern in STEP_CONDITIONS):
+                    continue
+                # The test of the apt cache (D-176) blocks the Ubuntu archives; it runs no test.
+                if condition == MIRROR_BLOCK_CONDITION and MIRROR_BLOCK_STEP in step:
+                    continue
+                # Saving the apt cache is no test either; the condition keeps an empty one out.
+                if condition == APT_CACHE_SAVE_CONDITION and "actions/cache/save@" in step:
                     continue
                 if condition in UPLOAD_CONDITIONS and re.search(
                     r"^        uses: actions/upload-artifact@", step, re.MULTILINE
