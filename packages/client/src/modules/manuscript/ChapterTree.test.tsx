@@ -53,6 +53,22 @@ describe("ChapterTree", () => {
     expect(screen.getByText("2/2.000")).toBeVisible();
   });
 
+  it("says a goal of one word in the singular", () => {
+    render(
+      <TestProviders>
+        <ChapterTree
+          manuscript={{ ...manuscript, chapters: [{ ...manuscript.chapters[1], wordTarget: 1 }] }}
+          structure={structure}
+          viewportMode="wide"
+          onClose={vi.fn()}
+          onSelect={vi.fn()}
+          onStructureChange={vi.fn()}
+        />
+      </TestProviders>,
+    );
+    expect(screen.getByRole("button", { name: /Arrival 1 von 1 Wort(?!\p{L})/u })).toBeVisible();
+  });
+
   it("writes every count of the list the same way", () => {
     const long = { ...manuscript.chapters[0], body: "wort ".repeat(1234) };
     render(

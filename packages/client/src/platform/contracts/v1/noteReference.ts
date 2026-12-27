@@ -1,5 +1,5 @@
 import type { NoteReference, WorldReferenceTarget } from "../../../shared";
-import { isUtf16Boundary } from "../../../shared/utf16";
+import { isUtf16Range } from "../../../shared/utf16";
 import {
   WireContractError,
   wireArray,
@@ -39,13 +39,7 @@ export function validateNoteReferences(
       min: 1,
       max: 1000,
     });
-    if (
-      to <= from ||
-      to > note.length ||
-      !isUtf16Boundary(note, from) ||
-      !isUtf16Boundary(note, to) ||
-      note.slice(from, to) !== surface
-    ) {
+    if (!isUtf16Range(note, from, to) || note.slice(from, to) !== surface) {
       throw new WireContractError(referencePath);
     }
     return {

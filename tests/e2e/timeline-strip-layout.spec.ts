@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { openTimelineStrip } from "./support/timeline-strip";
 import { seedExampleWorld } from "./support/example-world";
 import { expect, test } from "./support/world-fixture";
 
@@ -106,11 +107,7 @@ for (const viewport of [
     page,
   }) => {
     await page.setViewportSize(viewport);
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
-    await expect(strip).toBeVisible();
+    const { strip, world } = await openTimelineStrip(page);
     const node = page.locator(".story-node").first();
     await expect(node).toBeVisible();
     const position = async () => {
@@ -167,11 +164,7 @@ for (const viewport of [
 for (const step of ["choosing a moment", "going back to the overview"]) {
   test(`A node is back in place before the paint after ${step}`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
-    await expect(strip).toBeVisible();
+    const { strip, world } = await openTimelineStrip(page);
     const node = page.locator(".story-node").first();
     await expect(node).toBeVisible();
     const momentButton = strip.getByRole("button", { name: world.text("moment.t1.title") });
@@ -220,10 +213,7 @@ test("At hand width the strip sits directly on the map and leaves it at least 30
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const world = await seedExampleWorld(page, { open: false });
-  await page.goto(`/?world=${world.id}`);
-  await page.getByRole("button", { name: "Figuren", exact: true }).click();
-  const strip = page.locator(".timeline-strip");
+  const { strip, world } = await openTimelineStrip(page);
   await strip.getByRole("button", { name: world.text("moment.t1.title") }).click();
   const [stage, stripBox, map] = await Promise.all([
     page.locator(".figure-stage").boundingBox(),
@@ -259,11 +249,7 @@ for (const viewport of [
     test("the new-moment row and a chosen moment's details are wholly in view", async ({
       page,
     }) => {
-      const world = await seedExampleWorld(page, { open: false });
-      await page.goto(`/?world=${world.id}`);
-      await page.getByRole("button", { name: "Figuren", exact: true }).click();
-      const strip = page.locator(".timeline-strip");
-      await expect(strip).toBeVisible();
+      const { strip, world } = await openTimelineStrip(page);
 
       const shown = (selector: string) =>
         strip.evaluate((s, sel) => {
@@ -423,10 +409,7 @@ test.describe("On a phone with a chosen moment", () => {
   test("a chosen moment that hides the focused new-moment field hands the focus on", async ({
     page,
   }) => {
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
+    const { strip, world } = await openTimelineStrip(page);
     const field = strip.getByRole("textbox", { name: "Neuer Zeitpunkt" });
     await field.focus();
     await expect(field).toBeFocused();
@@ -447,10 +430,7 @@ test.describe("At 200% zoom of a phone", () => {
   test.use({ viewport: { width: 195, height: 422 }, hasTouch: true, isMobile: true });
 
   test("every part of a chosen moment stays reachable by scrolling the strip", async ({ page }) => {
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
+    const { strip, world } = await openTimelineStrip(page);
     await strip.getByRole("button", { name: world.text("moment.t3.title") }).tap();
     await expect(strip).toHaveClass(/has-moment/);
     // The fields stack instead of leaving the name a sliver beside the date.
@@ -496,10 +476,7 @@ test.describe("Turning a phone while the new-moment field has the focus", () => 
   test.use({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: false });
 
   test("the focus goes to the chosen moment, not to the page", async ({ page }) => {
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
+    const { strip, world } = await openTimelineStrip(page);
     const field = strip.getByRole("textbox", { name: "Neuer Zeitpunkt" });
     await field.focus();
     // Chosen in the DOM, not tapped: a tap would move the focus off the field by itself.
@@ -557,11 +534,7 @@ for (const [width, height, touch, details, name] of WIDE_SCREENS) {
     test("a chosen moment's details are as much in view as before T-409", async ({
       page,
     }, testInfo) => {
-      const world = await seedExampleWorld(page, { open: false });
-      await page.goto(`/?world=${world.id}`);
-      await page.getByRole("button", { name: "Figuren", exact: true }).click();
-      const strip = page.locator(".timeline-strip");
-      await expect(strip).toBeVisible();
+      const { strip, world } = await openTimelineStrip(page);
       const moment = strip.getByRole("button", { name: world.text("moment.t1.title") });
       if (touch) await moment.tap();
       else await moment.click();
@@ -668,10 +641,7 @@ test.describe("Turning a phone after the focus has left the new-moment field", (
   test.use({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: false });
 
   test("the focus does not jump to the chosen moment", async ({ page }) => {
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
+    const { strip, world } = await openTimelineStrip(page);
     const field = strip.getByRole("textbox", { name: "Neuer Zeitpunkt" });
     await field.focus();
     await strip
@@ -696,10 +666,7 @@ test.describe("Resizing a phone without turning it, with a moment chosen", () =>
   test.use({ viewport: { width: 360, height: 600 }, hasTouch: true, isMobile: false });
 
   test("leaves the strip's scroll position alone", async ({ page }) => {
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
+    const { strip, world } = await openTimelineStrip(page);
     await strip.getByRole("button", { name: world.text("moment.t3.title") }).tap();
     await expect(strip).toHaveClass(/has-moment/);
     await page.waitForTimeout(500);

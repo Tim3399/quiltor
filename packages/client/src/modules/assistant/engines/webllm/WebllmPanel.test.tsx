@@ -74,6 +74,21 @@ describe("WebLLM panel (T-61 part 7)", () => {
     expect(store.download).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["a load", undefined],
+    ["a removal", "removal"],
+  ] as const)(
+    "offers to load the model that is still there after %s failed (F-676s6-2)",
+    (_, failed) => {
+      const store = storeIn({ phase: "error", message: "busy", onDevice: true, failed });
+      renderPanel(store);
+      expect(screen.queryByRole("button", { name: "Modell herunterladen" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Modell entfernen" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Modell laden" }));
+      expect(store.download).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("shows a removal that runs, politely and without a second button (F-676s4-2)", () => {
     renderPanel(storeIn({ phase: "removing" }));
     expect(screen.getByRole("progressbar", { name: "Entferne das Modell …" })).toHaveAttribute(

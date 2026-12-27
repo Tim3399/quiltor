@@ -11,7 +11,7 @@ import {
 } from "@xyflow/react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
-import { useLatest } from "../../../shared/hooks/useLatest";
+import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
 import { settledPlaces, useArrowKeyMoves, useCornerFitOptions } from "../../graph";
 import { type BoardZoom, createBoardZoom, roundedBoardZoom } from "../boardZoom";
@@ -29,11 +29,11 @@ import { figureCardsAtZoom } from "./figureCardsAtZoom";
 import { FIGURE_ELEMENT_TYPES } from "./figureTypes";
 import { presenceByPlace } from "./presence";
 import {
+  activeRelationshipLike,
+  newRelationship,
   alignNodesToGrid,
   connectionKind,
   GRID_SIZE,
-  relationshipKey,
-  resolveRelationship,
   type SemanticZoomTier,
   semanticZoomTier,
 } from "./relationships";
@@ -132,9 +132,8 @@ export function useFigureCanvas({
   const store = useStoreApi();
   const cornerFitOptions = useCornerFitOptions(figureCardsAtZoom);
   const fitViewOptions = useMemo(() => cornerFitOptions(FIT_PADDING), [cornerFitOptions]);
-  // Writable: commitNodePositions and alignAllNodes move it ahead to the value they hand to
-  // onChange, so a second change before the next commit builds on the first.
   const latestStateRef = useLatest(state);
+  const changeState = useChangeAhead(latestStateRef, onChange);
 
   useEffect(() => {
     const setOverride = (event: KeyboardEvent) => {
@@ -296,13 +295,11 @@ export function useFigureCanvas({
         onConnectionError(t("connectDirectedHelp"));
         return;
       }
-      const candidateKey = relationshipKey(source, target, kind === "directed");
-      const duplicate = state.edges.find((edge) => {
-        const resolved = resolveRelationship(edge, timeline, activeMomentId);
-        return (
-          resolved.active &&
-          relationshipKey(resolved.from, resolved.to, !!resolved.directed) === candidateKey
-        );
+      const directed = kind === "directed";
+      const duplicate = activeRelationshipLike(state.edges, timeline, activeMomentId, {
+        from: source,
+        to: target,
+        directed,
       });
       if (duplicate) {
         onSelectEdge(duplicate.id);
@@ -311,34 +308,17 @@ export function useFigureCanvas({
         onConnectionError(t("relationExists"));
         return;
       }
-      const edge = {
-        id: uid("e"),
-        from: source,
-        to: target,
-        fromHandle: connection.sourceHandle || undefined,
-        toHandle: connection.targetHandle || undefined,
-        directed: kind === "directed",
-        label: "",
-        lineStyle: "solid" as const,
-        relationshipKind: "general" as const,
-        color: "auto" as const,
-        ...(activeMomentId
-          ? {
-              active: false,
-              versions: [
-                {
-                  momentId: activeMomentId,
-                  label: "",
-                  lineStyle: "solid" as const,
-                  relationshipKind: "general" as const,
-                  color: "auto" as const,
-                  directed: kind === "directed",
-                  active: true,
-                },
-              ],
-            }
-          : {}),
-      };
+      const edge = newRelationship(
+        {
+          id: uid("e"),
+          from: source,
+          to: target,
+          fromHandle: connection.sourceHandle || undefined,
+          toHandle: connection.targetHandle || undefined,
+          directed,
+        },
+        activeMomentId,
+      );
       onChange({ ...state, edges: [...state.edges, edge] });
       onEnsureRelationshipsVisible();
       onConnectionError("");
@@ -358,7 +338,7 @@ export function useFigureCanvas({
 
   const commitNodePositions = useCallback(
     (positions: ReadonlyMap<string, Position>) => {
-      const current = latestStateRef.current;
+      const { nodes } = latestStateRef.current;
       const movesTo = (node: FigureNode) => {
         const to = positions.get(node.id);
         return to &&
@@ -368,19 +348,17 @@ export function useFigureCanvas({
           ? to
           : undefined;
       };
-      if (!current.nodes.some(movesTo)) return;
-      const next = {
+      if (!nodes.some(movesTo)) return;
+      changeState((current) => ({
         ...current,
         nodes: current.nodes.map((node) => {
           const to = movesTo(node);
           return to ? { ...node, x: to.x, y: to.y } : node;
         }),
-      };
-      latestStateRef.current = next;
-      onChange(next);
-      window.requestAnimationFrame(() => updateNodeInternals(current.nodes.map((node) => node.id)));
+      }));
+      window.requestAnimationFrame(() => updateNodeInternals(nodes.map((node) => node.id)));
     },
-    [onChange, updateNodeInternals],
+    [changeState, updateNodeInternals],
   );
   const trackArrowKeys = useArrowKeyMoves(commitNodePositions);
   const onNodesChange = useCallback(
@@ -399,17 +377,15 @@ export function useFigureCanvas({
     [commitNodePositions, trackArrowKeys],
   );
   const alignAllNodes = useCallback(() => {
-    const current = latestStateRef.current;
-    const next = { ...current, nodes: alignNodesToGrid(current.nodes) };
-    latestStateRef.current = next;
-    onChange(next);
+    const { nodes } = latestStateRef.current;
+    changeState((current) => ({ ...current, nodes: alignNodesToGrid(current.nodes) }));
     window.requestAnimationFrame(() => {
-      updateNodeInternals(next.nodes.map((node) => node.id));
+      updateNodeInternals(nodes.map((node) => node.id));
       // Tidying up can push cards out of the viewport. Whoever arranges wants to see the
       // result, so the viewport follows the new arrangement.
       flow.current?.fitView(cornerFitOptions(ALIGNED_PADDING, { duration: 350 }));
     });
-  }, [cornerFitOptions, onChange, updateNodeInternals]);
+  }, [cornerFitOptions, changeState, updateNodeInternals]);
   const addNode = useCallback(
     (kind: FigureKind) => {
       const center = flow.current?.screenToFlowPosition({

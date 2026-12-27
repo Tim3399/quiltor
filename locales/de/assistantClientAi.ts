@@ -73,6 +73,7 @@ export const assistantClientAi = {
   webllmAbsent:
     "Das Modell ist noch nicht auf diesem Gerät. Es ist etwa 2,5 GB groß und bleibt danach im Browser gespeichert.",
   webllmDownload: "Modell herunterladen",
+  webllmLoad: "Modell laden",
   webllmDownloading: "Lade das Modell …",
   webllmCached: "Das Modell liegt auf diesem Gerät und wird beim ersten Auftrag geladen.",
   webllmReady: "Das Modell ist geladen und rechnet auf diesem Gerät.",

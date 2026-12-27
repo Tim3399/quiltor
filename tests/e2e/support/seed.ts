@@ -37,15 +37,21 @@ export async function seedManuscriptWorld(
     timeout?: number;
     /** Elements the text is linked to; a link to an unknown one goes when the world opens. */
     elements?: Array<{ id: string; name: string }>;
+    /** Moments the chapters are set at: the server refuses a chapter at an unknown one. */
+    moments?: Array<{ id: string; title: string }>;
   } = {},
 ): Promise<TestWorld> {
   // world: this helper is how a spec gets a world with its own chapters.
   const world = await createTestWorld(page, title);
-  const { elements } = options;
-  if (elements)
+  const { elements = [], moments = [] } = options;
+  if (elements.length || moments.length)
     await putVersioned(page, `/api/state?world=${world.id}`, (revision) =>
       encodeStoryWorldV1(
-        { nodes: elements.map((element) => ({ x: 0, y: 0, ...element })), edges: [] },
+        {
+          nodes: elements.map((element) => ({ x: 0, y: 0, ...element })),
+          edges: [],
+          timeline: moments.map((moment, at) => ({ time: at, position: at, ...moment })),
+        },
         revision,
       ),
     );

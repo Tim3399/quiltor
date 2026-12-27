@@ -2649,7 +2649,7 @@ class WorkflowBoundaryTests(unittest.TestCase):
         cases = {
             "the step removed": (in_core(step, ""), "once, exactly"),
             "hidden by a red step": (
-                in_core("        if: ${{ !cancelled() }}\n", ""),
+                in_core(step, step.replace("        if: ${{ !cancelled() }}\n", "")),
                 "once, exactly",
             ),
             "another command": (in_core(step, f"{step} || true"), "once, exactly"),
@@ -2665,10 +2665,10 @@ class WorkflowBoundaryTests(unittest.TestCase):
             "not on Windows": (in_core("[macos-15, windows-2025]", "[macos-15]"), "windows-2025"),
             "without Node": (in_core(node, ""), "setup-node"),
             "without the packages": (in_core("      - run: npm ci\n", ""), "npm ci"),
-            "the packages after the suite": (
+            "the packages after the first desktop step": (
                 in_core("      - run: npm ci\n", "").replace(
-                    "      - name: Portable core\n",
-                    "      - run: npm ci\n      - name: Portable core\n",
+                    "      - name: Desktop window\n",
+                    "      - run: npm ci\n      - name: Desktop window\n",
                 ),
                 "npm ci",
             ),
@@ -2680,6 +2680,36 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 mutated[TEST_WORKFLOW] = mutated_workflow
                 with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
                     workflow_contract.validate_tools_tests(mutated)
+
+    def test_core_opens_the_window_first_and_a_red_one_hides_no_test(self):
+        """T-277: a red window shows after minutes, and the suite still runs."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_window_first(sources)
+        workflow = sources[TEST_WORKFLOW]
+        window = workflow_contract.WINDOW_STEP + "\n"
+        tools = workflow_contract.TOOLS_STEP
+        cases = {
+            "the window last": (
+                workflow.replace(window, "").replace(tools, window + tools),
+                "before the long tests",
+            ),
+            "the window left out": (workflow.replace(window, ""), "once, exactly"),
+        }
+        for step in workflow_contract.AFTER_THE_WINDOW:
+            self.assertIn("!cancelled()", step)
+            hidden = step.replace(" && !cancelled()", "").replace(
+                "${{ !cancelled() }}", "success()"
+            )
+            name = step.splitlines()[0].strip()
+            cases[f"hidden by a red window: {name}"] = (
+                workflow.replace(step, hidden),
+                "once, exactly",
+            )
+        for label, (mutated, error) in cases.items():
+            with self.subTest(case=label):
+                self.assertNotEqual(mutated, workflow)
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_window_first({**sources, TEST_WORKFLOW: mutated})
 
     def test_the_repository_check_runs_the_tools_tests_contract(self):
         with patch.object(
@@ -4761,13 +4791,13 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
             ),
             (
                 "a step bound to Linux",
-                "        if: runner.os == 'macOS'\n",
+                "        if: runner.os == 'macOS' && !cancelled()\n",
                 "        if: runner.os == 'Linux'\n",
                 1,
             ),
             (
                 "a bare matrix value",
-                "        if: runner.os == 'macOS'\n",
+                "        if: runner.os == 'macOS' && !cancelled()\n",
                 "        if: matrix.x\n",
                 1,
             ),

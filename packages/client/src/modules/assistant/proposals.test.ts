@@ -291,7 +291,14 @@ describe("assistant proposals", () => {
 
     const result = applyAssistantProposals(
       state,
-      [{ kind: "update_element", elementId: "mara", patch: { profile: { rolle: "Heldin" } } }],
+      [
+        {
+          kind: "update_element",
+          elementId: "mara",
+          patch: { profile: { rolle: "Heldin" } },
+          replace: ["field:profile-field:mara:legacy:rolle"],
+        },
+      ],
       t,
     );
 
@@ -343,6 +350,7 @@ describe("assistant proposals", () => {
           kind: "update_element",
           elementId: "mara",
           patch: { profile: { notes: "Mara kennt das neue Archiv." } },
+          replace: ["notes"],
         },
       ],
       t,
@@ -377,6 +385,7 @@ describe("assistant proposals", () => {
         {
           kind: "update_element",
           elementId: "mara",
+          replace: ["field:role"],
           patch: {
             profile: {
               fields: [

@@ -59,6 +59,8 @@ async function openStyle(page: Page) {
 async function world(page: Page) {
   await seedManuscriptWorld(page, `Stil ${crypto.randomUUID()}`, {
     chapters: [{ id: "c1", title: "Ankunft", note: "", body }],
+    // Every rule is on; filler words and passive are off at first.
+    styleGroupsOff: [],
   });
   await expect(chapterText(page)).toHaveText(body);
 }
@@ -73,22 +75,28 @@ test("a style run lists its findings by category and leads to the place", async 
   await expect(marks(page)).toHaveText(["eben", "wurde geöfnet", "eben"]);
   await expect(page.getByRole("button", { name: /^Füllwörter\s*2$/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Passiv\s*1$/ })).toBeVisible();
-  const asked = tool.checks.at(-1);
+  const [alone, asked] = tool.checks.slice(-2);
   expect(asked?.enabledOnly).toBe("true");
+  expect(asked?.level).toBe("picky");
   // The rules this LanguageTool does not know are left out.
   expect(asked?.enabledRules?.split(",").sort()).toEqual([
     "FILLER_WORDS_DE",
     "PASSIVE_SENTENCE_DE",
-    "TOO_LONG_SENTENCE_DE",
   ]);
+  expect(alone?.enabledRules).toBe("TOO_LONG_SENTENCE_DE");
 
   // The list opens the finding and shows its place; the focus stays until the author goes there.
   await page.getByRole("button", { name: "eben", exact: true }).nth(1).click();
   await expect(page.getByText("Ein Füllwort.")).toBeVisible();
+  // The place is shown in the next frame; asked earlier, the check would pass whatever it does.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
   await expect(chapterText(page)).not.toBeFocused();
   await page.getByRole("button", { name: "Im Text zeigen", exact: true }).click();
   await expect(chapterText(page)).toBeFocused();
-  await page.keyboard.type("nun ");
+  // Before the blank: typed against the word, "nun " would pass through "neben", which rightly
+  // drops the finding (F-N35s1-6).
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type(" nun");
   await expect(chapterText(page)).toHaveText(body.replace("und eben", "und nun eben"));
   await expect(marks(page)).toHaveText(["eben", "wurde geöfnet", "eben"]);
   await expect(
@@ -141,7 +149,10 @@ test("rules and thresholds stay stored with the world and reach LanguageTool", a
   await expect(page.getByLabel("Höchstens so viele Wörter je Satz")).toHaveValue("25");
   await page.getByRole("button", { name: "Stil prüfen", exact: true }).click();
   await expect(marks(page)).toHaveText(["eben", "eben"]);
-  expect(tool.checks.at(-1)?.ruleValues).toBe("TOO_LONG_SENTENCE_DE:25");
+  expect(tool.checks.slice(-2).map(({ ruleValues }) => ruleValues)).toEqual([
+    "TOO_LONG_SENTENCE_DE:25",
+    "FILLER_WORDS_DE:0",
+  ]);
   expect(tool.checks.at(-1)?.enabledRules).not.toContain("PASSIVE");
 });
 

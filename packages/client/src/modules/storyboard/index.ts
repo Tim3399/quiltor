@@ -1,9 +1,4 @@
-export type {
-  StoryboardBoard,
-  StoryboardEdge,
-  StoryboardNode,
-  StoryboardState,
-} from "./model";
+export type { StoryboardBoard, StoryboardEdge, StoryboardNode, StoryboardState } from "./model";
 export { createDefaultStoryboardState } from "./model";
 
 export const loadStoryboardWorkspace = () =>

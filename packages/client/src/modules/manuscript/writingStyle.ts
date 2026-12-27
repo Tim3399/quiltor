@@ -8,8 +8,29 @@ export const STYLE_CATEGORIES = [
   "passive",
   "repeatedWord",
   "phrase",
+  "repeatedBeginning",
+  "overusedWord",
+  "weakVerb",
+  "modalVerb",
+  "indefiniteMan",
+  "conjunctionBeginning",
+  "simpleText",
   "other",
 ] as const;
+
+/** Off until the author switches them on: in good prose they find far more than there is to
+ * change. A stored list takes the place of this one. */
+export const STYLE_OFF_AT_FIRST: string[] = [
+  "fillerWord",
+  "passive",
+  "repeatedBeginning",
+  "overusedWord",
+  "weakVerb",
+  "modalVerb",
+  "indefiniteMan",
+  "conjunctionBeginning",
+  "simpleText",
+];
 
 /** The rule groups of the grammar check (`grammar/groups.py`). */
 export const GRAMMAR_GROUPS = ["grammar", "spelling", "punctuation", "style"] as const;
@@ -19,15 +40,17 @@ export const SHOWN_CATEGORIES = ["ownWord", ...STYLE_CATEGORIES] as const;
 
 export type StyleCategory = (typeof SHOWN_CATEGORIES)[number];
 
-/** Only where LanguageTool takes a number, with its range and its preset. */
+/** Only where LanguageTool takes a number, with its range. The preset is Quiltor's own and is always
+ * sent: with LanguageTool's share of 8 for filler words, passive and phrases, prose shows none of
+ * them; with 0 every place is shown. */
 export const STYLE_THRESHOLDS: Partial<
   Record<StyleCategory, { min: number; max: number; preset: number }>
 > = {
   longSentence: { min: 5, max: 100, preset: 40 },
-  fillerWord: { min: 0, max: 100, preset: 8 },
-  passive: { min: 0, max: 100, preset: 8 },
+  fillerWord: { min: 0, max: 100, preset: 0 },
+  passive: { min: 0, max: 100, preset: 0 },
   repeatedWord: { min: 0, max: 5, preset: 1 },
-  phrase: { min: 0, max: 100, preset: 8 },
+  phrase: { min: 0, max: 100, preset: 0 },
 };
 
 /** A category of a later server is shown among the other findings. */
@@ -41,10 +64,20 @@ export function withGroup(off: string[] | undefined, name: string, on: boolean):
   return on ? rest : [...rest, name];
 }
 
+/** The categories that are off in this world. */
+export function styleGroupsOff({ styleGroupsOff: stored }: Manuscript): string[] {
+  return stored ?? STYLE_OFF_AT_FIRST;
+}
+
+/** What a run is asked with. */
 export function styleSettings(manuscript: Manuscript) {
+  const thresholds = Object.entries(STYLE_THRESHOLDS).map(([category, { preset }]) => [
+    category,
+    manuscript.styleThresholds?.[category] ?? preset,
+  ]);
   return {
-    groupsOff: manuscript.styleGroupsOff ?? [],
-    thresholds: manuscript.styleThresholds ?? {},
+    groupsOff: styleGroupsOff(manuscript),
+    thresholds: Object.fromEntries(thresholds) as Record<string, number>,
   };
 }
 

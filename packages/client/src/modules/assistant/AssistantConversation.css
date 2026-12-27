@@ -265,3 +265,21 @@
     justify-content: flex-start;
   }
 }
+
+.assistant-proposal-changes {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.assistant-proposal-changes dt,
+.assistant-proposal-changes span,
+.assistant-proposal-change-before {
+  color: var(--text-muted);
+}
+
+.assistant-proposal-changes dd {
+  margin: 0;
+}

@@ -400,6 +400,23 @@ describe("assistant without a usable model", () => {
     await vi.waitFor(() => expect(note).toHaveFocus());
   });
 
+  it("keeps the focus at the panel when the removal failed and all opens again (F-676s6-1)", async () => {
+    renderDrawer({ stored: "webllm", webgpu: true });
+    const composer = await screen.findByPlaceholderText(COMPOSER);
+    await vi.waitFor(() => expect(composer).toBeEnabled());
+    // Stands for the button that began the removal, and goes with it.
+    screen.getByRole("button", { name: "Modell herunterladen" }).focus();
+    model.removing = true;
+    changeModel(true);
+    (document.activeElement as HTMLElement | null)?.blur();
+    model.removing = false;
+    changeModel(false);
+    await vi.waitFor(() => expect(document.querySelector(".assistant-status")).toHaveFocus());
+    expect(veiled()).toEqual([false, false, false]);
+    expect(screen.queryByRole("group", { name: "Nächster Schritt" })).toBeNull();
+    expect(document.querySelector("p.sr-only[aria-live=polite]")).toHaveTextContent(/^$/);
+  });
+
   it("leaves the focus where it is when the lock sets in later (F-N23s1-3)", async () => {
     renderDrawer({ stored: "webllm", webgpu: true });
     await screen.findByPlaceholderText(COMPOSER);

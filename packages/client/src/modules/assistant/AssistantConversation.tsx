@@ -31,7 +31,16 @@ import type {
   AssistantReply,
   AssistantSource,
 } from "./model";
-import { type AssistantProposalSkipReason, proposalLabel } from "./proposals";
+import { ProposalChangeList } from "./ProposalChangeList";
+import { cardChanges, proposalChanges } from "./proposalChanges";
+import {
+  type AssistantProposalSkipReason,
+  applyAssistantProposalsWithResult,
+  overLimit,
+  type ProposalChange,
+  proposalLabel,
+  proposedNames,
+} from "./proposals";
 import "./AssistantConversation.css";
 
 const PROPOSAL_FAILURE_MESSAGES: Record<AssistantProposalSkipReason, MessageKey> = {
@@ -69,6 +78,7 @@ export function AssistantConversation({
   onStartEdit,
   onClassifyClaim,
   onChooseCandidate = () => {},
+  onEditProposal = () => {},
 }: {
   entries: AssistantEntry[];
   sending: boolean;
@@ -92,6 +102,7 @@ export function AssistantConversation({
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
   onClassifyClaim: (entryId: string, index: number, claimStatus: AssistantClaimStatus) => void;
   onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
+  onEditProposal?: (entryId: string, index: number, proposal: AssistantProposal) => void;
 }) {
   const { t } = useI18n();
   const waiting = useEngineWaiting();
@@ -136,6 +147,7 @@ export function AssistantConversation({
           onStartEdit={onStartEdit}
           onClassifyClaim={onClassifyClaim}
           onChooseCandidate={onChooseCandidate}
+          onEditProposal={onEditProposal}
         />
       ))}
       {sending && jobWait && (
@@ -200,6 +212,7 @@ function AssistantExchange({
   onStartEdit,
   onClassifyClaim,
   onChooseCandidate = () => {},
+  onEditProposal = () => {},
 }: {
   entry: AssistantEntry;
   /** It was asked again: the entry below is the one to go on from. */
@@ -218,6 +231,7 @@ function AssistantExchange({
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
   onClassifyClaim: (entryId: string, index: number, claimStatus: AssistantClaimStatus) => void;
   onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
+  onEditProposal?: (entryId: string, index: number, proposal: AssistantProposal) => void;
 }) {
   const { t } = useI18n();
   const reply = entry.reply;
@@ -362,6 +376,7 @@ function AssistantExchange({
               onStartEdit={onStartEdit}
               onClassifyClaim={onClassifyClaim}
               onChooseCandidate={onChooseCandidate}
+              onEditProposal={onEditProposal}
             />
           )}
           {!!reply.agentTrace?.length && (
@@ -458,6 +473,7 @@ function ProposalList({
   onStartEdit,
   onClassifyClaim,
   onChooseCandidate = () => {},
+  onEditProposal = () => {},
 }: {
   entryId: string;
   reply: AssistantReply;
@@ -474,6 +490,7 @@ function ProposalList({
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
   onClassifyClaim: (entryId: string, index: number, claimStatus: AssistantClaimStatus) => void;
   onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
+  onEditProposal?: (entryId: string, index: number, proposal: AssistantProposal) => void;
 }) {
   const { t } = useI18n();
   const locked = useLocked();
@@ -506,6 +523,32 @@ function ProposalList({
     pending(indices).filter(
       (index) => (!extraction || claimStatus(index) === "objective_fact") && !blocked(index),
     );
+  // The cards are worked out as "apply all" would go: each meets the world as the ones before it
+  // leave it. What a choice alone settles changes nothing, so its card names no field.
+  const names = proposedNames(proposals.map((_proposal, index) => effective(index)));
+  const open = pending(proposals.map((_proposal, index) => index)).flatMap((index) => {
+    const change = choices.change(index, effective(index));
+    return change ? [{ index, change }] : [];
+  });
+  const accepted = new Set(applicable(proposals.map((_proposal, index) => index)));
+  const listed = new Map<number, ProposalChange[]>();
+  applyAssistantProposalsWithResult(
+    figures,
+    open.map(({ change }) => change),
+    t,
+    (at, world, resolve) => {
+      const { index, change } = open[at] as (typeof open)[number];
+      listed.set(
+        index,
+        cardChanges(
+          proposalChanges(world, change, t, { resolve, names }),
+          proposalChanges(figures, change, t, { names }),
+          overLimit(proposals[index] as AssistantProposal, effective(index)).ai,
+        ),
+      );
+    },
+    (at) => accepted.has((open[at] as (typeof open)[number]).index),
+  );
   const groupTitle = (id: string) => {
     if (id === "elements") return t("proposalGroupElements");
     if (id === "updates") return t("proposalGroupUpdates");
@@ -577,7 +620,20 @@ function ProposalList({
                   key={index}
                 >
                   <div className="assistant-proposal-content">
-                    <span>{proposalLabel(proposal, figures, t)}</span>
+                    <span>{proposalLabel(proposal, figures, t, names)}</span>
+                    {!applied && !dismissed && (
+                      <ProposalChangeList
+                        changes={listed.get(index) ?? []}
+                        replace={"replace" in proposal ? proposal.replace : undefined}
+                        disabled={locked}
+                        onReplaceChange={(replace) =>
+                          onEditProposal(entryId, index, {
+                            ...proposal,
+                            replace,
+                          } as AssistantProposal)
+                        }
+                      />
+                    )}
                     {!applied && !dismissed && proposalErrors[index] && (
                       <small role="status">
                         {t(PROPOSAL_FAILURE_MESSAGES[proposalErrors[index]])}
@@ -632,6 +688,16 @@ function ProposalList({
                     {extraction && !applied && !dismissed && block === "dependent" && (
                       <small>{t("candidateDependentHint")}</small>
                     )}
+                    {!applied &&
+                      !dismissed &&
+                      block === "tooLong" &&
+                      overLimit(proposals[index] as AssistantProposal, proposal).authors.map(
+                        ({ field, limit }) => (
+                          <small key={field}>
+                            {t("proposalShorten", { field: t(field), limit })}
+                          </small>
+                        ),
+                      )}
                     {extraction && !applied && !dismissed && (
                       <div className="assistant-claim-review">
                         <span>{t("claimStatusLabel")}</span>
@@ -690,11 +756,13 @@ function ProposalList({
                             ? chooseHint
                             : block === "dependent"
                               ? t("candidateDependentHint")
-                              : !canApply
-                                ? t("classifyObjectiveBeforeApply")
-                                : grouped
-                                  ? t("packageOnlyTogetherHelp")
-                                  : undefined
+                              : block === "tooLong"
+                                ? t("proposalShortenFirst")
+                                : !canApply
+                                  ? t("classifyObjectiveBeforeApply")
+                                  : grouped
+                                    ? t("packageOnlyTogetherHelp")
+                                    : undefined
                         }
                         onClick={() => onApply(entryId, [proposal], [index])}
                       >

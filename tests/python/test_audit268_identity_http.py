@@ -11,6 +11,7 @@ import base64
 import os
 import struct
 import tempfile
+import time
 import unittest
 import zlib
 from pathlib import Path
@@ -497,10 +498,17 @@ class HeadRequestTests(HostedHarness):
 
     def test_head_is_logged_like_every_other_request(self) -> None:
         """S268-8: one line in the access log, as for a GET."""
-        before = len([r for r in self.log.records if r.get("event") == "http.access"])
+
+        def lines() -> int:
+            return len([r for r in self.log.records if r.get("event") == "http.access"])
+
+        before = lines()
         self.request("HEAD", "/api/worlds")
-        after = len([r for r in self.log.records if r.get("event") == "http.access"])
-        self.assertEqual(after, before + 1)
+        # The line is written after the answer has gone out.
+        deadline = time.monotonic() + REQUEST_TIMEOUT
+        while lines() == before and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(lines(), before + 1)
 
     def test_head_of_the_public_shell_works_under_any_name_of_a_hosted_server(self) -> None:
         status, _, _, _ = self.request("HEAD", "/", headers={"Host": "other.example"})

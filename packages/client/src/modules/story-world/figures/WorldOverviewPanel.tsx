@@ -1,4 +1,3 @@
-import { Boxes, Building2, Lightbulb, MapPin, PawPrint, Users } from "lucide-react";
 import { memo, useEffect, useMemo, useRef } from "react";
 import {
   Button,
@@ -11,26 +10,9 @@ import { useI18n } from "../../../i18n";
 import { useCollapsedGroups } from "../../../shared/hooks/useCollapsedGroups";
 import type { FigureKind, FigureNode, FigureState } from "../model";
 import { belongsOnFigureBoard } from "./figureCanvasModel";
+import { FIGURE_KIND_ICON, FIGURE_KINDS } from "./figureTypes";
 import { kindLabel } from "./relationships";
 import "./WorldOverviewPanel.css";
-
-const KIND_ORDER: readonly FigureKind[] = [
-  "person",
-  "tier",
-  "ort",
-  "organisation",
-  "objekt",
-  "konzept",
-];
-
-const KIND_ICON = {
-  person: Users,
-  tier: PawPrint,
-  ort: MapPin,
-  organisation: Building2,
-  objekt: Boxes,
-  konzept: Lightbulb,
-} as const;
 
 export interface WorldOverviewPanelProps {
   state: FigureState;
@@ -72,7 +54,7 @@ export const WorldOverviewPanel = memo(function WorldOverviewPanel({
       if (bucket) bucket.push(node);
       else byKind.set(kind, [node]);
     }
-    return KIND_ORDER.filter((kind) => byKind.has(kind)).map((kind) => ({
+    return FIGURE_KINDS.filter((kind) => byKind.has(kind)).map((kind) => ({
       kind,
       nodes: (byKind.get(kind) ?? [])
         .slice()
@@ -100,7 +82,7 @@ export const WorldOverviewPanel = memo(function WorldOverviewPanel({
       />
       <SidePanelBody className="world-overview__body">
         {groups.map((group) => {
-          const Icon = KIND_ICON[group.kind];
+          const Icon = FIGURE_KIND_ICON[group.kind];
           return (
             <CollapsibleGroup
               key={group.kind}

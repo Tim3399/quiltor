@@ -2,19 +2,24 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Protocol
 
 from quiltor.application.history.types import (
+    ChapterComparison,
     ChapterComparisonInputs,
+    ChapterText,
     ChapterTextInputs,
+    ChapterTimeline,
     ChapterTimelineInputs,
     DiffInputs,
     HistoryContext,
+    HistoryDiff,
+    HistoryEntry,
 )
 
 
 class HistoryReader(Protocol):
-    def history(self, context: HistoryContext, /, limit: int = 40) -> list[dict[str, Any]]: ...
+    def history(self, context: HistoryContext, /, limit: int = 40) -> list[HistoryEntry]: ...
 
     def diff_inputs(
         self,
@@ -30,7 +35,7 @@ class HistoryReader(Protocol):
         /,
         inputs: DiffInputs,
         word_diff: bool = True,
-    ) -> dict[str, Any]: ...
+    ) -> HistoryDiff: ...
 
     def chapter_text_inputs(
         self,
@@ -43,7 +48,7 @@ class HistoryReader(Protocol):
 
     def render_chapter_text(
         self, context: HistoryContext, /, inputs: ChapterTextInputs
-    ) -> dict[str, Any]: ...
+    ) -> ChapterText: ...
 
     def chapter_comparison_inputs(
         self,
@@ -54,7 +59,7 @@ class HistoryReader(Protocol):
 
     def render_chapter_comparison(
         self, context: HistoryContext, /, inputs: ChapterComparisonInputs, chapter_id: str
-    ) -> dict[str, Any]: ...
+    ) -> ChapterComparison: ...
 
     def chapter_timeline_inputs(
         self,
@@ -66,7 +71,7 @@ class HistoryReader(Protocol):
 
     def render_chapter_timeline(
         self, context: HistoryContext, /, inputs: ChapterTimelineInputs, chapter_id: str
-    ) -> dict[str, Any]: ...
+    ) -> ChapterTimeline: ...
 
 
 __all__ = ["HistoryReader"]

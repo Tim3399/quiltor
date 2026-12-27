@@ -49,6 +49,8 @@ describe("manuscript text search", () => {
     expect(textSearchRanges(apart, "Ähnlich", options)).toEqual([{ from: 0, to: 8 }]);
     expect(textSearchRanges("ähnlich", "a\u0308h", { exact: true })).toEqual([{ from: 0, to: 2 }]);
     expect(textSearchRanges("sa\u0308", "s", options)).toEqual([]);
+    // The search from the palette knows no options, and finds the same.
+    expect(textSearchRanges(apart, " Ähnlich ")).toEqual([{ from: 0, to: 8 }]);
   });
 
   it("finds a whole word that begins inside a refused one, and ends", () => {

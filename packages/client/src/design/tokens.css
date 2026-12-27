@@ -88,6 +88,19 @@
   --spacing-optical-wide: var(--space-4);
   --spacing-compact-tight: var(--space-6);
   --spacing-compact-base: var(--space-7);
+  /* The writing garden's small form: its row, the number and two lines of state. Whoever keeps
+     its place before it is loaded uses the same height (T-489). */
+  --height-garden-row: 66px;
+  --line-garden-small: 1px;
+  --height-garden-small: calc(
+    var(--height-garden-row) +
+    3lh +
+    2 *
+    var(--spacing-optical-tight) +
+    2 *
+    var(--spacing-compact-base) +
+    var(--line-garden-small)
+  );
   --spacing-compact-wide: var(--space-8);
   --spacing-regular-tight: var(--space-12);
   --spacing-regular-base: var(--space-14);

@@ -92,6 +92,28 @@ describe("WorldGate", () => {
     expect(onCreate).toHaveBeenCalledWith("Testwelt", "");
   });
 
+  it("creates no world without a title, and keeps a typed one when the sheet is closed", () => {
+    const onCreate = vi.fn().mockResolvedValue(undefined);
+    renderGate([], { onCreate });
+    const title = () => screen.getByPlaceholderText("Der letzte Garten");
+    const submit = () => {
+      const form = title().closest("form");
+      if (!form) throw new Error("The title field has no form");
+      fireEvent.submit(form);
+    };
+    fireEvent.click(screen.getByRole("button", { name: "Neue Welt" }));
+    submit();
+    fireEvent.change(title(), { target: { value: "  " } });
+    submit();
+    expect(onCreate).not.toHaveBeenCalled();
+
+    fireEvent.change(title(), { target: { value: "Testwelt" } });
+    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+    expect(screen.queryByRole("dialog", { name: "Neue Welt" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Neue Welt" }));
+    expect(title()).toHaveValue("Testwelt");
+  });
+
   it("offers the sync address only where the server syncs with other devices", () => {
     const onCreate = vi.fn().mockResolvedValue(undefined);
     renderGate([], { onCreate, syncAvailable: true });

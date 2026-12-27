@@ -31,11 +31,11 @@ import stat
 import threading
 import zlib
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PureWindowsPath
-from typing import Any, cast, get_args
+from typing import Literal, TypedDict, cast, get_args
 
 from quiltor.application.backup_manifest import (
     CURRENT_FORMAT_VERSION,
@@ -47,6 +47,9 @@ from quiltor.application.backup_manifest import (
     MAX_TEXT_FILE_BYTES,
     MAX_TOTAL_BYTES,
     BackupContractError,
+    ManifestFile,
+    SnapshotKind,
+    SnapshotManifest,
     build_manifest_files,
     manifest_identifier,
     strict_json_loads,
@@ -68,17 +71,33 @@ from quiltor.application.backups.errors import (
     BackupServerFailed,
     BackupServerRefusedSignIn,
 )
-from quiltor.application.backups.ports import SnapshotKind
-from quiltor.application.backups.types import CopyCheck
+from quiltor.application.backups.types import (
+    BackupResult,
+    BackupStatus,
+    CopyCheck,
+    RestoreAnswer,
+    VersionOrigin,
+)
 from quiltor.application.errors import ApplicationGatewayError, WorldDamaged
 from quiltor.application.history import HistoryRevisionNotFound
 from quiltor.application.history.types import (
+    ChangedTitles,
+    ChapterChange,
+    ChapterComparison,
     ChapterComparisonInputs,
+    ChapterRecord,
+    ChapterText,
     ChapterTextInputs,
+    ChapterTimeline,
+    ChapterTimelineEntry,
     ChapterTimelineInputs,
     DiffFile,
     DiffInputs,
     HistoryContext,
+    HistoryDiff,
+    HistoryEntry,
+    TextMark,
+    VersionLine,
 )
 from quiltor.application.observability import StructuredLogger
 from quiltor.application.place_maps import KeptCopyUnreadable
@@ -148,7 +167,18 @@ def message_kind(message: str) -> SnapshotKind:
     return "manual"
 
 
-def _named_over(entry: dict[str, Any]) -> bool:
+def _version_line(entry: SnapshotManifest, labels: Mapping[str, SnapshotKind]) -> VersionLine:
+    message = entry.get("message", "")
+    return {
+        "hash": entry["id"],
+        "shortHash": entry["id"][:8],
+        "date": wire_time(entry["created"]),
+        "subject": message,
+        "kind": labels.get(entry["id"]) or message_kind(message),
+    }
+
+
+def _named_over(entry: SnapshotManifest) -> bool:
     """Whether a "manual" label of this version says more than its name does."""
     return message_kind(str(entry.get("message", ""))) != "manual"
 
@@ -167,7 +197,7 @@ _MAX_TRANSFER_ENDPOINTS = 32
 _TRANSFER_STATUS_FORMAT = 1
 
 
-def _historical_text_marks(extra_json: str, body: str) -> list[dict[str, Any]] | None:
+def _historical_text_marks(extra_json: str, body: str) -> list[TextMark] | None:
     try:
         extra = json.loads(extra_json)
     except (RecursionError, TypeError, ValueError):
@@ -211,7 +241,17 @@ def _damaged_content() -> BackupContractError:
     )
 
 
-def _missing_chapter(*, available: bool) -> dict[str, Any]:
+def _fetched_blob(record: ManifestFile, fetch: Callable[[str], bytes]) -> bytes:
+    try:
+        payload = fetch(record.digest)
+    except (ApplicationGatewayError, OSError) as exc:
+        raise BackupContractError(
+            "backup_content_unavailable", "Backup content could not be retrieved."
+        ) from exc
+    return verify_blob(record, payload)
+
+
+def _missing_chapter(*, available: bool) -> ChapterRecord:
     """The record of a chapter without a text: absent, or (not `available`) unreadable."""
     return {"available": available, "exists": False, "text": "", "marks": []}
 
@@ -294,7 +334,7 @@ def _assert_contained(directory: Path, candidate: Path) -> None:
         raise _unsafe_destination() from exc
 
 
-def _manifest_digests(entry: dict[str, Any], expected_world: str) -> dict[str, str]:
+def _manifest_digests(entry: Mapping[str, object], expected_world: str) -> dict[str, str]:
     validated = validate_manifest(entry, expected_world=expected_world)
     return {record.logical_path: record.digest for record in validated.files}
 
@@ -430,7 +470,13 @@ _Compare = Callable[[str, str, str], str]
 _CHAPTER_STATE_CACHE_SIZE = 4096
 
 
-def _chapter_digest(text: str, marks: list[dict[str, Any]]) -> str:
+class _ChapterState(TypedDict):
+    available: bool
+    exists: bool
+    digest: str
+
+
+def _chapter_digest(text: str, marks: list[TextMark]) -> str:
     """One chapter's text and marks, canonically: equal digests mean the same words
     with the same bold and italic ranges."""
     ordered = sorted(marks, key=lambda mark: json.dumps(mark, sort_keys=True))
@@ -468,7 +514,7 @@ class SnapshotStore:
         # What a chapter looked like in one snapshot, by (snapshot id, chapter id). A
         # snapshot is content-addressed and never changes, so an entry is never stale;
         # the cache only spares reopening the snapshot's whole database (T-86).
-        self._chapter_states: OrderedDict[tuple[str, str], dict[str, Any]] = OrderedDict()
+        self._chapter_states: OrderedDict[tuple[str, str], _ChapterState] = OrderedDict()
         self._chapter_states_lock = threading.Lock()
         # The images a version's database refers to, by the database's digest: never stale either.
         self._map_images: dict[str, set[str]] = {}
@@ -544,6 +590,13 @@ class SnapshotStore:
         if len(payload) > MAX_BLOB_BYTES or hashlib.sha256(payload).hexdigest() != digest:
             raise _damaged_content()
         return payload
+
+    def _held_blob(self, ctx: HistoryContext, record: ManifestFile) -> bytes | None:
+        """A file of a version from the local history; None where it is missing or damaged."""
+        try:
+            return verify_blob(record, self._read_blob(ctx, record.digest))
+        except BackupContractError:
+            return None
 
     def _index_path(self, ctx: HistoryContext) -> Path:
         path = ctx.root / "index.jsonl"
@@ -675,18 +728,20 @@ class SnapshotStore:
         with _held(ctx.root) as root:
             root.put(target.name, payload, prefix=".remote-transfer-")
 
-    def entries(self, ctx: HistoryContext) -> list[dict[str, Any]]:
+    def entries(self, ctx: HistoryContext) -> list[SnapshotManifest]:
         path = self._index_path(ctx)
         if not path.exists():
             return []
         found, _ = self._parse_index(ctx, path.read_bytes())
         return found
 
-    def _parse_index(self, ctx: HistoryContext, payload: bytes) -> tuple[list[dict[str, Any]], int]:
+    def _parse_index(
+        self, ctx: HistoryContext, payload: bytes
+    ) -> tuple[list[SnapshotManifest], int]:
         """Return validated entries and the byte boundary before any torn tail."""
 
         lines = payload.splitlines(keepends=True)
-        found: list[dict[str, Any]] = []
+        found: list[SnapshotManifest] = []
         retained_bytes = 0
         for position, line in enumerate(lines):
             if not line.strip():
@@ -712,7 +767,7 @@ class SnapshotStore:
     def _append_entry(
         self,
         ctx: BackupContext,
-        entry: dict[str, Any],
+        entry: SnapshotManifest,
         parsed: tuple[bytes, int] | None = None,
     ) -> None:
         """Repair an interrupted final append before durably recording another entry."""
@@ -740,10 +795,10 @@ class SnapshotStore:
         """A temp folder for a copy of a world; the next start removes one a hard end left."""
         return restore_staging(COPY_PREFIX)
 
-    def _resolve(self, ctx: HistoryContext, ref: str) -> dict[str, Any] | None:
+    def _resolve(self, ctx: HistoryContext, ref: str) -> SnapshotManifest | None:
         return self._find(self.entries(ctx), ref)
 
-    def _find(self, entries: list[dict[str, Any]], ref: str) -> dict[str, Any] | None:
+    def _find(self, entries: list[SnapshotManifest], ref: str) -> SnapshotManifest | None:
         if not entries:
             return None
         if ref in ("", "WORK", "HEAD", None):
@@ -881,7 +936,7 @@ class SnapshotStore:
                 map_image_keepers.note(ctx.root, earlier | keepers, self._structured_logger)
         return set(keepers)
 
-    def _manifest_of(self, entry: dict[str, Any] | None) -> dict[str, str]:
+    def _manifest_of(self, entry: SnapshotManifest | None) -> dict[str, str]:
         return _manifest_digests(entry, entry["world"]) if entry else {}
 
     def _changes(self, current: dict[str, bytes], previous: dict[str, str]) -> list[str]:
@@ -894,8 +949,8 @@ class SnapshotStore:
         self,
         ctx: BackupContext,
         *,
-        known: tuple[dict[str, bytes], dict[str, Any] | None] | None = None,
-    ) -> dict[str, Any]:
+        known: tuple[dict[str, bytes], SnapshotManifest | None] | None = None,
+    ) -> BackupStatus:
         """What changed since the last version. `known` is the world and the last version as the
         caller has just read them, so that neither is read twice."""
         if known is None:
@@ -926,7 +981,7 @@ class SnapshotStore:
         authorization: BackupAuthorization | None = None,
         *,
         kind: SnapshotKind = "manual",
-    ) -> dict[str, Any]:
+    ) -> BackupResult:
         """Record the world. An empty message lets the server name the snapshot,
         labelled "changes" or "automatic"; a written one is labelled `kind`."""
         if kind not in SNAPSHOT_KINDS:
@@ -951,7 +1006,7 @@ class SnapshotStore:
                     raise BackupSnapshotNotFound(params={"operation": "upload"})
                 warning = self._push(ctx, previous_entry, authorization, snapshot_created=False)
                 log.append("Snapshot uploaded to the backup endpoint.")
-            result = {
+            result: BackupResult = {
                 "ok": True,
                 # Whether this request wrote a version. A client cannot tell from the
                 # history head: another tab may have moved it in between (T-167).
@@ -972,7 +1027,7 @@ class SnapshotStore:
             described = _describe_changes(changes)
             kind = "changes" if described else "automatic"
             message = described or _automatic_message(created)
-        entry = {
+        draft: dict[str, object] = {
             "format": FORMAT_VERSION,
             "encryption": ENCRYPTION_NONE,
             "created": created.isoformat(timespec="seconds"),
@@ -987,8 +1042,8 @@ class SnapshotStore:
         }
         # The id covers the manifest and the metadata, so two snapshots of
         # identical content taken at different times stay distinct entries.
-        entry["id"] = manifest_identifier(entry, FORMAT_VERSION)
-        entry = validate_manifest(entry, expected_world=ctx.root.name).document
+        draft["id"] = manifest_identifier(draft, FORMAT_VERSION)
+        entry = validate_manifest(draft, expected_world=ctx.root.name).document
         self._append_entry(ctx, entry, (payload_before, retained_bytes))
         self._log_left_out(ctx, left_out)
         try:
@@ -1045,7 +1100,7 @@ class SnapshotStore:
     def _push(
         self,
         ctx: BackupContext,
-        entry: dict[str, Any],
+        entry: SnapshotManifest,
         authorization: BackupAuthorization | None,
         *,
         snapshot_created: bool,
@@ -1115,11 +1170,11 @@ class SnapshotStore:
                 continue  # no answer about this label: it stays due
             self._labels_answered.add(key)
 
-    def takes_label(self, entry: dict[str, Any]) -> bool:
+    def takes_label(self, entry: SnapshotManifest) -> bool:
         """Whether an endpoint's label could say more about this version than its name."""
         return _named_over(entry)
 
-    def adopt_label(self, ctx: BackupContext, entry: dict[str, Any], kind: str) -> None:
+    def adopt_label(self, ctx: BackupContext, entry: SnapshotManifest, kind: str) -> None:
         """Take over what another device recorded: only that a person typed a name which reads
         like a generated one (D-814). Every generated kind is read from the name itself, so no
         word from an endpoint can hide a typed name or let a version be pruned. This device's
@@ -1139,14 +1194,14 @@ class SnapshotStore:
     def upload(
         self,
         ctx: BackupContext,
-        entry: dict[str, Any],
+        entry: SnapshotManifest,
         authorization: BackupAuthorization,
     ) -> str | None:
         """Upload an already durable local snapshot without holding a save lock."""
 
         return self._push(ctx, entry, authorization, snapshot_created=False)
 
-    def kinds(self, ctx: HistoryContext, entries: list[dict[str, Any]]) -> list[str]:
+    def kinds(self, ctx: HistoryContext, entries: list[SnapshotManifest]) -> list[VersionOrigin]:
         """ "automatic" for a writing backup Quiltor made on its own; every other version is
         "manual", also one Quiltor named for a restore or a sync."""
         try:
@@ -1160,22 +1215,14 @@ class SnapshotStore:
             for entry in entries
         ]
 
-    def history(self, ctx: HistoryContext, limit: int = 40) -> list[dict[str, Any]]:
+    def history(self, ctx: HistoryContext, limit: int = 40) -> list[HistoryEntry]:
         everything = self.entries(ctx)
         by_id = {entry["id"]: entry for entry in everything}
         labels = self._labels(ctx)
-        listed = []
+        listed: list[HistoryEntry] = []
         for entry in reversed(everything[-limit:]):
-            message = entry.get("message", "")
-            kind = labels.get(entry["id"]) or message_kind(message)
-            item: dict[str, Any] = {
-                "hash": entry["id"],
-                "shortHash": entry["id"][:8],
-                "date": wire_time(entry["created"]),
-                "subject": message,
-                "kind": kind,
-            }
-            if kind == "changes":
+            item: HistoryEntry = {**_version_line(entry, labels)}
+            if item["kind"] == "changes":
                 names = self._changed_titles(entry, by_id)
                 if names is not None:
                     item["changes"] = names
@@ -1183,8 +1230,8 @@ class SnapshotStore:
         return listed
 
     def _changed_titles(
-        self, entry: dict[str, Any], by_id: dict[str, dict[str, Any]]
-    ) -> dict[str, list[str]] | None:
+        self, entry: SnapshotManifest, by_id: dict[str, SnapshotManifest]
+    ) -> ChangedTitles | None:
         """Chapter and profile titles a snapshot changed against its parent, taken
         from the file names both manifests record. None when the parent is missing
         or unreadable: the client then words the entry without names."""
@@ -1226,7 +1273,7 @@ class SnapshotStore:
 
     def render_diff(
         self, ctx: HistoryContext, inputs: DiffInputs, word_diff: bool = True
-    ) -> dict[str, Any]:
+    ) -> HistoryDiff:
         """The comparison of `inputs`. Needs no lock: it reads blobs only. Texts too long to be
         compared by words are compared by lines, and `mode` says so (T-692). `rough` says that
         what did not change may stand there as changed: finding it took too long."""
@@ -1253,7 +1300,7 @@ class SnapshotStore:
 
     def diff(
         self, ctx: HistoryContext, ref: str, text_only: bool = True, word_diff: bool = True
-    ) -> dict[str, Any]:
+    ) -> HistoryDiff:
         return self.render_diff(ctx, self.diff_inputs(ctx, ref, text_only), word_diff)
 
     def _render(self, path: str, old_bytes: bytes, new_bytes: bytes, compare: _Compare) -> str:
@@ -1268,7 +1315,7 @@ class SnapshotStore:
     def gather(
         self,
         ctx: BackupContext,
-        entry: dict[str, Any],
+        entry: Mapping[str, object],
         fetch: Callable[[str], bytes],
     ) -> dict[str, bytes]:
         """Fetch and verify now what `restore` would have to fetch, and write nothing (T-525).
@@ -1285,18 +1332,9 @@ class SnapshotStore:
         for record in sorted(validated.files, key=lambda item: item.logical_path):
             payload = fetched.get(record.digest)
             if payload is None:
-                try:
-                    payload = verify_blob(record, self._read_blob(ctx, record.digest))
-                except BackupContractError:
-                    try:
-                        raw = fetch(record.digest)
-                    except (ApplicationGatewayError, OSError) as exc:
-                        raise BackupContractError(
-                            "backup_content_unavailable",
-                            "Backup content could not be retrieved.",
-                        ) from exc
-                    payload = verify_blob(record, raw)
-                    fetched[record.digest] = payload
+                payload = self._held_blob(ctx, record)
+            if payload is None:
+                payload = fetched[record.digest] = _fetched_blob(record, fetch)
             total += len(payload)
             if total > MAX_TOTAL_BYTES:
                 raise _damaged_content()
@@ -1305,12 +1343,12 @@ class SnapshotStore:
     def restore(
         self,
         ctx: BackupContext,
-        entry: dict[str, Any],
+        entry: Mapping[str, object],
         fetch: Callable[[str], bytes] | None = None,
         *,
         prepare: Callable[[Path], None] | None = None,
         guard: Callable[[Path], None] | None = None,
-    ) -> dict[str, Any]:
+    ) -> RestoreAnswer:
         """Validate an untrusted snapshot, stage its database and put it in place.
 
         `prepare(staged)` stamps the staged database (schema, revisions, owner) before it
@@ -1322,22 +1360,11 @@ class SnapshotStore:
         payloads: dict[str, bytes] = {}
         total = 0
         for record in sorted(validated.files, key=lambda item: item.logical_path):
-            payload: bytes | None = None
-            try:
-                payload = self._read_blob(ctx, record.digest)
-                verify_blob(record, payload)
-            except BackupContractError:
-                payload = None
+            payload = self._held_blob(ctx, record)
             if payload is None:
                 if fetch is None:
                     raise _damaged_content()
-                try:
-                    payload = fetch(record.digest)
-                except (ApplicationGatewayError, OSError) as exc:
-                    raise BackupContractError(
-                        "backup_content_unavailable", "Backup content could not be retrieved."
-                    ) from exc
-                payload = verify_blob(record, payload)
+                payload = _fetched_blob(record, fetch)
             total += len(payload)
             if total > MAX_TOTAL_BYTES:
                 raise _damaged_content()
@@ -1379,7 +1406,7 @@ class SnapshotStore:
             _manifest_digests(entry, ctx.root.name).get(path) if entry else None
         )
 
-    def render_chapter_text(self, ctx: HistoryContext, inputs: ChapterTextInputs) -> dict[str, Any]:
+    def render_chapter_text(self, ctx: HistoryContext, inputs: ChapterTextInputs) -> ChapterText:
         if inputs.digest is None:
             return {"ok": True, "isNew": True, "text": ""}
         text = self._read_blob(ctx, inputs.digest).decode("utf-8", errors="replace")
@@ -1389,7 +1416,7 @@ class SnapshotStore:
 
     def chapter_version(
         self, ctx: HistoryContext, ref: str, chapter_index: int, filename: str
-    ) -> dict[str, Any]:
+    ) -> ChapterText:
         return self.render_chapter_text(
             ctx, self.chapter_text_inputs(ctx, ref, chapter_index, filename)
         )
@@ -1397,9 +1424,9 @@ class SnapshotStore:
     def _chapter_record(
         self,
         ctx: HistoryContext,
-        entry: dict[str, Any] | None,
+        entry: SnapshotManifest | None,
         chapter_id: str,
-    ) -> dict[str, Any]:
+    ) -> ChapterRecord:
         if entry is None:
             return _missing_chapter(available=False)
         digest = _manifest_digests(entry, ctx.root.name).get(DATABASE_NAME)
@@ -1456,8 +1483,8 @@ class SnapshotStore:
         return {"available": True, "exists": True, "text": row[0], "marks": marks}
 
     def _chapter_state(
-        self, ctx: HistoryContext, entry: dict[str, Any], chapter_id: str
-    ) -> dict[str, Any]:
+        self, ctx: HistoryContext, entry: SnapshotManifest, chapter_id: str
+    ) -> _ChapterState:
         """{available, exists, digest} of a chapter in one snapshot, cached."""
         key = (entry["id"], chapter_id)
         with self._chapter_states_lock:
@@ -1466,7 +1493,7 @@ class SnapshotStore:
                 self._chapter_states.move_to_end(key)
                 return cached
         record = self._chapter_record(ctx, entry, chapter_id)
-        state = {
+        state: _ChapterState = {
             "available": record["available"],
             "exists": record["exists"],
             "digest": _chapter_digest(record["text"], record["marks"]) if record["exists"] else "",
@@ -1474,7 +1501,7 @@ class SnapshotStore:
         self._remember_chapter_state(key, state)
         return state
 
-    def _remember_chapter_state(self, key: tuple[str, str], state: dict[str, Any]) -> None:
+    def _remember_chapter_state(self, key: tuple[str, str], state: _ChapterState) -> None:
         with self._chapter_states_lock:
             self._chapter_states[key] = state
             self._chapter_states.move_to_end(key)
@@ -1484,11 +1511,11 @@ class SnapshotStore:
     def _parent_chapter_state(
         self,
         ctx: HistoryContext,
-        entry: dict[str, Any],
-        entry_state: dict[str, Any],
-        parent: dict[str, Any],
+        entry: SnapshotManifest,
+        entry_state: _ChapterState,
+        parent: SnapshotManifest,
         chapter_id: str,
-    ) -> dict[str, Any]:
+    ) -> _ChapterState:
         """The parent's state, without opening its database when it is the same database.
 
         Only in one direction: the same database blob means the same chapter. The
@@ -1539,11 +1566,11 @@ class SnapshotStore:
 
     def render_chapter_timeline(
         self, ctx: HistoryContext, inputs: ChapterTimelineInputs, chapter_id: str
-    ) -> dict[str, Any]:
+    ) -> ChapterTimeline:
         """The snapshots of the page that changed one chapter. The parent of a snapshot is the
         one it names, never simply the one before it in the index: a restored foreign snapshot
         may name a parent this machine never had. Needs no lock: it reads blobs only."""
-        listed: list[dict[str, Any]] = []
+        listed: list[ChapterTimelineEntry] = []
         skipped = 0
         for entry in reversed(inputs.page):
             change = self._chapter_change(ctx, entry, inputs.by_id, chapter_id)
@@ -1552,17 +1579,7 @@ class SnapshotStore:
                 continue
             if change is None:
                 continue
-            message = entry.get("message", "")
-            listed.append(
-                {
-                    "hash": entry["id"],
-                    "shortHash": entry["id"][:8],
-                    "date": wire_time(entry["created"]),
-                    "subject": message,
-                    "kind": inputs.labels.get(entry["id"]) or message_kind(message),
-                    "change": change,
-                }
-            )
+            listed.append({**_version_line(entry, inputs.labels), "change": change})
         return {"ok": True, "entries": listed, "skipped": skipped, "next": inputs.next}
 
     def chapter_timeline(
@@ -1571,17 +1588,17 @@ class SnapshotStore:
         chapter_id: str,
         limit: int = 20,
         before: str = "",
-    ) -> dict[str, Any]:
+    ) -> ChapterTimeline:
         inputs = self.chapter_timeline_inputs(ctx, limit, before)
         return self.render_chapter_timeline(ctx, inputs, chapter_id)
 
     def _chapter_change(
         self,
         ctx: HistoryContext,
-        entry: dict[str, Any],
-        by_id: dict[str, dict[str, Any]],
+        entry: SnapshotManifest,
+        by_id: dict[str, SnapshotManifest],
         chapter_id: str,
-    ) -> str | None:
+    ) -> ChapterChange | Literal["unchanged"] | None:
         """created, edited, deleted, unknown, unchanged -- or None when the chapter is
         in neither the snapshot nor its parent."""
         state = self._chapter_state(ctx, entry, chapter_id)
@@ -1615,7 +1632,7 @@ class SnapshotStore:
 
     def render_chapter_comparison(
         self, ctx: HistoryContext, inputs: ChapterComparisonInputs, chapter_id: str
-    ) -> dict[str, Any]:
+    ) -> ChapterComparison:
         selected = self._chapter_record(ctx, inputs.entry, chapter_id)
         if not inputs.has_parent:
             previous = _missing_chapter(available=True)
@@ -1628,6 +1645,6 @@ class SnapshotStore:
         ctx: HistoryContext,
         ref: str,
         chapter_id: str,
-    ) -> dict[str, Any]:
+    ) -> ChapterComparison:
         inputs = self.chapter_comparison_inputs(ctx, ref)
         return self.render_chapter_comparison(ctx, inputs, chapter_id)

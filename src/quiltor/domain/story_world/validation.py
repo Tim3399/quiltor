@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import TypeGuard
 
@@ -19,6 +19,7 @@ from quiltor.domain.text_offsets import utf16_length, utf16_offsets_to_indices
 
 #: Eleven years of writing days; the client drops the oldest beyond it.
 MAX_WRITING_DAYS = 4_000
+_MAX_GARDEN_MINIMUMS = 200
 _CALENDAR_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 NOTE_REFERENCE_KINDS = {"entity", "place", "timeline", "chapter", "storyboard"}
 LEGACY_PROFILE_KEYS = ("alter", "rolle", "aussehen", "herkunft", "stimme")
@@ -559,8 +560,30 @@ def valid_writing_days(days: Mapping[str, object]) -> bool:
     )
 
 
+def _ascending_days(days: Sequence[object], most: int) -> bool:
+    """Days that exist, in their order and none twice."""
+    return len(days) <= most and all(
+        _calendar_date(day) and (not at or str(days[at - 1]) < str(day))
+        for at, day in enumerate(days)
+    )
+
+
+def valid_writing_garden(garden: Mapping[str, object]) -> bool:
+    """The minimum of a day, each from its day on, and the days that stay (T-489)."""
+    minimums = as_array(garden.get("minimums", []))
+    kept = as_array(garden.get("keptDays", []))
+    if minimums is None or kept is None or not _ascending_days(kept, MAX_WRITING_DAYS):
+        return False
+    rows = [row for row in map(as_object, minimums) if row is not None]
+    return (
+        len(rows) == len(minimums)
+        and all("words" in row and _valid_count(row, "words", 1, 100_000) for row in rows)
+        and _ascending_days([row.get("from") for row in rows], _MAX_GARDEN_MINIMUMS)
+    )
+
+
 def _valid_writing_goals(document: JsonObject) -> bool:
-    """The goals of the book and the words written per day (T-204)."""
+    """The goals of the book, the words written per day and the garden (T-204, T-489)."""
     if "writingGoal" in document:
         goal = as_object(document["writingGoal"])
         if (
@@ -572,7 +595,11 @@ def _valid_writing_goals(document: JsonObject) -> bool:
             return False
     if "writingDays" in document:
         days = as_object(document["writingDays"])
-        return days is not None and valid_writing_days(days)
+        if days is None or not valid_writing_days(days):
+            return False
+    if "writingGarden" in document:
+        garden = as_object(document["writingGarden"])
+        return garden is not None and valid_writing_garden(garden)
     return True
 
 

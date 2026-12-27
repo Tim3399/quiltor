@@ -4,16 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from contextlib import AbstractContextManager
-from typing import Any
 
 from quiltor.application.history.comparison_slots import ComparisonSlots
 from quiltor.application.history.ports import HistoryReader
 from quiltor.application.history.types import (
+    ChapterComparison,
     ChapterComparisonInputs,
+    ChapterText,
     ChapterTextInputs,
+    ChapterTimeline,
     ChapterTimelineInputs,
     DiffInputs,
     HistoryContext,
+    HistoryDiff,
+    HistoryEntry,
 )
 
 
@@ -28,16 +32,14 @@ class HistoryUseCases:
         Taken before the application's lock, never under it."""
         return self._comparisons.taking(owner)
 
-    def entries(self, context: HistoryContext) -> list[dict[str, Any]]:
+    def entries(self, context: HistoryContext) -> list[HistoryEntry]:
         return self._history.history(context)
 
     def diff_inputs(self, context: HistoryContext, ref: str, *, all_files: bool) -> DiffInputs:
         """Read what the comparison needs; the caller holds off saves only for this."""
         return self._history.diff_inputs(context, ref, text_only=not all_files)
 
-    def render_diff(
-        self, context: HistoryContext, inputs: DiffInputs, *, mode: str
-    ) -> dict[str, Any]:
+    def render_diff(self, context: HistoryContext, inputs: DiffInputs, *, mode: str) -> HistoryDiff:
         return self._history.render_diff(context, inputs, word_diff=mode == "word")
 
     def chapter_text_inputs(
@@ -49,7 +51,7 @@ class HistoryUseCases:
 
     def render_chapter_text(
         self, context: HistoryContext, inputs: ChapterTextInputs
-    ) -> dict[str, Any]:
+    ) -> ChapterText:
         return self._history.render_chapter_text(context, inputs)
 
     def chapter_comparison_inputs(
@@ -59,7 +61,7 @@ class HistoryUseCases:
 
     def render_chapter_comparison(
         self, context: HistoryContext, inputs: ChapterComparisonInputs, chapter_id: str
-    ) -> dict[str, Any]:
+    ) -> ChapterComparison:
         return self._history.render_chapter_comparison(context, inputs, chapter_id)
 
     def chapter_timeline_inputs(
@@ -69,7 +71,7 @@ class HistoryUseCases:
 
     def render_chapter_timeline(
         self, context: HistoryContext, inputs: ChapterTimelineInputs, chapter_id: str
-    ) -> dict[str, Any]:
+    ) -> ChapterTimeline:
         return self._history.render_chapter_timeline(context, inputs, chapter_id)
 
 

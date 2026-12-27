@@ -14,7 +14,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from quiltor.infrastructure.platform import system
+
 from .api import NativeBridge
+from .messages import take_message
 from .port import open_port
 
 
@@ -41,6 +44,7 @@ def create_bridged_window(
     A bridge that does not know the app's origin gets no port, so no page reaches it.
     """
     window = create_window(*args, js_api=SealedApi(), **kwargs)
+    system.take_page_messages(window, lambda text: take_message(window, text))
     bridge.attach(window)
     origin = bridge.origin()
     if origin is not None:

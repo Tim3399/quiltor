@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { mockAssistantStatus } from "./support/assistant";
 import { seedExampleWorld } from "./support/example-world";
 import { chapters, openEditor } from "./support/lost-answers";
 import { seedManuscriptWorld } from "./support/seed";
@@ -73,11 +74,7 @@ async function scrollsUnderHeader(page: Page, dialogName: string, list: string, 
 }
 
 test("a long menu and a long list scroll under the header", async ({ page }) => {
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({
-      json: { ok: true, mode: "local", chunks: 0, available: true, installed: true, reason: "" },
-    }),
-  );
+  await mockAssistantStatus(page, { installed: true });
   await openEditor(page);
   // The sizes of small phones, and one that surely has too little room.
   for (const size of [
@@ -109,11 +106,7 @@ test("a long menu and a long list scroll under the header", async ({ page }) => 
 
 test("a listbox does, in the English interface too", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("quiltor-interface-language", "en"));
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({
-      json: { ok: true, mode: "local", chunks: 0, available: true, installed: true, reason: "" },
-    }),
-  );
+  await mockAssistantStatus(page, { installed: true });
   // `openEditor` waits for German names.
   const world = await seedManuscriptWorld(
     page,

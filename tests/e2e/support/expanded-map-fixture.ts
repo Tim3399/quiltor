@@ -2,11 +2,7 @@ import { expect, type Page } from "@playwright/test";
 import type { FigureState } from "../../../packages/client/src/modules/story-world/model";
 import { decodeStoryWorldV1 } from "../../../packages/client/src/platform/contracts/v1/storyWorld";
 import { WORLD } from "../../world/ids.generated";
-import {
-  fulfillDocumentSave,
-  fulfillStoryWorld,
-  mockRequiredWorldDocuments,
-} from "./application-api";
+import { fulfillDocumentSave, fulfillStoryWorld, mockWorkshop } from "./application-api";
 import { exampleWorldDocuments, seedExampleWorld } from "./example-world";
 
 const mapImage = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="680" viewBox="0 0 1000 680">
@@ -77,17 +73,10 @@ export async function mockExpandedMapWorld(page: Page, initialState = expandedMa
     backupUrl: "",
     updated: "2026-09-09T12:00:00Z",
   };
-  await page.route("**/api/version", (route) =>
-    route.fulfill({ json: { ok: true, version: "map-chrome" } }),
-  );
-  await page.route("**/api/whoami", (route) => route.fulfill({ json: { ok: false } }));
-  await page.route("**/api/worlds", (route) =>
-    route.fulfill({ json: { ok: true, worlds: [world] } }),
-  );
-  await page.route("**/api/worlds/open", (route) => route.fulfill({ json: { ok: true, world } }));
-  await mockRequiredWorldDocuments(page, {
-    manuscript: exampleWorldDocuments().manuscript,
-    storyWorld: state,
+  await mockWorkshop(page, {
+    world,
+    version: "map-chrome",
+    documents: { manuscript: exampleWorldDocuments().manuscript, storyWorld: state },
   });
   await page.route("**/api/state*", (route) => {
     if (route.request().method() === "GET") return fulfillStoryWorld(route, state, revision);
@@ -97,11 +86,6 @@ export async function mockExpandedMapWorld(page: Page, initialState = expandedMa
   });
   await page.route("**/api/place-map?*", (route) =>
     route.fulfill({ contentType: "image/svg+xml", body: mapImage }),
-  );
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({
-      json: { ok: true, available: false, mode: "local", reason: "-", chunks: 0 },
-    }),
   );
   return { savedState: () => state };
 }
@@ -187,6 +171,30 @@ export async function openHarbourMap(page: Page) {
   await expect(map).toBeVisible();
   await waitForMapViewport(page);
   return { world, map };
+}
+
+/** The stored elements of a world, as the server hands them out. */
+export async function storedNodes<Node extends { id?: unknown }>(
+  page: Page,
+  worldId: string,
+): Promise<Node[]> {
+  const response = await page.request.get(`/api/state?world=${worldId}`);
+  return (await response.json()).payload.nodes;
+}
+
+/** Where the canvas's origin lies on the screen, and how many pixels a flow unit is. */
+export async function placesViewport(page: Page) {
+  return page.evaluate(() => {
+    const viewport = document.querySelector<HTMLElement>(".places-flow-area .react-flow__viewport");
+    if (!viewport) throw new Error("No viewport.");
+    const pane = viewport.parentElement?.getBoundingClientRect();
+    const matrix = new DOMMatrixReadOnly(getComputedStyle(viewport).transform);
+    return {
+      left: (pane?.left ?? 0) + matrix.e,
+      top: (pane?.top ?? 0) + matrix.f,
+      zoom: matrix.a,
+    };
+  });
 }
 
 /**

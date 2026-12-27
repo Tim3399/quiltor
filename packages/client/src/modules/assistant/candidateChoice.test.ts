@@ -174,7 +174,7 @@ describe("what the world has already (T-346, D-838)", () => {
     expect(offer(0)).toEqual([{ id: made.id, name: "Adele (Wirtin)", extend: true }]);
   });
 
-  it("adds to it: fills what is missing, and takes over what the author wrote", () => {
+  it("adds to it: fills what is missing, and replaces only what the author ticked", () => {
     const read = element("Ada Quill", { label: "Köchin", sub: "Liest viel" });
     const plain = { reply: answer([read]), applied: [], candidateChoices: { 0: "ada" } };
     const applied = (proposal: AssistantProposal, entry = {}) => {
@@ -192,7 +192,12 @@ describe("what the world has already (T-346, D-838)", () => {
     });
     const edited = element("Ada Quill", { label: "Wirtin im Krug", sub: "Liest viel" });
     const own = applied(edited, { proposalEdits: { 0: edited } });
-    expect(own.state.nodes[0].label).toBe("Wirtin im Krug");
+    // The label is written already: theirs stays until the author ticks "replace".
+    expect(own.state.nodes[0].label).toBe("Wirtin");
+    const ticked = { ...edited, replace: ["label"] } as AssistantProposal;
+    expect(applied(ticked, { proposalEdits: { 0: ticked } }).state.nodes[0].label).toBe(
+      "Wirtin im Krug",
+    );
   });
 
   it("adds a moment to the one that is there", () => {
@@ -338,8 +343,10 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
     kind: "create_element",
     tempId: "new:entry:1",
     element: { type: "person", name: "Ada", ...more },
-    into: { id: "ada", read: { ...more } },
+    into: { id: "ada" },
   });
+  const readable = (payload: FigureState) => () =>
+    decodeStoryWorldV1({ contract: "quiltor.story-world", version: 1, payload });
   const adding = (node: object, more: object) => {
     const world = {
       edges: [],
@@ -347,8 +354,7 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
       nodes: [{ id: "ada", x: 0, y: 0, type: "person", name: "Ada", label: "", sub: "", ...node }],
     } as FigureState;
     const { state } = applyAssistantProposalsWithResult(world, [proposed(more)], (key) => key);
-    const wire = { contract: "quiltor.story-world", version: 1, payload: state };
-    expect(() => decodeStoryWorldV1(wire)).not.toThrow();
+    expect(readable(state)).not.toThrow();
     return state.nodes[0];
   };
 
@@ -359,7 +365,7 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
     );
     expect(node.profile?.fields).toEqual([
       field(ROLE, "Rolle", "Wirtin"),
-      field("profile-field:ada:legacy:alter", "Alter", "40"),
+      field("profile-field:ada:legacy:alter", "profileAge", "40"),
     ]);
   });
 
@@ -373,7 +379,7 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
       own[0],
       { ...own[1], value: "groß" },
       own[2],
-      field("profile-field:ada:legacy:stimme", "Stimme & Sprechweise", "x".repeat(4000)),
+      field("profile-field:ada:legacy:stimme", "profileVoice", "x".repeat(4000)),
     ]);
   });
 
@@ -387,6 +393,98 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
     expect(kept.profile?.notes).toBe("Eigenes");
     expect(kept.aliases).toEqual([own, { alias: "Adele", source: "assistant" }]);
     expect(adding({}, more).profile?.notes).toBe("Von der KI");
+  });
+
+  it.each([
+    ["Dr Brandt", "Dr. Brandt"],
+    ["Anna-Lena", "Anna Lena"],
+  ])("does not add %s a second time as %s (F-N20s10-2)", (there, proposed) => {
+    const own = [{ alias: there, source: "manual" as const }];
+    const node = adding({ aliases: own }, { aliases: [{ alias: proposed }, { alias: "?" }] });
+    expect(node.aliases).toEqual(own);
+
+    const made = applyAssistantProposalsWithResult(
+      { nodes: [], edges: [], timeline: [] },
+      [
+        {
+          kind: "create_element",
+          tempId: "new:entry:1",
+          element: {
+            name: "Oda",
+            aliases: [{ alias: there }, { alias: proposed }, { alias: "?" }],
+          },
+        },
+      ],
+      (key) => key,
+    ).state;
+    expect(made.nodes[0]?.aliases).toEqual([{ alias: there, source: "assistant" }]);
+    expect(readable(made)).not.toThrow();
+  });
+
+  it("drops the references and marks of a note that changes (F-N20s10-3)", () => {
+    const moment = {
+      id: "fair",
+      title: "Der Markt",
+      note: "Ada wartet am Brunnen",
+      noteReferences: [
+        {
+          id: "r1",
+          target: { kind: "entity" as const, id: "ada" },
+          from: 0,
+          to: 3,
+          surface: "Ada",
+        },
+      ],
+      noteMarks: [{ kind: "bold" as const, from: 4, to: 10 }],
+    };
+    const state = applyAssistantProposalsWithResult(
+      {
+        nodes: [{ id: "ada", name: "Ada", x: 0, y: 0 }],
+        edges: [],
+        timeline: [moment],
+      },
+      [
+        {
+          kind: "create_timeline_moment",
+          tempId: "new:moment:entry:1",
+          moment: { title: "Der Markt", note: "Es regnet stark" },
+          into: { id: "fair" },
+          replace: ["note"],
+        },
+      ],
+      (key) => key,
+    ).state;
+    expect(state.timeline?.[0]).toEqual({
+      id: "fair",
+      title: "Der Markt",
+      note: "Es regnet stark",
+    });
+    expect(readable(state)).not.toThrow();
+  });
+
+  it("skips a death or a change that names no moment", () => {
+    const state = {
+      nodes: [
+        { id: "ada", name: "Ada", x: 0, y: 0 },
+        { id: "bo", name: "Bo", x: 0, y: 0 },
+      ],
+      edges: [{ id: "e", from: "ada", to: "bo" }],
+      timeline: [],
+    };
+    const result = applyAssistantProposalsWithResult(
+      state,
+      [
+        { kind: "mark_deceased", elementId: "ada", momentId: "" },
+        { kind: "set_relationship_at_moment", relationshipId: "e", momentId: "", patch: {} },
+      ],
+      (key) => key,
+    );
+    expect(result.skipped.map((item) => item.reason)).toEqual(["missing_moment", "missing_moment"]);
+  });
+
+  it("cuts between characters, not through one", () => {
+    const node = adding({}, { label: `${"a".repeat(159)}😀😀` });
+    expect(node.label).toBe(`${"a".repeat(159)}😀`);
   });
 
   it("never cuts what the author wrote, only what the AI brings (F-N20s9-6)", () => {
@@ -403,7 +501,7 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
             kind: "create_timeline_moment",
             tempId: "new:moment:entry:1",
             moment: { title: "Der Markt", ...more },
-            into: { id: "fair", read: { ...more } },
+            into: { id: "fair" },
           },
         ],
         (key) => key,

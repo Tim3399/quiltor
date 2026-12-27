@@ -63,6 +63,10 @@ Komponenten konsumieren bevorzugt semantische Rollen wie `--info-*`, `--success-
 `--warning-*`, `--error-*`, `--accent-primary-*` und `--focus-*`. Produkt-CSS verwendet direkte
 Familienrollen nur in explizit geprüften Visualisierungen.
 
+Der Schreibgarten hat zwei eigene Rollen, `--garden-leaf` (Moss) und `--garden-blossom` (Gold).
+Ihre Bedeutung ist Wachstum: etwas ist gewachsen, weil geschrieben wurde. Andere Komponenten
+verwenden sie nicht.
+
 Goldene Akzente ersetzen niemals Copper-Warning oder Rose-Error/Danger. Die Kontrasttests lösen
 auch Alias-Ketten auf und sichern kleine Schrift mit mindestens 4,5:1 sowie nicht-textuelle
 Zustände mit mindestens 3:1 in beiden Themes und auf interaktiven Materialflächen ab. Zusätzlich
@@ -313,9 +317,11 @@ const onCloseRef = useLatest(onClose);
   meldet nur dann weiter Lesezugriffe im Render. `useLatest.lint.test.ts` prüft beides: die Regel an
   einer Probe und den Namen an jedem Aufruf unter `packages/client/src`.
 - **Schreiben:** Außer dem Hook selbst gibt es eine zweite erlaubte Schreibstelle. Ein Handler darf
-  den Wert vorziehen, den er gerade weitergibt (`onChange(next); draftRef.current = next;`), damit ein
-  zweiter synchroner Aufruf vor dem nächsten Commit ihn sieht. Der nächste Commit überschreibt ihn
-  wieder mit der Prop. Jeder andere Schreibzweck braucht einen eigenen `useRef`.
+  den Wert vorziehen, den er gerade weitergibt, damit ein zweiter synchroner Aufruf vor dem nächsten
+  Commit ihn sieht. Der nächste Commit überschreibt ihn wieder mit der Prop. Für eine Änderung auf dem
+  neuesten Stand macht das `useChangeAhead(valueRef, onChange)`: `change((current) => next)`. Von Hand
+  (`draftRef.current = next; onChange(next);`) nur, wo das nicht passt. Jeder andere Schreibzweck
+  braucht einen eigenen `useRef`.
 - **`useEffectEvent`** nur, wenn der Wert ausschließlich in Effects gelesen wird. Ein Effect-Event
   wird nicht als Prop oder Callback weitergegeben und steht nicht in einem Dependency-Array; für
   identitätsstabile Callbacks (Editor, React Flow, Loader) ist es deshalb kein Ersatz.

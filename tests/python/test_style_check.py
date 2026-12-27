@@ -61,12 +61,28 @@ class StubLanguageTool:
                 length = int(self.headers["Content-Length"])
                 body = self.rfile.read(length).decode()
                 stub.checks.append(dict(urllib.parse.parse_qsl(body)))
-                self._answer(500 if stub.broken else 200, {"matches": stub.matches})
+                self._answer(500 if stub.broken else 200, {"matches": stub.wanted()})
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._server.server_port}"
         self._thread = threading.Thread(target=self._server.serve_forever)
         self._thread.start()
+
+    def wanted(self) -> list[dict]:
+        """The matches of the rules asked for. One no rule stands for comes with the words."""
+        if "enabledRules" not in self.checks[-1]:
+            return self.matches
+        rules = self.checks[-1]["enabledRules"].split(",")
+        known = set(style_rules([]))
+        return [
+            found
+            for found in self.matches
+            if found["rule"]["id"] in rules or (found["rule"]["id"] not in known and rules[1:])
+        ]
+
+    def asked(self) -> list[str]:
+        """The rules of all checks so far."""
+        return [rule for check in self.checks for rule in check["enabledRules"].split(",")]
 
     def close(self) -> None:
         self._server.shutdown()
@@ -152,10 +168,45 @@ class StyleRunTests(StubbedTests):
 
     def test_only_the_style_rules_are_asked_for(self) -> None:
         self.style()
+        self.assertCountEqual(self.stub.asked(), style_rules([]))
+        for asked in self.stub.checks:
+            self.assertEqual(asked["enabledOnly"], "true")
+
+    def test_a_rule_that_marks_a_whole_sentence_is_asked_for_alone(self) -> None:
+        # LanguageTool drops one of two finds that overlap: a repeated word hid the long sentence.
+        self.style()
+        alone = [asked["enabledRules"] for asked in self.stub.checks[:-1]]
+        self.assertEqual(alone, ["TOO_LONG_SENTENCE_DE", "READABILITY_RULE_SIMPLE_DE"])
+        self.stub.checks.clear()
+        self.stub.matches = [
+            match(0, 15, "TOO_LONG_SENTENCE_DE"),
+            match(3, 3, "STYLE_REPEATED_WORD_RULE_DE"),
+        ]
+        issues = self.style(off=["simpleText"], thresholds={"longSentence": 25})["issues"]
+        self.assertEqual([issue["category"] for issue in issues], ["longSentence", "repeatedWord"])
+        self.assertEqual(len(self.stub.checks), 2)
+        self.assertEqual(self.stub.checks[0]["ruleValues"], "TOO_LONG_SENTENCE_DE:25")
+
+    def test_the_rule_for_long_sentences_gets_the_level_it_needs(self) -> None:
+        # Measured with LanguageTool 6.6: without this level it finds no sentence of any length.
+        self.style(off=[name for name in STYLE_RULES if name != "longSentence"])
         (asked,) = self.stub.checks
-        self.assertEqual(asked["enabledRules"].split(","), style_rules([]))
-        self.assertEqual(asked["enabledOnly"], "true")
-        self.assertNotIn("ruleValues", asked)
+        self.assertEqual((asked["enabledRules"], asked["level"]), ("TOO_LONG_SENTENCE_DE", "picky"))
+
+    def test_a_rule_without_a_threshold_of_its_own_shows_every_place(self) -> None:
+        for category, sent in (
+            ("weakVerb", "NON_SIGNIFICANT_VERB_DE:0"),
+            ("modalVerb", "SENTENCE_WITH_MODAL_VERB_DE:0"),
+            ("indefiniteMan", "SENTENCE_WITH_MAN_DE:0"),
+            ("conjunctionBeginning", "SENTENCE_BEGINNING_WITH_CONJUNCTION_DE:0"),
+            ("overusedWord", None),
+            ("repeatedBeginning", None),
+            ("simpleText", None),
+            ("other", None),
+        ):
+            with self.subTest(category):
+                self.style(off=[name for name in STYLE_RULES if name != category])
+                self.assertEqual(self.stub.checks[-1].get("ruleValues"), sent)
 
     def test_the_grammar_check_asks_for_no_style_rule(self) -> None:
         self.manager.check("de-DE", "Es war eben so.", [])
@@ -176,13 +227,13 @@ class StyleRunTests(StubbedTests):
 
     def test_groups_switched_off_are_not_asked_for(self) -> None:
         self.style(off=["passive", "repeatedWord", "a group of a later version", 7])
-        self.assertEqual(
-            self.stub.checks[0]["enabledRules"].split(","),
+        self.assertCountEqual(
+            self.stub.asked(),
             [
                 *STYLE_RULES["longSentence"],
                 *STYLE_RULES["fillerWord"],
                 *STYLE_RULES["phrase"],
-                *STYLE_RULES["other"],
+                *(rule for category in list(STYLE_RULES)[5:] for rule in STYLE_RULES[category]),
             ],
         )
 
@@ -192,7 +243,7 @@ class StyleRunTests(StubbedTests):
 
     def test_thresholds_are_sent_within_the_range_of_the_rule(self) -> None:
         self.style(
-            off=["phrase"],
+            off=["phrase", *list(STYLE_RULES)[5:]],
             thresholds={
                 "longSentence": 30,
                 "fillerWord": 999,
@@ -203,8 +254,8 @@ class StyleRunTests(StubbedTests):
             },
         )
         self.assertEqual(
-            self.stub.checks[0]["ruleValues"],
-            "TOO_LONG_SENTENCE_DE:30,FILLER_WORDS_DE:100,PASSIVE_SENTENCE_DE:0",
+            [asked["ruleValues"] for asked in self.stub.checks],
+            ["TOO_LONG_SENTENCE_DE:30", "FILLER_WORDS_DE:100,PASSIVE_SENTENCE_DE:0"],
         )
 
     def test_categories_and_ranges_are_those_the_client_knows(self) -> None:
@@ -233,8 +284,8 @@ class StyleRunTests(StubbedTests):
             result = self.style(thresholds={"passive": 5})
             self.style()
         self.assertEqual(len(result["issues"]), 1)
-        self.assertEqual(self.stub.checks[0]["enabledRules"].split(","), known)
-        self.assertNotIn("ruleValues", self.stub.checks[0])
+        self.assertCountEqual(self.stub.asked(), known * 2)
+        self.assertNotIn("PASSIVE", self.stub.checks[-1]["ruleValues"])
         self.assertEqual(len(log.output), 1)
         self.assertIn("PASSIVE_SENTENCE_DE", log.output[0])
         self.assertNotIn("eben", log.output[0])
@@ -246,12 +297,12 @@ class StyleRunTests(StubbedTests):
                 self.stub.rules = rules
                 self.stub.checks.clear()
                 self.style()
-                self.assertEqual(self.stub.checks[0]["enabledRules"].split(","), style_rules([]))
+                self.assertCountEqual(self.stub.asked(), style_rules([]))
 
     def test_a_long_text_goes_in_sections_with_places_in_the_whole(self) -> None:
         first = "😀 " + "a" * (GRAMMAR_SECTION_LIMIT - 10) + ".\n\n"
         self.stub.matches = [match(0, 4, "FILLER_WORDS_DE")]
-        issues = self.style(first + "Eben war es so.")["issues"]
+        issues = self.style(first + "Eben war es so.", off=["longSentence", "simpleText"])["issues"]
         self.assertEqual(len(self.stub.checks), 2)
         # The emoji counts twice: places are UTF-16 code units, as the client counts.
         self.assertEqual([issue["from"] for issue in issues], [0, len(first) + 1])

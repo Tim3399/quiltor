@@ -85,12 +85,16 @@ export function SearchReplaceBar({
 
   // A button that has nothing left to replace is disabled and would take the focus along to the
   // page, where Escape and undo are no longer those of the bar. A finger needs neither, and the
-  // field would open the keyboard over the text.
+  // field would open the keyboard over the text. A press that only went to a hit is still
+  // remembered here: the author may write in the text by now.
   const pressed = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     void outcome;
-    if (pressed.current?.disabled) searchField.current?.focus();
+    const button = pressed.current;
     pressed.current = null;
+    const { activeElement, body } = document;
+    if (button?.disabled && (activeElement === button || activeElement === body))
+      searchField.current?.focus();
   }, [outcome]);
   const press = ({ currentTarget, nativeEvent }: MouseEvent<HTMLButtonElement>) => {
     const touched = (nativeEvent as PointerEvent).pointerType === "touch";

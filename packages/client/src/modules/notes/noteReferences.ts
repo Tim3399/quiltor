@@ -129,30 +129,18 @@ function mapThroughReplacement(
   const removedLength = replacement.to - replacement.from;
   const delta = replacement.insert.length - removedLength;
 
+  const moved = (reference: NoteReference): NoteReference => ({
+    ...reference,
+    from: reference.from + delta,
+    to: reference.to + delta,
+  });
   const mapped = references.flatMap((reference): NoteReference[] => {
     if (removedLength === 0) {
       if (replacement.from > reference.from && replacement.from < reference.to) return [];
-      if (replacement.from <= reference.from) {
-        return [
-          {
-            ...reference,
-            from: reference.from + delta,
-            to: reference.to + delta,
-          },
-        ];
-      }
-      return [reference];
+      return [replacement.from <= reference.from ? moved(reference) : reference];
     }
 
-    if (replacement.to <= reference.from) {
-      return [
-        {
-          ...reference,
-          from: reference.from + delta,
-          to: reference.to + delta,
-        },
-      ];
-    }
+    if (replacement.to <= reference.from) return [moved(reference)];
     if (replacement.from >= reference.to) return [reference];
     return [];
   });

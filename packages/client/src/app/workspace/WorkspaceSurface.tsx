@@ -1,4 +1,12 @@
-import { type ComponentProps, lazy, type RefObject, useCallback, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  lazy,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useRef,
+  useState,
+} from "react";
 import {
   loadTextWorkspace,
   type Manuscript,
@@ -84,6 +92,8 @@ export function WorkspaceSurface({
   onFocus,
   onSave,
   onOpenWritingGoals,
+  onOpenGarden,
+  garden,
   currentChapterId,
   onCurrentChapterId,
   openChapterTrashToken,
@@ -118,6 +128,8 @@ export function WorkspaceSurface({
   onFocus: (focus: boolean) => void;
   onSave: () => Promise<void>;
   onOpenWritingGoals?: () => void;
+  onOpenGarden?: () => void;
+  garden?: ReactNode;
   currentChapterId: string;
   onCurrentChapterId: (chapterId: string) => void;
   openChapterTrashToken?: number;
@@ -185,6 +197,8 @@ export function WorkspaceSurface({
         canRedo={manuscriptHistory.canRedo}
         onSave={onSave}
         onOpenWritingGoals={onOpenWritingGoals}
+        onOpenGarden={onOpenGarden}
+        garden={garden}
         viewportMode={layout.mode}
         binderOpen={layout.layout.navigationOpen}
         onBinderOpen={layout.setNavigationOpen}

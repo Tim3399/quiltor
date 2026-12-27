@@ -9,15 +9,19 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
 from quiltor.application.backup_manifest import (
     BackupContractError,
+    SnapshotManifest,
+    SyncHead,
     _validate_logical_path,
     portable_name,
 )
+from quiltor.application.backups.types import BackupResult
 from quiltor.bootstrap import (
     build_application_services,
     build_feature_availability,
@@ -27,6 +31,7 @@ from quiltor.infrastructure.persistence import mirror
 from quiltor.infrastructure.persistence.sqlite import restore as local_restore
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.platform import system
+from tests.python.narrowing import described_files
 
 HAND = "Von Hand "
 
@@ -212,7 +217,8 @@ class FirstRunTests(MirrorCase):
         self.assertEqual(result.revision, 2)
         self.assertEqual(result.warnings, ("backup.mirror_failed",))
         stored = self.services.documents.load("manuscript", self.location.database)
-        self.assertEqual(stored.state["chapters"][0]["body"], "Eins!")
+        state: dict[str, Any] = stored.state
+        self.assertEqual(state["chapters"][0]["body"], "Eins!")
         self.assertEqual(self.files()["02 - Brand.md"], b"geaendert")  # nothing proven, untouched
 
     def test_opening_after_a_migration_without_a_ledger_touches_nothing_that_differs(self):
@@ -629,7 +635,7 @@ class VersionAfterTheUpdate(MirrorCase):
         ]
         self.assertEqual(["OSError"], [fields["error_type"] for fields in failed])
 
-    def keep_version(self) -> dict:
+    def keep_version(self) -> BackupResult:
         backups = self.services.backups
         context = backups.context(self.world, "", self.location)
         return backups.commit(context, "Stand", False)
@@ -667,7 +673,7 @@ class OwnFileUnderARefusedName(MirrorCase):
         self.save(chapter("a", "Anfang", "Eins."))
         self.context = self.services.backups.context(self.world, "", self.location)
 
-    def keep_version(self) -> dict:
+    def keep_version(self) -> SnapshotManifest:
         self.assertTrue(self.services.backups.commit(self.context, "Stand", False)["created"])
         return self.services.backups._history.entries(self.context)[-1]
 
@@ -696,7 +702,7 @@ class OwnFileUnderARefusedName(MirrorCase):
         )
         self.assertEqual(b"meins", self.files()["a\u2215b.md"])
 
-    def logged_commit(self, message: str = "Stand") -> tuple[dict, list[dict]]:
+    def logged_commit(self, message: str = "Stand") -> tuple[BackupResult, list[dict]]:
         """Keep a version through the real logger and its schema."""
         import io
 
@@ -828,7 +834,7 @@ class OwnFileUnderARefusedName(MirrorCase):
         if (self.folder / self.COMPOSED).read_bytes() != b"zusammengesetzt":
             self.skipTest("this file system takes both forms for one name")
 
-        files = self.keep_version()["files"]
+        files = described_files(self.keep_version())
 
         sizes = {path: record["size"] for path, record in files.items()}
         self.assertEqual(len(b"zusammengesetzt"), sizes[f"manuscripts/{self.COMPOSED}"])
@@ -958,7 +964,7 @@ class CloudPullTests(RemoteCase):
             "author",
             self.authorization,
             "use-remote",
-            expected_generation=status["remote"]["generation"],
+            expected_generation=cast(SyncHead, status["remote"])["generation"],
             expected_local_fingerprint=status["localFingerprint"],
         )
 

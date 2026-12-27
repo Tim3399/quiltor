@@ -5,9 +5,8 @@ from __future__ import annotations
 import contextlib
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
-from typing import Any
 
-from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backup_manifest import BackupContractError, SnapshotManifest
 from quiltor.application.backups.errors import (
     BackupGatewayError,
     BackupRestoreFailed,
@@ -51,7 +50,7 @@ class RemoteStock:
     """A server version ready to restore without the network: its manifest entry and the
     files the local history did not hold, each checked against the manifest."""
 
-    entry: dict[str, Any]
+    entry: SnapshotManifest
     blobs: dict[str, bytes]
     kind: str = ""
 
@@ -64,7 +63,7 @@ class RemoteStock:
             raise ApplicationUnavailable(params={"operation": "restore_remote"}) from None
 
 
-def pick_snapshot(available: list[dict[str, Any]], snapshot_id: str) -> dict[str, Any]:
+def pick_snapshot(available: list[SnapshotManifest], snapshot_id: str) -> SnapshotManifest:
     """The newest version whose id is or starts with `snapshot_id`; the newest of all without
     one."""
     if not available:
@@ -90,7 +89,7 @@ def remote_kind(
     remote: RemoteBackupGateway,
     history: SnapshotHistory,
     context: WorldBackupContext,
-    entry: dict[str, Any],
+    entry: SnapshotManifest,
     authorization: BackupAuthorization,
 ) -> str:
     """Who named this version, as the endpoint has it; "" where it says nothing (T-163).
@@ -98,7 +97,7 @@ def remote_kind(
     if not history.takes_label(entry):
         return ""
     try:
-        return remote.label(context, str(entry["id"]), authorization)
+        return remote.label(context, entry["id"], authorization)
     except (BackupServerAnswer, BackupServerFailed, BackupContractError, SyncGatewayFailure):
         return ""  # an endpoint without labels, none for this version, or not reached
 
@@ -125,7 +124,7 @@ class RemoteVersions:
     def kind(
         self,
         context: WorldBackupContext,
-        entry: dict[str, Any],
+        entry: SnapshotManifest,
         authorization: BackupAuthorization,
     ) -> str:
         return remote_kind(self._remote, self._history, context, entry, authorization)
@@ -136,7 +135,7 @@ class RemoteVersions:
         snapshot_id: str,
         authorization: BackupAuthorization | None,
         stock: RemoteStock | None,
-    ) -> tuple[dict[str, Any], Callable[[str], bytes], str]:
+    ) -> tuple[SnapshotManifest, Callable[[str], bytes], str]:
         """The version to restore and how to read its files: from `stock` without the
         network, else from the server. Who named it is only known from `stock`: the caller
         holds the application lock here, so it asks afterwards."""

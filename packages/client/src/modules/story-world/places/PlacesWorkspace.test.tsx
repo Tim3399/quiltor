@@ -877,6 +877,25 @@ describe("active expanded map chrome", () => {
     expect(container.querySelector(".place-map-chrome")).toHaveAttribute("data-map-id", map.id);
   });
 
+  it("starts the scale of a map that has none at one of the default unit", () => {
+    const changes: FigureState[] = [];
+    const { mapScale: _none, ...unscaled } = map;
+    render(
+      <ControlledPlaces
+        initialState={{ nodes: [unscaled], edges: [] }}
+        onChange={(next) => changes.push(next)}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Maßstab von Weltkarte" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Maßstab" }), {
+      target: { value: "50" },
+    });
+    expect(changes.at(-1)?.nodes[0].mapScale).toEqual({
+      unitsPer100px: 50,
+      unitLabel: "Einheiten",
+    });
+  });
+
   it("collapses to card controls and activates the map when expanded again", () => {
     const changes: FigureState[] = [];
     const { container } = render(
@@ -1241,12 +1260,23 @@ describe("measuring to a free point", () => {
     );
   });
 
-  it("forgets its points when measuring stops", () => {
+  it.each([
+    ["by Escape", () => fireEvent.keyDown(document, { key: "Escape" })],
+    [
+      "by the button in the toolbar",
+      () => fireEvent.click(screen.getByRole("button", { name: "Distanz messen" })),
+    ],
+    [
+      "by the button of the banner",
+      () => fireEvent.click(screen.getByRole("button", { name: "Distanz messen beenden" })),
+    ],
+  ])("forgets its points when measuring stops %s", (_, stop) => {
     render(<ControlledPlaces initialState={{ nodes: [map, pin], edges: [] }} onChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Distanz messen" }));
     fireEvent.click(screen.getByTestId("place-node-weltkarte"), { clientX: 100, clientY: 100 });
     fireEvent.click(screen.getByTestId("place-node-weltkarte"), { clientX: 400, clientY: 500 });
-    fireEvent.keyDown(document, { key: "Escape" });
+    expect(targeted()).toBeDefined();
+    stop();
     fireEvent.click(screen.getByRole("button", { name: "Distanz messen" }));
 
     expect(
@@ -1360,6 +1390,26 @@ describe("resizing a map with a scale", () => {
 });
 
 describe("applying a measured scale", () => {
+  it("shows only the stretch that sets the scale, not the nearest distances", () => {
+    const at = (id: string, x: number) => ({ id, type: "ort" as const, name: id, x, y: 0 });
+    render(
+      <ControlledPlaces
+        initialState={{ nodes: [at("hafen", 0), at("markt", 400), at("kap", 900)], edges: [] }}
+        onChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Distanz messen" }));
+    expect(screen.getAllByTestId("distance-edge")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Auf der Karte messen" }));
+    expect(screen.queryAllByTestId("distance-edge")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Testfläche" }), { clientX: 0, clientY: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "Testfläche" }), {
+      clientX: 300,
+      clientY: 0,
+    });
+    expect(screen.getAllByTestId("distance-edge")).toHaveLength(1);
+  });
+
   it("returns to measuring distances, where the legend shows the new scale", () => {
     const onChange = vi.fn();
     render(

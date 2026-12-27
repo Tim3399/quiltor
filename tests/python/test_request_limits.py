@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import ipaddress
 import json
+import os
 import socket
 import threading
 import time
@@ -199,6 +200,10 @@ class HeaderDeadlineTests(LimitedServer):
 
 
 class WaitingConnectionTests(LimitedServer):
+    # The server for many accounts runs on Linux; on Windows it serves the machine's own user.
+    @unittest.skipIf(
+        os.name == "nt", "a socket shut down here does not wake its own wait on Windows"
+    )
     def test_connections_without_a_request_keep_nobody_out(self) -> None:
         for opened in (b"", b"GET /api/version HTTP/1.1\r\nX-Slow: 1\r\n"):
             with self.subTest(opened=opened):
@@ -349,12 +354,13 @@ class AnonymousShareTests(LimitedServer):
         self.hold_files()
         port = self.limited(**SMALL)
         httpd = self.limited_server
-        readers = [self.ask(port, "/") for _ in range(16)]
+        # These hold half of the threads before the others ask: of sixteen at once any eight could.
+        holding = [self.ask(port, "/") for _ in range(8)]
         self.eventually(
             lambda: httpd.anonymous_requests._held.get("anonymous") == 8, "not half of them"
         )
         cookie = {"Cookie": f"{SESSION_COOKIE}={self.login('alice')}"}
-        refused = readers[8:]
+        refused = [self.ask(port, "/") for _ in range(8)]
         # The refused ones ask again and again.
         for _ in range(3):
             for reader in refused:
@@ -363,7 +369,7 @@ class AnonymousShareTests(LimitedServer):
             self.assertEqual(self.get(port, "/api/worlds", cookie)[0], 200)
             self.threads_held(8)
             refused = [self.ask(port, "/") for _ in range(8)]
-        self.assertEqual(httpd.anonymous_requests._held.get("anonymous"), 8)
+        self.assertEqual(httpd.anonymous_requests._held.get("anonymous"), len(holding))
 
 
 class SharedThreadsTests(LimitedServer):

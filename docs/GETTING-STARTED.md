@@ -58,6 +58,14 @@ check the complete project state before you choose.
 The assistant does not write or revise novel prose. Standard analyses consider chapters
 in the book. Set-aside chapters can be selected explicitly; deleted chapters are excluded.
 
+## Let the writing garden grow
+
+On every day you write at least 100 words, something grows in your writing garden. From the first
+such day on, it stands small below the list of chapters. To open it large, click it, or choose
+**More actions → Writing garden** or **Search & commands**. After two days without writing the
+garden rests, and the next word wakes it. What has grown stays. **Change the daily minimum** sets
+how many words a day needs.
+
 ## Keep drafts and get deleted things back
 
 **Remove from book** sets a chapter aside. Its text, notes and references are kept.

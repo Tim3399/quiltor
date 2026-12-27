@@ -91,10 +91,32 @@ export function wireEnum<const T extends readonly string[]>(
   return value as T[number];
 }
 
+type WireCheck<T> = (value: unknown, path: string) => T;
+
+/** `wireString` with these limits, as a check to hand on. */
+export function stringOf(options: Parameters<typeof wireString>[2]): WireCheck<string> {
+  return (value, path) => wireString(value, path, options);
+}
+
+/** `wireNumber` with these limits, as a check to hand on. */
+export function numberOf(options: Parameters<typeof wireNumber>[2]): WireCheck<number> {
+  return (value, path) => wireNumber(value, path, options);
+}
+
+/** `wireInteger` with these limits, as a check to hand on. */
+export function integerOf(options: Parameters<typeof wireInteger>[2]): WireCheck<number> {
+  return (value, path) => wireInteger(value, path, options);
+}
+
+/** `wireEnum` with these values, as a check to hand on. */
+export function oneOf<const T extends readonly string[]>(values: T): WireCheck<T[number]> {
+  return (value, path) => wireEnum(value, values, path);
+}
+
 export function optional(
   record: WireRecord,
   key: string,
-  validate: (value: unknown, path: string) => unknown,
+  validate: WireCheck<unknown>,
   path: string,
 ): void {
   if (record[key] !== undefined) validate(record[key], `${path}.${key}`);

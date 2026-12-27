@@ -624,6 +624,10 @@ class StorageTest(unittest.TestCase):
             "zeichenAktiv": ["…"],
             "writingGoal": {"wordTarget": 80000, "dueDate": "2026-12-31"},
             "writingDays": {"2026-09-18": 412, "2026-09-19": -35},
+            "writingGarden": {
+                "minimums": [{"from": "2026-09-19", "words": 250}],
+                "keptDays": ["2026-09-19"],
+            },
             "future": True,
         }
         figures_input = {
@@ -699,7 +703,7 @@ class StorageTest(unittest.TestCase):
         figures = story_world.load()
         self.assertEqual(manuscript["chapters"][0]["mood"], "still")
         self.assertEqual(manuscript["chapters"][0]["wordTarget"], 2000)
-        for field in ("writingGoal", "writingDays"):
+        for field in ("writingGoal", "writingDays", "writingGarden"):
             self.assertEqual(manuscript[field], manuscript_input[field])
         self.assertEqual(
             manuscript["bookLayout"],

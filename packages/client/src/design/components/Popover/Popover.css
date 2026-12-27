@@ -29,6 +29,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  /* A safety net for large text, where the fixed rows alone may outgrow the sheet. */
   overflow: auto;
   overscroll-behavior: contain;
   padding: var(--spacing-regular-tight);

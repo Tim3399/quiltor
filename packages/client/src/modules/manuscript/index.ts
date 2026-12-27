@@ -7,6 +7,7 @@ export {
 } from "./binder/manuscriptTree";
 export type { BookLayoutSettings } from "./bookLayout";
 export { DEFAULT_BOOK_LAYOUT } from "./bookLayout";
+export { duePlan } from "./dueDate";
 export { markedSegments, normalizeMarks } from "./marks";
 export {
   addDeterministicMentions,
@@ -23,10 +24,10 @@ export type {
 } from "./model";
 export { textSearchRanges } from "./search";
 export { standardPages, wordCount } from "./wordCount";
-export { duePlan } from "./dueDate";
-export { wordsWrittenOn } from "./writingDays";
-export { bookWordCount } from "./writingGoals";
 export type { ManuscriptEditorSessionState } from "./workspaceTypes";
+export { wordsWrittenOn } from "./writingDays";
+export { gardenOf } from "./writingGarden";
+export { bookWordCount } from "./writingGoals";
 
 /** For `apps/design-gallery` only; loaded on demand so no part of it reaches the application. */
 export const loadWritingStyleScene = () => import("./WritingStyleScene");

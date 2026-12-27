@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext, suppress
-from dataclasses import replace
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
-from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backup_manifest import BackupContractError, SnapshotManifest, SyncHead
 from quiltor.application.backups import (
     BackupAuthorization,
     BackupEndpointNotConfigured,
@@ -21,6 +20,7 @@ from quiltor.application.backups import (
     WorldBackupContext,
 )
 from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES, remote_kind
+from quiltor.application.backups.types import RemoteAccount
 from quiltor.application.document_wire_v1 import (
     DocumentKind,
     InvalidDocumentWireV1,
@@ -34,9 +34,17 @@ from quiltor.application.synchronization.errors import (
     SyncRequestInvalid,
 )
 from quiltor.application.synchronization.ports import SyncStateStore
+from quiltor.application.synchronization.types import (
+    PendingPush,
+    SavedSync,
+    SyncAnswer,
+    SyncPreview,
+    SyncState,
+    SyncWarning,
+)
 from quiltor.application.worlds import WorldRepository
 from quiltor.domain.canonical_json import canonical_digest
-from quiltor.domain.json_values import as_object
+from quiltor.domain.json_values import JsonObject, as_object
 
 # The caller's lock around the active world, such as the HTTP host's `threading.RLock`.
 type LocalLock = AbstractContextManager[object]
@@ -44,6 +52,20 @@ type LocalLock = AbstractContextManager[object]
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+@dataclass(frozen=True)
+class _Comparison:
+    """The world beside the server. `local` is the fingerprint of the world, `saved` what was
+    noted at the last synchronization."""
+
+    context: WorldBackupContext
+    local: str
+    account: RemoteAccount
+    account_id: str
+    head: SyncHead
+    saved: SavedSync | None
+    state: SyncState
 
 
 class SynchronizationUseCases:
@@ -105,10 +127,22 @@ class SynchronizationUseCases:
             title=opened.summary.title,
         )
 
-    @staticmethod
-    def _same_endpoint(original: WorldBackupContext, current: WorldBackupContext) -> None:
-        if original.endpoint_url != current.endpoint_url:
-            raise SyncConflict(params={"reason": "configuration_changed"})
+    def _saved_state(self, context: WorldBackupContext, account_id: str) -> SavedSync | None:
+        return self._state.load(context.root.name, context.endpoint_url, account_id)
+
+    def _save_state(self, context: WorldBackupContext, account_id: str, state: SavedSync) -> None:
+        self._state.save(context.root.name, context.endpoint_url, account_id, state)
+
+    @contextmanager
+    def _current(
+        self, context: WorldBackupContext, owner_sub: str, local_lock: LocalLock | None
+    ) -> Generator[WorldBackupContext]:
+        """The world as it is now, under the local lock; its server must still be the same."""
+        with self._locked(local_lock):
+            current = self._current_context(context, owner_sub)
+            if context.endpoint_url != current.endpoint_url:
+                raise SyncConflict(params={"reason": "configuration_changed"})
+            yield current
 
     def _preserve_local_conflict(self, context: WorldBackupContext) -> None:
         self._history.commit(
@@ -174,7 +208,7 @@ class SynchronizationUseCases:
         return RemovedImages(removed)
 
     @staticmethod
-    def _account_id(account: dict[str, Any], owner_sub: str) -> str:
+    def _account_id(account: Mapping[str, object], owner_sub: str) -> str:
         del owner_sub
         value = account.get("accountId")
         if not isinstance(value, str) or not value:
@@ -183,7 +217,7 @@ class SynchronizationUseCases:
 
     def _remote_context(
         self, context: WorldBackupContext, authorization: BackupAuthorization, owner_sub: str
-    ) -> tuple[dict[str, Any], str, dict[str, Any]]:
+    ) -> tuple[RemoteAccount, str, SyncHead]:
         if not context.endpoint_url:
             raise BackupEndpointNotConfigured()
         account = self._remote.account(context.endpoint_url, authorization)
@@ -195,11 +229,11 @@ class SynchronizationUseCases:
         self,
         context: WorldBackupContext,
         account_id: str,
-        head: dict[str, Any],
-        saved: dict[str, Any] | None,
+        head: SyncHead,
+        saved: SavedSync | None,
         owner_sub: str,
         local_lock: LocalLock | None,
-    ) -> dict[str, Any] | None:
+    ) -> SavedSync | None:
         if not saved:
             return saved
         pending_pull = as_object(saved.get("pendingPull"))
@@ -215,9 +249,7 @@ class SynchronizationUseCases:
                 and isinstance(target_fingerprint, str)
                 and previous_revisions is not None
             ):
-                with self._locked(local_lock):
-                    current = self._current_context(context, owner_sub)
-                    self._same_endpoint(context, current)
+                with self._current(context, owner_sub, local_lock) as current:
                     current_fingerprint = self.fingerprint(current)
                     if current_fingerprint != target_fingerprint:
                         return saved
@@ -233,18 +265,16 @@ class SynchronizationUseCases:
                             context.root.name, owner_sub, previous_revisions
                         )
                     completed = self._baseline(head, current_fingerprint, last_synced_at=_now())
-                    self._state.save(context.root.name, context.endpoint_url, account_id, completed)
+                    self._save_state(context, account_id, completed)
                 return completed
         pending = as_object(saved.get("pending"))
         if pending is not None and head.get("snapshotId") == pending.get("snapshotId"):
             fingerprint = pending.get("fingerprint")
             if isinstance(fingerprint, str):
-                with self._locked(local_lock):
-                    current = self._current_context(context, owner_sub)
-                    self._same_endpoint(context, current)
+                with self._current(context, owner_sub, local_lock) as current:
                     self.fingerprint(current)
                     completed = self._baseline(head, fingerprint, last_synced_at=_now())
-                    self._state.save(context.root.name, context.endpoint_url, account_id, completed)
+                    self._save_state(context, account_id, completed)
                 return completed
         return saved
 
@@ -255,7 +285,7 @@ class SynchronizationUseCases:
         authorization: BackupAuthorization,
         *,
         local_lock: LocalLock | None = None,
-    ) -> dict[str, Any]:
+    ) -> SyncAnswer:
         with self._sync_lock(context.root.name):
             return self._status(context, owner_sub, authorization, local_lock=local_lock)
 
@@ -266,11 +296,8 @@ class SynchronizationUseCases:
         authorization: BackupAuthorization,
         *,
         local_lock: LocalLock | None,
-    ) -> dict[str, Any]:
-        context, local, account, _account_id, head, saved, state = self._compared(
-            context, owner_sub, authorization, local_lock
-        )
-        return self._response(context, local, head, saved, state, account)
+    ) -> SyncAnswer:
+        return self._answer(self._compared(context, owner_sub, authorization, local_lock))
 
     def _compared(
         self,
@@ -278,40 +305,25 @@ class SynchronizationUseCases:
         owner_sub: str,
         authorization: BackupAuthorization,
         local_lock: LocalLock | None,
-    ) -> tuple[
-        WorldBackupContext,
-        str,
-        dict[str, Any],
-        str,
-        dict[str, Any],
-        dict[str, Any] | None,
-        str,
-    ]:
-        """The world beside the server: context, local fingerprint, account, its id, head, what
-        was saved of the last sync, and the state. A conflict keeps the local version first."""
+    ) -> _Comparison:
+        """A conflict keeps the local version first."""
         with self._locked(local_lock):
             context = self._current_context(context, owner_sub)
             local = self.fingerprint(context)
         account, account_id, head = self._remote_context(context, authorization, owner_sub)
-        with self._locked(local_lock):
-            current = self._current_context(context, owner_sub)
-            self._same_endpoint(context, current)
-            context = current
+        with self._current(context, owner_sub, local_lock) as context:
             local = self.fingerprint(context)
-        saved = self._state.load(context.root.name, context.endpoint_url, account_id)
+        saved = self._saved_state(context, account_id)
         saved = self._acknowledge_pending(context, account_id, head, saved, owner_sub, local_lock)
         state = self._classify(local, head, saved)
         if state == "conflict":
-            with self._locked(local_lock):
-                current = self._current_context(context, owner_sub)
-                self._same_endpoint(context, current)
-                self._preserve_local_conflict(current)
-                context = current
-                local = self.fingerprint(current)
-        return context, local, account, account_id, head, saved, state
+            with self._current(context, owner_sub, local_lock) as context:
+                self._preserve_local_conflict(context)
+                local = self.fingerprint(context)
+        return _Comparison(context, local, account, account_id, head, saved, state)
 
     @staticmethod
-    def _classify(local: str, head: dict[str, Any], saved: dict[str, Any] | None) -> str:
+    def _classify(local: str, head: SyncHead, saved: SavedSync | None) -> SyncState:
         if saved is None or type(saved.get("baseGeneration")) is not int:
             return "local-pending" if head["snapshotId"] is None else "unlinked"
         local_changed = local != saved.get("baseFingerprint")
@@ -327,37 +339,39 @@ class SynchronizationUseCases:
         return "synced"
 
     @staticmethod
-    def _response(
-        context: WorldBackupContext,
-        local: str,
-        head: dict[str, Any],
-        saved: dict[str, Any] | None,
-        state: str,
-        account: dict[str, Any],
+    def _answer(
+        compared: _Comparison,
         *,
+        refused_with: Mapping[str, object] | None = None,
         reload_required: bool | None = None,
         local_snapshot_id: str | None = None,
-    ) -> dict[str, Any]:
-        result: dict[str, Any] = {
+        warnings: Sequence[SyncWarning] = (),
+    ) -> SyncAnswer:
+        """`refused_with`: the head a server sent with its refusal, unchecked, in place of the
+        one the comparison read."""
+        saved = compared.saved
+        result: SyncAnswer = {
             "ok": True,
             "configured": True,
-            "endpoint": context.endpoint_url,
+            "endpoint": compared.context.endpoint_url,
             "mode": "manual",
-            "state": state,
-            "localFingerprint": local,
+            "state": compared.state,
+            "localFingerprint": compared.local,
             "baseGeneration": saved.get("baseGeneration") if saved else None,
-            "remote": head,
+            "remote": compared.head if refused_with is None else refused_with,
             "lastSyncedAt": saved.get("lastSyncedAt") if saved else None,
-            "account": account,
+            "account": compared.account,
         }
         if reload_required is not None:
             result["reloadRequired"] = reload_required
         if local_snapshot_id is not None:
             result["localSnapshotId"] = local_snapshot_id
+        if warnings:
+            result["warnings"] = list(warnings)
         return result
 
     @staticmethod
-    def _baseline(head: dict[str, Any], fingerprint: str, *, last_synced_at: str) -> dict[str, Any]:
+    def _baseline(head: SyncHead, fingerprint: str, *, last_synced_at: str) -> SavedSync:
         return {
             "baseGeneration": head["generation"],
             "baseSnapshotId": head["snapshotId"],
@@ -375,7 +389,7 @@ class SynchronizationUseCases:
         expected_generation: int | None = None,
         expected_local_fingerprint: str = "",
         local_lock: LocalLock | None = None,
-    ) -> dict[str, Any]:
+    ) -> SyncAnswer:
         with self._sync_lock(context.root.name):
             return self._synchronize(
                 context,
@@ -397,100 +411,58 @@ class SynchronizationUseCases:
         expected_generation: int | None,
         expected_local_fingerprint: str,
         local_lock: LocalLock | None,
-    ) -> dict[str, Any]:
+    ) -> SyncAnswer:
         if action not in {"sync", "keep-local", "use-remote"}:
             raise SyncRequestInvalid(params={"field": "action"})
-        context, local, account, account_id, head, saved, state = self._compared(
-            context, owner_sub, authorization, local_lock
-        )
+        compared = self._compared(context, owner_sub, authorization, local_lock)
+        head = compared.head
 
-        if action in {"keep-local", "use-remote"}:
+        if action != "sync":
             expected_generation = self._resolution_generation(expected_generation)
-            if expected_generation != head["generation"] or expected_local_fingerprint != local:
+            if (
+                expected_generation != head["generation"]
+                or expected_local_fingerprint != compared.local
+            ):
                 raise SyncConflict(
-                    params={"head": head, "localFingerprint": local, "reason": "stale_resolution"}
+                    params={
+                        "head": head,
+                        "localFingerprint": compared.local,
+                        "reason": "stale_resolution",
+                    }
                 )
+        elif compared.state in {"synced", "conflict", "unlinked"}:
+            return self._answer(compared, reload_required=False)
 
-        if action == "sync":
-            if state in {"synced", "conflict", "unlinked"}:
-                return self._response(
-                    context, local, head, saved, state, account, reload_required=False
-                )
-            if state == "remote-pending":
-                return self._pull(
-                    context,
-                    owner_sub,
-                    authorization,
-                    account,
-                    account_id,
-                    head,
-                    local,
-                    local_lock,
-                    clean=True,
-                )
-            publish_generation = int(head["generation"])
-        elif action == "use-remote":
-            if head["snapshotId"] is None:
-                raise SyncConflict(params={"head": head, "reason": "remote_empty"})
-            return self._pull(
-                context,
-                owner_sub,
-                authorization,
-                account,
-                account_id,
-                head,
-                local,
-                local_lock,
-            )
-        else:
-            publish_generation = self._resolution_generation(expected_generation)
+        clean = action == "sync" and compared.state == "remote-pending"
+        if clean or action == "use-remote":
+            return self._pull(compared, owner_sub, authorization, local_lock, clean=clean)
 
-        if account["access"] != "read-write":
+        if compared.account["access"] != "read-write":
             raise SyncGatewayFailure("cloud.read_only", status=403)
         try:
-            return self._publish(
-                context,
-                authorization,
-                account,
-                account_id,
-                head,
-                local,
-                publish_generation,
-                owner_sub,
-                local_lock,
-            )
+            return self._publish(compared, owner_sub, authorization, local_lock)
         except SyncGatewayFailure as exc:
             if action != "sync" or exc.code != "sync.conflict" or exc.head is None:
                 raise
-            current_saved = self._state.load(context.root.name, context.endpoint_url, account_id)
-            return self._response(
-                context,
-                local,
-                exc.head,
-                current_saved,
-                "conflict",
-                account,
+            saved = self._saved_state(compared.context, compared.account_id)
+            return self._answer(
+                replace(compared, saved=saved, state="conflict"),
+                refused_with=exc.head,
                 reload_required=False,
             )
 
     def _publish(
         self,
-        context: WorldBackupContext,
-        authorization: BackupAuthorization,
-        account: dict[str, Any],
-        account_id: str,
-        head: dict[str, Any],
-        local: str,
-        expected_generation: int,
+        compared: _Comparison,
         owner_sub: str,
+        authorization: BackupAuthorization,
         local_lock: LocalLock | None,
-    ) -> dict[str, Any]:
-        with self._locked(local_lock):
-            current = self._current_context(context, owner_sub)
-            self._same_endpoint(context, current)
-            if self.fingerprint(current) != local:
+    ) -> SyncAnswer:
+        context, local, account_id = compared.context, compared.local, compared.account_id
+        expected_generation = compared.head["generation"]
+        with self._current(context, owner_sub, local_lock) as context:
+            if self.fingerprint(context) != local:
                 raise SyncConflict(params={"reason": "local_changed"})
-            context = current
             self._history.commit(
                 context, "Cloud sync", push=False, authorization=None, kind="cloud-sync"
             )
@@ -504,60 +476,46 @@ class SynchronizationUseCases:
             if isinstance(exc.__cause__, SyncGatewayFailure):
                 raise exc.__cause__ from exc
             raise
-        pending = {
+        pending: PendingPush = {
             "expectedGeneration": expected_generation,
             "snapshotId": snapshot_id,
             "fingerprint": local,
         }
-        with self._locked(local_lock):
-            current = self._current_context(context, owner_sub)
-            self._same_endpoint(context, current)
+        with self._current(context, owner_sub, local_lock) as current:
             if self.fingerprint(current) != local:
                 raise SyncConflict(params={"reason": "local_changed"})
-            saved = self._state.load(context.root.name, context.endpoint_url, account_id) or {}
-            self._state.save(
-                context.root.name, context.endpoint_url, account_id, {**saved, "pending": pending}
-            )
+            saved = self._saved_state(context, account_id) or {}
+            self._save_state(context, account_id, {**saved, "pending": pending})
         updated = self._remote.compare_and_set_head(
             context, expected_generation, snapshot_id, authorization
         )
-        baseline = self._baseline(updated, local, last_synced_at=_now())
-        warnings: list[str] = []
-        if transfer_warning is not None:
-            warnings.append("sync.state_not_saved")
-        with self._locked(local_lock):
-            current = self._current_context(context, owner_sub)
-            self._same_endpoint(context, current)
+        noted: SavedSync | None = self._baseline(updated, local, last_synced_at=_now())
+        with self._current(context, owner_sub, local_lock) as current:
             current_fingerprint = self.fingerprint(current)
             try:
-                self._state.save(context.root.name, context.endpoint_url, account_id, baseline)
-                baseline_saved = True
+                self._save_state(context, account_id, noted)
             except OSError:
-                baseline_saved = False
-                if "sync.state_not_saved" not in warnings:
-                    warnings.append("sync.state_not_saved")
-        state = (
-            ("synced" if current_fingerprint == local else "local-pending")
-            if baseline_saved
-            else "unlinked"
-        )
-        response = self._response(
-            current,
-            current_fingerprint,
-            updated,
-            baseline if baseline_saved else None,
-            state,
-            account,
+                noted = None
+        state: SyncState = "synced" if current_fingerprint == local else "local-pending"
+        return self._answer(
+            replace(
+                compared,
+                context=current,
+                local=current_fingerprint,
+                head=updated,
+                saved=noted,
+                state="unlinked" if noted is None else state,
+            ),
             reload_required=False,
             local_snapshot_id=snapshot_id,
+            warnings=["sync.state_not_saved"]
+            if noted is None or transfer_warning is not None
+            else [],
         )
-        if warnings:
-            response["warnings"] = warnings
-        return response
 
     def _head_snapshot(
-        self, context: WorldBackupContext, head: dict[str, Any], authorization: BackupAuthorization
-    ) -> tuple[str, dict[str, Any]]:
+        self, context: WorldBackupContext, head: SyncHead, authorization: BackupAuthorization
+    ) -> tuple[str, SnapshotManifest]:
         """The id and the manifest of the snapshot the server's head names."""
         snapshot_id = head.get("snapshotId")
         if not isinstance(snapshot_id, str):
@@ -570,18 +528,15 @@ class SynchronizationUseCases:
 
     def _pull(
         self,
-        context: WorldBackupContext,
+        compared: _Comparison,
         owner_sub: str,
         authorization: BackupAuthorization,
-        account: dict[str, Any],
-        account_id: str,
-        head: dict[str, Any],
-        expected_local: str,
         local_lock: LocalLock | None,
         *,
-        clean: bool = False,
-    ) -> dict[str, Any]:
+        clean: bool,
+    ) -> SyncAnswer:
         """`clean`: this device had no change of its own, so nothing older comes back."""
+        context, head, account_id = compared.context, compared.head, compared.account_id
         snapshot_id, entry = self._head_snapshot(context, head, authorization)
         _documents, cached_blobs, target_fingerprint = self._validated_remote_documents(
             context, entry, authorization
@@ -592,14 +547,11 @@ class SynchronizationUseCases:
         current_head = self._remote.sync_head(context, authorization)
         if current_head != head:
             raise SyncConflict(params={"head": current_head, "reason": "remote_changed"})
-        with self._locked(local_lock):
-            current = self._current_context(context, owner_sub)
-            self._same_endpoint(context, current)
-            if self.fingerprint(current) != expected_local:
+        with self._current(context, owner_sub, local_lock) as context:
+            if self.fingerprint(context) != compared.local:
                 raise SyncConflict(params={"reason": "local_changed"})
-            context = current
             previous_revisions = self._documents.revision_checkpoint(context.database)
-            safety_entry: dict[str, Any] | None = None
+            safety_entry: SnapshotManifest | None = None
             if self._documents.exists(context.database):
                 self._history.commit(
                     context,
@@ -612,11 +564,9 @@ class SynchronizationUseCases:
                 safety_entry = safety_entries[-1] if safety_entries else None
             if safety_entry is None:
                 raise SyncGatewayFailure("sync.safety_snapshot_failed", status=502)
-            saved_before = (
-                self._state.load(context.root.name, context.endpoint_url, account_id) or {}
-            )
+            saved_before = self._saved_state(context, account_id) or {}
             restore_id = uuid.uuid4().hex
-            pending_state = {
+            pending_state: SavedSync = {
                 **saved_before,
                 "pendingPull": {
                     "restoreId": restore_id,
@@ -627,7 +577,8 @@ class SynchronizationUseCases:
                     "previousRevisions": previous_revisions,
                 },
             }
-            self._state.save(context.root.name, context.endpoint_url, account_id, pending_state)
+            self._save_state(context, account_id, pending_state)
+            restored_context = replace(context, title=str(entry.get("title", context.title)))
             # The ledger's first run needs the state before the pull (T-438).
             with suppress(Exception):  # derived files never block a pull
                 self._worlds.adopt_mirrors(context.root.name)
@@ -650,99 +601,88 @@ class SynchronizationUseCases:
                 )
                 self._history.adopt_label(context, entry, kind)
                 self._refresh_mirrors(context)
-                restored_context = replace(context, title=str(entry.get("title", context.title)))
-                local = self.fingerprint(restored_context)
-                if local != target_fingerprint:
+                if self.fingerprint(restored_context) != target_fingerprint:
                     raise ValueError("Restored cloud content did not match staged content.")
             except Exception:
-                try:
-                    written = self._worlds.is_restored(context.root.name, restore_id)
-                except Exception as unreadable:
-                    raise SyncGatewayFailure("sync.recovery_required", status=503) from unreadable
-                if not written:
-                    # Nothing was written: the world is what it was, or what somebody changed
-                    # it to meanwhile. A way back would overwrite exactly that (T-436).
+                if self._undo_pull(
+                    context,
+                    owner_sub,
+                    restore_id,
+                    safety_entry,
+                    restored_context,
+                    target_fingerprint,
+                ):
                     with suppress(OSError):
-                        self._state.save(
-                            context.root.name, context.endpoint_url, account_id, saved_before
-                        )
+                        self._save_state(context, account_id, saved_before)
                     raise
-                try:
-                    # The way back raises the revisions as well: what the pull wrote in
-                    # between may have been loaded, and its numbers must not come again.
-                    self._history.restore(
-                        context,
-                        safety_entry,
-                        prepare=lambda staged: self._worlds.prepare_restore(
-                            staged,
-                            owner_sub,
-                            self._documents.revision_checkpoint(context.database),
-                            uuid.uuid4().hex,
-                            context.database,
-                        ),
-                        guard=lambda database: self._worlds.check_restore_target(
-                            database, owner_sub, None
-                        ),
-                    )
-                    self._refresh_mirrors(context)
-                except Exception as rollback_error:
-                    restored_context = replace(
-                        context, title=str(entry.get("title", context.title))
-                    )
-                    try:
-                        recovered_fingerprint = self.fingerprint(restored_context)
-                    except Exception as verification_error:
-                        raise SyncGatewayFailure(
-                            "sync.recovery_required", status=503
-                        ) from verification_error
-                    if recovered_fingerprint == target_fingerprint:
-                        response = self._response(
-                            restored_context,
-                            recovered_fingerprint,
-                            head,
-                            None,
-                            "unlinked",
-                            account,
-                            reload_required=True,
-                            local_snapshot_id=safety_entry["id"],
-                        )
-                        response["warnings"] = ["sync.state_not_saved"]
-                        return response
-                    raise SyncGatewayFailure(
-                        "sync.recovery_required", status=503
-                    ) from rollback_error
-                with suppress(OSError):
-                    self._state.save(
-                        context.root.name,
-                        context.endpoint_url,
-                        account_id,
-                        saved_before,
-                    )
-                raise
-        baseline = self._baseline(head, local, last_synced_at=_now())
-        warnings: list[str] = []
-        try:
-            with self._locked(local_lock):
-                self._state.save(context.root.name, context.endpoint_url, account_id, baseline)
-            response_state = "synced"
-            response_saved: dict[str, Any] | None = baseline
-        except OSError:
-            warnings.append("sync.state_not_saved")
-            response_state = "unlinked"
-            response_saved = None
-        response = self._response(
-            restored_context,
-            local,
-            head,
-            response_saved,
-            response_state,
-            account,
+                noted = None
+            else:
+                noted = self._baseline(head, target_fingerprint, last_synced_at=_now())
+        if noted is not None:
+            try:
+                with self._locked(local_lock):
+                    self._save_state(context, account_id, noted)
+            except OSError:
+                noted = None
+        return self._answer(
+            replace(
+                compared,
+                context=restored_context,
+                local=target_fingerprint,
+                saved=noted,
+                state="unlinked" if noted is None else "synced",
+            ),
             reload_required=True,
             local_snapshot_id=safety_entry["id"],
+            warnings=["sync.state_not_saved"] if noted is None else [],
         )
-        if warnings:
-            response["warnings"] = warnings
-        return response
+
+    def _undo_pull(
+        self,
+        context: WorldBackupContext,
+        owner_sub: str,
+        restore_id: str,
+        safety_entry: SnapshotManifest,
+        restored_context: WorldBackupContext,
+        target_fingerprint: str,
+    ) -> bool:
+        """Put back what a failed pull replaced. False when that failed too and the world holds
+        exactly what was pulled; raises when nobody can say what it holds."""
+        try:
+            written = self._worlds.is_restored(context.root.name, restore_id)
+        except Exception as unreadable:
+            raise SyncGatewayFailure("sync.recovery_required", status=503) from unreadable
+        if not written:
+            # Nothing was written: the world is what it was, or what somebody changed
+            # it to meanwhile. A way back would overwrite exactly that (T-436).
+            return True
+        try:
+            # The way back raises the revisions as well: what the pull wrote in
+            # between may have been loaded, and its numbers must not come again.
+            self._history.restore(
+                context,
+                safety_entry,
+                prepare=lambda staged: self._worlds.prepare_restore(
+                    staged,
+                    owner_sub,
+                    self._documents.revision_checkpoint(context.database),
+                    uuid.uuid4().hex,
+                    context.database,
+                ),
+                guard=lambda database: self._worlds.check_restore_target(database, owner_sub, None),
+            )
+            self._refresh_mirrors(context)
+        except Exception as rollback_error:
+            try:
+                pulled = self.fingerprint(restored_context) == target_fingerprint
+            except Exception as verification_error:
+                raise SyncGatewayFailure(
+                    "sync.recovery_required", status=503
+                ) from verification_error
+            if not pulled:
+                raise SyncGatewayFailure("sync.recovery_required", status=503) from rollback_error
+            return False
+        return True
 
     def _refresh_mirrors(self, context: WorldBackupContext) -> None:
         # Derived files; what fails here is written when the world is opened.
@@ -754,7 +694,7 @@ class SynchronizationUseCases:
         context: WorldBackupContext,
         owner_sub: str,
         authorization: BackupAuthorization,
-    ) -> dict[str, Any]:
+    ) -> SyncPreview:
         _account, _account_id, head = self._remote_context(context, authorization, owner_sub)
         snapshot_id, entry = self._head_snapshot(context, head, authorization)
         documents, _cached, _target = self._validated_remote_documents(
@@ -773,9 +713,9 @@ class SynchronizationUseCases:
     def _validated_remote_documents(
         self,
         context: WorldBackupContext,
-        entry: dict[str, Any],
+        entry: SnapshotManifest,
         authorization: BackupAuthorization,
-    ) -> tuple[dict[str, Any], dict[str, bytes], str]:
+    ) -> tuple[dict[str, JsonObject], dict[str, bytes], str]:
         """Materialize and validate an untrusted snapshot away from the active world."""
 
         cached_blobs: dict[str, bytes] = {}
@@ -812,7 +752,7 @@ class SynchronizationUseCases:
             # once a step changes document content (F-177-1).
             self._documents.migrate(temporary.database)
             kinds: tuple[DocumentKind, ...] = ("manuscript", "figures", "storyboards")
-            documents: dict[str, dict[str, Any]] = {
+            documents: dict[str, JsonObject] = {
                 kind: self._documents.load(kind, temporary.database) for kind in kinds
             }
             try:

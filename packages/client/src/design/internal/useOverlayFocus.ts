@@ -9,6 +9,26 @@ const focusableSelector =
 const inTabOrder = (element: HTMLElement) =>
   element.tabIndex >= 0 || (element.tagName === "SUMMARY" && !element.hasAttribute("tabindex"));
 
+/** Tab goes from one part of a date or time to the next before it leaves the field. */
+const hasTabStopsInside = (element: HTMLElement) =>
+  element.matches('input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"])');
+
+/**
+ * A stop at an end of the overlay for the Tab the browser is about to carry out. If the focus is
+ * on it afterwards, it goes on to `then`.
+ */
+function stopForThisTab(overlay: HTMLElement, atEnd: boolean, then: HTMLElement): HTMLElement {
+  const stop = document.createElement("span");
+  stop.tabIndex = 0;
+  if (atEnd) overlay.append(stop);
+  else overlay.prepend(stop);
+  setTimeout(() => {
+    if (document.activeElement === stop) then.focus();
+    stop.remove();
+  });
+  return stop;
+}
+
 /**
  * Per hidden element: how many open overlays hide it, and what it carried before the first
  * did. Counted, so that overlays may close in any order (T-495).
@@ -154,10 +174,21 @@ export function useOverlayFocus(
         ((event.shiftKey ? beyond.at(-1) : beyond[0]) ?? (event.shiftKey ? last : first))?.focus();
         return;
       }
+      const [edge, other] = event.shiftKey ? [first, last] : [last, first];
+      if (at === edge && hasTabStopsInside(edge)) {
+        // Only behind its last part does the focus reach the stop.
+        stopForThisTab(container.current, !event.shiftKey, other);
+        return;
+      }
       if (
         event.shiftKey &&
         (document.activeElement === first || document.activeElement === container.current)
       ) {
+        if (hasTabStopsInside(last)) {
+          // From behind the field the browser enters its last part; a script only the first.
+          stopForThisTab(container.current, true, last).focus();
+          return;
+        }
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {

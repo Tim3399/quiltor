@@ -116,6 +116,20 @@ def _send_unauthorized(handler, error: Exception, operation: str) -> None:
     handler.send_exception(BackupAuthorizationUnavailable(params={"operation": operation}))
 
 
+@contextmanager
+def _server_failures_answered(handler, app, event: str, operation: str) -> Iterator[None]:
+    """Answers what the backup server fails a request with: a refused sign-in asks for a new
+    one; its other faults arrive as an ApplicationError. Anything else is a defect or local
+    storage and goes to the server's own handler (T-537)."""
+    try:
+        yield
+    except BackupServerRefusedSignIn:
+        handler.send_exception(BackupAuthorizationUnavailable(params={"operation": operation}))
+    except ApplicationError as exc:
+        _observe_failure(app, event, exc)
+        handler.send_exception(exc)
+
+
 @get("/api/backup/remote", device_sync=True)
 def remote_worlds(handler, request: Request, app) -> None:
     """Deliberately not world-scoped: this is what a fresh install calls before
@@ -127,7 +141,9 @@ def remote_worlds(handler, request: Request, app) -> None:
         authorization = app.backup_authorization(endpoint, request.session)
     except (PermissionError, RuntimeError) as exc:
         return _send_unauthorized(handler, exc, "list_remote_worlds")
-    try:
+    with _server_failures_answered(
+        handler, app, "backup.remote_worlds_failed", "list_remote_worlds"
+    ):
         handler.send_json(
             {
                 "ok": True,
@@ -135,15 +151,6 @@ def remote_worlds(handler, request: Request, app) -> None:
                 "worlds": app.backups.list_remote_worlds(endpoint, authorization),
             }
         )
-    except BackupServerRefusedSignIn:
-        handler.send_exception(
-            BackupAuthorizationUnavailable(params={"operation": "list_remote_worlds"})
-        )
-    except ApplicationError as exc:
-        # The gateway turns what the backup server does wrong into an ApplicationError; anything
-        # else is a defect or local storage and goes to the server's own handler (T-537).
-        _observe_failure(app, "backup.remote_worlds_failed", exc)
-        handler.send_exception(exc)
 
 
 @save("/api/backup")
@@ -215,7 +222,7 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
     except (PermissionError, RuntimeError) as exc:
         return _send_unauthorized(handler, exc, "restore_remote")
     restored = []
-    try:
+    with _server_failures_answered(handler, app, "backup.remote_restore_failed", "restore_remote"):
         with app.lock:
             result = app.backups.restore_remote(
                 world_id,
@@ -230,14 +237,6 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
             app.backups.adopt_remote_label(context, entry, authorization, app.lock)
         app.forget_world_damage(world_id)
         handler.send_json(result)
-    except BackupServerRefusedSignIn:
-        handler.send_exception(
-            BackupAuthorizationUnavailable(params={"operation": "restore_remote"})
-        )
-    except ApplicationError as exc:
-        # As in remote_worlds: the backup server's faults arrive as an ApplicationError (T-537).
-        _observe_failure(app, "backup.remote_restore_failed", exc)
-        handler.send_exception(exc)
 
 
 @save("/api/backups/restore")
@@ -387,10 +386,7 @@ def restore_damaged(handler, request: Request, app) -> None:
         handler.send_json(result)
     except (FileNotFoundError, PermissionError) as exc:
         handler.send_exception(exc)
-    except ApplicationError as exc:
-        _observe_failure(app, "backup.damaged_restore_failed", exc)
-        handler.send_exception(exc)
-    except OSError as exc:
+    except (ApplicationError, OSError) as exc:
         _observe_failure(app, "backup.damaged_restore_failed", exc)
         handler.send_exception(exc)
     except BackupServerRefusedSignIn:

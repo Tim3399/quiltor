@@ -29,6 +29,7 @@ import {
   settledPlaces,
   useArrangementLock,
   useArrowKeyMoves,
+  useCornerFitOptions,
 } from "../graph";
 import type { ElementNote, ElementNoteTarget } from "../notes";
 import { type WorldReferenceCandidate, worldReferenceKey } from "../world-references";
@@ -53,6 +54,7 @@ import {
   groupNode,
   insertStoryboardNodeAtLayerFront,
   keepMeasuredFlowNodes,
+  liftHeightBounds,
   moveStoryboardNodeInLayer,
   moveStoryboardNodes,
   noteNode,
@@ -86,6 +88,14 @@ import "./StoryboardWorkspace.css";
  */
 const LIBRARY_COVERS_MAP_QUERY = "(max-width: 820px) and (max-height: 980px)";
 
+/* A fit keeps the cards clear of what floats over the board: the breadcrumbs above, the dock at
+   the left or below, the minimap (T-373). */
+const STORYBOARD_FIT_PADDING = {
+  top: "72px",
+  right: "16px",
+  bottom: "72px",
+  left: "72px",
+} as const;
 const NO_CARDS: ReadonlySet<string> = new Set();
 const only = (id: string): ReadonlySet<string> => new Set([id]);
 
@@ -172,6 +182,11 @@ function StoryboardWorkspaceInner({
   const [query, setQuery] = useState("");
   const [flowNodes, setFlowNodes] = useState<StoryboardFlowNode[]>([]);
   const flow = useRef<ReactFlowInstance<StoryboardFlowNode, Edge> | null>(null);
+  const cornerFitOptions = useCornerFitOptions();
+  const fitViewOptions = useMemo(
+    () => cornerFitOptions(STORYBOARD_FIT_PADDING),
+    [cornerFitOptions],
+  );
   const canvas = useRef<HTMLDivElement>(null);
   // Writable: changeFromLatest moves it ahead to the value it hands to onChange, so a second
   // synchronous change before the next commit builds on the first.
@@ -438,13 +453,13 @@ function StoryboardWorkspaceInner({
       if (!instance) return;
       const hasNodes = latestStateRef.current.nodes.some((node) => node.boardId === currentBoardId);
       if (hasNodes) {
-        void instance.fitView({ duration: 350, padding: 0.18 });
+        void instance.fitView(cornerFitOptions(STORYBOARD_FIT_PADDING, { duration: 350 }));
       } else {
         void instance.setViewport({ x: 0, y: 0, zoom: 1 }, { duration: 350 });
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [currentBoardId]);
+  }, [currentBoardId, cornerFitOptions]);
 
   useEffect(() => {
     // A new request id intentionally replays navigation even when the stable target id is equal.
@@ -461,7 +476,8 @@ function StoryboardWorkspaceInner({
         const instance = flow.current;
         if (!instance) return;
         const hasNodes = latestStateRef.current.nodes.some((node) => node.boardId === board.id);
-        if (hasNodes) void instance.fitView({ duration: 350, padding: 0.18 });
+        if (hasNodes)
+          void instance.fitView(cornerFitOptions(STORYBOARD_FIT_PADDING, { duration: 350 }));
         else void instance.setViewport({ x: 0, y: 0, zoom: 1 }, { duration: 350 });
       }, 0);
       return;
@@ -473,15 +489,22 @@ function StoryboardWorkspaceInner({
     setBoardTrail([node.boardId]);
     setSelection(only(node.id));
     setSelectedEdgeId(null);
-    window.setTimeout(
-      () =>
-        flow.current?.setCenter(node.x + (node.width ?? 0) / 2, node.y + (node.height ?? 0) / 2, {
-          zoom: 1,
-          duration: 350,
-        }),
-      0,
-    );
-  }, [targetId, targetRequestId]);
+    // As high as it is drawn: a card grown with its note is higher than stored. The cards of
+    // another board are drawn some frames after it opens (T-373).
+    const center = (framesLeft: number) => {
+      const drawn = flow.current?.getNode(node.id)?.measured?.height;
+      if (drawn === undefined && framesLeft > 0) {
+        window.requestAnimationFrame(() => center(framesLeft - 1));
+        return;
+      }
+      const height = drawn ?? node.height ?? 0;
+      flow.current?.setCenter(node.x + (node.width ?? 0) / 2, node.y + height / 2, {
+        zoom: 1,
+        duration: 350,
+      });
+    };
+    window.setTimeout(() => center(10), 0);
+  }, [targetId, targetRequestId, cornerFitOptions]);
 
   const positionAtCanvasCenter = useCallback(() => {
     const bounds = canvas.current?.getBoundingClientRect();
@@ -631,7 +654,7 @@ function StoryboardWorkspaceInner({
   const onNodesChange = useCallback(
     (reported: NodeChange<StoryboardFlowNode>[]) => {
       const { changes, byKeys } = trackArrowKeys(reported);
-      setFlowNodes((current) => applyNodeChanges(changes, current));
+      setFlowNodes((current) => liftHeightBounds(applyNodeChanges(changes, current), changes));
       const picked = changes.filter((change) => change.type === "select");
       if (picked.length > 0) {
         const known = new Set(latestStateRef.current.nodes.map((node) => node.id));
@@ -942,6 +965,7 @@ function StoryboardWorkspaceInner({
               defaultEdgeOptions={{ type: "smoothstep" }}
               aria-label={t("storyboardCanvasLabel")}
               fitView
+              fitViewOptions={fitViewOptions}
               minZoom={0.08}
               maxZoom={2.2}
               elevateNodesOnSelect={false}
@@ -1011,6 +1035,7 @@ function StoryboardWorkspaceInner({
               <GraphViewportChrome<StoryboardFlowNode>
                 minimapVisible={minimapVisible}
                 onMinimapVisibleChange={setMinimapVisible}
+                fitViewOptions={fitViewOptions}
                 interactive={interactive}
                 onInteractiveChange={setInteractive}
                 minimapProps={{

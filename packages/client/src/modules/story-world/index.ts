@@ -2,6 +2,8 @@ import "./StoryGraph.css";
 
 export { countBoardElements } from "./figures/figureCanvasModel";
 export { authoredFigureLabel } from "./figures/figureLabel";
+export { FIGURE_KIND_ICON, FIGURE_KINDS } from "./figures/figureTypes";
+export { PROFILE_FIELD_TEMPLATES } from "./figures/profileFields";
 export { kindLabel } from "./figures/relationships";
 export type {
   DamagedWorldSource,

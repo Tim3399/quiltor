@@ -7,7 +7,7 @@ import json
 import re
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, NotRequired, TypedDict
 
 from quiltor.application.document_wire_v1 import InvalidDocumentWireV1, encode_document_v1
 from quiltor.application.documents.ports import DocumentRepository
@@ -16,15 +16,66 @@ from quiltor.domain.json_values import as_object
 from quiltor.domain.manuscript import flatten_tree, structure_or_flat
 from quiltor.domain.white_space import trimmed_name, word_count
 
-PRESETS = ("editor", "normseite", "epub")
-WARNING_CODES = ("notes", "references", "folders", "excluded_chapters", "extensions")
+Preset = Literal["editor", "normseite", "epub"]
+WarningCode = Literal["notes", "references", "folders", "excluded_chapters", "extensions"]
+ExportFileName = Literal[
+    "Quiltor-Manuskript.docx", "Quiltor-Normseite.docx", "Quiltor-Manuskript.epub"
+]
+PRESETS: tuple[Preset, ...] = ("editor", "normseite", "epub")
+WARNING_CODES: tuple[WarningCode, ...] = (
+    "notes",
+    "references",
+    "folders",
+    "excluded_chapters",
+    "extensions",
+)
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 EPUB_MEDIA_TYPE = "application/epub+zip"
-FILE_NAMES = {
+FILE_NAMES: dict[Preset, ExportFileName] = {
     "editor": "Quiltor-Manuskript.docx",
     "normseite": "Quiltor-Normseite.docx",
     "epub": "Quiltor-Manuskript.epub",
 }
+
+
+class ExportedChapter(TypedDict):
+    id: str
+    title: str
+    words: int
+    excerpt: str
+
+
+class ExportCounts(TypedDict):
+    manuscriptChapters: int
+    manuscriptWords: int
+    exportedChapters: int
+    exportedWords: int
+
+
+class ExportWarning(TypedDict):
+    code: WarningCode
+    count: int
+
+
+class EpubMetadata(TypedDict):
+    title: str
+    author: str
+    language: str
+
+
+class ExportPreview(TypedDict):
+    """What the author approves before the export (contracts/application-api/manuscript-export
+    and manuscript-epub-export)."""
+
+    preset: Preset
+    revision: int
+    sourceSha256: str
+    fileName: ExportFileName
+    chapters: list[ExportedChapter]
+    counts: ExportCounts
+    warnings: list[ExportWarning]
+    # Only for the EPUB.
+    metadata: NotRequired[EpubMetadata]
 
 
 class InvalidExportRequest(InvalidApplicationInput):
@@ -51,7 +102,7 @@ class ExportWarningsUnacknowledged(InvalidApplicationInput):
     code = "manuscript_export.warnings_unacknowledged"
 
 
-def validate_preset(preset: object) -> str:
+def validate_preset(preset: object) -> Preset:
     if not isinstance(preset, str) or preset not in PRESETS:
         raise InvalidExportRequest("Unknown manuscript export preset.")
     return preset
@@ -62,14 +113,14 @@ class ManuscriptExportUseCases:
         self,
         documents: DocumentRepository,
         render: Callable[[list[dict[str, Any]], str], bytes],
-        render_epub: Callable[[list[dict[str, Any]], dict[str, str], str], bytes] | None = None,
+        render_epub: Callable[[list[dict[str, Any]], EpubMetadata, str], bytes] | None = None,
     ) -> None:
         self._documents = documents
         self._render = render
         self._render_epub = render_epub
 
     @staticmethod
-    def _epub_metadata(state: Mapping[str, object]) -> dict[str, str]:
+    def _epub_metadata(state: Mapping[str, object]) -> EpubMetadata:
         layout = as_object(state.get("bookLayout", {}))
         if layout is None:
             raise InvalidExportContent("The book metadata is invalid.")
@@ -92,8 +143,10 @@ class ManuscriptExportUseCases:
             "language": language,
         }
 
-    def _snapshot(self, database: Path, preset: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-        validate_preset(preset)
+    def _snapshot(
+        self, database: Path, requested: str
+    ) -> tuple[ExportPreview, list[dict[str, Any]]]:
+        preset = validate_preset(requested)
         state = self._documents.load("manuscript", database)
         revision = self._documents.revision("manuscript", database)
         try:
@@ -149,8 +202,9 @@ class ManuscriptExportUseCases:
             "importSource",
             "writingGoal",
             "writingDays",
+            "writingGarden",
         }
-        counts = {
+        counts: dict[WarningCode, int] = {
             "notes": sum(bool(chapter.get("note")) for chapter in chapters),
             "references": sum(
                 len(chapter.get("mentions", [])) + bool(chapter.get("storyTime"))
@@ -161,7 +215,7 @@ class ManuscriptExportUseCases:
             "extensions": len(state.keys() - known_manuscript)
             + sum(len(chapter.keys() - known_chapter) for chapter in chapters),
         }
-        preview: dict[str, Any] = {
+        preview: ExportPreview = {
             "preset": preset,
             "revision": revision,
             "sourceSha256": digest,
@@ -191,14 +245,14 @@ class ManuscriptExportUseCases:
             preview["metadata"] = self._epub_metadata(state)
         return preview, chapters
 
-    def _render_snapshot(self, preview: dict[str, Any], chapters: list[dict[str, Any]]) -> bytes:
-        if preview["preset"] == "epub":
+    def _render_snapshot(self, preview: ExportPreview, chapters: list[dict[str, Any]]) -> bytes:
+        if "metadata" in preview:
             if self._render_epub is None:
                 raise InvalidExportRequest("EPUB export is unavailable.")
             return self._render_epub(chapters, preview["metadata"], preview["sourceSha256"])
         return self._render(chapters, preview["preset"])
 
-    def preview(self, database: Path, preset: str) -> dict[str, Any]:
+    def preview(self, database: Path, preset: str) -> ExportPreview:
         preview, chapters = self._snapshot(database, preset)
         # Run the same bounded serializer before the author approves the preview.
         # No file, generated archive, or manuscript content is persisted here.

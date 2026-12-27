@@ -802,6 +802,8 @@ jobs:
         os: [macos-15, windows-2025]
     env:
       PYTHONPATH: src
+      # Where the desktop packages go; beside the checkout, which the suite reads.
+      DESKTOP_PYTHON: ${{ matrix.os == 'windows-2025' && '../desktop-venv/Scripts/python.exe' || '../desktop-venv/bin/python' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -832,63 +834,70 @@ jobs:
       - name: Install declared Python dependencies
         run: python -m pip install --quiet -e .
 
+      # The window first: a red one shows after minutes, the suite below takes an hour. The lock's
+      # packages go into an environment of their own, so the steps below run without pywebview as
+      # before. The same two commands as the release jobs, so the web view's packages are exactly
+      # what ships. Not a job of its own: macOS is at the limit of concurrent jobs
+      # (docs/quality/ci.md). Only when the desktop group is selected: the window costs minutes,
+      # and most changes do not reach it. workflow_contract.py holds the order.
+      - name: Install the desktop packages
+        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()
+        shell: bash
+        env:
+          LOCK: distribution/desktop/${{ runner.os == 'Windows' && 'windows' || 'macos' }}/direct/requirements.lock
+        run: |
+          python -m venv ../desktop-venv
+          "$DESKTOP_PYTHON" -m pip install --quiet --require-hashes --requirement distribution/python-build-bootstrap.lock
+          "$DESKTOP_PYTHON" -m pip install --quiet --require-hashes --no-build-isolation --requirement "$LOCK"
+
+      # The sealed desktop bridge (T-644, F-278s2-1) through pywebview's own dispatcher, with the
+      # pywebview of the lock above. The backend suite skips these tests, it has no pywebview;
+      # here the variable turns a skip into a failure. workflow_contract.py holds this step.
+      - name: Desktop bridge dispatcher
+        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()
+        env:
+          QUILTOR_TEST_REQUIRE_PYWEBVIEW: "1"
+        shell: bash
+        run: '"$DESKTOP_PYTHON" -m unittest discover -v -s tests/python -t tests/python -p test_desktop_bridge_page.py'
+
+      - name: Desktop window
+        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()
+        timeout-minutes: 15
+        shell: bash
+        run: '"$DESKTOP_PYTHON" tests/desktop/window_smoke.py'
+
       # Path separators, file locks and text encoding are where the three operating systems
-      # really differ -- and this application writes files.
+      # really differ -- and this application writes files. A red window must not hide it.
       - name: Backend suite
+        if: ${{ !cancelled() }}
         run: python -m unittest discover -s tests/python -t tests/python
 
       # The MLX repair of a package without RECORD (T-527) against the pip the MLX lock pins,
       # fetched from PyPI with its hash. Only on macOS, where MLX runs; the test fails, never
       # skips, when the venv does not end up with that pip.
       - name: MLX repair with the pip of the MLX lock
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !cancelled()
         env:
           QUILTOR_TEST_PIP_OF_THE_MLX_LOCK: "1"
         run: python -m unittest -v tests.python.test_mlx_payload.RealPipRepairTests
 
       # Formatting and clippy are platform independent and run once, on Linux.
       - name: Portable core
+        if: ${{ !cancelled() }}
         run: cargo --locked test --workspace --all-targets
 
-      # Last, because the lock replaces the packages the steps above installed. The same two
-      # commands as the release jobs, so the web view's packages are exactly what ships. Not a
-      # job of its own: macOS is at the limit of concurrent jobs (docs/quality/ci.md). Only when
-      # the desktop group is selected: the window costs minutes, and most changes do not reach it.
-      - name: Install the desktop packages
-        if: needs.plan.outputs.run_desktop == 'true'
-        shell: bash
-        env:
-          LOCK: distribution/desktop/${{ runner.os == 'Windows' && 'windows' || 'macos' }}/direct/requirements.lock
-        run: |
-          python -m pip install --quiet --require-hashes --requirement distribution/python-build-bootstrap.lock
-          python -m pip install --quiet --require-hashes --no-build-isolation --requirement "$LOCK"
-
-      # The sealed desktop bridge (T-644, F-278s2-1) through pywebview's own dispatcher, with the
-      # pywebview of the lock above. The backend suite skips these tests, it has no pywebview;
-      # here the variable turns a skip into a failure. workflow_contract.py holds this step.
-      - name: Desktop bridge dispatcher
-        if: needs.plan.outputs.run_desktop == 'true'
-        env:
-          QUILTOR_TEST_REQUIRE_PYWEBVIEW: "1"
-        run: python -m unittest discover -v -s tests/python -t tests/python -p test_desktop_bridge_page.py
-
-      - name: Desktop window
-        if: needs.plan.outputs.run_desktop == 'true'
-        timeout-minutes: 15
-        run: python tests/desktop/window_smoke.py
-
-      # The real WKWebView print (T-612) needs pyobjc, which only the desktop lock above brings, so
+      # The real WKWebView print (T-612) needs pyobjc, which only the desktop packages bring, so
       # the backend suite skips it. Here a skip can only mean that broke. The class is named: the
       # module's other classes skip on purpose, two of them because they can raise a system alert.
       - name: Concurrent WKWebView prints
-        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true'
+        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true' && !cancelled()
         timeout-minutes: 20
         shell: bash
         run: |
           set -euo pipefail
           log="$RUNNER_TEMP/wkwebview-prints.log"
           tests=tests.python.test_wkwebview_concurrent_prints.ConcurrentPrintTests
-          python -m unittest -v "$tests" 2>&1 | tee "$log"
+          "$DESKTOP_PYTHON" -m unittest -v "$tests" 2>&1 | tee "$log"
           node tools/dev/report-skips.mjs --fail-on-skip "$log" "$tests"
 
       # The only CI run of the tools tests on macOS and Windows (T-669); Linux runs them inside

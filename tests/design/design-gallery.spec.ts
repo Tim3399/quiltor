@@ -911,6 +911,37 @@ test("menu stress states stay scrollable, visible and keyboard reachable", async
   expect(resultIsVisible).toBe(true);
 });
 
+for (const theme of ["light", "dark"] as const) {
+  for (const forcedColors of ["none", "active"] as const) {
+    test(`a framed search field shows one focus ring (${theme}, forced colours ${forcedColors})`, async ({
+      page,
+    }) => {
+      await page.emulateMedia({ forcedColors });
+      await openStory(page, "CommandPalette/Default", theme);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      const input = page.locator(".ui-command-palette__input");
+      const rings = async () => ({
+        input: await input.evaluate((element) => getComputedStyle(element).outlineStyle),
+        frame: await page.locator(".ui-command-palette__search").evaluate((element) => {
+          const style = getComputedStyle(element);
+          return [style.outlineStyle, style.outlineWidth, style.borderTopWidth];
+        }),
+      });
+      const one = { input: "none", frame: ["solid", "1px", "1px"] };
+      // Focused by the dialog on opening, then by the keyboard and by the mouse.
+      await expect(input).toBeFocused();
+      expect(await rings()).toEqual(one);
+      await input.blur();
+      await input.click();
+      expect(await rings()).toEqual(one);
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      await expect(input).toBeFocused();
+      expect(await rings()).toEqual(one);
+    });
+  }
+}
+
 test("nested menus preserve arrow-key focus and viewport containment", async ({ page }) => {
   await openStory(page, "Menu/NestedSubmenu");
   const trigger = page.getByRole("menuitem", { name: "Verschieben nach" });

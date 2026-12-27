@@ -299,6 +299,12 @@ def _canonical_manuscript_wire_integers(payload: JsonObject) -> None:
     if days is not None:
         for day in days:
             _canonical_integer_field(days, day)
+    garden = as_object(payload.get("writingGarden"))
+    if garden is not None:
+        for item in as_array(garden.get("minimums")) or ():
+            minimum = as_object(item)
+            if minimum is not None:
+                _canonical_integer_field(minimum, "words", minimum=1)
     chapters = as_array(payload.get("chapters"))
     if chapters is not None:
         for item in chapters:

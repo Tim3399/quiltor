@@ -25,7 +25,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-import _isolation  # noqa: F401
+import _isolation
 
 from quiltor.infrastructure.platform.adapters import documents, no_follow
 from quiltor.infrastructure.platform.adapters.documents import write_atomically
@@ -82,6 +82,10 @@ class AtomicWriteTests(unittest.TestCase):
         # Resolved: the export resolves folders, and the temp folder may lie behind a link.
         self.base = Path(self.directory.name).resolve()
         self.base.chmod(0o755)
+        if IS_ROOT:
+            # The run's own temp folder is closed (T-571); the author has to pass through it.
+            for folder in (self.base.parent, Path(os.environ[_isolation.ROOT_VARIABLE])):
+                folder.chmod(folder.stat().st_mode | 0o011)
         self.adapter = self.base / "documents_under_test.py"
         shutil.copyfile(documents.__file__, self.adapter)
         self.adapter.chmod(0o644)

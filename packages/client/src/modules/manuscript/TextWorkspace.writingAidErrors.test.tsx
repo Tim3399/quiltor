@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApplicationGatewayError, type WritingAssistanceStatus } from "../../platform";
@@ -184,6 +184,11 @@ describe("TextWorkspace writing aid failures", () => {
     fireEvent.click(screen.getByRole("button", { name: "Welt" }));
     // The message can be read before the author goes to the text.
     expect(screen.getByText(/^Steht auf deiner Liste/)).toBeTruthy();
+    // "Kapitel" takes the marks of the writing aid along, also on a small screen.
+    fireEvent.click(screen.getByRole("radio", { name: "Kapitel" }));
+    await waitFor(() => expect(document.querySelector(".writing-issue")).toBeNull());
+    fireEvent.click(screen.getByRole("radio", { name: "Schreibhilfe" }));
+    await waitFor(() => expect(document.querySelector(".writing-issue")).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Im Text zeigen" }));
     await waitFor(() => expect(screen.queryByRole("tab", { name: "Stil" })).toBeNull());
 
@@ -191,6 +196,124 @@ describe("TextWorkspace writing aid failures", () => {
     fireEvent.click(mark());
     fireEvent.click(mark());
     expect(screen.queryByRole("tab", { name: "Stil" })).toBeNull();
+  });
+
+  it("shows the grammar marks again once the writing aid is left on the style section", async () => {
+    vi.spyOn(writingAssistanceApi, "status").mockResolvedValue({
+      ok: true,
+      installed: false,
+      stale: false,
+      version: "test",
+      grammar: {
+        supported: true,
+        unsupportedReason: "",
+        available: true,
+        installed: true,
+        running: false,
+        version: "6.6",
+        javaVersion: 17,
+        javaRequired: 17,
+        externalConfigured: false,
+        externalEnabled: false,
+        download: { url: "", checksum: "", license: "LGPL" },
+      },
+    });
+    vi.spyOn(writingAssistanceApi, "checkGrammar").mockResolvedValue({
+      ok: true,
+      locale: "de-DE",
+      issues: [
+        {
+          id: "i1",
+          from: 0,
+          to: 5,
+          ruleId: "SPELL",
+          category: "Rechtschreibung",
+          message: "Möglicher Fehler",
+          replacements: ["Hallo"],
+        },
+      ],
+    });
+    renderWritingAid({
+      manuscript: { ...manuscript, grammarMode: "automatic", styleWords: ["welt"] },
+      figures,
+      onChange: vi.fn(),
+      focus: false,
+      onFocus: vi.fn(),
+      inspectorOpen: true,
+    });
+    const marks = () =>
+      Array.from(document.querySelectorAll(".writing-issue"), (mark) => mark.textContent);
+    // The automatic check waits for a pause in the typing.
+    await waitFor(() => expect(marks()).toEqual(["Hallo"]), { timeout: 3000 });
+    fireEvent.click(screen.getByRole("tab", { name: "Stil" }));
+    await waitFor(() => expect(marks()).toEqual(["Welt"]));
+
+    fireEvent.click(screen.getByRole("radio", { name: "Kapitel" }));
+
+    await waitFor(() => expect(marks()).toEqual(["Hallo"]));
+  });
+
+  it("keeps the grammar marks on a small screen after a style section that found nothing", async () => {
+    vi.spyOn(writingAssistanceApi, "status").mockResolvedValue({
+      ok: true,
+      installed: false,
+      stale: false,
+      version: "test",
+      grammar: {
+        supported: true,
+        unsupportedReason: "",
+        available: true,
+        installed: true,
+        running: false,
+        version: "6.6",
+        javaVersion: 17,
+        javaRequired: 17,
+        externalConfigured: false,
+        externalEnabled: false,
+        download: { url: "", checksum: "", license: "LGPL" },
+      },
+    });
+    vi.spyOn(writingAssistanceApi, "checkGrammar").mockResolvedValue({
+      ok: true,
+      locale: "de-DE",
+      issues: [
+        {
+          id: "i1",
+          from: 0,
+          to: 5,
+          ruleId: "SPELL",
+          category: "Rechtschreibung",
+          message: "Möglicher Fehler",
+          replacements: ["Hallo"],
+        },
+      ],
+    });
+    function SmallScreen() {
+      const [open, setOpen] = useState(true);
+      return (
+        <TextWorkspace
+          manuscript={{ ...manuscript, grammarMode: "automatic" }}
+          figures={figures}
+          onChange={vi.fn()}
+          focus={false}
+          onFocus={vi.fn()}
+          viewportMode="compact"
+          inspectorOpen={open}
+          onInspectorOpen={setOpen}
+        />
+      );
+    }
+    render(<SmallScreen />, { wrapper: TestProviders });
+    fireEvent.click(await screen.findByRole("radio", { name: "Schreibhilfe" }));
+    const marks = () =>
+      Array.from(document.querySelectorAll(".writing-issue"), (mark) => mark.textContent);
+    // The automatic check waits for a pause in the typing.
+    await waitFor(() => expect(marks()).toEqual(["Hallo"]), { timeout: 3000 });
+    fireEvent.click(screen.getByRole("tab", { name: "Stil" }));
+    fireEvent.click(screen.getByRole("button", { name: "Details schließen" }));
+
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Stil" })).toBeNull());
+    expect(marks()).toEqual(["Hallo"]);
   });
 
   it("takes the style marks away with the column they belong to", async () => {
@@ -209,6 +332,62 @@ describe("TextWorkspace writing aid failures", () => {
     expect(view.container.querySelectorAll(".writing-issue")).toHaveLength(1);
     fireEvent.click(rendered.getByRole("radio", { name: "Kapitel" }));
     expect(view.container.querySelectorAll(".writing-issue")).toHaveLength(0);
+  });
+
+  it.each([
+    ["a closed column", { inspectorOpen: false, focus: false }],
+    ["focus mode", { inspectorOpen: true, focus: true }],
+  ])("takes the style marks away in %s", async (_name, away) => {
+    vi.spyOn(writingAssistanceApi, "status").mockRejectedValue(new TypeError("Failed to fetch"));
+    let change: (next: typeof away) => void = () => {};
+    function Wide() {
+      const [shown, setShown] = useState({ inspectorOpen: true, focus: false });
+      change = setShown;
+      return (
+        <TextWorkspace
+          manuscript={{ ...manuscript, styleWords: ["welt"] }}
+          figures={figures}
+          onChange={vi.fn()}
+          focus={shown.focus}
+          onFocus={vi.fn()}
+          viewportMode="wide"
+          inspectorOpen={shown.inspectorOpen}
+          onInspectorOpen={vi.fn()}
+        />
+      );
+    }
+    render(<Wide />, { wrapper: TestProviders });
+    fireEvent.click(await screen.findByRole("radio", { name: "Schreibhilfe" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Stil" }));
+    expect(document.querySelectorAll(".writing-issue")).toHaveLength(1);
+
+    act(() => change(away));
+
+    await waitFor(() => expect(document.querySelectorAll(".writing-issue")).toHaveLength(0));
+  });
+
+  it("leaves the focus where it is when a finding is pressed in the list", async () => {
+    vi.spyOn(writingAssistanceApi, "status").mockRejectedValue(new TypeError("Failed to fetch"));
+    const view = renderWritingAid({
+      manuscript: { ...manuscript, styleWords: ["welt"] },
+      figures,
+      onChange: vi.fn(),
+      focus: false,
+      onFocus: vi.fn(),
+      viewportMode: "wide",
+      inspectorOpen: true,
+    });
+    const rendered = within(view.container);
+    fireEvent.click(rendered.getByRole("tab", { name: "Stil" }));
+    const row = rendered.getByRole("button", { name: "Welt" });
+    row.focus();
+
+    fireEvent.click(row);
+    // The place is shown in the next frame.
+    await act(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+
+    expect(document.activeElement).not.toBe(rendered.getByLabelText("Kapiteltext"));
+    expect(document.activeElement).toBe(row);
   });
 
   it("does not lead from a finding into an old version", async () => {

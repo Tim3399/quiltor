@@ -208,3 +208,83 @@ describe("the number fields of the book layout", () => {
     expect(stored()).toEqual(layout);
   });
 });
+
+describe("every field of the book layout", () => {
+  // Every field can be used here: a page of its own size, with chapter and page numbers.
+  const layout: BookLayoutSettings = {
+    ...resolveBookLayout(),
+    pageFormat: "custom",
+    chapterNumber: true,
+  };
+  const fields: [string, string, string | number | boolean][] = [
+    ["bookTitle", "Buchtitel", "Nordlicht"],
+    ["subtitle", "Untertitel", "Ein Roman"],
+    ["author", "Autor:in", "Mara"],
+    ["series", "Reihe", "Küste"],
+    ["volume", "Band", "2"],
+    ["showNovelLabel", "Bezeichnung „Roman“ anzeigen", false],
+    ["showVersion", "Manuskriptfassung anzeigen", false],
+    ["showDate", "Datum anzeigen", false],
+    ["pageWidthMm", "Seitenbreite (mm)", 160],
+    ["pageHeightMm", "Seitenhöhe (mm)", 230],
+    ["marginInnerMm", "Innenrand (mm)", 21],
+    ["marginOuterMm", "Außenrand (mm)", 22],
+    ["marginTopMm", "Oberer Rand (mm)", 23],
+    ["marginBottomMm", "Unterer Rand (mm)", 24],
+    ["gutterMm", "Bundsteg (mm)", 2],
+    ["mirrorMargins", "Ränder spiegeln", false],
+    ["fontFamily", "Schrift", "literata"],
+    ["fontSizePt", "Schriftgröße (pt)", 11],
+    ["lineHeight", "Zeilenhöhe", 1.6],
+    ["alignment", "Ausrichtung", "left"],
+    ["hyphenation", "Silbentrennung", false],
+    ["firstLineIndent", "Erste Zeile einrücken", false],
+    ["firstLineIndentEm", "Einzug (em)", 1.5],
+    ["paragraphSpacingEm", "Absatzabstand (em)", 0.5],
+    ["widows", "Hurenkinder", 2],
+    ["orphans", "Schusterjungen", 4],
+    ["chapterStart", "Kapitel beginnen auf", "next-page"],
+    ["chapterTopMm", "Abstand oben (mm)", 25],
+    ["chapterNumber", "Kapitelnummer anzeigen", false],
+    ["chapterNumberStyle", "Nummernstil", "chapter"],
+    ["chapterTitle", "Kapiteltitel anzeigen", false],
+    ["chapterAlignment", "Kapitelüberschrift ausrichten", "left"],
+    ["chapterTitleSizePt", "Titelgröße (pt)", 20],
+    ["dropCap", "Initiale verwenden", false],
+    ["chapterFirstIndent", "Ersten Absatz einrücken", true],
+    ["sceneSymbol", "Szenenzeichen", "***"],
+    ["sceneSpaceBeforeMm", "Abstand davor (mm)", 7],
+    ["sceneSpaceAfterMm", "Abstand danach (mm)", 8],
+    ["pageNumbers", "Seitenzahlen anzeigen", false],
+    ["pageNumberPosition", "Position", "top-outside"],
+    ["hideChapterPageNumbers", "Auf Kapitelanfängen ausblenden", true],
+    ["hideTitlePageNumber", "Auf der Titelseite ausblenden", false],
+    ["numberFromFirstChapter", "Ab erstem Kapitel zählen", true],
+  ];
+
+  it("stands in the table below, but for the page format and the template", () => {
+    const own = ["version", "preset", "pageFormat"];
+    expect(fields.map(([key]) => key).sort()).toEqual(
+      Object.keys(layout)
+        .filter((key) => !own.includes(key))
+        .sort(),
+    );
+  });
+
+  it.each(fields)("%s is shown and changed as “%s”", (key, label, value) => {
+    render(<InspectorHarness initial={layout} />);
+    const field = screen.getByLabelText<HTMLInputElement>(label);
+    if (typeof value === "boolean") {
+      expect(field.checked).toBe(layout[key]);
+      fireEvent.click(field);
+    } else {
+      expect(field.value).toBe(String(layout[key]));
+      fireEvent.change(field, { target: { value: String(value) } });
+    }
+    expect(value).not.toBe(layout[key]);
+    expect(JSON.parse(screen.getByTestId("settings").textContent || "{}")).toEqual({
+      ...layout,
+      [key]: value,
+    });
+  });
+});

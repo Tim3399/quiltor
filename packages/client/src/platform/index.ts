@@ -34,6 +34,7 @@ export type {
   StoredRevisions,
   SyncTarget,
   VersionedDocument,
+  VersionedDocumentGateway,
   WorldLookUp,
   WritingAssistanceLookupResult,
   WritingAssistanceStatus,
@@ -52,6 +53,14 @@ export type { OutcomeAttempt, OutcomeTracking } from "./application/outcome";
 export { isOutcomeUnknown, RestoreKeys } from "./application/requestKeys";
 export type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "./contracts/v1/assistantRelay";
 export { comparableJson, isDocumentV1, isSameDocumentV1 } from "./contracts/v1/documentCheck";
+export {
+  MAX_BOOK_WORDS,
+  MAX_CHAPTER_WORDS,
+  MAX_DAILY_WORDS,
+  MAX_DAY_WORDS,
+  MAX_GARDEN_MINIMUMS,
+  MAX_WRITING_DAYS,
+} from "./contracts/v1/manuscript";
 export { validateNoteMarks } from "./contracts/v1/noteMark";
 export { decodeStoryWorldV1 } from "./contracts/v1/storyWorld";
 export { createPlatformGateway } from "./createPlatformGateway";

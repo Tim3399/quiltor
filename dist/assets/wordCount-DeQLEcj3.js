@@ -1,1 +1,0 @@
-var e=(e=``)=>e.trim()?e.trim().split(/\s+/).length:0,t=new WeakMap;function n(n){let r=t.get(n);return r===void 0&&(r=e(n.body),t.set(n,r)),r}var r=(e,t)=>(e/250).toLocaleString(t,{minimumFractionDigits:1,maximumFractionDigits:1,useGrouping:!1});export{r as n,e as r,n as t};

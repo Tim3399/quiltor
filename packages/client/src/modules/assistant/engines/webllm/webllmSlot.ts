@@ -1,7 +1,7 @@
 import { quiltorClient } from "../../../../platform";
 import { newRandomId } from "../../../../shared/pageLocks";
 import type { ClientEngineSlot } from "../registry";
-import { createModelStore, lacksModel } from "./modelStore";
+import { createModelStore, lacksModel, type ModelState } from "./modelStore";
 import { createResumeExecutor } from "./resumeExecutor";
 import { createRunGuard, guardedRuntime } from "./runGuard";
 import { createWebllmPanel } from "./WebllmPanel";
@@ -39,26 +39,23 @@ const store = createModelStore(
 );
 const executor = createWebllmExecutor(store, { grammar: true });
 
-/** The in-browser engine, registered when the server reports instance.clientAi. */
-export const WEBLLM_SLOT: ClientEngineSlot = {
+/** What the drawer reads of the model's state, told of every change. */
+const fromStore = (read: (state: ModelState) => boolean) => ({
+  subscribe: store.subscribe,
+  get: () => read(store.getState()),
+});
+
+/**
+ * The in-browser engine, registered when the server reports instance.clientAi. It has a model on
+ * this device, so it must say everything a slot can (F-676s6-3).
+ */
+export const WEBLLM_SLOT: Required<ClientEngineSlot> = {
   executor,
   resumeExecutor: createResumeExecutor(executor, guard),
   wire: () => ({ kind: "webllm", grammar: true, model: MODEL_ID }),
   Panel: createWebllmPanel(store, guard),
-  waiting: {
-    subscribe: (listener) => store.subscribe(listener),
-    get: () => store.getState().phase === "waiting",
-  },
-  downloading: {
-    subscribe: (listener) => store.subscribe(listener),
-    get: () => store.getState().phase === "downloading",
-  },
-  removing: {
-    subscribe: (listener) => store.subscribe(listener),
-    get: () => store.getState().phase === "removing",
-  },
-  unready: {
-    subscribe: (listener) => store.subscribe(listener),
-    get: () => lacksModel(store.getState()),
-  },
+  waiting: fromStore((state) => state.phase === "waiting"),
+  downloading: fromStore((state) => state.phase === "downloading"),
+  removing: fromStore((state) => state.phase === "removing"),
+  unready: fromStore(lacksModel),
 };

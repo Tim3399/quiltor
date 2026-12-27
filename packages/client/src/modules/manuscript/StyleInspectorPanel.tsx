@@ -17,6 +17,7 @@ import {
   type StyleCategory,
   type StyleWordField,
   styleCategory,
+  styleGroupsOff,
   withGroup,
   withStyleWord,
 } from "./writingStyle";
@@ -33,6 +34,13 @@ const CATEGORY_LABELS: Record<StyleCategory, MessageKey> = {
   passive: "stylePassive",
   repeatedWord: "styleRepeatedWord",
   phrase: "stylePhrase",
+  repeatedBeginning: "styleRepeatedBeginning",
+  overusedWord: "styleOverusedWord",
+  weakVerb: "styleWeakVerb",
+  modalVerb: "styleModalVerb",
+  indefiniteMan: "styleIndefiniteMan",
+  conjunctionBeginning: "styleConjunctionBeginning",
+  simpleText: "styleSimpleText",
   other: "styleOther",
 };
 
@@ -253,7 +261,8 @@ function StyleRule({
   const threshold = STYLE_THRESHOLDS[category];
   const thresholdLabel = THRESHOLD_LABELS[category];
   const stored = manuscript.styleThresholds?.[category];
-  const on = !manuscript.styleGroupsOff?.includes(category);
+  const off = styleGroupsOff(manuscript);
+  const on = !off.includes(category);
   return (
     <div className="style-rule">
       <Checkbox
@@ -261,7 +270,7 @@ function StyleRule({
         checked={on}
         onChange={(event) =>
           onSettings({
-            styleGroupsOff: withGroup(manuscript.styleGroupsOff, category, event.target.checked),
+            styleGroupsOff: withGroup(off, category, event.target.checked),
           })
         }
       />

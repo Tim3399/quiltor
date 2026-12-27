@@ -27,8 +27,10 @@ describe("the words of a day", () => {
     });
   });
 
-  it("notes nothing while a word is being typed", () => {
-    expect(write("ein", "eins")).toBeUndefined();
+  it("notes the day at 0 while a word is being typed, and only once", () => {
+    expect(write("ein", "eins")).toEqual({ [DAY]: 0 });
+    const noted = book({ [DAY]: 0 });
+    expect(withWordsWritten(noted, chapter("ein"), chapter("eins"), DAY)).toBe(noted);
   });
 
   it("goes below zero in the file and not on the screen", () => {

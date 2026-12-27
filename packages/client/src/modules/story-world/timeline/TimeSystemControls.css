@@ -7,6 +7,10 @@
 .timeline-time-system-select {
   min-width: 0;
 }
+/* Past the design select's own 130px, so that it gives way instead of overlapping (T-373). */
+.timeline-time-controls > .timeline-time-system-select {
+  min-width: 0;
+}
 /* Keeps the width of its button: shrunk beside a long calendar name, it lay on undo (T-649). */
 .timeline-time-settings {
   flex: none;

@@ -139,17 +139,19 @@ export function AssistantDrawer({
 
   // Read before the commit: after it a disabled control may have lost the focus already.
   // The button that began a removal goes with it, so what it knew holds until the note is there.
-  const [lock, setLock] = useState({ locked: false, noted: false, hadFocus: false });
+  // The same where the removal failed and the drawer opens again (F-676s6-1).
+  const [lock, setLock] = useState({ locked: false, noted: false, back: false, hadFocus: false });
   if (lock.locked !== locked || lock.noted !== noted) {
     const at = document.activeElement;
-    const hadFocus = lock.locked && noted ? lock.hadFocus : !!at && at !== document.body;
-    setLock({ locked, noted, hadFocus });
+    const back = lock.locked && !lock.noted;
+    const held = back || (lock.locked && noted);
+    setLock({ locked, noted, back, hadFocus: held ? lock.hadFocus : !!at && at !== document.body });
   }
 
   // A control the lock disables, or a list it closes, leaves the focus nowhere; the note takes
   // it then, and only then. In a timeout: the browser drops the focus after the frame.
   useEffect(() => {
-    if (!lock.noted || !lock.hadFocus) return;
+    if (!(lock.noted || lock.back) || !lock.hadFocus) return;
     const timer = window.setTimeout(() => {
       const at = document.activeElement;
       if (!at || at === document.body || at.matches(":disabled")) nextStepRef.current?.focus();
@@ -349,6 +351,7 @@ export function AssistantDrawer({
         }
         onClassifyClaim={classifyClaim}
         onChooseCandidate={chooseCandidate}
+        onEditProposal={edit}
       />
       {proposalEdit && entries.some((entry) => entry.id === proposalEdit.entryId) && (
         <AssistantProposalEditor

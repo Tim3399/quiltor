@@ -650,7 +650,7 @@ class PreviewOwnershipTests(unittest.TestCase):
     def _change(self, world_id):
         location = self.worlds.paths_for(world_id).documents
         manuscript = self.documents.load("manuscript", location.database)
-        state = manuscript.state
+        state: dict[str, Any] = manuscript.state
         state["chapters"][0]["body"] += " Neu."
         self.documents.save("manuscript", state, manuscript.revision, location)
         return self.worlds.finish_promotion(world_id)

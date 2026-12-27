@@ -9,15 +9,17 @@ or the response state the caller receives.
 from __future__ import annotations
 
 import copy
+import threading
 import unittest
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import MagicMock
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backup_manifest import SyncHead
 from quiltor.application.backups import BackupGatewayError, WorldBackupContext
 from quiltor.application.backups.errors import BackupEndpointNotConfigured
 from quiltor.application.synchronization import (
@@ -26,6 +28,7 @@ from quiltor.application.synchronization import (
     SynchronizationUseCases,
 )
 from quiltor.application.synchronization.errors import SyncRequestInvalid
+from quiltor.application.synchronization.types import SyncAnswer, SyncPreview
 from tests.python.test_storyboard_model import wire_payload
 
 ENDPOINT = "https://cloud.test"
@@ -52,10 +55,11 @@ class Harness:
         self.endpoints = [endpoint]
         self.saved: dict[str, Any] | None = None
         self.save_failures: list[bool] = []
-        self.head: dict[str, Any] = {"generation": 2, "snapshotId": "remote-2"}
-        self.heads_after: list[dict[str, Any]] = []
+        self.head: SyncHead = {"generation": 2, "snapshotId": "remote-2"}
+        self.heads_after: list[SyncHead] = []
         self.on_state_load: list[Callable[[], None]] = []
         self.backup: dict[str, dict[str, Any]] | None = None
+        self.restore_options: dict[str, Any] = {}
 
         self.worlds = MagicMock()
         self.worlds.open.side_effect = self._open
@@ -126,7 +130,7 @@ class Harness:
         context: WorldBackupContext,
         entry: dict[str, Any],
         fetch: Any = None,
-        **_options: Any,
+        **options: Any,
     ) -> dict[str, Any]:
         if context.database != LOCAL_DATABASE:
             # Staging reads one blob twice; the second read must come from the cache.
@@ -138,14 +142,15 @@ class Harness:
             if self.backup is not None:
                 self.local = self.backup
             return {}
+        self.restore_options = options
         self.backup = copy.deepcopy(self.local)
         self.local = copy.deepcopy(self.remote_documents)
         return {}
 
-    def _sync_head(self, context: WorldBackupContext, authorization: Any) -> dict[str, Any]:
+    def _sync_head(self, context: WorldBackupContext, authorization: Any) -> SyncHead:
         if self.heads_after:
             return self.heads_after.pop(0)
-        return dict(self.head)
+        return self.head.copy()
 
     def _state_load(self, world_id: str, endpoint: str, account_id: str) -> dict[str, Any] | None:
         if self.on_state_load:
@@ -176,13 +181,13 @@ class Harness:
     def edit_locally(self) -> None:
         self.local["manuscript"]["chapters"][0]["title"] = "Lokal geändert"
 
-    def sync(self, action: str = "sync", **options: Any) -> dict[str, Any]:
+    def sync(self, action: str = "sync", **options: Any) -> SyncAnswer:
         return self.use_cases.synchronize(self.context, "owner", TOKEN, action, **options)
 
-    def status(self) -> dict[str, Any]:
+    def status(self) -> SyncAnswer:
         return self.use_cases.status(self.context, "owner", TOKEN)
 
-    def preview(self) -> dict[str, Any]:
+    def preview(self) -> SyncPreview:
         return self.use_cases.preview(self.context, "owner", TOKEN)
 
 
@@ -287,7 +292,7 @@ class ClassificationTests(unittest.TestCase):
                 harness = Harness()
                 prepare(harness)
                 result = harness.sync()
-                self.assertEqual((result["state"], result["reloadRequired"]), (state, False))
+                self.assertEqual((result["state"], result.get("reloadRequired")), (state, False))
                 harness.remote.compare_and_set_head.assert_not_called()
 
 
@@ -360,7 +365,7 @@ class PublishTests(unittest.TestCase):
         harness = Harness()
         harness.head = {"generation": 0, "snapshotId": None}
         result = harness.sync()
-        self.assertEqual((result["state"], result["localSnapshotId"]), ("synced", "safety-1"))
+        self.assertEqual((result["state"], result.get("localSnapshotId")), ("synced", "safety-1"))
         harness.remote.compare_and_set_head.assert_called_once_with(
             harness.context, 0, "safety-1", TOKEN
         )
@@ -383,19 +388,19 @@ class PublishTests(unittest.TestCase):
     def test_a_compare_and_set_conflict_during_sync_answers_conflict(self) -> None:
         harness = Harness()
         harness.head = {"generation": 0, "snapshotId": None}
-        newer = {"generation": 5, "snapshotId": "remote-5"}
+        newer: SyncHead = {"generation": 5, "snapshotId": "remote-5"}
         harness.remote.compare_and_set_head.side_effect = SyncGatewayFailure(
             "sync.conflict", status=409, head=newer
         )
         result = harness.sync()
         self.assertEqual(
-            (result["state"], result["remote"], result["reloadRequired"]),
+            (result["state"], result["remote"], result.get("reloadRequired")),
             ("conflict", newer, False),
         )
 
     def test_a_compare_and_set_conflict_during_keep_local_is_raised(self) -> None:
         harness = Harness()
-        newer = {"generation": 5, "snapshotId": "remote-5"}
+        newer: SyncHead = {"generation": 5, "snapshotId": "remote-5"}
         harness.remote.compare_and_set_head.side_effect = SyncGatewayFailure(
             "sync.conflict", status=409, head=newer
         )
@@ -469,14 +474,14 @@ class PublishTests(unittest.TestCase):
         harness.history.upload.return_value = "metadata"
         result = harness.sync()
         self.assertEqual(
-            (result["state"], result["warnings"]), ("synced", ["sync.state_not_saved"])
+            (result["state"], result.get("warnings")), ("synced", ["sync.state_not_saved"])
         )
         harness = Harness()
         harness.head = {"generation": 0, "snapshotId": None}
         harness.save_failures = [False, True]
         result = harness.sync()
         self.assertEqual(
-            (result["state"], result["warnings"]), ("unlinked", ["sync.state_not_saved"])
+            (result["state"], result.get("warnings")), ("unlinked", ["sync.state_not_saved"])
         )
         self.assertIsNone(result["baseGeneration"])
 
@@ -491,10 +496,66 @@ class PullTests(unittest.TestCase):
         harness = self.remote_pending()
         result = harness.sync()
         self.assertEqual(
-            (result["state"], result["reloadRequired"], result["localSnapshotId"]),
+            (result["state"], result.get("reloadRequired"), result.get("localSnapshotId")),
             ("synced", True, "safety-1"),
         )
         self.assertEqual(harness.local, harness.remote_documents)
+
+    def test_only_a_pull_over_changes_of_this_device_brings_back_an_older_state(self) -> None:
+        for action, older_state in (("sync", False), ("use-remote", True)):
+            with self.subTest(action=action):
+                harness = self.remote_pending()
+                resolution = {
+                    "expected_generation": 2,
+                    "expected_local_fingerprint": harness.fingerprint(),
+                }
+                harness.sync(action, **(resolution if action == "use-remote" else {}))
+                harness.restore_options["prepare"](Path("staged"))
+                prepared = harness.worlds.prepare_restore.call_args.kwargs
+                self.assertEqual(prepared, {"older_state": older_state})
+
+    def test_keep_local_publishes_although_only_the_server_changed(self) -> None:
+        harness = self.remote_pending()
+        local = copy.deepcopy(harness.local)
+        harness.sync(
+            "keep-local",
+            expected_generation=2,
+            expected_local_fingerprint=harness.fingerprint(),
+        )
+        harness.remote.compare_and_set_head.assert_called_once()
+        self.assertEqual(harness.local, local)
+
+    def test_the_world_is_opened_and_written_only_under_the_local_lock(self) -> None:
+        for name, action in (("pull", "sync"), ("publish", "sync"), ("status", None)):
+            with self.subTest(name):
+                harness = Harness() if name == "publish" else self.remote_pending()
+                if name == "publish":
+                    harness.linked()
+                    harness.edit_locally()
+                held: list[tuple[str, bool]] = []
+                lock = threading.Lock()
+
+                def noted(
+                    kind: str,
+                    call: Any,
+                    held: list[tuple[str, bool]] = held,
+                    lock: Any = lock,
+                ) -> Any:
+                    def run(*arguments: Any, **options: Any) -> Any:
+                        held.append((kind, lock.locked()))
+                        return call(*arguments, **options)
+
+                    return run
+
+                harness.worlds.open.side_effect = noted("open", harness._open)
+                harness.state.save.side_effect = noted("save", harness._state_save)
+                if action is None:
+                    harness.use_cases.status(harness.context, "owner", TOKEN, local_lock=lock)
+                else:
+                    harness.sync(action, local_lock=lock)
+                    self.assertIn(("save", True), held)
+                self.assertGreater(len(held), 1)
+                self.assertEqual([kind for kind, locked in held if not locked], [])
 
     def test_use_remote_on_an_empty_remote_is_a_conflict(self) -> None:
         harness = Harness()
@@ -509,7 +570,7 @@ class PullTests(unittest.TestCase):
 
     def test_a_head_without_a_string_snapshot_is_empty(self) -> None:
         harness = Harness()
-        harness.head = {"generation": 2, "snapshotId": 7}
+        harness.head = cast(SyncHead, {"generation": 2, "snapshotId": 7})
         with self.assertRaises(SyncConflict) as caught:
             harness.sync(
                 "use-remote",
@@ -529,8 +590,8 @@ class PullTests(unittest.TestCase):
 
     def test_a_head_that_moved_during_validation_is_a_conflict(self) -> None:
         harness = self.remote_pending()
-        newer = {"generation": 3, "snapshotId": "remote-3"}
-        harness.heads_after = [dict(harness.head), newer]
+        newer: SyncHead = {"generation": 3, "snapshotId": "remote-3"}
+        harness.heads_after = [harness.head.copy(), newer]
         with self.assertRaises(SyncConflict) as caught:
             harness.sync()
         self.assertEqual(caught.exception.params, {"head": newer, "reason": "remote_changed"})
@@ -600,7 +661,7 @@ class PullTests(unittest.TestCase):
         harness.history.restore.side_effect = restore
         result = harness.sync()
         self.assertEqual(
-            (result["state"], result["reloadRequired"], result["warnings"]),
+            (result["state"], result.get("reloadRequired"), result.get("warnings")),
             ("unlinked", True, ["sync.state_not_saved"]),
         )
 
@@ -651,7 +712,7 @@ class PullTests(unittest.TestCase):
         harness.save_failures = [False, True]
         result = harness.sync()
         self.assertEqual(
-            (result["state"], result["reloadRequired"], result["warnings"]),
+            (result["state"], result.get("reloadRequired"), result.get("warnings")),
             ("unlinked", True, ["sync.state_not_saved"]),
         )
 
@@ -677,8 +738,8 @@ class PreviewTests(unittest.TestCase):
             harness.preview()
         self.assertEqual(failure.exception.code, "sync.snapshot_unavailable")
         harness = Harness()
-        newer = {"generation": 3, "snapshotId": "remote-3"}
-        harness.heads_after = [dict(harness.head), newer]
+        newer: SyncHead = {"generation": 3, "snapshotId": "remote-3"}
+        harness.heads_after = [harness.head.copy(), newer]
         with self.assertRaises(SyncConflict) as caught:
             harness.preview()
         self.assertEqual(caught.exception.params, {"head": newer, "reason": "remote_changed"})

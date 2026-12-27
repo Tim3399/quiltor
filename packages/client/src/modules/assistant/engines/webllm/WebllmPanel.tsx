@@ -161,8 +161,12 @@ export function createWebllmPanel(store: ModelStore, guard: PanelGuard = NO_GUAR
                 : t(FAILED_WORDS[state.failed ?? "load"], { error: state.message })}
             </p>
             <div className="webllm-panel-actions">
-              <Button size="compact" icon={<Download />} onClick={download}>
-                {t("webllmDownload")}
+              <Button
+                size="compact"
+                icon={state.onDevice ? <Cpu /> : <Download />}
+                onClick={download}
+              >
+                {t(state.onDevice ? "webllmLoad" : "webllmDownload")}
               </Button>
               {removeButton}
             </div>

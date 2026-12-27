@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from quiltor.application.backups import BackupGatewayError
+from quiltor.application.backups.types import LoginStatus
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.identity.runtime import (
     StdlibIdentityGateway,
@@ -278,7 +279,7 @@ class BackupLoginRuntime:
             raise ValueError("The issuer returned an invalid token lifetime.")
         return self._clock() + seconds
 
-    def complete(self, code: str, state: str, redirect_uri: str) -> dict[str, Any]:
+    def complete(self, code: str, state: str, redirect_uri: str) -> LoginStatus:
         pending = self.consume_pending(state)
         if pending is None:
             raise ValueError("Unknown or expired login attempt.")
@@ -389,6 +390,19 @@ class BackupLoginRuntime:
                 self._report("backup.login_busy")
                 raise self._not_renewed() from held
 
+    def _token_made_meanwhile(self, base: str, record: dict[str, Any]) -> str | None:
+        """None while the vault still holds `record`. "" when the login is gone, and the token
+        when it was made again or renewed elsewhere: what became of this attempt no longer
+        matters then. One that is not usable yet is renewed by the next request."""
+        current = self._read(base, fresh=True)
+        if current is None:
+            return ""
+        if current == record:
+            return None
+        if self._usable(current):
+            return str(current.get("access_token", ""))
+        raise self._not_renewed()
+
     def _renew(self, base: str, *, retry_now: bool) -> str:
         """Renew the login of `base`, holding the lock across processes."""
         # Another process may have renewed it already, and spent the refresh token this one
@@ -410,16 +424,9 @@ class BackupLoginRuntime:
         with self._lock:
             # From the vault, not from what this process remembers: another process may
             # have renewed meanwhile, and the issuer refused this one for that (T-529).
-            current = self._read(base, fresh=True)
-            if current is None:
-                return ""
-            if current != record:
-                # Signed in again or renewed elsewhere meanwhile: what became of this
-                # attempt no longer matters. A login that is not usable yet is renewed by
-                # the next request, with what the vault holds now.
-                if self._usable(current):
-                    return str(current.get("access_token", ""))
-                raise self._not_renewed()
+            token = self._token_made_meanwhile(base, record)
+            if token is not None:
+                return token
             if failure is not None:
                 self._renewal_failed[base] = self._clock()
                 raise failure
@@ -437,19 +444,15 @@ class BackupLoginRuntime:
         # holding anyone else up, before this login counts as ended (T-529).
         time.sleep(SIGN_OUT_GRACE)
         with self._lock:
-            current = self._read(base, fresh=True)
-            if current is None:
-                return ""
-            if current != record:
-                if self._usable(current):
-                    return str(current.get("access_token", ""))
-                raise self._not_renewed()
+            token = self._token_made_meanwhile(base, record)
+            if token is not None:
+                return token
             # With a broken vault the record stays, and the issuer refuses it each time.
             with suppress(CredentialVaultBroken):
                 self._sign_out(base, only=record)
             return ""
 
-    def status(self, base_url: str) -> dict[str, Any]:
+    def status(self, base_url: str) -> LoginStatus:
         base = remote.canonical_endpoint(base_url)
         record = self._read(base)
         issuer = str(record.get("issuer", "")) if record else ""

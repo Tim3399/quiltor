@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
-import { DEFAULT_BOOK_LAYOUT, type Manuscript } from "../../packages/client/src/modules/manuscript";
+import type { Manuscript } from "../../packages/client/src/modules/manuscript";
+import { DEFAULT_BOOK_LAYOUT } from "../../packages/client/src/modules/manuscript/bookLayout";
 import { seedManuscriptWorld } from "./support/seed";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { expect, test } from "./support/world-fixture";

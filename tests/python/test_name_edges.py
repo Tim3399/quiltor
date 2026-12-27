@@ -32,6 +32,7 @@ from quiltor.infrastructure.persistence.manuscript_import import SQLiteManuscrip
 from quiltor.infrastructure.persistence.project_archive import SQLiteProjectTransferRepository
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.persistence.sqlite.world_creation import normalize_create_arguments
+from tests.python.narrowing import present
 from tests.python.test_manuscript_export_routes import manuscript
 from tests.python.test_manuscript_import import STYLES, document, docx, paragraph
 
@@ -337,10 +338,11 @@ class MadeNameEdgeTests(unittest.TestCase):
             with self.subTest(title=title):
                 state["bookLayout"].update(bookTitle=title, author="Mara\u001f")
                 preview = service.preview(Path("owned.sqlite"), "epub")
-                self.assertEqual(
-                    (preview["metadata"]["title"], preview["metadata"]["author"]), (shown, "Mara")
-                )
-                payload = {key: preview[key] for key in ("preset", "revision", "sourceSha256")}
+                named = present(preview.get("metadata"))
+                self.assertEqual((named["title"], named["author"]), (shown, "Mara"))
+                payload: dict[str, object] = {
+                    key: preview[key] for key in ("preset", "revision", "sourceSha256")
+                }
                 payload["acknowledgedWarnings"] = [item["code"] for item in preview["warnings"]]
                 _name, book = service.export(Path("owned.sqlite"), payload)
                 self.assertTrue(zipfile.is_zipfile(io.BytesIO(book)))

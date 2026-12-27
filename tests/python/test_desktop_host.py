@@ -107,22 +107,30 @@ class PywebviewDownloadTests(unittest.TestCase):
 
 
 class _Webview:
-    """pywebview as far as the choice of its web view goes: made on the first use of `screens`."""
+    """pywebview as far as the choice of its web view goes: `screens` is a lazy proxy, so reading
+    the name does nothing and its use makes the choice. None: the choice fails."""
 
-    def __init__(self, choice: str) -> None:
+    def __init__(self, choice: str | None) -> None:
         self.renderer: str | None = None
         self._choice = choice
+        self.screens = _Screens(self)
 
-    @property
-    def screens(self) -> list[Any]:
-        self.renderer = self._choice
-        return []
+
+class _Screens:
+    def __init__(self, webview: _Webview) -> None:
+        self._webview = webview
+
+    def __len__(self) -> int:
+        if self._webview._choice is None:
+            raise RuntimeError("no web view could be loaded")
+        self._webview.renderer = self._webview._choice
+        return 1
 
 
 class MissingWebViewTests(unittest.TestCase):
     """F-277s10-1: a clear message instead of an empty window, with the way to WebView2."""
 
-    def offered(self, renderer: str, *, ok: bool = True, windows: bool = True):
+    def offered(self, renderer: str | None, *, ok: bool = True, windows: bool = True):
         with (
             patch.object(system, "WEB_VIEW_CAN_BE_MISSING", windows),
             patch.object(system, "ask_author", return_value=ok) as ask,
@@ -142,7 +150,13 @@ class MissingWebViewTests(unittest.TestCase):
         browser.assert_not_called()
 
     def test_with_webview2_or_on_another_system_nothing_is_said(self):
-        for renderer, windows in (("edgechromium", True), ("gtkwebkit2", False)):
+        # A choice that failed or that nobody knows never keeps the app from starting (F-277s11-1).
+        for renderer, windows in (
+            ("edgechromium", True),
+            (None, True),
+            ("cef", True),
+            ("gtkwebkit2", False),
+        ):
             with self.subTest(renderer=renderer):
                 missing, ask, _ = self.offered(renderer, windows=windows)
                 self.assertFalse(missing)

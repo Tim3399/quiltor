@@ -72,7 +72,7 @@ const refused = (code: string) => new ApplicationGatewayError(code, code, { stat
 
 describe("useStyleCheck", () => {
   it("runs only when asked, with the settings of the world", async () => {
-    assistance.checkStyle.mockResolvedValue({ issues: [finding(0, 2, "fillerWord")] });
+    assistance.checkStyle.mockResolvedValue({ issues: [finding(0, 2, "repeatedWord")] });
     const { result } = setup({
       current: chapter("Es war so."),
       manuscript: { styleGroupsOff: ["passive"], styleThresholds: { longSentence: 30 } },
@@ -84,7 +84,7 @@ describe("useStyleCheck", () => {
     await act(async () => result.current.check());
     expect(assistance.checkStyle).toHaveBeenCalledExactlyOnceWith(
       "Es war so.",
-      { groupsOff: ["passive"], thresholds: { longSentence: 30 } },
+      { groupsOff: ["passive"], thresholds: expect.objectContaining({ longSentence: 30 }) },
       expect.any(AbortSignal),
     );
     expect(result.current).toMatchObject({ checked: true, outdated: false, phase: "idle" });
@@ -102,7 +102,7 @@ describe("useStyleCheck", () => {
   });
 
   it("carries its findings through an edit and says that the text has changed", async () => {
-    assistance.checkStyle.mockResolvedValue({ issues: [finding(7, 11, "fillerWord")] });
+    assistance.checkStyle.mockResolvedValue({ issues: [finding(7, 11, "repeatedWord")] });
     const { result, rerender } = setup({ current: chapter("Es war eben so.") });
     await act(async () => result.current.check());
 
@@ -118,13 +118,13 @@ describe("useStyleCheck", () => {
     act(() => result.current.check());
     expect(result.current.phase).toBe("checking");
     rerender({ current: chapter("Ja: Es war eben so.") });
-    await held.answer([finding(7, 11, "fillerWord")]);
+    await held.answer([finding(7, 11, "repeatedWord")]);
     expect(result.current.issues[0]).toMatchObject({ from: 11, to: 15 });
     expect(result.current).toMatchObject({ outdated: true, phase: "idle" });
   });
 
   it("shows the findings of a chapter in that chapter only", async () => {
-    assistance.checkStyle.mockResolvedValue({ issues: [finding(0, 2, "fillerWord")] });
+    assistance.checkStyle.mockResolvedValue({ issues: [finding(0, 2, "repeatedWord")] });
     const { result, rerender } = setup({ current: chapter("Es war so.") });
     await act(async () => result.current.check());
     rerender({ current: chapter("Es war so.", "c2") });
@@ -134,7 +134,7 @@ describe("useStyleCheck", () => {
   });
 
   it("leaves the findings of a chapter alone when the answer for another one arrives", async () => {
-    assistance.checkStyle.mockResolvedValueOnce({ issues: [finding(0, 2, "fillerWord")] });
+    assistance.checkStyle.mockResolvedValueOnce({ issues: [finding(0, 2, "repeatedWord")] });
     const { result, rerender } = setup({ current: chapter("Er kam.", "b") });
     await act(async () => result.current.check());
 
@@ -143,16 +143,16 @@ describe("useStyleCheck", () => {
     act(() => result.current.check());
     rerender({ current: chapter("Er kam.", "b") });
     expect(result.current).toMatchObject({ checked: true, phase: "idle" });
-    await held.answer([finding(3, 6, "passive")]);
+    await held.answer([finding(3, 6, "phrase")]);
     expect(result.current.checked).toBe(true);
-    expect(result.current.issues.map(({ category }) => category)).toEqual(["fillerWord"]);
+    expect(result.current.issues.map(({ category }) => category)).toEqual(["repeatedWord"]);
     rerender({ current: chapter("Es war so.", "a") });
-    expect(result.current.issues.map(({ category }) => category)).toEqual(["passive"]);
+    expect(result.current.issues.map(({ category }) => category)).toEqual(["phrase"]);
   });
 
   it("opens a finding in its own chapter only", async () => {
     // Both chapters begin alike, so the finding of each has the same id.
-    assistance.checkStyle.mockResolvedValue({ issues: [finding(0, 2, "fillerWord")] });
+    assistance.checkStyle.mockResolvedValue({ issues: [finding(0, 2, "repeatedWord")] });
     const { result, rerender } = setup({ current: chapter("Er ging.", "a") });
     await act(async () => result.current.check());
     rerender({ current: chapter("Er kam.", "b") });
@@ -214,8 +214,9 @@ describe("useStyleCheck", () => {
       issues: [finding(0, 2, "fillerWord"), finding(3, 6, "passive")],
     });
     const current = chapter("Es war so.");
-    const { result, rerender } = setup({ current });
+    const { result, rerender } = setup({ current, manuscript: { styleGroupsOff: [] } });
     await act(async () => result.current.check());
+    expect(result.current.issues).toHaveLength(2);
     rerender({ current, manuscript: { styleGroupsOff: ["passive"] } });
     expect(result.current.issues.map(({ category }) => category)).toEqual(["fillerWord"]);
     expect(result.current.outdated).toBe(true);
@@ -228,14 +229,14 @@ describe("useStyleCheck", () => {
     act(() => result.current.check());
     act(() => result.current.check());
     expect(assistance.checkStyle.mock.calls[0]?.[2].aborted).toBe(true);
-    await first.answer([finding(0, 2, "fillerWord")]);
+    await first.answer([finding(0, 2, "repeatedWord")]);
     expect(result.current.phase).toBe("checking");
     await second.answer([]);
     expect(result.current).toMatchObject({ phase: "idle", issues: [] });
   });
 
   it("says what failed and keeps the findings it had", async () => {
-    assistance.checkStyle.mockResolvedValueOnce({ issues: [finding(0, 2, "fillerWord")] });
+    assistance.checkStyle.mockResolvedValueOnce({ issues: [finding(0, 2, "repeatedWord")] });
     const { result } = setup({ current: chapter("Es war so.") });
     await act(async () => result.current.check());
     const held = heldAnswer();
@@ -274,7 +275,7 @@ describe("useStyleCheck", () => {
 
   it("reports a place once, as the author's word", async () => {
     assistance.checkStyle.mockResolvedValue({
-      issues: [finding(7, 11, "fillerWord"), finding(0, 15, "longSentence")],
+      issues: [finding(7, 11, "repeatedWord"), finding(0, 15, "longSentence")],
     });
     const { result } = setup({
       current: chapter("Es war eben so."),
@@ -289,14 +290,14 @@ describe("useStyleCheck", () => {
 
   it("leaves out an ignored word at once, but not a finding that merely contains it", async () => {
     assistance.checkStyle.mockResolvedValue({
-      issues: [finding(0, 4, "fillerWord"), finding(0, 12, "passive")],
+      issues: [finding(0, 4, "repeatedWord"), finding(0, 12, "phrase")],
     });
     const current = chapter("Eben war es.");
     const { result, rerender } = setup({ current });
     await act(async () => result.current.check());
     expect(result.current.issues).toHaveLength(2);
     rerender({ current, manuscript: { styleIgnoredWords: ["eben"] } });
-    expect(result.current.issues.map(({ category }) => category)).toEqual(["passive"]);
+    expect(result.current.issues.map(({ category }) => category)).toEqual(["phrase"]);
     // It is no rule of the run, so the run is still up to date.
     expect(result.current.outdated).toBe(false);
   });

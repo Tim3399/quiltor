@@ -485,9 +485,13 @@ export function useWritingAssistance({
     retryStatus,
     grammarIssues,
     // One set of marks at a time, that of the open section: a mark is never both. Style marks
-    // whole sentences, so they go with the writing aid.
+    // whole sentences, so they go with the writing aid, and the grammar marks stand again.
+    // Where the column covers the text, the closed sheet leaves the style section chosen: an
+    // empty style run must not take the grammar marks away with it.
     markedIssues:
-      activeMode !== "style" ? grammarIssues : writingAidShown ? style.issues : NO_ISSUES,
+      activeMode === "style" && writingAidShown && (style.issues.length > 0 || !coversText)
+        ? style.issues
+        : grammarIssues,
     style,
     grammarChecked: foundHere !== null,
     selectedIssue,

@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createModelStore, lacksModel, REMOVE_LIMIT_MS, REMOVE_SILENT } from "./modelStore";
+import {
+  createModelStore,
+  LEFT_LIMIT_MS,
+  lacksModel,
+  REMOVE_LIMIT_MS,
+  REMOVE_SILENT,
+} from "./modelStore";
 import { createWebllmExecutor } from "./webllmExecutor";
 import { createWebllmRuntime } from "./webllmRuntime";
 import type { WebllmCompletion, WebllmEngine, WebllmPackage, WebllmRuntime } from "./webllmTypes";
@@ -176,7 +182,7 @@ describe("removing the model (T-676)", () => {
       const isCached = vi.fn(() => answer.promise);
       const { store } = storeOver({ isCached, remove: vi.fn(() => deleted.promise) });
       void store.remove();
-      await vi.advanceTimersByTimeAsync(REMOVE_LIMIT_MS);
+      await vi.advanceTimersByTimeAsync(REMOVE_LIMIT_MS + LEFT_LIMIT_MS);
       expect(store.getState()).toMatchObject({ phase: "error", message: REMOVE_SILENT });
       // Asked before the end, answered after it: no longer true.
       const asked = store.refresh();
@@ -222,7 +228,66 @@ describe("removing the model (T-676)", () => {
       phase: "error",
       message: "Failed to fetch",
       failed: "removal",
+      onDevice: true,
     });
+  });
+
+  it("goes from the failed removal to its outcome without a step between (F-676s6-1)", async () => {
+    const answer = held<boolean>();
+    const { store } = storeOver({
+      isCached: vi.fn(() => answer.promise),
+      remove: vi.fn(() => Promise.reject(new Error("busy"))),
+    });
+    const lacks: boolean[] = [];
+    void store.remove();
+    store.subscribe(() => lacks.push(lacksModel(store.getState())));
+    await settle();
+    expect(store.getState()).toEqual({ phase: "removing" });
+    answer.resolve(true);
+    await settle();
+    expect(store.getState()).toMatchObject({ phase: "error", onDevice: true });
+    expect(lacks).toEqual([false]);
+  });
+
+  it.each(["fails", "never answers"])(
+    "counts the model as not there when the question after it %s",
+    async (how) => {
+      vi.useFakeTimers();
+      try {
+        const { store } = storeOver({
+          isCached: vi.fn(() =>
+            how === "fails" ? Promise.reject(new Error("offline")) : new Promise<never>(() => {}),
+          ),
+          remove: vi.fn(() => Promise.reject(new Error("busy"))),
+        });
+        void store.remove();
+        await vi.advanceTimersByTimeAsync(LEFT_LIMIT_MS);
+        const state = { phase: "error", message: "busy", failed: "removal" };
+        expect(store.getState()).toEqual(state);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("says gone when the removal ends while the cache is asked what is left", async () => {
+    vi.useFakeTimers();
+    try {
+      const deleted = held<void>();
+      const answer = held<boolean>();
+      const { store } = storeOver({
+        isCached: vi.fn(() => answer.promise),
+        remove: vi.fn(() => deleted.promise),
+      });
+      void store.remove();
+      await vi.advanceTimersByTimeAsync(REMOVE_LIMIT_MS);
+      deleted.resolve();
+      answer.resolve(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getState()).toEqual({ phase: "absent" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not let an old answer of the cache end a download's phase (F-676s3-3)", async () => {
@@ -425,7 +490,6 @@ describe("lacksModel (T-288)", () => {
       const remove = async () => Promise.reject(new Error("busy"));
       const store = createModelStore({ ...runtime(there), remove }, undefined);
       await store.remove();
-      await settle();
       const state = { phase: "error", message: "busy", failed: "removal", ...here };
       expect(store.getState()).toEqual(state);
       expect(lacksModel(store.getState())).toBe(!there);

@@ -151,7 +151,11 @@ for the current format limits and count semantics.
 
 The manuscript may carry goals: `wordTarget` on a chapter, and `writingGoal` with `wordTarget`,
 `dailyWords` and `dueDate` for the book. `writingDays` holds the words written per day, added minus
-removed, by the author's local calendar day (`YYYY-MM-DD`, at most 4,000 days). All are optional.
+removed, by the author's local calendar day (`YYYY-MM-DD`, at most 4,000 days). A day the author
+wrote on stands there at 0 too: the entry says so by itself, and nobody may drop it as empty.
+`writingGarden` holds what the writing garden cannot derive from them: `minimums`, the words a day
+needs to count, each from its day on (100 before the first), and `keptDays`, days that have counted
+and stay. All are optional.
 
 The UI now uses `manuscript-import` v2 at
 `/api/manuscript-import/v2/preview` and `/api/manuscript-import/v2/import`.

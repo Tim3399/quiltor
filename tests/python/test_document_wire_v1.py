@@ -240,6 +240,23 @@ class DocumentWireV1Tests(unittest.TestCase):
                     with self.assertRaises(InvalidDocumentWireV1):
                         decode_document_v1("manuscript", base)
 
+    def test_more_of_a_writing_garden_than_a_document_holds_is_refused(self):
+        base = json.loads((CONTRACTS / MANUSCRIPT_FIXTURE).read_text(encoding="utf-8"))
+        days = [(date(2020, 1, 1) + timedelta(days=day)).isoformat() for day in range(4_001)]
+        for minimums, kept, accepted in ((200, 4_000, True), (201, 0, False), (0, 4_001, False)):
+            garden = {
+                "minimums": [{"from": day, "words": 1} for day in days[:minimums]],
+                "keptDays": days[:kept],
+            }
+            base["payload"]["writingGarden"] = garden
+            with self.subTest(minimums=minimums, kept=kept):
+                if accepted:
+                    decoded = decode_document_v1("manuscript", base)
+                    self.assertEqual(decoded.payload["writingGarden"], garden)
+                else:
+                    with self.assertRaises(InvalidDocumentWireV1):
+                        decode_document_v1("manuscript", base)
+
     def test_every_optional_presence_case_is_enforced_at_http_save_and_read_boundaries(self):
         with patch("builtins.print"):
             for kind, contract_name in _WIRE_CONTRACTS:

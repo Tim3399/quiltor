@@ -1937,7 +1937,9 @@ function startGate(t, { args = [], holders = 0, prepare = () => {}, ...fake }) {
     try {
       process.kill(-child.pid, "SIGKILL");
     } catch (e) {
-      if (e.code !== "ESRCH") throw e;
+      // macOS answers EPERM for a group whose processes have all ended but are not collected yet.
+      const gone = ["ESRCH", ...(process.platform === "darwin" ? ["EPERM"] : [])];
+      if (!gone.includes(e.code)) throw e;
     }
   });
   let said = "";

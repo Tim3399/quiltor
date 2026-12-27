@@ -59,6 +59,7 @@ export function SearchDialog({
         ["storyboard", t("switchToStoryboard"), "view"],
         ["focus", t("toggleFocus"), "action"],
         ["writing-goals", t("writingGoals"), "action"],
+        ["writing-garden", t("writingGarden"), "action"],
         ["replace", t("searchAndReplace"), "action", replaceShortcut(t)],
         ...(versionsAvailable
           ? ([

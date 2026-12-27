@@ -1,0 +1,137 @@
+/* The writing garden. It stands still: nothing here moves or fades (T-489). */
+
+.garden-symbols {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+.garden-stem {
+  fill: none;
+  stroke: var(--garden-leaf);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.garden-leaf {
+  fill: var(--garden-leaf);
+  fill-opacity: 0.55;
+  stroke: var(--garden-leaf);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+
+.garden-petal {
+  fill: var(--garden-blossom);
+  fill-opacity: 0.6;
+  stroke: var(--garden-blossom);
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+}
+
+.garden-heart {
+  fill: var(--garden-leaf);
+  stroke: var(--garden-blossom);
+  stroke-width: 1;
+}
+
+.garden-closed {
+  fill: var(--border-default);
+  fill-opacity: 0.45;
+  stroke: var(--text-muted);
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+}
+
+.garden-soil {
+  fill: var(--border-default);
+  fill-opacity: 0.22;
+  stroke: var(--border-default);
+  stroke-width: 1;
+}
+
+.garden-furrow,
+.garden-grass {
+  fill: none;
+  stroke: var(--border-default);
+  stroke-width: 1.2;
+  stroke-linecap: round;
+}
+
+.garden-grass {
+  stroke: var(--garden-leaf);
+}
+
+.garden-bed,
+.garden-row {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.garden-row {
+  width: 160px;
+  max-width: 100%;
+  height: var(--height-garden-row);
+}
+
+.garden-small {
+  display: grid;
+  min-height: var(--height-garden-small);
+  /* The button's own room above and below is what the token counts. */
+  padding: 0 var(--spacing-regular-tight);
+  border-top: var(--line-garden-small) solid var(--line);
+  text-align: center;
+}
+
+.garden-small__body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--spacing-optical-tight);
+}
+
+.garden-small__next {
+  color: var(--muted);
+}
+
+.garden-view {
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-regular-tight);
+}
+
+.garden-view p {
+  margin: 0;
+}
+
+.garden-view__help,
+.garden-view__numbers {
+  color: var(--muted);
+}
+
+.garden-view__beds {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: var(--spacing-regular-wide);
+}
+
+/* The browser does not recolour a drawing: draw it in lines of the system's colours. */
+@media (forced-colors: active) {
+  .garden-stem,
+  .garden-furrow,
+  .garden-grass {
+    stroke: CanvasText;
+  }
+
+  .garden-leaf,
+  .garden-petal,
+  .garden-closed,
+  .garden-heart,
+  .garden-soil {
+    fill: Canvas;
+    fill-opacity: 1;
+    stroke: CanvasText;
+  }
+}

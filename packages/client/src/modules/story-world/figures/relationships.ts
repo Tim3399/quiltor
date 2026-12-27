@@ -254,6 +254,24 @@ export function relationshipKey(from: string, to: string, directed: boolean) {
   return graphConnectionKey(from, to, directed);
 }
 
+/** The relationship that already connects these two in the same way at the active moment. */
+export function activeRelationshipLike(
+  edges: FigureEdge[],
+  timeline: TimelineMoment[],
+  activeId: string | null,
+  candidate: Pick<FigureEdge, "from" | "to" | "directed">,
+) {
+  const candidateKey = relationshipKey(candidate.from, candidate.to, !!candidate.directed);
+  return edges.find((edge) => {
+    const resolved = resolveRelationship(edge, timeline, activeId);
+    return (
+      resolved.active &&
+      relationshipKey(resolved.from, resolved.to, !!resolved.directed) === candidateKey
+    );
+  });
+}
+
+/** Whether a relationship changed to `candidate` would be there twice. */
 export function relationshipConflicts(
   edges: FigureEdge[],
   timeline: TimelineMoment[],
@@ -261,15 +279,31 @@ export function relationshipConflicts(
   edgeId: string,
   candidate: Pick<FigureEdge, "from" | "to" | "directed">,
 ) {
-  const candidateKey = relationshipKey(candidate.from, candidate.to, !!candidate.directed);
-  return edges.some((edge) => {
-    if (edge.id === edgeId) return false;
-    const resolved = resolveRelationship(edge, timeline, activeId);
-    return (
-      resolved.active &&
-      relationshipKey(resolved.from, resolved.to, !!resolved.directed) === candidateKey
-    );
-  });
+  const others = edges.filter((edge) => edge.id !== edgeId);
+  return Boolean(activeRelationshipLike(others, timeline, activeId, candidate));
+}
+
+/** A new relationship. Drawn at a moment, it exists from that moment on and not before. */
+export function newRelationship(
+  ends: Pick<FigureEdge, "id" | "from" | "to" | "fromHandle" | "toHandle"> & { directed: boolean },
+  activeMomentId: string | null,
+): FigureEdge {
+  const look = {
+    label: "",
+    lineStyle: "solid",
+    relationshipKind: "general",
+    color: "auto",
+  } as const;
+  return {
+    ...ends,
+    ...look,
+    ...(activeMomentId
+      ? {
+          active: false,
+          versions: [{ momentId: activeMomentId, ...look, directed: ends.directed, active: true }],
+        }
+      : {}),
+  };
 }
 
 export function relationshipHandles(edge: FigureEdge, nodes: FigureNode[]) {

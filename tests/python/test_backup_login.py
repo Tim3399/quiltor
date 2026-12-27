@@ -27,6 +27,7 @@ import _isolation  # noqa: F401
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from quiltor.application.backups import BackupAuthorization, BackupGatewayError
+from quiltor.application.backups.types import LoginStatus
 from quiltor.infrastructure.backup import login as login_module
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
@@ -140,7 +141,7 @@ class BackupLoginTestCase(unittest.TestCase):
         self.issuer.stop()
         self.temp.cleanup()
 
-    def _login(self) -> dict:
+    def _login(self) -> LoginStatus:
         """The whole flow once: authorize URL, browser, callback."""
         authorize_url = backup_login.begin(self.base, REDIRECT)
         code, state = self.issuer.authorize(authorize_url)

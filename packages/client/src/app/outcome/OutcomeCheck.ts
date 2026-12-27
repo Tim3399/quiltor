@@ -5,6 +5,7 @@ import {
   type OutcomeAttempt,
   type StoredRevisions,
 } from "../../platform";
+import { DOCUMENT_FAMILIES } from "../workspace/documentFamilies";
 
 /** When the stored state is looked at after the attempt; after that every minute. */
 const AFTER_MS = [0, 3_000, 8_000, 20_000, 60_000];
@@ -13,8 +14,6 @@ const UNTIL_MS = 10 * 60_000;
 /** Between an answer and the next question, whoever asks. */
 const GAP_MS = 5_000;
 const SYNC_GAP_MS = 15_000;
-
-const FAMILIES = ["manuscript", "figures", "storyboards"] as const;
 
 export interface OutcomeState {
   attempt: OutcomeAttempt;
@@ -43,7 +42,7 @@ export interface OutcomeSource {
 
 /** What of the last finding still holds: a family saved or loaded since is not the one compared. */
 function findingOf(state: OutcomeState, own: StoredRevisions): string {
-  return FAMILIES.filter((family) => state.found[family]?.own === own[family])
+  return DOCUMENT_FAMILIES.filter((family) => state.found[family]?.own === own[family])
     .map((family) => `${family}:${state.found[family]?.stored}`)
     .join(",");
 }
@@ -223,14 +222,14 @@ export class OutcomeCheck {
       if (
         savingBefore ||
         this.source.saving() ||
-        FAMILIES.some((family) => own[family] !== before[family])
+        DOCUMENT_FAMILIES.some((family) => own[family] !== before[family])
       ) {
         // The page's own save may be in these numbers: they count for nothing.
         this.ask();
         return;
       }
       const found: OutcomeState["found"] = {};
-      for (const family of FAMILIES)
+      for (const family of DOCUMENT_FAMILIES)
         if (stored[family] !== own[family])
           found[family] = { stored: stored[family], own: own[family] };
       this.set({ found, failed: false, checkedAt: this.answeredAt });

@@ -7,9 +7,9 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
 import {
   Button,
+  type ButtonProps,
   IconButton,
   SidePanelBody,
   SidePanelEmpty,
@@ -22,6 +22,7 @@ import type { Workspace } from "../../../shared";
 import { NoteEditor, noteFocusCopy } from "../../notes";
 import type { FigureNode, FigureState } from "../model";
 import { NodePriorityActions } from "../NodePriorityActions";
+import { useNameDraft } from "../useNameDraft";
 import { PlaceHistory } from "./PlaceHistory";
 import { PlaceMapSection } from "./PlaceMapSection";
 import { hasMapSize } from "./placeLevels";
@@ -64,17 +65,7 @@ export function PlaceInspector({
   onExpandMap?: (place: FigureNode) => void;
 }) {
   const { t } = useI18n();
-  const [nameDraft, setNameDraft] = useState(selected?.name ?? "");
-  const nameDraftOwnerId = useRef(selected?.id ?? null);
-  const skipNameCommit = useRef(false);
-
-  useEffect(() => {
-    const ownerChanged = nameDraftOwnerId.current !== (selected?.id ?? null);
-    nameDraftOwnerId.current = selected?.id ?? null;
-    skipNameCommit.current = false;
-    const nextName = selected?.name ?? "";
-    setNameDraft((current) => (ownerChanged || current !== nextName ? nextName : current));
-  }, [selected?.id, selected?.name]);
+  const nameField = useNameDraft(selected, onPatch);
 
   /**
    * Whether this element is a map rather than a place.
@@ -87,15 +78,6 @@ export function PlaceInspector({
    * had still on it.
    */
   const isMap = Boolean(selected?.mapImageId);
-
-  const commitName = () => {
-    if (skipNameCommit.current) {
-      skipNameCommit.current = false;
-      return;
-    }
-    if (!selected || nameDraft === selected.name) return;
-    onPatch({ name: nameDraft });
-  };
 
   return (
     <>
@@ -119,24 +101,7 @@ export function PlaceInspector({
       ) : (
         <>
           <SidePanelBody className="places-place-fields">
-            <TextField
-              id="place-name"
-              label={t("name")}
-              value={nameDraft}
-              onChange={(event) => setNameDraft(event.target.value)}
-              onBlur={commitName}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                  event.preventDefault();
-                  event.currentTarget.blur();
-                }
-                if (event.key === "Escape") {
-                  skipNameCommit.current = true;
-                  setNameDraft(selected.name);
-                  event.currentTarget.blur();
-                }
-              }}
-            />
+            <TextField id="place-name" label={t("name")} {...nameField} />
             {isMap ? null : (
               <TextArea
                 id="place-short-description"
@@ -152,11 +117,7 @@ export function PlaceInspector({
               onRemove={() => onRemoveMapImage(selected)}
             />
             {isMap ? null : (
-              <Button
-                className="places-display-action"
-                appearance="secondary"
-                // The label carries the place's name, so it wraps instead of being cut (T-124).
-                labelOverflow="wrap"
+              <PlaceAction
                 icon={selected.placeDisplay === "pin" ? <ChevronsUpDown /> : <ChevronsDownUp />}
                 onClick={() =>
                   (onPlaceDisplayChange ?? ((_, display) => onPatch({ placeDisplay: display })))(
@@ -168,33 +129,24 @@ export function PlaceInspector({
                 {selected.placeDisplay === "pin"
                   ? t("placeShowAsCard", { name: selected.name })
                   : t("placeShowAsPin", { name: selected.name })}
-              </Button>
+              </PlaceAction>
             )}
             {/* In the card's order: the display toggle above, then open out, then the level. */}
             {/* Only a map with a size opens out, the same rule as on the card (T-79). */}
             {isMap && selected && hasMapSize(selected) && onExpandMap ? (
-              <Button
-                className="places-display-action"
-                appearance="secondary"
-                labelOverflow="wrap"
-                icon={<ChevronsUpDown />}
-                onClick={() => onExpandMap(selected)}
-              >
+              <PlaceAction icon={<ChevronsUpDown />} onClick={() => onExpandMap(selected)}>
                 {t("placeExpandMap", { name: selected.name })}
-              </Button>
+              </PlaceAction>
             ) : null}
             {onOpenLevel ? (
-              <Button
-                className="places-display-action"
-                appearance="secondary"
-                labelOverflow="wrap"
+              <PlaceAction
                 icon={levelFilled ? <CornerDownRight /> : <Plus />}
                 onClick={() => onOpenLevel(selected)}
               >
                 {levelFilled
                   ? t("placeOpenLevel", { name: selected.name })
                   : t("placeStartLevel", { name: selected.name })}
-              </Button>
+              </PlaceAction>
             ) : null}
             <NoteEditor
               owner={{ kind: "place", id: selected.id }}
@@ -231,5 +183,17 @@ export function PlaceInspector({
         </>
       )}
     </>
+  );
+}
+
+/** A command that names the place, so its label wraps instead of being cut (T-124). */
+function PlaceAction(props: Pick<ButtonProps, "icon" | "onClick" | "children">) {
+  return (
+    <Button
+      className="places-display-action"
+      appearance="secondary"
+      labelOverflow="wrap"
+      {...props}
+    />
   );
 }

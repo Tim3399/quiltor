@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Literal, NotRequired, Protocol, TypedDict
+
+from quiltor.application.backup_manifest import SnapshotKind, SnapshotManifest
 
 
 class HistoryContext(Protocol):
@@ -53,8 +55,8 @@ class DiffInputs:
 class ChapterComparisonInputs:
     """The version to show and the one it came from, as the index names them."""
 
-    entry: dict[str, Any]
-    parent: dict[str, Any] | None
+    entry: SnapshotManifest
+    parent: SnapshotManifest | None
     #: False for the first version. A named parent this machine lacks is True with no `parent`.
     has_parent: bool
 
@@ -63,9 +65,9 @@ class ChapterComparisonInputs:
 class ChapterTimelineInputs:
     """One page of the index, with what rendering it looks up."""
 
-    page: tuple[dict[str, Any], ...]
-    by_id: dict[str, dict[str, Any]]
-    labels: dict[str, str]
+    page: tuple[SnapshotManifest, ...]
+    by_id: dict[str, SnapshotManifest]
+    labels: dict[str, SnapshotKind]
     next: str | None
 
 
@@ -76,11 +78,91 @@ class ChapterTextInputs:
     digest: str | None
 
 
+class ChangedTitles(TypedDict):
+    chapters: list[str]
+    profiles: list[str]
+
+
+class VersionLine(TypedDict):
+    """What every list of versions says about one."""
+
+    hash: str
+    shortHash: str
+    date: str
+    subject: str
+    kind: SnapshotKind
+
+
+class HistoryEntry(VersionLine):
+    """A version as the history lists it (contracts/application-api/history)."""
+
+    changes: NotRequired[ChangedTitles]
+
+
+class HistoryDiff(TypedDict):
+    ok: Literal[True]
+    diff: str
+    newFiles: list[str]
+    mode: Literal["word", "line"]
+    rough: bool
+
+
+class ChapterText(TypedDict):
+    ok: Literal[True]
+    isNew: bool
+    text: str
+
+
+TextMark = TypedDict("TextMark", {"kind": Literal["bold", "italic"], "from": int, "to": int})
+
+
+class ChapterRecord(TypedDict):
+    """A chapter in one version; not `available` when the version cannot be read."""
+
+    available: bool
+    exists: bool
+    text: str
+    marks: list[TextMark]
+
+
+class ChapterComparison(TypedDict):
+    ok: Literal[True]
+    selected: ChapterRecord
+    previous: ChapterRecord
+
+
+ChapterChange = Literal["created", "edited", "deleted", "unknown"]
+
+
+class ChapterTimelineEntry(VersionLine):
+    change: ChapterChange
+
+
+class ChapterTimeline(TypedDict):
+    """One page of a chapter's versions (contracts/application-api/history-chapter-timeline)."""
+
+    ok: Literal[True]
+    entries: list[ChapterTimelineEntry]
+    skipped: int
+    next: str | None
+
+
 __all__ = [
+    "ChangedTitles",
+    "ChapterChange",
+    "ChapterComparison",
     "ChapterComparisonInputs",
+    "ChapterRecord",
+    "ChapterText",
     "ChapterTextInputs",
+    "ChapterTimeline",
+    "ChapterTimelineEntry",
     "ChapterTimelineInputs",
     "DiffFile",
     "DiffInputs",
     "HistoryContext",
+    "HistoryDiff",
+    "HistoryEntry",
+    "TextMark",
+    "VersionLine",
 ]

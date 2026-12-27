@@ -4,7 +4,8 @@ import { type MessageKey, useI18n } from "../../i18n";
 import { FileSaveError } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
 import { downloadDraft } from "./draftDownload";
-import type { DocumentFamily, PageDraft } from "./draftStore";
+import type { DocumentFamily } from "./documentFamilies";
+import type { PageDraft } from "./draftStore";
 import { whenVisible } from "./whenVisible";
 
 /** How many affected names the offer spells out before it says "and n more". */

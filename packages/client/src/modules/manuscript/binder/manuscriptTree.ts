@@ -207,6 +207,22 @@ export function folderDescendants(structure: ManuscriptStructure, folderId: stri
   return result;
 }
 
+/** The entries an item comes to stand among, and its place there; -1 where `beforeItemId` is not. */
+function targetPlace(
+  structure: ManuscriptStructure,
+  itemId: string,
+  targetFolderId?: string,
+  beforeItemId?: string,
+) {
+  const targetSiblings = childrenOf(structure, targetFolderId).filter(
+    (candidate) => candidate.id !== itemId,
+  );
+  const targetIndex = beforeItemId
+    ? targetSiblings.findIndex((candidate) => candidate.id === beforeItemId)
+    : targetSiblings.length;
+  return { targetSiblings, targetIndex };
+}
+
 export function canMoveTreeItem(
   structure: ManuscriptStructure,
   itemId: string,
@@ -226,12 +242,7 @@ export function canMoveTreeItem(
     return false;
   }
 
-  const targetSiblings = childrenOf(structure, targetFolderId).filter(
-    (candidate) => candidate.id !== itemId,
-  );
-  const targetIndex = beforeItemId
-    ? targetSiblings.findIndex((candidate) => candidate.id === beforeItemId)
-    : targetSiblings.length;
+  const { targetIndex } = targetPlace(structure, itemId, targetFolderId, beforeItemId);
   if (targetIndex < 0) return false;
 
   const sourceParent = parentOf(item);
@@ -242,7 +253,8 @@ export function canMoveTreeItem(
   return sourceIndex !== targetIndex;
 }
 
-function normalizePositions(structure: ManuscriptStructure): ManuscriptStructure {
+/** Copies of the items, numbered through from 0 in every folder. */
+export function numberedItems(structure: ManuscriptStructure): ManuscriptTreeItem[] {
   const items = structure.items.map((item) => ({ ...item }));
   const parents = new Set(items.map(parentOf));
   for (const parent of parents) {
@@ -250,7 +262,14 @@ function normalizePositions(structure: ManuscriptStructure): ManuscriptStructure
       item.position = position;
     });
   }
-  return canonicalStructure({ folders: structure.folders.map((folder) => ({ ...folder })), items });
+  return items;
+}
+
+function normalizePositions(structure: ManuscriptStructure): ManuscriptStructure {
+  return canonicalStructure({
+    folders: structure.folders.map((folder) => ({ ...folder })),
+    items: numberedItems(structure),
+  });
 }
 
 export function moveTreeItem(
@@ -263,12 +282,7 @@ export function moveTreeItem(
   const next = normalizePositions(structure);
   const item = next.items.find((candidate) => candidate.id === itemId);
   if (!item) return structure;
-  const targetSiblings = childrenOf(next, targetFolderId).filter(
-    (candidate) => candidate.id !== itemId,
-  );
-  const targetIndex = beforeItemId
-    ? targetSiblings.findIndex((candidate) => candidate.id === beforeItemId)
-    : targetSiblings.length;
+  const { targetSiblings, targetIndex } = targetPlace(next, itemId, targetFolderId, beforeItemId);
   if (targetIndex < 0) return structure;
   if (targetFolderId) item.parentFolderId = targetFolderId;
   else delete item.parentFolderId;
@@ -279,22 +293,34 @@ export function moveTreeItem(
   return normalizePositions(next);
 }
 
+/** Puts a new entry last in its folder. */
+function appendItem(
+  structure: ManuscriptStructure,
+  item:
+    | { id: string; kind: "folder"; folderId: string }
+    | { id: string; kind: "chapter"; chapterId: string },
+  parentFolderId?: string,
+): ManuscriptStructure {
+  const items = numberedItems(structure);
+  items.push({
+    ...item,
+    ...(parentFolderId ? { parentFolderId } : {}),
+    position: childrenOf({ ...structure, items }, parentFolderId).length,
+  });
+  return normalizePositions({ ...structure, items });
+}
+
 export function addFolder(
   structure: ManuscriptStructure,
   folder: ChapterFolder,
   itemId: string,
   parentFolderId?: string,
 ): ManuscriptStructure {
-  const next = normalizePositions(structure);
-  next.folders.push(folder);
-  next.items.push({
-    id: itemId,
-    kind: "folder",
-    folderId: folder.id,
-    ...(parentFolderId ? { parentFolderId } : {}),
-    position: childrenOf(next, parentFolderId).length,
-  });
-  return normalizePositions(next);
+  return appendItem(
+    { ...structure, folders: [...structure.folders, folder] },
+    { id: itemId, kind: "folder", folderId: folder.id },
+    parentFolderId,
+  );
 }
 
 export function addChapterItem(
@@ -303,15 +329,7 @@ export function addChapterItem(
   itemId: string,
   parentFolderId?: string,
 ): ManuscriptStructure {
-  const next = normalizePositions(structure);
-  next.items.push({
-    id: itemId,
-    kind: "chapter",
-    chapterId,
-    ...(parentFolderId ? { parentFolderId } : {}),
-    position: childrenOf(next, parentFolderId).length,
-  });
-  return normalizePositions(next);
+  return appendItem(structure, { id: itemId, kind: "chapter", chapterId }, parentFolderId);
 }
 
 export function renameFolder(

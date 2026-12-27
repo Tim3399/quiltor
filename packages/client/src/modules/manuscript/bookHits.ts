@@ -64,6 +64,7 @@ export function hitContext(body: string, { from, to }: ReplaceHit) {
 /** Whether an element goes by these words: renaming it keeps the links. */
 export function isElementName(nodes: FigureNode[], query: string) {
   const words = query.trim().toLocaleLowerCase();
+  if (!words) return false;
   return nodes.some(({ name, aliases }) =>
     [name, ...(aliases ?? []).map(({ alias }) => alias)].some(
       (candidate) => candidate.trim().toLocaleLowerCase() === words,

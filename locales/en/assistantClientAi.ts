@@ -63,6 +63,7 @@ export const assistantClientAi = {
   webllmAbsent:
     "The model is not on this device yet. It is about 2.5 GB and stays stored in the browser afterwards.",
   webllmDownload: "Download model",
+  webllmLoad: "Load model",
   webllmDownloading: "Loading the model …",
   webllmCached: "The model is on this device and loads with the first request.",
   webllmReady: "The model is loaded and runs on this device.",

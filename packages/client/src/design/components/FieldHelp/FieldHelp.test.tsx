@@ -40,6 +40,8 @@ describe("FieldHelp", () => {
   it("closes on Escape from the field, keeps the key and returns to the button", () => {
     const { button, onKeyDown } = renderHelp();
     fireEvent.click(button);
+    // The click leaves the focus on the button; the key comes from the field.
+    screen.getByRole("textbox").focus();
     fireEvent.keyDown(screen.getByRole("textbox"), { key: "Escape" });
     expect(screen.queryByText("Ändert die Seite.")).toBeNull();
     expect(button).toHaveFocus();

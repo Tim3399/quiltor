@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { TextSearchTarget, ViewportMode, Workspace } from "../../shared";
 import type { FigureState } from "../story-world";
 import type {
@@ -69,6 +70,9 @@ export interface TextWorkspaceProps {
   onSave?: () => Promise<void>;
   /** Opens the goals of the book, a dialog of the application: the palette opens it too. */
   onOpenWritingGoals?: () => void;
+  onOpenGarden?: () => void;
+  /** The small writing garden, below the list of chapters. */
+  garden?: ReactNode;
   viewportMode?: ViewportMode;
   binderOpen?: boolean;
   onBinderOpen?: (open: boolean) => void;

@@ -1,6 +1,7 @@
 import { ChevronDown, ChevronUp, Download, Target } from "lucide-react";
 import { Button, DetailPanelDeleteButton, SidePanelBody } from "../../design";
 import { useI18n } from "../../i18n";
+import { MAX_CHAPTER_WORDS } from "../../platform";
 import { NoteEditor, noteFocusCopy } from "../notes";
 import type { TimelineMoment, TimeSystem } from "../story-world";
 import type { ChapterActionsMenuProps } from "./ChapterActionsMenu";
@@ -8,7 +9,6 @@ import { ChapterStoryTimeFields } from "./ChapterStoryTimeFields";
 import type { Chapter } from "./model";
 import { WordGoal } from "./WordGoal";
 import { chapterWords, standardPages } from "./wordCount";
-import { MAX_CHAPTER_WORDS } from "./writingGoals";
 import "./ChapterInspector.css";
 
 export interface ChapterInspectorProps {

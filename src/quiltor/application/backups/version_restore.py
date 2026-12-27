@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
 
 from quiltor.application.backups.before_restore import adopt_mirrors, keep_before_restore
 from quiltor.application.backups.errors import BackupSnapshotNotFound, RestoreAlreadyDone
 from quiltor.application.backups.ports import BackupRepository, SnapshotHistory
 from quiltor.application.backups.repeats import RestoreRepeats, restore_answer, restore_what
-from quiltor.application.backups.types import RestoreRequest, WorldBackupContext
+from quiltor.application.backups.types import RestoreAnswer, RestoreRequest, WorldBackupContext
 from quiltor.application.documents.ports import DocumentRepository
 from quiltor.application.documents.types import DocumentLocation
 from quiltor.application.worlds.ports import WorldRepository
@@ -28,7 +27,7 @@ def restore_from_history(
     revision_id: str,
     request_key: str | None,
     promote: bool,
-) -> dict[str, Any]:
+) -> RestoreAnswer:
     """Shaped like a restore from the server without the endpoint: the current state is kept
     as "Before restore" first, so the author can go back, and every blob comes from the local
     store (`fetch=None`). A missing blob fails before the swap.
@@ -36,7 +35,7 @@ def restore_from_history(
     what = restore_what("version", revision_id)
     receipt, previous_revisions = repeats.begin(location.database, request_key, what, owner_sub)
     if receipt is not None:
-        return dict(receipt.answer)
+        return receipt.answer.copy()
     entry = next(
         (
             candidate
@@ -71,7 +70,7 @@ def restore_from_history(
             ),
         )
     except RestoreAlreadyDone as done:
-        return dict(done.receipt.answer)
+        return done.receipt.answer.copy()
     try:
         refreshed = worlds.refresh_mirrors(world_id)
     except Exception:  # noqa: BLE001 - the authoritative restore already committed

@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.documents.types import AssistantInteraction
 from quiltor.application.server_time import wire_time
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 
@@ -44,7 +45,7 @@ def log_interaction(
 def list_interactions(
     limit: int = 50,
     db_path: Path | None = None,
-) -> list[dict[str, Any]]:
+) -> list[AssistantInteraction]:
     with connection(db_path) as database:
         rows = database.execute(
             """

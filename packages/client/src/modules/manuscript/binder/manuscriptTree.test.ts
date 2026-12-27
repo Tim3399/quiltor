@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Chapter, ManuscriptStructure } from "../model";
 import {
+  addChapterItem,
+  addFolder,
   canMoveTreeItem,
   chapterBreadcrumb,
   chaptersInBook,
@@ -87,6 +89,32 @@ describe("manuscript tree", () => {
       "Teil I",
       "Ankunft",
     ]);
+  });
+
+  it("puts a new folder last, at the root and in a folder, and keeps it", () => {
+    const original = structure();
+    const atRoot = addFolder(original, { id: "new", title: "Neu" }, "new-item");
+    expect(atRoot.folders).toContainEqual({ id: "new", title: "Neu" });
+    expect(childrenOf(atRoot).map((item) => item.id)).toEqual(["part-item", "c3-item", "new-item"]);
+    expect(structureIssues(chapters, atRoot)).toEqual([]);
+
+    const inFolder = addFolder(original, { id: "new", title: "Neu" }, "new-item", "part");
+    expect(inFolder.folders).toContainEqual({ id: "new", title: "Neu" });
+    expect(childrenOf(inFolder, "part").at(-1)?.id).toBe("new-item");
+    expect(structureIssues(chapters, inFolder)).toEqual([]);
+    expect(original).toEqual(structure());
+  });
+
+  it("puts a new chapter last, at the root and in a folder", () => {
+    const original = structure();
+    const withNew = [...chapters, { ...chapters[0], id: "c4" }];
+    const atRoot = addChapterItem(original, "c4", "c4-item");
+    expect(childrenOf(atRoot).map((item) => item.id)).toEqual(["part-item", "c3-item", "c4-item"]);
+    expect(structureIssues(withNew, atRoot)).toEqual([]);
+
+    const inFolder = addChapterItem(original, "c4", "c4-item", "part");
+    expect(childrenOf(inFolder, "part").at(-1)?.id).toBe("c4-item");
+    expect(structureIssues(withNew, inFolder)).toEqual([]);
   });
 
   it("moves complete subtrees but rejects moving a folder into its descendant", () => {

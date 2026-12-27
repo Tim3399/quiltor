@@ -340,7 +340,7 @@ const MAP_IMAGE = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="
   <path d="M225 0Q160 120 315 220T380 415Q420 495 695 500" fill="none" stroke="#a9c7cf" stroke-width="13"/>
 </svg>`;
 
-/** git word-diff output, the format VersionsPanel parses. */
+/** git word-diff output, the format modules/history/diffSegments.ts parses. */
 const HISTORY_DIFF = [
   "diff --git a/kapitel/03-sturmflutwarnungsbekanntmachungsnacht.md b/kapitel/03-sturmflutwarnungsbekanntmachungsnacht.md",
   "index 1111111..2222222 100644",
@@ -581,8 +581,8 @@ export async function mockAuditWorld(page: Page, options: AuditWorldOptions = {}
           from: 4,
           to: 10,
           ruleId: "AUDIT_RULE",
-          category: "fillerWord",
-          message: "Dieses Wort lässt sich oft streichen, ohne dass dem Satz etwas fehlt.",
+          category: "repeatedWord",
+          message: "Dieses Wort steht schon im Satz davor.",
           replacements: [],
         },
       ],

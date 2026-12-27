@@ -95,6 +95,34 @@ for (const [label, height, width] of [
     expect(layout.probes, "the footer is clickable everywhere").toEqual(
       layout.probes.map(() => true),
     );
+
+    // T-373: the card names itself first, and its one action is an icon of at least 44px that
+    // says what it does in its name and its tooltip.
+    const heading = await card.evaluate((element) => {
+      const part = (selector: string) => {
+        const found = element.querySelector<HTMLElement>(selector);
+        if (!found) throw new Error(`card part ${selector} missing`);
+        return found;
+      };
+      const title = part(".storyboard-node__title").getBoundingClientRect();
+      const kind = part(".storyboard-node__kind").getBoundingClientRect();
+      const action = part(".storyboard-node__open");
+      // The card sits in the canvas, which is zoomed: the size of the target is the one the
+      // card lays out, not the one the zoom draws.
+      return {
+        titleBottom: title.bottom,
+        kindTop: kind.top,
+        openWidth: action.offsetWidth,
+        openHeight: action.offsetHeight,
+      };
+    });
+    expect(heading.titleBottom, "the title stands above the kind").toBeLessThanOrEqual(
+      heading.kindTop + 0.5,
+    );
+    expect(heading.openWidth, "the action is a touch target").toBeGreaterThanOrEqual(44);
+    expect(heading.openHeight, "the action is a touch target").toBeGreaterThanOrEqual(44);
+    await expect(open, "the action shows no word").toHaveText("");
+    await expect(open).toHaveAttribute("title", "Original öffnen");
   });
 }
 

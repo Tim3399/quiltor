@@ -1,9 +1,9 @@
 import type { Locator, Page, Response } from "@playwright/test";
 import { WORLD } from "../world/ids.generated";
 import { encodeStoryWorldDocument } from "./support/application-api";
-import { revisionFromEtag } from "./support/etag";
 import { seedExampleWorld } from "./support/example-world";
 import { clickVisibleGraphEdge } from "./support/graph-interaction";
+import { putVersioned } from "./support/seed";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
@@ -41,6 +41,41 @@ async function openStoryboardLibrary(page: Page) {
   }
   await expect(library).toBeVisible();
   return library;
+}
+
+async function seedTwelveFigures(page: Page, worldId: string, id: string, name: string) {
+  await putVersioned(page, `/api/state?world=${encodeURIComponent(worldId)}`, (revision) =>
+    encodeStoryWorldDocument(
+      {
+        nodes: Array.from({ length: 12 }, (_, index) => ({
+          id: `${id}-${index}`,
+          name: `${name} ${index + 1}`,
+          type: "person" as const,
+          x: 80 + index * 20,
+          y: 100 + index * 20,
+        })),
+        edges: [],
+      },
+      revision,
+    ),
+  );
+}
+
+/** Neither moved nor zoomed, so a place on the screen is a place on the board. */
+async function expectCanvasAtOrigin(page: Page) {
+  const viewport = page.locator(".storyboard-flow .react-flow__viewport");
+  await expect
+    .poll(() =>
+      viewport.evaluate((element) => {
+        const transform = new DOMMatrixReadOnly(getComputedStyle(element).transform);
+        return {
+          x: Number(transform.e.toFixed(3)),
+          y: Number(transform.f.toFixed(3)),
+          zoom: Number(Math.hypot(transform.a, transform.b).toFixed(3)),
+        };
+      }),
+    )
+    .toEqual({ x: 0, y: 0, zoom: 1 });
 }
 
 async function expectInsideViewport(locator: Locator, page: Page) {
@@ -412,24 +447,12 @@ test("an empty note can be placed freely on the storyboard from the library", as
     exact: true,
   });
   const pane = page.locator(".storyboard-flow .react-flow__pane");
-  const viewport = page.locator(".storyboard-flow .react-flow__viewport");
   await expect(noteSource).toBeVisible();
   await expect(noteSource).toHaveAttribute("draggable", "true");
   await expect(pane).toBeVisible();
   await expect(page.locator('[data-storyboard-node-kind="note"]')).toHaveCount(0);
 
-  await expect
-    .poll(async () =>
-      viewport.evaluate((element) => {
-        const transform = new DOMMatrixReadOnly(getComputedStyle(element).transform);
-        return {
-          x: Number(transform.e.toFixed(3)),
-          y: Number(transform.f.toFixed(3)),
-          zoom: Number(Math.hypot(transform.a, transform.b).toFixed(3)),
-        };
-      }),
-    )
-    .toEqual({ x: 0, y: 0, zoom: 1 });
+  await expectCanvasAtOrigin(page);
 
   const paneBounds = await pane.boundingBox();
   if (!paneBounds) throw new Error("Storyboard pane has no browser bounds");
@@ -520,18 +543,7 @@ test("the compact element library places a note from the keyboard", async ({ pag
   await expect(noteSource).toBeVisible();
   const canvasBounds = await page.locator(".storyboard-canvas-shell").boundingBox();
   if (!canvasBounds) throw new Error("Storyboard canvas has no browser bounds");
-  await expect
-    .poll(async () =>
-      page.locator(".storyboard-flow .react-flow__viewport").evaluate((element) => {
-        const transform = new DOMMatrixReadOnly(getComputedStyle(element).transform);
-        return {
-          x: Number(transform.e.toFixed(3)),
-          y: Number(transform.f.toFixed(3)),
-          zoom: Number(Math.hypot(transform.a, transform.b).toFixed(3)),
-        };
-      }),
-    )
-    .toEqual({ x: 0, y: 0, zoom: 1 });
+  await expectCanvasAtOrigin(page);
 
   const saved = waitForSuccessfulStoryboardWrite(page, '"kind":"note"');
   await noteSource.focus();
@@ -579,26 +591,7 @@ test("the element library stays fully usable in the compact landscape viewport",
 
   // world: twelve figures of its own, more than the library can show at this height.
   const world = await createTestWorld(page, `Storyboard Library Landscape ${crypto.randomUUID()}`);
-  const worldId = encodeURIComponent(world.id);
-  const storyWorldResponse = await page.request.get(`/api/state?world=${worldId}`);
-  const storyWorldRevision = revisionFromEtag(storyWorldResponse.headers().etag);
-  const storyWorldSaved = await page.request.put(`/api/state?world=${worldId}`, {
-    headers: { "If-Match": `"${storyWorldRevision}"` },
-    data: encodeStoryWorldDocument(
-      {
-        nodes: Array.from({ length: 12 }, (_, index) => ({
-          id: `landscape-figure-${index}`,
-          name: `Landscape-Figur ${index + 1}`,
-          type: "person" as const,
-          x: 80 + index * 20,
-          y: 100 + index * 20,
-        })),
-        edges: [],
-      },
-      storyWorldRevision,
-    ),
-  });
-  expect(storyWorldSaved.ok()).toBe(true);
+  await seedTwelveFigures(page, world.id, "landscape-figure", "Landscape-Figur");
 
   await openStoryboard(page, world.id);
   const library = await openStoryboardLibrary(page);
@@ -663,26 +656,7 @@ test("the focused world search stays usable with the on-screen keyboard showing"
 
   // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Search Keyboard ${crypto.randomUUID()}`);
-  const worldId = encodeURIComponent(world.id);
-  const storyWorldResponse = await page.request.get(`/api/state?world=${worldId}`);
-  const storyWorldRevision = revisionFromEtag(storyWorldResponse.headers().etag);
-  const storyWorldSaved = await page.request.put(`/api/state?world=${worldId}`, {
-    headers: { "If-Match": `"${storyWorldRevision}"` },
-    data: encodeStoryWorldDocument(
-      {
-        nodes: Array.from({ length: 12 }, (_, index) => ({
-          id: `keyboard-figure-${index}`,
-          name: `Tastatur-Figur ${index + 1}`,
-          type: "person" as const,
-          x: 80 + index * 20,
-          y: 100 + index * 20,
-        })),
-        edges: [],
-      },
-      storyWorldRevision,
-    ),
-  });
-  expect(storyWorldSaved.ok()).toBe(true);
+  await seedTwelveFigures(page, world.id, "keyboard-figure", "Tastatur-Figur");
 
   await openStoryboard(page, world.id);
   const library = await openStoryboardLibrary(page);

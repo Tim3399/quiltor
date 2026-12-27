@@ -7,6 +7,7 @@ import {
   fulfillManuscript,
   mockWorkshop as mockWorkshopRoutes,
 } from "./support/application-api";
+import { openAssistantDrawer } from "./support/assistant";
 import {
   mockExpandedMapWorld,
   openExpandedMapWorld,
@@ -289,11 +290,7 @@ for (const theme of ["light", "dark"] as const) {
     });
     await page.keyboard.press("Escape");
 
-    await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
-    const assistant =
-      (page.viewportSize()?.width || 0) < 720
-        ? page.getByRole("dialog", { name: "Lokaler Assistent" })
-        : page.getByRole("complementary", { name: "Lokaler Assistent" });
+    const assistant = await openAssistantDrawer(page);
     await expect(assistant).toBeVisible();
     // The header names its engine only once the capabilities have arrived; before that it
     // reads a bare "nur Vorschläge" (D-T-275-F3). The mocked capabilities are a local instance.

@@ -13,6 +13,9 @@ export const baselineViewports = {
  * unless it is added here.
  */
 const singleViewportSpecs = [
+  // The label check goes through its sizes itself, and its own self-test needs none (T-373).
+  "**/example-world-labels.spec.ts",
+  "**/label-legibility.spec.ts",
   // The clipboard and the https hint at a plain http address: no viewport changes either.
   "**/plain-http-copy.spec.ts",
   // Every block sets its own viewport and isMobile through test.use, so the three projects

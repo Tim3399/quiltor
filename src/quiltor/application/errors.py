@@ -114,7 +114,7 @@ class SyncGatewayFailure(ApplicationGatewayError):
     """A structured failure returned by the configured cloud endpoint.
 
     Here rather than with the synchronization: the backups catch it too, and may not import
-    that package, which imports them.
+    that package, which imports them. `head` is what the endpoint sent along, unchecked.
     """
 
     def __init__(
@@ -122,7 +122,7 @@ class SyncGatewayFailure(ApplicationGatewayError):
         code: str = "sync.unavailable",
         *,
         status: int = 502,
-        head: dict[str, Any] | None = None,
+        head: Mapping[str, object] | None = None,
     ) -> None:
         super().__init__(code, params={"status": status, **({"head": head} if head else {})})
         self.code = code

@@ -8,9 +8,9 @@ import platform
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 from quiltor.infrastructure.platform.adapters.no_follow import hold_directory_by_path
 from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, WindowsRanges
@@ -160,6 +160,11 @@ def bind_child_lifetime(process: object) -> None:
 
 def executable_name(stem: str) -> str:
     return f"{stem}.exe"
+
+
+def take_page_messages(window: Any, take: Callable[[Any], None]) -> None:
+    """Nothing to replace: pywebview catches and logs the errors of its handler here."""
+    return None
 
 
 def strip_quarantine(path: Path) -> None:

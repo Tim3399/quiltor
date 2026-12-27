@@ -11,11 +11,12 @@ from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
+from typing import Literal, cast
 from unittest.mock import ANY, MagicMock, patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backup_manifest import SyncHead
 from quiltor.application.backups import BackupAuthorization, CopyCheck, WorldBackupContext
 from quiltor.application.backups.errors import (
     BackupServerAnswer,
@@ -23,6 +24,7 @@ from quiltor.application.backups.errors import (
     BackupServerRefusedSignIn,
     RestoreTargetChanged,
 )
+from quiltor.application.backups.types import RemoteAccount
 from quiltor.application.errors import WorldDamaged
 from quiltor.application.place_maps import UNREFERENCED_GRACE
 from quiltor.application.synchronization import (
@@ -116,8 +118,8 @@ class _Remote:
     def __init__(self):
         self.blobs = {}
         self.snapshots_by_world = {}
-        self.heads = {}
-        self.access = "read-write"
+        self.heads: dict[str, SyncHead] = {}
+        self.access: Literal["read-write", "read-only"] = "read-write"
         self.account_id = "account-a"
         self.lose_next_cas_response = False
         self.on_push: Callable[[], None] | None = None
@@ -137,7 +139,7 @@ class _Remote:
     def default_endpoint(self):
         return "http://127.0.0.1:9911"
 
-    def account(self, endpoint, authorization):
+    def account(self, endpoint, authorization) -> RemoteAccount:
         del endpoint, authorization
         return {
             "accountId": self.account_id,
@@ -172,23 +174,25 @@ class _Remote:
             callback()
         return self.blobs[digest]
 
-    def sync_head(self, context, authorization):
+    def sync_head(self, context, authorization) -> SyncHead:
         del authorization
-        return dict(self.heads.get(context.root.name, {"generation": 0, "snapshotId": None}))
+        return self.heads.get(context.root.name, {"generation": 0, "snapshotId": None}).copy()
 
-    def compare_and_set_head(self, context, expected_generation, snapshot_id, authorization):
+    def compare_and_set_head(
+        self, context, expected_generation, snapshot_id, authorization
+    ) -> SyncHead:
         del authorization
         current = self.sync_head(context, None)
         if current["snapshotId"] == snapshot_id:
             return current
         if current["generation"] != expected_generation:
             raise SyncGatewayFailure("sync.conflict", status=409, head=current)
-        updated = {"generation": expected_generation + 1, "snapshotId": snapshot_id}
+        updated: SyncHead = {"generation": expected_generation + 1, "snapshotId": snapshot_id}
         self.heads[context.root.name] = updated
         if self.lose_next_cas_response:
             self.lose_next_cas_response = False
             raise SyncGatewayFailure("sync.unavailable", status=502)
-        return dict(updated)
+        return updated.copy()
 
 
 class _FailingState:
@@ -476,6 +480,7 @@ class CloudSyncApplicationTest(unittest.TestCase):
             "not reached": SyncGatewayFailure("sync.unavailable", status=502),
             "sign-in": BackupServerRefusedSignIn("401"),
             "429, 503 or no code": BackupServerFailed(params={"operation": "label"}),
+            "nothing usable": BackupServerAnswer("an answer of the wrong shape"),
         }
         snapshot_id = None
         for number, (kind, failure) in enumerate(failures.items()):
@@ -802,7 +807,7 @@ class CloudSyncApplicationTest(unittest.TestCase):
 
         self.assertEqual(result["remote"]["generation"], 1)
         self.assertEqual(result["state"], "unlinked")
-        self.assertEqual(result["warnings"], ["sync.state_not_saved"])
+        self.assertEqual(result.get("warnings"), ["sync.state_not_saved"])
         restarted = SynchronizationUseCases(
             cast(WorldRepository, worlds),
             self.documents,
@@ -833,7 +838,7 @@ class CloudSyncApplicationTest(unittest.TestCase):
 
         self.assertEqual(result["state"], "synced")
         self.assertEqual(result["remote"]["generation"], 1)
-        self.assertEqual(result["warnings"], ["sync.state_not_saved"])
+        self.assertEqual(result.get("warnings"), ["sync.state_not_saved"])
 
     def test_invalid_remote_blob_is_rejected_before_active_world_mutation(self):
         self._sync("a")
@@ -939,13 +944,13 @@ class CloudSyncApplicationTest(unittest.TestCase):
             "sync",
         )
 
-        self.assertTrue(result["reloadRequired"])
+        self.assertTrue(result.get("reloadRequired"))
         self.assertEqual(result["state"], "unlinked")
-        self.assertEqual(result["warnings"], ["sync.state_not_saved"])
+        self.assertEqual(result.get("warnings"), ["sync.state_not_saved"])
         safety = next(
             entry
             for entry in history.entries(context_b)
-            if entry["id"] == result["localSnapshotId"]
+            if entry["id"] == result.get("localSnapshotId")
         )
         history.restore(context_b, safety)
         self.assertEqual(self.documents.load("manuscript", context_b.database), local_before)
@@ -1203,9 +1208,9 @@ class CloudSyncApplicationTest(unittest.TestCase):
                 expected_local_fingerprint=service.fingerprint(context_b),
             )
 
-        self.assertTrue(result["reloadRequired"])
+        self.assertTrue(result.get("reloadRequired"))
         self.assertEqual(result["state"], "unlinked")
-        self.assertEqual(result["warnings"], ["sync.state_not_saved"])
+        self.assertEqual(result.get("warnings"), ["sync.state_not_saved"])
         self.assertEqual(
             self.documents.load("manuscript", context_b.database)["chapters"][0]["body"],
             "Original",

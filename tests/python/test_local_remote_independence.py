@@ -87,21 +87,21 @@ class LocalRemoteIndependenceTests(unittest.TestCase):
                         services.documents.load("manuscript", location.database).state,
                     )
 
-                    edited = copy.deepcopy(draft)
+                    edited: dict[str, Any] = copy.deepcopy(draft)
                     edited["chapters"][0]["body"] = "Nach dem Ausfall weitergeschrieben."
                     revision = services.documents.save("manuscript", edited, saved, location)
                     current = services.documents.load("manuscript", location.database)
                     self.assertEqual(current.revision, revision)
-                    self.assertEqual(
-                        current.state["chapters"][0]["body"], edited["chapters"][0]["body"]
-                    )
+                    state: dict[str, Any] = current.state
+                    self.assertEqual(state["chapters"][0]["body"], edited["chapters"][0]["body"])
 
                     services.worlds.delete(world["id"], "author")
                     self.assertEqual(services.worlds.list_trash("author")[0]["id"], world["id"])
                     services.worlds.restore(world["id"], "author")
                     services.backups.restore_local(snapshot, location)
                     restored = services.documents.load("manuscript", location.database)
-                    self.assertEqual(restored.state["chapters"][0]["body"], "Vor dem Ausfall.")
+                    state = restored.state
+                    self.assertEqual(state["chapters"][0]["body"], "Vor dem Ausfall.")
                     self.assertGreater(restored.revision, revision)
                     self.assertEqual(transport.call_count, remote_calls)
 

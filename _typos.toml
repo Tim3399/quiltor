@@ -95,6 +95,8 @@ extend-ignore-re = [
   # them, and types one German sentence of fixture prose.
   "name: \"Ordner hinzufügen\"",
   "name: \"Assistent\"",
+  # The browser specs' helper that opens the assistant (tests/e2e/support/assistant.ts).
+  "name: \"Lokaler Assistent\"",
   "Rundgang-Satz am Ende des Kapitels\\.",
   # ... and the export menu entry the stage script clicks (stage-exports.mjs).
   "Manuskript als Markdown",
@@ -296,3 +298,4 @@ adresse = "adresse"
 passt = "passt"
 stil = "stil"
 passiv = "passiv"
+initiale = "initiale"

@@ -1,4 +1,4 @@
-import { seedExampleWorld } from "./support/example-world";
+import { openTimelineStrip } from "./support/timeline-strip";
 import { expect, test } from "./support/world-fixture";
 
 /**
@@ -16,11 +16,7 @@ for (const viewport of [
     page,
   }) => {
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
-    await expect(strip).toBeVisible();
+    const { strip } = await openTimelineStrip(page);
     await expect(strip).not.toHaveClass(/has-moment/);
     const stage = await page.locator(".figure-stage").boundingBox();
     const map = await page.locator(".figure-stage > .flow-area").boundingBox();

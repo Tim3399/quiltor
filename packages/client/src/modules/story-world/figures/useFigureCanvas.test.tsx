@@ -3,7 +3,7 @@ import { type Edge, type ReactFlowInstance, ReactFlowProvider } from "@xyflow/re
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
-import type { FigureNode, FigureState } from "../model";
+import type { FigureNode, FigureState, TimelineMoment } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
 import { useFigureCanvas } from "./useFigureCanvas";
 
@@ -34,6 +34,10 @@ function setup(
     selected: null,
   },
   onSelectNode: (id: string) => void = vi.fn(),
+  moment: { timeline: TimelineMoment[]; activeMomentId: string | null } = {
+    timeline: NO_MOMENTS,
+    activeMomentId: null,
+  },
 ) {
   return renderHook(
     ({ shown, selected }) =>
@@ -41,9 +45,8 @@ function setup(
         state: shown,
         onChange,
         selected,
-        timeline: NO_MOMENTS,
+        ...moment,
         presence: NO_MOMENTS,
-        activeMomentId: null,
         journeyOverlayOpen: false,
         relationshipsVisible: true,
         selectedEdgeId: null,
@@ -115,6 +118,35 @@ describe("useFigureCanvas", () => {
     expect(result.current.zoomTier).toBe(tier);
     act(() => result.current.onMove({ x: 0, y: 0, zoom }));
     expect(result.current.zoomTier).toBe(tier);
+  });
+
+  it("saves a relationship drawn at a moment as one that begins there", () => {
+    const onChange = vi.fn();
+    const timeline = [{ id: "m1", title: "Sturm" }] as TimelineMoment[];
+    const { result } = setup(onChange, undefined, undefined, { timeline, activeMomentId: "m1" });
+    act(() =>
+      result.current.onConnect({
+        source: "a",
+        target: "b",
+        sourceHandle: "out",
+        targetHandle: "in",
+      }),
+    );
+    expect(onChange).toHaveBeenCalledOnce();
+    const look = { label: "", lineStyle: "solid", relationshipKind: "general", color: "auto" };
+    expect((onChange.mock.calls[0][0] as FigureState).edges).toEqual([
+      {
+        id: expect.any(String),
+        from: "a",
+        to: "b",
+        fromHandle: "out",
+        toHandle: "in",
+        directed: true,
+        ...look,
+        active: false,
+        versions: [{ momentId: "m1", ...look, directed: true, active: true }],
+      },
+    ]);
   });
 
   describe("the ring follows the selected figure (F-393s2-1)", () => {

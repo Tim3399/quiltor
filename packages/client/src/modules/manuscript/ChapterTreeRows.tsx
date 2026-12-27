@@ -107,8 +107,6 @@ export interface ChapterTreeChapterRowProps {
   /** What a screen reader says -- the row itself shows old-style figures and columns. */
   spokenLabel: string;
   words: ReactNode;
-  /** The count is then the short form with the goal, and the first to give way. */
-  hasTarget?: boolean;
   storyTime: ReactNode;
   inBook?: boolean;
   actions?: ReactNode;
@@ -125,7 +123,6 @@ export function ChapterTreeChapterRow({
   widestNumber,
   spokenLabel,
   words,
-  hasTarget = false,
   storyTime,
   inBook = true,
   actions,
@@ -160,6 +157,7 @@ export function ChapterTreeChapterRow({
       <Button
         appearance="ghost"
         size="touch"
+        labelOverflow="wrap"
         draggable
         data-binder-item
         aria-current={selected ? "page" : undefined}
@@ -181,7 +179,7 @@ export function ChapterTreeChapterRow({
           </span>
           <span className="chapter-name">{label}</span>
           <span className="chapter-meta">
-            <span className={`chapter-words ${hasTarget ? "has-target" : ""}`.trim()}>{words}</span>
+            <span className="chapter-words">{words}</span>
             {storyTime && <span className="chapter-story-time-summary">{storyTime}</span>}
             {!inBook && <span className="chapter-set-aside">{t("chapterSetAside")}</span>}
           </span>

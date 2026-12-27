@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import sqlite3
 import tempfile
@@ -13,8 +14,9 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
-from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backup_manifest import BackupContractError, SnapshotManifest
 from quiltor.application.backups.errors import RestoreTargetChanged
+from quiltor.domain.manuscript.writing_days import counted_days
 from quiltor.domain.story_world.validation import MAX_WRITING_DAYS
 from quiltor.infrastructure.backup import SnapshotStore
 from quiltor.infrastructure.backup.snapshots import BLOB_STAGING_PREFIX
@@ -74,11 +76,11 @@ class RestoreCase(unittest.TestCase):
         with connection(self.location.database) as database:
             database.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (key, value))
 
-    def version(self) -> dict:
+    def version(self) -> SnapshotManifest:
         self.history.commit(self.context, "Version", push=False, authorization=None)
         return self.history.entries(self.context)[-1]
 
-    def restore(self, entry: dict, restore_id: str = "restore-1") -> None:
+    def restore(self, entry: SnapshotManifest, restore_id: str = "restore-1") -> None:
         before = self.revisions()
         self.history.restore(
             self.context,
@@ -221,7 +223,7 @@ class WritingDaysTests(RestoreCase):
     def days(self) -> dict[str, int] | None:
         return self.documents.load("manuscript", self.location.database).get("writingDays")
 
-    def bring_back(self, entry: dict, *, keep: bool = True) -> None:
+    def bring_back(self, entry: SnapshotManifest, *, keep: bool = True) -> None:
         before = self.documents.revision_checkpoint(self.location.database)
         self.history.restore(
             self.context,
@@ -319,6 +321,96 @@ class WritingDaysTests(RestoreCase):
         self.assertEqual(len(kept), MAX_WRITING_DAYS)
         self.assertNotIn("2010-01-01", kept)
         self.assertEqual((kept["2010-01-02"], kept["2026-03-01"]), (1, 9))
+
+    def write_garden(self, text: str, days: dict[str, int], garden: object = None) -> None:
+        self.write_days(text, days or None)
+        extra = json.dumps(
+            {
+                **({"writingDays": days} if days else {}),
+                **({} if garden is None else {"writingGarden": garden}),
+            }
+        )
+        with connection(self.location.database) as database:
+            database.execute("UPDATE manuscript_settings SET extra_json=?", (extra,))
+
+    def counted(self) -> set[str]:
+        state = self.documents.load("manuscript", self.location.database)
+        return counted_days(state.get("writingDays"), state.get("writingGarden"))
+
+    def garden(self) -> object:
+        return self.documents.load("manuscript", self.location.database).get("writingGarden")
+
+    def test_a_day_that_has_counted_in_either_world_stays_counted(self):
+        # As after a sync: the version before it has a minimum the world of the cloud has not.
+        fifty = {"minimums": [{"from": "2026-01-01", "words": 50}]}
+        self.write_garden("vor der Wolke", {"2026-01-01": 60, "2026-01-02": 60}, fifty)
+        entry = self.version()
+        self.write_garden("Wolke", {"2026-01-03": 120})
+        self.bring_back(entry)
+        self.assertEqual(self.counted(), {"2026-01-01", "2026-01-02", "2026-01-03"})
+        self.assertEqual(self.garden(), {"keptDays": ["2026-01-01", "2026-01-02"]})
+
+    def test_the_minimums_are_those_of_the_world_that_is_there(self):
+        self.write_garden("alt", {"2026-01-01": 100})
+        entry = self.version()
+        setting = {"minimums": [{"from": "2026-01-01", "words": 500}], "later": 1}
+        # It has a setting and no days yet.
+        self.write_garden("neu", {}, setting)
+        self.bring_back(entry)
+        self.assertEqual(self.garden(), {**setting, "keptDays": ["2026-01-01"]})
+        self.assertEqual(self.days(), {"2026-01-01": 100})
+
+    def test_the_kept_days_of_both_come_together(self):
+        self.write_garden("alt", {"2026-01-01": 5}, {"keptDays": ["2026-01-01", "2026-01-03"]})
+        entry = self.version()
+        self.write_garden("neu", {"2026-01-02": 5}, {"keptDays": ["2026-01-02"]})
+        self.bring_back(entry)
+        self.assertEqual(self.garden(), {"keptDays": ["2026-01-01", "2026-01-02", "2026-01-03"]})
+
+    def test_an_old_and_then_a_newer_version_take_no_grown_day_away(self):
+        self.write_garden("erste", {"2026-01-01": 100})
+        first = self.version()
+        self.write_garden(
+            "zweite",
+            {"2026-01-01": 40, "2026-01-02": 30},
+            {"minimums": [{"from": "2026-01-02", "words": 20}], "keptDays": ["2026-01-01"]},
+        )
+        second = self.version()
+        grown = 0
+        for entry in (first, second, first):
+            self.bring_back(entry)
+            self.assertGreaterEqual(len(self.counted()), max(grown, 2))
+            grown = len(self.counted())
+
+    def test_a_sync_pull_takes_the_garden_of_the_cloud(self):
+        cloud = {"minimums": [{"from": "2026-01-01", "words": 50}]}
+        self.write_garden("Wolke", {"2026-01-01": 60}, cloud)
+        entry = self.version()
+        self.write_garden("hier", {"2026-01-02": 120}, {"keptDays": ["2026-01-02"]})
+        self.bring_back(entry, keep=False)
+        self.assertEqual(self.garden(), cloud)
+        self.assertEqual(self.counted(), {"2026-01-01"})
+
+    def test_without_a_readable_world_the_garden_is_that_of_the_version(self):
+        old = {"minimums": [{"from": "2026-01-01", "words": 50}]}
+        self.write_garden("alt", {"2026-01-01": 60}, old)
+        entry = self.version()
+        for extra in ("{", '{"writingGarden": {"keptDays": ["gestern"]}}'):
+            with self.subTest(extra=extra):
+                self.write_days("neu", None)
+                with connection(self.location.database) as database:
+                    database.execute("UPDATE manuscript_settings SET extra_json=?", (extra,))
+                self.bring_back(entry)
+                self.assertEqual(self.text(), "alt")
+                self.assertEqual(self.garden(), old)
+
+    def test_a_garden_of_the_version_that_is_none_holds_nothing_up(self):
+        self.write_garden("alt", {"2026-01-01": 100}, {"minimums": "viele"})
+        entry = self.version()
+        self.write_garden("neu", {"2026-01-02": 100}, {"keptDays": ["2026-01-02"]})
+        self.bring_back(entry)
+        self.assertEqual(self.garden(), {"keptDays": ["2026-01-02"]})
+        self.assertEqual(self.counted(), {"2026-01-01", "2026-01-02"})
 
     def test_an_automatic_backup_keeps_them_too(self):
         self.write_days("alt", {"2026-03-01": 5})

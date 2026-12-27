@@ -8,7 +8,9 @@ import os
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import cast
+
+from quiltor.application.synchronization.types import SavedSync
 
 _FORMAT = 1
 _MAX_BYTES = 64 * 1024
@@ -32,7 +34,7 @@ class JsonSyncStateStore:
     def _path(self, world_id: str, endpoint: str, account_id: str) -> Path:
         return self.root / f"{self._key(world_id, endpoint, account_id)}.json"
 
-    def load(self, world_id: str, endpoint: str, account_id: str) -> dict[str, Any] | None:
+    def load(self, world_id: str, endpoint: str, account_id: str) -> SavedSync | None:
         """None: never synchronized, or the content is broken.
 
         Only a missing file means "never". Any other read error leaves as it is: taken for
@@ -55,9 +57,9 @@ class JsonSyncStateStore:
         if document.get("endpoint") != endpoint or document.get("accountId") != account_id:
             return None
         state = document.get("state")
-        return state if isinstance(state, dict) else None
+        return cast(SavedSync, state) if isinstance(state, dict) else None
 
-    def of_world(self, world_id: str) -> list[tuple[str, str, dict[str, Any]]]:
+    def of_world(self, world_id: str) -> list[tuple[str, str, SavedSync]]:
         """Every state of one world, whatever endpoint and account it was synchronized with.
 
         A folder that cannot be listed raises: it is not the same as no state (T-631).
@@ -67,7 +69,7 @@ class JsonSyncStateStore:
             names = os.listdir(root)
         except FileNotFoundError:
             return []
-        found: list[tuple[str, str, dict[str, Any]]] = []
+        found: list[tuple[str, str, SavedSync]] = []
         for name in sorted(names):
             if not name.endswith(".json"):
                 continue
@@ -84,7 +86,7 @@ class JsonSyncStateStore:
                     found.append((endpoint, account_id, state))
         return found
 
-    def save(self, world_id: str, endpoint: str, account_id: str, state: dict[str, Any]) -> None:
+    def save(self, world_id: str, endpoint: str, account_id: str, state: SavedSync) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         target = self._path(world_id, endpoint, account_id)
         document = {

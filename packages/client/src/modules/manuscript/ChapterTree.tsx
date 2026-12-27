@@ -185,7 +185,7 @@ export function ChapterTree({
       const title = chapter.title || t("untitled");
       const count = chapterWords(chapter);
       const words = chapter.wordTarget
-        ? t("wordsOfTarget", {
+        ? t(chapter.wordTarget === 1 ? "wordsOfOne" : "wordsOfTarget", {
             words: count.toLocaleString(locale),
             target: chapter.wordTarget.toLocaleString(locale),
           })
@@ -212,7 +212,6 @@ export function ChapterTree({
                name does not know the gaps the eye sees. */
             spokenLabel={[String(position), title, words, storyTime].filter(Boolean).join(" ")}
             words={shortWords || words}
-            hasTarget={Boolean(chapter.wordTarget)}
             storyTime={storyTime}
             inBook={inBook}
             dragDrop={dragDrop}

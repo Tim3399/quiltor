@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { askAssistant, mockAssistantStatus, mockCompletedJob } from "./support/assistant";
 import { exampleWorldText, seedExampleWorld } from "./support/example-world";
 import { expect, test } from "./support/world-fixture";
 
@@ -10,50 +11,32 @@ const CITED = exampleWorldText("de", "ch.x-kai.cited");
 
 async function ask(page: Page, cited: string, compact = false) {
   const world = await seedExampleWorld(page, { include: ["base", "edge"], open: false });
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({
-      json: { ok: true, available: true, mode: "local", reason: "", chunks: 2 },
-    }),
-  );
-  await page.route("**/api/assistant/jobs", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        created: true,
-        job: {
-          id: "job-evidence",
-          status: "completed",
-          error: "",
-          errorType: "",
-          cancelRequested: false,
-          createdAt: "2026-12-27T12:00:00Z",
-          result: {
-            ok: true,
-            message: "Anna wartet am Kai.",
-            proposals: [],
-            sources: [
-              {
-                id: `chapter:${CHAPTER}:1`,
-                kind: "chapter",
-                title: world.text("ch.x-kai.title"),
-                text: cited,
-                target: { workspace: "text", id: CHAPTER },
-                contextClass: "manuscript",
-              },
-            ],
-          },
+  await mockAssistantStatus(page, { chunks: 2 });
+  await mockCompletedJob(page, {
+    id: "job-evidence",
+    createdAt: "2026-12-27T12:00:00Z",
+    result: {
+      message: "Anna wartet am Kai.",
+      proposals: [],
+      sources: [
+        {
+          id: `chapter:${CHAPTER}:1`,
+          kind: "chapter",
+          title: world.text("ch.x-kai.title"),
+          text: cited,
+          target: { workspace: "text", id: CHAPTER },
+          contextClass: "manuscript",
         },
-      },
-    }),
-  );
+      ],
+    },
+  });
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();
   await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
   const drawer = page.getByRole(compact ? "dialog" : "complementary", {
     name: "Lokaler Assistent",
   });
-  await drawer.getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" }).fill("Wer?");
-  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await askAssistant(drawer, "Wer?");
   await drawer.getByText("Quellen · 1").click();
   await drawer.getByRole("button", { name: world.text("ch.x-kai.title"), exact: true }).click();
 }

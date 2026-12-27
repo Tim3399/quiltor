@@ -4,7 +4,7 @@ import { Button, ConfirmDialog, Sheet, SidePanel, Toast, useMediaMatch } from ".
 import { useI18n } from "../../../i18n";
 import { applicationErrorMessage, quiltorClient, type StoredMapImage } from "../../../platform";
 import type { Workspace } from "../../../shared";
-import { useLatest } from "../../../shared/hooks/useLatest";
+import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { prunePresence } from "../figures/presence";
 import type { FigureNode, FigureState, MapScale } from "../model";
@@ -14,15 +14,7 @@ import { PlaceInspector } from "./PlaceInspector";
 import type { MapBox } from "./PlaceMapNode";
 import { PlaceMapToolbar } from "./PlaceMapToolbar";
 import { PlaceToolbar } from "./PlaceToolbar";
-import {
-  DEFAULT_MAP_WIDTH,
-  isExpandedMap,
-  type MeasureTarget,
-  mapBoxPatch,
-  measurePointsOf,
-  measureSelectionOf,
-  nextMeasureTargets,
-} from "./placeCanvasModel";
+import { DEFAULT_MAP_WIDTH, isExpandedMap, mapBoxPatch } from "./placeCanvasModel";
 import { cropOf, cropPatch, type ImageCrop } from "./placeImageCrop";
 import {
   hasLevelContents,
@@ -46,6 +38,7 @@ import {
 } from "./placeMapChromeModel";
 import { askForMapImage, preparedMapImageIssue, prepareMapImage } from "./placeMapUpload";
 import { usePlaceCanvas } from "./usePlaceCanvas";
+import { type CalibrationTarget, usePlaceMeasuring } from "./usePlaceMeasuring";
 import "./PlacesWorkspace.css";
 
 export type PlacesWorkspaceProps = {
@@ -68,6 +61,23 @@ const mapFrame = (stored: StoredMapImage) => ({
   mapWidth: DEFAULT_MAP_WIDTH,
   mapHeight: Math.max(1, Math.round((DEFAULT_MAP_WIDTH * stored.height) / stored.width)),
 });
+
+/** The world without a place: its relationships go with it, and who was there at which moment. */
+function withoutPlace(state: FigureState, placeId: string): FigureState {
+  const awayFrom = (end: { from?: string; to?: string }) =>
+    end.from !== placeId && end.to !== placeId;
+  const nodes = state.nodes.filter((node) => node.id !== placeId);
+  return {
+    ...state,
+    nodes,
+    edges: state.edges
+      .filter(awayFrom)
+      .map((edge) =>
+        edge.versions ? { ...edge, versions: edge.versions.filter(awayFrom) } : edge,
+      ),
+    presence: prunePresence(state.presence ?? [], nodes, state.timeline ?? []),
+  };
+}
 
 export function PlacesWorkspace(props: PlacesWorkspaceProps) {
   return (
@@ -107,35 +117,16 @@ function PlacesWorkspaceInner({
     width: number;
     height: number;
   } | null>(null);
-  const [measuring, setMeasuring] = useState(false);
-  const [measureTargets, setMeasureTargets] = useState<MeasureTarget[]>([]);
-  // Setting a scale by measuring a stretch: whose scale, and the ends picked so far. The
-  // preview follows the pointer once one end is set, so the stretch is seen as it is drawn.
-  const [calibration, setCalibration] = useState<{
-    target: { kind: "map"; id: string } | { kind: "level" };
-    ends: MeasureTarget[];
-    preview?: { x: number; y: number };
-    /** Started from measuring distances: applying returns there, where the legend shows
-     * the scale just set. Otherwise the mode ended without a word. */
-    fromMeasuring?: boolean;
-  } | null>(null);
-  const calibrating = calibration !== null;
-  // What the canvas draws a line between: the stretch while calibrating, else the distances.
-  const shownTargets = useMemo<MeasureTarget[]>(() => {
-    if (!calibration) return measureTargets;
-    const { ends, preview } = calibration;
-    return ends.length === 1 && preview ? [ends[0], { kind: "point", ...preview }] : ends;
-  }, [calibration, measureTargets]);
-  const measureSelection = useMemo(() => measureSelectionOf(shownTargets), [shownTargets]);
-  const measurePoints = useMemo(() => measurePointsOf(shownTargets), [shownTargets]);
+  const measure = usePlaceMeasuring();
+  const { measuring, calibration, calibrating } = measure;
   const [deletePlace, setDeletePlace] = useState<FigureNode | null>(null);
   const [blockedDeletion, setBlockedDeletion] = useState<{
     name: string;
     childCount: number;
   } | null>(null);
   const compact = useMediaMatch(PLACE_COMPACT_MEDIA_QUERY);
-  // Written by patchPlace and removePlace too: each moves it ahead to the state it passes on.
   const latestStateRef = useLatest(state);
+  const changeState = useChangeAhead(latestStateRef, onChange);
 
   const places = useMemo(() => placesOnLevel(state.nodes, levelId), [state.nodes, levelId]);
   // The places standing on this level's opened-out maps: the level draws them, so the toolbar
@@ -162,22 +153,23 @@ function PlacesWorkspaceInner({
     () => scaleForLevel(state.nodes, levelId, state.mapScale),
     [state.nodes, levelId, state.mapScale],
   );
-  const goToLevel = useCallback((nextLevelId: string | undefined) => {
-    setLevelId(nextLevelId);
-    setActiveMapState(undefined);
-    setExpandRequest(undefined);
-    setSelectedId(null);
-    setMeasureTargets([]);
-    setRescaleHint(null);
-    // A stretch measured on one level means nothing on another.
-    setCalibration(null);
-  }, []);
+  const goToLevel = useCallback(
+    (nextLevelId: string | undefined) => {
+      setLevelId(nextLevelId);
+      setActiveMapState(undefined);
+      setExpandRequest(undefined);
+      setSelectedId(null);
+      setRescaleHint(null);
+      measure.leaveLevel();
+    },
+    [measure.leaveLevel],
+  );
   const openLevel = useCallback((place: FigureNode) => goToLevel(place.id), [goToLevel]);
   // A level that vanished -- undone, or deleted with its contents -- would leave
   // the surface showing nothing and no way back. Fall out to the root instead.
   if (levelId && !state.nodes.some((node) => node.id === levelId && node.type === "ort")) {
     setLevelId(undefined);
-    setCalibration(null);
+    measure.cancelCalibration();
   }
   // Looked up across the world rather than in the level's own list: a place
   // standing on a laid-out map belongs to that map's level, but it is drawn
@@ -200,56 +192,33 @@ function PlacesWorkspaceInner({
   const selectedMap = selected?.mapImageId ? selected : null;
   // Crop belongs to the active surface, including while a child is selected.
   if (adjustingId && adjustingId !== activeMap?.id) setAdjustingId(undefined);
-  // An end of the stretch: a click on a place snaps to it, anywhere else is a free point.
-  const addCalibrationEnd = useCallback((end: MeasureTarget) => {
-    setCalibration((current) =>
-      current
-        ? { ...current, ends: nextMeasureTargets(current.ends, end), preview: undefined }
-        : current,
-    );
-  }, []);
   const selectPlace = useCallback(
     (id: string) => {
-      if (calibrating) {
-        addCalibrationEnd({ kind: "place", id });
-        return;
-      }
+      measure.pick({ kind: "place", id });
+      // The end of a stretch: whatever is selected stays so.
+      if (calibrating) return;
       setSelectedId(id);
       setRescaleHint((hint) => (hint && hint.id !== id ? null : hint));
       const map = activePlaceMapForSelection(latestStateRef.current.nodes, levelId, id);
       if (map) setActiveMapState({ levelId, mapId: map.id });
-      if (!measuring) return;
-      setMeasureTargets((current) => nextMeasureTargets(current, { kind: "place", id }));
     },
-    [levelId, measuring, calibrating, addCalibrationEnd],
+    [levelId, calibrating, measure.pick],
   );
-  const addMeasurePoint = useCallback((point: { x: number; y: number }) => {
-    setMeasureTargets((current) => nextMeasureTargets(current, { kind: "point", ...point }));
-  }, []);
-  const startCalibration = useCallback(
-    (target: { kind: "map"; id: string } | { kind: "level" }) => {
-      setMeasuring(false);
-      setMeasureTargets([]);
-      setRescaleHint(null);
-      setCalibration({ target, ends: [], fromMeasuring: measuring });
-    },
-    [measuring],
-  );
+  const startCalibration = (target: CalibrationTarget) => {
+    setRescaleHint(null);
+    measure.startCalibration(target);
+  };
   const mapImageUrl = useCallback(
     (imageId: string) => quiltorClient.application.placeMaps.sourceUrl(imageId),
     [],
   );
   const patchPlace = useCallback(
-    (placeId: string, patch: Partial<FigureNode>) => {
-      const current = latestStateRef.current;
-      const next = {
+    (placeId: string, patch: Partial<FigureNode>) =>
+      changeState((current) => ({
         ...current,
         nodes: current.nodes.map((node) => (node.id === placeId ? { ...node, ...patch } : node)),
-      };
-      latestStateRef.current = next;
-      onChange(next);
-    },
-    [onChange],
+      })),
+    [changeState],
   );
   const setPlaceDisplay = useCallback(
     (place: FigureNode, display: "card" | "pin") => patchPlace(place.id, { placeDisplay: display }),
@@ -305,8 +274,8 @@ function PlacesWorkspaceInner({
     places,
     levelId,
     measuring: measuring || calibrating,
-    measureSelection,
-    measurePoints,
+    measureSelection: measure.selection,
+    measurePoints: measure.points,
     measureMode: calibrating ? "calibrate" : "distances",
     onOpenLevel: openLevel,
     mapImageUrl,
@@ -433,15 +402,6 @@ function PlacesWorkspaceInner({
     setSelectedId(targetId);
     centerOnPlaceRef.current(item);
   }, [targetId, targetRequestId]);
-  useWorkspaceKeydown(
-    measuring
-      ? (event) => {
-          if (event.key !== "Escape") return;
-          setMeasuring(false);
-          setMeasureTargets([]);
-        }
-      : null,
-  );
   // A handler at document level that consumes Escape finishes first through window
   // bubbling, regardless of when the crop was entered. Modal overlays never reach it.
   useWorkspaceKeydown(
@@ -453,40 +413,22 @@ function PlacesWorkspaceInner({
       : null,
     { on: "window" },
   );
-  useWorkspaceKeydown(
-    calibrating
-      ? (event) => {
-          if (event.key === "Escape") setCalibration(null);
-        }
-      : null,
-  );
-
-  const stopMeasuring = () => {
-    setMeasuring(false);
-    setMeasureTargets([]);
-  };
-  // From the latest state, not the render-time prop: two patches in one batch must both land.
+  const toggleAdjusting = (map: FigureNode) =>
+    setAdjustingId((current) => (current === map.id ? undefined : map.id));
   const patchSelected = (patch: Partial<FigureNode>) => {
-    if (!selected) return;
-    const current = latestStateRef.current;
-    const next = {
-      ...current,
-      nodes: current.nodes.map((node) => (node.id === selected.id ? { ...node, ...patch } : node)),
-    };
-    latestStateRef.current = next;
-    onChange(next);
+    if (selected) patchPlace(selected.id, patch);
   };
-  const patchScale = (patch: Partial<{ unitsPer100px: number; unitLabel: string }>) => {
-    const current = latestStateRef.current;
-    const next = {
-      ...current,
-      mapScale: { unitsPer100px: 1, unitLabel: t("unitsDefault"), ...current.mapScale, ...patch },
-    };
-    latestStateRef.current = next;
-    onChange(next);
-  };
+  /** A scale with a new part; one that has none yet starts at one of the default unit. */
+  const rescaled = (scale: MapScale | undefined, patch: Partial<MapScale>): MapScale => ({
+    unitsPer100px: 1,
+    unitLabel: t("unitsDefault"),
+    ...scale,
+    ...patch,
+  });
+  const patchScale = (patch: Partial<MapScale>) =>
+    changeState((current) => ({ ...current, mapScale: rescaled(current.mapScale, patch) }));
   // The unit the stretch's length is typed in: whatever the target already reads in.
-  const calibrationUnit = (target: { kind: "map"; id: string } | { kind: "level" }) => {
+  const calibrationUnit = (target: CalibrationTarget) => {
     const scale =
       target.kind === "map"
         ? state.nodes.find((node) => node.id === target.id)?.mapScale
@@ -494,10 +436,7 @@ function PlacesWorkspaceInner({
     return scale?.unitLabel ?? t("unitsDefault");
   };
   // The same target as the editor the stretch was started from, in one step.
-  const applyCalibration = (
-    target: { kind: "map"; id: string } | { kind: "level" },
-    scale: MapScale,
-  ) => {
+  const applyCalibration = (target: CalibrationTarget, scale: MapScale) => {
     if (target.kind === "map") patchPlace(target.id, { mapScale: scale });
     else patchScale(scale);
   };
@@ -519,27 +458,7 @@ function PlacesWorkspaceInner({
   };
   const removePlace = () => {
     if (!deletePlace || blockDeletionWithContents(deletePlace)) return;
-    const current = latestStateRef.current;
-    const remainingNodes = current.nodes.filter((node) => node.id !== deletePlace.id);
-    const next = {
-      ...current,
-      nodes: remainingNodes,
-      edges: current.edges
-        .filter((edge) => edge.from !== deletePlace.id && edge.to !== deletePlace.id)
-        .map((edge) =>
-          edge.versions
-            ? {
-                ...edge,
-                versions: edge.versions.filter(
-                  (version) => version.from !== deletePlace.id && version.to !== deletePlace.id,
-                ),
-              }
-            : edge,
-        ),
-      presence: prunePresence(current.presence ?? [], remainingNodes, current.timeline ?? []),
-    };
-    latestStateRef.current = next;
-    onChange(next);
+    changeState((current) => withoutPlace(current, deletePlace.id));
     setSelectedId(null);
     setDeletePlace(null);
   };
@@ -581,11 +500,7 @@ function PlacesWorkspaceInner({
         boundToGround={canvas.boundToGround}
         onBoundToGroundChange={canvas.setBoundToGround}
         hasGround={canvas.hasGround}
-        onMeasuringToggle={() => {
-          setMeasuring((value) => !value);
-          setMeasureTargets([]);
-          setCalibration(null);
-        }}
+        onMeasuringToggle={measure.toggle}
         onUndo={onUndo}
         onRedo={onRedo}
         onDuplicate={() => {
@@ -656,10 +571,7 @@ function PlacesWorkspaceInner({
                     (node) => isPlace(node) && node.parentPlaceId === activeMap.id,
                   ).length,
                   gridVisible: canvas.snapToGrid,
-                  onToggleAdjusting: () =>
-                    setAdjustingId((current) =>
-                      current === activeMap.id ? undefined : activeMap.id,
-                    ),
+                  onToggleAdjusting: () => toggleAdjusting(activeMap),
                   onCrop: (next) => cropMap(activeMap, next),
                   onToggleLock: () => toggleMapLock(activeMap),
                   onCollapse: () => collapseMap(activeMap),
@@ -668,13 +580,7 @@ function PlacesWorkspaceInner({
                   onCalibrate: () => startCalibration({ kind: "map", id: activeMap.id }),
                   onScale: (patch) => {
                     setRescaleHint((hint) => (hint?.id === activeMap.id ? null : hint));
-                    patchPlace(activeMap.id, {
-                      mapScale: {
-                        unitsPer100px: activeMap.mapScale?.unitsPer100px ?? 1,
-                        unitLabel: activeMap.mapScale?.unitLabel ?? t("unitsDefault"),
-                        ...patch,
-                      },
-                    });
+                    patchPlace(activeMap.id, { mapScale: rescaled(activeMap.mapScale, patch) });
                   },
                 }
               : undefined
@@ -692,11 +598,7 @@ function PlacesWorkspaceInner({
                   selectedMap.mapScale ?? levelScale,
                   locale,
                 )}
-                onToggleAdjusting={() =>
-                  setAdjustingId((current) =>
-                    current === selectedMap.id ? undefined : selectedMap.id,
-                  )
-                }
+                onToggleAdjusting={() => toggleAdjusting(selectedMap)}
                 onCrop={(next) => cropMap(selectedMap, next)}
                 onToggleLock={() => toggleMapLock(selectedMap)}
                 onCollapse={() => collapseMap(selectedMap)}
@@ -704,20 +606,14 @@ function PlacesWorkspaceInner({
                 onEnter={() => openLevel(selectedMap)}
                 scale={selectedMap.mapScale}
                 onScale={(patch) =>
-                  patchPlace(selectedMap.id, {
-                    mapScale: {
-                      unitsPer100px: selectedMap.mapScale?.unitsPer100px ?? 1,
-                      unitLabel: selectedMap.mapScale?.unitLabel ?? t("unitsDefault"),
-                      ...patch,
-                    },
-                  })
+                  patchPlace(selectedMap.id, { mapScale: rescaled(selectedMap.mapScale, patch) })
                 }
               />
             ) : null
           }
           placesCount={places.length}
           measuring={measuring}
-          measureSelection={measureSelection}
+          measureSelection={measure.selection}
           scale={levelScale}
           trail={trail}
           trailScale={formatScale(levelScale, t, locale)}
@@ -729,11 +625,9 @@ function PlacesWorkspaceInner({
           }}
           onClearSelection={() => setSelectedId(null)}
           onMeasurePoint={
-            calibrating
-              ? (point) => addCalibrationEnd({ kind: "point", ...point })
-              : measuring
-                ? addMeasurePoint
-                : undefined
+            calibrating || measuring
+              ? (point) => measure.pick({ kind: "point", ...point })
+              : undefined
           }
           onCalibrateLevel={() => startCalibration({ kind: "level" })}
           calibration={
@@ -742,27 +636,18 @@ function PlacesWorkspaceInner({
                   ends: calibration.ends.length,
                   flowLength: calibration.ends.length === 2 ? canvas.targetedLength : undefined,
                   defaultUnit: calibrationUnit(calibration.target),
-                  onStart: (start) =>
-                    setCalibration((current) =>
-                      current ? { ...current, ends: [start], preview: undefined } : current,
-                    ),
-                  onPreview: (point) =>
-                    setCalibration((current) =>
-                      current && current.ends.length === 1
-                        ? { ...current, preview: point }
-                        : current,
-                    ),
-                  onEnd: addCalibrationEnd,
+                  onStart: measure.restartCalibration,
+                  onPreview: measure.previewCalibration,
+                  onEnd: measure.pick,
                   onApply: (scale) => {
                     applyCalibration(calibration.target, scale);
-                    if (calibration.fromMeasuring) setMeasuring(true);
-                    setCalibration(null);
+                    measure.finishCalibration();
                   },
-                  onCancel: () => setCalibration(null),
+                  onCancel: measure.cancelCalibration,
                 }
               : undefined
           }
-          onStopMeasuring={stopMeasuring}
+          onStopMeasuring={measure.stop}
           onScale={patchScale}
         />
         {placesInspectorOpen && (

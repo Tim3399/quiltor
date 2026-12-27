@@ -1,4 +1,4 @@
-import type { Connection, Edge, Node } from "@xyflow/react";
+import type { Connection, Edge, Node, NodeChange } from "@xyflow/react";
 import type { NoteMark, NoteReference } from "../../shared";
 import { uid } from "../../shared/id";
 import {
@@ -33,6 +33,14 @@ export const STORYBOARD_NODE_SIZES = {
   storyboard: { width: 240, height: 210 },
   group: { width: 520, height: 360 },
 } as const;
+
+/**
+ * How tall a reference or storyboard card may grow with its note (T-373): about three cards
+ * of the default 210px, which an element's note with a few sections needs at a wide card.
+ * Past it a single card would outweigh the board at the fitted zoom, so the note fades out
+ * and its whole text is the tooltip.
+ */
+const STORYBOARD_CARD_MAX_HEIGHT = 600;
 
 export type StoryboardNodePatch = Partial<
   Pick<StoryboardNode, "x" | "y" | "width" | "height" | "zIndex" | "label">
@@ -143,6 +151,11 @@ export function candidateNode(
   return { ...card, kind: "reference", target: candidate.target };
 }
 
+/** A card whose stored height is a floor: it grows with its note. */
+export function isGrowingCard(node: StoryboardNode) {
+  return node.kind === "reference" || node.kind === "storyboard";
+}
+
 function storyboardNodeSize(node: StoryboardNode) {
   const fallback = STORYBOARD_NODE_SIZES[node.kind];
   return {
@@ -165,15 +178,42 @@ export function storyboardFlowNode(
   const size = storyboardNodeSize(item);
   return {
     id: item.id,
+    ...(isGrowingCard(item) && { className: "storyboard-flow-node--growing" }),
     type: "storyboard",
     position: { x: item.x, y: item.y },
     zIndex: item.zIndex ?? (item.kind === "group" ? 0 : 1),
-    style: {
-      width: size.width,
-      height: size.height,
-    },
+    // A reference or storyboard card shows a note it does not own and cannot be sized to
+    // in advance: its height is a floor, and the card grows with the note up to a cap.
+    style: isGrowingCard(item)
+      ? {
+          width: size.width,
+          minHeight: size.height,
+          maxHeight: Math.max(size.height, STORYBOARD_CARD_MAX_HEIGHT),
+        }
+      : { width: size.width, height: size.height },
     data: { ...data, item, cardKind },
   };
+}
+
+/**
+ * While a card is dragged to another size it follows the pointer: the floor and the cap that
+ * hold at rest step aside until the next stored state builds the node again (T-373).
+ */
+export function liftHeightBounds(
+  nodes: StoryboardFlowNode[],
+  changes: readonly NodeChange<StoryboardFlowNode>[],
+): StoryboardFlowNode[] {
+  const resized = new Set(
+    changes.flatMap((change) =>
+      change.type === "dimensions" && change.resizing ? [change.id] : [],
+    ),
+  );
+  if (resized.size === 0) return nodes;
+  return nodes.map((node) =>
+    resized.has(node.id)
+      ? { ...node, style: { ...node.style, minHeight: undefined, maxHeight: undefined } }
+      : node,
+  );
 }
 
 /**
@@ -225,6 +265,8 @@ export function storyboardGroupMemberIds(
 
   return nodes.flatMap((node) => {
     if (node.id === group.id || node.boardId !== group.boardId) return [];
+    // By what the author placed, not by the drawn height: a note edited somewhere else must
+    // not take a card out of its frame (T-373).
     const { width, height } = storyboardNodeSize(node);
     const fullyInside =
       node.x >= group.x &&

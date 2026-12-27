@@ -40,6 +40,9 @@ function moveToEnabledItem(items: CommandPaletteItem[], active: number, directio
   return -1;
 }
 
+/** An umlaut has two spellings, one character or a letter and a mark; both are the same word. */
+const comparable = (value: string) => value.normalize("NFC").toLocaleLowerCase();
+
 export function CommandPalette({
   open,
   label,
@@ -57,13 +60,13 @@ export function CommandPalette({
   const optionPrefix = useId();
 
   const results = useMemo(() => {
-    const needle = query.trim().toLocaleLowerCase();
+    const needle = comparable(query.trim());
     return items.filter(
       (item) =>
         (!item.requiresQuery || needle) &&
         (!needle ||
-          [item.label, item.detail, ...(item.keywords ?? [])].some((value) =>
-            value?.toLocaleLowerCase().includes(needle),
+          [item.label, item.detail, ...(item.keywords ?? [])].some(
+            (value) => value && comparable(value).includes(needle),
           )),
     );
   }, [items, query]);

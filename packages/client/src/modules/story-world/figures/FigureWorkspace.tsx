@@ -12,7 +12,7 @@ import {
 } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { shortcut } from "../../../shared";
-import { useLatest } from "../../../shared/hooks/useLatest";
+import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { uid } from "../../../shared/id";
 import { GraphEdgeInspector, graphEdgeLineStyle, graphRelationshipKind } from "../../graph";
@@ -92,9 +92,8 @@ function FigureWorkspaceInner({
   const [playing, setPlaying] = useState(false);
   const [deleteMoment, setDeleteMoment] = useState<TimelineMoment | null>(null);
   const [connectionError, setConnectionError] = useState("");
-  // Writable: patchSelectedEdge moves it ahead to the value it hands to onChange, so a second
-  // edit before the next commit builds on the first.
   const latestStateRef = useLatest(state);
+  const changeState = useChangeAhead(latestStateRef, onChange);
 
   const selected = state.nodes.find((node) => node.id === selectedId) ?? null;
   const timeline = state.timeline ?? EMPTY_TIMELINE;
@@ -190,29 +189,21 @@ function FigureWorkspaceInner({
     return () => window.clearTimeout(timer);
   }, [playing, playbackAtEnd, playbackIndex, timeline]);
 
-  // From the latest state, not the render-time prop: two patches in one batch must both land.
-  const patchNode = (id: string, patch: Partial<FigureNode>) => {
-    const current = latestStateRef.current;
-    const next = {
+  const patchNode = (id: string, patch: Partial<FigureNode>) =>
+    changeState((current) => ({
       ...current,
       nodes: current.nodes.map((node) => (node.id === id ? { ...node, ...patch } : node)),
-    };
-    latestStateRef.current = next;
-    onChange(next);
-  };
+    }));
   const patchSelectedEdge = (patch: Partial<FigureEdge>) => {
     if (!selectedEdge) return;
-    const current = latestStateRef.current;
-    const next = {
+    changeState((current) => ({
       ...current,
       edges: current.edges.map((edge) =>
         edge.id === selectedEdge.id
           ? patchRelationship(edge, current.timeline ?? EMPTY_TIMELINE, activeMomentId, patch)
           : edge,
       ),
-    };
-    latestStateRef.current = next;
-    onChange(next);
+    }));
   };
   const edgeConflict = (
     edge: FigureEdge & { active: boolean },

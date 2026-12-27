@@ -1,4 +1,12 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { Suspense, useEffect, useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
@@ -44,6 +52,7 @@ beforeAll(async () => {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 let history: ReturnType<typeof useHistoryState<Manuscript>>;
@@ -129,6 +138,31 @@ describe("the replace bar", () => {
     expect(field("Suchen")).toHaveValue("");
     expect(field("Suchen")).toHaveFocus();
     expect(taken).toHaveBeenCalledOnce();
+  });
+
+  it("opens with the words selected at that moment", async () => {
+    const view = render(<Harness />);
+    const text = await textView();
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    act(() => text.dispatch({ selection: { anchor: 11, head: 14 } }));
+    view.rerender(<Harness request={1} />);
+    expect(field("Suchen")).toHaveValue("Tor");
+    fill("Suchen", "");
+    await act(frame);
+    act(() => text.dispatch({ selection: { anchor: 0 } }));
+    view.rerender(<Harness request={2} />);
+    expect(field("Suchen")).toHaveValue("");
+  });
+
+  it("follows the height a keyboard leaves it", async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 800, offsetTop: 0 });
+    vi.stubGlobal("visualViewport", viewport);
+    await openBar();
+    const height = () => bar()?.style.getPropertyValue("--visible-height");
+    expect(height()).toBe("800px");
+    viewport.height = 300;
+    act(() => void viewport.dispatchEvent(new Event("resize")));
+    expect(height()).toBe("300px");
   });
 
   it("goes to a hit first, replaces it, and goes on to the next one", async () => {
@@ -405,11 +439,12 @@ it("leaves no grammar suggestion at a place of the old text", async () => {
   fireEvent.click(await screen.findByRole("tab", { name: "Grammatik" }));
   await screen.findByText(/LanguageTool 6\.6/);
   press("Text prüfen");
-  expect(await screen.findByRole("button", { name: /Tor.*Rechtschreibung/ })).toBeVisible();
+  const finding = () => document.querySelector(".grammar-issue-row");
+  await waitFor(() => expect(finding()).toHaveTextContent(/Tor.*Rechtschreibung/));
   fill("Suchen", "Tor");
   fill("Ersetzen durch", "Pforte");
   press("Alle im Kapitel ersetzen (3)");
-  expect(screen.queryByText("Rechtschreibung")).toBeNull();
+  expect(finding()).toBeNull();
 });
 
 describe("undo with the focus in the bar", () => {
@@ -504,6 +539,45 @@ describe("undo with the focus in the bar", () => {
     expect(body()).toBe(`${START} Ein Fest.`);
     fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
     expect(bar()).toBeNull();
+  });
+
+  it("leaves the focus alone after a touch", async () => {
+    await openBar();
+    fill("Suchen", "Tor");
+    const button = screen.getByRole("button", { name: "Alle im Kapitel ersetzen (3)" });
+    button.focus();
+    const touch = createEvent.click(button);
+    Object.defineProperty(touch, "pointerType", { value: "touch" });
+    fireEvent(button, touch);
+    expect(body()).toBe("Anna ging.  und  und .");
+    expect(button).toBeDisabled();
+    expect(field("Suchen")).not.toHaveFocus();
+  });
+
+  it("leaves the focus in the text the author went on writing", async () => {
+    const book = {
+      chapters: [
+        { ...start.chapters[1], id: "c1", title: "Prolog", body: "Ein Tor" },
+        start.chapters[1],
+      ],
+    };
+    const view = render(<Harness text={book} />);
+    await textView();
+    view.rerender(<Harness text={book} request={1} />);
+    fill("Suchen", "Tor");
+    fill("Ersetzen durch", "Tür");
+    // To the hit, the replacement, and to the hit of the next chapter.
+    for (let count = 0; count < 3; count += 1) press("Ersetzen");
+    expect(body()).toBe("Ein Tür");
+    await waitFor(async () => expect((await textView()).state.doc.toString()).toBe("Noch ein Tor"));
+    const text = await textView();
+    act(() => {
+      text.focus();
+      type(text, "o", 10);
+    });
+    expect(body("c2")).toBe("Noch ein Toor");
+    expect(screen.getByRole("button", { name: "Ersetzen" })).toBeDisabled();
+    expect(text.hasFocus).toBe(true);
   });
 
   it("does not bring back something else than the replacement", async () => {

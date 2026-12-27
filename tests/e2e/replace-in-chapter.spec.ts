@@ -85,7 +85,7 @@ test("Search and replace by keyboard alone, and the server takes the result", as
   await expect(
     bar(page).getByRole("button", { name: "Alle im Kapitel ersetzen (0)" }),
   ).toBeDisabled();
-  await expect(bar(page).locator(":focus")).toHaveCount(1);
+  await expect(searchField(page)).toBeFocused();
   await expect(text(page)).toHaveText("Kern ging. Lau und  Tor kamen.");
   await searchField(page).fill("  ");
   await replaceField(page).fill(" ");
@@ -130,6 +130,113 @@ test("The bar opens with the selected word, from the menu and from another view"
   await page.getByRole("button", { name: "Text", exact: true }).click();
   await expect(text(page)).toBeVisible();
   await expect(bar(page)).toHaveCount(0);
+});
+
+test("From the palette the bar keeps the selected word, and the caret its place", async ({
+  page,
+}) => {
+  const world = await seedManuscriptWorld(page, "Ersetzen", BOOK);
+  await text(page).click();
+  // Behind "Herr Kern", then the word.
+  await page.keyboard.press("ControlOrMeta+Home");
+  for (let step = 0; step < 9; step += 1) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByLabel("Suchbegriff").fill("ersetzen");
+  await page.keyboard.press("Enter");
+  await expect(searchField(page)).toBeFocused();
+  await expect(searchField(page)).toHaveValue("rn");
+  await searchField(page).fill("");
+  await page.keyboard.press("Escape");
+  await expect(bar(page)).toHaveCount(0);
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.type("x");
+  await expect
+    .poll(async () => (await saved(page, world.id)).body)
+    .toBe(BODY.replace("Kern", "Kernx"));
+});
+
+for (const [dialog, keys, opened] of [
+  ["SearchDialog", "ControlOrMeta+k", "Suchbegriff"],
+  ["VersionsDialog", "ControlOrMeta+Shift+s", "Versionen"],
+] as const)
+  test(`Nothing typed while ${dialog} loads goes into the text`, async ({ page }) => {
+    let arrive = () => {};
+    const held = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    let asked = false;
+    await page.route(new RegExp(`/assets/${dialog}-[^/]*\\.js`), async (route) => {
+      asked = true;
+      await held;
+      await route.continue();
+    });
+    const world = await seedManuscriptWorld(page, "Ersetzen", BOOK);
+    await text(page)
+      .getByText("Herr Lau", { exact: true })
+      .dblclick({ position: { x: 4, y: 8 } });
+    await expect(text(page)).toBeFocused();
+    await page.keyboard.press(keys);
+    await page.keyboard.type("hafen");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Enter");
+    expect(asked).toBe(true);
+    await expect(text(page)).not.toBeFocused();
+    await expect(text(page)).toContainText(BODY);
+    arrive();
+    await expect(
+      dialog === "SearchDialog"
+        ? page.getByLabel(opened)
+        : page.getByRole("dialog", { name: opened }).first(),
+    ).toBeVisible();
+    await expect(text(page)).toContainText(BODY);
+    // The focus goes back to the word that was selected.
+    await page.keyboard.press("Escape");
+    await expect(text(page)).toBeFocused();
+    await page.keyboard.type("Frau");
+    await expect
+      .poll(async () => (await saved(page, world.id)).body)
+      .toBe(BODY.replace("Herr Lau", "Frau Lau"));
+  });
+
+test("A click into the text while the palette loads goes on with writing", async ({ page }) => {
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  let came = false;
+  await page.route(/\/assets\/SearchDialog-[^/]*\.js/, async (route) => {
+    await held;
+    await route.continue();
+    came = true;
+  });
+  await seedManuscriptWorld(page, "Ersetzen", BOOK);
+  await text(page).click();
+  const waiting = page.getByRole("dialog", { name: "Lade …" });
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(waiting).toBeFocused();
+  // Escape closes only the waiting, and the text has the focus again.
+  await page.keyboard.press("Escape");
+  await expect(waiting).toHaveCount(0);
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(waiting).toBeFocused();
+  await text(page).click();
+  await expect(waiting).toHaveCount(0);
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+Home");
+  await page.keyboard.type("Oh ");
+  await expect(text(page)).toContainText(`Oh ${BODY}`);
+  arrive();
+  await expect.poll(() => came).toBe(true);
+  await page.keyboard.type("ja ");
+  await expect(text(page)).toContainText(`Oh ja ${BODY}`);
+  await expect(page.getByLabel("Suchbegriff")).toHaveCount(0);
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(text(page)).not.toContainText("ja");
 });
 
 for (const [language, label] of [
@@ -207,12 +314,8 @@ test("Every button of the bar can be reached in a window of 320 x 256", async ({
 
 test("The hit is seen between the bar and the keyboard of a phone", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "compact", "Only a phone has such a keyboard.");
-  // A keyboard covers the page and leaves its size alone; only the visual viewport shrinks.
-  const keyboard = 336;
-  await page.addInitScript((height) => {
-    const viewport = window.visualViewport as VisualViewport;
-    Object.defineProperty(viewport, "height", { get: () => window.innerHeight - height });
-  }, keyboard);
+  // So high that a line in the center of the editor lies behind it.
+  const keyboard = 400;
   const lines = Array.from({ length: 60 }, (_, at) =>
     at === 40 ? "Hier steht das Tor." : `Zeile ${at}.`,
   );
@@ -221,6 +324,14 @@ test("The hit is seen between the bar and the keyboard of a phone", async ({ pag
   });
   await text(page).click();
   await pressReplace(page);
+  await expect(searchField(page)).toBeFocused();
+  // It comes up once the field has the focus. It covers the page and leaves its size alone; only
+  // the visual viewport shrinks.
+  await page.evaluate((height) => {
+    const viewport = window.visualViewport as VisualViewport;
+    Object.defineProperty(viewport, "height", { get: () => window.innerHeight - height });
+    viewport.dispatchEvent(new Event("resize"));
+  }, keyboard);
   await searchField(page).fill("Tor");
   await searchField(page).press("Enter");
   const hit = page.locator(".text-search-match").first();

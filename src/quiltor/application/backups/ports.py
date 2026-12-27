@@ -2,29 +2,27 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Protocol
 
+from quiltor.application.backup_manifest import SnapshotKind, SnapshotManifest, SyncHead
 from quiltor.application.backups.types import (
     BackupAuthorization,
+    BackupResult,
+    BackupStatus,
+    LocalBackup,
+    LoginStatus,
+    RemoteAccount,
+    RemoteWorld,
+    RestoreAnswer,
     RestoreLookup,
     RestoreRequest,
+    VersionOrigin,
     WorldBackupContext,
 )
-
-# Who named a snapshot (contracts/persistence/history-labels). The store keeps it
-# beside the history; the client words every kind but "manual" itself.
-SnapshotKind = Literal[
-    "manual",
-    "automatic",
-    "changes",
-    "before-restore",
-    "cloud-sync",
-    "before-cloud-sync",
-    "cloud-sync-conflict",
-]
+from quiltor.domain.json_values import JsonObject
 
 
 class BackupRepository(Protocol):
@@ -37,8 +35,8 @@ class BackupRepository(Protocol):
         ...
 
     def keep_damaged(self, database: Path, backups: Path) -> None: ...
-    def list_local(self, backups: Path) -> list[dict[str, Any]]: ...
-    def preview_local(self, name: str, backups: Path) -> dict[str, Any]: ...
+    def list_local(self, backups: Path) -> list[LocalBackup]: ...
+    def preview_local(self, name: str, backups: Path) -> dict[str, JsonObject]: ...
     def restore_local(
         self,
         name: str,
@@ -53,10 +51,10 @@ class BackupRepository(Protocol):
     # The manuscript state; its chapters are written in tree order (`chapters_in_tree_order`).
     # remember=False: a first run whose adoption failed leaves the ledger missing (F-438-5).
     def mirror_manuscript(
-        self, manuscript: dict[str, Any], destination: Path, *, remember: bool = True
+        self, manuscript: JsonObject, destination: Path, *, remember: bool = True
     ) -> None: ...
     def mirror_story_world(
-        self, state: dict[str, Any], destination: Path, *, remember: bool = True
+        self, state: JsonObject, destination: Path, *, remember: bool = True
     ) -> None: ...
     def adopt_mirrors(self, database: Path, manuscripts: Path, story_world: Path) -> None: ...
     def safe_name(self, title: str) -> str: ...
@@ -75,14 +73,16 @@ class SnapshotHistory(Protocol):
     def world_copy_staging(self) -> AbstractContextManager[str]: ...
     # `context` is positional-only: SnapshotStore names it `ctx`, and no caller passes it
     # by keyword.
-    def status(self, context: WorldBackupContext, /) -> dict[str, Any]: ...
-    def entries(self, context: WorldBackupContext, /) -> list[dict[str, Any]]: ...
-    def kinds(self, context: WorldBackupContext, /, entries: list[dict[str, Any]]) -> list[str]: ...
+    def status(self, context: WorldBackupContext, /) -> BackupStatus: ...
+    def entries(self, context: WorldBackupContext, /) -> list[SnapshotManifest]: ...
+    def kinds(
+        self, context: WorldBackupContext, /, entries: list[SnapshotManifest]
+    ) -> list[VersionOrigin]: ...
     def upload(
         self,
         context: WorldBackupContext,
         /,
-        entry: dict[str, Any],
+        entry: SnapshotManifest,
         authorization: BackupAuthorization,
     ) -> str | None: ...
     def commit(
@@ -94,28 +94,28 @@ class SnapshotHistory(Protocol):
         authorization: BackupAuthorization | None = None,
         *,
         kind: SnapshotKind = "manual",
-    ) -> dict[str, Any]: ...
-    def takes_label(self, entry: dict[str, Any], /) -> bool: ...
+    ) -> BackupResult: ...
+    def takes_label(self, entry: SnapshotManifest, /) -> bool: ...
     def adopt_label(
-        self, context: WorldBackupContext, /, entry: dict[str, Any], kind: str
+        self, context: WorldBackupContext, /, entry: SnapshotManifest, kind: str
     ) -> None: ...
     def gather(
         self,
         context: WorldBackupContext,
         /,
-        entry: dict[str, Any],
+        entry: Mapping[str, object],
         fetch: Callable[[str], bytes],
     ) -> dict[str, bytes]: ...
     def restore(
         self,
         context: WorldBackupContext,
         /,
-        entry: dict[str, Any],
+        entry: Mapping[str, object],
         fetch: Callable[[str], bytes] | None = None,
         *,
         prepare: Callable[[Path], None] | None = None,
         guard: Callable[[Path], None] | None = None,
-    ) -> dict[str, Any]: ...
+    ) -> RestoreAnswer: ...
 
 
 class RemoteBackupGateway(Protocol):
@@ -123,7 +123,7 @@ class RemoteBackupGateway(Protocol):
     def push(
         self,
         context: WorldBackupContext,
-        entry: dict[str, Any],
+        entry: Mapping[str, object],
         read_blob: Callable[[str], bytes],
         authorization: BackupAuthorization,
     ) -> None: ...
@@ -140,31 +140,31 @@ class RemoteBackupGateway(Protocol):
         snapshot_id: str,
         authorization: BackupAuthorization,
     ) -> str: ...
-    def worlds(self, endpoint: str, authorization: BackupAuthorization) -> list[dict[str, Any]]: ...
+    def worlds(self, endpoint: str, authorization: BackupAuthorization) -> list[RemoteWorld]: ...
     def snapshots(
         self, context: WorldBackupContext, authorization: BackupAuthorization
-    ) -> list[dict[str, Any]]: ...
+    ) -> list[SnapshotManifest]: ...
     def fetch_blob(
         self,
         context: WorldBackupContext,
         digest: str,
         authorization: BackupAuthorization,
     ) -> bytes: ...
-    def account(self, endpoint: str, authorization: BackupAuthorization) -> dict[str, Any]: ...
+    def account(self, endpoint: str, authorization: BackupAuthorization) -> RemoteAccount: ...
     def sync_head(
         self, context: WorldBackupContext, authorization: BackupAuthorization
-    ) -> dict[str, Any]: ...
+    ) -> SyncHead: ...
     def compare_and_set_head(
         self,
         context: WorldBackupContext,
         expected_generation: int,
         snapshot_id: str,
         authorization: BackupAuthorization,
-    ) -> dict[str, Any]: ...
+    ) -> SyncHead: ...
 
 
 class BackupLoginGateway(Protocol):
-    def status(self, endpoint: str) -> dict[str, Any]: ...
+    def status(self, endpoint: str) -> LoginStatus: ...
     def begin(self, endpoint: str, redirect_uri: str, ui_locale: str | None = None) -> str: ...
     def sign_out(self, endpoint: str) -> None: ...
     def complete(self, code: str, state: str, redirect_uri: str) -> None: ...

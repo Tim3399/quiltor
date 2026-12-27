@@ -1,10 +1,10 @@
+import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, Checkbox, Dialog, ListboxSelect, TextArea, TextField } from "../../design";
 import { useI18n } from "../../i18n";
-import type { FigureKind, FigureNode, FigureState } from "../story-world";
+import { FIGURE_KINDS, type FigureNode, type FigureState } from "../story-world";
 import type { AssistantProposal } from "./model";
-
-const ELEMENT_TYPES: FigureKind[] = ["person", "tier", "ort", "organisation", "objekt", "konzept"];
+import { characters, LIMITS } from "./proposals";
 
 // The draft is owned by AssistantDrawer. Switching between the compact sheet and the
 // regular side panel remounts the drawer's content and this editor with it, so a draft
@@ -26,6 +26,8 @@ export function AssistantProposalEditor({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  // What the editor was opened with: a tick holds for the target it was set for.
+  const [opened] = useState(draft);
   const nodes = figures.nodes.map((node) => ({ value: node.id, label: node.name || node.id }));
   const places = figures.nodes
     .filter((node) => node.type === "ort")
@@ -39,14 +41,23 @@ export function AssistantProposalEditor({
     label: edge.label || `${edge.from} → ${edge.to}`,
   }));
 
+  // Set while the fields below are built; saving waits until every text fits.
+  let tooLong = false;
   const textField = (
     label: string,
     value: string | undefined,
     onChange: (value: string) => void,
     multiline = false,
-  ) =>
-    multiline ? (
+    limit: number = multiline ? LIMITS.sub : LIMITS.name,
+    parts = [value || ""],
+  ) => {
+    const error = parts.some((part) => characters(part) > limit)
+      ? t("proposalTooLong", { limit })
+      : undefined;
+    tooLong ||= !!error;
+    return multiline ? (
       <TextArea
+        error={error}
         className="assistant-edit-control assistant-edit-control--multiline"
         fieldClassName="assistant-edit-field"
         label={label}
@@ -55,6 +66,7 @@ export function AssistantProposalEditor({
       />
     ) : (
       <TextField
+        error={error}
         className="assistant-edit-control"
         fieldClassName="assistant-edit-field"
         label={label}
@@ -62,20 +74,39 @@ export function AssistantProposalEditor({
         onChange={(event) => onChange(event.target.value)}
       />
     );
+  };
 
-  const aliasField = (
-    aliases: FigureNode["aliases"],
-    onChange: (aliases: FigureNode["aliases"]) => void,
-  ) =>
-    textField(t("proposalAliases"), (aliases || []).map((item) => item.alias).join(", "), (value) =>
-      onChange(
-        value
-          .split(",")
-          .map((alias) => alias.trim())
-          .filter(Boolean)
-          .map((alias) => ({ alias, source: "assistant" })),
-      ),
+  // The text stays as typed and is split when saving: splitting at every key swallowed the space
+  // and the comma just typed.
+  const aliasField = (aliases: FigureNode["aliases"], typed: string | undefined) => {
+    const value = typed ?? (aliases || []).map((item) => item.alias).join(", ");
+    // The limit is one name's, not the list's.
+    return textField(
+      t("proposalAliases"),
+      value,
+      (aliasText) => setDraft({ ...draft, aliasText } as AssistantProposal),
+      false,
+      LIMITS.name,
+      value.split(",").map((alias) => alias.trim()),
     );
+  };
+
+  const elementField = (value: string, onChange: (elementId: string) => void) => (
+    <SelectionField
+      label={t("proposalElement")}
+      value={value}
+      options={nodes}
+      onChange={onChange}
+    />
+  );
+  const momentField = (value: string, onChange: (momentId: string) => void) => (
+    <SelectionField
+      label={t("proposalMoment")}
+      value={value}
+      options={moments}
+      onChange={onChange}
+    />
+  );
 
   // On compact viewports the editor is portalled to the body, so it is its own modal above
   // the assistant sheet. Rendered inside that sheet, it was made inert together with it:
@@ -90,15 +121,12 @@ export function AssistantProposalEditor({
             {textField(t("proposalName"), draft.element.name, (name) =>
               setDraft({ ...draft, element: { ...draft.element, name } }),
             )}
-            <div className="assistant-edit-field">
-              <span>{t("proposalElement")}</span>
-              <ListboxSelect
-                label={t("proposalElement")}
-                value={draft.element.type || "person"}
-                options={ELEMENT_TYPES.map((value) => ({ value, label: value }))}
-                onChange={(type) => setDraft({ ...draft, element: { ...draft.element, type } })}
-              />
-            </div>
+            <SelectionField
+              label={t("proposalElement")}
+              value={draft.element.type || "person"}
+              options={FIGURE_KINDS.map((value) => ({ value, label: value }))}
+              onChange={(type) => setDraft({ ...draft, element: { ...draft.element, type } })}
+            />
             {textField(t("proposalLabel"), draft.element.label, (label) =>
               setDraft({ ...draft, element: { ...draft.element, label } }),
             )}
@@ -108,9 +136,7 @@ export function AssistantProposalEditor({
               (sub) => setDraft({ ...draft, element: { ...draft.element, sub } }),
               true,
             )}
-            {aliasField(draft.element.aliases, (aliases) =>
-              setDraft({ ...draft, element: { ...draft.element, aliases } }),
-            )}
+            {aliasField(draft.element.aliases, draft.aliasText)}
           </>
         )}
         {draft.kind === "update_element" && (
@@ -127,9 +153,7 @@ export function AssistantProposalEditor({
               (sub) => setDraft({ ...draft, patch: { ...draft.patch, sub } }),
               true,
             )}
-            {aliasField(draft.patch.aliases, (aliases) =>
-              setDraft({ ...draft, patch: { ...draft.patch, aliases } }),
-            )}
+            {aliasField(draft.patch.aliases, draft.aliasText)}
           </>
         )}
         {draft.kind === "create_timeline_moment" && (
@@ -137,8 +161,12 @@ export function AssistantProposalEditor({
             {textField(t("proposalTitle"), draft.moment.title, (title) =>
               setDraft({ ...draft, moment: { ...draft.moment, title } }),
             )}
-            {textField(t("proposalDate"), draft.moment.date, (date) =>
-              setDraft({ ...draft, moment: { ...draft.moment, date } }),
+            {textField(
+              t("proposalDate"),
+              draft.moment.date,
+              (date) => setDraft({ ...draft, moment: { ...draft.moment, date } }),
+              false,
+              LIMITS.date,
             )}
             {textField(
               t("proposalNote"),
@@ -191,12 +219,7 @@ export function AssistantProposalEditor({
               options={relationships}
               onChange={(relationshipId) => setDraft({ ...draft, relationshipId })}
             />
-            <SelectionField
-              label={t("proposalMoment")}
-              value={draft.momentId}
-              options={moments}
-              onChange={(momentId) => setDraft({ ...draft, momentId })}
-            />
+            {momentField(draft.momentId, (momentId) => setDraft({ ...draft, momentId }))}
             {textField(t("proposalLabel"), draft.patch.label, (label) =>
               setDraft({ ...draft, patch: { ...draft.patch, label } }),
             )}
@@ -204,28 +227,13 @@ export function AssistantProposalEditor({
         )}
         {draft.kind === "mark_deceased" && (
           <>
-            <SelectionField
-              label={t("proposalElement")}
-              value={draft.elementId}
-              options={nodes}
-              onChange={(elementId) => setDraft({ ...draft, elementId })}
-            />
-            <SelectionField
-              label={t("proposalMoment")}
-              value={draft.momentId}
-              options={moments}
-              onChange={(momentId) => setDraft({ ...draft, momentId })}
-            />
+            {elementField(draft.elementId, (elementId) => setDraft({ ...draft, elementId }))}
+            {momentField(draft.momentId, (momentId) => setDraft({ ...draft, momentId }))}
           </>
         )}
         {draft.kind === "set_presence" && (
           <>
-            <SelectionField
-              label={t("proposalElement")}
-              value={draft.elementId}
-              options={nodes}
-              onChange={(elementId) => setDraft({ ...draft, elementId })}
-            />
+            {elementField(draft.elementId, (elementId) => setDraft({ ...draft, elementId }))}
             <SelectionField
               label={t("proposalPlace")}
               value={draft.placeId}
@@ -235,9 +243,9 @@ export function AssistantProposalEditor({
             {!!moments.length && (
               <SelectionField
                 label={t("proposalMoment")}
-                value={draft.momentId || moments[0].value}
-                options={moments}
-                onChange={(momentId) => setDraft({ ...draft, momentId })}
+                value={draft.momentId || ""}
+                options={[{ value: "", label: t("proposalNoMoment") }, ...moments]}
+                onChange={(momentId) => setDraft({ ...draft, momentId: momentId || undefined })}
               />
             )}
           </>
@@ -246,8 +254,9 @@ export function AssistantProposalEditor({
           <Button onClick={onClose}>{t("cancelProposalEdit")}</Button>
           <Button
             appearance="primary"
+            disabled={tooLong}
             onClick={() => {
-              onSave(draft);
+              onSave(withoutMovedTicks(opened, withTypedNames(draft)));
               onClose();
             }}
           >
@@ -260,16 +269,42 @@ export function AssistantProposalEditor({
   return insideSheet ? createPortal(editor, document.body) : editor;
 }
 
-function SelectionField({
+function withoutMovedTicks(opened: AssistantProposal, draft: AssistantProposal): AssistantProposal {
+  if (
+    opened.kind !== "set_relationship_at_moment" ||
+    draft.kind !== "set_relationship_at_moment" ||
+    (opened.relationshipId === draft.relationshipId && opened.momentId === draft.momentId)
+  )
+    return draft;
+  const { replace: _, ...proposal } = draft;
+  return proposal;
+}
+
+/** The names as typed, split at the commas. */
+function withTypedNames(draft: AssistantProposal): AssistantProposal {
+  if (draft.kind !== "create_element" && draft.kind !== "update_element") return draft;
+  const { aliasText, ...proposal } = draft;
+  if (aliasText === undefined) return proposal;
+  const aliases = aliasText
+    .split(",")
+    .map((alias) => alias.trim())
+    .filter(Boolean)
+    .map((alias) => ({ alias, source: "assistant" as const }));
+  return proposal.kind === "create_element"
+    ? { ...proposal, element: { ...proposal.element, aliases } }
+    : { ...proposal, patch: { ...proposal.patch, aliases } };
+}
+
+function SelectionField<Value extends string>({
   label,
   value,
   options,
   onChange,
 }: {
   label: string;
-  value: string;
-  options: Array<{ value: string; label: string }>;
-  onChange: (value: string) => void;
+  value: Value;
+  options: Array<{ value: Value; label: string }>;
+  onChange: (value: Value) => void;
 }) {
   return (
     <div className="assistant-edit-field">

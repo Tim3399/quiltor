@@ -9,6 +9,7 @@ import {
   STYLE_THRESHOLDS,
   STYLE_WORDS,
   styleCategory,
+  styleSettings,
   withGroup,
   withStyleWord,
 } from "./writingStyle";
@@ -32,6 +33,31 @@ describe("the categories of the style run", () => {
       expect(known && { min: known.min, max: known.max }, name).toEqual(threshold);
       if (known) expect(known.preset).toBeGreaterThanOrEqual(known.min);
     }
+  });
+
+  it("start with the few that help in prose, and send the presets shown to the author", () => {
+    const { groupsOff, thresholds } = styleSettings({ chapters: [] });
+    expect(STYLE_CATEGORIES.filter((name) => !groupsOff.includes(name))).toEqual([
+      "longSentence",
+      "repeatedWord",
+      "phrase",
+      "other",
+    ]);
+    expect(thresholds).toEqual({
+      longSentence: 40,
+      fillerWord: 0,
+      passive: 0,
+      repeatedWord: 1,
+      phrase: 0,
+    });
+  });
+
+  it("are those the author chose once there is a choice, also with none off", () => {
+    const chosen = { chapters: [], styleGroupsOff: [], styleThresholds: { passive: 5, rhythm: 3 } };
+    expect(styleSettings(chosen)).toEqual({
+      groupsOff: [],
+      thresholds: { longSentence: 40, fillerWord: 0, passive: 5, repeatedWord: 1, phrase: 0 },
+    });
   });
 
   it("stand beside the groups of the grammar check", () => {
@@ -85,8 +111,8 @@ describe("carryFindings", () => {
     ["behind it", "Es war eben, so.", 7],
     ["before it", "Es war «eben so.", 8],
   ])("keeps a finding when only a sign comes %s", (_, after, from) => {
-    const kept = carryFindings([finding(7, 11)], "Es war eben so.", after);
-    expect(kept).toEqual([finding(from, from + 4)]);
+    const moved = { ...finding(7, 11), from, to: from + 4 };
+    expect(carryFindings([finding(7, 11)], "Es war eben so.", after)).toEqual([moved]);
   });
 
   it("keeps the place of a repeated letter typed again", () => {

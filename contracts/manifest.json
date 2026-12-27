@@ -806,6 +806,23 @@
       ]
     },
     {
+      "name": "semantics.writing-garden",
+      "version": 1,
+      "owner": "quiltor/core",
+      "compatibility": {
+        "policy": "frozen",
+        "rule": "Which days have counted for the writing garden, on the server and in the client."
+      },
+      "schema": "semantics/writing-garden/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "fixtures/writing-garden.v1.json",
+          "mediaType": "application/json",
+          "role": "golden"
+        }
+      ]
+    },
+    {
       "name": "semantics.writing-style",
       "version": 1,
       "owner": "quiltor/core",

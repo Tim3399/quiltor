@@ -126,8 +126,12 @@ describe("PlatformGateway", () => {
       document.body.append(input);
       input.focus();
       input.setSelectionRange(4, 9);
+      // A text field keeps its own selection; the page's must not be set over it.
+      const spy = vi.spyOn(document.getSelection()!, "setBaseAndExtent");
 
       await createPlatformGateway().clipboard.writeText("Quiltor");
+
+      expect(spy).not.toHaveBeenCalled();
 
       expect(document.activeElement).toBe(input);
       expect([input.selectionStart, input.selectionEnd]).toEqual([4, 9]);

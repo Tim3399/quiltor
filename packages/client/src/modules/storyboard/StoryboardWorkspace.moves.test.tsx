@@ -8,7 +8,12 @@ import { StoryboardWorkspace } from "./StoryboardWorkspace";
 
 // What React Flow reports of moved and selected cards, handed to the workspace as it reports it.
 
-type ShownNode = { id: string; position: { x: number; y: number }; selected?: boolean };
+type ShownNode = {
+  id: string;
+  position: { x: number; y: number };
+  selected?: boolean;
+  style?: Record<string, unknown>;
+};
 type FlowProps = {
   nodes: ShownNode[];
   onNodesChange: (changes: NodeChange[]) => void;
@@ -37,7 +42,7 @@ function props(): FlowProps {
   return flow.props;
 }
 
-function open() {
+function open(more: StoryboardState["nodes"] = []) {
   const start = createDefaultStoryboardState();
   const boardId = start.boards[0].id;
   const note = (id: string, x: number) => ({
@@ -70,6 +75,7 @@ function open() {
       note("inside", 40),
       note("a", 400),
       note("b", 600),
+      ...more,
     ],
     edges: [{ id: "edge", boardId, sourceNodeId: "inside", targetNodeId: "a" }],
   };
@@ -131,6 +137,33 @@ describe("cards of the storyboard that React Flow moves and selects (T-698)", ()
     });
     expect(stored(latest.state)).toEqual({ group: 0, inside: 40, a: 460, b: 660 });
     expect(latest.changes).toBe(1);
+  });
+
+  it("follow the pointer while being resized, past floor and cap (T-373)", () => {
+    const [boardId] = createDefaultStoryboardState().boards.map(({ id }) => id);
+    open([
+      {
+        id: "card",
+        boardId,
+        kind: "storyboard",
+        target: { kind: "storyboard", id: boardId },
+        label: "card",
+        text: "",
+        x: 800,
+        y: 100,
+        width: 200,
+        height: 120,
+        zIndex: 1,
+      },
+    ]);
+    expect(shown("card").style).toHaveProperty("minHeight", 120);
+    act(() =>
+      props().onNodesChange([
+        { id: "card", type: "dimensions", resizing: true, dimensions: { width: 200, height: 90 } },
+      ]),
+    );
+    expect(shown("card").style?.minHeight).toBeUndefined();
+    expect(shown("card").style?.maxHeight).toBeUndefined();
   });
 
   it("stay where they are at the end of a drag that never began (F-393s5-3)", () => {

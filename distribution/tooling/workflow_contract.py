@@ -2360,18 +2360,39 @@ APT_CACHE_SAVE_CONDITION = (
 TOOLS_STEP = (
     "      - name: Tools tests\n        if: ${{ !cancelled() }}\n        run: npm run test:tools"
 )
-REAL_PRINTS_CONDITION = "runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true'"
+REAL_PRINTS_CONDITION = (
+    "runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true' && !cancelled()"
+)
 REAL_PRINTS_STEP = (
     "      - name: Concurrent WKWebView prints\n"
-    "        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true'\n"
+    "        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true' && !cancelled()\n"
     "        timeout-minutes: 20\n"
     "        shell: bash\n"
     "        run: |\n"
     "          set -euo pipefail\n"
     '          log="$RUNNER_TEMP/wkwebview-prints.log"\n'
     "          tests=tests.python.test_wkwebview_concurrent_prints.ConcurrentPrintTests\n"
-    '          python -m unittest -v "$tests" 2>&1 | tee "$log"\n'
+    '          "$DESKTOP_PYTHON" -m unittest -v "$tests" 2>&1 | tee "$log"\n'
     '          node tools/dev/report-skips.mjs --fail-on-skip "$log" "$tests"'
+)
+WINDOW_STEP = (
+    "      - name: Desktop window\n"
+    "        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()\n"
+    "        timeout-minutes: 15\n"
+    "        shell: bash\n"
+    "        run: '\"$DESKTOP_PYTHON\" tests/desktop/window_smoke.py'"
+)
+# What Core runs after the window; a red window must not hide it.
+AFTER_THE_WINDOW = (
+    "      - name: Backend suite\n        if: ${{ !cancelled() }}\n"
+    "        run: python -m unittest discover -s tests/python -t tests/python",
+    "      - name: MLX repair with the pip of the MLX lock\n"
+    "        if: runner.os == 'macOS' && !cancelled()\n"
+    "        env:\n"
+    '          QUILTOR_TEST_PIP_OF_THE_MLX_LOCK: "1"\n'
+    "        run: python -m unittest -v tests.python.test_mlx_payload.RealPipRepairTests",
+    "      - name: Portable core\n        if: ${{ !cancelled() }}\n"
+    "        run: cargo --locked test --workspace --all-targets",
 )
 TOOLS_SYSTEMS = "        os: [macos-15, windows-2025]\n"
 
@@ -2398,7 +2419,7 @@ def validate_tools_tests(sources: dict[Path, str]) -> None:
             "cross-platform-native must run the tools tests once, exactly:\n" + TOOLS_STEP
         )
     first_test = next(
-        (i for i, step in enumerate(steps) if step.startswith("      - name: Backend suite\n")),
+        (i for i, step in enumerate(steps) if step.startswith("      - name: Install the desktop")),
         0,
     )
     before = steps[:first_test]
@@ -2406,8 +2427,26 @@ def validate_tools_tests(sources: dict[Path, str]) -> None:
     if len(node) != 1 or "if:" in node[0] or "      - run: npm ci" not in before:
         raise WorkflowContractError(
             "the tools tests need setup-node and `npm ci`, unconditional and before the "
-            "Backend suite of cross-platform-native"
+            "desktop steps of cross-platform-native"
         )
+
+
+def validate_window_first(sources: dict[Path, str]) -> None:
+    """
+    Core opens the desktop window before its long tests, and a red window hides none of them.
+
+    The suite takes an hour, the window minutes. Each step is held word for word.
+    """
+
+    job = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-native")
+    steps = [_without_comments(step) for step in _steps(job)]
+    for step in (WINDOW_STEP, *AFTER_THE_WINDOW):
+        if steps.count(step) != 1:
+            raise WorkflowContractError(
+                "cross-platform-native must run this step once, exactly:\n" + step
+            )
+    if steps.index(WINDOW_STEP) > min(steps.index(step) for step in AFTER_THE_WINDOW):
+        raise WorkflowContractError("the desktop window must run before the long tests of Core")
 
 
 def validate_real_prints(sources: dict[Path, str]) -> None:
@@ -2456,14 +2495,19 @@ def validate_required_step_conditions(sources: dict[Path, str]) -> None:
                 # macOS only and in the desktop group, true in full mode; validate_real_prints.
                 if condition == REAL_PRINTS_CONDITION and "name: Concurrent WKWebView" in step:
                     continue
-                # It only adds a run after a red step; validate_tools_tests holds it.
-                if _without_comments("      - " + step.rstrip()) == TOOLS_STEP:
+                # They only add a run after a red step; validate_tools_tests and
+                # validate_window_first hold them.
+                if _without_comments("      - " + step.rstrip()) in (TOOLS_STEP, *AFTER_THE_WINDOW):
                     continue
                 if condition in UPLOAD_CONDITIONS and re.search(
                     r"^        uses: actions/upload-artifact@", step, re.MULTILINE
                 ):
                     continue
-                group = re.fullmatch(r"needs\.plan\.outputs\.(run_[a-z0-9_]+) == 'true'", condition)
+                # "&& !cancelled()" only adds a run, after a red step.
+                group = re.fullmatch(
+                    r"needs\.plan\.outputs\.(run_[a-z0-9_]+) == 'true'(?: && !cancelled\(\))?",
+                    condition,
+                )
                 if group and outputs.get(group.group(1)) == plan_output_expression(
                     group.group(1).removeprefix("run_")
                 ):
@@ -2605,8 +2649,10 @@ def validate_type_check_extras(sources: dict[Path, str], pyproject: Path | None 
         )
 
 
+# As it stands in the file, YAML's quotes included.
 DESKTOP_BRIDGE_TESTS = (
-    "python -m unittest discover -v -s tests/python -t tests/python -p test_desktop_bridge_page.py"
+    '\'"$DESKTOP_PYTHON" -m unittest discover -v -s tests/python -t tests/python'
+    " -p test_desktop_bridge_page.py'"
 )
 DESKTOP_BRIDGE_REQUIRED = 'QUILTOR_TEST_REQUIRE_PYWEBVIEW: "1"'
 
@@ -2662,7 +2708,8 @@ def validate_desktop_bridge_tests(sources: dict[Path, str]) -> None:
         raise WorkflowContractError(
             "the desktop bridge's dispatcher tests must run after the desktop packages are installed"
         )
-    if not re.search(r"^        if: needs\.plan\.outputs\.run_desktop == 'true'$", step, re.M):
+    condition = "        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()"
+    if condition not in step.splitlines():
         raise WorkflowContractError(
             "the desktop bridge's dispatcher tests must run under the desktop group's condition"
         )
@@ -3758,6 +3805,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_type_check_extras(sources)
         validate_desktop_bridge_tests(sources)
         validate_tools_tests(sources)
+        validate_window_first(sources)
         validate_real_prints(sources)
         validate_native_release_targets(sources)
         validate_security_events_scope(sources)

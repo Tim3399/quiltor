@@ -1,0 +1,22 @@
+export const garden = {
+  writingGarden: "Schreibgarten",
+  gardenEmpty: "Hier wächst etwas, sobald du an einem Tag {minimum} Wörter schreibst.",
+  gardenEmptyOne: "Hier wächst etwas, sobald du an einem Tag 1 Wort schreibst.",
+  gardenGrown: "{days} Tage gewachsen",
+  gardenGrownOne: "1 Tag gewachsen",
+  gardenGrownMore: "Mehr als 1.000 Tage gewachsen",
+  gardenWordsLeft: "Noch {words} Wörter, dann wächst etwas.",
+  gardenWordsLeftOne: "Noch 1 Wort, dann wächst etwas.",
+  gardenTodayDone: "Heute ist etwas gewachsen.",
+  gardenResting: "Der Garten ruht.",
+  gardenRestingHelp:
+    "Es geht nichts verloren. Sobald du weiterschreibst, öffnen sich die Blüten wieder.",
+  gardenRestingHelpYoung: "Es geht nichts verloren. Sobald du weiterschreibst, wächst er weiter.",
+  gardenChangeMinimum: "Tagesminimum ändern",
+  gardenPicture: "Garten mit {plants} Pflanzen, davon {blossoms} mit Blüte",
+  gardenPictureYoung: "Garten mit 1 Pflanze, noch ohne Blüte",
+  gardenPictureFirst: "Garten mit 1 Pflanze in Blüte",
+  gardenPictureResting: "Ruhender Garten mit {plants} Pflanzen, die Blüten sind geschlossen",
+  gardenPictureRestingOne: "Ruhender Garten mit 1 Pflanze, die Blüten sind geschlossen",
+  gardenPictureRestingYoung: "Ruhender Garten mit 1 Pflanze, noch ohne Blüte",
+} as const;

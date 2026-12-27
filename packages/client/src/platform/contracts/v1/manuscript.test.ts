@@ -113,6 +113,30 @@ describe("manuscript wire v1", () => {
     expect(() => decodeManuscriptV1(holding(4001))).toThrow();
   });
 
+  it("keeps the writing garden, and refuses more of it than a document holds (T-489)", () => {
+    const wire = copy(fixture);
+    const { payload } = encodeManuscriptV1(decodeManuscriptV1(wire).document);
+    expect(payload.writingGarden).toEqual(fixture.payload.writingGarden);
+    const days = (count: number) =>
+      Array.from({ length: count }, (_, day) =>
+        new Date(Date.UTC(2020, 0, 1 + day)).toISOString().slice(0, 10),
+      );
+    const holding = (minimums: number, kept: number) => () =>
+      decodeManuscriptV1({
+        ...wire,
+        payload: {
+          ...wire.payload,
+          writingGarden: {
+            minimums: days(minimums).map((from) => ({ from, words: 1 })),
+            keptDays: days(kept),
+          },
+        },
+      });
+    expect(holding(200, 4000)).not.toThrow();
+    expect(holding(201, 0)).toThrow();
+    expect(holding(0, 4001)).toThrow();
+  });
+
   it("consumes the registered fixture and round-trips extensions", () => {
     const contract = manifest.contracts.find(
       (item) => item.name === "application.manuscript-wire" && item.version === 1,

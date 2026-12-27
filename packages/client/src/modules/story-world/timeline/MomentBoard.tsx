@@ -46,6 +46,7 @@ export function MomentBoard({
           <div className="story-moment-wrap" key={moment.id}>
             <Button
               draggable
+              labelOverflow="wrap"
               className={`story-moment ${moment.id === selectedId ? "active" : ""}`}
               aria-current={moment.id === selectedId ? "step" : undefined}
               onDragStart={() => setDraggedMomentId(moment.id)}

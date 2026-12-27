@@ -36,6 +36,20 @@
   );
 }
 
+/* A growing card takes its floor and cap from the flow node around it, and fills it: at rest
+   up to the cap, and while being resized the height under the pointer (T-373). */
+.storyboard-flow-node--growing {
+  display: flex;
+  flex-direction: column;
+}
+
+.storyboard-node--reference,
+.storyboard-node--storyboard {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
 .storyboard-node--group {
   border-style: dashed;
   background: color-mix(in srgb, var(--panel) 36%, var(--transparent));
@@ -49,6 +63,22 @@
   justify-content: space-between;
   gap: var(--spacing-compact-wide);
   color: var(--muted);
+}
+
+/* A reference or storyboard card names itself first: the title on top, its kind under it (T-373).
+   The title is one line high (see the format bar below), so the bar knows where the kind's row
+   starts. */
+.storyboard-node__header--titled {
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: var(--spacing-compact-tight);
+}
+
+/* The kind keeps to its own width: the format bar stands over the rest of its row, and the
+   card is taken by the kind, so that strip has to stay free of the bar. */
+.storyboard-node__header--titled .storyboard-node__kind {
+  align-self: flex-start;
 }
 
 .storyboard-node__body {
@@ -81,16 +111,19 @@
 .storyboard-node__title {
   min-width: 0;
   /* A short card takes its room from the note, never from the title (T-662): with overflow
-     hidden the title has no minimum height of its own and would shrink to nothing. */
+     hidden the title has no minimum height of its own and would shrink to nothing. So too when
+     a card reaches its cap (T-373). */
   flex: none;
   overflow: hidden;
+  color: var(--ink);
   font: 600 var(--font-size-body-emphasis) / 1.3 var(--prose);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
+/* An icon button of the touch size (44px): the card's one action, named for screen readers and
+   in its tooltip (T-373). */
 .storyboard-node__open {
-  width: fit-content;
   margin-block-start: auto;
 }
 
@@ -116,8 +149,27 @@
   overflow: hidden;
 }
 
-.storyboard-node__note--compact:not(:focus-within) {
+.storyboard-node__note--compact[data-overflowing]:not(:focus-within) {
   mask-image: linear-gradient(to bottom, var(--ink) calc(100% - 2lh), var(--transparent));
+}
+
+/* While somebody writes, each wrapper of the editor takes what the card has left, so that the
+   text scrolls inside it: a card grown to its cap has no height a percentage could use (T-373). */
+.storyboard-node__note:focus-within,
+.storyboard-node__note:focus-within :where(.note-editor, .note-editor__field, .note-editor__body),
+.storyboard-node__note:focus-within .note-editor__control {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: auto;
+  min-height: 0;
+}
+
+.storyboard-node__note:focus-within .note-editor__control .cm-editor,
+.storyboard-node__note:focus-within .note-editor__control .cm-scroller {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
 }
 
 /* A note that opens with its card's own title as a heading leaves that line out while nobody
@@ -171,6 +223,17 @@
   transition: opacity var(--motion-fast) var(--ease-standard);
 }
 
+/* Under the title of a reference or storyboard card, in the row of its kind. */
+.storyboard-node--reference .storyboard-note-format,
+.storyboard-node--storyboard .storyboard-note-format {
+  inset-block-start: calc(
+    var(--spacing-regular-tight) +
+    var(--font-size-body-emphasis) *
+    1.3 +
+    var(--spacing-compact-tight)
+  );
+}
+
 .storyboard-node:hover .storyboard-note-format,
 .storyboard-node.is-selected .storyboard-note-format,
 .storyboard-node:focus-within .storyboard-note-format {
@@ -180,6 +243,12 @@
 @media (pointer: coarse) {
   .storyboard-note-format {
     opacity: 1;
+  }
+
+  /* The bar is always there on touch: the kind's row is as high as its buttons, so that the
+     note's first line begins below them (T-373). */
+  .storyboard-node__kind {
+    min-height: var(--control-touch);
   }
 }
 

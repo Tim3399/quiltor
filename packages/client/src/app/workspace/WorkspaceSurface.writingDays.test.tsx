@@ -201,6 +201,27 @@ describe("what counts as written today", () => {
     expect(days()).toEqual({ [today]: 1 });
   });
 
+  it("keeps a day the garden has grown on, until the words are undone (T-489)", async () => {
+    render(<Harness />);
+    const text = await textView();
+    act(() => type(text, " wort".repeat(120)));
+    act(() => paste(text, " ende"));
+    expect(history.value?.writingGarden).toBeUndefined();
+    act(() =>
+      text.dispatch({
+        changes: { from: START.length, to: text.state.doc.length },
+        userEvent: "delete.selection",
+      }),
+    );
+    expect(days()).toEqual({ [today]: 0 });
+    expect(history.value?.writingGarden).toEqual({ keptDays: [today] });
+    act(() => history.undo());
+    // One step of the history: words, count and kept day go together.
+    expect(body()).toBe(START);
+    expect(days()).toBeUndefined();
+    expect(history.value?.writingGarden).toBeUndefined();
+  });
+
   it("does not count a replacement", async () => {
     await openBar();
     fill("Suchen", "Tor");

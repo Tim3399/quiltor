@@ -33,6 +33,7 @@ from quiltor.infrastructure.backup import SnapshotStore, remote
 from quiltor.infrastructure.backup.adapters import HttpRemoteBackupGateway
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.module_loader import load_module_from_path
+from tests.python.narrowing import described_files
 from tests.python.request_timeout import REQUEST_TIMEOUT
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"
@@ -144,7 +145,7 @@ class BackupProtocolTest(unittest.TestCase):
         self.assertEqual(result["status"]["transferredSnapshotId"], entry["id"])
         self.assertEqual(
             set(self._stored()),
-            {record["sha256"] for record in entry["files"].values()},
+            {record["sha256"] for record in described_files(entry).values()},
         )
         self.assertEqual(self._stored(kind="snapshots"), [f"{entry['id']}.json"])
 
@@ -274,7 +275,7 @@ class BackupProtocolTest(unittest.TestCase):
         manifests = remote.snapshots(ctx, self._authorization(ctx))
         self.assertEqual(len(manifests), 1)
         self.assertEqual(manifests[0]["message"], "Erster Stand")
-        digest = manifests[0]["files"]["manuscripts/01 - Kapitel.md"]["sha256"]
+        digest = described_files(manifests[0])["manuscripts/01 - Kapitel.md"]["sha256"]
         self.assertEqual(
             remote.fetch_blob(ctx, digest, self._authorization(ctx)),
             chapter.read_bytes(),
@@ -298,7 +299,9 @@ class BackupProtocolTest(unittest.TestCase):
             if call.args[0] == "PUT" and "/blobs/" in call.args[2]
         ]
 
-        unchanged = self.store.entries(ctx)[0]["files"]["manuscripts/01 - Eins.md"]["sha256"]
+        unchanged = described_files(self.store.entries(ctx)[0])["manuscripts/01 - Eins.md"][
+            "sha256"
+        ]
         self.assertFalse(
             [path for path in uploaded if unchanged in path],
             "an unchanged file was uploaded a second time",
@@ -677,6 +680,21 @@ class RefusalBodyTests(unittest.TestCase):
                 self.assertEqual(answer, document)
 
 
+class BlobLimitTests(unittest.TestCase):
+    def test_a_file_has_the_time_and_the_size_of_a_blob_not_of_a_list(self):
+        endpoint = "https://backup.example.test"
+        login = BackupAuthorization(endpoint=endpoint, bearer_token="secret")
+        context = MagicMock(endpoint_url=endpoint)
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value = io.BytesIO(b"a database")
+        with (
+            patch.object(remote, "MAX_LIST_BYTES", 4),
+            patch.object(remote.urllib.request, "build_opener", return_value=opener),
+        ):
+            self.assertEqual(remote.fetch_blob(context, "a" * 64, login), b"a database")
+        self.assertEqual(opener.open.call_args.kwargs, {"timeout": remote.TIMEOUT_BLOB})
+
+
 class ResponseIntegerLimitTests(unittest.TestCase):
     """The largest integer JSON readers hold exactly is the last one a server may answer with."""
 
@@ -699,6 +717,19 @@ class ResponseIntegerLimitTests(unittest.TestCase):
                 self.assertEqual(read_account(**{key: self.LARGEST})[key], self.LARGEST)
                 with self.assertRaises(SyncGatewayFailure):
                     read_account(**{key: self.LARGEST + 1})
+
+    def test_an_access_that_is_no_word_is_an_invalid_answer(self):
+        answer = {"accountId": ACCOUNT, "usedBytes": 0, "limitBytes": None, "deleteAfter": None}
+        for access in ([], {}, ["read-write"], None, "owner"):
+            with (
+                self.subTest(access=access),
+                patch.object(
+                    remote, "_sync_json_request", return_value=answer | {"access": access}
+                ),
+                self.assertRaises(SyncGatewayFailure) as caught,
+            ):
+                remote.account("https://backup.example.test", MagicMock())
+            self.assertEqual(caught.exception.code, "sync.invalid_response")
 
     def test_a_generation_beyond_the_safe_integers_is_refused(self):
         def read_generation(generation):

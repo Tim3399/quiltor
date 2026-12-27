@@ -25,6 +25,7 @@
 }
 
 /* A blank that is searched for or put in stays visible. */
+.replace-in-book p,
 .replace-in-book del,
 .replace-in-book ins {
   white-space: pre-wrap;
