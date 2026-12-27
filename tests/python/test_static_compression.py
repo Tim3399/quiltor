@@ -77,12 +77,16 @@ class CompressedFilesTests(unittest.TestCase):
         # Files of an installed package may all carry one time, and index.html keeps its size.
         path = self.file("a.js", b"a" * 5000)
         os.utime(path, (0, 0))
-        first = static_compression.CompressedFiles().representation(path, "gzip").etag
+
+        def tags():
+            files = static_compression.CompressedFiles()
+            return [files.representation(path, accept).etag for accept in ("gzip", "")]
+
+        first = tags()
         path.write_bytes(b"b" * 5000)
         os.utime(path, (0, 0))
-        self.assertNotEqual(
-            first, static_compression.CompressedFiles().representation(path, "gzip").etag
-        )
+        for before, after in zip(first, tags(), strict=True):
+            self.assertNotEqual(before, after)
 
     def test_the_gzip_tag_is_one_no_proxy_takes_apart(self) -> None:
         path = self.file("a.js", b"a" * 5000)

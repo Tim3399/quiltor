@@ -181,6 +181,9 @@ class RenderSessionUnderOidcTests(HostedHarness):
         self._export(session, world)
         headers = {"Origin": f"http://127.0.0.1:{self.port}", "Cookie": self.seen[0][0]}
         self.assertLessEqual(open_to_it, set(api_routes.GET))
+        # By name too: a route that a hosted server refuses for a reason of its own would answer
+        # 403 here and still be open on the desktop, where a private window holds this session.
+        self.assertEqual(set(api_routes.RENDER_READS), open_to_it)
 
         for method, table, allowed in (
             ("GET", api_routes.GET, open_to_it),
