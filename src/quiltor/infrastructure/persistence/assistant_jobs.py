@@ -223,7 +223,8 @@ class AssistantJobStore:
         time, with or without the limit above.
 
         `admit` runs after the key lookup, so a retry gets its job and never this refusal;
-        an exception it returns is raised and nothing is stored (usage limits, T-584).
+        an exception it returns is raised and nothing is stored: usage limits (T-584), a nearly
+        full disk (T-553).
         """
 
         key = idempotency_key.strip()

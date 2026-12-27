@@ -122,7 +122,7 @@ KNOWN_KEYS: dict[str, str] = {
     ),
     "QUILTOR_MIN_FREE_BYTES": (
         "Hosted instances: free disk in bytes below which nothing new is taken; saving goes on. "
-        "Default: 512 MB."
+        "Default: 512 MiB."
     ),
     "QUILTOR_MAX_HANDLER_THREADS": "Most request-handler threads at once; further connections get 503. Default: 128.",
     "QUILTOR_GRAMMAR_MAX_CONCURRENT": "Grammar checks one account may run at once. Default: 2.",

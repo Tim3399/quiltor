@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from quiltor.application.errors import RequestInvalid, ServerStorageLow
+from quiltor.application.errors import RequestInvalid
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.routes.assistant_relay import session_key
+from quiltor.delivery.http.world_quota import storage_low_error
 from quiltor.modules.assistant import (
     ASSISTANT_REPLY_LANGUAGES,
     DEFAULT_ASSISTANT_LANGUAGE,
@@ -295,8 +296,8 @@ def create_job(handler, request: Request, app) -> None:
 
         def admit() -> Exception | None:
             if app.disk_low():
-                # Answered 503 server.storage_low by the central mapping (T-553).
-                return ServerStorageLow("The server's disk is nearly full.")
+                return storage_low_error()
+            # A client engine is the user's own and has no meter; the disk refuses it all the same.
             return None if meter is None else meter.check_admission(sub)
 
         job, created = app.assistant_jobs.submit(
@@ -308,8 +309,7 @@ def create_job(handler, request: Request, app) -> None:
             progress_id=execution.get("progressId"),
             max_open=app.max_open_jobs,
             engine_kind=engine.kind,
-            # After the key lookup: a retry gets its job, not a 429 (T-584). Client engines
-            # are the user's own and never limited.
+            # After the key lookup: a retry gets its job, not a 429 or 503 (T-584).
             admit=admit,
         )
         if engine.is_client and created:

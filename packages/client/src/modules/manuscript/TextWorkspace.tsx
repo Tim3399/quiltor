@@ -355,7 +355,7 @@ export function TextWorkspace({
       setPdfFailure(
         code === "pdf.sandbox_unavailable"
           ? "bookPdfSandboxError"
-          : // Every one-shot render token is taken: a minute later some have expired (D-667).
+          : // Another PDF is being rendered (T-550) or every one-shot token is taken (D-667).
             code === "pdf.render_busy"
             ? "bookPdfBusyError"
             : code === BOOK_PDF_TIMEOUT_CODE ||
