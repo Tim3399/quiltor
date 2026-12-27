@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sys
 from collections.abc import Mapping
@@ -23,6 +22,7 @@ from quiltor.bootstrap import (
     build_mcp_application_services,
     build_observability,
 )
+from quiltor.domain.canonical_json import canonical_digest
 from quiltor.modules.assistant.relationship_appearance import (
     apply_relationship_appearance,
     legacy_domain_style,
@@ -118,9 +118,7 @@ def _world(world_id: str) -> tuple[dict[str, Any], dict[str, Any], int]:
 
 
 def _stable_temp_id(prefix: str, canonical: dict[str, Any]) -> str:
-    encoded = json.dumps(canonical, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    digest = hashlib.sha256(encoded.encode("utf-8")).hexdigest()[:20]
-    return f"new:{prefix}:mcp:{digest}"
+    return f"new:{prefix}:mcp:{canonical_digest(canonical)[:20]}"
 
 
 def _decision_error(decision: dict[str, Any]) -> ValueError:

@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { extname, relative, resolve } from "node:path";
-import { normalizedPath } from "./lib/source.mjs";
+import { readFileSync } from "node:fs";
+import { extname, relative } from "node:path";
+import { discoverFiles, normalizedPath } from "./lib/source.mjs";
 
 const roots = Object.freeze(["packages/client/src/app", "packages/client/src/modules"]);
 
@@ -15,20 +15,7 @@ export function isActionRankProductFile(file) {
 }
 
 export function discoverActionRankFiles(repositoryRoot) {
-  const files = [];
-  const visit = (directory) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = resolve(directory, entry.name);
-      if (entry.isDirectory()) visit(path);
-      else if (entry.isFile() && isActionRankProductFile(path)) files.push(path);
-    }
-  };
-  for (const root of roots) {
-    const directory = resolve(repositoryRoot, root);
-    if (!existsSync(directory)) throw new Error(`Action-rank scope is missing: ${root}`);
-    visit(directory);
-  }
-  return files.sort((left, right) => normalizedPath(left).localeCompare(normalizedPath(right)));
+  return discoverFiles(repositoryRoot, roots, isActionRankProductFile, "Action-rank");
 }
 
 /**

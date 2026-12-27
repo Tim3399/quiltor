@@ -9,7 +9,7 @@ import re
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Protocol
 
 from quiltor.domain.story_world.knowledge import (
@@ -123,7 +123,6 @@ class CompletionRuntime(Protocol):
     _extraction_world: dict[str, Any] | None
     # Set by the hull before each part: how many parts it may still make; None outside one.
     _extraction_parts_left: int | None
-    # Set by an extraction call: the parts the remaining chapters still need, this one included.
 
     def _invoke_with_growth(
         self, payload: dict[str, Any], prompt_tokens: int
@@ -562,6 +561,7 @@ class CompletionRequest:
     """What is asked, the same for every part of an extraction."""
 
     question: str
+    _: KW_ONLY
     history: list[dict[str, Any]] | None = None
     chapter_ids: list[str] | None = None
     run_batches: bool = False
@@ -594,8 +594,8 @@ def complete_request(
     into the world, instead of being cut off (T-330). A part that fails leaves its stretch of the
     manuscript unread (T-416): ``run`` keeps what is missing for the whole job. A group called
     with the job's ``run`` returns what it managed, ``{}`` for nothing; called without one, this
-    is the whole job and reports what is missing itself. A part the request has ``kept`` from an earlier run is
-    taken as it was answered then, without a call (T-346)."""
+    is the whole job and reports what is missing itself. A part the request has ``kept`` from an
+    earlier run is taken as it was answered then, without a call (T-346)."""
     chapter_ids, should_stop = request.chapter_ids, request.should_stop
     parts = request.extraction and not request.run_batches and bool(chapter_ids)
     job = run if run is not None else ExtractionRun(kept=request.kept)
@@ -952,18 +952,11 @@ def _say_it_exists(parsed: dict[str, Any], decisions: list[Any], language: str) 
         )
 
 
-def _reply_without_model(
-    question: str,
-    manuscript: dict[str, Any],
-    figures: dict[str, Any],
-    contract: dict[str, Any],
-    chunks: list[Any],
-    trace: list[dict[str, Any]],
-    chapter_ids: list[str] | None,
-    run_batches: bool,
-) -> dict[str, Any] | None:
+def _reply_without_model(call: _Call) -> dict[str, Any] | None:
     """The reply to a request the world itself settles: an audit, a name that is not clear or
     taken already, a question over the whole book. None when the model has to be asked."""
+    question, figures, contract = call.question, call.figures, call.contract
+    chunks, trace = call.chunks, call.trace
     if contract["audit"]:
         audit = validate_world(figures)
         evidence = [chunk.public() for chunk in chunks if chunk.kind == "relationship"][:12]
@@ -1029,8 +1022,8 @@ def _reply_without_model(
                 "elementId": duplicate["id"],
             }
         )
-    if contract["broad"] and not chapter_ids and not run_batches:
-        chapter_count = len({chapter["id"] for chapter in scoped_chapters(manuscript)})
+    if contract["broad"] and not call.request.chapter_ids and not call.request.run_batches:
+        chapter_count = len({chapter["id"] for chapter in scoped_chapters(call.manuscript)})
         trace.append(
             {
                 "step": "preflight",
@@ -1120,12 +1113,15 @@ class _Answer:
     ambiguous: dict[str, list[dict[str, str]]] = field(default_factory=dict)
     discarded: int = 0
 
-    def settle(self, resolution: ProposalResolutionResult, trace: list[dict[str, Any]]) -> None:
-        """Take the proposals as they were resolved, in place of an earlier attempt's."""
+    def settle(self, resolution: ProposalResolutionResult, call: _Call) -> None:
+        """Take the proposals as they were resolved, in place of an earlier attempt's. A question
+        that asks for no change keeps none."""
         self.satisfied_kinds = set()
         self.decisions = []
         self.ambiguous = {}
-        self.complete(resolution, trace)
+        self.complete(resolution, call.trace)
+        if not call.mutation_requested:
+            self.reply["proposals"] = []
 
     def complete(self, resolution: ProposalResolutionResult, trace: list[dict[str, Any]]) -> None:
         """Take the proposals as they were resolved, on top of what was decided before."""
@@ -1207,9 +1203,7 @@ def _complete_once(
         and chunk.target.get("id") in set(chapter_ids)
     ]
     forced = _forced_context(call, chosen, context)
-    preflight = _reply_without_model(
-        question, manuscript, figures, contract, chunks, trace, chapter_ids, request.run_batches
-    )
+    preflight = _reply_without_model(call)
     if preflight is not None:
         return preflight
     if reads_in_groups(request.run_batches, chapter_ids, request.mode):
@@ -1457,7 +1451,7 @@ def _pack(
 
 
 def _fitted(call: _Call, frame: _Frame, plan: dict[str, Any], candidates: list[Any]) -> _Fitted:
-    """Divide the window between the world and the excerpts, by one budget per part (T-307)."""
+    """Divide the window between the world and the excerpts, by one budget for the prompt (T-307)."""
 
     def prompt_for(world_json: str, header: str, packed_json: str) -> tuple[str, int, int]:
         content = f"{header}:\n{world_json}\n\nRAG CONTEXT (content excerpts only):\n{packed_json}\n\nTASK CONTRACT:\n{json.dumps(call.contract, ensure_ascii=False)}\n\nREQUEST:\n{call.question}\n/no_think"
@@ -1580,7 +1574,7 @@ def _divide_for_chat(
 
 
 def _payload(frame: _Frame, fitted: _Fitted) -> dict[str, Any]:
-    payload = {
+    return {
         "model": "local",
         "stream": False,
         "temperature": 0.2,
@@ -1588,13 +1582,10 @@ def _payload(frame: _Frame, fitted: _Fitted) -> dict[str, Any]:
         "messages": [
             {"role": "system", "content": frame.prompt},
             *frame.conversation,
-            {"role": "user", "content": fitted.user_content},
+            {"role": "user", "content": fitted.user_content + frame.requirements},
         ],
         "response_format": json_schema_format(frame.schema),
     }
-    if frame.requirements:
-        payload["messages"][1]["content"] += frame.requirements
-    return payload
 
 
 def _repair_payload(
@@ -1634,9 +1625,7 @@ def _settle_proposals(
     resolution = call.resolve(answer.reply["proposals"])
     if resolution.clarification is not None:
         return resolution
-    answer.settle(resolution, call.trace)
-    if not call.mutation_requested:
-        answer.reply["proposals"] = []
+    answer.settle(resolution, call)
     call.trace.append(answer.proposed("propose"))
     present = {item.get("kind") for item in answer.reply["proposals"]} | answer.satisfied_kinds
     if frame.required - present:
@@ -1653,13 +1642,11 @@ def _settle_proposals(
             resolution = call.resolve(answer.reply["proposals"])
             if resolution.clarification is not None:
                 return resolution
-            answer.settle(resolution, call.trace)
-            if not call.mutation_requested:
-                answer.reply["proposals"] = []
+            answer.settle(resolution, call)
             call.trace.append(answer.proposed("repair"))
     if (
         not call.request.extraction
-        and MUTATION_REQUEST.search(call.question)
+        and call.mutation_requested
         and not answer.reply["proposals"]
         and not answer.satisfied_kinds
     ):
@@ -1669,7 +1656,7 @@ def _settle_proposals(
         resolution = call.resolve([found] if found else [])
         if resolution.clarification is not None:
             return resolution
-        answer.settle(resolution, call.trace)
+        answer.settle(resolution, call)
     return None
 
 

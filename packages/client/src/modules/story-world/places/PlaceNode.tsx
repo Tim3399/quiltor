@@ -111,6 +111,19 @@ export function PlaceNode({
           : "card",
     );
   }, [data.pin]);
+  const enterButton = (className: string) => (
+    <IconButton
+      className={`${className} nodrag nopan`}
+      size="compact"
+      appearance="ghost"
+      label={t(data.filled ? "placeOpenLevel" : "placeStartLevel", { name: item.name })}
+      icon={data.filled ? <CornerDownRight /> : <Plus />}
+      onClick={(event) => {
+        event.stopPropagation();
+        data.onOpenLevel(item);
+      }}
+    />
+  );
   if (data.pin) {
     const scale = 1 / Math.max(0.08, data.zoom);
     const pinPresentation =
@@ -167,23 +180,7 @@ export function PlaceNode({
                   data.onPlaceDisplayChange(item, "card");
                 }}
               />
-              {data.zoomTier === "detail" ? (
-                <IconButton
-                  className="place-node-pin__action nodrag nopan"
-                  size="compact"
-                  appearance="ghost"
-                  label={
-                    data.filled
-                      ? t("placeOpenLevel", { name: item.name })
-                      : t("placeStartLevel", { name: item.name })
-                  }
-                  icon={data.filled ? <CornerDownRight /> : <Plus />}
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    data.onOpenLevel(item);
-                  }}
-                />
-              ) : null}
+              {data.zoomTier === "detail" ? enterButton("place-node-pin__action") : null}
             </>
           ) : null}
         </div>
@@ -286,21 +283,7 @@ export function PlaceNode({
               }}
             />
           ) : null}
-          <IconButton
-            className="place-node__enter nodrag nopan"
-            size="compact"
-            appearance="ghost"
-            label={
-              data.filled
-                ? t("placeOpenLevel", { name: item.name })
-                : t("placeStartLevel", { name: item.name })
-            }
-            icon={data.filled ? <CornerDownRight /> : <Plus />}
-            onClick={(event) => {
-              event.stopPropagation();
-              data.onOpenLevel(item);
-            }}
-          />
+          {enterButton("place-node__enter")}
         </div>
       ) : null}
     </div>

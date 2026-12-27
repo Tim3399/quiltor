@@ -98,6 +98,21 @@ export function RecoveryDialog({
     }
   };
 
+  /** Resolves the conflict with one of the two reviewed versions, and closes. */
+  const decide = (action: RecoveryAction, resolve: typeof onKeepLocal) => {
+    if (!authorized || !resolve) return;
+    setPending(action);
+    setMessage(null);
+    void resolve(authorized.local, authorized.persisted)
+      .then(onClose)
+      .catch((reason) => {
+        setAuthorized(null);
+        const text = reason instanceof Error ? reason.message : t("recoveryResolutionFailed");
+        setMessage({ tone: "danger", text });
+      })
+      .finally(() => setPending(null));
+  };
+
   const text = () => manuscriptText(manuscript);
   const documents = (): RecoveryDocuments => ({ manuscript, figures, storyboards });
   const download = async (
@@ -285,24 +300,7 @@ export function RecoveryDialog({
                     loading={pending === "keep-local"}
                     disabled={pending !== null || !authorized || !onKeepLocal}
                     loadingLabel={t("recoveryResolving")}
-                    onClick={() => {
-                      if (!authorized || !onKeepLocal) return;
-                      setPending("keep-local");
-                      setMessage(null);
-                      void onKeepLocal(authorized.local, authorized.persisted)
-                        .then(onClose)
-                        .catch((reason) => {
-                          setAuthorized(null);
-                          setMessage({
-                            tone: "danger",
-                            text:
-                              reason instanceof Error
-                                ? reason.message
-                                : t("recoveryResolutionFailed"),
-                          });
-                        })
-                        .finally(() => setPending(null));
-                    }}
+                    onClick={() => decide("keep-local", onKeepLocal)}
                   >
                     {t("recoveryKeepLocal")}
                   </Button>
@@ -311,24 +309,7 @@ export function RecoveryDialog({
                     loading={pending === "load-persisted"}
                     disabled={pending !== null || !authorized || !onLoadPersisted}
                     loadingLabel={t("recoveryResolving")}
-                    onClick={() => {
-                      if (!authorized || !onLoadPersisted) return;
-                      setPending("load-persisted");
-                      setMessage(null);
-                      void onLoadPersisted(authorized.local, authorized.persisted)
-                        .then(onClose)
-                        .catch((reason) => {
-                          setAuthorized(null);
-                          setMessage({
-                            tone: "danger",
-                            text:
-                              reason instanceof Error
-                                ? reason.message
-                                : t("recoveryResolutionFailed"),
-                          });
-                        })
-                        .finally(() => setPending(null));
-                    }}
+                    onClick={() => decide("load-persisted", onLoadPersisted)}
                   >
                     {t("recoveryLoadPersisted")}
                   </Button>

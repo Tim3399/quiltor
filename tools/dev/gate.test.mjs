@@ -204,7 +204,7 @@ test("gate called in the main checkout stops before Docker is asked for a contai
   // A scratch repository is a main checkout of its own: gate.mjs must refuse it with exit 2.
   const base = mkdtempSync(join(tmpdir(), "gate-main-"));
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const env = withoutGit();
   spawnSync("git", ["init", "-q", base], { env });
   // The refusal comes before Docker is asked anything. Docker points nowhere here, so a broken
   // refusal can never start a real container: it ends with exit 4 instead of 2.
@@ -276,6 +276,11 @@ test("gate gives the run no GIT_* variable; the image's git wrapper sets none ei
   assert.match(dockerfile, /COPY tools\/dev\/gates-git\.sh \/usr\/local\/bin\/git/);
 });
 
+/** This process's environment without GIT_*: a scratch repository must not become the caller's. */
+function withoutGit() {
+  return Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+}
+
 // The git wrapper, run outside the image: a POSIX sh (Git for Windows brings one), a fake
 // repository with .git/worktrees/w1, and a worktree whose .git file names a Windows path.
 function wrapperWorld(t) {
@@ -302,7 +307,7 @@ function wrapperWorld(t) {
     mode: 0o755,
   });
   const wrapper = fileURLToPath(new URL("./gates-git.sh", import.meta.url));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const env = withoutGit();
   const run = (cwd, args, extra = {}) => {
     writeFileSync(record, "");
     const r = spawnSync(sh, [wrapper, ...args], {
@@ -1216,7 +1221,7 @@ test("gate without Docker says so and does not run the command locally", (t) => 
   // So the caller is a worktree of a scratch repository, under its .claude/worktrees.
   const base = mkdtempSync(join(tmpdir(), "gate-nodocker-"));
   t.after(() => rmSync(base, { recursive: true, force: true }));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const env = withoutGit();
   const repo = join(base, "repo");
   const wt = join(repo, ".claude", "worktrees", "w");
   const git = (cwd, ...args) => {
@@ -1695,7 +1700,7 @@ function scratchWorktree(t, prefix) {
   // The retries are for a failed test only, whose command may still run. Each waits 100 ms longer
   // than the one before: 35 of them are about HUNG_MS.
   t.after(() => rmSync(base, { recursive: true, force: true, maxRetries: 35, retryDelay: 100 }));
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const env = withoutGit();
   const repo = join(base, "repo");
   const wt = join(repo, ".claude", "worktrees", "w");
   const git = (cwd, ...args) => {
