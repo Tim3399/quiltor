@@ -339,6 +339,10 @@ export const manuscript = {
   todayWordsOne: "Today 1 word",
   todayWordsOfTarget: "Today {words} of {target} words",
   todayWordsOfOne: "Today {words} of 1 word",
+  gardenMinimum: "Daily minimum for the garden",
+  gardenMinimumHelp:
+    "Your writing garden grows once a day reaches this many words. Deleted words are subtracted. A change holds from today; what has grown stays.",
+  gardenMinimumRange: "Please enter a whole number from 1 to {max}.",
   dueDate: "Finished by",
   dueDateIncomplete: "The date is not complete.",
   dueWithoutGoal: "Set a word goal for the book to see here what each day needs.",

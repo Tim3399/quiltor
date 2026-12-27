@@ -163,6 +163,11 @@ interface ManuscriptPayloadWireV1 {
     [key: string]: unknown;
   };
   writingDays?: Record<string, number>;
+  writingGarden?: {
+    minimums?: Array<{ from: string; words: number; [key: string]: unknown }>;
+    keptDays?: string[];
+    [key: string]: unknown;
+  };
   [key: string]: unknown;
 }
 
@@ -281,11 +286,44 @@ export const MAX_DAILY_WORDS = 100_000;
 export const MAX_WRITING_DAYS = 4_000;
 /** Added or removed on one day. */
 export const MAX_DAY_WORDS = 10_000_000;
+export const MAX_GARDEN_MINIMUMS = 200;
 
 const wordsUpTo = (max: number) => (value: unknown, path: string) =>
   wireInteger(value, path, { min: 1, max });
 
-/** The goals of the book and the words written per day (T-204). */
+/** Days in their order, none twice. */
+function ascendingDays(days: readonly unknown[], max: number, path: string): void {
+  if (days.length > max) throw new WireContractError(path);
+  let last = "";
+  for (const day of days) {
+    const date = wireCalendarDate(day, path);
+    if (date <= last) throw new WireContractError(path);
+    last = date;
+  }
+}
+
+/** The minimum of a day, each from its day on, and the days that stay (T-489). */
+function validateWritingGarden(value: unknown, path: string): void {
+  const garden = wireRecord(value, path);
+  if (garden.minimums !== undefined) {
+    const minimumsPath = `${path}.minimums`;
+    const minimums = wireArray(garden.minimums, minimumsPath).map((minimum) =>
+      wireRecord(minimum, minimumsPath),
+    );
+    ascendingDays(
+      minimums.map(({ from }) => from),
+      MAX_GARDEN_MINIMUMS,
+      minimumsPath,
+    );
+    for (const { words } of minimums) wordsUpTo(MAX_DAILY_WORDS)(words, minimumsPath);
+  }
+  if (garden.keptDays !== undefined) {
+    const keptPath = `${path}.keptDays`;
+    ascendingDays(wireArray(garden.keptDays, keptPath), MAX_WRITING_DAYS, keptPath);
+  }
+}
+
+/** The goals of the book, the words written per day and the garden (T-204, T-489). */
 function validateWritingGoals(payload: Record<string, unknown>, path: string): void {
   if (payload.writingGoal !== undefined) {
     const goalPath = `${path}.writingGoal`;
@@ -303,6 +341,8 @@ function validateWritingGoals(payload: Record<string, unknown>, path: string): v
       wireInteger(words, daysPath, { min: -MAX_DAY_WORDS, max: MAX_DAY_WORDS });
     }
   }
+  if (payload.writingGarden !== undefined)
+    validateWritingGarden(payload.writingGarden, `${path}.writingGarden`);
 }
 
 /** V1 editor offsets are UTF-16 code units and may not split a surrogate pair. */

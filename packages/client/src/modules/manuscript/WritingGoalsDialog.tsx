@@ -3,9 +3,11 @@ import { useI18n } from "../../i18n";
 import { MAX_BOOK_WORDS, MAX_DAILY_WORDS } from "../../platform";
 import { DueDateField } from "./DueDateField";
 import { duePlan } from "./dueDate";
+import { GardenMinimumField } from "./GardenMinimumField";
 import type { Manuscript } from "./model";
 import { WordGoal } from "./WordGoal";
 import { wordsWrittenOn } from "./writingDays";
+import { gardenMinimum, withGardenMinimum } from "./writingGarden";
 import { bookWordCount, withWritingGoal } from "./writingGoals";
 import "./WritingGoalsDialog.css";
 
@@ -16,12 +18,15 @@ import "./WritingGoalsDialog.css";
 export function WritingGoalsDialog({
   manuscript,
   today,
+  focus,
   onUpdate,
   onClose,
 }: {
   manuscript: Manuscript;
   /** The author's calendar day. */
   today: string;
+  /** The field the author came for; without it the dialog opens as every other. */
+  focus?: "gardenMinimum";
   onUpdate: (next: (manuscript: Manuscript) => Manuscript) => void;
   onClose: () => void;
 }) {
@@ -51,6 +56,11 @@ export function WritingGoalsDialog({
           value={manuscript.writingGoal?.dueDate}
           plan={duePlan(manuscript, today)}
           onChange={(dueDate) => onUpdate((latest) => withWritingGoal(latest, { dueDate }))}
+        />
+        <GardenMinimumField
+          value={gardenMinimum(manuscript)}
+          focused={focus === "gardenMinimum"}
+          onChange={(words) => onUpdate((latest) => withGardenMinimum(latest, words, today))}
         />
       </div>
     </Dialog>

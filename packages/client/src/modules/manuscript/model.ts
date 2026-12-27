@@ -140,6 +140,15 @@ export interface WritingGoal {
   [key: string]: unknown;
 }
 
+/** What the writing garden cannot derive from the writing days (T-489). */
+export interface WritingGarden {
+  /** The words a day needs to count, each from its day on; ascending. */
+  minimums?: { from: string; words: number; [key: string]: unknown }[];
+  /** Days that have counted and stay, though the two others do not say so; ascending. */
+  keptDays?: string[];
+  [key: string]: unknown;
+}
+
 export interface Manuscript {
   chapters: Chapter[];
   importSource?: ManuscriptImportSourceProvenance;
@@ -165,5 +174,6 @@ export interface Manuscript {
   writingGoal?: WritingGoal;
   /** Words added minus words removed, by local calendar day (YYYY-MM-DD). */
   writingDays?: Record<string, number>;
+  writingGarden?: WritingGarden;
   [key: string]: unknown;
 }

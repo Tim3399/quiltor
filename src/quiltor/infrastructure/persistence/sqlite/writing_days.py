@@ -1,21 +1,21 @@
-"""What was written stays counted when an older state of the world comes back (T-204)."""
+"""What was written stays counted when an older state of the world comes back (T-204, T-489)."""
 
 from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
 
-from quiltor.domain.manuscript.writing_days import joined_writing_days
+from quiltor.domain.manuscript.writing_days import joined_writing
 from quiltor.infrastructure.persistence.sqlite.codec import decode_extra, encode_extra
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 
 _LOCKED = (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
-_KEY = "writingDays"
+_KEYS = ("writingDays", "writingGarden")
 _READ = "SELECT extra_json FROM manuscript_settings WHERE id=1"
 
 
-def _days_of(target: Path) -> object:
-    """The writing days of the world that is there; None where nothing can be read."""
+def _writing_of(target: Path) -> dict[str, object] | None:
+    """The days and the garden of the world that is there; None where nothing can be read."""
 
     if not target.is_file() or target.stat().st_size == 0:
         return None
@@ -28,22 +28,27 @@ def _days_of(target: Path) -> object:
         if (getattr(error, "sqlite_errorcode", 0) & 0xFF) in _LOCKED:
             raise
         return None
-    return decode_extra(row[0]).get(_KEY) if row else None
+    extra = decode_extra(row[0]) if row else {}
+    if row and not extra and row[0].strip() != "{}":
+        return None
+    return {key: extra[key] for key in _KEYS if key in extra}
 
 
 def carry_writing_days(staged: Path, target: Path) -> None:
-    """Give the staged database the days of the world it is about to replace."""
+    """Give the staged database the days and the garden of the world it is about to replace."""
 
-    present = _days_of(target)
-    if not present:
+    present = _writing_of(target)
+    if present is None:
         return
     with connection(staged) as database:
         row = database.execute(_READ).fetchone()
         extra = decode_extra(row[0]) if row else {}
-        days = joined_writing_days(present, extra.get(_KEY))
-        if not days:
+        joined = joined_writing(present, extra)
+        if all(extra.get(key) == joined.get(key) for key in _KEYS):
             return
-        extra[_KEY] = days
+        for key in _KEYS:
+            extra.pop(key, None)
+        extra.update(joined)
         database.execute(
             """
             INSERT INTO manuscript_settings(id,words_json,characters_json,extra_json)
