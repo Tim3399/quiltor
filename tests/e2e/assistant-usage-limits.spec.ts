@@ -1,4 +1,5 @@
 import type { Locator, Page } from "@playwright/test";
+import { askAssistant } from "./support/assistant";
 import { seedExampleWorld } from "./support/example-world";
 import {
   DAY_RESET,
@@ -76,10 +77,7 @@ test("A spent account is refused with its reset time", async ({ page, hosted }) 
     (response) =>
       response.url().endsWith("/api/assistant/jobs") && response.request().method() === "POST",
   );
-  await drawer
-    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
-    .fill("Wer ist Mara?");
-  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await askAssistant(drawer, "Wer ist Mara?");
   const answer = await refused;
   expect(answer.status()).toBe(429);
   expect((await answer.json()).error).toMatchObject({

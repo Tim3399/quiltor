@@ -63,6 +63,24 @@ async function inEngine(
   }
 }
 
+/** A world of its own with these chapters, not opened: the engine under test opens it. */
+function navigationWorld(page: Page, chapters = manuscript.chapters) {
+  return seedManuscriptWorld(
+    page,
+    `Navigation ${crypto.randomUUID()}`,
+    { chapters },
+    { open: false, timeout: 30_000 },
+  );
+}
+
+/** Searches the manuscript, which pins the search bar to its top. */
+async function openSearchBar(page: Page) {
+  await page.keyboard.press("ControlOrMeta+KeyF");
+  await page.getByRole("combobox", { name: "Suchbegriff" }).fill("Mara");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".text-search-navigation")).toBeVisible();
+}
+
 async function open(page: Page, worldId: string) {
   await page.goto(`/?world=${worldId}`);
   const text = page.locator(".prose-editor .cm-content").first();
@@ -329,15 +347,7 @@ for (const engine of ENGINES) {
       baseURL,
     }) => {
       test.setTimeout(120_000);
-      const world = await seedManuscriptWorld(
-        page,
-        `Navigation ${crypto.randomUUID()}`,
-        manuscript,
-        {
-          open: false,
-          timeout: 30_000,
-        },
-      );
+      const world = await navigationWorld(page);
       await inEngine(engine, page, baseURL, async (target) => {
         await open(target, world.id);
         await clickLine(target, selector, 2);
@@ -369,10 +379,7 @@ for (const engine of ENGINES) {
     baseURL,
   }) => {
     test.setTimeout(120_000);
-    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
-      open: false,
-      timeout: 30_000,
-    });
+    const world = await navigationWorld(page);
     await inEngine(engine, page, baseURL, async (target) => {
       await open(target, world.id);
       await clickLine(target, MANUSCRIPT, 2);
@@ -427,10 +434,7 @@ for (const engine of ENGINES) {
     baseURL,
   }) => {
     test.setTimeout(120_000);
-    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
-      open: false,
-      timeout: 30_000,
-    });
+    const world = await navigationWorld(page);
     await inEngine(engine, page, baseURL, async (target) => {
       await open(target, world.id);
       await clickLine(target, NOTE, 2);
@@ -482,17 +486,11 @@ for (const engine of ENGINES) {
     baseURL,
   }) => {
     test.setTimeout(120_000);
-    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
-      open: false,
-      timeout: 30_000,
-    });
+    const world = await navigationWorld(page);
     await inEngine(engine, page, baseURL, async (target) => {
       await open(target, world.id);
       await clickLine(target, MANUSCRIPT, 2);
-      await target.keyboard.press("ControlOrMeta+KeyF");
-      await target.getByRole("combobox", { name: "Suchbegriff" }).fill("Mara");
-      await target.keyboard.press("Enter");
-      await expect(target.locator(".text-search-navigation")).toBeVisible();
+      await openSearchBar(target);
       // Back into the text, far down; the bar is pinned to the top of the scrolling manuscript.
       await clickLine(target, MANUSCRIPT, 2);
       await target.keyboard.press("ControlOrMeta+End");
@@ -524,12 +522,7 @@ for (const engine of ENGINES) {
       baseURL,
     }) => {
       test.setTimeout(180_000);
-      const world = await seedManuscriptWorld(
-        page,
-        `Navigation ${crypto.randomUUID()}`,
-        manuscript,
-        { open: false, timeout: 30_000 },
-      );
+      const world = await navigationWorld(page);
       await inEngine(engine, page, baseURL, async (target) => {
         await open(target, world.id);
         await clickLine(target, MANUSCRIPT, 2);
@@ -588,12 +581,9 @@ for (const engine of ENGINES) {
       baseURL,
     }) => {
       test.setTimeout(240_000);
-      const world = await seedManuscriptWorld(
-        page,
-        `Navigation ${crypto.randomUUID()}`,
-        { chapters: [{ id: "long", title: "Das lange Kapitel", note: "", body }] },
-        { open: false, timeout: 30_000 },
-      );
+      const world = await navigationWorld(page, [
+        { id: "long", title: "Das lange Kapitel", note: "", body },
+      ]);
       await inEngine(engine, page, baseURL, async (target) => {
         await open(target, world.id);
         for (const shift of ["", "Shift+"]) {
@@ -629,21 +619,14 @@ for (const engine of ENGINES) {
     baseURL,
   }) => {
     test.setTimeout(240_000);
-    const world = await seedManuscriptWorld(
-      page,
-      `Navigation ${crypto.randomUUID()}`,
+    const world = await navigationWorld(page, [
       {
-        chapters: [
-          {
-            id: "long",
-            title: "Das lange Kapitel",
-            note: "",
-            body: PAGED_TEXTS["narration between dialogue"],
-          },
-        ],
+        id: "long",
+        title: "Das lange Kapitel",
+        note: "",
+        body: PAGED_TEXTS["narration between dialogue"],
       },
-      { open: false, timeout: 30_000 },
-    );
+    ]);
     await inEngine(engine, page, baseURL, async (target) => {
       await open(target, world.id);
       await clickLine(target, MANUSCRIPT, 2);
@@ -699,12 +682,9 @@ for (const engine of ENGINES) {
         baseURL,
       }) => {
         test.setTimeout(240_000);
-        const world = await seedManuscriptWorld(
-          page,
-          `Navigation ${crypto.randomUUID()}`,
-          { chapters: [{ id: "long", title: "Das lange Kapitel", note: body, body }] },
-          { open: false, timeout: 30_000 },
-        );
+        const world = await navigationWorld(page, [
+          { id: "long", title: "Das lange Kapitel", note: body, body },
+        ]);
         await inEngine(engine, page, baseURL, async (target) => {
           // Without a selection, with one that grows, and with one that shrinks as the caret
           // comes back towards its anchor.
@@ -739,19 +719,13 @@ for (const engine of ENGINES) {
     baseURL,
   }) => {
     test.setTimeout(240_000);
-    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
-      open: false,
-      timeout: 30_000,
-    });
+    const world = await navigationWorld(page);
     await inEngine(engine, page, baseURL, async (target) => {
       // The bar takes most where the window is small (F-517-2).
       await target.setViewportSize({ width: 640, height: 800 });
       await open(target, world.id);
       await clickLine(target, MANUSCRIPT, 2);
-      await target.keyboard.press("ControlOrMeta+KeyF");
-      await target.getByRole("combobox", { name: "Suchbegriff" }).fill("Mara");
-      await target.keyboard.press("Enter");
-      await expect(target.locator(".text-search-navigation")).toBeVisible();
+      await openSearchBar(target);
       await clickLine(target, MANUSCRIPT, 2);
       for (let index = 0; index < 15; index++) await expectPage(target, "PageDown");
       for (let index = 0; index < 12; index++) await expectPage(target, "PageUp");
@@ -766,12 +740,9 @@ for (const engine of ENGINES) {
     baseURL,
   }) => {
     test.setTimeout(240_000);
-    const world = await seedManuscriptWorld(
-      page,
-      `Navigation ${crypto.randomUUID()}`,
-      { chapters: [{ id: "mixed", title: "Gemischt", note: "", body: mixedText(33, 0.3, 0.3) }] },
-      { open: false, timeout: 30_000 },
-    );
+    const world = await navigationWorld(page, [
+      { id: "mixed", title: "Gemischt", note: "", body: mixedText(33, 0.3, 0.3) },
+    ]);
     await inEngine(engine, page, baseURL, async (target) => {
       await target.setViewportSize({ width: 1100, height: 400 });
       await open(target, world.id);
@@ -784,10 +755,7 @@ for (const engine of ENGINES) {
       await target.setViewportSize({ width: 1280, height: 800 });
       await open(target, world.id);
       await clickLine(target, MANUSCRIPT, 2);
-      await target.keyboard.press("ControlOrMeta+KeyF");
-      await target.getByRole("combobox", { name: "Suchbegriff" }).fill("Mara");
-      await target.keyboard.press("Enter");
-      await expect(target.locator(".text-search-navigation")).toBeVisible();
+      await openSearchBar(target);
       await target.waitForTimeout(900);
       // The caret in the middle of what the bar leaves free, as a click puts it there.
       await target.evaluate((selector) => {
@@ -822,12 +790,9 @@ for (const engine of ENGINES) {
   }) => {
     test.setTimeout(240_000);
     const body = [numbered(0), SENTENCE.repeat(120), ...Array(40).fill(TALK[1])].join("\n\n");
-    const world = await seedManuscriptWorld(
-      page,
-      `Navigation ${crypto.randomUUID()}`,
-      { chapters: [{ id: "long", title: "Das lange Kapitel", note: "", body }] },
-      { open: false, timeout: 30_000 },
-    );
+    const world = await navigationWorld(page, [
+      { id: "long", title: "Das lange Kapitel", note: "", body },
+    ]);
     await inEngine(engine, page, baseURL, async (target) => {
       await open(target, world.id);
       await clickLine(target, MANUSCRIPT, 0);
@@ -844,10 +809,7 @@ for (const engine of ENGINES) {
     baseURL,
   }) => {
     test.setTimeout(240_000);
-    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
-      open: false,
-      timeout: 30_000,
-    });
+    const world = await navigationWorld(page);
     await inEngine(engine, page, baseURL, async (target) => {
       await target.setViewportSize({ width: 390, height: 844 });
       await open(target, world.id);
@@ -862,10 +824,7 @@ for (const engine of ENGINES) {
     baseURL,
   }) => {
     test.setTimeout(120_000);
-    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
-      open: false,
-      timeout: 30_000,
-    });
+    const world = await navigationWorld(page);
     await inEngine(engine, page, baseURL, async (target) => {
       await open(target, world.id);
       await clickLine(target, MANUSCRIPT, 2);
@@ -893,10 +852,7 @@ for (const engine of ENGINES) {
     baseURL,
   }) => {
     test.setTimeout(120_000);
-    const world = await seedManuscriptWorld(page, `Navigation ${crypto.randomUUID()}`, manuscript, {
-      open: false,
-      timeout: 30_000,
-    });
+    const world = await navigationWorld(page);
     await inEngine(engine, page, baseURL, async (target) => {
       await open(target, world.id);
       await target.getByRole("button", { name: "Fokus", exact: true }).click();

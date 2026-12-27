@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { mockAssistantStatus } from "./support/assistant";
 import { seedExampleWorld } from "./support/example-world";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
@@ -23,11 +24,7 @@ async function capabilities(page: Page, { hosted = false, serverAi = true } = {}
       },
     });
   });
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({
-      json: { ok: true, available: true, mode: "local", reason: "", chunks: 0, premium: serverAi },
-    }),
-  );
+  await mockAssistantStatus(page, { premium: serverAi });
 }
 
 async function openAssistant(page: Page) {

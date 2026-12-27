@@ -1,5 +1,10 @@
 import type { Locator, Page } from "@playwright/test";
-import { mapInView, openHarbourMap } from "./support/expanded-map-fixture";
+import {
+  mapInView,
+  openHarbourMap,
+  placesViewport,
+  storedNodes,
+} from "./support/expanded-map-fixture";
 import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/world-fixture";
 
@@ -49,24 +54,15 @@ async function pointOnMap(page: Page, map: Locator, mapId: string, u: number, v:
 
 /** Screen to flow units through the viewport's own transform. */
 async function toFlow(page: Page, client: { x: number; y: number }) {
-  return page.evaluate(({ x, y }) => {
-    const viewport = document.querySelector<HTMLElement>(".places-flow-area .react-flow__viewport");
-    if (!viewport) throw new Error("No viewport.");
-    const pane = viewport.parentElement?.getBoundingClientRect();
-    const matrix = new DOMMatrixReadOnly(getComputedStyle(viewport).transform);
-    return {
-      x: (x - (pane?.left ?? 0) - matrix.e) / matrix.a,
-      y: (y - (pane?.top ?? 0) - matrix.f) / matrix.d,
-    };
-  }, client);
+  const { left, top, zoom } = await placesViewport(page);
+  return { x: (client.x - left) / zoom, y: (client.y - top) / zoom };
 }
 
 /** Where a pin stands in flow units: its anchor on the stored map frame. */
 async function pinAnchor(page: Page, worldId: string, mapId: string, pinId: string) {
-  const response = await page.request.get(`/api/state?world=${worldId}`);
-  const nodes = (await response.json()).payload.nodes as Array<Record<string, number>>;
-  const map = nodes.find((node) => node.id === (mapId as unknown));
-  const pin = nodes.find((node) => node.id === (pinId as unknown));
+  const nodes = await storedNodes<Record<string, number> & { id: unknown }>(page, worldId);
+  const map = nodes.find((node) => node.id === mapId);
+  const pin = nodes.find((node) => node.id === pinId);
   if (!map || !pin) throw new Error("The harbour map or its pin is missing.");
   return {
     x: (map.mapX ?? map.x) + pin.mapU * map.mapWidth,

@@ -1,4 +1,5 @@
 import type { Page, Route } from "@playwright/test";
+import { mockAssistantStatus } from "./support/assistant";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 /*
@@ -167,11 +168,7 @@ test("the browser AI names https", async ({ page }) => {
       },
     });
   });
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({
-      json: { ok: true, available: true, mode: "local", reason: "", chunks: 0, premium: false },
-    }),
-  );
+  await mockAssistantStatus(page, { premium: false });
   await openWorld(page);
   await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
 

@@ -1,15 +1,7 @@
-import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  freePort,
-  isolatedEnvironment,
-  pythonCommand,
-  ROOT,
-  terminate,
-  waitFor,
-} from "./python-process";
+import { freePort, PythonProcesses, pythonCommand, ROOT } from "./python-process";
 
 /**
  * A metered hosted Quiltor for the product suite, with its ledger and its refusals real (T-584,
@@ -71,34 +63,15 @@ function limitsFile(path: string) {
 
 export async function startHostedUsage(): Promise<HostedUsage> {
   const [python, prefix] = pythonCommand();
-  const scratch = mkdtempSync(join(tmpdir(), "quiltor-e2e-usage-"));
-  const data = join(scratch, "data");
+  const processes = new PythonProcesses("quiltor-e2e-usage-", "home");
+  const data = join(processes.scratch, "data");
   mkdirSync(data);
-  const limits = join(scratch, "assistant-limits.json");
+  const limits = join(processes.scratch, "assistant-limits.json");
   limitsFile(limits);
   const [issuerPort, aiPort, quiltorPort] = await Promise.all([freePort(), freePort(), freePort()]);
   const issuerUrl = `http://127.0.0.1:${issuerPort}`;
   const aiUrl = `http://127.0.0.1:${aiPort}`;
   const quiltorUrl = `http://127.0.0.1:${quiltorPort}`;
-  const children: ChildProcess[] = [];
-  const logs: string[] = [];
-  const launch = (name: string, args: string[], environment: Record<string, string>) => {
-    const child = spawn(python, [...prefix, ...args], {
-      cwd: ROOT,
-      env: { ...isolatedEnvironment(join(scratch, "home")), PYTHONUNBUFFERED: "1", ...environment },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const collect = (chunk: Buffer) => logs.push(`[${name}] ${chunk.toString()}`);
-    child.stdout?.on("data", collect);
-    child.stderr?.on("data", collect);
-    children.push(child);
-    return child;
-  };
-  const stop = async () => {
-    await Promise.all(children.map(terminate));
-    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  };
-  const output = () => logs.join("").slice(-4000);
 
   try {
     const seeded = spawnSync(
@@ -116,27 +89,31 @@ export async function startHostedUsage(): Promise<HostedUsage> {
     );
     if (seeded.status !== 0) throw new Error(`Seeding the ledger failed:\n${seeded.stderr}`);
 
-    const stack = launch(
+    await processes.start(
       "stack",
       ["tests/e2e/support/usage_stack.py", String(issuerPort), String(aiPort)],
       { PYTHONPATH: ROOT },
+      `${issuerUrl}/.well-known/openid-configuration`,
+      `${aiUrl}/v1/models`,
     );
-    await waitFor(`${issuerUrl}/.well-known/openid-configuration`, stack, output);
-    await waitFor(`${aiUrl}/v1/models`, stack, output);
 
     const server = ["tests/e2e/support/usage_server.py", METER_TIME];
-    const quiltor = launch("quiltor", [...server, String(quiltorPort), "--no-open"], {
-      QUILTOR_DATA_DIR: data,
-      QUILTOR_OIDC_ISSUER: issuerUrl,
-      QUILTOR_OIDC_CLIENT_ID: "quiltor-desktop",
-      QUILTOR_OIDC_ALLOW_INSECURE_LOOPBACK: "1",
-      QUILTOR_PUBLIC_URL: quiltorUrl,
-      QUILTOR_AI_URL: aiUrl,
-      QUILTOR_AI_KEY: "e2e-key",
-      QUILTOR_AI_MODEL_NAME: "e2e-model",
-      QUILTOR_ASSISTANT_LIMITS_FILE: limits,
-    });
-    await waitFor(`${quiltorUrl}/`, quiltor, output);
+    await processes.start(
+      "quiltor",
+      [...server, String(quiltorPort), "--no-open"],
+      {
+        QUILTOR_DATA_DIR: data,
+        QUILTOR_OIDC_ISSUER: issuerUrl,
+        QUILTOR_OIDC_CLIENT_ID: "quiltor-desktop",
+        QUILTOR_OIDC_ALLOW_INSECURE_LOOPBACK: "1",
+        QUILTOR_PUBLIC_URL: quiltorUrl,
+        QUILTOR_AI_URL: aiUrl,
+        QUILTOR_AI_KEY: "e2e-key",
+        QUILTOR_AI_MODEL_NAME: "e2e-model",
+        QUILTOR_ASSISTANT_LIMITS_FILE: limits,
+      },
+      `${quiltorUrl}/`,
+    );
 
     const signInAs = async (sub: string) => {
       const answer = await fetch(`${aiUrl}/test/sign-in-as`, {
@@ -146,9 +123,9 @@ export async function startHostedUsage(): Promise<HostedUsage> {
       });
       if (!answer.ok) throw new Error(`The issuer did not take ${sub}: ${answer.status}`);
     };
-    return { quiltorUrl, signInAs, stop };
+    return { quiltorUrl, signInAs, stop: processes.stop };
   } catch (error) {
-    await stop();
+    await processes.stop();
     throw error;
   }
 }

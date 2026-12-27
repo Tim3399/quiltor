@@ -45,6 +45,11 @@ export function webllmRequest(payload: ServerPayload, grammar: boolean): WebllmC
 /** Per engine, the generation the next one waits for (T-349). */
 const turns = new WeakMap<object, Promise<void>>();
 
+/** The answer that this engine cannot give one, and why. */
+function unavailable(detail: string): ClientEngineResult {
+  return { error: { code: "engine_unavailable", detail } };
+}
+
 /** The relay's error for what WebLLM threw. */
 function webllmFailure(error: unknown): ClientEngineResult {
   const name = error instanceof Error ? error.name : "";
@@ -52,7 +57,7 @@ function webllmFailure(error: unknown): ClientEngineResult {
   if (name === "ContextWindowSizeExceededError") {
     return { error: { code: "context_too_large", detail } };
   }
-  return { error: { code: "engine_unavailable", detail } };
+  return unavailable(detail);
 }
 
 /**
@@ -95,11 +100,6 @@ const GPU_GONE =
   /WebGPUNot(?:Available|Found)Error|FeatureSupportError|ShaderF16SupportError|WebGPU is not supported|Cannot find WebGPU|requires (?:feature|WebGPU extension) |find a compatible GPU|Cannot initialize runtime because of requested max|Engine\.unload\(\) is called/i;
 
 /**
- * Answers relay tickets with the in-browser model. A model not on disk is `engine_unavailable`:
- * a job never starts a download of gigabytes, the user does that in the panel. An abort stops
- * the generation and rejects; the relay loop answers `cancelled` itself.
- */
-/**
  * How long to wait before loading again after a load failed on the GPU (T-408). In the version
  * stage a reload right after a dropped engine failed with a GPUPipelineError, and the next one,
  * nine seconds later, succeeded: the GPU had not yet let go of the engine before it.
@@ -107,14 +107,10 @@ const GPU_GONE =
 const RELOAD_PAUSE_MS = 3_000;
 
 /** The answer when the GPU is away and this ticket can wait no longer. */
-const NO_GPU: ClientEngineResult = {
-  error: { code: "engine_unavailable", detail: GPU_NOT_BACK },
-};
+const NO_GPU = unavailable(GPU_NOT_BACK);
 
 /** The same, when the browser never answered the last question about its GPU (T-576). */
-const NO_GPU_ANSWER: ClientEngineResult = {
-  error: { code: "engine_unavailable", detail: GPU_NO_ANSWER },
-};
+const NO_GPU_ANSWER = unavailable(GPU_NO_ANSWER);
 
 /** The answer for a wait that ended without a GPU, or null to go on and load. */
 function givenUp(found: Awaited<ReturnType<GpuWatch["back"]>>): ClientEngineResult | null {
@@ -169,20 +165,14 @@ type TicketTime = ReturnType<typeof ticketTime>;
 
 /** The `detail` of an answer given while the model was still loading; the load goes on. */
 export const LOAD_NOT_DONE = "the model was not loaded in time";
-const LOADING_RESULT: ClientEngineResult = {
-  error: { code: "engine_unavailable", detail: LOAD_NOT_DONE },
-};
+const LOADING_RESULT = unavailable(LOAD_NOT_DONE);
 
 /** The `detail` of an answer given for want of time alone: the engine is kept (F-576-8). */
 export const ANSWER_NOT_DONE = "the answer was not done in time";
-const NOT_DONE_RESULT: ClientEngineResult = {
-  error: { code: "engine_unavailable", detail: ANSWER_NOT_DONE },
-};
+const NOT_DONE_RESULT = unavailable(ANSWER_NOT_DONE);
 
 /** The answer for a generation that gave no sign for so long that its engine is given up. */
-const GPU_SILENT_RESULT: ClientEngineResult = {
-  error: { code: "engine_unavailable", detail: GPU_SILENT },
-};
+const GPU_SILENT_RESULT = unavailable(GPU_SILENT);
 
 const NO_ANSWER = Symbol("no answer");
 
@@ -217,9 +207,7 @@ function timeLimit(ms: number) {
 }
 
 /** Only seen when a fresh engine breaks too, under a ticket that waited for both. */
-const ENGINE_DROPPED: ClientEngineResult = {
-  error: { code: "engine_unavailable", detail: "the engine was dropped" },
-};
+const ENGINE_DROPPED = unavailable("the engine was dropped");
 
 /** What made an engine go, for whoever reads the console after a run (T-408). */
 function note(event: string, error: unknown) {
@@ -264,6 +252,11 @@ function watchProgress(engine: WebllmEngine, left: number, onProgress: () => voi
   };
 }
 
+/**
+ * Answers relay tickets with the in-browser model. A model not on disk is `engine_unavailable`:
+ * a job never starts a download of gigabytes, the user does that in the panel. An abort stops
+ * the generation and rejects; the relay loop answers `cancelled` itself.
+ */
 export function createWebllmExecutor(
   store: ModelStore,
   {
@@ -348,7 +341,7 @@ export function createWebllmExecutor(
       }
     }
     if (engine === NO_ANSWER) return LOADING_RESULT;
-    if (!engine) return { error: { code: "engine_unavailable", detail: "model not loaded" } };
+    if (!engine) return unavailable("model not loaded");
     // One generation at a time on an engine (T-349): web-llm disposes its grammar matcher
     // when a second one starts, and the first then fails with "Cannot pass deleted object
     // as a pointer of type GrammarMatcher". An aborted generation frees the engine only once
@@ -438,7 +431,7 @@ export function createWebllmExecutor(
       const choice = reply.choices?.[0];
       const content = choice?.message?.content;
       if (typeof content !== "string") {
-        return { error: { code: "engine_unavailable", detail: "no content" } };
+        return unavailable("no content");
       }
       const usage = reply.usage;
       return {
