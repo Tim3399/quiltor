@@ -80,6 +80,8 @@ export const tools = {
   backupSignIn: "Bei der Sicherung anmelden",
   backupSignInHint:
     "Das Ziel ist eingerichtet, aber noch nicht angemeldet. Zum Hochladen ist eine Anmeldung im Browser nötig.",
+  backupSignInNotOpened:
+    "Die Anmeldeseite konnte nicht im Browser geöffnet werden. Versuche es noch einmal.",
   noConfirmedTransfer: "Noch keine bestätigte Übertragung",
   comparison: "Vergleich",
   byWord: "Wortweise",

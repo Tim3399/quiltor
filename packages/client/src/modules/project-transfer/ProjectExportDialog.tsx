@@ -2,7 +2,7 @@ import { Download } from "lucide-react";
 import { useState } from "react";
 import { Alert, Button, Dialog } from "../../design";
 import { useI18n } from "../../i18n";
-import { applicationErrorMessage, quiltorClient } from "../../platform";
+import { applicationErrorMessage, quiltorClient, saveFailureMessage } from "../../platform";
 import "./ProjectTransfer.css";
 
 export function ProjectExportDialog({
@@ -26,7 +26,8 @@ export function ProjectExportDialog({
       const archive = await quiltorClient.application.projectTransfer.exportProject(worldId);
       const result = await quiltorClient.platform.files.save("Quiltor-Projekt.quiltor", archive);
       if (result.status === "saved") onClose();
-      if (result.status === "failed") setError(result.error || t("projectExportFailed"));
+      if (result.status === "failed")
+        setError(saveFailureMessage(result, t("projectExportFailed")));
     } catch (reason) {
       setError(applicationErrorMessage(reason));
     } finally {

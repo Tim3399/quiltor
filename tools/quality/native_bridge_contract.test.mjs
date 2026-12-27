@@ -57,6 +57,26 @@ describe("native bridge schema", () => {
       check("session-reopen-success.v1.json", fixture("session-reopen-success.v1.json")).accepted,
       true,
     );
+    for (const name of ["browser-open-request.v1.json", "browser-open-success.v1.json"]) {
+      assert.equal(check(name, fixture(name)).accepted, true);
+    }
+  });
+
+  it("reads the browser.open address table as the host does", () => {
+    // The same table runs through the host in tests/python/test_desktop_host.py.
+    const schema = JSON.parse(
+      readFileSync(join(repository, "contracts/native-bridge/v1.schema.json"), "utf8"),
+    );
+    const rule = new RegExp(schema.$defs.browserOpenPayload.properties.url.pattern, "u");
+    const addresses = fixture("browser-open-addresses.v1.json");
+    assert.deepEqual(
+      addresses.accepted.filter((url) => !rule.test(url)),
+      [],
+    );
+    assert.deepEqual(
+      addresses.refused.filter((url) => rule.test(url)),
+      [],
+    );
   });
 
   const refusals = [
@@ -94,6 +114,36 @@ describe("native bridge schema", () => {
       "a session reopen answer with a second field",
       "session-reopen-success.v1.json",
       (answer) => ({ ...answer, result: { code: "x", path: "C:/private" } }),
+    ],
+    [
+      "a browser open of an address that is not http or https",
+      "browser-open-request.v1.json",
+      (request) => ({ ...request, payload: { url: "file:///etc/hosts" } }),
+    ],
+    [
+      "a browser open with a second field in its payload",
+      "browser-open-request.v1.json",
+      (request) => ({ ...request, payload: { ...request.payload, target: "_self" } }),
+    ],
+    [
+      "a browser open answer with a second field",
+      "browser-open-success.v1.json",
+      (answer) => ({ ...answer, result: { ...answer.result, url: "https://example.org/" } }),
+    ],
+    [
+      "a browser open of an address over 4096 characters",
+      "browser-open-request.v1.json",
+      (request) => ({ ...request, payload: { url: "https://example.org/".padEnd(4097, "a") } }),
+    ],
+    [
+      "a browser open of an address with credentials",
+      "browser-open-request.v1.json",
+      (request) => ({ ...request, payload: { url: "https://user@example.org/" } }),
+    ],
+    [
+      "a browser open with the payload of a file save",
+      "browser-open-request.v1.json",
+      (request) => ({ ...request, payload: fixture("request.v1.json").payload }),
     ],
   ];
 

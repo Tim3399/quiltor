@@ -1262,7 +1262,7 @@ export function App() {
                       // The code was not accepted: the page below is the way left.
                     }
                   }
-                  quiltorClient.platform.externalNavigation.open(loginUrl(locale));
+                  void quiltorClient.platform.externalNavigation.open(loginUrl(locale));
                 })();
               }}
               onRecover={() => setRecoveryFamily(activeSaveFamily)}
