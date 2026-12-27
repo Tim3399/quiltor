@@ -265,7 +265,7 @@ class BookDocumentContractTests(unittest.TestCase):
         waiting = json.dumps({"value": {"state": "waiting"}})
         failed = json.dumps({"error": "TypeError: no book"})
         gone = RuntimeError("Main window failed to start")
-        start = r"ready after 0\.4s\."
+        start = r"ready after [\d.]+s\."
         for answers, message in (
             ((None,), start + " The page did not answer the script"),
             ((gone,), start + " The page did not load: Main window failed"),
@@ -274,10 +274,22 @@ class BookDocumentContractTests(unittest.TestCase):
             ((None, waiting), start + "$"),
         ):
             with self.subTest(message=message):
-                run_js = MagicMock(side_effect=(*answers, *(answers[-1:] * 9)))
-                with self.assertRaisesRegex(RuntimeError, message):
-                    hidden_window._wait_until_rendered(SimpleNamespace(run_js=run_js), 0.4)
-                self.assertGreaterEqual(run_js.call_count, len(answers))
+                run_js = MagicMock(side_effect=answers)
+                # A clock that only the pauses move, so that the limit comes after the last
+                # answer, however slow the machine is.
+                passed = [0.0]
+                clock = SimpleNamespace(
+                    monotonic=lambda passed=passed: passed[0],
+                    sleep=lambda seconds, passed=passed: passed.append(passed.pop() + seconds),
+                )
+                limit = len(answers) * hidden_window.POLL_INTERVAL_SECONDS
+                with (
+                    patch.object(hidden_window, "time", clock),
+                    patch.object(hidden_window, "LAST_SECONDS", 60),
+                    self.assertRaisesRegex(RuntimeError, message),
+                ):
+                    hidden_window._wait_until_rendered(SimpleNamespace(run_js=run_js), limit)
+                self.assertEqual(run_js.call_count, len(answers))
 
     def test_a_blocked_page_ends_the_export_and_its_window(self):
         """F-277s4-1: neither the question nor the closing of the window waits for good."""

@@ -20,6 +20,7 @@ from __future__ import annotations
 import contextlib
 import os
 import secrets
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -27,7 +28,24 @@ from pathlib import Path
 from typing import BinaryIO, Literal, cast
 
 _NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
+#: `O_EXEC` of the macOS SDK (`sys/fcntl.h`), which with `O_DIRECTORY` is `O_SEARCH`.
+_MACOS_O_EXEC = 0x40000000
 _NEW_FILE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+
+
+def search_flag(name: str) -> int:
+    """The `os` flag `name`, which opens a folder one may only pass through.
+
+    CPython names `O_SEARCH` only where the SDK it was built with has it; the Python of the
+    shipped macOS app has no such name, but the kernel knows the value, so it is used there all the
+    same (F-642s4-1). Elsewhere `O_RDONLY` stands in, which needs the right to read the folder.
+    """
+    flag = getattr(os, name, None)
+    if flag is not None:
+        return flag
+    if name == "O_SEARCH" and sys.platform == "darwin":
+        return _MACOS_O_EXEC | os.O_DIRECTORY
+    return os.O_RDONLY
 
 
 class _Directory:
@@ -105,10 +123,9 @@ class DescriptorFolders:
     """Holds `path`, made with its missing parents where it is not there, never through a link.
 
     `search` names the `os` flag that opens a folder one may only pass through, without the right
-    to read it: `O_PATH` on Linux, `O_SEARCH` (`O_EXEC | O_DIRECTORY`, macOS SDK `sys/fcntl.h`) on
-    macOS. `O_RDONLY` needs the right to read every folder from the root down, which mkdir by path
-    never needed (F-642s1-1), so it only stands in where this Python was built without the flag
-    (F-642s4-1). A link is refused either way.
+    to read it: `O_PATH` on Linux, `O_SEARCH` on macOS, there also where this Python has no name for
+    it (`search_flag`). `O_RDONLY` would need the right to read every folder from the root down,
+    which mkdir by path never needed (F-642s1-1). A link is refused either way.
 
     A link (or anything that is not a folder) at any component, from the root down, raises
     OSError with errno ELOOP or ENOTDIR, and nothing is made behind it.
@@ -119,7 +136,7 @@ class DescriptorFolders:
     @contextmanager
     def __call__(self, path: Path) -> Iterator[DescriptorDirectory]:
         flags = (
-            getattr(os, self.search, os.O_RDONLY)
+            search_flag(self.search)
             | getattr(os, "O_DIRECTORY", 0)
             | _NO_FOLLOW
             | getattr(os, "O_CLOEXEC", 0)
@@ -155,4 +172,5 @@ __all__ = [
     "DescriptorFolders",
     "PathDirectory",
     "hold_directory_by_path",
+    "search_flag",
 ]

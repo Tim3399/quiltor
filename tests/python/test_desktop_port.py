@@ -238,6 +238,8 @@ class DeliveryTests(PortCase):
         def run_js(script: str) -> Any:
             message = message_of(script)
             order.append(("page", message["kind"]))
+            if message["kind"] == "answer":
+                self.answer = message["answer"]
             if held and message["kind"] == "accepted":
                 held.wait(20)
             return "delivered" if delivered or message["kind"] != "accepted" else None
@@ -276,6 +278,8 @@ class DeliveryTests(PortCase):
         self.assertEqual(
             self.serve("browser.open", delivered=False), [("page", "accepted"), ("page", "answer")]
         )
+        # The page reads this as "not opened" and does not tell the author otherwise.
+        self.assertEqual(self.answer, port.not_ready("r"))
 
     def test_an_accepted_that_never_returns_holds_a_save_up_for_its_limit_only(self):
         held = threading.Event()
