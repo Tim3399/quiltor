@@ -13,13 +13,13 @@ import {
 const counted = vi.hoisted(() => vi.fn());
 vi.mock("./readability", async (importActual) => {
   const actual = await importActual<typeof import("./readability")>();
-  // The editor's reader, with its counting watched.
+  // What the editor asks, watched.
   return {
     ...actual,
-    editorReadability: actual.createReadability((paragraph) => {
+    readParagraph: (paragraph: string) => {
       counted(paragraph);
-      return actual.countParagraph(paragraph);
-    }),
+      return actual.readParagraph(paragraph);
+    },
   };
 });
 
@@ -84,7 +84,7 @@ describe("readability at the edge of the text", () => {
     await waitFor(() => expect(bars(view.container)).toEqual([]));
   });
 
-  it("follows the text while it is typed, and back with undo", async () => {
+  it("follows the text while it is typed and taken away", async () => {
     const { view } = await openStyle();
     const editor = editorOf(view.container);
     act(() => {
@@ -160,7 +160,7 @@ describe("readability at the edge of the text", () => {
       ]),
     ).toEqual([
       ["leicht zu lesen", "is-easy"],
-      ["etwas anspruchsvoller", "is-medium"],
+      ["mittelschwer zu lesen", "is-medium"],
       ["schwer zu lesen", "is-hard"],
     ]);
   });

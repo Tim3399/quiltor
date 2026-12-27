@@ -329,7 +329,7 @@ for (const colorScheme of ["light", "dark"] as const)
             `${width} px`,
           ).toEqual([
             ["Lesbarkeit: leicht zu lesen", true],
-            ["Lesbarkeit: etwas anspruchsvoller", true],
+            ["Lesbarkeit: mittelschwer zu lesen", true],
             ["Lesbarkeit: schwer zu lesen", true],
           ]);
           const forms = bars.map(({ form }) => form);
