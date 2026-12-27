@@ -1,5 +1,5 @@
 import type { Manuscript } from "../../../modules/manuscript";
-import { isUtf16Boundary } from "../../../shared/utf16";
+import { isUtf16Range } from "../../../shared/utf16";
 import {
   type BookLayoutWireV1,
   cloneBookLayoutV1,
@@ -390,13 +390,7 @@ function validateMentions(value: unknown, body: string, path: string): void {
       `${mentionPath}.source`,
     );
     wireNumber(mention.confidence, `${mentionPath}.confidence`, { min: 0, max: 1 });
-    if (
-      to <= from ||
-      to > body.length ||
-      !isUtf16Boundary(body, from) ||
-      !isUtf16Boundary(body, to) ||
-      body.slice(from, to) !== surface
-    ) {
+    if (!isUtf16Range(body, from, to) || body.slice(from, to) !== surface) {
       throw new WireContractError(mentionPath);
     }
     mentionRanges.push({ from, to });
@@ -425,13 +419,7 @@ function validateMarks(value: unknown, body: string, path: string): void {
     const from = wireInteger(mark.from, `${markPath}.from`, { min: 0 });
     const to = wireInteger(mark.to, `${markPath}.to`, { min: 1 });
     const kind = wireEnum(mark.kind, ["bold", "italic"] as const, `${markPath}.kind`);
-    if (
-      to <= from ||
-      to > body.length ||
-      !isUtf16Boundary(body, from) ||
-      !isUtf16Boundary(body, to) ||
-      from < (previousMarkEnd.get(kind) ?? -1)
-    ) {
+    if (!isUtf16Range(body, from, to) || from < (previousMarkEnd.get(kind) ?? -1)) {
       throw new WireContractError(markPath);
     }
     previousMarkEnd.set(kind, to);
