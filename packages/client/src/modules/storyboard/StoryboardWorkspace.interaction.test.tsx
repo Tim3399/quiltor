@@ -8,11 +8,14 @@ import type { WorldReferenceCandidate } from "../world-references";
 import { createDefaultStoryboardState, type StoryboardState } from "./model";
 import { StoryboardWorkspace } from "./StoryboardWorkspace";
 
+// One object, as React Flow hands out: the fit's options are kept as long as it is.
+const fitStore = vi.hoisted(() => ({ getState: () => ({}) }));
+
 vi.mock("@xyflow/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@xyflow/react")>()),
   applyNodeChanges: (_changes: unknown, nodes: unknown) => nodes,
   // Read by the options of a fit, which the mocked canvas never performs.
-  useStoreApi: () => ({ getState: () => ({}) }),
+  useStoreApi: () => fitStore,
   Background: () => null,
   BackgroundVariant: { Lines: "lines" },
   ConnectionLineType: { SmoothStep: "smoothstep" },
