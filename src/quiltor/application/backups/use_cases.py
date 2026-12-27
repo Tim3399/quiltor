@@ -9,9 +9,7 @@ from pathlib import Path
 
 from quiltor.application.backup_manifest import SnapshotManifest
 from quiltor.application.backups.before_restore import adopt_mirrors, keep_before_restore
-from quiltor.application.backups.errors import (
-    RestoreAlreadyDone,
-)
+from quiltor.application.backups.errors import RestoreAlreadyDone
 from quiltor.application.backups.ports import (
     BackupLoginGateway,
     BackupRepository,
