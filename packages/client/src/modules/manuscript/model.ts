@@ -71,6 +71,8 @@ export interface Chapter {
   storyTime?: ChapterStoryTime;
   mentions?: EntityMention[];
   marks?: TextMark[];
+  /** How many words the author wants this chapter to have. */
+  wordTarget?: number;
   [key: string]: unknown;
 }
 
@@ -126,6 +128,16 @@ export type WritingIssue = {
   style?: boolean;
 };
 
+/** What the author wants to reach with the whole book (T-204).
+ * @public Named by declaration emit for exported return types (TS4058). */
+export interface WritingGoal {
+  wordTarget?: number;
+  dailyWords?: number;
+  /** A day of the calendar, YYYY-MM-DD, without a time zone. */
+  dueDate?: string;
+  [key: string]: unknown;
+}
+
 export interface Manuscript {
   chapters: Chapter[];
   importSource?: ManuscriptImportSourceProvenance;
@@ -148,5 +160,8 @@ export interface Manuscript {
   /** Words the author wants the style tab to report, and words it leaves alone. */
   styleWords?: string[];
   styleIgnoredWords?: string[];
+  writingGoal?: WritingGoal;
+  /** Words added minus words removed, by local calendar day (YYYY-MM-DD). */
+  writingDays?: Record<string, number>;
   [key: string]: unknown;
 }

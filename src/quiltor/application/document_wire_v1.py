@@ -268,6 +268,7 @@ def _canonical_note_mark_integers(owner: JsonObject) -> None:
 def _canonical_chapter_wire_integers(chapter: JsonObject) -> None:
     _canonical_note_reference_integers(chapter)
     _canonical_note_mark_integers(chapter)
+    _canonical_integer_field(chapter, "wordTarget", minimum=1)
     for collection in ("mentions", "marks"):
         entries = as_array(chapter.get(collection))
         if entries is None:
@@ -290,6 +291,14 @@ def _canonical_manuscript_wire_integers(payload: JsonObject) -> None:
         _canonical_integer_field(book_layout, "version", minimum=1, maximum=1)
         _canonical_integer_field(book_layout, "widows", minimum=1, maximum=5)
         _canonical_integer_field(book_layout, "orphans", minimum=1, maximum=5)
+    goal = as_object(payload.get("writingGoal"))
+    if goal is not None:
+        _canonical_integer_field(goal, "wordTarget", minimum=1)
+        _canonical_integer_field(goal, "dailyWords", minimum=1)
+    days = as_object(payload.get("writingDays"))
+    if days is not None:
+        for day in days:
+            _canonical_integer_field(days, day)
     chapters = as_array(payload.get("chapters"))
     if chapters is not None:
         for item in chapters:

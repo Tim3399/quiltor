@@ -63,6 +63,27 @@ describe("manuscript wire v1", () => {
     expect(() => decodeManuscriptV1(malformed)).toThrow();
   });
 
+  it("keeps the writing goals, and refuses more writing days than a document holds (T-204)", () => {
+    const wire = copy(fixture);
+    const { payload } = encodeManuscriptV1(decodeManuscriptV1(wire).document);
+    expect(payload.chapters[0].wordTarget).toBe(2000);
+    expect(payload.writingGoal).toEqual(fixture.payload.writingGoal);
+    expect(payload.writingDays).toEqual(fixture.payload.writingDays);
+    const days = (count: number) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, day) => [
+          new Date(Date.UTC(2020, 0, 1 + day)).toISOString().slice(0, 10),
+          1,
+        ]),
+      );
+    const holding = (count: number) => ({
+      ...wire,
+      payload: { ...wire.payload, writingDays: days(count) },
+    });
+    expect(() => decodeManuscriptV1(holding(4000))).not.toThrow();
+    expect(() => decodeManuscriptV1(holding(4001))).toThrow();
+  });
+
   it("consumes the registered fixture and round-trips extensions", () => {
     const contract = manifest.contracts.find(
       (item) => item.name === "application.manuscript-wire" && item.version === 1,

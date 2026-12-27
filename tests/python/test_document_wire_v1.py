@@ -1,6 +1,7 @@
 import json
 import unittest
 from copy import deepcopy
+from datetime import date, timedelta
 from pathlib import Path
 from threading import RLock
 from types import SimpleNamespace
@@ -25,9 +26,11 @@ from quiltor.domain.story_world.entity_resolution import (
     ENTITY_ALIAS_SEPARATOR_RANGES_V1,
     normalize_entity_name,
 )
+from quiltor.domain.story_world.validation import MAX_WRITING_DAYS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = REPO_ROOT / "contracts"
+MANUSCRIPT_FIXTURE = "fixtures/application-api/manuscript/wire.v1.json"
 
 
 def registered_fixture(contract_name: str) -> dict:
@@ -222,6 +225,21 @@ class DocumentWireV1Tests(unittest.TestCase):
                             int,
                             f"{contract_name}:{case['id']}",
                         )
+
+    def test_more_writing_days_than_a_document_holds_are_refused(self):
+        base = json.loads((CONTRACTS / MANUSCRIPT_FIXTURE).read_text(encoding="utf-8"))
+        for count, accepted in ((MAX_WRITING_DAYS, True), (MAX_WRITING_DAYS + 1, False)):
+            first = date(2020, 1, 1)
+            base["payload"]["writingDays"] = {
+                (first + timedelta(days=day)).isoformat(): 1 for day in range(count)
+            }
+            with self.subTest(days=count):
+                if accepted:
+                    decoded = decode_document_v1("manuscript", base)
+                    self.assertEqual(len(decoded.payload["writingDays"]), count)
+                else:
+                    with self.assertRaises(InvalidDocumentWireV1):
+                        decode_document_v1("manuscript", base)
 
     def test_every_optional_presence_case_is_enforced_at_http_save_and_read_boundaries(self):
         with patch("builtins.print"):
