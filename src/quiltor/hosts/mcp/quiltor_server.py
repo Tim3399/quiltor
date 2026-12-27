@@ -471,215 +471,254 @@ def _named_patch(arguments: dict[str, Any], canonical: dict[str, Any]) -> dict[s
     }
 
 
+def _create_element(
+    arguments: dict[str, Any], figures: dict[str, Any], world_revision: int
+) -> dict[str, Any]:
+    candidate = _picked(arguments, "type", "name", "label", "sub", "profile")
+    decision = _checked_decision(
+        STORY_WORLD.ensure_element(figures, candidate, world_revision=world_revision)
+    )
+    if decision["outcome"] in {"existing", "unchanged"}:
+        return _mutation_result(decision)
+    canonical = decision["canonical"] or {}
+    if decision["outcome"] == "update":
+        patch = _named_patch(arguments, canonical)
+        return _mutation_result(
+            decision,
+            {"kind": "update_element", "elementId": decision["resolvedId"], "patch": patch},
+        )
+    element = _picked(canonical, "type", "name", "label", "sub", "profile")
+    return _mutation_result(
+        decision,
+        {
+            "kind": "create_element",
+            "tempId": _stable_temp_id("element", element),
+            "element": element,
+        },
+    )
+
+
+def _update_element(
+    arguments: dict[str, Any], figures: dict[str, Any], world_revision: int
+) -> dict[str, Any]:
+    resolved_id, _candidate_ids = _resolved_element(figures, arguments["elementId"])
+    existing = next(node for node in figures.get("nodes", []) if node.get("id") == resolved_id)
+    if "name" in arguments and arguments["name"] != existing.get("name"):
+        raise ValueError("Element names cannot be changed safely through MCP.")
+    candidate = {
+        "name": resolved_id,
+        **({"type": existing["type"]} if "type" in existing else {}),
+        **_picked(arguments, "label", "sub", "profile"),
+    }
+    decision = _checked_decision(
+        STORY_WORLD.ensure_element(figures, candidate, world_revision=world_revision)
+    )
+    if decision["outcome"] in {"existing", "unchanged"}:
+        return _mutation_result(decision)
+    if decision["outcome"] != "update":
+        raise ValueError("The resolved element cannot be updated safely.")
+    canonical = decision["canonical"] or {}
+    patch = _named_patch(arguments, canonical)
+    return _mutation_result(
+        decision,
+        {"kind": "update_element", "elementId": resolved_id, "patch": patch},
+    )
+
+
+def _create_relationship(
+    arguments: dict[str, Any], figures: dict[str, Any], world_revision: int
+) -> dict[str, Any]:
+    candidate = _picked(
+        arguments,
+        "from",
+        "to",
+        "label",
+        "directed",
+        "lineStyle",
+        "relationshipKind",
+        "color",
+        "style",
+    )
+    appearance = normalize_relationship_appearance(candidate, defaults=True)
+    if appearance is None:
+        raise ValueError("The relationship appearance is invalid.")
+    domain_candidate = _picked(candidate, "from", "to", "label", "directed")
+    domain_candidate["style"] = legacy_domain_style(candidate)
+    decision = _checked_decision(
+        STORY_WORLD.ensure_relationship(figures, domain_candidate, world_revision=world_revision)
+    )
+    if decision["outcome"] in {"existing", "unchanged"}:
+        return _mutation_result(decision)
+    if decision["outcome"] != "create":
+        raise ValueError("The relationship already exists and cannot be updated by this tool.")
+    canonical = decision["canonical"] or {}
+    relationship = _picked(canonical, "from", "to", "label", "directed")
+    relationship.update(appearance)
+    return _mutation_result(decision, {"kind": "create_relationship", "relationship": relationship})
+
+
+def _create_timeline_moment(
+    arguments: dict[str, Any], figures: dict[str, Any], world_revision: int
+) -> dict[str, Any]:
+    candidate = _picked(arguments, "title", "date", "note")
+    decision = _checked_decision(
+        STORY_WORLD.ensure_timeline_moment(figures, candidate, world_revision=world_revision)
+    )
+    if decision["outcome"] in {"existing", "unchanged"}:
+        return _mutation_result(decision)
+    if decision["outcome"] != "create":
+        raise ValueError("The timeline moment already exists and cannot be updated by this tool.")
+    canonical = decision["canonical"] or {}
+    moment = _picked(canonical, "title", "date", "note")
+    return _mutation_result(
+        decision,
+        {
+            "kind": "create_timeline_moment",
+            "tempId": _stable_temp_id("moment", moment),
+            "moment": moment,
+        },
+    )
+
+
+def _set_presence(
+    arguments: dict[str, Any], figures: dict[str, Any], world_revision: int
+) -> dict[str, Any]:
+    candidate = _picked(arguments, "elementId", "placeId", "momentId")
+    decision = _checked_decision(
+        STORY_WORLD.ensure_presence(figures, candidate, world_revision=world_revision)
+    )
+    if decision["outcome"] in {"existing", "unchanged"}:
+        return _mutation_result(decision)
+    canonical = decision["canonical"] or {}
+    proposal = {
+        "kind": "set_presence",
+        "elementId": canonical["elementId"],
+        "placeId": canonical["placeId"],
+        **({"momentId": canonical["momentId"]} if canonical.get("momentId") else {}),
+    }
+    return _mutation_result(decision, proposal)
+
+
+def _set_relationship_at_moment(
+    arguments: dict[str, Any], figures: dict[str, Any], world_revision: int
+) -> dict[str, Any]:
+    timeline = [moment for moment in figures.get("timeline", []) if isinstance(moment, dict)]
+    relationship = next(
+        (
+            edge
+            for edge in figures.get("edges", [])
+            if isinstance(edge, dict) and edge.get("id") == arguments["relationshipId"]
+        ),
+        None,
+    )
+    if relationship is None or arguments["momentId"] not in {
+        moment.get("id") for moment in timeline
+    }:
+        raise ValueError("Relationship and moment must already exist by exact ID.")
+    patch = _picked(
+        arguments,
+        "label",
+        "active",
+        "directed",
+        "lineStyle",
+        "relationshipKind",
+        "color",
+        "style",
+    )
+    appearance = normalize_relationship_appearance(patch)
+    if appearance is None:
+        raise ValueError("The relationship appearance is invalid.")
+    patch = _picked(patch, "label", "active", "directed") | appearance
+    # Checked against the timeline's moment ids above.
+    moment_id = cast(str, arguments["momentId"])
+    current = _relationship_state_at(relationship, timeline, moment_id)
+    satisfied = all(current.get(key) == value for key, value in patch.items())
+    decision = _local_decision(
+        "relationship_state",
+        "unchanged" if satisfied else "update",
+        f"{arguments['relationshipId']} @ {arguments['momentId']}",
+        world_revision,
+        resolved_id=arguments["relationshipId"],
+        canonical={**current, **patch, "momentId": arguments["momentId"]},
+        candidate_ids=[arguments["relationshipId"]],
+    )
+    if satisfied:
+        return _mutation_result(decision)
+    return _mutation_result(
+        decision,
+        {
+            "kind": "set_relationship_at_moment",
+            "relationshipId": arguments["relationshipId"],
+            "momentId": arguments["momentId"],
+            "patch": patch,
+        },
+    )
+
+
+def _mark_deceased(
+    arguments: dict[str, Any], figures: dict[str, Any], world_revision: int
+) -> dict[str, Any]:
+    resolved_id, candidate_ids = _resolved_element(figures, arguments["elementId"])
+    moments = {
+        moment.get("id") for moment in figures.get("timeline", []) if isinstance(moment, dict)
+    }
+    if arguments["momentId"] not in moments:
+        raise ValueError("The timeline moment must already exist by exact ID.")
+    element = next(node for node in figures.get("nodes", []) if node.get("id") == resolved_id)
+    satisfied = element.get("diedMomentId") == arguments["momentId"]
+    decision = _local_decision(
+        "death_marker",
+        "unchanged" if satisfied else "update",
+        arguments["elementId"],
+        world_revision,
+        resolved_id=resolved_id,
+        canonical={"elementId": resolved_id, "momentId": arguments["momentId"]},
+        candidate_ids=candidate_ids,
+    )
+    if satisfied:
+        return _mutation_result(decision)
+    return _mutation_result(
+        decision,
+        {"kind": "mark_deceased", "elementId": resolved_id, "momentId": arguments["momentId"]},
+    )
+
+
+def _arrange_elements(
+    arguments: dict[str, Any], _figures: dict[str, Any], world_revision: int
+) -> dict[str, Any]:
+    strategy = arguments.get("strategy", "thematic")
+    decision = _local_decision(
+        "arrange_elements",
+        "update",
+        strategy,
+        world_revision,
+        canonical={"strategy": strategy},
+    )
+    return _mutation_result(decision, {"kind": "arrange_elements", "strategy": strategy})
+
+
+# One function per kind of proposal, each with the arguments of its tool.
+_PROPOSALS = {
+    "create_element": _create_element,
+    "update_element": _update_element,
+    "create_relationship": _create_relationship,
+    "create_timeline_moment": _create_timeline_moment,
+    "set_presence": _set_presence,
+    "set_relationship_at_moment": _set_relationship_at_moment,
+    "mark_deceased": _mark_deceased,
+    "arrange_elements": _arrange_elements,
+}
+
+
 def _proposal(
     arguments: dict[str, Any],
     figures: dict[str, Any],
     kind: str,
     world_revision: int,
 ) -> dict[str, Any]:
-    if kind == "create_element":
-        candidate = _picked(arguments, "type", "name", "label", "sub", "profile")
-        decision = _checked_decision(
-            STORY_WORLD.ensure_element(figures, candidate, world_revision=world_revision)
-        )
-        if decision["outcome"] in {"existing", "unchanged"}:
-            return _mutation_result(decision)
-        canonical = decision["canonical"] or {}
-        if decision["outcome"] == "update":
-            patch = _named_patch(arguments, canonical)
-            return _mutation_result(
-                decision,
-                {"kind": "update_element", "elementId": decision["resolvedId"], "patch": patch},
-            )
-        element = _picked(canonical, "type", "name", "label", "sub", "profile")
-        return _mutation_result(
-            decision,
-            {
-                "kind": kind,
-                "tempId": _stable_temp_id("element", element),
-                "element": element,
-            },
-        )
-
-    if kind == "update_element":
-        resolved_id, _candidate_ids = _resolved_element(figures, arguments["elementId"])
-        existing = next(node for node in figures.get("nodes", []) if node.get("id") == resolved_id)
-        if "name" in arguments and arguments["name"] != existing.get("name"):
-            raise ValueError("Element names cannot be changed safely through MCP.")
-        candidate = {
-            "name": resolved_id,
-            **({"type": existing["type"]} if "type" in existing else {}),
-            **_picked(arguments, "label", "sub", "profile"),
-        }
-        decision = _checked_decision(
-            STORY_WORLD.ensure_element(figures, candidate, world_revision=world_revision)
-        )
-        if decision["outcome"] in {"existing", "unchanged"}:
-            return _mutation_result(decision)
-        if decision["outcome"] != "update":
-            raise ValueError("The resolved element cannot be updated safely.")
-        canonical = decision["canonical"] or {}
-        patch = _named_patch(arguments, canonical)
-        return _mutation_result(
-            decision,
-            {"kind": kind, "elementId": resolved_id, "patch": patch},
-        )
-
-    if kind == "create_relationship":
-        candidate = _picked(
-            arguments,
-            "from",
-            "to",
-            "label",
-            "directed",
-            "lineStyle",
-            "relationshipKind",
-            "color",
-            "style",
-        )
-        appearance = normalize_relationship_appearance(candidate, defaults=True)
-        if appearance is None:
-            raise ValueError("The relationship appearance is invalid.")
-        domain_candidate = _picked(candidate, "from", "to", "label", "directed")
-        domain_candidate["style"] = legacy_domain_style(candidate)
-        decision = _checked_decision(
-            STORY_WORLD.ensure_relationship(
-                figures, domain_candidate, world_revision=world_revision
-            )
-        )
-        if decision["outcome"] in {"existing", "unchanged"}:
-            return _mutation_result(decision)
-        if decision["outcome"] != "create":
-            raise ValueError("The relationship already exists and cannot be updated by this tool.")
-        canonical = decision["canonical"] or {}
-        relationship = _picked(canonical, "from", "to", "label", "directed")
-        relationship.update(appearance)
-        return _mutation_result(decision, {"kind": kind, "relationship": relationship})
-
-    if kind == "create_timeline_moment":
-        candidate = _picked(arguments, "title", "date", "note")
-        decision = _checked_decision(
-            STORY_WORLD.ensure_timeline_moment(figures, candidate, world_revision=world_revision)
-        )
-        if decision["outcome"] in {"existing", "unchanged"}:
-            return _mutation_result(decision)
-        if decision["outcome"] != "create":
-            raise ValueError(
-                "The timeline moment already exists and cannot be updated by this tool."
-            )
-        canonical = decision["canonical"] or {}
-        moment = _picked(canonical, "title", "date", "note")
-        return _mutation_result(
-            decision,
-            {
-                "kind": kind,
-                "tempId": _stable_temp_id("moment", moment),
-                "moment": moment,
-            },
-        )
-
-    if kind == "set_presence":
-        candidate = _picked(arguments, "elementId", "placeId", "momentId")
-        decision = _checked_decision(
-            STORY_WORLD.ensure_presence(figures, candidate, world_revision=world_revision)
-        )
-        if decision["outcome"] in {"existing", "unchanged"}:
-            return _mutation_result(decision)
-        canonical = decision["canonical"] or {}
-        proposal = {
-            "kind": kind,
-            "elementId": canonical["elementId"],
-            "placeId": canonical["placeId"],
-            **({"momentId": canonical["momentId"]} if canonical.get("momentId") else {}),
-        }
-        return _mutation_result(decision, proposal)
-
-    timeline = [moment for moment in figures.get("timeline", []) if isinstance(moment, dict)]
-    moments = {moment.get("id") for moment in timeline}
-    if kind == "set_relationship_at_moment":
-        relationship = next(
-            (
-                edge
-                for edge in figures.get("edges", [])
-                if isinstance(edge, dict) and edge.get("id") == arguments["relationshipId"]
-            ),
-            None,
-        )
-        if relationship is None or arguments["momentId"] not in moments:
-            raise ValueError("Relationship and moment must already exist by exact ID.")
-        patch = _picked(
-            arguments,
-            "label",
-            "active",
-            "directed",
-            "lineStyle",
-            "relationshipKind",
-            "color",
-            "style",
-        )
-        appearance = normalize_relationship_appearance(patch)
-        if appearance is None:
-            raise ValueError("The relationship appearance is invalid.")
-        patch = _picked(patch, "label", "active", "directed") | appearance
-        # Checked against the timeline's moment ids above.
-        moment_id = cast(str, arguments["momentId"])
-        current = _relationship_state_at(relationship, timeline, moment_id)
-        satisfied = all(current.get(key) == value for key, value in patch.items())
-        decision = _local_decision(
-            "relationship_state",
-            "unchanged" if satisfied else "update",
-            f"{arguments['relationshipId']} @ {arguments['momentId']}",
-            world_revision,
-            resolved_id=arguments["relationshipId"],
-            canonical={**current, **patch, "momentId": arguments["momentId"]},
-            candidate_ids=[arguments["relationshipId"]],
-        )
-        if satisfied:
-            return _mutation_result(decision)
-        return _mutation_result(
-            decision,
-            {
-                "kind": kind,
-                "relationshipId": arguments["relationshipId"],
-                "momentId": arguments["momentId"],
-                "patch": patch,
-            },
-        )
-
-    if kind == "mark_deceased":
-        resolved_id, candidate_ids = _resolved_element(figures, arguments["elementId"])
-        if arguments["momentId"] not in moments:
-            raise ValueError("The timeline moment must already exist by exact ID.")
-        element = next(node for node in figures.get("nodes", []) if node.get("id") == resolved_id)
-        satisfied = element.get("diedMomentId") == arguments["momentId"]
-        decision = _local_decision(
-            "death_marker",
-            "unchanged" if satisfied else "update",
-            arguments["elementId"],
-            world_revision,
-            resolved_id=resolved_id,
-            canonical={"elementId": resolved_id, "momentId": arguments["momentId"]},
-            candidate_ids=candidate_ids,
-        )
-        if satisfied:
-            return _mutation_result(decision)
-        return _mutation_result(
-            decision,
-            {"kind": kind, "elementId": resolved_id, "momentId": arguments["momentId"]},
-        )
-
-    if kind == "arrange_elements":
-        strategy = arguments.get("strategy", "thematic")
-        decision = _local_decision(
-            "arrange_elements",
-            "update",
-            strategy,
-            world_revision,
-            canonical={"strategy": strategy},
-        )
-        return _mutation_result(decision, {"kind": kind, "strategy": strategy})
-
-    raise ValueError(f"Unknown proposal kind: {kind}")
+    if kind not in _PROPOSALS:
+        raise ValueError(f"Unknown proposal kind: {kind}")
+    return _PROPOSALS[kind](arguments, figures, world_revision)
 
 
 def call_tool(name: str, arguments: dict[str, Any]) -> Any:
