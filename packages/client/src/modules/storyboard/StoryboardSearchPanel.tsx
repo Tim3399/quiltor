@@ -1,25 +1,20 @@
 import {
   BookOpen,
-  Boxes,
-  Building2,
   Clock,
   ExternalLink,
   GripVertical,
   LayoutDashboard,
   Library,
-  Lightbulb,
-  MapPin,
-  PawPrint,
+  type LucideIcon,
   Search,
   StickyNote,
-  Users,
 } from "lucide-react";
 import type { DragEvent } from "react";
 import { Button, CollapsibleGroup, ScrollArea, SelectionCard, TextField } from "../../design";
 import { useI18n } from "../../i18n";
 import { useCollapsedGroups } from "../../shared/hooks/useCollapsedGroups";
 import type { CardKind } from "../graph";
-import { kindLabel } from "../story-world";
+import { FIGURE_KIND_ICON, kindLabel } from "../story-world";
 import { searchWorldReferences, type WorldReferenceCandidate } from "../world-references";
 import {
   referenceDragValue,
@@ -29,14 +24,9 @@ import {
 } from "./storyboardCanvasModel";
 import { groupLibraryCandidates } from "./storyboardLibraryModel";
 
-const KIND_ICON: Partial<Record<CardKind, typeof Users>> = {
+const KIND_ICON: Partial<Record<CardKind, LucideIcon>> = {
   chapter: BookOpen,
-  person: Users,
-  tier: PawPrint,
-  ort: MapPin,
-  organisation: Building2,
-  objekt: Boxes,
-  konzept: Lightbulb,
+  ...FIGURE_KIND_ICON,
   timeline: Clock,
   storyboard: LayoutDashboard,
 };

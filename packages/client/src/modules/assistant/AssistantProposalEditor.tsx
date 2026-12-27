@@ -1,10 +1,8 @@
 import { createPortal } from "react-dom";
 import { Button, Checkbox, Dialog, ListboxSelect, TextArea, TextField } from "../../design";
 import { useI18n } from "../../i18n";
-import type { FigureKind, FigureNode, FigureState } from "../story-world";
+import { FIGURE_KINDS, type FigureNode, type FigureState } from "../story-world";
 import type { AssistantProposal } from "./model";
-
-const ELEMENT_TYPES: FigureKind[] = ["person", "tier", "ort", "organisation", "objekt", "konzept"];
 
 // The draft is owned by AssistantDrawer. Switching between the compact sheet and the
 // regular side panel remounts the drawer's content and this editor with it, so a draft
@@ -110,7 +108,7 @@ export function AssistantProposalEditor({
             <SelectionField
               label={t("proposalElement")}
               value={draft.element.type || "person"}
-              options={ELEMENT_TYPES.map((value) => ({ value, label: value }))}
+              options={FIGURE_KINDS.map((value) => ({ value, label: value }))}
               onChange={(type) => setDraft({ ...draft, element: { ...draft.element, type } })}
             />
             {textField(t("proposalLabel"), draft.element.label, (label) =>

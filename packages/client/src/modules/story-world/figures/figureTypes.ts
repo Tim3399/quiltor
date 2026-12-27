@@ -1,5 +1,33 @@
+import {
+  Boxes,
+  Building2,
+  Lightbulb,
+  type LucideIcon,
+  MapPin,
+  PawPrint,
+  Users,
+} from "lucide-react";
 import type { MessageKey } from "../../../i18n";
 import type { FigureKind } from "../model";
+
+/** The kinds of element in the order the lists of the world name them. */
+export const FIGURE_KINDS: readonly FigureKind[] = [
+  "person",
+  "tier",
+  "ort",
+  "organisation",
+  "objekt",
+  "konzept",
+];
+
+export const FIGURE_KIND_ICON: Record<FigureKind, LucideIcon> = {
+  person: Users,
+  tier: PawPrint,
+  ort: MapPin,
+  organisation: Building2,
+  objekt: Boxes,
+  konzept: Lightbulb,
+};
 
 export type FigureElementType = {
   kind: FigureKind;
