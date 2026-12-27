@@ -24,6 +24,7 @@ import {
   createJourneyFlowEdges,
   createRelationshipFlowEdges,
 } from "./figureCanvasModel";
+import { figureCardsAtZoom } from "./figureCardsAtZoom";
 import { FIGURE_ELEMENT_TYPES } from "./figureTypes";
 import { presenceByPlace } from "./presence";
 import {
@@ -104,7 +105,7 @@ export function useFigureCanvas({
   const [nodeZoom] = useState(createBoardZoom);
   const flow = useRef<ReactFlowInstance<FigureFlowNode, Edge> | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
-  const cornerFitOptions = useCornerFitOptions();
+  const cornerFitOptions = useCornerFitOptions(figureCardsAtZoom);
   const fitViewOptions = useMemo(() => cornerFitOptions(FIT_PADDING), [cornerFitOptions]);
   // Writable: commitNodePosition and alignAllNodes move it ahead to the value they hand to
   // onChange, so a second change before the next commit builds on the first.

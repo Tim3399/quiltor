@@ -570,9 +570,10 @@ test("Timeline: the time system select gives way between 641 and 820px, whatever
       .boundingBox();
     if (!settings || !undo) throw new Error(`${width}px: a toolbar button is not rendered`);
     const gap = undo.x - (settings.x + settings.width);
+    // The label clips the name itself; the box around it never overflows.
     const cut = await select
-      .locator(".ui-select-option__content")
-      .evaluate((content) => content.scrollWidth - content.clientWidth);
+      .locator(".ui-select-option__label")
+      .evaluate((label) => label.scrollWidth - label.clientWidth);
     // The premise: the name asks for more than the select has, so something has to give way.
     if (cut <= 0) messages.push(`${width}px: the name fits the select, the row proves nothing`);
     // Neither rule above sees these two: a control squeezed to nothing, one lying on another.
@@ -580,7 +581,7 @@ test("Timeline: the time system select gives way between 641 and 820px, whatever
     if (gap < 0) messages.push(`${width}px: the settings button lies ${-gap}px on undo`);
     test.info().annotations.push({
       type: "timeline toolbar",
-      description: `${width}px: select ${Math.round(selectWidth)}px, settings to undo ${Math.round(gap)}px`,
+      description: `${width}px: select ${Math.round(selectWidth)}px, ${cut}px of the name cut, settings to undo ${Math.round(gap)}px`,
     });
   }
   expect(messages).toEqual([]);

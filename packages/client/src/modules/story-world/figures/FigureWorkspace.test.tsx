@@ -414,7 +414,7 @@ describe("FigureWorkspace relationships", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: "Testauswahl a" }));
       fireEvent.click(screen.getByRole("tab", { name: "Beziehungen" }));
-      const entry = screen.getByRole("button", { name: "Ada ↔ Bela" });
+      const entry = screen.getByRole("button", { name: "Ada ↔ Bela, Beziehung im Board öffnen" });
       entry.focus();
       fireEvent.click(entry);
       return entry;
@@ -434,6 +434,17 @@ describe("FigureWorkspace relationships", () => {
         expect(entry, opening).toHaveFocus();
         fireEvent.click(entry);
       }
+    });
+
+    it("puts the figure's panel aside only for a relationship opened from it", () => {
+      const entry = open();
+      const figurePanel = document.querySelector(".figure-inspector");
+      expect(figurePanel).toHaveClass("is-behind-relationship");
+      fireEvent.keyDown(entry, { key: "Escape" });
+      expect(figurePanel).not.toHaveClass("is-behind-relationship");
+      fireEvent.click(screen.getByRole("button", { name: "Kante bond" }));
+      expect(boardPanel()).toBeInTheDocument();
+      expect(figurePanel).not.toHaveClass("is-behind-relationship");
     });
 
     it("takes the focus again when the entry is used while the panel is open", () => {

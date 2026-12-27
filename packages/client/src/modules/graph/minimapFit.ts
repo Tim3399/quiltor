@@ -8,7 +8,7 @@ import { useSyncExternalStore } from "react";
  * Below 720px, or on a touch screen, the minimap steps aside and nothing is reserved.
  */
 const MINIMAP_INSET = 14;
-const MINIMAP_GAP = 10;
+export const MINIMAP_GAP = 10;
 const STEPPED_ASIDE = "(max-width: 719px), (pointer: coarse)";
 const SMALL = "(max-width: 820px)";
 

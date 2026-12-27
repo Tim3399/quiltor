@@ -31,10 +31,18 @@ export function kindLabel(kind: FigureKind | undefined, t: (key: MessageKey) => 
   return t("figure");
 }
 
+/** The zoom at which each tier begins. */
+const TIER_BEGINS = { overview: 0, compact: 0.34, detail: 0.68 } as const;
+
 export function semanticZoomTier(zoom: number): SemanticZoomTier {
-  if (zoom < 0.34) return "overview";
-  if (zoom < 0.68) return "compact";
+  if (zoom < TIER_BEGINS.compact) return "overview";
+  if (zoom < TIER_BEGINS.detail) return "compact";
   return "detail";
+}
+
+/** The smallest zoom of the tier that `zoom` shows. */
+export function semanticZoomTierStart(zoom: number): number {
+  return TIER_BEGINS[semanticZoomTier(zoom)];
 }
 
 /*
