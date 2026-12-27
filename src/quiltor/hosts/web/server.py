@@ -352,6 +352,15 @@ def static_cache_control(path: str) -> str:
 COMPRESSED = static_compression.CompressedFiles()
 
 
+def is_file_name(path: str) -> bool:
+    """Whether the file system can be asked for `path` at all. For a NUL or a lone surrogate
+    open() raises ValueError, which would be a 500; a name that is only too long is an OSError."""
+    try:
+        return b"\0" not in os.fsencode(path)
+    except UnicodeEncodeError:
+        return False
+
+
 def is_html(content_type: str) -> bool:
     return content_type.strip().lower().startswith("text/html")
 
@@ -1172,7 +1181,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         GET and HEAD both come through here; everything else is left to the base class.
         """
         translated = self.translate_path(self.path)
-        if "\0" in translated:  # open() raises ValueError for it, which would be a 500
+        if not is_file_name(translated):
             self.send_error(404, "File not found")
             return None
         target = Path(translated)
@@ -1223,7 +1232,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return static_compression.matches(tags, etag)
         try:
             since = parsedate_to_datetime(self.headers.get("If-Modified-Since", ""))
-        except (TypeError, ValueError):
+        except (TypeError, IndexError, OverflowError, ValueError):
             return False
         return since.tzinfo is not None and int(modified) <= since.timestamp()
 
@@ -1462,9 +1471,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         session = resolve(self)
         _note_session(session)
         # Not from the request's cookie: the request that redeems the token has none yet.
-        self._render_world = (
-            self.application.identity.render_world(session.session_id) if session else None
-        )
+        self._render_world = session.render_world if session else None
         redirect = getattr(self, identity.REDIRECT_ATTR, None)
         if redirect is not None:
             # A secret came in through the query string. The cookie above is

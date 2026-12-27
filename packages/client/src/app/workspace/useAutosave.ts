@@ -28,18 +28,6 @@ export function isSessionEnded(reason: unknown): boolean {
   );
 }
 
-/** How often, and how many times, a save the server forbade is tried again. */
-const FORBIDDEN_RETRY_MS = 3000;
-const FORBIDDEN_RETRIES = 40;
-
-/**
- * Refused for now: while a PDF is made, a desktop window in private mode holds the print
- * page's read-only session until the export's answer brings its own back (T-555).
- */
-function isForbidden(reason: unknown): boolean {
-  return reason instanceof ApplicationGatewayError && reason.code === "auth.forbidden";
-}
-
 /** The account is over its world limit (S268-9, F-268-18): the server refuses the save. */
 function isWorldQuota(reason: unknown): boolean {
   return reason instanceof ApplicationGatewayError && reason.code === "world.quota";
@@ -194,17 +182,6 @@ export function useAutosave<T>(
   }, [save, settled, failed, watched]);
   // Read only, by the debounce timer, which must run the flush of the latest render.
   const flushRef = useLatest(flush);
-  const forbiddenRetries = useRef(0);
-  useEffect(() => {
-    if (phase === "saved") forbiddenRetries.current = 0;
-    if (!isForbidden(failure) || forbiddenRetries.current >= FORBIDDEN_RETRIES) return;
-    const again = window.setTimeout(() => {
-      forbiddenRetries.current += 1;
-      void flushRef.current().catch(() => undefined);
-    }, FORBIDDEN_RETRY_MS);
-    return () => clearTimeout(again);
-  }, [failure, phase]);
-
   useEffect(() => {
     if (!value) return;
     if (acceptedReplacement.current === value) {
