@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isDocumentV1, isSameDocumentV1, quiltorClient } from "../../platform";
+import { isDocumentV1, isSameDocumentV1 } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
+import { type DocumentFamily, documentGateway } from "./documentFamilies";
 import {
-  type DocumentFamily,
   type DraftHolder,
   type DraftSlot,
   type FoundDraft,
@@ -67,23 +67,9 @@ type Origin = Ground & { decision: boolean };
 
 const LEAVING: UnsavedCause = { kind: "leaving" };
 
-interface Gateway {
-  revision(): number | undefined;
-  saveMark(): SaveMark | undefined;
-}
-
-function gateway(family: DocumentFamily): Gateway {
-  const { application } = quiltorClient;
-  return family === "manuscript"
-    ? application.manuscript
-    : family === "figures"
-      ? application.storyWorld
-      : application.storyboards;
-}
-
 /** Where the text on the page stands right now. */
 function groundOf(family: DocumentFamily): Ground {
-  const of = gateway(family);
+  const of = documentGateway(family);
   return { baseRevision: of.revision(), mark: of.saveMark() };
 }
 

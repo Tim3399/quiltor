@@ -72,15 +72,15 @@ import { DraftListDialog } from "./workspace/DraftListDialog";
 import { DraftOfferDialog } from "./workspace/DraftOfferDialog";
 import { DraftsNotice } from "./workspace/DraftsNotice";
 import {
+  DOCUMENT_FAMILIES,
   type DocumentFamily,
-  draftChanges,
-  forgetAccountOnDevice,
-  type SaveMark,
-} from "./workspace/draftStore";
+  documentGateway,
+} from "./workspace/documentFamilies";
+import { draftChanges, forgetAccountOnDevice } from "./workspace/draftStore";
 import { isSaveInvalid, isSessionEnded, useAutosave } from "./workspace/useAutosave";
 import { allSaved, useConnectionLost } from "./workspace/useConnectionLost";
 import { type DraftOffer, type ServerVersions, useDrafts } from "./workspace/useDrafts";
-import { type HistoryChangeOptions, useHistoryState } from "./workspace/useHistoryState";
+import { useHistoryState } from "./workspace/useHistoryState";
 import { useSaveRetry } from "./workspace/useSaveRetry";
 import { isSaveTimeout, useSlowSave } from "./workspace/useSlowSave";
 import { useTodayWords } from "./workspace/useTodayWords";
@@ -232,7 +232,7 @@ export function App() {
       // family; the author decides in the recovery dialog. The order matters (F-69-10): compare
       // with the old binding first, then bind the new load in every branch.
       const sameWorld = documentsBinding.current?.worldId === binding.worldId;
-      const held = (["manuscript", "figures", "storyboards"] as const).filter(
+      const held = DOCUMENT_FAMILIES.filter(
         (family) => sameWorld && (saves?.[family].isDirty() ?? false),
       );
       documentsBinding.current = binding;
@@ -525,25 +525,15 @@ export function App() {
   // The server has ended the session, but text typed meanwhile is still unsaved here (F-425-1).
   const [endedSession, setEndedSession] = useState<IdentityLogoutResult | null>(null);
   if (endedSession && allSaved(saves)) setEndedSession(null);
-  const workspaceSave =
+  const shownFamily: DocumentFamily =
     workspace.workspace === "text"
-      ? manuscriptSave
+      ? "manuscript"
       : workspace.workspace === "storyboard"
-        ? storyboardSave
-        : figureSave;
-  const activeSaveEntry =
-    (Object.entries(saveByFamily) as [DocumentFamily, typeof manuscriptSave][]).find(
-      ([, save]) => save.phase === "error",
-    ) ??
-    ([
-      workspace.workspace === "text"
-        ? "manuscript"
-        : workspace.workspace === "storyboard"
-          ? "storyboards"
-          : "figures",
-      workspaceSave,
-    ] as const);
-  const [activeSaveFamily, activeSave] = activeSaveEntry;
+        ? "storyboards"
+        : "figures";
+  const activeSaveFamily =
+    DOCUMENT_FAMILIES.find((family) => saveByFamily[family].phase === "error") ?? shownFamily;
+  const activeSave = saveByFamily[activeSaveFamily];
   const recoverySave = recoveryFamily ? saveByFamily[recoveryFamily] : null;
   const recoveryHasConflict =
     recoverySave?.failure instanceof ApplicationGatewayError &&
@@ -559,7 +549,7 @@ export function App() {
   // so the ref is declared above it and only filled here.
   useInsertionEffect(() => {
     liveRef.current = {
-      saves: { manuscript: manuscriptSave, figures: figureSave, storyboards: storyboardSave },
+      saves: saveByFamily,
       recoveryHasConflict,
       recoveryFamily,
       currentChapterId,
@@ -587,87 +577,39 @@ export function App() {
       storyboards: persistedStoryboards,
     };
   }, []);
-  const keepLocalDraft = useCallback(
-    async (local: RecoveryDocuments, persisted: PersistedRecoveryDocuments) => {
-      if (recoveryFamily === "manuscript") {
-        await manuscriptSave.resolve(local.manuscript, (snapshot) =>
-          saveDecision("manuscript", () =>
-            quiltorClient.application.manuscript
-              .saveExpected(snapshot, persisted.manuscript.revision)
-              .then(goingOn),
-          ),
-        );
-      } else if (recoveryFamily === "figures") {
-        await figureSave.resolve(local.figures, (snapshot) =>
-          saveDecision("figures", () =>
-            quiltorClient.application.storyWorld
-              .saveExpected(snapshot, persisted.figures.revision)
-              .then(goingOn),
-          ),
-        );
-      } else if (recoveryFamily === "storyboards") {
-        await storyboardSave.resolve(local.storyboards, (snapshot) =>
-          saveDecision("storyboards", () =>
-            quiltorClient.application.storyboards
-              .saveExpected(snapshot, persisted.storyboards.revision)
-              .then(goingOn),
-          ),
-        );
-      }
-      if (recoveryFamily) settlePendingLoad(recoveryFamily);
-    },
-    [
-      settlePendingLoad,
-      figureSave.resolve,
-      manuscriptSave.resolve,
-      recoveryFamily,
-      saveDecision,
-      storyboardSave.resolve,
-    ],
-  );
-  const loadPersistedDraft = useCallback(
-    async (local: RecoveryDocuments, persisted: PersistedRecoveryDocuments) => {
-      let replaced = false;
-      if (recoveryFamily === "manuscript") {
-        replaced = manuscriptSave.replace(local.manuscript, persisted.manuscript.document);
-        if (replaced) {
-          manuscriptHistory.load(
-            quiltorClient.application.manuscript.adoptPersisted(persisted.manuscript),
-          );
-        }
-      } else if (recoveryFamily === "figures") {
-        replaced = figureSave.replace(local.figures, persisted.figures.document);
-        if (replaced) {
-          figureHistory.load(
-            quiltorClient.application.storyWorld.adoptPersisted(persisted.figures),
-          );
-        }
-      } else if (recoveryFamily === "storyboards") {
-        replaced = storyboardSave.replace(local.storyboards, persisted.storyboards.document);
-        if (replaced) {
-          storyboardHistory.load(
-            quiltorClient.application.storyboards.adoptPersisted(persisted.storyboards),
-          );
-        }
-      }
-      if (!replaced) throw new Error(t("recoveryDraftChanged"));
-      // Loading the server's version is discarding the local one, a kept draft included.
-      if (recoveryFamily) drafts.release(recoveryFamily, persisted[recoveryFamily].document);
-      if (recoveryFamily) settlePendingLoad(recoveryFamily);
-    },
-    [
-      drafts.release,
-      settlePendingLoad,
-      figureHistory.load,
-      figureSave.replace,
-      manuscriptHistory.load,
-      manuscriptSave.replace,
-      recoveryFamily,
-      storyboardHistory.load,
-      storyboardSave.replace,
-      t,
-    ],
-  );
+  // What the page holds of a family that is only known as it runs: what is handed on between
+  // these is of that family's type.
+  const historyOf = (family: DocumentFamily) =>
+    ({ manuscript: manuscriptHistory, figures: figureHistory, storyboards: storyboardHistory })[
+      family
+    ] as unknown as ReturnType<typeof useHistoryState<unknown>>;
+  const saveOf = (family: DocumentFamily) =>
+    saveByFamily[family] as unknown as ReturnType<typeof useAutosave<unknown>>;
+  const keepLocalDraft = async (
+    local: RecoveryDocuments,
+    persisted: PersistedRecoveryDocuments,
+  ) => {
+    const family = recoveryFamily;
+    if (!family) return;
+    await saveOf(family).resolve(local[family], (snapshot) =>
+      saveDecision(family, () =>
+        documentGateway(family).saveExpected(snapshot, persisted[family].revision).then(goingOn),
+      ),
+    );
+    settlePendingLoad(family);
+  };
+  const loadPersistedDraft = async (
+    local: RecoveryDocuments,
+    persisted: PersistedRecoveryDocuments,
+  ) => {
+    const family = recoveryFamily;
+    if (!family || !saveOf(family).replace(local[family], persisted[family].document))
+      throw new Error(t("recoveryDraftChanged"));
+    historyOf(family).load(documentGateway(family).adoptPersisted(persisted[family]));
+    // Loading the server's version is discarding the local one, a kept draft included.
+    drafts.release(family, persisted[family].document);
+    settlePendingLoad(family);
+  };
   // A draft kept on this device (T-58 P7b, T-427) is offered once the same person opens the same
   // world again. Closing the offer decides nothing; it returns next time.
   const draftOffer = drafts.offer;
@@ -699,15 +641,9 @@ export function App() {
     figures: busyPhases.has(figureSave.phase),
     storyboards: busyPhases.has(storyboardSave.phase),
   };
-  if (
-    unsavedNow.manuscript !== unsavedFamilies.manuscript ||
-    unsavedNow.figures !== unsavedFamilies.figures ||
-    unsavedNow.storyboards !== unsavedFamilies.storyboards
-  )
+  if (DOCUMENT_FAMILIES.some((family) => unsavedNow[family] !== unsavedFamilies[family]))
     setUnsavedFamilies(unsavedNow);
-  const unsavedList = (["manuscript", "figures", "storyboards"] as const).filter(
-    (family) => unsavedNow[family],
-  );
+  const unsavedList = DOCUMENT_FAMILIES.filter((family) => unsavedNow[family]);
   // Nothing less may be promised: one family that is nowhere else is text that can be lost.
   const draftKept =
     unsavedList.length > 0 && unsavedList.every((family) => drafts.states[family] === "kept");
@@ -715,33 +651,10 @@ export function App() {
   const [draftListOpen, setDraftListOpen] = useState(false);
   const [roomMade, setRoomMade] = useState(false);
   if (roomMade && !draftKept) setRoomMade(false);
-  const draftGateway = (family: DocumentFamily) =>
-    (family === "manuscript"
-      ? quiltorClient.application.manuscript
-      : family === "figures"
-        ? quiltorClient.application.storyWorld
-        : quiltorClient.application.storyboards) as unknown as {
-      saveExpected: (
-        data: unknown,
-        expectedRevision: number,
-        continues?: readonly SaveMark[],
-        onSent?: (mark: SaveMark) => void,
-      ) => Promise<ExpectedSaveResult>;
-      leaveLine: () => void;
-    };
-  const draftHistory = (family: DocumentFamily) =>
-    (family === "manuscript"
-      ? manuscriptHistory
-      : family === "figures"
-        ? figureHistory
-        : storyboardHistory) as unknown as {
-      load: (value: unknown) => void;
-      change: (value: unknown, options?: HistoryChangeOptions) => void;
-    };
   const adoptDraft = async ({ found, unreadable }: DraftOffer) => {
     if (unreadable) return;
     const { family, draft } = found;
-    const history = draftHistory(family);
+    const history = historyOf(family);
     // The offer covers the page while it is being taken over, but not every way to change it.
     const typedMeanwhile = saveByFamily[family].isDirty;
     const status = (next: Partial<typeof draftOfferStatus> = {}) =>
@@ -783,7 +696,7 @@ export function App() {
       const saving = bound(
         family,
         () =>
-          draftGateway(family).saveExpected(draft.value, baseRevision, draft.saves, (mark) => {
+          documentGateway(family).saveExpected(draft.value, baseRevision, draft.saves, (mark) => {
             drafts.takenOver(found, mark);
             overdue = window.setTimeout(() => {
               setAdopting((current) => (current === family ? null : current));
@@ -818,7 +731,7 @@ export function App() {
         return;
       }
       // Saved: shown as the persisted state, not counted as an edit to save again.
-      saveByFamily[family].accept(draft.value as never);
+      saveOf(family).accept(draft.value);
       history.load(draft.value);
       drafts.loaded(family, draft.value);
       drafts.discard(found);
@@ -862,7 +775,7 @@ export function App() {
     const attempt = adoptionRef.current;
     if (attempt) {
       attempt.abandoned = true;
-      draftGateway(found.family).leaveLine();
+      documentGateway(found.family).leaveLine();
     }
     // An expired draft goes with this answer, unless its taking over is still unanswered.
     drafts.postpone(closed, !attempt);

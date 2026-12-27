@@ -1,8 +1,9 @@
 import { removeAllAssistantHistory } from "../../modules/assistant";
 import { comparableJson, isSameDocumentV1, quiltorClient } from "../../platform";
 import { isRecord } from "../../shared/isRecord";
+import { DOCUMENT_FAMILIES, type DocumentFamily } from "./documentFamilies";
 
-export type DocumentFamily = "manuscript" | "figures" | "storyboards";
+export type { DocumentFamily };
 
 /**
  * Unsaved work kept on this device (T-58 P7b, D-102, T-427): the server did not confirm a
@@ -126,7 +127,6 @@ export function forgetAccountOnDevice(
 // -- v2 (T-427): one draft per page, so that tabs do not overwrite each other --------------------
 
 const PREFIX_V2 = "quiltor.draft.v2";
-const FAMILIES: readonly DocumentFamily[] = ["manuscript", "figures", "storyboards"];
 
 /** How long an undecided draft stays (D-312; the one place that says so). */
 export const DRAFT_LIFETIME_MS = 30 * 24 * 60 * 60 * 1000;
@@ -195,7 +195,7 @@ function slotOf(
   family: string,
   page: string,
 ): DraftSlot | null {
-  if (!FAMILIES.includes(family as DocumentFamily)) return null;
+  if (!DOCUMENT_FAMILIES.includes(family as DocumentFamily)) return null;
   return {
     holder,
     worldId: decodeURIComponent(worldId),
