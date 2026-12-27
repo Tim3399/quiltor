@@ -32,8 +32,26 @@ function resumeAfter(entry: AssistantEntry, error: unknown): AssistantEntry["res
   return own ? { ...own, chapterIds: entry.chapterIds } : entry.resume;
 }
 
+/** Reads nothing while it is not known whose conversation it is (`null`). */
+function readHistory(sub: string | null | undefined, worldId: string): AssistantEntry[] {
+  return sub === null ? [] : readAssistantHistory(sub, worldId);
+}
+
 function isLeftBeforeJob(entry: AssistantEntry): boolean {
   return Boolean(entry.requestId) && !entry.jobId && !entry.reply && !entry.error;
+}
+
+/**
+ * A send whose world was left before the server named its job: whether the job exists is
+ * unknown. It is not sent again by itself; the request key stays, so a retry fetches the job the
+ * server may already have, without asking twice (T-503-2).
+ */
+function markLeft(entries: AssistantEntry[], t: Translate): AssistantEntry[] {
+  return entries.map((entry) =>
+    isLeftBeforeJob(entry)
+      ? { ...replyRestored(entry), error: t("assistantLeftBeforeAnswer") }
+      : entry,
+  );
 }
 
 export function useAssistantConversation({
@@ -45,17 +63,21 @@ export function useAssistantConversation({
   t,
 }: {
   worldId: string;
-  /** The signed-in account on a shared server; binds the stored history to it (S269-6). */
-  accountSub?: string;
+  /**
+   * The signed-in account on a shared server; binds the stored history to it (S269-6). Undefined
+   * where there are no accounts. Null while the page does not know which of the two holds: the
+   * conversation then stays in memory, and joins the stored one once it is known (F-N21s2-1).
+   */
+  accountSub?: string | null;
   forcedChapterIds: string[];
   onApply: (proposals: AssistantProposal[]) => AssistantProposalApplyResult;
   onBeforeSend: () => Promise<void>;
   t: Translate;
 }) {
-  const [entries, setEntries] = useState<AssistantEntry[]>(() =>
-    readAssistantHistory(accountSub, worldId),
-  );
+  const [entries, setEntries] = useState<AssistantEntry[]>(() => readHistory(accountSub, worldId));
   const entriesRef = useRef(entries);
+  // Whose history is read and written. A send on its way when that becomes known must use it too.
+  const storedForRef = useRef(accountSub);
   const [sending, setSending] = useState(false);
   // What the open job waits for beside its answer (T-585): shown, so no spinner stands unexplained.
   const [jobWait, setJobWait] = useState<AssistantJobWait>(null);
@@ -79,15 +101,25 @@ export function useAssistantConversation({
     (update: (current: AssistantEntry[]) => AssistantEntry[]) => {
       const next = update(entriesRef.current);
       entriesRef.current = next;
-      writeAssistantHistory(accountSub, worldId, next);
+      const sub = storedForRef.current;
+      if (sub !== null) writeAssistantHistory(sub, worldId, next);
       setEntries(next);
     },
-    [accountSub, worldId],
+    [worldId],
   );
 
   useEffect(() => {
     entriesRef.current = entries;
   }, [entries]);
+
+  // Now it is known whose conversation this is: what was stored comes before what was asked
+  // meanwhile, and nothing of either is lost.
+  useEffect(() => {
+    if (accountSub === null || storedForRef.current !== null) return;
+    storedForRef.current = accountSub;
+    const stored = markLeft(readAssistantHistory(accountSub, worldId), t);
+    persistEntries((current) => [...stored, ...current]);
+  }, [accountSub, persistEntries, t, worldId]);
 
   const storeReply = useCallback(
     (entryId: string, { resume, ...response }: AssistantReply) => {
@@ -197,20 +229,9 @@ export function useAssistantConversation({
     watchBatchProgress,
   ]);
 
-  // A send whose world was left before the server named its job: whether the job exists is
-  // unknown. It is not sent again by itself; the request key stays, so a retry fetches the job the
-  // server may already have, without asking twice (T-503-2).
   // biome-ignore lint/correctness/useExhaustiveDependencies: once per mount, on the history as it was read.
   useEffect(() => {
-    persistEntries((current) =>
-      current.some(isLeftBeforeJob)
-        ? current.map((entry) =>
-            isLeftBeforeJob(entry)
-              ? { ...replyRestored(entry), error: t("assistantLeftBeforeAnswer") }
-              : entry,
-          )
-        : current,
-    );
+    persistEntries((current) => (current.some(isLeftBeforeJob) ? markLeft(current, t) : current));
   }, []);
 
   // Leaving the world unmounts the conversation. A wait going on would ask without a world, and
