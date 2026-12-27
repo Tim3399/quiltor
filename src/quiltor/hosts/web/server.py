@@ -60,7 +60,7 @@ import time
 import traceback
 import webbrowser
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -1687,11 +1687,9 @@ class Server(socketserver.ThreadingTCPServer):
             if time.monotonic() - since < MIN_REQUEST_WAIT_SECONDS:
                 return False
             del self._waiting[connection]
-        try:
-            # Its thread wakes up as from a client that went away, and gives the slot back.
+        # Its thread wakes up as from a client that went away, and gives the slot back.
+        with suppress(OSError):
             cast(socket.socket, connection).shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
         return self._thread_slots.acquire(timeout=0.25)
 
     def process_request(self, request, client_address) -> None:
