@@ -72,7 +72,7 @@ target's platform, host or architecture with it is the finding.
 | JS-24 | a constant passed on by `export * from`                                                                                                                  |
 | JS-25 | a constant passed on by a renaming re-export (`export {`, `as`), over several modules                                                                    |
 | JS-26 | a constant imported and exported again (`export {`)                                                                                                      |
-| JS-27 | a constant whose name holds `$`                                                                                                                          |
+| JS-27 | a constant with a dollar sign in its name, `$WIN`                                                                                                        |
 | JS-28 | every extension of the family, read and imported across: `.ts`, `.tsx`, `.mts`, `.cts`, `.js`, `.jsx`, `.mjs`, `.cjs`                                    |
 
 ### Python

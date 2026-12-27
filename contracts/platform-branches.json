@@ -58,7 +58,7 @@
     ]
   },
   "baseline": {
-    "os": 68,
+    "os": 63,
     "cpu-arch": 12,
     "webview-engine": 1,
     "desktop-vs-browser": 7
@@ -72,62 +72,16 @@
   ],
   "entries": [
     {
-      "file": "packages/client/src/modules/manuscript/shortcuts.ts",
-      "symbol": "IS_APPLE_OS",
-      "kind": "os",
-      "pattern": "navigator.platform",
-      "count": 1,
-      "reason": "Apple keyboards label shortcuts with symbols; this is the second copy of the check in shared/shortcut.ts.",
-      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
-    },
-    {
-      "file": "packages/client/src/modules/manuscript/shortcuts.ts",
-      "symbol": "IS_APPLE_OS",
+      "file": "packages/client/src/modules/assistant/engines/webllm/webgpu.ts",
+      "symbol": "pageDevice",
       "kind": "os",
       "pattern": "navigator.userAgent",
       "count": 1,
-      "reason": "Apple keyboards label shortcuts with symbols; this is the second copy of the check in shared/shortcut.ts.",
-      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
-    },
-    {
-      "file": "packages/client/src/modules/manuscript/shortcuts.ts",
-      "symbol": "manuscriptShortcut",
-      "kind": "os",
-      "pattern": "ref:IS_APPLE_OS",
-      "count": 1,
-      "reason": "Writes the shortcut label in Apple or Windows/Linux notation.",
-      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
-    },
-    {
-      "file": "packages/client/src/modules/story-world/shortcutLabels.ts",
-      "symbol": "isApplePlatform",
-      "kind": "os",
-      "pattern": "navigator.platform",
-      "count": 1,
-      "reason": "Apple keyboards label shortcuts with symbols; the third copy of the check in shared/shortcut.ts.",
-      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
-    },
-    {
-      "file": "packages/client/src/modules/story-world/shortcutLabels.ts",
-      "symbol": "isApplePlatform",
-      "kind": "os",
-      "pattern": "navigator.userAgent",
-      "count": 1,
-      "reason": "Apple keyboards label shortcuts with symbols; the third copy of the check in shared/shortcut.ts.",
-      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
-    },
-    {
-      "file": "packages/client/src/modules/story-world/shortcutLabels.ts",
-      "symbol": "storyShortcutLabel",
-      "kind": "os",
-      "pattern": "ref:isApplePlatform",
-      "count": 1,
-      "reason": "Writes the shortcut label in Apple or Windows/Linux notation.",
-      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+      "reason": "An iPhone's browser ends the page while it loads a model of this size, and WebGPU names no limit that tells; the device check in platformCheck.ts asks here."
     },
     {
       "file": "packages/client/src/platform/desktop/desktopFileGateway.ts",
-      "symbol": "bridge",
+      "symbol": "desktopBridge",
       "kind": "desktop-vs-browser",
       "pattern": "pywebview",
       "count": 1,

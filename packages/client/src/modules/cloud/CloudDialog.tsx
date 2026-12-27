@@ -232,7 +232,10 @@ export function CloudDialog({
         </Disclosure>
       ))}
       {(document.trash ?? []).map(({ chapter }) => (
-        <Disclosure key={`trash-${chapter.id}`} summary={`${chapter.title || t("untitled")} · ${t("cloudInTrash")}`}>
+        <Disclosure
+          key={`trash-${chapter.id}`}
+          summary={`${chapter.title || t("untitled")} · ${t("cloudInTrash")}`}
+        >
           <p className="cloud-sync__text">{chapter.body || t("backupEmptyChapter")}</p>
         </Disclosure>
       ))}

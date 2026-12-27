@@ -8,14 +8,17 @@ from quiltor.modules.assistant.batch import run_batches
 
 
 class _Progress:
-    def start(self, *_args):
+    def start(self, *_args, **_kwargs):
         pass
 
-    def update(self, *_args):
+    def update(self, *_args, **_kwargs):
         pass
 
-    def finish(self, *_args):
+    def finish(self, *_args, **_kwargs):
         pass
+
+    def read(self, *_args, **_kwargs):
+        return None
 
 
 class AnalysisScopeTest(unittest.TestCase):
@@ -146,9 +149,7 @@ class AnalysisScopeTest(unittest.TestCase):
             identity="test",
             count_tokens=lambda _text: 10**9,
         )
-        self.assertIn("Prolog: ok", answer["message"])
-        self.assertIn("Kapitel 1 Achtsamkeit: ok", answer["message"])
-        self.assertNotRegex(answer["message"], r"Kapitel 2\b|Kapitel \d/\d")
+        self.assertEqual(answer["batchNotes"], ["Prolog: ok", "Kapitel 1 Achtsamkeit: ok"])
 
 
 if __name__ == "__main__":

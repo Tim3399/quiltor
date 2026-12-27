@@ -30,16 +30,17 @@ describe("Shared book typesetting", () => {
     ],
   };
 
-  it.each(
-    Object.values(BOOK_LAYOUT_PRESETS),
-  )("prints only the chapter titles with the preset $preset", (preset) => {
-    const { container } = render(
-      <BookContent date="" settings={preset} manuscript={ownNumbering} />,
-    );
-    expect(
-      [...container.querySelectorAll(".book-chapter__heading")].map((head) => head.textContent),
-    ).toEqual(["Prolog", "Kapitel 1 Achtsamkeit"]);
-  });
+  it.each(Object.values(BOOK_LAYOUT_PRESETS))(
+    "prints only the chapter titles with the preset $preset",
+    (preset) => {
+      const { container } = render(
+        <BookContent date="" settings={preset} manuscript={ownNumbering} />,
+      );
+      expect(
+        [...container.querySelectorAll(".book-chapter__heading")].map((head) => head.textContent),
+      ).toEqual(["Prolog", "Kapitel 1 Achtsamkeit"]);
+    },
+  );
 
   it("keeps the chapter number of a book whose stored settings have it on", () => {
     const stored = { ...BOOK_LAYOUT_PRESETS["quiltor-novel"], chapterNumber: true };
