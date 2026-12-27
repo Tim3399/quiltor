@@ -565,9 +565,7 @@ test("Timeline: the time system select gives way between 641 and 820px, whatever
     }
     const selectWidth = (await select.boundingBox())?.width ?? 0;
     const settings = await page.locator(".timeline-time-settings-trigger").boundingBox();
-    const undo = await page
-      .getByRole("button", { name: "Rückgängig", exact: true })
-      .boundingBox();
+    const undo = await page.getByRole("button", { name: "Rückgängig", exact: true }).boundingBox();
     if (!settings || !undo) throw new Error(`${width}px: a toolbar button is not rendered`);
     const gap = undo.x - (settings.x + settings.width);
     // The label clips the name itself; the box around it never overflows.

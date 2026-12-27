@@ -44,7 +44,9 @@ for (const area of AREAS) {
       // The pair keeps its order: undo directly before redo.
       const names = await toolbar
         .getByRole("button")
-        .evaluateAll((buttons) => buttons.map((b) => b.getAttribute("aria-label") || b.textContent));
+        .evaluateAll((buttons) =>
+          buttons.map((b) => b.getAttribute("aria-label") || b.textContent),
+        );
       const undo = names.findIndex((n) => n?.trim() === "Rückgängig");
       if (undo < 0 || names[undo + 1]?.trim() !== "Wiederholen") {
         messages.push(`${width}px: redo does not follow undo`);

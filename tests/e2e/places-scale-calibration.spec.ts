@@ -107,8 +107,7 @@ async function savedScale(page: Page, worldId: string, mapId: string, expected: 
   await expect
     .poll(async () => {
       const scale = (await stored(page, worldId, mapId)).mapScale as unknown as
-        | { unitsPer100px: number }
-        | undefined;
+        { unitsPer100px: number } | undefined;
       // As the footer reads it: mouse positions arrive in whole pixels, so the stored value
       // is the measured one, a hair off the planned 300 flow units.
       return Number((scale?.unitsPer100px ?? 0).toPrecision(3)) === expected;

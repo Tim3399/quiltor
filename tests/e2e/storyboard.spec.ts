@@ -465,9 +465,9 @@ test("an empty note can be placed freely on the storyboard from the library", as
       const target = document.elementFromPoint(x, y);
       return Boolean(
         target?.closest(".react-flow__pane") &&
-          !target.closest(
-            ".storyboard-empty-state, .storyboard-breadcrumb-panel, .react-flow__controls, .react-flow__minimap",
-          ),
+        !target.closest(
+          ".storyboard-empty-state, .storyboard-breadcrumb-panel, .react-flow__controls, .react-flow__minimap",
+        ),
       );
     },
     {
@@ -941,9 +941,9 @@ test("the mouse wheel scrolls a storyboard card's content instead of zooming", a
       const target = document.elementFromPoint(x, y);
       return Boolean(
         target?.closest(".react-flow__pane") &&
-          !target.closest(
-            ".storyboard-empty-state, .storyboard-breadcrumb-panel, .react-flow__controls, .react-flow__minimap",
-          ),
+        !target.closest(
+          ".storyboard-empty-state, .storyboard-breadcrumb-panel, .react-flow__controls, .react-flow__minimap",
+        ),
       );
     }, freePoint),
   ).toBe(true);
