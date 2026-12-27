@@ -10,15 +10,12 @@
 }
 
 /* On an upright phone the dock is a row along the bottom edge: the hint stands above it (D-869). */
-@media (max-width: 719px) and (orientation: portrait), (pointer: coarse) and (orientation: portrait) {
+@media (max-width: 719px) and (orientation: portrait),
+  (pointer: coarse) and (orientation: portrait) {
   .graph-viewport-surface .place-map-edge-hint {
     bottom: calc(
-      var(--graph-viewport-inset) +
-      var(--control-touch) +
-      2 *
-      var(--graph-controls-padding) +
-      var(--graph-overlay-gap) +
-      var(--space-2)
+      var(--graph-viewport-inset) + var(--control-touch) + 2 * var(--graph-controls-padding) +
+        var(--graph-overlay-gap) + var(--space-2)
     );
   }
 }

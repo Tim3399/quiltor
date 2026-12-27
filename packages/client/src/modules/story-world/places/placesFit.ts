@@ -1,5 +1,4 @@
-import { cornerFit, type FitCard } from "../../graph";
-import type { CardsAtZoom } from "../../graph/minimapCornerFit";
+import { type CardsAtZoom, cornerFit, type FitCard } from "../../graph";
 
 /** Where the tier that draws a card as it is measured in full begins. */
 const DETAIL = 0.68;
