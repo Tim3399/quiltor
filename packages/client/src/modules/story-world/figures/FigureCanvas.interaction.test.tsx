@@ -107,6 +107,7 @@ function controller(edges: Edge[] = []): FigureCanvasController {
     onInit: vi.fn(),
     onMove: vi.fn(),
     onNodesChange: vi.fn(),
+    onNodeClick: vi.fn(),
     onNodeDragStop: vi.fn(),
   };
 }
@@ -124,7 +125,6 @@ function renderCanvas(
           connecting={false}
           playing={false}
           onCancelConnecting={vi.fn()}
-          onSelectNode={vi.fn()}
           onSelectEdge={onSelectEdge}
           onOpenNodeMenu={onOpenNodeMenu}
           onClearSelection={vi.fn()}
@@ -164,7 +164,6 @@ describe("FigureCanvas props React Flow keeps in its store", () => {
           connecting={false}
           playing={false}
           onCancelConnecting={vi.fn()}
-          onSelectNode={vi.fn()}
           onSelectEdge={vi.fn()}
           onOpenNodeMenu={vi.fn()}
           onClearSelection={vi.fn()}

@@ -161,12 +161,8 @@ async function waitForCanvasToSettle(page: Page) {
 /*
  * Fit the canvas until the fit no longer moves it.
  *
- * On a compact screen a story card keeps a touch-sized height that depends on the zoom
- * (StoryNodeCard: storyNodeCompactLayoutHeight). One fit measures the cards at the old zoom,
- * sets a new one, and the cards then shrink by a fraction of a pixel. Whether React Flow had
- * measured that before the fit decided where the viewport ended up: 0.3 px apart in y, which
- * moved every grid line and card edge and failed the figures baseline about one run in ten.
- * Fitting again with the settled sizes reaches the same transform every time.
+ * A card's drawn size depends on the zoom, and one fit works from the sizes of the zoom before
+ * it. Fitting again with the settled sizes reaches the same transform every time.
  */
 async function fitUntilSettled(page: Page) {
   const viewport = page.locator(".flow-area .react-flow__viewport").first();

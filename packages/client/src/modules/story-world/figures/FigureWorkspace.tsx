@@ -142,6 +142,7 @@ function FigureWorkspaceInner({
     relationshipsVisible,
     selectedEdgeId,
     onSelectNode: selectNode,
+    onDeselectNode: () => setSelectedId(null),
     onSelectEdge: setSelectedEdgeId,
     onStopConnecting: () => setConnecting(false),
     onEnsureRelationshipsVisible: () => setRelationshipsVisible(true),
@@ -333,7 +334,6 @@ function FigureWorkspaceInner({
             connecting={connecting}
             playing={playing}
             onCancelConnecting={() => setConnecting(false)}
-            onSelectNode={selectNode}
             onSelectEdge={selectEdge}
             onOpenNodeMenu={(node, x, y, trigger) => {
               selectNode(node.id);
