@@ -167,6 +167,9 @@ class RefusedRequestBodyTests(_LiveLocalServerTestCase):
         self.assertEqual(answer.status, 403, answer.body[:200])
         self.assertEqual(answer.json()["error"]["code"], code)
 
+    # The server hardly waits for a refused body (D-836), by default as long as late_body
+    # pauses; the wait is widened so that only discarding is asked about, not the clock.
+    @patch.object(server, "REFUSED_SHARE_DISCARD_SECONDS", 2.0)
     def test_a_foreign_origin_gets_its_whole_403(self):
         for attempt in range(30):
             with self.subTest(attempt=attempt):
@@ -179,6 +182,9 @@ class RefusedRequestBodyTests(_LiveLocalServerTestCase):
                 )
                 self._assert_refused(answer, "request.untrusted_origin")
 
+    # The server hardly waits for a refused body (D-836), by default as long as late_body
+    # pauses; the wait is widened so that only discarding is asked about, not the clock.
+    @patch.object(server, "REFUSED_SHARE_DISCARD_SECONDS", 2.0)
     def test_a_foreign_host_gets_its_whole_403(self):
         for attempt in range(30):
             with self.subTest(attempt=attempt):
@@ -528,6 +534,9 @@ class RefusedPublicOriginBodyTests(_LiveLocalServerTestCase):
         self.application.bound_to_loopback = False
         self.application.public_url = "https://quiltor.example.test"
 
+    # The server hardly waits for a refused body (D-836), by default as long as late_body
+    # pauses; the wait is widened so that only discarding is asked about, not the clock.
+    @patch.object(server, "REFUSED_SHARE_DISCARD_SECONDS", 2.0)
     def test_a_foreign_origin_gets_its_whole_403(self):
         body = b'{"title": "Testwelt", "backupUrl": ""}'
         for attempt in range(30):
