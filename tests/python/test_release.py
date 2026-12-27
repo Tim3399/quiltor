@@ -3831,6 +3831,26 @@ class PathFilterContractTests(unittest.TestCase):
                 ):
                     workflow_contract.validate_path_filter(sources)
 
+    def test_the_scanner_reads_every_file_of_exact_python_pins(self):
+        """F-681s1-2: the list in lint-tool.mjs is kept by hand, the files are found here."""
+        pin = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[^]]*\])?==", re.MULTILINE)
+        pinned = {
+            path
+            for path in path_filter.tracked_paths(REPO_ROOT)
+            if path.endswith((".txt", ".lock"))
+            and pin.search((REPO_ROOT / path).read_text(encoding="utf-8", errors="replace"))
+        }
+        source = workflow_contract.LINT_TOOL.read_text(encoding="utf-8")
+        scanned = set(
+            re.findall(r"[\w./-]+", workflow_contract._js_function(source, "osvLockfiles"))
+        )
+        locks = json.loads(
+            (REPO_ROOT / "distribution/dependency-locks.json").read_text(encoding="utf-8")
+        )["locks"]
+        scanned.update(lock["path"] for lock in locks)
+        self.assertIn("distribution/brand-tools.requirements.txt", pinned)
+        self.assertEqual(sorted(pinned - scanned), [])
+
     def test_a_new_lint_input_is_derived_without_maintenance(self):
         source = workflow_contract.LINT_TOOL.read_text(encoding="utf-8")
         grown = source.replace(

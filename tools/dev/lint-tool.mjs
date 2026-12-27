@@ -173,8 +173,9 @@ function trackedFiles(...patterns) {
 }
 
 /*
- * Every lockfile a release depends on, and the pins of the CI steps for the schema check and
- * the brand tools. The Python locks come from the lock contract, so a lock added there is
+ * Every lockfile a release depends on, the pins of the CI steps for the schema check, the
+ * brand tools and the lint tools, and those of the browser measurement. test_release.py finds a
+ * tracked file of exact Python pins that is missing here. The Python locks come from the lock contract, so a lock added there is
  * scanned without touching this list. Their names end in .lock, which osv-scanner does not
  * recognise on its own, hence the explicit requirements.txt parser.
  */
@@ -191,6 +192,8 @@ function osvLockfiles() {
       ...locks.map((lock) => lock.path),
       "distribution/schema-check-tests.requirements.txt",
       "distribution/brand-tools.requirements.txt",
+      "distribution/lint-tools.requirements.txt",
+      "tools/evaluation/browser-inference/requirements-fidelity.txt",
     ].map((path) => `requirements.txt:${path}`),
   ];
 }
