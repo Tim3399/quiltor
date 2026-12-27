@@ -17,6 +17,7 @@ import { EchoGuard, REPORT_AGAIN_MS } from "../../shared/echoGuard";
 import { editorNavigationKeymap } from "../../shared/editorNavigationKeymap";
 import { useLatest } from "../../shared/hooks/useLatest";
 import { randomId } from "../../shared/id";
+import { minimalChange, throughChange } from "../../shared/minimalChange";
 import {
   nativeSelection,
   pendingSelection,
@@ -103,6 +104,12 @@ function readableSpan(view: EditorView) {
   };
 }
 
+function isReadable(view: EditorView, position: number) {
+  const line = view.coordsAtPos(position);
+  const { top, bottom } = readableSpan(view);
+  return !!line && line.bottom > line.top && line.top >= top && line.bottom <= bottom;
+}
+
 /** Where the editor's document starts inside an enclosing scroller, in that scroller's offsets. */
 function documentOffsetIn(view: EditorView, scroller: HTMLElement) {
   return view.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop;
@@ -127,6 +134,9 @@ export type ManuscriptEditorHandle = {
   /** The words selected at this moment; `onSelection` reports them a frame later. */
   selectedText: () => string;
   restorePosition: (position: ManuscriptEditorPosition) => void;
+  /** Says where the caret stands in the text that comes from outside with this commit, and
+   * whether its words are in sight now and have to stay so. */
+  placeCaretInNextText: (position: number, inSight: boolean) => void;
   /** Run after CodeMirror has completed its pending geometry measurement and scroll anchoring. */
   afterMeasure?: (callback: (hasFocus: boolean) => void) => () => void;
   /** The document position at `scrollTop` of the given scroller; null above the text. */
@@ -279,6 +289,8 @@ export function ManuscriptEditor({
     scrollTop: number;
     scrollLeft: number;
   } | null>(null);
+  /** Where the caret goes with the next text from outside, if somebody knows better. */
+  const nextCaret = useRef<{ position: number; inSight: boolean } | null>(null);
   const wasReadOnly = useRef(readOnly);
   const [completion, setCompletion] = useState<EditorCompletion | null>(null);
   // The card is React's, rendered through the node CodeMirror hands over, so
@@ -656,6 +668,9 @@ export function ManuscriptEditor({
         instance.dispatch({ selection: EditorSelection.range(safeAnchor, safeHead) });
         if (focused) instance.focus();
       },
+      placeCaretInNextText: (position, inSight) => {
+        nextCaret.current = { position, inSight };
+      },
       scrollAnchorAt: (scroller, scrollTop) => {
         const height = scrollTop - documentOffsetIn(instance, scroller);
         if (height <= 0) return null;
@@ -754,12 +769,9 @@ export function ManuscriptEditor({
       },
       lastInView: (places) => {
         const { from: first, to: last } = instance.viewport;
-        const { top, bottom } = readableSpan(instance);
         for (const place of [...places].reverse()) {
           if (place.from < first || place.to > last) continue;
-          const line = instance.coordsAtPos(place.from);
-          if (line && line.bottom > line.top && line.top >= top && line.bottom <= bottom)
-            return place;
+          if (isReadable(instance, place.from)) return place;
         }
         return null;
       },
@@ -837,14 +849,36 @@ export function ManuscriptEditor({
     // While a report is on its way, `value` is an older text of the author's own: the document
     // is ahead and stays. A value from outside replaces it, and what was typed since with it.
     if (outside) guardRef.current.clear();
-    if (!guardRef.current.pending && instance.state.doc.toString() !== value) {
+    const given = nextCaret.current;
+    nextCaret.current = null;
+    const shown = guardRef.current.pending ? value : instance.state.doc.toString();
+    if (shown === value) {
+      if (restored) instance.dispatch({ selection: EditorSelection.single(anchor, head) });
+    } else if (!restored && !readOnly) {
+      // An undo, or another writer: the caret stays at its words, and in sight if it was (T-455).
+      const { main } = instance.state.selection;
+      const change = minimalChange(shown, value, main.head);
+      const seen = given?.inSight || isReadable(instance, main.head);
+      const atChange = main.head === change.from || main.head === change.to;
+      const caret = given?.position ?? throughChange(main.head, change);
+      const selection = EditorSelection.range(
+        given?.position ?? throughChange(main.anchor, change),
+        caret,
+      );
+      instance.dispatch({
+        changes: change,
+        // Set during a composition it would break it off (T-161); CodeMirror maps it as well.
+        ...(!instance.compositionStarted && { selection }),
+        // Not the effect of the same name: CodeMirror clips its place to the text from before.
+        scrollIntoView: seen || (atChange && given === null),
+        annotations: controlledUpdate.of(true),
+      });
+    } else {
       instance.dispatch({
         changes: { from: 0, to: instance.state.doc.length, insert: value },
         selection: EditorSelection.single(anchor, head),
         annotations: controlledUpdate.of(true),
       });
-    } else if (restored) {
-      instance.dispatch({ selection: EditorSelection.single(anchor, head) });
     }
     if (restored) {
       instance.scrollDOM.scrollTop = restored.scrollTop;

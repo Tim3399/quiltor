@@ -23,6 +23,7 @@ import type { NoteHeadingLevel, NoteMark, NoteReference } from "../../shared";
 import { EchoGuard, REPORT_AGAIN_MS } from "../../shared/echoGuard";
 import { editorNavigationKeymap } from "../../shared/editorNavigationKeymap";
 import { useLatest } from "../../shared/hooks/useLatest";
+import { minimalChange } from "../../shared/minimalChange";
 import { pendingSelection, withPendingSelection } from "../../shared/pendingSelection";
 import {
   searchWorldReferences,
@@ -195,37 +196,6 @@ type CompletionState = {
   candidates: WorldReferenceCandidate[];
   activeIndex: number;
 };
-
-/**
- * The smallest single change that turns `current` into `next`: the text between their common
- * prefix and suffix. The same note can be open in two places (T-177); replacing the whole
- * document moved the cursor of the editor that did not type to its start, while a narrow change
- * lets CodeMirror map every selection outside the edited range.
- */
-export function minimalChange(current: string, next: string) {
-  let start = 0;
-  const shorter = Math.min(current.length, next.length);
-  while (start < shorter && current.charCodeAt(start) === next.charCodeAt(start)) start += 1;
-  let end = 0;
-  while (
-    end < shorter - start &&
-    current.charCodeAt(current.length - 1 - end) === next.charCodeAt(next.length - 1 - end)
-  ) {
-    end += 1;
-  }
-  // Never cut a surrogate pair in half: widen the range over a split pair on either side.
-  const isLow = (text: string, index: number) => {
-    const code = text.charCodeAt(index);
-    return code >= 0xdc00 && code <= 0xdfff;
-  };
-  if (start > 0 && isLow(current, start)) start -= 1;
-  if (end > 0 && isLow(current, current.length - end)) end -= 1;
-  return {
-    from: start,
-    to: current.length - end,
-    insert: next.slice(start, next.length - end),
-  };
-}
 
 function activeReferenceQuery(view: EditorView) {
   const selection = view.state.selection.main;
