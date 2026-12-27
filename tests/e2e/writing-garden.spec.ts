@@ -167,11 +167,13 @@ test("Nothing of the garden is asked for before the text of the book is there", 
   expect(asked).not.toEqual([]);
 });
 
-for (const [width, height] of [
-  [667, 375],
-  [844, 390],
-  [720, 450],
-])
+for (const [width, height, shown] of [
+  [667, 375, false],
+  [844, 390, false],
+  [390, 640, true],
+  [1280, 620, true],
+  [1366, 650, true],
+] as const)
   test(`The chapters keep their room in a window of ${width} x ${height}`, async ({
     page,
   }, testInfo) => {
@@ -192,19 +194,21 @@ for (const [width, height] of [
     await page.setViewportSize({ width, height });
     await page.goto(`/?world=${world.id}`);
     await openChapters(page);
-    await expect(small(page)).toHaveCount(0);
-    const trash = page.getByRole("button", { name: "Papierkorb" });
-    await expect(trash).toBeInViewport({ ratio: 1 });
+    if (shown) await expect(small(page)).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Papierkorb" })).toBeInViewport({ ratio: 1 });
+    await expect(small(page)).toHaveCount(shown ? 1 : 0);
     const list = page.getByRole("list", { name: "Kapitelstruktur" }).first();
-    expect(await list.evaluate((element) => element.clientHeight)).toBeGreaterThan(40);
-    const last = page.getByRole("button", { name: /Kapitel Nummer 30/ }).first();
-    await last.click();
+    const room = await list.evaluate((element) => element.clientHeight);
+    expect(room).toBeGreaterThanOrEqual(shown ? 160 : 40);
+    await testInfo.attach(`garden-room-${width}x${height}`, {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
+    await page
+      .getByRole("button", { name: /Kapitel Nummer 30/ })
+      .first()
+      .click();
     await expect(text(page)).toBeVisible();
-    // With the height a list needs, the same window has the garden.
-    await page.setViewportSize({ width, height: 1000 });
-    await openChapters(page);
-    await expect(small(page)).toBeInViewport({ ratio: 1 });
-    expect(await list.evaluate((element) => element.clientHeight)).toBeGreaterThanOrEqual(240);
   });
 
 test("The goal of the day and the garden say two different things", async ({ page }, testInfo) => {
