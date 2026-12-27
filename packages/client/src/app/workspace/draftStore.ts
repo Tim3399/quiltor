@@ -3,8 +3,6 @@ import { comparableJson, isSameDocumentV1, quiltorClient } from "../../platform"
 import { isRecord } from "../../shared/isRecord";
 import { DOCUMENT_FAMILIES, type DocumentFamily } from "./documentFamilies";
 
-export type { DocumentFamily };
-
 /**
  * Unsaved work kept on this device (T-58 P7b, D-102, T-427): the server did not confirm a
  * save, or the page is going while something is unsaved. A reload or a closed tab would lose

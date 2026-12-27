@@ -1,5 +1,6 @@
 import { quiltorClient } from "../../platform";
-import { type DocumentFamily, listDrafts, type PageDraft } from "./draftStore";
+import type { DocumentFamily } from "./documentFamilies";
+import { listDrafts, type PageDraft } from "./draftStore";
 
 /** Drafts as the tests of the app put them down and look for them. */
 
