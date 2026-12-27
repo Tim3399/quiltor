@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { BrowserContext } from "@playwright/test";
+import { overrideCapabilities } from "./capabilities";
 import {
   freePort,
   isolatedEnvironment,
@@ -90,16 +91,8 @@ export async function presentAsHosted(context: BrowserContext): Promise<void> {
   // Once per context: a worker-scoped context is handed to every test of the worker.
   if (hosted.has(context)) return;
   hosted.add(context);
-  await context.route("**/api/capabilities", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    await route.fulfill({
-      response,
-      json: {
-        ...body,
-        instance: { ...body.instance, assistantInstall: false, clientAi: true },
-        user: { ...body.user, serverAi: false },
-      },
-    });
+  await overrideCapabilities(context, {
+    instance: { assistantInstall: false, clientAi: true },
+    user: { serverAi: false },
   });
 }

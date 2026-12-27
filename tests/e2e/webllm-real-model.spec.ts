@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type APIRequestContext, type BrowserContext, chromium, type Page } from "@playwright/test";
+import { askAssistant } from "./support/assistant";
 import { seedExampleWorld } from "./support/example-world";
 import { ROOT } from "./support/python-process";
 import {
@@ -123,10 +124,7 @@ async function askAndRead(page: Page, request: APIRequestContext, worldId: strin
       new URL(response.url()).pathname === "/api/assistant/jobs" &&
       response.request().method() === "POST",
   );
-  await drawer
-    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
-    .fill("Wer kommt in dieser Welt vor?");
-  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await askAssistant(drawer, "Wer kommt in dieser Welt vor?");
   const response = await created;
   expect(response.status(), await response.text()).toBe(202);
   expect(response.request().postDataJSON().engine?.kind).not.toBe("server");

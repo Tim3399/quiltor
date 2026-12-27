@@ -1,4 +1,10 @@
 import type { Locator, Page } from "@playwright/test";
+import {
+  askAssistant,
+  mockAssistantStatus,
+  mockCompletedJob,
+  openAssistantDrawer,
+} from "./support/assistant";
 import { seedExampleWorld } from "./support/example-world";
 import { expect, test } from "./support/world-fixture";
 
@@ -8,47 +14,25 @@ test.use({ hasTouch: true });
 
 // The proposal joins Ada and Bela of the test world; the editor then picks a third figure.
 async function openAssistantWithProposal(page: Page) {
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 0 } }),
-  );
-  await page.route("**/api/assistant/jobs", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        created: true,
-        job: {
-          id: "job-mobile-proposal-editor",
-          status: "completed",
-          error: "",
-          errorType: "",
-          cancelRequested: false,
-          createdAt: "2026-10-25T12:00:00Z",
-          result: {
-            ok: true,
-            message: "Ich habe eine Beziehung zwischen Ada und Bela vorbereitet.",
-            sources: [],
-            proposals: [
-              {
-                kind: "create_relationship",
-                relationship: { from: "ada", to: "bela", label: "Vertrauen", directed: false },
-              },
-            ],
-          },
+  await mockAssistantStatus(page);
+  await mockCompletedJob(page, {
+    id: "job-mobile-proposal-editor",
+    createdAt: "2026-10-25T12:00:00Z",
+    result: {
+      message: "Ich habe eine Beziehung zwischen Ada und Bela vorbereitet.",
+      sources: [],
+      proposals: [
+        {
+          kind: "create_relationship",
+          relationship: { from: "ada", to: "bela", label: "Vertrauen", directed: false },
         },
-      },
-    }),
-  );
+      ],
+    },
+  });
   const world = await seedExampleWorld(page);
   await expect(page.getByRole("toolbar", { name: "Manuskript" })).toBeVisible();
-  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
-  const drawer =
-    (page.viewportSize()?.width || 0) < 720
-      ? page.getByRole("dialog", { name: "Lokaler Assistent" })
-      : page.getByRole("complementary", { name: "Lokaler Assistent" });
-  await drawer
-    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
-    .fill("Verbinde Ada und Bela.");
-  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  const drawer = await openAssistantDrawer(page);
+  await askAssistant(drawer, "Verbinde Ada und Bela.");
   return { drawer, third: world.text("el.iven.name") };
 }
 

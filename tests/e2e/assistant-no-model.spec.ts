@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { overrideCapabilities } from "./support/capabilities";
 import { openEditor } from "./support/lost-answers";
 import { expect, test } from "./support/world-fixture";
 
@@ -66,17 +67,9 @@ async function serve(page: Page, setting: Case) {
       (value) => localStorage.setItem("quiltor-assistant-engine", value),
       setting.stored,
     );
-  await page.route("**/api/capabilities", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    await route.fulfill({
-      response,
-      json: {
-        ...body,
-        instance: { ...body.instance, ...setting.instance },
-        user: { ...body.user, serverAi: setting.serverAi },
-      },
-    });
+  await overrideCapabilities(page, {
+    instance: setting.instance,
+    user: { serverAi: setting.serverAi },
   });
   await page.route("**/api/assistant/status*", (route) =>
     route.fulfill({
