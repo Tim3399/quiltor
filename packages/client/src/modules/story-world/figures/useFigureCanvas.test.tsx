@@ -1,9 +1,9 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, fireEvent, renderHook } from "@testing-library/react";
 import { type Edge, type ReactFlowInstance, ReactFlowProvider } from "@xyflow/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
-import type { FigureState } from "../model";
+import type { FigureNode, FigureState } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
 import { useFigureCanvas } from "./useFigureCanvas";
 
@@ -27,13 +27,19 @@ function wrapper({ children }: { children: ReactNode }) {
   );
 }
 
-function setup(onChange: (next: FigureState) => void) {
+function setup(
+  onChange: (next: FigureState) => void,
+  initialProps: { shown: FigureState; selected: FigureNode | null } = {
+    shown: state,
+    selected: null,
+  },
+) {
   return renderHook(
-    () =>
+    ({ shown, selected }) =>
       useFigureCanvas({
-        state,
+        state: shown,
         onChange,
-        selected: null,
+        selected,
         timeline: NO_MOMENTS,
         presence: NO_MOMENTS,
         activeMomentId: null,
@@ -46,7 +52,7 @@ function setup(onChange: (next: FigureState) => void) {
         onEnsureRelationshipsVisible: vi.fn(),
         onConnectionError: vi.fn(),
       }),
-    { wrapper },
+    { wrapper, initialProps },
   );
 }
 
@@ -107,5 +113,160 @@ describe("useFigureCanvas", () => {
     expect(result.current.zoomTier).toBe(tier);
     act(() => result.current.onMove({ x: 0, y: 0, zoom }));
     expect(result.current.zoomTier).toBe(tier);
+  });
+
+  describe("the ring follows the selected figure (F-393s2-1)", () => {
+    const [ada, bela] = state.nodes;
+    const ringed = (nodes: FigureFlowNode[]) =>
+      nodes.filter((node) => node.selected).map((node) => node.id);
+    /** Ada, clicked on the board: React Flow says so, and the workspace selects her. */
+    const clicked = () => {
+      const hook = setup(vi.fn());
+      act(() =>
+        hook.result.current.onNodesChange([
+          { id: "a", type: "dimensions", dimensions: { width: 200, height: 96 } },
+          { id: "a", type: "select", selected: true },
+        ]),
+      );
+      hook.rerender({ shown: state, selected: ada });
+      expect(ringed(hook.result.current.nodes)).toEqual(["a"]);
+      return hook;
+    };
+
+    it.each([1, 0.5, 0.2])("to one selected in a list, going to zoom %s", (zoom) => {
+      const { result, rerender } = clicked();
+      act(() => result.current.onMove({ x: 0, y: 0, zoom }));
+      rerender({ shown: state, selected: bela });
+      expect(ringed(result.current.nodes)).toEqual(["b"]);
+      act(() => result.current.onMove({ x: 0, y: 0, zoom: 1.2 }));
+      expect(ringed(result.current.nodes)).toEqual(["b"]);
+      rerender({ shown: state, selected: null });
+      expect(ringed(result.current.nodes)).toEqual([]);
+    });
+
+    it("and stays with its size when the document changes", () => {
+      const { result, rerender } = clicked();
+      const renamed = { ...ada, name: "Ada Lovelace" };
+      rerender({ shown: { ...state, nodes: [renamed, bela] }, selected: renamed });
+      expect(result.current.nodes[0].data.figure.name).toBe("Ada Lovelace");
+      expect(result.current.nodes[0]).toMatchObject({
+        selected: true,
+        measured: { width: 200, height: 96 },
+      });
+    });
+
+    it("to a figure that comes with the same change", () => {
+      const { result, rerender } = clicked();
+      const cleo: FigureNode = { id: "c", x: 300, y: 0, name: "Cleo", type: "person" };
+      rerender({ shown: { ...state, nodes: [...state.nodes, cleo] }, selected: cleo });
+      expect(ringed(result.current.nodes)).toEqual(["c"]);
+    });
+
+    it("and leaves cards selected together as they are", () => {
+      const { result, rerender } = clicked();
+      act(() => result.current.onNodesChange([{ id: "b", type: "select", selected: true }]));
+      rerender({ shown: state, selected: bela });
+      expect(ringed(result.current.nodes)).toEqual(["a", "b"]);
+    });
+  });
+
+  describe("a card moved with the arrow keys (T-698)", () => {
+    const moves = (id: string, x: number, y: number, dragging = false) => ({
+      id,
+      type: "position" as const,
+      position: { x, y },
+      dragging,
+    });
+    const places = (next: FigureState) => next.nodes.map(({ id, x, y }) => [id, x, y]);
+
+    it("is one change once the key is let go, however long it was held", () => {
+      const onChange = vi.fn();
+      const { result } = setup(onChange);
+      act(() => {
+        for (const x of [16, 32, 48]) {
+          fireEvent.keyDown(window, { key: "ArrowRight" });
+          result.current.onNodesChange([moves("a", x, 0)]);
+        }
+      });
+      expect(onChange).not.toHaveBeenCalled();
+      act(() => void fireEvent.keyUp(window, { key: "ArrowRight" }));
+      expect(onChange).toHaveBeenCalledOnce();
+      expect(places(onChange.mock.calls[0][0])).toEqual([
+        ["a", 48, 0],
+        ["b", 100, 0],
+      ]);
+    });
+
+    it("takes every selected card along, and waits for the last of two keys", () => {
+      const onChange = vi.fn();
+      const { result } = setup(onChange);
+      act(() => {
+        fireEvent.keyDown(window, { key: "ArrowRight" });
+        result.current.onNodesChange([moves("a", 16, 0), moves("b", 116, 0)]);
+        fireEvent.keyDown(window, { key: "ArrowDown" });
+        fireEvent.keyUp(window, { key: "ArrowRight" });
+        result.current.onNodesChange([moves("a", 16, 16), moves("b", 116, 16)]);
+      });
+      expect(onChange).not.toHaveBeenCalled();
+      act(() => void fireEvent.keyUp(window, { key: "ArrowDown" }));
+      expect(onChange).toHaveBeenCalledOnce();
+      expect(places(onChange.mock.calls[0][0])).toEqual([
+        ["a", 16, 16],
+        ["b", 116, 16],
+      ]);
+    });
+
+    it.each([
+      ["the window loses the focus", () => fireEvent.blur(window)],
+      [
+        "Command is let go, which swallows the arrow's own end",
+        () => fireEvent.keyUp(window, { key: "Meta" }),
+      ],
+    ])("is committed when %s", (_name, end) => {
+      const onChange = vi.fn();
+      const { result } = setup(onChange);
+      act(() => {
+        fireEvent.keyDown(window, { key: "ArrowUp" });
+        result.current.onNodesChange([moves("a", 0, -16)]);
+        end();
+      });
+      expect(onChange).toHaveBeenCalledOnce();
+    });
+
+    it("is committed when the board is left with the key held", () => {
+      const onChange = vi.fn();
+      const { result, unmount } = setup(onChange);
+      act(() => {
+        fireEvent.keyDown(window, { key: "ArrowUp" });
+        result.current.onNodesChange([moves("a", 0, -16)]);
+      });
+      unmount();
+      expect(onChange).toHaveBeenCalledOnce();
+    });
+
+    it("leaves the end of a drag as it was, for every card of the selection", () => {
+      const onChange = vi.fn();
+      const { result } = setup(onChange);
+      act(() => {
+        result.current.onNodesChange([moves("a", 10, 20), moves("b", 110, 20)]);
+        result.current.onNodeDragStop(dragEnd("a", 10, 20));
+      });
+      expect(onChange).toHaveBeenCalledOnce();
+      expect(places(onChange.mock.calls[0][0])).toEqual([
+        ["a", 10, 20],
+        ["b", 110, 20],
+      ]);
+    });
+
+    it("changes nothing where no card moved", () => {
+      const onChange = vi.fn();
+      const { result } = setup(onChange);
+      act(() => {
+        fireEvent.keyDown(window, { key: "ArrowRight" });
+        fireEvent.keyUp(window, { key: "ArrowRight" });
+        result.current.onNodesChange([moves("a", 16, 0, true)]);
+      });
+      expect(onChange).not.toHaveBeenCalled();
+    });
   });
 });

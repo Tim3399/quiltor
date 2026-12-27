@@ -243,8 +243,9 @@ EVENTS: dict[str, frozenset[str]] = {
     "storage.staging_swept": frozenset({"removed", "failed", "error_type"}),
     # bootstrap/map_image_sweeps.py, when opening a world removed map images nothing had used
     # for 30 days, or could not tell and kept them all: a count, the exception's type (D-781).
+    # The look for candidates runs in the request that opens the world, the rest behind it.
     "storage.map_images_removed": frozenset({"world_id", "removed"}),
-    "storage.map_images_kept": frozenset({"world_id", "error_type"}),
+    "storage.map_images_kept": frozenset({"request_id", "world_id", "error_type"}),
     # map_image_keepers.py, when the note of what keeps an image cannot be read or written: the
     # versions and backups are read instead, and nothing is removed because of it (T-631).
     "storage.map_image_note_failed": frozenset({"world_id", "error_type"}),

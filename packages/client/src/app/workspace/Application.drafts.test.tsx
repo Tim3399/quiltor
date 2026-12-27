@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Manuscript } from "../../modules/manuscript";
+import { DEFAULT_BOOK_LAYOUT, type Manuscript } from "../../modules/manuscript";
 import type { FigureState } from "../../modules/story-world";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
@@ -290,6 +290,23 @@ describe("taking a draft over", () => {
     expect(saveExpected).toHaveBeenCalledExactlyOnceWith(DRAFT, 3, [MARK], expect.any(Function));
     expect(drafts()).toEqual([{ ...before, saves: [MARK, { writer: "writer-2", seq: 1 }] }]);
     await act(async () => answer(saved));
+    await waitFor(() => expect(draftKeys()).toEqual([]));
+  });
+
+  it("takes one over whose book layout is outside the contract, with its text (T-697)", async () => {
+    const value = { ...DRAFT, bookLayout: { ...DEFAULT_BOOK_LAYOUT, widows: 6 } };
+    keepPageDraft(
+      { holder: ADA, worldId: "world-a", family: "manuscript", page: "alt" },
+      { value, baseRevision: 3 },
+      { isAlive: () => false },
+    );
+    const saveExpected = vi
+      .spyOn(quiltorClient.application.manuscript, "saveExpected")
+      .mockResolvedValue(saved);
+    renderApp();
+    await adopt();
+    await screen.findByRole("button", { name: "Entwurf" });
+    expect(body(saveExpected.mock.calls[0][0])).toBe("Entwurf");
     await waitFor(() => expect(draftKeys()).toEqual([]));
   });
 

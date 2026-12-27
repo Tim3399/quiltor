@@ -43,6 +43,7 @@ export {
   ApplicationGatewayError,
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
+  isComparisonBusy,
   MANUSCRIPT_IMPORT_MAX_BYTES,
   NetworkFailure,
   SAVE_TIMEOUT_CODE,

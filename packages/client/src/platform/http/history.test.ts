@@ -1,9 +1,10 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import chapterTimeline from "../../../../../contracts/fixtures/application-api/history/chapter-timeline.v1.json";
 import historyLog from "../../../../../contracts/fixtures/application-api/history/log.v1.json";
 import restoreRequest from "../../../../../contracts/fixtures/application-api/history/restore-request.v1.json";
 import restoreResponse from "../../../../../contracts/fixtures/application-api/history/restore-response.v1.json";
 import { response } from "../../test/response";
+import { isComparisonBusy } from "../application";
 import { createHistoryHttpGateway } from "./history";
 import { createHttpApplicationState } from "./request";
 
@@ -124,6 +125,64 @@ describe("history HTTP port", () => {
       "/api/history/diff?ref=WORK&mode=word&all=0",
       expect.objectContaining({ cache: "no-store" }),
     );
+  });
+
+  describe("while no place for a comparison is free (T-692)", () => {
+    const busy = () =>
+      response({ ok: false, error: { code: "history.comparison_busy", retryable: true } }, 503);
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it("asks again a few times, waiting longer each time", async () => {
+      const answer = { ok: true, diff: "", newFiles: [], mode: "word" };
+      const fetchMock = vi
+        .fn()
+        .mockImplementation(async () =>
+          fetchMock.mock.calls.length < 4 ? busy() : response(answer),
+        );
+      vi.stubGlobal("fetch", fetchMock);
+      const result = createHistoryHttpGateway(createHttpApplicationState()).diff();
+      for (const [wait, calls] of [
+        [0, 1],
+        [999, 1],
+        [1, 2],
+        [1999, 2],
+        [1, 3],
+        [3999, 3],
+        [1, 4],
+      ]) {
+        await vi.advanceTimersByTimeAsync(wait);
+        expect(fetchMock).toHaveBeenCalledTimes(calls);
+      }
+      await expect(result).resolves.toEqual(answer);
+    });
+
+    it("says so when it stays like that", async () => {
+      const fetchMock = vi.fn().mockImplementation(async () => busy());
+      vi.stubGlobal("fetch", fetchMock);
+      const history = createHistoryHttpGateway(createHttpApplicationState());
+      const result = expect(history.chapterComparison("HEAD", "c")).rejects.toSatisfy(
+        isComparisonBusy,
+      );
+      await vi.advanceTimersByTimeAsync(7000);
+      await result;
+      expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+
+    it("does not ask again for an answer nobody waits for any more", async () => {
+      const fetchMock = vi.fn().mockImplementation(async () => busy());
+      vi.stubGlobal("fetch", fetchMock);
+      const controller = new AbortController();
+      const history = createHistoryHttpGateway(createHttpApplicationState());
+      const result = expect(
+        history.chapterTimeline("c", { signal: controller.signal }),
+      ).rejects.toThrow();
+      await vi.advanceTimersByTimeAsync(0);
+      controller.abort();
+      await vi.advanceTimersByTimeAsync(7000);
+      await result;
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
   });
 
   // T-86 part 3: the timeline answer is checked, unlike the older history calls.

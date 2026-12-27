@@ -61,6 +61,22 @@ describe("a conversation before it is known whose it is", () => {
     expect(stored.has(WITHOUT_ACCOUNT)).toBe(false);
   });
 
+  it("names a stored send that was left before its job, and offers it again", async () => {
+    const left = { id: "offen", question: "Noch da?", applied: [], requestId: "anfrage-1" };
+    stored.set(OF_ADA, JSON.stringify([...EARLIER, left]));
+    const { result, rerender } = open();
+    rerender({ accountSub: "ada" });
+    expect(result.current.entries.map((entry) => entry.error)).toEqual([
+      "Nein.",
+      "assistantLeftBeforeAnswer",
+    ]);
+    // The key stays, so a retry fetches the job the server may already have.
+    expect(JSON.parse(stored.get(OF_ADA) ?? "[]")[1]).toMatchObject({
+      requestId: "anfrage-1",
+      error: "assistantLeftBeforeAnswer",
+    });
+  });
+
   it("joins the stored one of a server without accounts", async () => {
     stored.set(WITHOUT_ACCOUNT, JSON.stringify(EARLIER));
     const { result, rerender } = open();

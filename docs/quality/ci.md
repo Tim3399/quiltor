@@ -286,8 +286,8 @@ them: `llama_conformance` (`docs/architecture/local-ai-conformance.md`) and `pdf
 runner that keeps its restriction, and expects a PDF export to end in `sandbox_unavailable`
 without the profile and in a PDF with it.
 
-No job but `plan` reads `github.event_name`. `workflow_contract.py` checks both inputs (boolean,
-default true), the expression and that rule. `test_release.py` evaluates the expression from
+No job but `plan` reads `github.event_name`. `workflow_contract.py` checks `full_matrix` in both
+triggers (boolean, default true), the expression and that rule. `test_release.py` evaluates the expression from
 test.yml with GitHub's comparison rules for these cases:
 
 | Case                                  | Result  |
@@ -337,8 +337,8 @@ Why this cut:
   documented limit is 20 (5 macOS; the full matrix uses 4 since T-38's third macOS browser slot,
   which adds one job to each peak). The peak stays under it, as it already
   did -- see "Runner queue" for why that does not remove the occasional 20-minute wait.
-  **That no longer holds since the slots grew:** with 6 Linux, 18 Windows and 4 macOS slots plus Core
-  on two systems, the full matrix asks for about 30 jobs at once, so about ten of them wait for a runner.
+  **That no longer holds since the slots grew:** every job but the aggregator needs only `plan`, so
+  all others of the full matrix (table above) start together. Those over the limit wait for a runner.
 
 ### Tools tests on macOS and Windows
 
@@ -398,9 +398,10 @@ Run 41799087265 took 13 minutes. No job waited longer than 24 s for a runner, so
 not the limit; the longest jobs were: macOS browser slots 9 to 10.7 minutes, Linux E2E slots 9.6
 to 10 (target: about 10 minutes per full run). The free plan allows more concurrent jobs than the
 matrix used, so the slots grew and the same duration table (`tests/playwright/durations.json`)
-cuts the suites finer:
+cuts the suites finer. The table shows that step; the slots of today stand in the matrices of
+test.yml:
 
-| System  | Slots before | Slots now  | Expected tests per slot (`plan`) | Concurrent jobs of that system in full mode |
+| System  | Slots before | Slots then | Expected tests per slot (`plan`) | Concurrent jobs of that system in full mode |
 | ------- | ------------ | ---------- | -------------------------------- | ------------------------------------------- |
 | Linux   | 4            | 6          | 6.3 min (audit rules in slot 6)  | 6 + aggregator                              |
 | macOS   | 3            | 4          | 6.2 min (unit tests in slot 1)   | 4 + Core on macos-15 = **5**, the limit     |
@@ -425,7 +426,7 @@ cuts the suites finer:
   same locked packages and download nothing. A skip is red. The module's tests that can raise a
   system alert stay a manual step.
 - **Contracts that moved with it** (C-1 and the slot checks): `slot: [1, 2, 3, 4, 5, 6]`,
-  `--slots 6 --offset 6=9000`, the `-of-6` artifact names, 6 + 12 matrix expansions, the audit
+  `--slots 6 --offset 6=9000`, the `-of-6` artifact names, the number of matrix expansions, the audit
   step on `matrix.slot == 6`, and `release_preflight.py`'s coverage line.
 - **Every test exactly once** still holds per system: `test-shards.mjs plan` refuses an
   assignment that loses or repeats one, and `select` has Playwright confirm each slot's lists.
@@ -466,6 +467,8 @@ node tools/dev/test-shards.mjs update --suite design --os linux durations-run/br
 The same for `windows` (`browser-durations-windows-2025-*`) and `macos`
 (`browser-durations-macos-15-*`). `update` replaces that suite and system entirely, so renamed
 tests drop out, and writes the file sorted: the same reports give the same bytes.
+The design reports of these two systems exist only in a run that takes the design suite there: a
+push to main, or a manual run with `design_on_every_system`.
 `node tools/dev/test-shards.mjs plan --os <system> --slots <n> [--offset …] [--max-tests …]`
 prints the expected slot durations.
 
@@ -585,8 +588,8 @@ Every check that ran for a commit on main still runs for it, in the same or a me
 | Unit tests on macOS, Windows                     | 9 Product jobs, each               | Browser slot 1 per system (main); Smoke (PR)                                     | main: all; PR: smoke |
 | Product suite on macOS                           | Product on macos-15 (whole)        | Browser on macos-15 slots 1–4                                                    | main                 |
 | Design suite on macOS                            | Design on macos-15                 | Browser on macos-15 slots 1–4                                                    | main                 |
-| Product suite on Windows                         | Product on windows-2025 shards 1–8 | Browser on windows-2025 slots 1–14                                               | main                 |
-| Design suite on Windows                          | Design on windows-2025             | Browser on windows-2025 slots 1–14                                               | main                 |
+| Product suite on Windows                         | Product on windows-2025 shards 1–8 | Browser on windows-2025 slots 1–18                                               | main                 |
+| Design suite on Windows                          | Design on windows-2025             | Browser on windows-2025 slots 1–18                                               | main                 |
 | Product and design suites on macOS, Windows      | the same jobs as on main           | Smoke: visual baseline, world gate, chapter navigation, manuscript import/export | PR                   |
 
 On pull requests the product and design suites on macOS and Windows shrink to the smoke specs.
@@ -998,6 +1001,12 @@ stood in the queue in one night. It now starts
 - on a dispatch, always.
 
 A started run still looks first and ends after one small job when no picture is missing.
+
+**A push during the run.** The pictures take 3 to 7 minutes, and the branch may move meanwhile.
+`tools/ci/push-baselines.sh` then puts the picture commit on top of the new head and pushes again, at
+most three times and never with force. When the new commits changed one of the paths above, it stops
+without a push: that push has a run of its own, which makes the pictures. When the branch was
+rewritten, or holds another version of a picture, the job is red and asks for a dispatch.
 
 **A missing picture is noticed without this run.** `visual-baseline-reach` in Test compares the
 names in the spec with the files of every system, runs in every full matrix and on every pull

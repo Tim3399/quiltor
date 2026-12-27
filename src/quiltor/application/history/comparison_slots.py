@@ -1,7 +1,8 @@
 """Which comparisons with earlier versions may run (T-692).
 
 One account runs one at a time, so no account can keep another from its own. A further one waits,
-but not for ever: a waiting request holds a thread of the server.
+but not for ever: a waiting request holds a thread of the server. Of those of one account the
+newest goes first: whoever asks again no longer waits for the answer before.
 """
 
 from __future__ import annotations
@@ -59,10 +60,10 @@ class ComparisonSlots:
                 self._changed.notify_all()
 
     def _next(self) -> _Waiting | None:
-        """Of the accounts that run nothing, the one whose last turn is longest ago."""
+        """The newest of the account that runs nothing and whose last turn is longest ago."""
         if len(self._running) >= self._limit:
             return None
-        ready = (one for one in self._waiting if one.owner not in self._running)
+        ready = (one for one in reversed(self._waiting) if one.owner not in self._running)
         return min(ready, key=lambda one: self._served.get(one.owner, 0), default=None)
 
 

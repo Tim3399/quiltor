@@ -42,6 +42,24 @@ describe("ListboxSelect", () => {
     expect(screen.queryByRole("listbox", { name: "Auswahl" })).toBeNull();
   });
 
+  it("closes an open list when it becomes disabled (T-288)", () => {
+    const view = (disabled: boolean) => (
+      <ListboxSelect
+        label="Auswahl"
+        value="a"
+        options={options}
+        onChange={() => undefined}
+        disabled={disabled}
+      />
+    );
+    const { rerender } = render(view(false));
+    fireEvent.click(screen.getByRole("combobox", { name: "Auswahl" }));
+    rerender(view(true));
+    expect(screen.queryByRole("listbox")).toBeNull();
+    rerender(view(false));
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
+
   it("does not open while disabled", () => {
     render(
       <ListboxSelect

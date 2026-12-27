@@ -7,12 +7,12 @@ export interface FieldHelpProps {
   /** Accessible name of the button, which names the field it explains. */
   label: string;
   text: string;
-  /** The field this help belongs to. */
-  children: ReactNode;
+  /** The field this help belongs to. It puts the button beside its label, as its `actions`. */
+  children: (button: ReactNode) => ReactNode;
   defaultOpen?: boolean;
 }
 
-/** A "?" beside a field for specialists. Its text opens under the field, never over it. */
+/** A "?" beside the label of a field for specialists. Its text opens under it, never over it. */
 export function FieldHelp({ label, text, children, defaultOpen = false }: FieldHelpProps) {
   const [open, setOpen] = useState(defaultOpen);
   const button = useRef<HTMLButtonElement>(null);
@@ -29,16 +29,20 @@ export function FieldHelp({ label, text, children, defaultOpen = false }: FieldH
         button.current?.focus();
       }}
     >
-      <div className="ui-field-help__field">{children}</div>
-      <IconButton
-        ref={button}
-        className="ui-field-help__button"
-        label={label}
-        icon={<CircleHelp />}
-        aria-expanded={open}
-        aria-controls={textId}
-        onClick={() => setOpen((current) => !current)}
-      />
+      {children(
+        <IconButton
+          ref={button}
+          label={label}
+          icon={<CircleHelp />}
+          aria-expanded={open}
+          aria-controls={textId}
+          onClick={(event) => {
+            // WebKit gives a clicked button no focus, and Escape would then go past this box.
+            event.currentTarget.focus();
+            setOpen((current) => !current);
+          }}
+        />,
+      )}
       <div id={textId} className="ui-field-help__text" aria-live="polite">
         {open && <p>{text}</p>}
       </div>

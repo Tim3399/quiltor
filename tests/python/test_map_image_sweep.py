@@ -342,6 +342,26 @@ class MapImageSweepTests(unittest.TestCase):
         self.open_world()
         self.assertFalse(self.stored())
 
+    def test_a_failing_note_beside_the_backups_is_named_in_the_log_too(self) -> None:
+        self.save(self.image)
+        self.forget_local_backups()
+        self.save()
+        self.age()
+
+        def refuse(**_options):
+            raise PermissionError(errno.EACCES, "read-only")
+
+        unwritable = patch.object(map_image_keepers, "tempfile", SimpleNamespace(mkstemp=refuse))
+        with unwritable, patch.object(self.app.observability.logger, "event") as event:
+            self.assertEqual(self.copies_read_by_the_sweep(), 1)
+        self.assertEqual(event.mock_calls, self.note_failures("PermissionError"))
+
+        (self.location.backups / map_image_keepers.NOTE_NAME).write_text("{", encoding="utf-8")
+        self.start_again()
+        with patch.object(self.app.observability.logger, "event") as event:
+            self.assertEqual(self.copies_read_by_the_sweep(), 1)
+        self.assertEqual(event.mock_calls, self.note_failures("JSONDecodeError"))
+
     def test_a_backup_rotated_out_meanwhile_is_no_kept_copy(self) -> None:
         self.save()
         self.forget_local_backups()
