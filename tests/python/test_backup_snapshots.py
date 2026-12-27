@@ -3,6 +3,7 @@ protocol -- in particular the behaviour the History dialog depends on."""
 
 import hashlib
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -109,12 +110,12 @@ class HeldBlobTest(SnapshotStoreCase):
         digest = hashlib.sha256(payload).hexdigest()
         target = self.store._blob_path(ctx, digest)
 
-        def refuse(_staged: Path, _target: Path) -> None:
+        def refuse(_staged: object, _target: object, **_folders: int) -> None:
             if left_by_the_other is not None:
                 target.write_bytes(left_by_the_other)
             raise PermissionError(13, "Access is denied")
 
-        with patch.object(Path, "replace", autospec=True, side_effect=refuse):
+        with patch.object(os, "replace", side_effect=refuse):
             try:
                 self.assertEqual(self.store._write_blob(ctx, payload), digest)
             finally:
@@ -1003,7 +1004,7 @@ class SnapshotStoreTest(SnapshotStoreCase):
         newest = self.store.entries(ctx)[-1]
         gateway.reset_mock()
         with patch.object(
-            Path,
+            os,
             "replace",
             side_effect=OSError("C:/private/history/remote-transfer.json is locked"),
         ):

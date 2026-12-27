@@ -15,6 +15,7 @@ import _isolation  # noqa: F401
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.errors import RestoreTargetChanged
 from quiltor.infrastructure.backup import SnapshotStore
+from quiltor.infrastructure.backup.snapshots import BLOB_STAGING_PREFIX
 from quiltor.infrastructure.persistence import mirror
 from quiltor.infrastructure.persistence.adapters import worlds as adapter
 from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocumentRepository
@@ -298,18 +299,18 @@ class BlobTests(RestoreCase):
         self.write("alt")
         order: list[str] = []
         real_fsync = os.fsync
-        real_replace = Path.replace
+        real_replace = os.replace
 
         def fsync(descriptor):
             order.append("fsync")
             return real_fsync(descriptor)
 
-        def replace(path, target):
-            if "blobs" in Path(target).parts:
+        def replace(path, target, **folders):
+            if Path(path).name.startswith(BLOB_STAGING_PREFIX):
                 order.append("name")
-            return real_replace(path, target)
+            return real_replace(path, target, **folders)
 
-        with patch("os.fsync", fsync), patch.object(Path, "replace", replace):
+        with patch("os.fsync", fsync), patch.object(os, "replace", replace):
             self.version()
         names = [i for i, what in enumerate(order) if what == "name"]
         self.assertTrue(names)

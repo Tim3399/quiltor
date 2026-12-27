@@ -29,11 +29,10 @@ import os
 import re
 import sqlite3
 import stat
-import tempfile
 import threading
 import zlib
 from collections import OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PureWindowsPath
@@ -74,6 +73,7 @@ from quiltor.application.server_time import wire_time
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
 from quiltor.infrastructure.persistence.installing import install_world
 from quiltor.infrastructure.platform import system
+from quiltor.infrastructure.platform.ports import HeldDirectory
 from quiltor.infrastructure.platform.restore_staging import COPY_PREFIX, restore_staging
 
 FORMAT_VERSION = CURRENT_FORMAT_VERSION
@@ -206,21 +206,30 @@ def _assert_no_link_or_reparse(path: Path) -> None:
             raise _unsafe_destination()
 
 
-def _make_root(ctx: HistoryContext) -> None:
-    """Create the snapshot folder; no link may stand in for it, before or after.
+@contextlib.contextmanager
+def _held(folder: Path) -> Iterator[HeldDirectory]:
+    """Make `folder` and hold it to write in; no link may stand in for it, before or after.
 
-    A link put in place of a component between the checks gets nothing where the system makes
-    folders by descriptor (T-642); on Windows the folder is made by path, see the adapter.
+    A link put in place of a component between the checks gets nothing where the system holds
+    folders by descriptor (T-642, T-651); on Windows all of it goes by path, see the adapter. The
+    last check is for what was written: a link that came meanwhile hides it from every reader.
     """
 
-    _assert_no_link_or_reparse(ctx.root)
+    _assert_no_link_or_reparse(folder)
     try:
-        system.make_directories_no_follow(ctx.root)
+        with system.hold_directory_no_follow(folder) as held:
+            _assert_no_link_or_reparse(folder)
+            yield held
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENOTDIR):
             raise _unsafe_destination() from exc
         raise
-    _assert_no_link_or_reparse(ctx.root)
+    _assert_no_link_or_reparse(folder)
+
+
+def _make_root(ctx: HistoryContext) -> None:
+    with _held(ctx.root):
+        pass
 
 
 _EXTENDED_DRIVE_RE = re.compile(r"\\\\\?\\([A-Za-z]:\\.*)", re.DOTALL)
@@ -320,8 +329,8 @@ def _install_world(
     _assert_safe_tree(ctx.profiles)
 
     for destination in destinations:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        _assert_no_link_or_reparse(destination.parent)
+        with _held(destination.parent):
+            pass
 
     with restore_staging("quiltor-restore-") as directory:
         staged = Path(directory) / DATABASE_NAME
@@ -520,30 +529,17 @@ class SnapshotStore:
         # because a correctly named path exists.
         if target.exists() and self._holds_blob(ctx, digest, payload):
             return digest
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Write-then-rename so a crash cannot leave a half-written blob that its
-        # own name claims is complete content.
-        # The prefix is what the sweep of a later start knows (T-435).
-        descriptor, raw = tempfile.mkstemp(prefix=BLOB_STAGING_PREFIX, dir=target.parent)
-        staged = Path(raw)
-        try:
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(zlib.compress(payload, 6))
-                # The index entry that names this blob is durable; what it names must be first.
-                handle.flush()
-                os.fsync(handle.fileno())
+        with _held(target.parent) as shard:
             try:
-                staged.replace(target)
+                # In one step, so a crash cannot leave a half-written blob that its own name
+                # claims is complete content, and on disk before the index entry that names it.
+                # The prefix is what the sweep of a later start knows (T-435).
+                shard.put(target.name, zlib.compress(payload, 6), prefix=BLOB_STAGING_PREFIX)
             except PermissionError:
                 # Windows refuses while another process has the blob open. Named by its content,
                 # it is stored once the target holds that content, whoever wrote it.
                 if not self._holds_blob(ctx, digest, payload):
                     raise
-                staged.unlink(missing_ok=True)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                staged.unlink(missing_ok=True)
-            raise
         return digest
 
     def _holds_blob(self, ctx: HistoryContext, digest: str, payload: bytes) -> bool:
@@ -575,8 +571,8 @@ class SnapshotStore:
         """Record who named a snapshot. Written after its index entry, by the same
         caller under the same lock: an interruption in between leaves the entry
         unlabelled, and reading falls back to its stored name."""
-        path = self._labels_path(ctx)
-        with path.open("a+b") as labels:
+        _assert_contained(ctx.root, self._labels_path(ctx))
+        with _held(ctx.root) as root, root.open(LABELS_NAME, "a+b") as labels:
             labels.seek(0, os.SEEK_END)
             if labels.tell():
                 labels.seek(-1, os.SEEK_END)
@@ -689,21 +685,9 @@ class SnapshotStore:
             "format": _TRANSFER_STATUS_FORMAT,
             "transfers": records,
         }
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=ctx.root,
-            prefix=".remote-transfer-",
-            delete=False,
-        ) as handle:
-            json.dump(document, handle, ensure_ascii=False, separators=(",", ":"))
-            handle.flush()
-            os.fsync(handle.fileno())
-            staged = Path(handle.name)
-        try:
-            staged.replace(target)
-        finally:
-            staged.unlink(missing_ok=True)
+        payload = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        with _held(ctx.root) as root:
+            root.put(target.name, payload, prefix=".remote-transfer-")
 
     def entries(self, ctx: HistoryContext) -> list[dict[str, Any]]:
         path = self._index_path(ctx)
@@ -743,7 +727,7 @@ class SnapshotStore:
         """Repair an interrupted final append before durably recording another entry."""
 
         path = self._index_path(ctx)
-        with path.open("r+b" if path.exists() else "w+b") as index:
+        with _held(ctx.root) as root, root.open(path.name, "r+b") as index:
             payload = index.read()
             _, retained_bytes = self._parse_index(ctx, payload)
             index.seek(retained_bytes)
