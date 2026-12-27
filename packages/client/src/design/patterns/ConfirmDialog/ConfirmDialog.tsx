@@ -5,6 +5,8 @@ import { Button } from "../../primitives/Button";
 import "./ConfirmDialog.css";
 
 export const IRREVERSIBLE_HOLD_MS = 1500;
+/** How far past the button's edge a held pointer may tremble before the hold ends (T-512). */
+const HOLD_SLOP_PX = 12;
 
 export interface ConfirmDialogHoldLabels {
   accessible: string;
@@ -177,7 +179,17 @@ function HoldButton({
       }}
       onPointerUp={() => cancelFrom("pointer")}
       onPointerCancel={() => cancelFrom("pointer")}
-      onPointerLeave={() => cancelFrom("pointer")}
+      // The captured pointer never "leaves", so pulling away is measured (D-636).
+      onPointerMove={(event) => {
+        if (source.current !== "pointer") return;
+        const box = event.currentTarget.getBoundingClientRect();
+        const away =
+          event.clientX < box.left - HOLD_SLOP_PX ||
+          event.clientX > box.right + HOLD_SLOP_PX ||
+          event.clientY < box.top - HOLD_SLOP_PX ||
+          event.clientY > box.bottom + HOLD_SLOP_PX;
+        if (away) cancel();
+      }}
       onKeyDown={(event) => {
         if ((event.key === " " || event.key === "Enter") && !event.repeat) {
           event.preventDefault();
