@@ -1,4 +1,4 @@
-import { type MutableRefObject, useEffect, useLayoutEffect, useRef } from "react";
+import { type MutableRefObject, useLayoutEffect, useRef } from "react";
 import type { ManuscriptEditorHandle } from "./ManuscriptEditor";
 import type { Chapter } from "./model";
 import { type ChapterReplacement, throughReplacement } from "./replace";
@@ -18,12 +18,10 @@ export function useCaretThroughReplace({
   step: { places: ChapterReplacement[]; replacement: string } | null;
 }) {
   const shown = useRef<Chapter | undefined>(undefined);
-  const caret = useRef<number | null>(null);
   // Before the editor's own effect: here it still holds the text from before, and its caret.
   useLayoutEffect(() => {
     const before = shown.current;
     shown.current = current;
-    caret.current = null;
     if (!step || !before || !current || before.id !== current.id) return;
     const hits = step.places.find(({ chapterId }) => chapterId === current.id)?.hits;
     const position = editor.current?.getPosition();
@@ -32,12 +30,6 @@ export function useCaretThroughReplace({
     if (!moved) return;
     const done = hits.every(({ from, to, text }) => before.body.slice(from, to) === text);
     const seen = done ? editor.current?.lastInView(hits) : null;
-    caret.current = moved(seen ? seen.to : position.head);
+    editor.current?.placeCaretInNextText(moved(seen ? seen.to : position.head), !!seen);
   }, [current, editor, step]);
-  useEffect(() => {
-    if (caret.current === null) return;
-    const at = caret.current;
-    caret.current = null;
-    editor.current?.restorePosition({ anchor: at, head: at, focused: false });
-  });
 }
