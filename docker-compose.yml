@@ -43,7 +43,8 @@ services:
     environment:
       # Without these four the app refuses to start, and `docker compose logs quiltor`
       # names the missing ones. Not `:?` here: compose checks that for every service,
-      # and the backup endpoint alone would not start (T-686).
+      # and the backup endpoint alone would not start (T-686). It is the image that
+      # refuses, from Quiltor 3.27 on: rebuild an older one (`docker compose up -d --build`).
       QUILTOR_OIDC_REQUIRED: "1"
       QUILTOR_OIDC_ISSUER: ${QUILTOR_OIDC_ISSUER:-}
       QUILTOR_OIDC_CLIENT_ID: ${QUILTOR_OIDC_CLIENT_ID:-}
