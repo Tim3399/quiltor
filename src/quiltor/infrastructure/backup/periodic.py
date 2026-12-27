@@ -16,7 +16,7 @@ import zlib
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, get_args
+from typing import Literal, cast, get_args
 
 from quiltor.application.backup_manifest import DATABASE_NAME
 
@@ -64,7 +64,7 @@ def stopped(history: Path) -> Stopped | None:
         said = json.loads((history / STATE_NAME).read_bytes()).get("stopped")
     except (OSError, ValueError, AttributeError):
         return None
-    return said if isinstance(said, str) and said in STOPPED else None
+    return cast(Stopped, said) if isinstance(said, str) and said in STOPPED else None
 
 
 def note_stopped(history: Path, reason: Stopped | None) -> None:

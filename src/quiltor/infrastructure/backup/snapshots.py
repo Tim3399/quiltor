@@ -1310,7 +1310,11 @@ class SnapshotStore:
         # typed name, writes the same content again under it (T-233 R7).
         again = False
         unchanged = not changes and previous_entry is not None and kind != "periodic"
-        if unchanged and self._is_periodic(ctx, previous_entry["id"]):
+        if (
+            previous_entry is not None
+            and unchanged
+            and self._is_periodic(ctx, previous_entry["id"])
+        ):
             again = kind == "manual" and bool(message)
             if not again:
                 keeps: SnapshotKind = "automatic" if kind == "manual" else kind

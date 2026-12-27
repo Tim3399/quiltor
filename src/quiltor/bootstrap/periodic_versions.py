@@ -24,6 +24,7 @@ from quiltor.application.backups import WorldBackupContext
 from quiltor.application.backups.types import CopyCheck
 from quiltor.application.documents import DocumentLocation
 from quiltor.application.observability import StructuredLogger
+from quiltor.application.worlds import WorldUseCases
 from quiltor.infrastructure.backup import periodic
 from quiltor.infrastructure.backup.pruning import Version, WorldVersions, fit
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
@@ -58,7 +59,7 @@ class PeriodicVersions:
     sync_states: JsonSyncStateStore
     locks: WorldFileLocks
     lock: AbstractContextManager[object]
-    worlds: Callable[[], object]
+    worlds: Callable[[], WorldUseCases]
     logger: StructuredLogger
     check_copy: Callable[[Path], CopyCheck]
     #: The bytes an account's automatic versions may take on a hosted server, 0 for none; None

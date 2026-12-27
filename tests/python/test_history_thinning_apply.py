@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from quiltor.infrastructure.backup.snapshots import _manifest_digests
 from quiltor.infrastructure.persistence import staging_sweep
 from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.infrastructure.persistence.world_locks import (
@@ -43,9 +44,9 @@ class ApplyTests(SnapshotStoreCase):
 
     def _named(self):
         return {
-            record["sha256"]
+            digest
             for entry in self.store.entries(self.ctx)
-            for record in entry["files"].values()
+            for digest in _manifest_digests(entry, self.ctx.root.name).values()
         }
 
     def _apply(self, *gone):

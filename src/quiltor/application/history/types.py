@@ -72,7 +72,7 @@ class ChapterTimelineInputs:
     labels: dict[str, SnapshotKind]
     next: str | None
     #: The parent of each version that was thinned out.
-    pruned: dict[str, str] = field(default_factory=dict)
+    pruned: dict[str, str] = field(default_factory=dict[str, str])
 
 
 @dataclass(frozen=True)

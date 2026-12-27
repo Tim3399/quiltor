@@ -6,6 +6,7 @@ import unittest
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backup_manifest import SnapshotKind
 from quiltor.application.history import HistoryRevisionNotFound
 from tests.python.test_backup_snapshots import SnapshotStoreCase
 
@@ -15,7 +16,7 @@ class PrunedReadingTests(SnapshotStoreCase):
         super().setUp()
         self.ctx = self._world("w1")
 
-    def _version(self, text, kind="manual", message=None):
+    def _version(self, text, kind: SnapshotKind = "manual", message=None):
         self._write_chapter_row(self.ctx, "c", "Kapitel", text, 0)
         self._write(self.ctx, f"# Kapitel\n\n{text}")
         self.store.commit(self.ctx, text if message is None else message, False, kind=kind)
@@ -53,7 +54,9 @@ class PrunedReadingTests(SnapshotStoreCase):
         versions = [self._version(text, message="") for text in ("eins", "zwei", "drei")]
         self._prune(versions[1])
         newest = self.store.history(self.ctx)[0]
-        self.assertEqual(["Kapitel"], newest["changes"]["chapters"])
+        changes = newest.get("changes")
+        assert changes is not None
+        self.assertEqual(["Kapitel"], changes["chapters"])
 
     def test_a_page_asked_from_a_thinned_version_goes_on_from_the_next(self):
         first, middle, _ = [self._version(text) for text in ("eins", "zwei", "drei")]

@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import json
 import unittest
+from typing import cast
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backup_manifest import SnapshotKind
+from quiltor.application.synchronization.types import SavedSync
 from quiltor.infrastructure.backup.sync_state import JsonSyncStateStore, UnreadableSyncState
 from tests.python.test_backup_snapshots import SnapshotStoreCase
 
@@ -17,7 +20,7 @@ class _Case(SnapshotStoreCase):
         super().setUp()
         self.ctx = self._world("w1")
 
-    def _version(self, text, kind="periodic"):
+    def _version(self, text, kind: SnapshotKind = "periodic"):
         self._write(self.ctx, text)
         self.store.commit(self.ctx, text, False, kind=kind)
         return self.store.entries(self.ctx)[-1]["id"]
@@ -86,18 +89,25 @@ class ProtectionTests(_Case):
             "w1",
             "https://backup.example",
             "owner",
-            {
-                "baseSnapshotId": "base",
-                "pending": {"snapshotId": "pending"},
-                "pendingPull": {"snapshotId": "pull", "safetySnapshotId": "safety"},
-            },
+            cast(
+                SavedSync,
+                {
+                    "baseSnapshotId": "base",
+                    "pending": {"snapshotId": "pending"},
+                    "pendingPull": {"snapshotId": "pull", "safetySnapshotId": "safety"},
+                },
+            ),
         )
-        states.save("w2", "https://backup.example", "owner", {"baseSnapshotId": "other"})
+        states.save(
+            "w2", "https://backup.example", "owner", cast(SavedSync, {"baseSnapshotId": "other"})
+        )
         self.assertEqual({"base", "pending", "pull", "safety"}, states.referenced_versions("w1"))
 
     def test_a_sync_state_that_cannot_be_read_names_itself_for_every_world(self):
         states = JsonSyncStateStore(self.root / "synchronization")
-        states.save("w2", "https://backup.example", "owner", {"baseSnapshotId": "other"})
+        states.save(
+            "w2", "https://backup.example", "owner", cast(SavedSync, {"baseSnapshotId": "other"})
+        )
         for content in ("{", "[]", '{"worldId": "w2"}'):
             with self.subTest(content=content):
                 (states.root / "broken.json").write_text(content, encoding="utf-8")
@@ -106,7 +116,7 @@ class ProtectionTests(_Case):
 
 
 class PromotionTests(_Case):
-    def _keep(self, message="", kind="manual"):
+    def _keep(self, message="", kind: SnapshotKind = "manual"):
         return self.store.commit(self.ctx, message, False, kind=kind)
 
     def test_keep_version_without_a_name_keeps_the_automatic_one(self):

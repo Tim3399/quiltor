@@ -46,7 +46,9 @@ class _Case(_World, unittest.TestCase):
     def _start(self) -> None:
         self.server = _Server(self.data)
         self.app = self.server.application
-        self.worker = self.app.periodic_versions
+        worker = self.app.periodic_versions
+        assert worker is not None
+        self.worker = worker
         self.worker.now = lambda: self.clock
         self.store = self.worker.store
 
