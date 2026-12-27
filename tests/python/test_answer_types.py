@@ -22,6 +22,8 @@ from typing import (
     is_typeddict,
 )
 
+import _isolation  # noqa: F401
+
 from quiltor.application import backup_manifest, manuscript_export
 from quiltor.application.backups import types as backups
 from quiltor.application.history import types as history

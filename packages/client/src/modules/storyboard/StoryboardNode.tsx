@@ -7,10 +7,10 @@ import { cardKindClassName, GRAPH_CONNECTION_HANDLES } from "../graph";
 import { NoteEditor, titleHeadingLines } from "../notes";
 import type { StoryboardBoardNode, StoryboardReferenceNode } from "./model";
 import {
+  isGrowingCard,
   STORYBOARD_NODE_SIZES,
   type StoryboardFlowNode,
   type StoryboardFlowNodeData,
-  isGrowingCard,
 } from "./storyboardCanvasModel";
 import "./StoryboardNode.css";
 

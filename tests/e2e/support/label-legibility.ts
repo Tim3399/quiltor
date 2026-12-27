@@ -5,7 +5,7 @@ import type { Page } from "@playwright/test";
  * as shortened: the whole text is its own tooltip, or that of the element around it. A select or
  * a tab is never one of them.
  */
-export const SHORTENED_ON_PURPOSE: readonly { selector: string; reason: string }[] = [
+const SHORTENED_ON_PURPOSE: readonly { selector: string; reason: string }[] = [
   {
     selector: ".story-node .node-name",
     reason: "a card of a figure or place has no room for a long name (T-124)",
