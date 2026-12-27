@@ -5,7 +5,6 @@ import json
 import os
 import re
 import tempfile
-import threading
 import time
 import unittest
 import urllib.parse
@@ -36,6 +35,7 @@ from quiltor.modules.identity.service import DEFAULT_PREMIUM_ROLE, LocalIdentity
 from tests.python import late_body
 from tests.python.narrowing import present
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.test_assistant_jobs import (
     FakeInteractionLogger,
     FakeWorldAccess,
@@ -135,10 +135,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
 
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_serving = serve(self.httpd)
 
     def close_before_teardown(self, close) -> None:
         """Run `close` at the start of tearDown, ahead of the temp directory's removal.
@@ -150,9 +147,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
     def tearDown(self):
         while self._close_first:
             self._close_first.pop()()
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_serving()
         self.discover_patch.stop()
         self.auth.clear()
         self.application.close()
@@ -1049,15 +1044,10 @@ class LocalIdentityServerTest(unittest.TestCase):
 
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_serving = serve(self.httpd)
 
     def tearDown(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_serving()
         _sessions(self.application).clear()
         self.application.close()
         self.environment_patch.stop()
