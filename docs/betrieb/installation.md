@@ -368,6 +368,12 @@ leeren (im Papierkorb „Endgültig löschen“). Eine gelöschte Welt zählt im
 endgültig, und mit ihr ihre Sicherungen, Spiegel-Ordner und alle gespeicherten Versionen.
 Einzelne alte Versionen lassen sich nicht entfernen.
 
+Ebenfalls nur gehostet: Ist auf dem Datenträger weniger frei als `QUILTOR_MIN_FREE_BYTES`,
+antwortet Quiltor auf eine neue Welt, einen neuen Assistenten-Auftrag, ein Kartenbild und
+„Version festhalten“ mit `503 server.storage_low`. Speichern geht weiter. Vorschauen der
+Beispielwelt zählen beim Speicher eines Kontos mit; bei den Welten zählen sie, sobald sie zur
+eigenen Welt werden.
+
 ### Content Security Policy (ab 3.26)
 
 Jede Seite trägt eine Content Security Policy und `X-Frame-Options: DENY`. Den Modus wählt
