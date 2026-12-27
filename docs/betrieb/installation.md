@@ -395,11 +395,11 @@ eigenen Welt werden.
 Jede Seite trägt eine Content Security Policy und `X-Frame-Options: DENY`. Den Modus wählt
 `QUILTOR_CSP`:
 
-| Betriebsart                                 | Standard      | Ausweg                                                 |
-| ------------------------------------------- | ------------- | ------------------------------------------------------ |
-| Gehostet (mit Keycloak)                     | `enforce`     | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
-| Web ohne Keycloak (lokal, selbst betrieben) | `enforce`     | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
-| Desktop-App                                 | `report-only` | –                                                      |
+| Betriebsart                                 | Standard  | Ausweg                                                 |
+| ------------------------------------------- | --------- | ------------------------------------------------------ |
+| Gehostet (mit Keycloak)                     | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
+| Web ohne Keycloak (lokal, selbst betrieben) | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
+| Desktop-App (ab 3.27)                       | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
 
 - `enforce` blockiert, was die Policy nicht erlaubt. `report-only` meldet es nur in der
   Browser-Konsole. Das ist ein Ausweg, solange du ein Problem meldest, keine Einstellung auf

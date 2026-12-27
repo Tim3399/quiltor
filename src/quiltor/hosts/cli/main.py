@@ -90,10 +90,7 @@ KNOWN_KEYS: dict[str, str] = {
     "QUILTOR_ASSISTANT_CLIENT_JOBS": (
         "How many assistant jobs on the user's own AI run at once on this server, 1-64. Default: 8."
     ),
-    "QUILTOR_CSP": (
-        "Content-Security-Policy mode: enforce, report-only or off. Default: enforce, "
-        "report-only on the desktop app."
-    ),
+    "QUILTOR_CSP": ("Content-Security-Policy mode: enforce, report-only or off. Default: enforce."),
     "QUILTOR_CSP_CONNECT_EXTRA": (
         "Extra https:// origins the page may connect to, space-separated, no path, no wildcard "
         "(e.g. a changed model host)."

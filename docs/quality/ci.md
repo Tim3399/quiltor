@@ -421,11 +421,11 @@ test.yml:
   the content policy, the client's side of the bridge, the book's pagination, `package-lock.json`,
   the bridge's test module); `dist/` alone does not
   select it. The book PDF, in A5, must come out with one page for each sheet of the book on every
-  system, macOS included since T-277. Every start runs under the enforced content policy, also
-  where the app's default is still `report-only`: whatever a page asks for that the policy refuses
-  is reported to the smoke and is red, the page of the printed book included. A second policy that
-  only reports shows that reports arrive (`tests/desktop/window_policy.py`). Not judged: whether a
-  system reports from a worker; there the start of a WebAssembly module in the worker is the proof.
+  system, macOS included since T-277. Every start runs under the content policy as the app ships
+  it, enforced: whatever a page asks for that the policy refuses is reported to the smoke and is
+  red, the page of the printed book included. A second policy that only reports shows that reports
+  arrive (`tests/desktop/window_policy.py`). Not judged: whether a system reports from a worker;
+  there the start of a WebAssembly module in the worker is the proof.
 - **The real WKWebView prints run there too, on macOS** (T-616): three tests of
   `test_wkwebview_concurrent_prints.py` that every other run skips for want of pyobjc. They use the
   same locked packages and download nothing. A skip is red. The module's tests that can raise a
