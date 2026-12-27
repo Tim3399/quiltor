@@ -14,11 +14,13 @@ export type ModelState =
    * at the end of a wait whose absence is not over (T-433). Kept until the phase changes.
    */
   | { phase: "cached"; quiet?: boolean }
-  | { phase: "downloading"; progress: number }
+  /** `onDevice`: the model lies there and is only being loaded. */
+  | { phase: "downloading"; progress: number; onDevice?: boolean }
   | { phase: "ready" }
   /** The GPU is away after a reset; a ticket waits for it before loading again (T-433). */
   | { phase: "waiting"; again: boolean }
-  | { phase: "error"; message: string };
+  /** `onDevice`: it was the load of a model that lies there, which may be tried again. */
+  | { phase: "error"; message: string; onDevice?: boolean };
 
 /** The message of a load given up because it did not answer; the author gets words for it. */
 export const LOAD_SILENT = "the model load did not answer";
@@ -51,6 +53,15 @@ export const REMOVE_LIMIT_MS = 60_000;
 
 /** Why a load ends that the author's removal of the model overtook. */
 const REMOVED = "model not loaded";
+
+/**
+ * No model on this device: not downloaded, or its download runs or failed. A model that lies
+ * there and whose load runs or failed can be asked: the request loads it, or tries again (T-288).
+ */
+export function lacksModel(state: ModelState): boolean {
+  if (state.phase === "absent") return true;
+  return (state.phase === "downloading" || state.phase === "error") && !state.onDevice;
+}
 
 type StorageLike = { persist?: () => Promise<boolean> };
 
@@ -120,18 +131,20 @@ export function createModelStore(
     return own;
   };
 
-  const load = () => {
+  /** `cached`: the caller has just found the model on this device. */
+  const load = (cached = false) => {
     if (loading) return loading.engine;
     moves += 1;
     const given = new AbortController();
     const run = async () => {
       // Also while it waits: the author sees the click, and no button offers a second one.
-      set({ phase: "downloading", progress: 0 });
+      let onDevice = cached;
+      const here = () => (onDevice ? { onDevice: true } : {});
+      set({ phase: "downloading", progress: 0, ...here() });
       if (ending) await ending;
       given.signal.throwIfAborted();
       askToPersist();
       let silence: ReturnType<typeof setTimeout> | undefined;
-      let onDevice = false;
       let over = false;
       const alive = () => {
         clearTimeout(silence);
@@ -143,7 +156,10 @@ export function createModelStore(
       };
       alive();
       const nowOnDevice = () => {
+        const news = !onDevice;
         onDevice = true;
+        if (news && !over && !given.signal.aborted && state.phase === "downloading")
+          set({ ...state, ...here() });
         alive();
       };
       void runtime.isCached().then(
@@ -155,7 +171,7 @@ export function createModelStore(
           () =>
             runtime.load(({ progress }) => {
               if (given.signal.aborted) return;
-              set({ phase: "downloading", progress });
+              set({ phase: "downloading", progress, ...here() });
               if (progress >= 1) nowOnDevice();
               else alive();
             }, given.signal),
@@ -167,7 +183,7 @@ export function createModelStore(
         // After a removal the phase is no longer this load's to tell.
         if (loading?.given === given) {
           loading = null;
-          set({ phase: "error", message: message(error) });
+          set({ phase: "error", message: message(error), ...here() });
         }
         throw error;
       } finally {
@@ -209,7 +225,7 @@ export function createModelStore(
         }
         const asked = moves;
         const cached = await runtime.isCached();
-        if (asked === moves) return cached ? load() : null;
+        if (asked === moves) return cached ? load(true) : null;
       }
     },
     async discard(engine) {

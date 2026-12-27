@@ -135,7 +135,9 @@ for (const { name, limits, notice } of [
   });
 }
 
-test("enough of everything: the download is offered and nothing is held back", async ({ page }) => {
+test("enough of everything: the download is offered, and sending waits for it", async ({
+  page,
+}) => {
   await adapter(page, ENOUGH);
   await hosted(page, true);
   // world: reads no world content, an empty world is enough.
@@ -143,7 +145,8 @@ test("enough of everything: the download is offered and nothing is held back", a
   await page.goto(`/?world=${world.id}`);
   const drawer = await openAssistant(page);
   await expect(drawer.getByRole("button", { name: "Modell herunterladen" })).toBeVisible();
-  await expect(drawer.getByPlaceholder(COMPOSER)).toBeEnabled();
+  // No model on this device yet (T-288).
+  await expect(drawer.getByPlaceholder(COMPOSER)).toBeDisabled();
   await expect(drawer.getByText(TOO_LITTLE_MEMORY)).toHaveCount(0);
 });
 
@@ -224,7 +227,8 @@ test("a page killed while the model loaded: the next one says so and waits for a
   const drawer = await openAssistant(next);
   await expect(drawer.getByText(INTERRUPTED_MODEL)).toBeVisible();
   await expect(drawer.getByText(INTERRUPTED_REQUEST)).toBeVisible();
-  await expect(drawer.getByRole("button", { name: "Erneut versuchen" })).toBeEnabled();
+  // The load never finished, so there is no model to ask yet (T-288).
+  await expect(drawer.getByRole("button", { name: "Erneut versuchen" })).toBeDisabled();
   await shoot(drawer, testInfo, "interrupted");
   expect(answers).toHaveLength(1);
   expect(answers[0].error).toEqual({ code: "engine_unavailable", detail: "page ended at work" });
