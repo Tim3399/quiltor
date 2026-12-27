@@ -142,6 +142,7 @@ test("From the palette the bar keeps the selected word, and the caret its place"
   for (let step = 0; step < 9; step += 1) await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Shift+ArrowLeft");
   await page.keyboard.press("Shift+ArrowLeft");
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("rn");
   await page.keyboard.press("ControlOrMeta+k");
   await page.getByLabel("Suchbegriff").fill("ersetzen");
   await page.keyboard.press("Enter");
@@ -156,6 +157,36 @@ test("From the palette the bar keeps the selected word, and the caret its place"
   await expect
     .poll(async () => (await saved(page, world.id)).body)
     .toBe(BODY.replace("Kern", "Kernx"));
+});
+
+test("A redraw while the palette loads does not widen the selected word", async ({ page }) => {
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  await page.route(/\/assets\/SearchDialog-[^/]*\.js/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await seedManuscriptWorld(page, "Neu gezeichnet", BOOK);
+  await text(page).click();
+  await page.keyboard.press("ControlOrMeta+Home");
+  for (let step = 0; step < 9; step += 1) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("rn");
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(text(page)).not.toBeFocused();
+  // What a hint does that arrives now: its redraw moves one end to the start of the text.
+  await page.evaluate(() => {
+    const line = document.querySelector('[aria-label="Kapiteltext"] .cm-line');
+    if (line) document.getSelection()?.extend(line, 0);
+  });
+  arrive();
+  await page.getByLabel("Suchbegriff").fill("ersetzen");
+  await page.keyboard.press("Enter");
+  await expect(searchField(page)).toBeFocused();
+  await expect(searchField(page)).toHaveValue("rn");
 });
 
 for (const [dialog, keys, opened] of [
