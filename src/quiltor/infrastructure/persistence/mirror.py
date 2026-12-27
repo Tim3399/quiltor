@@ -340,8 +340,16 @@ def mirrors_adopted(directory: Path) -> bool:
 
 
 def is_remembered(directory: Path, name: str) -> bool:
-    """Whether the ledger of this folder names the file as one Quiltor wrote."""
-    return same_name(name) in {same_name(known) for known in _remembered(directory) or {}}
+    """Whether the file counts as one Quiltor wrote.
+
+    The ledger says so. A folder without one (a world not saved since v3.26.2) is judged by
+    the name, so a mirror is not taken for the author's file. A mirror the first run could not
+    read stays out of the ledger and counts as the author's: nothing tells the two apart.
+    """
+    ledger = _remembered(directory)
+    if ledger is None:
+        return bool(MIRROR_RE.match(name))
+    return same_name(name) in {same_name(known) for known in ledger}
 
 
 def adopt(directory: Path, files: Mapping[str, str]) -> None:
