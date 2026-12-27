@@ -33,6 +33,8 @@ export interface WritingAidInspectorProps {
   grammarIssues: WritingIssue[];
   selectedIssue: WritingIssue | null;
   grammarPhase: GrammarPhase;
+  /** Whether the shown text is the one the last check answered for. */
+  grammarChecked: boolean;
   /** What failed, shown while `grammarPhase` is "error". */
   grammarError: string;
   ambiguousMentions: AmbiguousMention[];
