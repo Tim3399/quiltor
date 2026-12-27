@@ -28,11 +28,10 @@ import os
 import re
 import sqlite3
 import stat
-import tempfile
 import threading
 import zlib
 from collections import Counter, OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PureWindowsPath
@@ -64,6 +63,7 @@ from quiltor.application.backups import (
     RemoteBackupGateway,
 )
 from quiltor.application.backups import WorldBackupContext as BackupContext
+from quiltor.application.backups.errors import BackupServerAnswer, BackupServerFailed
 from quiltor.application.backups.ports import SnapshotKind
 from quiltor.application.backups.types import CopyCheck
 from quiltor.application.errors import ApplicationGatewayError, WorldDamaged
@@ -79,6 +79,7 @@ from quiltor.application.history.types import (
 from quiltor.application.observability import StructuredLogger
 from quiltor.application.place_maps import KeptCopyUnreadable
 from quiltor.application.server_time import wire_time
+from quiltor.application.synchronization.errors import SyncGatewayFailure
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
 from quiltor.infrastructure.backup.comparison import (
     LineComparison,
@@ -91,6 +92,7 @@ from quiltor.infrastructure.persistence.mirror import is_remembered
 from quiltor.infrastructure.persistence.mirror_adoption import bring_over_refused
 from quiltor.infrastructure.persistence.sqlite.map_image_references import ids_in_copy
 from quiltor.infrastructure.platform import system
+from quiltor.infrastructure.platform.ports import HeldDirectory
 from quiltor.infrastructure.platform.restore_staging import COPY_PREFIX, restore_staging
 
 FORMAT_VERSION = CURRENT_FORMAT_VERSION
@@ -115,8 +117,8 @@ _MAX_LABEL_LINE_BYTES = 1024
 BEFORE_RESTORE_MESSAGE = "Before restore"
 
 # The names the server writes itself. Read only for snapshots without a label:
-# those written before 3.25, restored from an endpoint, or whose label append was
-# interrupted.
+# those written before 3.25, restored from an endpoint that holds no "manual" label
+# for them (D-814), or whose label append was interrupted.
 _GENERATED_MESSAGES: tuple[tuple[re.Pattern[str], SnapshotKind], ...] = (
     (re.compile(r"Writing backup \d{4}-\d{2}-\d{2} \d{2}:\d{2}"), "automatic"),
     (re.compile(r'(?:Chapter|Profile) ".*" edited', re.DOTALL), "changes"),
@@ -139,6 +141,11 @@ def message_kind(message: str) -> SnapshotKind:
         if pattern.fullmatch(message):
             return kind
     return "manual"
+
+
+def _named_over(entry: dict[str, Any]) -> bool:
+    """Whether a "manual" label of this version says more than its name does."""
+    return message_kind(str(entry.get("message", ""))) != "manual"
 
 
 # Word-diff tokens: runs of non-space, single newlines, and runs of blanks kept
@@ -222,21 +229,30 @@ def _assert_no_link_or_reparse(path: Path) -> None:
             raise _unsafe_destination()
 
 
-def _make_root(ctx: HistoryContext) -> None:
-    """Create the snapshot folder; no link may stand in for it, before or after.
+@contextlib.contextmanager
+def _held(folder: Path) -> Iterator[HeldDirectory]:
+    """Make `folder` and hold it to write in; no link may stand in for it, before or after.
 
-    A link put in place of a component between the checks gets nothing where the system makes
-    folders by descriptor (T-642); on Windows the folder is made by path, see the adapter.
+    A link put in place of a component between the checks gets nothing where the system holds
+    folders by descriptor (T-642, T-651); on Windows all of it goes by path, see the adapter. The
+    last check is for what was written: a link that came meanwhile hides it from every reader.
     """
 
-    _assert_no_link_or_reparse(ctx.root)
+    _assert_no_link_or_reparse(folder)
     try:
-        system.make_directories_no_follow(ctx.root)
+        with system.hold_directory_no_follow(folder) as held:
+            _assert_no_link_or_reparse(folder)
+            yield held
     except OSError as exc:
         if exc.errno in (errno.ELOOP, errno.ENOTDIR):
             raise _unsafe_destination() from exc
         raise
-    _assert_no_link_or_reparse(ctx.root)
+    _assert_no_link_or_reparse(folder)
+
+
+def _make_root(ctx: HistoryContext) -> None:
+    with _held(ctx.root):
+        pass
 
 
 _EXTENDED_DRIVE_RE = re.compile(r"\\\\\?\\([A-Za-z]:\\.*)", re.DOTALL)
@@ -336,8 +352,8 @@ def _install_world(
     _assert_safe_tree(ctx.profiles)
 
     for destination in destinations:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        _assert_no_link_or_reparse(destination.parent)
+        with _held(destination.parent):
+            pass
 
     with restore_staging("quiltor-restore-") as directory:
         staged = Path(directory) / DATABASE_NAME
@@ -445,6 +461,8 @@ class SnapshotStore:
         self._structured_logger = structured_logger
         self._check_copy = check_copy
         self._is_damage = is_damage
+        #: (endpoint, world, version) whose label the endpoint answered for (_send_labels)
+        self._labels_answered: set[tuple[str, str, str]] = set()
         # Tests hand in a clock to give snapshots distinct dates; the server never does.
         self._now = now
         # What a chapter looked like in one snapshot, by (snapshot id, chapter id). A
@@ -497,30 +515,17 @@ class SnapshotStore:
         # because a correctly named path exists.
         if target.exists() and self._holds_blob(ctx, digest, payload):
             return digest
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Write-then-rename so a crash cannot leave a half-written blob that its
-        # own name claims is complete content.
-        # The prefix is what the sweep of a later start knows (T-435).
-        descriptor, raw = tempfile.mkstemp(prefix=BLOB_STAGING_PREFIX, dir=target.parent)
-        staged = Path(raw)
-        try:
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(zlib.compress(payload, 6))
-                # The index entry that names this blob is durable; what it names must be first.
-                handle.flush()
-                os.fsync(handle.fileno())
+        with _held(target.parent) as shard:
             try:
-                staged.replace(target)
+                # In one step, so a crash cannot leave a half-written blob that its own name
+                # claims is complete content, and on disk before the index entry that names it.
+                # The prefix is what the sweep of a later start knows (T-435).
+                shard.put(target.name, zlib.compress(payload, 6), prefix=BLOB_STAGING_PREFIX)
             except PermissionError:
                 # Windows refuses while another process has the blob open. Named by its content,
                 # it is stored once the target holds that content, whoever wrote it.
                 if not self._holds_blob(ctx, digest, payload):
                     raise
-                staged.unlink(missing_ok=True)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                staged.unlink(missing_ok=True)
-            raise
         return digest
 
     def _holds_blob(self, ctx: HistoryContext, digest: str, payload: bytes) -> bool:
@@ -552,8 +557,8 @@ class SnapshotStore:
         """Record who named a snapshot. Written after its index entry, by the same
         caller under the same lock: an interruption in between leaves the entry
         unlabelled, and reading falls back to its stored name."""
-        path = self._labels_path(ctx)
-        with path.open("a+b") as labels:
+        _assert_contained(ctx.root, self._labels_path(ctx))
+        with _held(ctx.root) as root, root.open(LABELS_NAME, "a+b") as labels:
             labels.seek(0, os.SEEK_END)
             if labels.tell():
                 labels.seek(-1, os.SEEK_END)
@@ -666,21 +671,9 @@ class SnapshotStore:
             "format": _TRANSFER_STATUS_FORMAT,
             "transfers": records,
         }
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=ctx.root,
-            prefix=".remote-transfer-",
-            delete=False,
-        ) as handle:
-            json.dump(document, handle, ensure_ascii=False, separators=(",", ":"))
-            handle.flush()
-            os.fsync(handle.fileno())
-            staged = Path(handle.name)
-        try:
-            staged.replace(target)
-        finally:
-            staged.unlink(missing_ok=True)
+        payload = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        with _held(ctx.root) as root:
+            root.put(target.name, payload, prefix=".remote-transfer-")
 
     def entries(self, ctx: HistoryContext) -> list[dict[str, Any]]:
         path = self._index_path(ctx)
@@ -725,7 +718,7 @@ class SnapshotStore:
         """Repair an interrupted final append before durably recording another entry."""
 
         path = self._index_path(ctx)
-        with path.open("r+b" if path.exists() else "w+b") as index:
+        with _held(ctx.root) as root, root.open(path.name, "r+b") as index:
             payload = index.read()
             # `parsed` spares parsing the index again, as long as nobody wrote to it since.
             if parsed is not None and parsed[0] == payload:
@@ -1070,11 +1063,56 @@ class SnapshotStore:
             )
         except Exception as exc:
             raise BackupGatewayError(params=params) from exc
+        self._send_labels(ctx, entry["id"], authorization)
         try:
             self._record_successful_transfer(ctx, entry["id"])
         except (BackupContractError, OSError):
             return "backup.transfer_status_failed"
         return None
+
+    def _send_labels(
+        self, ctx: BackupContext, pushed: str, authorization: BackupAuthorization
+    ) -> None:
+        """Send the labels that say more than the stored name (D-814): "manual" over a name that
+        reads like a generated one. Best effort, the versions are up without them. Every push of
+        the world takes along those still outstanding, also of versions pushed by a Quiltor
+        without labels: the one just pushed, and each other one until the endpoint has answered
+        for it once in this process. An endpoint that cannot be reached is asked again next time.
+        The gateway logs what does not travel.
+        """
+        if self._remote_gateway is None:
+            return
+        try:
+            labels = self._labels(ctx)
+            due = [
+                entry["id"]
+                for entry in self.entries(ctx)
+                if labels.get(entry["id"]) == "manual" and _named_over(entry)
+            ]
+        except (OSError, BackupContractError):
+            return
+        for snapshot_id in reversed(due):
+            key = (ctx.endpoint_url, ctx.root.name, snapshot_id)
+            if snapshot_id != pushed and key in self._labels_answered:
+                continue
+            try:
+                self._remote_gateway.put_label(ctx, snapshot_id, "manual", authorization)
+            except SyncGatewayFailure:
+                return  # not reached: no use in trying the others, each could wait 15 s
+            except (BackupServerAnswer, BackupServerFailed, BackupContractError):
+                pass  # no place for labels, or this version was never pushed
+            self._labels_answered.add(key)
+
+    def adopt_label(self, ctx: BackupContext, entry: dict[str, Any], kind: str) -> None:
+        """Take over what another device recorded: only that a person typed a name which reads
+        like a generated one (D-814). Every generated kind is read from the name itself, so no
+        word from an endpoint can hide a typed name or let a version be pruned. This device's
+        own label stays."""
+        if kind != "manual" or not _named_over(entry):
+            return
+        with contextlib.suppress(OSError):  # words the display only, the restore is done
+            if entry["id"] not in self._labels(ctx):
+                self._append_label(ctx, entry["id"], "manual")
 
     def upload(
         self,

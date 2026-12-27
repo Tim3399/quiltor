@@ -75,9 +75,12 @@ def local_backups(handler, request: Request, app) -> None:
 @get("/api/backups/location", world=True)
 def storage_location(handler, request: Request, app) -> None:
     with app.lock:
-        handler.send_json(
-            {"ok": True, "storage": app.backups.storage_location(request.world.document_location)}
-        )
+        storage = app.backups.storage_location(request.world.document_location)
+    if app.hosted:
+        # The server's own folders are its operator's business (S268-10). Empty rather than
+        # absent: the client of an earlier version refuses an answer without the fields.
+        storage = {**storage, "databasePath": "", "backupDirectory": ""}
+    handler.send_json({"ok": True, "storage": storage})
 
 
 @get("/api/backups/preview", world=True)

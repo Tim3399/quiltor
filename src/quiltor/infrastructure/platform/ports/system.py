@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Literal, Protocol, runtime_checkable
+from typing import BinaryIO, Literal, Protocol, runtime_checkable
 
 from quiltor.infrastructure.platform.ports.directories import AppDirectories
 from quiltor.infrastructure.platform.ports.process_locks import ProcessLocks
@@ -11,6 +12,21 @@ from quiltor.infrastructure.platform.ports.process_locks import ProcessLocks
 # Who stands behind a refused open: another program holding the file, the rights to it (or it is
 # not there), or nobody any more.
 Refusal = Literal["holder", "rights", "nobody"]
+
+
+class HeldDirectory(Protocol):
+    """A folder that stays the one that was looked at while files are written in it."""
+
+    def open(self, name: str, mode: Literal["r+b", "a+b"]) -> BinaryIO:
+        """The file `name` in it, to read and write; an empty one is made where there is none."""
+        ...
+
+    def put(self, name: str, payload: bytes, *, prefix: str) -> None:
+        """Make `payload` the content of `name` in one step, on disk before it gets the name.
+
+        `prefix` names the file it is written to first, which is gone again if this fails.
+        """
+        ...
 
 
 @runtime_checkable
@@ -45,11 +61,12 @@ class SystemAdapter(Protocol):
 
     def machine_arch(self) -> str: ...
 
-    def make_directories_no_follow(self, path: Path) -> None:
-        """Make `path` and its missing parents.
+    def hold_directory_no_follow(self, path: Path) -> AbstractContextManager[HeldDirectory]:
+        """Make `path` and its missing parents, and hold it to write in.
 
         Where `MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS`, a link at any component raises OSError
-        (ELOOP or ENOTDIR) and nothing is made behind it, even one put there while this runs.
+        (ELOOP or ENOTDIR) and nothing is made or written behind it, even one put there while
+        this runs or while the folder is held.
         """
         ...
 
@@ -65,4 +82,4 @@ class SystemAdapter(Protocol):
         ...
 
 
-__all__ = ["Refusal", "SystemAdapter"]
+__all__ = ["HeldDirectory", "Refusal", "SystemAdapter"]

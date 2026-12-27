@@ -129,7 +129,8 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
             return
     try:
         wire = decode_document_v1(kind, handler._read_json_body())
-    except (InvalidDocumentWireV1, TypeError, ValueError) as error:
+    except (InvalidDocumentWireV1, TypeError, ValueError, RecursionError) as error:
+        # RecursionError: nested deeper than the copy goes, not than the parser (S268-101).
         _log_rejected(handler, kind, "document.invalid_wire", **_wire_rejection(error))
         return handler.send_api_error(400, error_code="document.invalid_wire")
 

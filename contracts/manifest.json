@@ -391,6 +391,11 @@
           "path": "fixtures/application-api/manuscript-import/preview.v2.json",
           "mediaType": "application/json",
           "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/manuscript-import/preview-tracked-changes.v2.json",
+          "mediaType": "application/json",
+          "role": "example"
         }
       ]
     },
@@ -762,7 +767,7 @@
       "owner": "quiltor/core",
       "compatibility": {
         "policy": "frozen",
-        "rule": "How many edits a name of a given length may be away and still be found, on the server and in the editor."
+        "rule": "Frozen: how many edits away a name may be and still be found, by the length of the typed word, on the server and in the editor. Any change of a budget, or of which length counts, needs a new version."
       },
       "schema": "semantics/entity-edit-budget/v1.schema.json",
       "fixtures": [

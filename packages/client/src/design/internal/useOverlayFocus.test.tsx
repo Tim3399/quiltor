@@ -158,6 +158,23 @@ describe("useOverlayFocus closing out of order (T-495)", () => {
 });
 
 describe("useOverlayFocus and inert areas (F-N23s1-2)", () => {
+  it("wraps from a focused group that stands after the last button (F-N23s2-6)", () => {
+    render(
+      <Sheet open label="Waiting" onClose={() => {}}>
+        <button type="button">only step</button>
+        <div data-testid="note" tabIndex={-1}>
+          wait
+        </div>
+      </Sheet>,
+    );
+    const only = screen.getByRole("button", { name: "only step" });
+    for (const shiftKey of [false, true]) {
+      screen.getByTestId("note").focus();
+      fireEvent.keyDown(document, { key: "Tab", shiftKey });
+      expect(document.activeElement).toBe(only);
+    }
+  });
+
   it("wraps Tab and Shift+Tab around what can still take the focus", () => {
     render(
       <Sheet open label="Veiled" onClose={() => {}}>
@@ -175,5 +192,46 @@ describe("useOverlayFocus and inert areas (F-N23s1-2)", () => {
     expect(document.activeElement).toBe(first);
     fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(last);
+  });
+
+  it("leaves Tab to the browser from one disclosure to the next (F-N23s4-6)", () => {
+    render(
+      <Sheet open label="Compare" onClose={() => {}}>
+        {["one", "two", "three"].map((name) => (
+          <details key={name}>
+            <summary>{name}</summary>
+            <button type="button">{`inside ${name}`}</button>
+          </details>
+        ))}
+      </Sheet>,
+    );
+    const close = screen.getByText("one");
+    for (const name of ["one", "two"]) {
+      screen.getByText(name).focus();
+      // Not prevented: the hook did not move the focus.
+      expect(fireEvent.keyDown(document, { key: "Tab" })).toBe(true);
+    }
+    // The last thing that takes the focus is the third summary, not the button it hides.
+    screen.getByText("three").focus();
+    expect(fireEvent.keyDown(document, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(close);
+  });
+
+  it("goes from a focused group to the button it holds (F-N23s4-4)", () => {
+    render(
+      <Sheet open label="Step" onClose={() => {}}>
+        <button type="button">header</button>
+        <div data-testid="note" tabIndex={-1}>
+          <button type="button">install</button>
+        </div>
+        <button type="button">after</button>
+      </Sheet>,
+    );
+    screen.getByTestId("note").focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "install" }));
+    screen.getByTestId("note").focus();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "header" }));
   });
 });

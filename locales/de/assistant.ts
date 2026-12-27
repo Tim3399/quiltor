@@ -235,7 +235,11 @@ export const assistant = {
   // Going on from the finished parts (T-346).
   extractionResume: "Weiter ab Teil {part}",
   extractionResumeHint:
-    "„Weiter ab Teil {part}“ behält, was davor gelesen wurde. Haben sich Kapitel, Welt oder KI seitdem geändert, beginnt die KI von vorn.",
+    "„Weiter ab Teil {part}“ behält, was davor gelesen wurde. Haben sich Kapitel, Welt, KI oder Sprache geändert, beginnt die KI von vorn, ebenso nach einem Update oder nach 7 Tagen.",
+  extractionResumeStale:
+    "Während die KI las, wurde am Manuskript, an der Welt oder am Storyboard etwas geändert. Das neue Ergebnis passt nicht mehr dazu, deshalb stehen die Vorschläge von vorher wieder da.",
+  extractionResumeFewer:
+    "Dieser Durchgang kam nicht zu Ende und brachte weniger Vorschläge als der vorige. Deshalb stehen die Vorschläge von vorher wieder da.",
   extractionReasonTimeout: "die KI hat zu lange gebraucht",
   extractionReasonValidation: "die Antwort war nicht lesbar",
   extractionReasonEngine: "die KI war nicht erreichbar",

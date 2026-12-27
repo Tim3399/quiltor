@@ -120,6 +120,7 @@ export const WORLD = {
     xKettenwache: "x-kettenwache",
     xSiegel: "x-siegel",
     xLongTitle: "x-long-title",
+    xKai: "x-kai",
     cPrologue: "c-prologue",
     xTrashOrphan: "x-trash-orphan",
   },

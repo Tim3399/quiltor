@@ -103,6 +103,87 @@ describe("a job on a browser engine", () => {
   });
 });
 
+describe("a job that is named only after the wait for it ended (T-576)", () => {
+  function heldCreate(selected: "server" | "cloud") {
+    const stored = new Map<string, string>([["quiltor-assistant-engine", selected]]);
+    vi.spyOn(quiltorClient.platform.preferences, "get").mockImplementation(
+      (key) => stored.get(key) ?? null,
+    );
+    vi.spyOn(quiltorClient.platform.preferences, "set").mockImplementation((key, value) => {
+      stored.set(key, value);
+    });
+    const assistant = quiltorClient.application.assistant;
+    const relayNext = vi.spyOn(assistant, "relayNext");
+    const cancelJob = vi
+      .spyOn(assistant, "cancelJob")
+      .mockResolvedValue({ id: "job-late", status: "cancelled" } as AssistantJobState);
+    // As the gateway does it: the abort lets the caller go, the job is named later all the same.
+    const chat = vi.spyOn(assistant, "chat").mockImplementation(
+      (_question, _history, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        }),
+    );
+    const view = renderHook(
+      () =>
+        useAssistantConversation({
+          worldId: "late-fixture",
+          forcedChapterIds: [],
+          onApply: () => ({ appliedIndices: [], skipped: [] }),
+          onBeforeSend: async () => {},
+          t: (key) => key,
+        }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <CapabilitiesProvider
+            value={{ multiUser: true, signOut: true, deviceSync: true, clientAi: true }}
+            user={{ serverAi: selected === "server" }}
+          >
+            {children}
+          </CapabilitiesProvider>
+        ),
+      },
+    );
+    const name = () =>
+      chat.mock.calls[0][6]?.({ id: "job-late", status: "queued" } as AssistantJobState);
+    return { view, chat, cancelJob, relayNext, name };
+  }
+
+  it.each(["server", "cloud"] as const)("is cancelled after a cancel (%s)", async (selected) => {
+    const { view, chat, cancelJob, relayNext, name } = heldCreate(selected);
+    let sending: Promise<void> | undefined;
+    act(() => {
+      sending = view.result.current.send(undefined, undefined, "Wer ist Tarek?");
+    });
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+    expect(Boolean(chat.mock.calls[0][7])).toBe(selected === "cloud");
+    await act(async () => view.result.current.cancel());
+    await act(async () => sending);
+    expect(view.result.current.sending).toBe(false);
+    expect(cancelJob).not.toHaveBeenCalled();
+
+    await act(async () => name());
+    expect(cancelJob).toHaveBeenCalledExactlyOnceWith("job-late", "late-fixture");
+    // Nobody works it or waits for it.
+    expect(relayNext).not.toHaveBeenCalled();
+    expect(view.result.current.entries[0]).toMatchObject({ error: "requestAborted" });
+    expect(view.result.current.entries[0].jobId).toBeUndefined();
+  });
+
+  it("runs on when only its world was left", async () => {
+    const { view, chat, cancelJob, name } = heldCreate("server");
+    act(() => {
+      void view.result.current.send(undefined, undefined, "Wer ist Tarek?");
+    });
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+    view.unmount();
+    await act(async () => name());
+    expect(cancelJob).not.toHaveBeenCalled();
+  });
+});
+
 // D-T-61-30: a failed job on the user's own engine reaches the conversation in German words,
 // never as the engine's code or the browser's English detail.
 describe("a failed job on a browser engine", () => {

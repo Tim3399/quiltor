@@ -28,8 +28,10 @@ let timers: ReturnType<typeof setTimeout>[] = [];
 const listeners = new Set<() => void>();
 
 function set(next: GpuState) {
-  // Only `missing` is asked again, so nothing takes back a `ready`.
-  if (state === next) return;
+  // Only `missing` is asked again. An answer that comes after another question's takes back none
+  // of the others, least of all a `ready` (T-676).
+  const open = state === null || state === "silent" || state === "missing";
+  if (state === next || !open) return;
   state = next;
   if (next === "missing" && firstMissing === null) {
     firstMissing = performance.now();
@@ -42,25 +44,31 @@ function ask(): Promise<GpuState> {
   if (asking) return asking;
   lastAsked = performance.now();
   const page = generation;
-  const answered = (found: GpuState) => {
-    if (page !== generation) return found;
+  const over = () => {
+    if (asking !== own) return;
     clearTimeout(deadline);
     asking = null;
+  };
+  const answered = (found: GpuState) => {
+    if (page !== generation) return found;
+    over();
     set(found);
     return state ?? found;
   };
   const answer = currentGpuState().then(answered, () => answered("missing"));
   const late = new Promise<GpuState>((resolve) => {
     // Only a page without any answer is told `silent` (T-585), which holds nothing back: `missing`
-    // stays what it was. The question stays open, so nobody asks a second one beside it, and an
-    // answer that comes later still counts.
+    // stays what it was. An answer that comes later still counts, but nobody waits for it: a lost
+    // question must not keep a page whose GPU came back from asking again (T-676).
     deadline = setTimeout(() => {
+      over();
       if (state === null) set("silent");
       resolve(state ?? "silent");
     }, ASK_LIMIT_MS);
   });
-  asking = Promise.race([answer, late]);
-  return asking;
+  const own = Promise.race([answer, late]);
+  asking = own;
+  return own;
 }
 
 /** Asks again if the GPU is missing, unless a hidden tab or a question just now makes it moot. */

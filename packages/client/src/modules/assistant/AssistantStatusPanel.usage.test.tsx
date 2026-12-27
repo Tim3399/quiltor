@@ -91,6 +91,7 @@ describe("the server engine's usage on a hosted server (T-584)", () => {
       engine: "webllm",
       slot: null,
       browserUnsupported: false,
+      probing: false,
       tooLittleMemory: false,
       gpuTooLimited: false,
       blocked: false,

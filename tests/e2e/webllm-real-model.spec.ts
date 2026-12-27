@@ -326,9 +326,13 @@ test("The in-browser engine answers on the example world with the real model", a
   const log: Record<string, unknown> = { model: MODEL_ID, profile: PROFILE ?? "(temporary)" };
   lastLog = log;
   const network = watchNetwork(page, context);
+  // world: she picks the engine in one world and finds it kept in another.
+  const world = await createTestWorld(page, "KI im Browser mit echtem Modell");
+  const { browserEngine } = await prepareEngine(page, log, world.id);
+
   // The example world, so the answer has something to read.
   const seeded = await seedExampleWorld(page);
-  const { browserEngine } = await prepareEngine(page, log, seeded.id);
+  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
   await expect(browserEngine).toBeChecked();
   log.seeded = await askAndRead(page, request, seeded.id);
   expect(

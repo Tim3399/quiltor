@@ -24,6 +24,7 @@ export interface WebllmEngine {
   /** What the current generation has written so far, or the last one until the next begins. */
   getMessage(): Promise<string>;
   interruptGenerate(): void;
+  /** Ends within a limit, whatever the GPU does: the next load waits for it. */
   unload(): Promise<void>;
 }
 

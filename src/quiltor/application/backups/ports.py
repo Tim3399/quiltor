@@ -95,6 +95,9 @@ class SnapshotHistory(Protocol):
         *,
         kind: SnapshotKind = "manual",
     ) -> dict[str, Any]: ...
+    def adopt_label(
+        self, context: WorldBackupContext, /, entry: dict[str, Any], kind: str
+    ) -> None: ...
     def gather(
         self,
         context: WorldBackupContext,
@@ -123,6 +126,19 @@ class RemoteBackupGateway(Protocol):
         read_blob: Callable[[str], bytes],
         authorization: BackupAuthorization,
     ) -> None: ...
+    def put_label(
+        self,
+        context: WorldBackupContext,
+        snapshot_id: str,
+        kind: str,
+        authorization: BackupAuthorization,
+    ) -> None: ...
+    def label(
+        self,
+        context: WorldBackupContext,
+        snapshot_id: str,
+        authorization: BackupAuthorization,
+    ) -> str: ...
     def worlds(self, endpoint: str, authorization: BackupAuthorization) -> list[dict[str, Any]]: ...
     def snapshots(
         self, context: WorldBackupContext, authorization: BackupAuthorization

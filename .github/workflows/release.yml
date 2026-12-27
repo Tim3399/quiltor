@@ -67,6 +67,7 @@ jobs:
     uses: ./.github/workflows/test.yml # zizmor: ignore[self-repository] as llama-conformance in test.yml
     with:
       full_matrix: true
+      design_on_every_system: true
     permissions:
       contents: read
 

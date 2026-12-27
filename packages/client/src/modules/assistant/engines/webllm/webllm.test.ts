@@ -585,8 +585,8 @@ describe("webllm executor", () => {
     try {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const silent = engineAnswering(() => new Promise<WebllmCompletion>(() => {}));
-      // Unloading on that GPU does not return either.
-      silent.unload = vi.fn(() => new Promise<void>(() => {}));
+      // Unloading on that GPU does not return either; the runtime ends it after its limit.
+      silent.unload = vi.fn(() => new Promise<void>((resolve) => setTimeout(resolve, 5_000)));
       const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
       const engines = [silent, fresh];
       const runtime: WebllmRuntime = {
@@ -606,7 +606,11 @@ describe("webllm executor", () => {
       });
       expect(silent.interruptGenerate).toHaveBeenCalled();
       expect(warn).toHaveBeenCalledWith("webllm: generation got no answer from the GPU");
-      await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toEqual({
+      const next = executor.execute(PAYLOAD, new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(runtime.load).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(next).resolves.toEqual({
         content: '{"fresh":true}',
         finishReason: "stop",
       });

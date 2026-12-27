@@ -6,6 +6,7 @@ pin what was checked and found sound.
 """
 
 import io
+import json
 import unittest
 import zipfile
 from unittest.mock import patch
@@ -72,10 +73,7 @@ class PlaceMapImageTests(unittest.TestCase):
 
 
 class BodyReadingTests(_LiveAuthServerTestCase):
-    # S268-101: _read_json_body (hosts/web/server.py:454-456) maps only
-    # JSONDecodeError to 400. Deeply nested JSON raises RecursionError, which falls
-    # through to 500 (delivery/http/errors.py:139).
-    @unittest.expectedFailure
+    # S268-101: nesting deeper than the parser goes is the request's fault, not a defect.
     def test_deeply_nested_json_is_a_400_not_a_500(self):
         session = self._login("user-nested")
         world = self._create_world(session)
@@ -95,6 +93,24 @@ class BodyReadingTests(_LiveAuthServerTestCase):
         status = conn.getresponse().status
         conn.close()
         self.assertEqual(status, 400)
+
+    # F-691s2-7: the parser goes further than the copy the document is checked on.
+    def test_a_document_nested_deeper_than_the_copy_goes_is_a_400(self):
+        session = self._login("user-nested-save")
+        world = self._create_world(session)
+        cookies = {"quiltor_session": session}
+        nested: list = []
+        for _ in range(1_000):
+            nested = [nested]
+        for path in ("/api/state", "/api/manuscript", "/api/storyboards"):
+            with self.subTest(path=path):
+                _status, _, raw, _ = self._request("GET", f"{path}?world={world}", cookies=cookies)
+                envelope = json.loads(raw)
+                envelope["payload"]["x"] = nested
+                status, _, body, _ = self._request(
+                    "POST", f"{path}?world={world}", body=envelope, cookies=cookies
+                )
+                self.assertEqual(status, 400, body)
 
     # S268-102: parse_request (hosts/web/server.py:300-305) clears the socket
     # timeout once the headers are read, so read_request_body (:516-518) waits

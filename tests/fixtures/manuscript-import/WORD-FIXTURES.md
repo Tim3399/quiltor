@@ -32,9 +32,15 @@ were applied over COM before `Repaginate()` and `SaveAs2(…, 16)`.
 `tracked-changes.xml` is the `word/document.xml` of a file with tracked changes, **written by hand
 after ECMA-376, not saved by Word**: Word cannot be driven on the machine it was made on. The tests
 pack it into a DOCX. It holds an insertion, a deletion, a moved paragraph next to an inserted one, a
-deleted paragraph mark, changes in a list entry, a change of the look only and two comments; the
+deleted paragraph mark, two neighbouring paragraphs turned into list entries, a change of the look only and two comments; the
 changes in a table and in a footnote stand in `test_tracked_changes.py`.
 
 A file with tracked changes that Word itself saved is still missing. Until there is one, two things
 are read from the standard and not from Word: how Word splits one change into elements, and which
 style a paragraph has after the mark before it was deleted (here: that of the mark that stays).
+
+The file to be saved by Word, with changes tracked, holds at least:
+
+- a heading before text, and text before a heading, each with a deleted paragraph mark between them;
+- several list entries inserted one after the other, and several paragraphs turned into a list;
+- a table of contents, in a second file: it is refused, and the reason must be the structure.

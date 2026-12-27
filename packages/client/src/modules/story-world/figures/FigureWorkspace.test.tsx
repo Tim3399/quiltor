@@ -414,7 +414,7 @@ describe("FigureWorkspace relationships", () => {
       );
       fireEvent.click(screen.getByRole("button", { name: "Testauswahl a" }));
       fireEvent.click(screen.getByRole("tab", { name: "Beziehungen" }));
-      const entry = screen.getByRole("button", { name: "Ada ↔ Bela" });
+      const entry = screen.getByRole("button", { name: "Ada ↔ Bela, Beziehung im Board öffnen" });
       entry.focus();
       fireEvent.click(entry);
       return entry;

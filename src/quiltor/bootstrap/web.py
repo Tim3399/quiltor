@@ -167,6 +167,8 @@ class BackupRouteServices:
     lock: AbstractContextManager[bool]
     backup_authorization: BackupAuthorizationSource
     syncable: bool = True
+    # A hosted server does not tell where its folders are (S268-10).
+    hosted: bool = field(default=False, kw_only=True)
     # After a successful restore: damage met later is new and is logged again (D-536).
     forget_world_damage: Callable[[str], None] = lambda _world_id: None
     # The way back to a world whose file cannot be read (T-439-2).
@@ -330,7 +332,11 @@ def csp_connect_extra(configured: str) -> tuple[str, ...]:
 
 
 def content_security_policy(
-    mode: str, *, connect_extra: tuple[str, ...] = (), test_hooks: bool = False
+    mode: str,
+    *,
+    connect_extra: tuple[str, ...] = (),
+    test_hooks: bool = False,
+    client_ai: bool = True,
 ) -> tuple[str, str] | None:
     """The header name and value every HTML answer carries, or None when switched off.
 
@@ -340,7 +346,8 @@ def content_security_policy(
         return None
     policy = json.loads(CSP_POLICY_FILE.read_text(encoding="utf-8"))
     directives = {name: list(values) for name, values in policy["directives"].items()}
-    directives["connect-src"] += policy["webllmHosts"]
+    if client_ai:  # the model hosts are only there for the browser's own AI (T-287)
+        directives["connect-src"] += policy["webllmHosts"]
     if test_hooks:
         directives["connect-src"].append(policy["testHooksOrigin"])
     directives["connect-src"] += list(connect_extra)
@@ -681,6 +688,7 @@ class WebApplication:
                 self.syncable,
                 self.forget_world_damage,
                 self.application.damaged_worlds,
+                hosted=self.operation_profile == HOSTED,
                 world_lifecycle=self.world_lifecycle,
             )
         if path.startswith("/api/place-map"):
@@ -935,6 +943,7 @@ def build_web_application(
             csp_mode(os.environ.get("QUILTOR_CSP", ""), operation_profile),
             connect_extra=csp_connect_extra(os.environ.get("QUILTOR_CSP_CONNECT_EXTRA", "")),
             test_hooks=test_hooks,
+            client_ai=assistant_client_ai(os.environ.get("QUILTOR_ASSISTANT_CLIENT_AI", "")),
         ),
         test_hooks=test_hooks,
     )

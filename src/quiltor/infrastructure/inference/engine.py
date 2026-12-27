@@ -76,7 +76,16 @@ class LocalInferenceEngine:
         """Which model answers, also while it is still starting. Compared, never shown."""
         if self.endpoint.external:
             return f"{self.url} {self.endpoint.model_name}"
+        # The runtimes bring model files of their own, so another runtime is another model.
+        return f"{self._local_model} {self._backend}"
+
+    @property
+    def _local_model(self) -> str:
         return os.environ.get("QUILTOR_AI_MODEL", "bundled")
+
+    @property
+    def _backend(self) -> str:
+        return "mlx" if self.log_path and "mlx" in self.log_path.name else "llama.cpp"
 
     def reload(self) -> None:
         if not self.capabilities.is_available(Feature.LOCAL_INFERENCE):
@@ -123,13 +132,12 @@ class LocalInferenceEngine:
                 "reason": "The configured AI endpoint does not answer GET /v1/models.",
             }
         if check_health(self.url):
-            backend = "mlx" if self.log_path and "mlx" in self.log_path.name else "llama.cpp"
             return {
                 "available": True,
                 "mode": "local",
                 "reason": "",
-                "backend": backend,
-                "model": os.environ.get("QUILTOR_AI_MODEL", "bundled"),
+                "backend": self._backend,
+                "model": self._local_model,
             }
         if self.models_error:
             return {"available": False, "mode": "local", "reason": self.models_error}

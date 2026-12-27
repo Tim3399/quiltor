@@ -258,6 +258,34 @@ types to numbers, so a missing input (`null`) _equals_ `false`, and the plain
 `inputs.full_matrix != false` would reduce the matrix exactly when the input has gone missing.
 `format('{0}', null)` is `''`, which is not `'false'`.
 
+**The design suite on Windows and macOS** is a second switch, `design_on_every_system` (T-559,
+the user's decision of 2026-12-16: Linux only, except on a merge into main and a release). On Linux the
+suite always runs.
+
+| Run                                       | Design suite on Windows and macOS |
+| ----------------------------------------- | --------------------------------- |
+| push to main, `release.yml` (dry run too) | runs; the call passes `true`      |
+| manual run of Test                        | left out, unless the input is set |
+| pull request                              | no Windows or macOS matrix at all |
+
+Left out, each slot says so in its log and in the run's summary, and the verdict is
+`full-matrix-design-on-linux-only`, never `full-success`: such a run is no release evidence. The
+planner assigns the product suite first and the design suite onto what is left, so the slots stay
+even without it: `test-shards.mjs plan` on the suites of v3.27.0 gives 3.1 minutes of product and
+unit tests on every Windows slot and 7.6 on every macOS slot, with 1.2 and 3.4 minutes of design
+tests on top when they run.
+
+**Reading a run afterwards** (T-345). GitHub gives the inputs of a manual run back nowhere, so its
+name carries them: `Test of <branch>: full matrix`, `full matrix, design on Linux only` or
+`reduced matrix` (`display_title` in the API). `browser-e2e` writes the verdict into the summary
+with the run and its attempt.
+
+**On request only.** Two jobs start with a manual run that asks for them, and no gate waits for
+them: `llama_conformance` (`docs/architecture/local-ai-conformance.md`) and `pdf_sandbox_profile`
+(T-303), which loads the AppArmor profile of `docs/operations/installation.md` on an Ubuntu 24.04
+runner that keeps its restriction, and expects a PDF export to end in `sandbox_unavailable`
+without the profile and in a PDF with it.
+
 No job but `plan` reads `github.event_name`. `workflow_contract.py` checks both inputs (boolean,
 default true), the expression and that rule. `test_release.py` evaluates the expression from
 test.yml with GitHub's comparison rules for these cases:
@@ -378,8 +406,9 @@ cuts the suites finer:
 | macOS   | 3            | 4          | 6.2 min (unit tests in slot 1)   | 4 + Core on macos-15 = **5**, the limit     |
 | Windows | 8            | 12 (D-443) | 5.4 min with eight slots         | 12 + Core on windows-2025                   |
 
-- **macOS stays at the limit of five concurrent jobs.** `workflow_contract.py` counts Core on
-  macos-15 plus every macOS browser slot (`MACOS_CONCURRENT_LIMIT`) and fails above five.
+- **macOS stays at the limit of five concurrent jobs.** `workflow_contract.py` counts every
+  macOS runner test.yml asks for, matrices and called workflows included, except the smoke job
+  full mode skips, and fails above five (`MACOS_CONCURRENT_LIMIT`).
   Release Build's `macos-direct` needs the tests, so it never overlaps.
 - **The desktop window runs inside Core** (T-458): after the backend suite and cargo, Core installs
   the release's locked desktop packages and starts the real app six times in the system's web view
@@ -391,6 +420,10 @@ cuts the suites finer:
   the book's pagination, `package-lock.json`, the bridge's test module); `dist/` alone does not
   select it. Under Windows the book PDF must come out with more than one page; under macOS it is
   reported only until a runner has printed (T-459).
+- **The real WKWebView prints run there too, on macOS** (T-616): three tests of
+  `test_wkwebview_concurrent_prints.py` that every other run skips for want of pyobjc. They use the
+  same locked packages and download nothing. A skip is red. The module's tests that can raise a
+  system alert stay a manual step.
 - **Contracts that moved with it** (C-1 and the slot checks): `slot: [1, 2, 3, 4, 5, 6]`,
   `--slots 6 --offset 6=9000`, the `-of-6` artifact names, 6 + 12 matrix expansions, the audit
   step on `matrix.slot == 6`, and `release_preflight.py`'s coverage line.
@@ -631,8 +664,7 @@ The paths come from `git diff --name-only --no-renames HEAD^1 HEAD` on the merge
 builds for the pull request, two commits deep and checked out sparse (`VERSION` only: the step
 needs the history, not the pull request's files). That is exactly what the pull request changes
 against the current base, with no API page limit, so "more files than the API returns" cannot
-happen; a rename counts as both paths. A crash of the script itself fails `plan`, every job is
-skipped and `browser-e2e` is red.
+happen; a rename counts as both paths.
 
 ### The base decides
 
@@ -700,9 +732,9 @@ red when any filtered job does, not only a browser slot.
 
 `browser-e2e` also carries the workflow's verdict. In full mode it additionally requires every
 filtered job to be selected except the reduced-only smoke test (`REDUCED_ONLY`), and writes
-`verdict=full-success` only after that; `workflow_call.outputs.verdict` points at it, with
+`verdict=full-success` only after that and only with the design suite on every system; `workflow_call.outputs.verdict` points at it, with
 `permissions: {}`. A push to main no longer starts this workflow: `release.yml` calls it with
-`full_matrix: true`, so the check is reported as `Full test matrix / browser-e2e` there and as
+`full_matrix: true` and `design_on_every_system: true`, so the check is reported as `Full test matrix / browser-e2e` there and as
 `browser-e2e` on a pull request. Only pull requests cancel superseded runs; every other run has a
 group of its own (before, 13 of the last 60 main pushes were cancelled by a newer push). The
 release now runs the full matrix once, beside its own gate, instead of twice at the same time.
@@ -824,7 +856,8 @@ Steps, per value and system (needs the user's approval for every push):
 
 1. On a throw-away branch, change the one setting in the `env:` block of `test.yml`. Change one
    system at a time, so a red run points at it.
-2. Push and start `Test` (`workflow_dispatch` with `full_matrix: true` for Windows and macOS).
+2. Push and start `Test` (`workflow_dispatch` with `full_matrix: true` for Windows and macOS, and
+   with `design_on_every_system: true`, or the design suite is not measured there).
 3. Repeat to at least **three runs** per value. One green run says nothing about a flake that
    shows once in ten.
 4. Per run, read the slowest slot's "Run product and design shards" step and its whole job from
@@ -950,6 +983,26 @@ What changed, and what did not:
 Most of the product suite's time is what the tests check -- persistence reloads, theme and
 viewport loops, axe scans, screenshots -- not duplicated setup. The brief expected minutes;
 locally it is about 11 % on the product suite and 44 % on the backend.
+
+## Generate visual baselines: when it runs (T-543)
+
+The workflow used to start on every push outside `main`; with one push per task branch, 25 runs
+stood in the queue in one night. It now starts
+
+- on a push that changes what the pictures are made from: the client, the texts, the test world,
+  the spec with its pictures, and the tools and configurations that take them. The workflow lists
+  the paths; `validate_bootstrap_triggers` derives them from the imports and is red when one is
+  missing;
+- and only when that push brings a commit no earlier push had. A reset, or a new branch on a
+  commit that was already pushed, shows a skipped run and takes no runner;
+- on a dispatch, always.
+
+A started run still looks first and ends after one small job when no picture is missing.
+
+**A missing picture is noticed without this run.** `visual-baseline-reach` in Test compares the
+names in the spec with the files of every system, runs in every full matrix and on every pull
+request that selects the browser group, and is red until the picture is there. A dispatch of
+"Generate visual baselines" for the branch fills it.
 
 ## Generate visual baselines: why runs go red (T-231)
 

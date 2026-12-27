@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from xml.etree import ElementTree as ET
 
 import _isolation  # noqa: F401
 
@@ -14,6 +16,7 @@ from quiltor.application.manuscript_import import (
     UnsupportedManuscriptContent,
 )
 from quiltor.infrastructure.importing.docx import parse_docx, parse_docx_units
+from quiltor.infrastructure.importing.tracked_changes import W, accept_tracked_changes
 from quiltor.infrastructure.persistence.manuscript_import import SQLiteManuscriptImportRepository
 from quiltor.infrastructure.persistence.sqlite import manuscript
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
@@ -27,6 +30,10 @@ from tests.python.test_manuscript_import import (
 )
 
 FIXTURE = WORD_FIXTURES / "tracked-changes.xml"
+SHARED_PREVIEW = (
+    Path(__file__).resolve().parents[2]
+    / "contracts/fixtures/application-api/manuscript-import/preview-tracked-changes.v2.json"
+)
 ACCEPTED = [
     "Der Hafen",
     "Der Morgen lag sehr still über dem Hafen.",
@@ -34,6 +41,7 @@ ACCEPTED = [
     "Eine Möwe schrie.",
     "Niemand antwortete.",
     "Brot",
+    "Wasser",
     "Halt! Sie blieb stehen.",
 ]
 
@@ -62,6 +70,29 @@ def read(body: str, **parts):
     return parse_docx_units("Roman.docx", docx(document(body), styles=STYLES, **parts))
 
 
+def list_entry(text: str, change: str = "") -> str:
+    """An entry of a list; `change` stands in its paragraph properties beside the list."""
+
+    became = '<w:ins w:id="1" w:author="L"/>'
+    numbering = f'<w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/>{became}</w:numPr>'
+    return f"<w:p><w:pPr>{numbering}{change}</w:pPr>{run(text)}</w:p>"
+
+
+class CountedName(str):
+    """A name that counts how often it is compared with another."""
+
+    compared = 0
+    __hash__ = str.__hash__
+
+    def __eq__(self, other: object) -> bool:
+        CountedName.compared += 1
+        return str.__eq__(self, other)
+
+    def __ne__(self, other: object) -> bool:
+        CountedName.compared += 1
+        return str.__ne__(self, other)
+
+
 class TrackedChangesTests(unittest.TestCase):
     def assert_reads(self, body: str, texts: list[str], number: int):
         parsed = read(body)
@@ -77,7 +108,7 @@ class TrackedChangesTests(unittest.TestCase):
         self.assertEqual([unit.text for unit in parsed.units], ACCEPTED)
         self.assertEqual(parsed.tracked_changes, 9)
         self.assertEqual(parsed.units[1].marks, ({"from": 20, "to": 26, "kind": "italic"},))
-        self.assertEqual(parsed.units[6].marks, ({"from": 0, "to": 5, "kind": "bold"},))
+        self.assertEqual(parsed.units[7].marks, ({"from": 0, "to": 5, "kind": "bold"},))
         # Changes are no loss: only the list and the comments are.
         self.assertEqual(
             {warning["code"] for warning in parsed.warnings}, {"comments", "numbering"}
@@ -134,6 +165,38 @@ class TrackedChangesTests(unittest.TestCase):
         two = block(change("ins", run("a"), "A") + change("ins", run("b"), "B"))
         self.assert_reads(two, ["ab"], 2)
 
+    def test_each_name_is_compared_once_per_change(self):
+        def comparisons(runs: int) -> int:
+            root = ET.fromstring(
+                document(block(change("ins", run("a")) + change("ins", run("b") * runs)))
+            )
+            for element in root.iter(f"{W}ins"):
+                element.set(f"{W}author", CountedName("Lektorat"))
+            body = root.find(f"{W}body")
+            assert body is not None
+            CountedName.compared = 0
+            self.assertEqual(accept_tracked_changes(body), 1)
+            return CountedName.compared
+
+        few = comparisons(3)
+        self.assertGreater(few, 0)
+        self.assertEqual(comparisons(300), few)
+
+    def test_insertions_within_insertions(self):
+        inner = change("ins", run("b") + change("ins", run("c"), "C") + run("d"), "B")
+        self.assert_reads(block(run("a") + change("ins", inner + run("e"))), ["abcde"], 4)
+
+    def test_neighbouring_list_entries_are_one_piece(self):
+        entries = "".join(list_entry(text) for text in ("Brot", "Salz", "Wein"))
+        self.assert_reads(entries, ["Brot", "Salz", "Wein"], 1)
+        self.assert_reads(
+            entries + paragraph("Danach.") + list_entry("Öl"),
+            ["Brot", "Salz", "Wein", "Danach.", "Öl"],
+            2,
+        )
+        former = '<w:pPrChange w:id="2" w:author="L"><w:pPr/></w:pPrChange>'
+        self.assert_reads(list_entry("Brot", former) + list_entry("Salz"), ["Brot", "Salz"], 1)
+
     def test_deleted_paragraph_marks_join_paragraphs(self):
         self.assert_reads(block(run("Der "), mark="del") + block(run("Hafen.")), ["Der Hafen."], 1)
         three = block(run("a"), mark="del") + block(run("b"), mark="del") + block(run("c"))
@@ -159,6 +222,16 @@ class TrackedChangesTests(unittest.TestCase):
         self.assert_reads(paragraph("A") + block(run("Ende."), mark="del"), ["A", "Ende."], 1)
         gone = paragraph("A") + block(change("del", deleted_run("Ende.")), mark="del")
         self.assert_reads(gone, ["A"], 1)
+        # What is left need not be text.
+        for content, text, code in (
+            ("<w:drawing/>", "", "images"),
+            ('<w:sym w:font="Wingdings" w:char="F04A"/>', "\ufffd", "formatting"),
+            ('<w:footnoteReference w:id="1"/>', "", "footnotes_endnotes"),
+        ):
+            with self.subTest(content=content):
+                body = paragraph("A") + block(f"<w:r>{content}</w:r>", mark="del")
+                parsed = self.assert_reads(body, ["A", text], 1)
+                self.assertEqual({warning["code"] for warning in parsed.warnings}, {code})
 
     def test_a_changed_look_keeps_the_new_one_and_is_no_loss(self):
         look = '<w:rPr><w:b/><w:rPrChange w:id="1" w:author="L"><w:rPr><w:i/></w:rPr></w:rPrChange></w:rPr>'
@@ -189,6 +262,34 @@ class TrackedChangesTests(unittest.TestCase):
         self.assertEqual(parsed.tracked_changes, 0)
         self.assertEqual({w["code"] for w in parsed.warnings}, {"footnotes_endnotes"})
 
+    def test_a_note_whose_reference_was_deleted_is_no_loss(self):
+        reference = '<w:r><w:footnoteReference w:id="1"/></w:r>'
+        note = {"word/footnotes.xml": NOTES_WITH_ONE}
+        parsed = read(block(run("A") + change("del", reference)), extras=note)
+        self.assertEqual((parsed.tracked_changes, parsed.warnings), (1, ()))
+        # Moved, or referred to a second time, the note is still there.
+        for kept in (
+            change("moveFrom", reference) + run("B") + change("moveTo", reference),
+            change("del", reference) + reference,
+        ):
+            with self.subTest(kept=kept):
+                parsed = read(block(run("A") + kept), extras=note)
+                self.assertEqual({w["code"] for w in parsed.warnings}, {"footnotes_endnotes"})
+
+    def test_a_table_of_contents_is_refused_as_one_whatever_was_changed_in_it(self):
+        for inner in (
+            change("ins", run("Kapitel 1")),
+            change("moveTo", run("Kapitel 1")),
+            run("Kapitel 1"),
+        ):
+            contents = f"<w:sdt><w:sdtContent>{block(inner)}</w:sdtContent></w:sdt>"
+            with (
+                self.subTest(inner=inner),
+                self.assertRaises(UnsupportedManuscriptContent) as raised,
+            ):
+                read(contents + paragraph("A"))
+            self.assertEqual(raised.exception.code, "manuscript_import.unsupported_content")
+
     def test_a_table_is_refused_as_a_table_whatever_was_changed_in_it(self):
         cell = block(change("ins", run("Zelle")))
         table = (
@@ -215,6 +316,24 @@ class TrackedChangesTests(unittest.TestCase):
 
         with self.assertRaises(UnsupportedManuscriptContent):
             parse_docx("Roman.docx", self.fixture())
+
+    def test_the_shared_preview_is_what_the_server_answers(self):
+        """The client reads the same file (manuscriptImport.test.ts)."""
+
+        expected = json.loads(SHARED_PREVIEW.read_text(encoding="utf-8"))["preview"]
+        body = block(run("Der Hafen"), style="Heading1") + block(
+            run("Der Morgen lag ")
+            + change("ins", run("still "))
+            + change("del", deleted_run("ruhig "))
+            + run("über dem Hafen.")
+        )
+        content = docx(document(body), styles=STYLES)
+        with tempfile.TemporaryDirectory() as folder:
+            paths = SQLitePaths.from_data_directory(Path(folder))
+            answer = SQLiteManuscriptImportRepository(paths).preview_v2("Hafenroman.docx", content)
+        # The hash belongs to the packed bytes, which carry the time of packing.
+        del answer["sourceSha256"], expected["sourceSha256"]
+        self.assertEqual(json.loads(json.dumps(answer)), expected)
 
     def test_the_preview_says_the_number_and_the_new_project_holds_the_accepted_text(self):
         with tempfile.TemporaryDirectory() as folder:

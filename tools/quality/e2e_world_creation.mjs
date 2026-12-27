@@ -13,12 +13,8 @@ const CREATOR = "createTestWorld";
 // The fixture that defines it.
 const DEFINITION = "tests/e2e/support/world-fixture.ts";
 
-/** Specs that open branches hold; they move with the last batch of T-276. */
-export const PENDING = Object.freeze([
-  "tests/e2e/assistant-evidence-jump.spec.ts",
-  "tests/e2e/versions-and-backups.spec.ts",
-  "tests/e2e/workspaces.spec.ts",
-]);
+/** Specs that open branches hold; empty since the last batch of T-276. */
+export const PENDING = Object.freeze([]);
 
 const parser = createSourceParser({
   notParsed: "Could not parse",
@@ -50,7 +46,7 @@ function calleeName(expression) {
 
 /** Whether the comment lines right above a statement name a reason. */
 function explained(trivia) {
-  const lines = trivia.split("\n").slice(0, -1);
+  const lines = trivia.split(/\r?\n/u).slice(0, -1);
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const comment = /^\s*\/\/(.*)$/u.exec(lines[index])?.[1];
     if (comment === undefined) return false;
@@ -88,7 +84,7 @@ export function checkWorldCreation(root, files, pending = PENDING) {
   for (const file of files) {
     if (file === DEFINITION) continue;
     const path = resolve(root, file);
-    const lines = unexplainedCalls(path, readFileSync(path, "utf8").replaceAll("\r\n", "\n"));
+    const lines = unexplainedCalls(path, readFileSync(path, "utf8"));
     if (!lines.length) continue;
     if (pending.includes(file)) unused.delete(file);
     else {

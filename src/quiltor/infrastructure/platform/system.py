@@ -28,7 +28,7 @@ _impl = _select()
 TRAY_SUPPORTS_BACKGROUND_THREAD = _impl.TRAY_SUPPORTS_BACKGROUND_THREAD
 RENAME_REFUSES_EXISTING_TARGET = _impl.RENAME_REFUSES_EXISTING_TARGET
 MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS = _impl.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS
-make_directories_no_follow = _impl.make_directories_no_follow
+hold_directory_no_follow = _impl.hold_directory_no_follow
 app_directories = _impl.app_directories
 reveal_in_file_manager = _impl.reveal_in_file_manager
 spawn_flags = _impl.spawn_flags
@@ -61,10 +61,10 @@ __all__ = [
     "bind_child_lifetime",
     "executable_name",
     "force_utf8_streams",
+    "hold_directory_no_follow",
     "in_os_app_package",
     "is_apple_silicon",
     "machine_arch",
-    "make_directories_no_follow",
     "os_name",
     "process_locks",
     "process_start",

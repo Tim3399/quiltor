@@ -1,14 +1,17 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 import shutil
 import sqlite3
 import tempfile
 import unittest
-from collections.abc import Callable
-from contextlib import closing
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
+from typing import Any
 from unittest.mock import Mock, patch
 
 import _isolation  # noqa: F401
@@ -367,6 +370,154 @@ class BackupManifestSecurityTests(unittest.TestCase):
                             shutil.rmtree(self.root / folder, ignore_errors=True)
                     self._assert_nothing_was_restored()
 
+    def _swap_at_a_write(
+        self, moment: str, folder: Path, swapped: Path, action: Callable[[], object], *, nth: int
+    ) -> None:
+        """Run `action` and put a real link in place of `swapped` at the `nth` hold of `folder`:
+        after the path checks and before the folder is held, or once it is held and about to be
+        written in. Nothing may arrive in the link's target, and the action must refuse."""
+        outside = self.root / "outside"
+        within = outside / folder.relative_to(swapped)
+        within.mkdir(parents=True) if moment == "held" else outside.mkdir()
+        there = sorted(outside.rglob("*"))
+        real_hold = system.hold_directory_no_follow
+        holds = 0
+
+        def swap() -> None:
+            if swapped.exists():
+                swapped.rename(swapped.with_name(swapped.name + "-moved"))
+            swapped.parent.mkdir(parents=True, exist_ok=True)
+            swapped.symlink_to(outside, target_is_directory=True)
+
+        @contextmanager
+        def hold(path: Path) -> Iterator[Any]:
+            nonlocal holds
+            holds += path == folder
+            now = path == folder and holds == nth
+            if now and moment == "checked":
+                swap()
+            with real_hold(path) as held:
+                if not (now and moment == "held"):
+                    yield held
+                    return
+
+                def swapped_first(write: Callable[..., Any]) -> Callable[..., Any]:
+                    def run(*args: Any, **options: Any) -> Any:
+                        swap()
+                        return write(*args, **options)
+
+                    return run
+
+                yield SimpleNamespace(open=swapped_first(held.open), put=swapped_first(held.put))
+
+        with patch.object(snapshots.system, "hold_directory_no_follow", hold):
+            self.assertEqual(self._refusal(action), "unsafe_backup_destination")
+        self.assertTrue(swapped.is_symlink(), "the link was never put in place")
+        self.assertEqual(sorted(outside.rglob("*")), there)
+
+    def _clear_the_swap(self) -> None:
+        for link in (self.root / "history", self.context.root, self.context.root / "blobs"):
+            if link.is_symlink():
+                link.unlink()
+        for folder in ("outside", "history", "history-moved"):
+            shutil.rmtree(self.root / folder, ignore_errors=True)
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS,
+        "this system writes in the snapshot folder by path: a link swapped in between can still win",
+    )
+    def test_a_link_swapped_in_at_a_write_gets_nothing(self) -> None:
+        """T-651: the folder, the staged file and its name went by path after the check."""
+        root = self.context.root
+        payload = b"the text"
+        blob = self.store._blob_path(self.context, hashlib.sha256(payload).hexdigest())
+        entry = validate_manifest(self._manifest(), expected_world="world-a").document
+        snapshot_id = "0" * 64
+        # What is written, the folder it is written in, the links, and which hold is the write's.
+        sites: dict[str, tuple[Callable[[], object], Path, tuple[Path, ...], int]] = {
+            "a blob": (
+                lambda: self.store._write_blob(self.context, payload),
+                blob.parent,
+                (blob.parent, blob.parent.parent),
+                1,
+            ),
+            "the index": (
+                lambda: self.store._append_entry(self.context, entry),
+                root,
+                (root, root.parent),
+                1,
+            ),
+            "a label": (
+                lambda: self.store._append_label(self.context, snapshot_id, "manual"),
+                root,
+                (root, root.parent),
+                1,
+            ),
+            "the transfer record": (
+                lambda: self.store._record_successful_transfer(self.context, snapshot_id),
+                root,
+                (root, root.parent),
+                2,
+            ),
+        }
+        for site, (action, folder, links, nth) in sites.items():
+            for swapped in links:
+                for moment in ("checked", "held"):
+                    with self.subTest(site=site, link=swapped.name, moment=moment):
+                        try:
+                            self._swap_at_a_write(moment, folder, swapped, action, nth=nth)
+                        finally:
+                            shutil.rmtree(blob.parent.parent, ignore_errors=True)
+                            self._clear_the_swap()
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS,
+        "this system writes in the snapshot folder by path: a link swapped in between can still win",
+    )
+    def test_a_new_version_whose_blobs_are_swapped_away_is_refused_and_not_listed(self) -> None:
+        blobs = self.context.root / "blobs"
+        database = hashlib.sha256(self.store._collect(self.context)["world.sqlite3"]).hexdigest()
+        shard = self.store._blob_path(self.context, database).parent
+        for moment in ("checked", "held"):
+            with self.subTest(moment):
+                try:
+                    self._swap_at_a_write(
+                        moment,
+                        shard,
+                        blobs,
+                        lambda: self.store.commit(self.context, "", push=False),
+                        nth=1,
+                    )
+                    self.assertEqual(self.store.entries(self.context), [])
+                finally:
+                    self._clear_the_swap()
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS,
+        "this system makes the world's folder by path: a link swapped in between can still win",
+    )
+    def test_a_link_swapped_in_for_the_worlds_folder_gets_nothing(self) -> None:
+        folder = self.root / "worlds"
+        context = replace(self.context, database=folder / "deep" / "world.sqlite3")
+        self._swap_at_a_write(
+            "checked",
+            folder / "deep",
+            folder,
+            lambda: snapshots._install_world(context, self.payloads["world.sqlite3"], None, None),
+            nth=1,
+        )
+
+    def test_a_label_is_not_written_through_a_link(self) -> None:
+        root, elsewhere = self.context.root, self.root / "elsewhere"
+        root.mkdir(parents=True)
+        try:
+            (root / snapshots.LABELS_NAME).symlink_to(elsewhere)
+        except OSError:
+            self.skipTest("cannot create a symlink on this machine")
+        code = self._refusal(lambda: self.store._append_label(self.context, "0" * 64, "manual"))
+        self.assertEqual(code, "unsafe_backup_destination")
+        self.assertFalse(elsewhere.exists())
+
     def test_a_link_the_system_meets_while_making_the_folder_is_the_same_refusal(self) -> None:
         # Linux answers ENOTDIR for a link opened with O_PATH and O_NOFOLLOW, macOS ELOOP.
         for name, number in (("ELOOP", errno.ELOOP), ("ENOTDIR", errno.ENOTDIR)):
@@ -374,7 +525,7 @@ class BackupManifestSecurityTests(unittest.TestCase):
                 self.subTest(name),
                 patch.object(
                     snapshots.system,
-                    "make_directories_no_follow",
+                    "hold_directory_no_follow",
                     side_effect=OSError(number, name),
                 ),
             ):
@@ -383,7 +534,7 @@ class BackupManifestSecurityTests(unittest.TestCase):
         with (
             patch.object(
                 snapshots.system,
-                "make_directories_no_follow",
+                "hold_directory_no_follow",
                 side_effect=PermissionError(errno.EACCES, "EACCES"),
             ),
             self.assertRaises(PermissionError),

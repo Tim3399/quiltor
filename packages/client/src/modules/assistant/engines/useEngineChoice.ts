@@ -19,6 +19,8 @@ export type EngineChoice = {
    * it (Safari, Firefox, an older device). False while the probe has not answered yet.
    */
   browserUnsupported: boolean;
+  /** The browser engine could be offered, and the browser has not yet said whether it can run. */
+  probing: boolean;
   /** The reason for `browserUnsupported`: WebGPU is there, but the model does not fit (T-585). */
   tooLittleMemory: boolean;
   /** The browser's GPU limits are below what the engine asks for (D-585-5). */
@@ -104,6 +106,7 @@ export function useEngineChoice(
     engine,
     slot,
     browserUnsupported,
+    probing: offerable && webgpu === null,
     tooLittleMemory: verdict === "too-little-memory",
     gpuTooLimited: verdict === "gpu-too-limited",
     blocked,

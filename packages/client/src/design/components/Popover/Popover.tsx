@@ -124,7 +124,7 @@ export function Popover({
       trigger?.removeEventListener("keydown", key);
       window.removeEventListener("resize", resize);
       window.removeEventListener("scroll", scroll, true);
-      if (trigger?.isConnected) trigger.focus();
+      if (trigger?.isConnected && !trigger.closest("[inert]")) trigger.focus();
     };
   }, [open, compact, anchorRef, updatePosition]);
 

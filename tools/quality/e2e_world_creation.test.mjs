@@ -54,3 +54,9 @@ test("a pending spec is left out, and reported once it needs no entry", () => {
   assert.deepEqual(check(inTest(CALL), ["tests/e2e/a.spec.ts"]), []);
   assert.match(check(IMPORT, ["tests/e2e/a.spec.ts"])[0], /needs no entry/);
 });
+
+test("a working file with CRLF line ends is read like any other", () => {
+  const crlf = (source) => source.replaceAll("\n", "\r\n");
+  assert.deepEqual(check(crlf(inTest(`  // world: exact counts.\n${CALL}`))), []);
+  assert.match(check(crlf(inTest(CALL)))[0], /a\.spec\.ts:3 creates/);
+});

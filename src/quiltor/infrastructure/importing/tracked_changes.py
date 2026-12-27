@@ -28,6 +28,8 @@ _UNSETTLED = frozenset(
         *(f"{W}{name}" for name in ("delText", "delInstrText", "cellIns", "cellDel", "cellMerge")),
     }
 )
+#: The elements that hold what was changed.
+CHANGE_ELEMENTS = frozenset({*_REMOVED, *_KEPT})
 # Runs of these alone carry nothing a reader sees; they do not separate two parts of a change.
 _NO_CONTENT = frozenset(
     f"{W}{name}" for name in ("rPr", "commentReference", "lastRenderedPageBreak")
@@ -48,7 +50,9 @@ class _Changes:
         piece = (kind, change.get(f"{W}author", ""))
         if self._open.get(aspect) != piece:
             self._found[kind] += 1
-            self._open[aspect] = piece
+        # Always the piece met last: the runs of one change then hold the same name, and no name
+        # is read again for each of them.
+        self._open[aspect] = piece
 
     def end(self, aspect: str) -> None:
         self._open.pop(aspect, None)
@@ -69,7 +73,7 @@ def accept_tracked_changes(body: ET.Element) -> int:
     joined: list[ET.Element] = []
     last_gone: ET.Element | None = None
     for child in body:
-        if child.tag in {*_REMOVED, *_KEPT} and not len(child):
+        if child.tag in CHANGE_ELEMENTS and not len(child):
             continue
         if child.tag == f"{W}sectPr":
             _drop_former_look(child, changes, "section")
@@ -88,8 +92,8 @@ def accept_tracked_changes(body: ET.Element) -> int:
         joined = []
         last_gone = None
         children.append(child)
-    if last_gone is not None and any(part.find(f".//{W}t") is not None for part in joined):
-        # No paragraph follows that could take the text; it keeps its own.
+    if last_gone is not None and any(_holds_content(part) for part in joined):
+        # No paragraph follows that could take what is left; it keeps its own.
         properties = last_gone.find(f"{W}pPr")
         last_gone[:] = [*([properties] if properties is not None else []), *joined]
         end = next((i for i, part in enumerate(children) if part.tag == f"{W}sectPr"), None)
@@ -102,20 +106,37 @@ def has_unsettled_changes(body: ET.Element) -> bool:
     return any(element.tag in _UNSETTLED for element in body.iter())
 
 
+def _holds_content(part: ET.Element) -> bool:
+    """Whether a run is left in which a reader sees something: text, a picture, a note."""
+
+    return any(child.tag not in _NO_CONTENT for run in part.iter(f"{W}r") for child in run)
+
+
 def _accept_inside(
     element: ET.Element, within: tuple[str, ET.Element] | None, changes: _Changes
 ) -> None:
     """Settle the changes among the runs below `element`; `within` is the insertion around them."""
 
     children: list[ET.Element] = []
+    _settle(element, within, changes, children)
+    element[:] = children
+
+
+def _settle(
+    element: ET.Element,
+    within: tuple[str, ET.Element] | None,
+    changes: _Changes,
+    children: list[ET.Element],
+) -> None:
+    """Add to `children` what stays of `element`; what an insertion holds goes there directly."""
+
     for child in element:
         if child.tag in _REMOVED:
             if len(child):
                 changes.meet("text", _REMOVED[child.tag], child)
             continue
         if child.tag in _KEPT:
-            _accept_inside(child, (_KEPT[child.tag], child), changes)
-            children.extend(child)
+            _settle(child, (_KEPT[child.tag], child), changes, children)
             continue
         if child.tag == f"{W}r":
             _accept_run(child, within, changes)
@@ -124,7 +145,6 @@ def _accept_inside(
             if not len(child):
                 continue  # a link whose whole text was deleted
         children.append(child)
-    element[:] = children
 
 
 def _accept_run(run: ET.Element, within: tuple[str, ET.Element] | None, changes: _Changes) -> None:
@@ -144,14 +164,14 @@ def _accept_run(run: ET.Element, within: tuple[str, ET.Element] | None, changes:
 def _mark_goes(properties: ET.Element | None, changes: _Changes) -> bool:
     """Whether the paragraph mark was deleted or moved away; settles the paragraph's layout."""
 
-    if properties is None or not _drop_former_look(properties, changes, "layout"):
-        changes.end("layout")
     if properties is None:
+        changes.end("layout")
         changes.end("text")
         return False
-    numbering = properties.find(f"{W}numPr")
-    if numbering is not None:
-        _drop_former_look(numbering, changes, "layout")
+    # The list belongs to the layout: entry after entry turned into a list is one piece.
+    layout = [properties, *properties.findall(f"{W}numPr")]
+    if not any([_drop_former_look(part, changes, "layout") for part in layout]):
+        changes.end("layout")
     section = properties.find(f"{W}sectPr")
     if section is not None:
         _drop_former_look(section, changes, "section")
@@ -183,4 +203,4 @@ def _drop_former_look(properties: ET.Element, changes: _Changes, aspect: str) ->
     return True
 
 
-__all__ = ["accept_tracked_changes", "has_unsettled_changes"]
+__all__ = ["CHANGE_ELEMENTS", "accept_tracked_changes", "has_unsettled_changes"]
