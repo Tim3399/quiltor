@@ -97,6 +97,11 @@ export const shared = {
     "Quiltor antwortet gerade langsam. Lass dieses Fenster offen, bis gespeichert ist.",
   saveUnreachableNotKept:
     "Keine Verbindung zu Quiltor. Lass dieses Fenster offen, sonst können deine letzten Änderungen verloren gehen.",
+  saveInvalid: "Quiltor kann diesen Stand nicht speichern, weil er einen ungültigen Wert enthält.",
+  saveInvalidKept:
+    "Quiltor kann diesen Stand nicht speichern, weil er einen ungültigen Wert enthält. Deine letzten Änderungen liegen als Entwurf in diesem Browser. Mach die letzte Änderung rückgängig und versuche es erneut.",
+  saveInvalidNotKept:
+    "Quiltor kann diesen Stand nicht speichern, weil er einen ungültigen Wert enthält. Lass dieses Fenster offen, mach die letzte Änderung rückgängig und versuche es erneut.",
   exitWorldSaveFailed:
     "Die Welt bleibt offen, weil das Speichern nicht geklappt hat. Versuche es erneut oder rette deinen Entwurf.",
   exitWorldUnsaved:
@@ -114,7 +119,7 @@ export const shared = {
     "Auf diesem Gerät liegt ein Entwurf vom {time}, der vielleicht nicht gespeichert wurde. Betroffen: {items}.",
   draftOfferExpired: "Dieser Entwurf ist abgelaufen. Wenn du ihn schließt, wird er gelöscht.",
   draftOfferUnreadable:
-    "Dieser Entwurf stammt aus einer anderen Version von Quiltor und lässt sich nicht übernehmen. Du kannst den Text herunterladen.",
+    "Dieser Entwurf lässt sich nicht übernehmen, weil er etwas enthält, das diese Version von Quiltor nicht speichern kann. Du kannst den Text herunterladen.",
   draftNoSpace:
     "Deine letzten Änderungen passen nicht mehr als Entwurf in diesen Browser. Lass dieses Fenster offen, sonst können sie verloren gehen.",
   draftNoSpaceOthers: "Ältere Entwürfe belegen Platz.",

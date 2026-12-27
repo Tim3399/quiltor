@@ -218,6 +218,61 @@ afterEach(() => {
   localStorage.clear();
 });
 
+// T-700: the client's own check refuses the document, so no request goes out.
+describe("a text this version cannot send", () => {
+  const open = async () => {
+    const loaded = documents("Beginn");
+    const bookLayout = { ...DEFAULT_BOOK_LAYOUT, widows: "6" as never };
+    await act(async () =>
+      session.load?.(
+        { ...loaded, manuscript: { ...loaded.manuscript, bookLayout } },
+        { worldId: "world-a", generation: 2, source: "open" },
+      ),
+    );
+    return bookLayout;
+  };
+
+  it("is kept as a draft right after the failed save, and offered at the next visit", async () => {
+    const sent = vi.spyOn(globalThis, "fetch");
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    const bookLayout = await open();
+    await type("Beginn");
+    await waitFor(() => expect(drafts()).toHaveLength(1), { timeout: 3000 });
+    expect(sent.mock.calls.filter(([, init]) => init?.method === "PUT")).toEqual([]);
+    expect(drafts()[0].value).toMatchObject({ chapters: [{ body: "Beginn+" }], bookLayout });
+
+    const status = document.querySelector(".app-save-status");
+    expect(status).toHaveTextContent(
+      "Quiltor kann diesen Stand nicht speichern, weil er einen ungültigen Wert enthält. Deine letzten Änderungen liegen als Entwurf in diesem Browser. Mach die letzte Änderung rückgängig und versuche es erneut.",
+    );
+    expect(document.body).not.toHaveTextContent(/wire value|bookLayout/);
+
+    cleanup();
+    renderApp();
+    await offer();
+    expect(screen.getByRole("button", { name: "Entwurf herunterladen" })).toBeVisible();
+    expect(drafts()[0].value).toMatchObject({ chapters: [{ body: "Beginn+" }], bookLayout });
+  });
+
+  it("asks for the window to stay open where no draft can be kept", async () => {
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "SecurityError");
+    });
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    await open();
+    await type("Beginn");
+    await waitFor(
+      () =>
+        expect(document.querySelector(".app-save-status")).toHaveTextContent(
+          "Lass dieses Fenster offen, mach die letzte Änderung rückgängig und versuche es erneut.",
+        ),
+      { timeout: 3000 },
+    );
+  });
+});
+
 describe("a save the server did not confirm", () => {
   it.each([
     ["a lost connection", () => lost()],
@@ -543,7 +598,7 @@ describe("taking a draft over", () => {
     await offer();
     expect(
       screen.getByText(
-        "Dieser Entwurf stammt aus einer anderen Version von Quiltor und lässt sich nicht übernehmen. Du kannst den Text herunterladen.",
+        "Dieser Entwurf lässt sich nicht übernehmen, weil er etwas enthält, das diese Version von Quiltor nicht speichern kann. Du kannst den Text herunterladen.",
       ),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Entwurf übernehmen" })).toBeNull();

@@ -5,12 +5,18 @@ import revisionsFixture from "../../../../../contracts/fixtures/application-api/
 import storyWorldFixture from "../../../../../contracts/fixtures/application-api/story-world/wire.v1.json";
 import storyboardsFixture from "../../../../../contracts/fixtures/application-api/storyboards/wire.v1.json";
 import revisionConflict from "../../../../../contracts/fixtures/application-api/structured-error/revision-conflict.v1.json";
+import { DEFAULT_BOOK_LAYOUT } from "../../modules/manuscript";
 import type {
   ApplicationGateway,
   ManuscriptDocxPreview,
   ManuscriptEpubPreview,
 } from "../application";
-import { BOOK_PDF_TIMEOUT_CODE, NetworkFailure, SAVE_TIMEOUT_CODE } from "../application";
+import {
+  BOOK_PDF_TIMEOUT_CODE,
+  NetworkFailure,
+  SAVE_INVALID_CODE,
+  SAVE_TIMEOUT_CODE,
+} from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
 import {
@@ -1363,6 +1369,34 @@ describe("document HTTP v1 boundary", () => {
       expect.objectContaining({ "If-Match": '"11"' }),
     );
   });
+});
+
+describe("a document the contract refuses (T-700)", () => {
+  const layout = { ...DEFAULT_BOOK_LAYOUT, widows: "6" as never };
+  it.each([
+    ["save", "a value out of place", { bookLayout: layout }, "widows"],
+    ["saveExpected", "a value out of place", { bookLayout: layout }, "widows"],
+    ["save", "no list of chapters", { chapters: "kaputt" as never }, ""],
+  ] as const)(
+    "%s sends nothing with %s and says so in the author's words",
+    async (way, _what, wrong, path) => {
+      const fetchMock = vi.fn(async () => response(manuscriptFixture));
+      vi.stubGlobal("fetch", fetchMock);
+      const manuscript = { ...(await application.manuscript.load()), ...wrong };
+      fetchMock.mockClear();
+      const saving =
+        way === "save"
+          ? application.manuscript.save(manuscript)
+          : application.manuscript.saveExpected(manuscript, 7);
+      await expect(saving).rejects.toMatchObject({
+        code: SAVE_INVALID_CODE,
+        message:
+          "Quiltor kann diesen Stand nicht speichern, weil er einen ungültigen Wert enthält.",
+        params: { path: expect.stringContaining(path) },
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
 });
 
 describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
