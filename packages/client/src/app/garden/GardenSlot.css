@@ -1,0 +1,4 @@
+.garden-slot {
+  flex: none;
+  min-height: var(--height-garden-small);
+}

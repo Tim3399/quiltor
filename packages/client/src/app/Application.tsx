@@ -55,6 +55,8 @@ import type { NoteMark, NoteReference } from "../shared";
 import { CapabilitiesProvider } from "../shared/capabilities";
 import { useLatest } from "../shared/hooks/useLatest";
 import { AppShell } from "./AppShell";
+import { GardenSlot } from "./garden/GardenSlot";
+import { useGarden } from "./garden/useGarden";
 import { useOutcome } from "./outcome/useOutcome";
 import { OverlayHost, type PendingEntityRename } from "./overlays/OverlayHost";
 import { useOverlayController, versionsOptionsForCommand } from "./overlays/useOverlayController";
@@ -795,6 +797,7 @@ export function App() {
     if (failure.category === "conflict") setAdoptedLate(null);
   }
   const { today, ...todayWords } = useTodayWords(manuscript, session.world?.id);
+  const garden = useGarden(manuscript, today);
   const flushAll = useCallback(async () => {
     const saves = () => Object.values(saveByFamilyRef.current);
     do {
@@ -1035,6 +1038,7 @@ export function App() {
       overlays.close();
       if (workspace.execute(command)) return;
       if (command === "writing-goals") return overlays.open("goals");
+      if (command === "writing-garden") return overlays.open("garden");
       if (command === "replace") {
         // Not when it is open already: that would leave the focus mode.
         if (workspace.workspace !== "text") workspace.selectWorkspace("text");
@@ -1256,6 +1260,14 @@ export function App() {
                   onFocus={workspace.setFocus}
                   onSave={flushAll}
                   onOpenWritingGoals={() => overlays.open("goals")}
+                  onOpenGarden={() => overlays.open("garden")}
+                  garden={
+                    <GardenSlot
+                      garden={garden}
+                      textReady={documentsReady}
+                      onOpen={() => overlays.open("garden")}
+                    />
+                  }
                   currentChapterId={currentChapterId}
                   onCurrentChapterId={setCurrentChapterId}
                   openChapterTrashToken={openChapterTrashToken}
@@ -1377,6 +1389,8 @@ export function App() {
               onManuscriptReplace={replaceManuscriptText}
               onManuscriptUpdate={manuscriptHistory.update}
               today={today}
+              garden={garden}
+              onChangeGardenMinimum={() => overlays.open("gardenMinimum")}
               onCloseRename={() => setPendingRename(null)}
               onShowSetAside={() => {
                 overlays.close();

@@ -96,6 +96,11 @@ A book of its own beside the manuscript, for the export specs (`exportBook`).
 | `x-export-arrival`   | 1. Ankunft     | export book, first in reading order, stored second; bold begins on a letter of two UTF-16 units, italic stands behind it (T-223) |
 | `x-export-aside`     | Reservekapitel | export book, chapter that is left out of the book (T-223)                                                                        |
 
+## Writing garden
+
+Writing days beside the manuscript, for the garden specs (`writingGarden`): 100 grown days,
+one of them kept after a cut, five days below the minimum, one raised minimum.
+
 ## Moments
 
 | Id     | Time | Title                         |

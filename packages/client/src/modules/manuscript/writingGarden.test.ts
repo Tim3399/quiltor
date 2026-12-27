@@ -65,6 +65,15 @@ describe("a day that has counted stays", () => {
   });
 });
 
+describe("the kept days", () => {
+  it("are at most 4,000, and the oldest goes first", () => {
+    const keptDays = Array.from({ length: 4_000 }, (_, at) => dayAfter("2010-01-01", at));
+    const next = write(book({ [TODAY]: 100 }, { keptDays }), -50).writingGarden?.keptDays;
+    // Both validators refuse one more, and the manuscript could not be saved.
+    expect(next).toEqual([...keptDays.slice(1), TODAY]);
+  });
+});
+
 describe("the minimum", () => {
   it("is 100 until the author sets another", () => {
     expect(gardenMinimum(book({}))).toBe(100);
@@ -174,13 +183,12 @@ describe("rest", () => {
 
   it("ends with the first word, and also when more is cut than written", () => {
     const asleep = book({ "2026-01-01": 100 });
-    expect(gardenOf(write(asleep, 1), TODAY)).toMatchObject({ resting: false, wordsToday: 1 });
+    expect(gardenOf(write(asleep, 1), TODAY)).toMatchObject({ resting: false, wordsLeft: 99 });
     const cut = write(write(asleep, -200), 150);
     expect(cut.writingDays?.[TODAY]).toBe(-50);
     expect(gardenOf(cut, TODAY)).toEqual({
       grown: 1,
       resting: false,
-      wordsToday: 0,
       minimum: 100,
       wordsLeft: 150,
       grewToday: false,

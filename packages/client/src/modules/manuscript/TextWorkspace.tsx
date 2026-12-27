@@ -97,6 +97,8 @@ export function TextWorkspace({
   canRedo = false,
   onSave,
   onOpenWritingGoals,
+  onOpenGarden,
+  garden,
   viewportMode = currentViewportMode(),
   binderOpen: controlledBinderOpen,
   onBinderOpen,
@@ -558,6 +560,7 @@ ${markdownBody(current.body, current.marks)}
           : setCurrentId
       }
       onStructureChange={(nextStructure) => commitStructure(nextStructure)}
+      garden={garden}
       onOpenTrash={() => setTrashOpen(true)}
       chapterFilter={chapterFilter}
       onChapterFilter={setChapterFilter}
@@ -690,6 +693,7 @@ ${markdownBody(current.body, current.marks)}
         onPreview={setPrintPreview}
         onInsertSceneBreak={() => writing.insert("\n\n⁂\n\n")}
         onOpenWritingGoals={onOpenWritingGoals}
+        onOpenGarden={onOpenGarden}
         canReplace={canReplace}
         onOpenReplace={openReplace}
       />

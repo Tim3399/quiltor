@@ -251,6 +251,7 @@ export function describeEdge(api, world) {
   describeLongChapters(api, world);
   describeLongTitle(api, world);
   describeExportBook(api, world);
+  describeWritingGarden(world);
   describeFanOut(api, world);
   describeQuayChapter(api, world);
   describeChapterSetAside(api, world);
@@ -331,6 +332,31 @@ function describeFanOut(api, world) {
       placeId: "x-hafen-gedraengt",
     })),
   );
+}
+
+/**
+ * The writing days of a garden in which 100 days have grown (T-489), from 1 January 2026 on:
+ * the minimum rises from 100 to 200 words on 1 March, five days stay below the minimum of their
+ * time, and one day is kept although it was cut to 30 words afterwards. It stands beside the
+ * manuscript, not in it: many specs compare the manuscript as a whole.
+ */
+function describeWritingGarden(world) {
+  const date = (index) => new Date(Date.UTC(2026, 0, 1 + index)).toISOString().slice(0, 10);
+  const raised = 59;
+  const kept = 40;
+  const words = (index) => {
+    if (index === kept) return 30;
+    const late = index >= raised;
+    if (index % 21 === 10) return late ? 150 : 60;
+    return (late ? 240 : 140) + ((index * 37) % 400);
+  };
+  world.writingGarden = {
+    today: date(105),
+    writingDays: Object.fromEntries(
+      Array.from({ length: 105 }, (_, index) => [date(index), words(index)]),
+    ),
+    writingGarden: { minimums: [{ from: date(raised), words: 200 }], keptDays: [date(kept)] },
+  };
 }
 
 /**

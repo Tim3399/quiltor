@@ -38,12 +38,20 @@ export interface ExampleExportBook {
   manuscript: { chapters: ExampleWorldChapter[]; [key: string]: unknown };
 }
 
+/** The writing days of a garden with 100 grown days (T-489), and the day after the last one. */
+export interface ExampleWritingGarden {
+  today: string;
+  writingDays: Record<string, number>;
+  writingGarden: { minimums: { from: string; words: number }[]; keptDays: string[] };
+}
+
 export interface ExampleWorldPayloads {
   manuscript: { chapters: ExampleWorldChapter[]; [key: string]: unknown };
   figures: unknown;
   storyboards: unknown;
   history?: ExampleWorldHistory;
   exportBook?: ExampleExportBook;
+  writingGarden?: ExampleWritingGarden;
 }
 
 export declare const LANGUAGES: readonly WorldLanguage[];

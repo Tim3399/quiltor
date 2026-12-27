@@ -94,6 +94,8 @@ function host({
             onAssistantFiguresChange={none}
             onShowFigures={none}
             today="2026-03-29"
+            garden={{} as never}
+            onChangeGardenMinimum={none}
             onNavigate={none}
             onWorkspace={none}
             onTarget={none}

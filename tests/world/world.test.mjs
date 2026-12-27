@@ -451,6 +451,21 @@ test("the export book holds the cases the export specs rely on (T-223)", () => {
   }
 });
 
+test("the writing garden holds 100 grown days, a kept one and a raised minimum (T-489)", () => {
+  const { writingGarden } = buildExampleWorld("de", { include: PARTS });
+  const { today, writingDays, writingGarden: garden } = writingGarden;
+  const [raise] = garden.minimums;
+  const minimum = (day) => (day >= raise.from ? raise.words : 100);
+  const days = Object.keys(writingDays);
+  assert.deepEqual(days, [...days].sort());
+  assert.ok(days.every((day) => day < today));
+  const reached = days.filter((day) => writingDays[day] >= minimum(day));
+  assert.equal(reached.length, 99);
+  assert.ok(garden.keptDays.every((day) => days.includes(day) && !reached.includes(day)));
+  assert.equal(garden.keptDays.length, 1);
+  assert.ok(days.some((day) => writingDays[day] >= 100 && writingDays[day] < minimum(day)));
+});
+
 test("the typed ids are what the test world renders; run npm run world:update", () => {
   const target = join(repositoryRoot, IDS_FILE);
   assert.ok(existsSync(target), `${IDS_FILE} is missing; run npm run world:update`);

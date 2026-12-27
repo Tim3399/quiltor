@@ -108,6 +108,11 @@ export async function renderCatalog() {
       ]),
     ),
     "",
+    "## Writing garden",
+    "",
+    "Writing days beside the manuscript, for the garden specs (`writingGarden`): 100 grown days,",
+    "one of them kept after a cut, five days below the minimum, one raised minimum.",
+    "",
     "## Moments",
     "",
     ...table(

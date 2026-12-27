@@ -72,6 +72,28 @@ describe("TextWorkspace chapter binder", () => {
     expect(onOpenWritingGoals).toHaveBeenCalledTimes(2);
   });
 
+  it("has the garden between the chapters and the trash, and in the menu", async () => {
+    const onOpenGarden = vi.fn();
+    const view = renderWorkspace({
+      manuscript,
+      figures,
+      onChange: vi.fn(),
+      onOpenGarden,
+      garden: <p>garden</p>,
+      focus: false,
+      onFocus: vi.fn(),
+      viewportMode: "wide",
+      binderOpen: true,
+      inspectorOpen: false,
+    });
+    const garden = within(view.container).getByText("garden");
+    expect(garden.nextElementSibling).toHaveTextContent("Papierkorb");
+    expect(garden.previousElementSibling).toHaveTextContent("Prolog");
+    fireEvent.click(within(view.container).getByRole("button", { name: "Weitere Aktionen" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Schreibgarten" }));
+    expect(onOpenGarden).toHaveBeenCalledOnce();
+  });
+
   it("writes the standard pages of a chapter with a decimal point in English", () => {
     localStorage.setItem(uiLocaleStorageKey, "en");
     try {

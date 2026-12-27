@@ -1,6 +1,6 @@
 import { MAX_DAY_WORDS, MAX_WRITING_DAYS } from "../../platform";
 import { isChapterInBook } from "./binder/manuscriptTree";
-import { minimumOn, withKeptDays } from "./gardenDays";
+import { minimumOn, type WritingRecord, withKeptDays } from "./gardenDays";
 import type { Chapter, Manuscript } from "./model";
 import { chapterWords } from "./wordCount";
 
@@ -36,5 +36,5 @@ export function withWordsWritten(
 }
 
 /** What to show for a day: more removed than added is no negative achievement. */
-export const wordsWrittenOn = (manuscript: Manuscript, day: string) =>
+export const wordsWrittenOn = (manuscript: WritingRecord, day: string) =>
   Math.max(0, manuscript.writingDays?.[day] ?? 0);

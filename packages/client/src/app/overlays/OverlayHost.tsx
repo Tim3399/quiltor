@@ -7,6 +7,7 @@ import {
   openJob,
   readAssistantHistory,
 } from "../../modules/assistant";
+import type { GardenState } from "../../modules/garden";
 import { loadVersionsDialog } from "../../modules/history";
 import {
   isChapterInBook,
@@ -20,6 +21,7 @@ import type { FigureState } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
 import type { OutcomeTracking } from "../../platform";
 import type { Workspace, WorkspaceTarget } from "../../shared";
+import { GardenDialog } from "../garden/gardenParts";
 import { OverlayWaiting } from "./OverlayWaiting";
 import { preloadable } from "./preloadable";
 import type { Overlay, VersionsRequest } from "./useOverlayController";
@@ -95,6 +97,8 @@ export function OverlayHost({
   onManuscriptReplace,
   onManuscriptUpdate,
   today,
+  garden,
+  onChangeGardenMinimum,
   onCloseRename,
   onShowSetAside,
   onOpenChapterTrash,
@@ -134,6 +138,8 @@ export function OverlayHost({
   /** Changes the author makes in a dialog; the text of the editor is not among them. */
   onManuscriptUpdate: (next: (manuscript: Manuscript) => Manuscript) => void;
   today: string;
+  garden: GardenState;
+  onChangeGardenMinimum: () => void;
   onCloseRename: () => void;
   onShowSetAside: () => void;
   onOpenChapterTrash: () => void;
@@ -210,11 +216,21 @@ export function OverlayHost({
           />
         </Suspense>
       )}
-      {overlay === "goals" && (
+      {overlay === "garden" && (
+        <Suspense fallback={<OverlayWaiting onClose={onCloseOverlay} />}>
+          <GardenDialog
+            {...garden}
+            onClose={onCloseOverlay}
+            onChangeMinimum={onChangeGardenMinimum}
+          />
+        </Suspense>
+      )}
+      {(overlay === "goals" || overlay === "gardenMinimum") && (
         <Suspense fallback={<OverlayWaiting onClose={onCloseOverlay} />}>
           <WritingGoalsDialog
             manuscript={manuscript}
             today={today}
+            focus={overlay === "gardenMinimum" ? "gardenMinimum" : undefined}
             onUpdate={onManuscriptUpdate}
             onClose={onCloseOverlay}
           />

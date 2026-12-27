@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import type { VersionsOpenOptions } from "../../modules/history";
 
-export type Overlay = "palette" | "versions" | "goals" | null;
+export type Overlay = "palette" | "versions" | "goals" | "garden" | "gardenMinimum" | null;
 
 /** How the versions dialog was asked for. `id` changes with every request, so a dialog that is
  * already open starts over on the requested tab instead of staying where it was. */

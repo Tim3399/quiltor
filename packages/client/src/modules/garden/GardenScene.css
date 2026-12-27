@@ -1,0 +1,4 @@
+/* The gallery scene only; loaded with it. */
+.garden-scene {
+  padding: var(--spacing-regular-tight);
+}

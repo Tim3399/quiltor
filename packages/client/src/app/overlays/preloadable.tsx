@@ -19,5 +19,5 @@ export function preloadable<Props extends object>(
     const [Shown] = useState(() => loaded ?? Lazy);
     return <Shown {...props} />;
   }
-  return Object.assign(Preloadable, { preload });
+  return Object.assign(Preloadable, { preload, isLoaded: () => loaded !== undefined });
 }

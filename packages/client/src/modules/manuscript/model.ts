@@ -172,7 +172,7 @@ export interface Manuscript {
   styleWords?: string[];
   styleIgnoredWords?: string[];
   writingGoal?: WritingGoal;
-  /** Words added minus words removed, by local calendar day (YYYY-MM-DD). */
+  /** Words added minus words removed, by local calendar day (YYYY-MM-DD); 0 says it was written on. */
   writingDays?: Record<string, number>;
   writingGarden?: WritingGarden;
   [key: string]: unknown;

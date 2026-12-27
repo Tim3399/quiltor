@@ -61,6 +61,15 @@ Der Assistent schreibt oder überarbeitet keine Romanprosa. Standardanalysen
 berücksichtigen Kapitel im Buch. Zurückgestellte Kapitel sind ausdrücklich auswählbar;
 gelöschte Kapitel sind ausgeschlossen.
 
+## Den Schreibgarten wachsen lassen
+
+An jedem Tag, an dem du mindestens 100 Wörter schreibst, wächst in deinem Schreibgarten etwas.
+Ab dem ersten solchen Tag steht er klein unter der Kapitelliste. Groß öffnest du ihn mit einem
+Klick darauf, über **Weitere Aktionen → Schreibgarten** oder über **Suchen & Befehle**.
+Nach zwei Tagen ohne Schreiben ruht der Garten, und das nächste Wort weckt ihn wieder.
+Was gewachsen ist, bleibt. Wie viele Wörter ein Tag braucht, stellst du mit
+**Tagesminimum ändern** ein.
+
 ## Entwürfe behalten und Gelöschtes zurückholen
 
 **Aus dem Buch nehmen** stellt ein Kapitel zurück. Text, Notizen und Verweise
