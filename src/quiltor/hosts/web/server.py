@@ -151,6 +151,10 @@ REFUSED_BODY_DISCARD_TIMEOUT_SECONDS = 2.0
 # A request over a share is answered first; only what has arrived by then is thrown away, so
 # that its thread is free again at once.
 REFUSED_SHARE_DISCARD_SECONDS = 0.05
+# A foreign page is answered first too, but its body may follow the headers by a moment, and
+# closing before it is here resets the connection under the answer. Nothing is waited for
+# once the announced bytes are read.
+REFUSED_FOREIGN_DISCARD_SECONDS = 0.5
 # A body refused only because the server is busy is a save that comes again: its client is
 # still sending and has to live to read the 503, so more is thrown away, after the answer.
 BUSY_BODY_DISCARD_TIMEOUT_SECONDS = 5.0
@@ -716,7 +720,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         host = authority_host(self.headers.get("Host", ""))
         if host and host not in LOOPBACK_HOSTS:
-            self._refuse_unread(403, "request.untrusted_host")
+            self._refuse_unread(403, "request.untrusted_host", REFUSED_FOREIGN_DISCARD_SECONDS)
             return True
 
         origin = (self.headers.get("Origin") or "").strip()
@@ -756,7 +760,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def _refuse_untrusted_origin(self) -> bool:
         """Answer 403 `request.untrusted_origin` without waiting for the body (D-38, D-836)."""
-        self._refuse_unread(403, "request.untrusted_origin")
+        self._refuse_unread(403, "request.untrusted_origin", REFUSED_FOREIGN_DISCARD_SECONDS)
         return True
 
     def read_request_body(self, length: int) -> bytes:
@@ -1495,10 +1499,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             **who,
         )
 
-    def _discard_after_refusal(self) -> None:
+    def _discard_after_refusal(self, seconds: float | None = None) -> None:
         """For an answer already sent that closes the connection: drop what has arrived of
-        the body, but wait for nothing, so the thread is free again at once."""
-        self._discard_unread_body(seconds=REFUSED_SHARE_DISCARD_SECONDS)
+        the body, but wait for hardly anything, so the thread is free again at once."""
+        self._discard_unread_body(
+            seconds=REFUSED_SHARE_DISCARD_SECONDS if seconds is None else seconds
+        )
         self._request_body_read = True
 
     def _announces_body(self) -> bool:
@@ -1506,14 +1512,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return True
         return (self.headers.get("Content-Length") or "0").strip() != "0"
 
-    def _refuse_unread(self, status: int, code: str) -> None:
+    def _refuse_unread(self, status: int, code: str, seconds: float | None = None) -> None:
         """A refusal that waits for nothing: answered, what has arrived dropped, and closed."""
         self.send_json(
             http_errors.for_status(status, code=code, retryable=False).payload(),
             status,
             headers={"Connection": "close"},
         )
-        self._discard_after_refusal()
+        self._discard_after_refusal(seconds)
 
     def _refuse_busy(self) -> None:
         """503 `server.busy` and the end of the connection, which would keep its thread while
