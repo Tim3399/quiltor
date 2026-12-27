@@ -235,6 +235,30 @@ test("A chapter with a goal keeps its story time and its state in the list", asy
   expect(await cut(full)).not.toContain("chapter-set-aside");
 });
 
+test("The minimum of the garden is typed, never empty, and survives a reload", async ({ page }) => {
+  const world = await seedManuscriptWorld(page, "Schreibziele", BOOK);
+  const minimum = goals(page).getByLabel("Tagesminimum für den Garten");
+  const garden = async () => {
+    const answer = await page.request.get(`/api/manuscript?world=${world.id}`);
+    return (await answer.json()).payload.writingGarden;
+  };
+  await openToolbarOverflow(page, "Manuskript", "Schreibziele");
+  await expect(minimum).toHaveValue("100");
+  await minimum.fill("");
+  await minimum.press("Enter");
+  await expect(
+    goals(page).getByText("Bitte gib eine ganze Zahl von 1 bis 100.000 ein."),
+  ).toBeVisible();
+  await minimum.fill("250");
+  await minimum.press("Enter");
+  await expect
+    .poll(garden)
+    .toEqual({ minimums: [{ from: expect.stringMatching(/^\d{4}-\d\d-\d\d$/), words: 250 }] });
+  await page.reload();
+  await openToolbarOverflow(page, "Manuskript", "Schreibziele");
+  await expect(minimum).toHaveValue("250");
+});
+
 test("The palette opens the goals and gives the focus back to the text", async ({ page }) => {
   await seedManuscriptWorld(page, "Schreibziele", BOOK);
   const text = page.getByLabel("Kapiteltext");

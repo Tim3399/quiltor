@@ -286,7 +286,7 @@ export const MAX_DAILY_WORDS = 100_000;
 export const MAX_WRITING_DAYS = 4_000;
 /** Added or removed on one day. */
 export const MAX_DAY_WORDS = 10_000_000;
-const MAX_GARDEN_MINIMUMS = 200;
+export const MAX_GARDEN_MINIMUMS = 200;
 
 const wordsUpTo = (max: number) => (value: unknown, path: string) =>
   wireInteger(value, path, { min: 1, max });

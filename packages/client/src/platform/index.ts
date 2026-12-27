@@ -57,6 +57,7 @@ export {
   MAX_CHAPTER_WORDS,
   MAX_DAILY_WORDS,
   MAX_DAY_WORDS,
+  MAX_GARDEN_MINIMUMS,
   MAX_WRITING_DAYS,
 } from "./contracts/v1/manuscript";
 export { validateNoteMarks } from "./contracts/v1/noteMark";
