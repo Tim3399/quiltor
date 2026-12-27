@@ -12,12 +12,39 @@ import {
 } from "../../design";
 import { useI18n } from "../../i18n";
 import {
+  BOOK_LAYOUT_LIMITS,
+  BOOK_PAGE_SIDES,
+  type BookLayoutNumber,
+  leavesTextArea,
+} from "../../shared";
+import {
   BOOK_LAYOUT_PRESETS,
   type BookLayoutPresetId,
   type BookLayoutSettings,
   bookLayoutMatchesPreset,
 } from "./bookLayout";
 import "./BookLayoutInspector.css";
+
+/**
+ * What a field accepts: the contract's limits, and on a page only what leaves room for the text.
+ * Whole tenths there, and never less than the value that stands.
+ */
+function numberRange(settings: BookLayoutSettings, key: BookLayoutNumber) {
+  const limit = BOOK_LAYOUT_LIMITS[key];
+  let { min, max }: { min: number; max: number } = limit;
+  for (const side of BOOK_PAGE_SIDES) {
+    const fits = (value: number) => leavesTextArea({ ...settings, [key]: value }, side);
+    const tenths = { min: Math.ceil(min * 10), max: Math.floor(max * 10) };
+    if (key === side.page) {
+      while (tenths.min < tenths.max && !fits(tenths.min / 10)) tenths.min += 1;
+      min = Math.min(tenths.min / 10, settings[key]);
+    } else if ((side.taken as readonly string[]).includes(key)) {
+      while (tenths.max > tenths.min && !fits(tenths.max / 10)) tenths.max -= 1;
+      max = Math.max(tenths.max / 10, settings[key]);
+    }
+  }
+  return { min, max, ...("whole" in limit ? { step: 1 } : {}) };
+}
 
 interface BookLayoutInspectorProps {
   settings: BookLayoutSettings;
@@ -49,15 +76,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
   );
   const patch = (next: Partial<BookLayoutSettings>) => {
     const candidate = { ...settings, ...next };
-    if (
-      candidate.pageWidthMm -
-        candidate.marginInnerMm -
-        candidate.marginOuterMm -
-        candidate.gutterMm <
-        30 ||
-      candidate.pageHeightMm - candidate.marginTopMm - candidate.marginBottomMm < 30
-    )
-      return;
+    if (!BOOK_PAGE_SIDES.every((side) => leavesTextArea(candidate, side))) return;
     onChange(candidate);
   };
   const applyPreset = (preset: BookLayoutPresetId) => {
@@ -170,52 +189,45 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <NumberSetting
             label={t("pageWidthMm")}
             value={settings.pageWidthMm}
-            min={settings.marginInnerMm + settings.marginOuterMm + settings.gutterMm + 30}
-            max={400}
+            {...numberRange(settings, "pageWidthMm")}
             disabled={settings.pageFormat !== "custom"}
             onChange={(pageWidthMm) => patch({ pageWidthMm })}
           />
           <NumberSetting
             label={t("pageHeightMm")}
             value={settings.pageHeightMm}
-            min={settings.marginTopMm + settings.marginBottomMm + 30}
-            max={500}
+            {...numberRange(settings, "pageHeightMm")}
             disabled={settings.pageFormat !== "custom"}
             onChange={(pageHeightMm) => patch({ pageHeightMm })}
           />
           <NumberSetting
             label={t("marginInnerMm")}
             value={settings.marginInnerMm}
-            min={0}
-            max={settings.pageWidthMm - settings.marginOuterMm - settings.gutterMm - 30}
+            {...numberRange(settings, "marginInnerMm")}
             onChange={(marginInnerMm) => patch({ marginInnerMm })}
           />
           <NumberSetting
             label={t("marginOuterMm")}
             value={settings.marginOuterMm}
-            min={0}
-            max={settings.pageWidthMm - settings.marginInnerMm - settings.gutterMm - 30}
+            {...numberRange(settings, "marginOuterMm")}
             onChange={(marginOuterMm) => patch({ marginOuterMm })}
           />
           <NumberSetting
             label={t("marginTopMm")}
             value={settings.marginTopMm}
-            min={0}
-            max={settings.pageHeightMm - settings.marginBottomMm - 30}
+            {...numberRange(settings, "marginTopMm")}
             onChange={(marginTopMm) => patch({ marginTopMm })}
           />
           <NumberSetting
             label={t("marginBottomMm")}
             value={settings.marginBottomMm}
-            min={0}
-            max={settings.pageHeightMm - settings.marginTopMm - 30}
+            {...numberRange(settings, "marginBottomMm")}
             onChange={(marginBottomMm) => patch({ marginBottomMm })}
           />
           <NumberSetting
             label={t("gutterMm")}
             value={settings.gutterMm}
-            min={0}
-            max={settings.pageWidthMm - settings.marginInnerMm - settings.marginOuterMm - 30}
+            {...numberRange(settings, "gutterMm")}
             onChange={(gutterMm) => patch({ gutterMm })}
           />
           <Toggle
@@ -242,16 +254,14 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <NumberSetting
             label={t("fontSizePt")}
             value={settings.fontSizePt}
-            min={6}
-            max={30}
+            {...numberRange(settings, "fontSizePt")}
             step={0.25}
             onChange={(fontSizePt) => patch({ fontSizePt })}
           />
           <NumberSetting
             label={t("lineHeight")}
             value={settings.lineHeight}
-            min={1}
-            max={3}
+            {...numberRange(settings, "lineHeight")}
             step={0.05}
             onChange={(lineHeight) => patch({ lineHeight })}
           />
@@ -278,8 +288,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <NumberSetting
             label={t("firstLineIndentEm")}
             value={settings.firstLineIndentEm}
-            min={0}
-            max={5}
+            {...numberRange(settings, "firstLineIndentEm")}
             step={0.05}
             disabled={!settings.firstLineIndent}
             onChange={(firstLineIndentEm) => patch({ firstLineIndentEm })}
@@ -287,25 +296,20 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <NumberSetting
             label={t("paragraphSpacingEm")}
             value={settings.paragraphSpacingEm}
-            min={0}
-            max={5}
+            {...numberRange(settings, "paragraphSpacingEm")}
             step={0.05}
             onChange={(paragraphSpacingEm) => patch({ paragraphSpacingEm })}
           />
           <NumberSetting
             label={t("widows")}
             value={settings.widows}
-            min={1}
-            max={10}
-            step={1}
+            {...numberRange(settings, "widows")}
             onChange={(widows) => patch({ widows })}
           />
           <NumberSetting
             label={t("orphans")}
             value={settings.orphans}
-            min={1}
-            max={10}
-            step={1}
+            {...numberRange(settings, "orphans")}
             onChange={(orphans) => patch({ orphans })}
           />
         </Disclosure>
@@ -324,8 +328,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <NumberSetting
             label={t("chapterTopMm")}
             value={settings.chapterTopMm}
-            min={0}
-            max={100}
+            {...numberRange(settings, "chapterTopMm")}
             onChange={(chapterTopMm) => patch({ chapterTopMm })}
           />
           <Toggle
@@ -367,8 +370,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <NumberSetting
             label={t("chapterTitleSizePt")}
             value={settings.chapterTitleSizePt}
-            min={8}
-            max={48}
+            {...numberRange(settings, "chapterTitleSizePt")}
             step={0.25}
             onChange={(chapterTitleSizePt) => patch({ chapterTitleSizePt })}
           />
@@ -396,15 +398,13 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <NumberSetting
             label={t("sceneSpaceBeforeMm")}
             value={settings.sceneSpaceBeforeMm}
-            min={0}
-            max={80}
+            {...numberRange(settings, "sceneSpaceBeforeMm")}
             onChange={(sceneSpaceBeforeMm) => patch({ sceneSpaceBeforeMm })}
           />
           <NumberSetting
             label={t("sceneSpaceAfterMm")}
             value={settings.sceneSpaceAfterMm}
-            min={0}
-            max={80}
+            {...numberRange(settings, "sceneSpaceAfterMm")}
             onChange={(sceneSpaceAfterMm) => patch({ sceneSpaceAfterMm })}
           />
         </Disclosure>

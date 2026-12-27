@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it } from "vitest";
+import schema from "../../../../../contracts/application-api/manuscript/v1.schema.json";
 import { I18nProvider } from "../../i18n";
 import { BookLayoutInspector } from "./BookLayoutInspector";
 import { type BookLayoutSettings, resolveBookLayout } from "./bookLayout";
@@ -51,5 +52,63 @@ describe("BookLayoutInspector", () => {
     expect(JSON.parse(screen.getByTestId("settings").textContent || "{}").fontSizePt).toBe(10.75);
     fireEvent.change(screen.getByLabelText("Hurenkinder"), { target: { value: "2.5" } });
     expect(JSON.parse(screen.getByTestId("settings").textContent || "{}").widows).toBe(3);
+  });
+});
+
+// T-697: a value the contract refuses kept the whole manuscript from being saved.
+describe("the number fields of the book layout", () => {
+  const rules = Object.entries(
+    schema.$defs.bookLayout.properties as Record<
+      string,
+      { type?: string; minimum?: number; maximum?: number }
+    >,
+  ).filter(([, rule]) => rule.type === "number" || rule.type === "integer");
+  /** What the contract refuses: the limits of the schema, and the room it asks for in words. */
+  const refused = (layout: BookLayoutSettings) => [
+    ...rules
+      .filter(([key, { type, minimum = 0, maximum = 0 }]) => {
+        const value = Number(layout[key]);
+        return value < minimum || value > maximum || (type === "integer" && value % 1 !== 0);
+      })
+      .map(([key]) => key),
+    ...(layout.pageWidthMm - layout.marginInnerMm - layout.marginOuterMm - layout.gutterMm < 30
+      ? ["width"]
+      : []),
+    ...(layout.pageHeightMm - layout.marginTopMm - layout.marginBottomMm < 30 ? ["height"] : []),
+  ];
+  const custom = { ...resolveBookLayout(), pageFormat: "custom" as const };
+  const fields = () => screen.getAllByRole<HTMLInputElement>("spinbutton", { hidden: true });
+  const stored = () => JSON.parse(screen.getByTestId("settings").textContent || "{}");
+
+  it.each(Array.from({ length: rules.length }, (_, index) => index))(
+    "gives the manuscript only values it can be saved with at both ends (field %i)",
+    (index) => {
+      for (const end of ["min", "max"] as const) {
+        render(<InspectorHarness initial={custom} />);
+        expect(fields()).toHaveLength(rules.length);
+        const field = fields()[index];
+        const at = Number(field[end]);
+        fireEvent.change(field, { target: { value: String(at) } });
+        expect(Object.values(stored())).toContain(at);
+        expect(refused(stored())).toEqual([]);
+        const accepted = stored();
+        const outside = end === "min" ? at - 1 : at + 1;
+        fireEvent.change(field, { target: { value: String(outside) } });
+        expect(stored()).toEqual(accepted);
+        cleanup();
+      }
+    },
+  );
+
+  it.each([
+    ["Hurenkinder", "widows"],
+    ["Schusterjungen", "orphans"],
+    ["Schriftgröße (pt)", "fontSizePt"],
+    ["Zeilenhöhe", "lineHeight"],
+  ] as const)("accepts all the contract accepts for %s", (label, key) => {
+    render(<InspectorHarness />);
+    const field = screen.getByLabelText<HTMLInputElement>(label);
+    const { minimum, maximum } = schema.$defs.bookLayout.properties[key];
+    expect([Number(field.min), Number(field.max)]).toEqual([minimum, maximum]);
   });
 });
