@@ -1,5 +1,5 @@
 import { RotateCcw, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ChangeEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import {
   Button,
   Checkbox,
@@ -20,6 +20,7 @@ import {
 } from "../../shared";
 import {
   BOOK_LAYOUT_PRESETS,
+  BOOK_METADATA_FIELDS,
   type BookLayoutPresetId,
   type BookLayoutSettings,
   bookLayoutMatchesPreset,
@@ -53,17 +54,6 @@ interface BookLayoutInspectorProps {
   onClose: () => void;
 }
 
-const metadataFields = [
-  "bookTitle",
-  "subtitle",
-  "author",
-  "series",
-  "volume",
-  "showNovelLabel",
-  "showVersion",
-  "showDate",
-] as const;
-
 const pageFormats = {
   "6x9": [152.4, 228.6],
   a5: [148, 210],
@@ -80,8 +70,11 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
     if (!BOOK_PAGE_SIDES.every((side) => leavesTextArea(candidate, side))) return;
     onChange(candidate);
   };
+  /** Takes the choice of a select: its options are the values the setting knows. */
+  const choose = (key: keyof BookLayoutSettings) => (event: ChangeEvent<HTMLSelectElement>) =>
+    patch({ [key]: event.target.value });
   const applyPreset = (preset: BookLayoutPresetId) => {
-    const metadata = Object.fromEntries(metadataFields.map((key) => [key, settings[key]]));
+    const metadata = Object.fromEntries(BOOK_METADATA_FIELDS.map((key) => [key, settings[key]]));
     onChange({ ...BOOK_LAYOUT_PRESETS[preset], ...metadata });
   };
 
@@ -242,9 +235,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <Select
             label={t("fontFamily")}
             value={settings.fontFamily}
-            onChange={(event) =>
-              patch({ fontFamily: event.target.value as BookLayoutSettings["fontFamily"] })
-            }
+            onChange={choose("fontFamily")}
           >
             <option value="eb-garamond">{t("fontEbGaramond")}</option>
             <option value="literata">{t("fontLiterata")}</option>
@@ -280,9 +271,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
                 label={t("textAlignment")}
                 actions={help}
                 value={settings.alignment}
-                onChange={(event) =>
-                  patch({ alignment: event.target.value as BookLayoutSettings["alignment"] })
-                }
+                onChange={choose("alignment")}
               >
                 <option value="justify">{t("alignmentJustify")}</option>
                 <option value="left">{t("alignmentLeft")}</option>
@@ -374,9 +363,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <Select
             label={t("chapterStart")}
             value={settings.chapterStart}
-            onChange={(event) =>
-              patch({ chapterStart: event.target.value as BookLayoutSettings["chapterStart"] })
-            }
+            onChange={choose("chapterStart")}
           >
             <option value="next-page">{t("chapterStartNextPage")}</option>
             <option value="right-page">{t("chapterStartRightPage")}</option>
@@ -396,11 +383,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
             label={t("chapterNumberStyle")}
             value={settings.chapterNumberStyle}
             disabled={!settings.chapterNumber}
-            onChange={(event) =>
-              patch({
-                chapterNumberStyle: event.target.value as BookLayoutSettings["chapterNumberStyle"],
-              })
-            }
+            onChange={choose("chapterNumberStyle")}
           >
             <option value="number">1</option>
             <option value="padded">01</option>
@@ -414,11 +397,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <Select
             label={t("chapterAlignment")}
             value={settings.chapterAlignment}
-            onChange={(event) =>
-              patch({
-                chapterAlignment: event.target.value as BookLayoutSettings["chapterAlignment"],
-              })
-            }
+            onChange={choose("chapterAlignment")}
           >
             <option value="left">{t("alignmentLeft")}</option>
             <option value="center">{t("alignmentCenter")}</option>
@@ -475,11 +454,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
             label={t("pageNumberPosition")}
             value={settings.pageNumberPosition}
             disabled={!settings.pageNumbers}
-            onChange={(event) =>
-              patch({
-                pageNumberPosition: event.target.value as BookLayoutSettings["pageNumberPosition"],
-              })
-            }
+            onChange={choose("pageNumberPosition")}
           >
             <option value="bottom-center">{t("pageNumberBottomCenter")}</option>
             <option value="bottom-outside">{t("pageNumberBottomOutside")}</option>
@@ -575,6 +550,11 @@ function NumberSetting({
     previousValue.current = value;
     setDraft(String(value));
   }, [value]);
+  const accepts = (number: number) =>
+    Number.isFinite(number) &&
+    number >= min &&
+    number <= max &&
+    (step !== 1 || Number.isInteger(number));
   return (
     <TextField
       label={label}
@@ -586,27 +566,11 @@ function NumberSetting({
       max={max}
       step={step}
       disabled={disabled}
-      error={
-        draft !== "" &&
-        (!Number.isFinite(Number(draft)) ||
-          Number(draft) < min ||
-          Number(draft) > max ||
-          (step === 1 && !Number.isInteger(Number(draft))))
-          ? tNumberRange(min, max)
-          : undefined
-      }
+      error={draft !== "" && !accepts(Number(draft)) ? tNumberRange(min, max) : undefined}
       onChange={(event) => {
         const nextDraft = event.target.value;
         setDraft(nextDraft);
-        const next = Number(nextDraft);
-        if (
-          nextDraft !== "" &&
-          Number.isFinite(next) &&
-          next >= min &&
-          next <= max &&
-          (step !== 1 || Number.isInteger(next))
-        )
-          onChange(next);
+        if (nextDraft !== "" && accepts(Number(nextDraft))) onChange(Number(nextDraft));
       }}
     />
   );

@@ -746,6 +746,10 @@ class AssistantJobRunner:
                         reason=str(failure.get("reason")),
                     )
 
+    def _require_world(self, owner_sub: str, world_id: str) -> None:
+        if not self.world_access.exists(owner_sub, world_id):
+            raise FileNotFoundError("The world for this assistant job no longer exists.")
+
     def _execute(self, job: dict[str, Any], assistant: Any) -> None:
         started = time.monotonic()
         job_id = str(job["id"])
@@ -757,8 +761,7 @@ class AssistantJobRunner:
         # kind from the closed list: no model name and no key ever reach the trace.
         engine = str(job.get("engine") or SERVER)
         try:
-            if not self.world_access.exists(owner_sub, world_id):
-                raise FileNotFoundError("The world for this assistant job no longer exists.")
+            self._require_world(owner_sub, world_id)
             assistant.reload()
             kept = self._kept_parts(job, payload, assistant)
             with self._job_deadline(
@@ -786,8 +789,7 @@ class AssistantJobRunner:
                 self.store.finish_success(job_id, {}, "", claimed_at=job.get("startedAt"))
                 return
             result = _with_engine_step(result, engine)
-            if not self.world_access.exists(owner_sub, world_id):
-                raise FileNotFoundError("The world for this assistant job no longer exists.")
+            self._require_world(owner_sub, world_id)
             result = self._against_world(result, payload, owner_sub, world_id)
             interaction_id = self.interaction_logger.record(
                 question,

@@ -9,6 +9,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import Any
 
+from quiltor.infrastructure.no_redirect import NoRedirect
 from quiltor.modules.assistant.ports import (
     IncompleteInferenceResponse,
     InferenceBusyError,
@@ -208,15 +209,10 @@ def _http_error(exc: urllib.error.HTTPError, api_key: str | None, what: str) -> 
     )
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
 # A request carrying `Authorization` must never follow a redirect: urllib would resend the
 # header to wherever the Location points, and the sidecar key (or, from P5, the endpoint's) would
 # leave for a host nobody chose (F-58-3). Without a redirect handler a 3xx arrives as HTTPError.
-_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirect)
+_NO_REDIRECT_OPENER = urllib.request.build_opener(NoRedirect)
 
 
 def open_without_redirects(request: urllib.request.Request, timeout: float):

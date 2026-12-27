@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import threading
 import uuid
 from collections.abc import Callable
@@ -37,6 +35,7 @@ from quiltor.application.synchronization.errors import (
 )
 from quiltor.application.synchronization.ports import SyncStateStore
 from quiltor.application.worlds import WorldRepository
+from quiltor.domain.canonical_json import canonical_digest
 from quiltor.domain.json_values import as_object
 
 # The caller's lock around the active world, such as the HTTP host's `threading.RLock`.
@@ -121,18 +120,16 @@ class SynchronizationUseCases:
         )
 
     def fingerprint(self, context: WorldBackupContext) -> str:
-        material = {
-            "title": context.title,
-            "manuscript": self._documents.load("manuscript", context.database),
-            "figures": self._documents.load("figures", context.database),
-            "storyboards": self._documents.load("storyboards", context.database),
-            # Image ids are SHA-256 digests of their complete bytes.
-            "images": self._documents.image_digests(context.database),
-        }
-        encoded = json.dumps(
-            material, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-        ).encode("utf-8")
-        return hashlib.sha256(encoded).hexdigest()
+        return canonical_digest(
+            {
+                "title": context.title,
+                "manuscript": self._documents.load("manuscript", context.database),
+                "figures": self._documents.load("figures", context.database),
+                "storyboards": self._documents.load("storyboards", context.database),
+                # Image ids are SHA-256 digests of their complete bytes.
+                "images": self._documents.image_digests(context.database),
+            }
+        )
 
     def removing_images(
         self, context: WorldBackupContext, remove: Callable[[], int]

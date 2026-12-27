@@ -307,13 +307,22 @@ class ManuscriptImportV2RepositoryTests(unittest.TestCase):
         payload = b"eins\n\nzwei"
         preview = self.repository.preview_v2("Roman.txt", payload)
         original_load = manuscript.load
+
+        def drop_last_chapter(loaded):
+            # With its item in the structure, or the document is refused before it is compared.
+            dropped = loaded["chapters"].pop()["id"]
+            structure = loaded["structure"]
+            structure["items"] = [
+                item for item in structure["items"] if item.get("chapterId") != dropped
+            ]
+
         changes = {
             "title": lambda loaded: loaded["chapters"][0].update(title="Anders"),
             "body": lambda loaded: loaded["chapters"][0].update(body="anders"),
             "marks": lambda loaded: loaded["chapters"][0].update(
                 marks=[{"from": 0, "to": 1, "kind": "bold"}]
             ),
-            "chapters": lambda loaded: loaded["chapters"].pop(),
+            "chapters": drop_last_chapter,
             "importSource": lambda loaded: loaded["importSource"].update(fileName="Anders.txt"),
         }
 

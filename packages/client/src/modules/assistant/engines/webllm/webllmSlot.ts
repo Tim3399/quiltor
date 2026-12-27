@@ -1,5 +1,5 @@
 import { quiltorClient } from "../../../../platform";
-import { newPageId } from "../../../../shared/pageLocks";
+import { newRandomId } from "../../../../shared/pageLocks";
 import type { ClientEngineSlot } from "../registry";
 import { createModelStore } from "./modelStore";
 import { createResumeExecutor } from "./resumeExecutor";
@@ -21,7 +21,7 @@ function loaded(): Promise<WebllmRuntime> {
   return runtime;
 }
 
-const guard = createRunGuard(quiltorClient.platform.preferences, newPageId());
+const guard = createRunGuard(quiltorClient.platform.preferences, newRandomId());
 const store = createModelStore(
   guardedRuntime(
     {
