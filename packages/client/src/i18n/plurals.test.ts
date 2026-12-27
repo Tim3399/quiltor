@@ -64,6 +64,7 @@ const SAID_ELSEWHERE = [
   "proposalTooLong",
   "proposalCut",
   "proposalShorten",
+  "proposalShortenAlias",
 ];
 
 describe("counted things", () => {
