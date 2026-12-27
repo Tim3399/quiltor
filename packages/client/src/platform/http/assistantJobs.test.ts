@@ -1,5 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AssistantReply } from "../../modules/assistant";
+import cancelledFixture from "../../../../../contracts/fixtures/application-api/assistant-job/cancelled.v1.json";
+import failedEngineFixture from "../../../../../contracts/fixtures/application-api/assistant-job/failed-engine.v1.json";
+import failedExtractionFixture from "../../../../../contracts/fixtures/application-api/assistant-job/failed-extraction.v1.json";
+import failedQuotaFixture from "../../../../../contracts/fixtures/application-api/assistant-job/failed-quota.v1.json";
+import partialFixture from "../../../../../contracts/fixtures/application-api/assistant-job/partial.v1.json";
+import queuedFixture from "../../../../../contracts/fixtures/application-api/assistant-job/queued.v1.json";
+import chatRequestFixture from "../../../../../contracts/fixtures/application-api/assistant-job-request/chat.v1.json";
+import extractionRequestFixture from "../../../../../contracts/fixtures/application-api/assistant-job-request/extraction.v1.json";
+import type {
+  AssistantEngineWire,
+  AssistantHistoryMessage,
+  AssistantReply,
+} from "../../modules/assistant";
 import { response } from "../../test/response";
 import { type ApplicationGateway, type AssistantJobWait, NetworkFailure } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
@@ -514,5 +526,80 @@ describe("usage limits through the job API (T-584)", () => {
     await expect(application.assistant.usage()).resolves.toEqual({ metered: false });
     await expect(application.assistant.usage()).rejects.toThrow("Not an assistant usage");
     expect(fetchMock.mock.calls[0][0]).toBe("/api/assistant/usage");
+  });
+});
+
+describe("the job contract (T-305)", () => {
+  const answered = (...answers: object[]) => {
+    const fetchMock = vi.fn();
+    for (const answer of answers) fetchMock.mockResolvedValueOnce(response(answer));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+  const sent = (fetchMock: ReturnType<typeof answered>) =>
+    JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body));
+  const failure = (answer: object) => {
+    answered(answer);
+    return application.assistant.wait("job").catch((error) => error);
+  };
+
+  it("sends a question as the request contract has it", async () => {
+    const fetchMock = answered({ ok: true, created: true, job: completedJob() });
+    const { question, history } = chatRequestFixture;
+    await application.assistant.chat(question, history as AssistantHistoryMessage[]);
+    expect(sent(fetchMock)).toEqual(chatRequestFixture);
+  });
+
+  it("sends an extraction on the browser's engine as the request contract has it", async () => {
+    const fetchMock = answered({ ok: true, created: true, job: completedJob() });
+    const { question, chapterIds, runBatches, progressId, engine } = extractionRequestFixture;
+    await application.assistant.chat(
+      question,
+      [],
+      undefined,
+      chapterIds,
+      { runBatches, progressId, mode: "world_extraction" },
+      "request-contract",
+      undefined,
+      engine as AssistantEngineWire,
+    );
+    expect(sent(fetchMock)).toEqual(extractionRequestFixture);
+  });
+
+  it("follows a queued job to its partial reply", async () => {
+    vi.useFakeTimers();
+    answered(queuedFixture, partialFixture);
+    const created = vi.fn();
+    const reply = application.assistant.chat(
+      "x",
+      [],
+      undefined,
+      undefined,
+      undefined,
+      "k",
+      created,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect((await reply).extraction).toEqual(partialFixture.job.result.extraction);
+    expect(created).toHaveBeenCalledWith(
+      expect.objectContaining({ id: queuedFixture.job.id, status: "queued", engine: "server" }),
+    );
+  });
+
+  it("hands on why the author's own engine or an extraction failed", async () => {
+    for (const fixture of [failedEngineFixture, failedExtractionFixture]) {
+      const error = await failure(fixture);
+      expect(error.params).toEqual({ engineError: fixture.job.engineError });
+    }
+  });
+
+  it("hands on a usage limit with its reset", async () => {
+    const { errorType, error: detail, resetAt } = failedQuotaFixture.job;
+    const error = await failure(failedQuotaFixture);
+    expect(error.params).toEqual({ jobError: { code: errorType, detail, resetAt } });
+  });
+
+  it("ends a cancelled job as an abort", async () => {
+    expect(await failure(cancelledFixture)).toMatchObject({ name: "AbortError" });
   });
 });

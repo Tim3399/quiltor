@@ -222,6 +222,14 @@ document's compact generated-ID limit. A reference target ID instead preserves
 the complete non-empty ID accepted by its source document; it is not truncated,
 trimmed, or otherwise normalized at this boundary.
 
+`POST /api/assistant/jobs` takes `assistant-job-request/v1.schema.json` with an
+`Idempotency-Key` header and answers `assistant-job/v1.schema.json`, 202 for a new job and 200
+for the job the key already has. `GET /api/assistant/job` and `POST /api/assistant/job/cancel`
+answer the same shape without `created`. A failed job names its reason as a code in `errorType`;
+`engineError` (`code` and, for the log, `detail`) is there only when the author's own engine
+failed or an extraction ended on its own account. The client words the code and never shows
+`error` or `detail`.
+
 `GET /api/assistant/usage` (`assistant-usage/v1.schema.json`) tells a hosted account how much
 of its day and month limit of the server assistant is used: `percent` (integer 0 to 100,
 rounded down, capped; a limit of 0 is 100) and `resetAt` (UTC, `…Z`) for each. It never

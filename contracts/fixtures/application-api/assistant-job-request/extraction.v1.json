@@ -1,0 +1,14 @@
+{
+  "worldId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "question": "Aktualisiere die Welt aus dem Manuskript.",
+  "history": [],
+  "chapterIds": ["c2"],
+  "runBatches": true,
+  "progressId": "progress-1",
+  "mode": "world_extraction",
+  "language": "de",
+  "engine": {
+    "kind": "webllm",
+    "grammar": true
+  }
+}
