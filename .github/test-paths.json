@@ -231,12 +231,14 @@
         "distribution/python-build-bootstrap.lock",
         "distribution/schema-check-tests.requirements.txt",
         "distribution/brand-tools.requirements.txt",
+        "distribution/lint-tools.requirements.txt",
+        "tools/evaluation/browser-inference/requirements-fidelity.txt",
         "distribution/desktop/macos/direct/requirements.lock",
         "distribution/desktop/windows/direct/requirements.lock",
         "distribution/web/self-hosted/requirements.lock"
       ],
       "groups": ["lint"],
-      "reason": "What hadolint, shellcheck and osv-scanner read, wherever it lies: every Dockerfile and its hadolint configuration, every shell script, every lock the lock contract names, and the pins of the CI steps for the schema check and the brand tools. workflow_contract.py derives these files from tools/dev/lint-tool.mjs and requires lint for each."
+      "reason": "What hadolint, shellcheck and osv-scanner read, wherever it lies: every Dockerfile and its hadolint configuration, every shell script, every lock the lock contract names, the pins of the CI steps for the schema check, the brand tools and the lint tools, and those of the browser measurement. workflow_contract.py derives these files from tools/dev/lint-tool.mjs and requires lint for each."
     },
     {
       "name": "lint-config",
