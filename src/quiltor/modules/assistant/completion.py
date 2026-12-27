@@ -99,7 +99,7 @@ from quiltor.modules.assistant.proposal_resolution import (
 from quiltor.modules.assistant.proposals import missing_items, set_deterministic_message
 from quiltor.modules.assistant.references import resolve_reference
 from quiltor.modules.assistant.schemas import KINDS, json_schema_format, reply_schema
-from quiltor.modules.assistant.tool_loop import run_tool_loop, tool_instructions
+from quiltor.modules.assistant.tool_loop import ToolLoopResult, run_tool_loop, tool_instructions
 from quiltor.modules.assistant.world_selection import select_world_state
 
 LOGGER = logging.getLogger(__name__)
@@ -827,6 +827,45 @@ def _run_part(
     return call()
 
 
+def _metrics_step(
+    runtime: CompletionRuntime,
+    trace: list[dict[str, Any]],
+    tool_loop: ToolLoopResult,
+    started_at: float,
+    max_tokens: int,
+    *,
+    answer_calls: int,
+    discarded_proposals: int = 0,
+    discarded_citations: int = 0,
+) -> dict[str, Any]:
+    """What the answer took, read from the trace so far and the calls to the engine."""
+    calls = list(getattr(runtime, "_invocation_metrics", []))
+    return {
+        "step": "metrics",
+        "plannerCalls": int(
+            any(
+                item.get("step") == "plan" and item.get("planner") != "deterministic"
+                for item in trace
+            )
+        ),
+        "answerCalls": answer_calls,
+        "repairCalls": int(any(item.get("step") == "repair" for item in trace)),
+        "toolRounds": tool_loop.tool_rounds,
+        "toolCalls": tool_loop.tool_calls,
+        "toolResultTokens": tool_loop.result_tokens,
+        "promptTokens": tool_loop.prompt_tokens,
+        "usedContextTokens": tool_loop.prompt_tokens,
+        "contextTokens": MODEL_CONTEXT_TOKENS,
+        "outputBudget": max_tokens,
+        "durationMs": round((time.monotonic() - started_at) * 1000),
+        "finishReason": calls[-1].get("finishReason", "unknown") if calls else "unknown",
+        "runtimeCalls": calls,
+        "tokenCache": runtime.token_cache.stats(),
+        "discardedProposals": discarded_proposals,
+        "discardedCitations": discarded_citations,
+    }
+
+
 def _complete_once(
     runtime: CompletionRuntime,
     question: str,
@@ -1298,32 +1337,15 @@ def _complete_once(
         # appended and its section counted as done (F-330-6). It is a failed part.
         raise ExtractionPartFailedError(f"read step failed: {tool_loop.failure}")
     if tool_loop.failure is not None:
-        calls = list(getattr(runtime, "_invocation_metrics", []))
         trace.append(
-            {
-                "step": "metrics",
-                "plannerCalls": int(
-                    any(
-                        item.get("step") == "plan" and item.get("planner") != "deterministic"
-                        for item in trace
-                    )
-                ),
-                "answerCalls": tool_loop.tool_rounds + int(prompt_tokens > 0),
-                "repairCalls": 0,
-                "toolRounds": tool_loop.tool_rounds,
-                "toolCalls": tool_loop.tool_calls,
-                "toolResultTokens": tool_loop.result_tokens,
-                "promptTokens": prompt_tokens,
-                "usedContextTokens": prompt_tokens,
-                "contextTokens": MODEL_CONTEXT_TOKENS,
-                "outputBudget": max_tokens,
-                "durationMs": round((time.monotonic() - started_at) * 1000),
-                "finishReason": (calls[-1].get("finishReason", "unknown") if calls else "unknown"),
-                "runtimeCalls": calls,
-                "tokenCache": runtime.token_cache.stats(),
-                "discardedProposals": 0,
-                "discardedCitations": 0,
-            }
+            _metrics_step(
+                runtime,
+                trace,
+                tool_loop,
+                started_at,
+                max_tokens,
+                answer_calls=tool_loop.tool_rounds + int(prompt_tokens > 0),
+            )
         )
         return {
             "message": (
@@ -1606,30 +1628,16 @@ def _complete_once(
         )
     trace.append({"step": "verify", **verification})
     trace.append(
-        {
-            "step": "metrics",
-            "plannerCalls": int(
-                any(
-                    item.get("step") == "plan" and item.get("planner") != "deterministic"
-                    for item in trace
-                )
-            ),
-            "answerCalls": 1,
-            "repairCalls": int(any(item.get("step") == "repair" for item in trace)),
-            "toolRounds": tool_loop.tool_rounds,
-            "toolCalls": tool_loop.tool_calls,
-            "toolResultTokens": tool_loop.result_tokens,
-            "promptTokens": prompt_tokens,
-            "usedContextTokens": prompt_tokens,
-            "contextTokens": MODEL_CONTEXT_TOKENS,
-            "outputBudget": max_tokens,
-            "durationMs": round((time.monotonic() - started_at) * 1000),
-            "finishReason": calls[-1].get("finishReason", "unknown") if calls else "unknown",
-            "runtimeCalls": calls,
-            "tokenCache": runtime.token_cache.stats(),
-            "discardedProposals": discarded_proposals + trimmed_proposals,
-            "discardedCitations": discarded_citations,
-        }
+        _metrics_step(
+            runtime,
+            trace,
+            tool_loop,
+            started_at,
+            max_tokens,
+            answer_calls=1,
+            discarded_proposals=discarded_proposals + trimmed_proposals,
+            discarded_citations=discarded_citations,
+        )
     )
     parsed["agentTrace"] = trace
     parsed["contextClassesUsed"] = list(
