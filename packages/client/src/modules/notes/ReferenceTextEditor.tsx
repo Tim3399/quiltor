@@ -230,6 +230,13 @@ export function minimalChange(current: string, next: string) {
   };
 }
 
+function activeReferenceQuery(view: EditorView) {
+  const selection = view.state.selection.main;
+  return selection.empty
+    ? findActiveNoteReferenceQuery(view.state.doc.toString(), selection.head)
+    : null;
+}
+
 export function ReferenceTextEditor({
   label,
   ariaLabel,
@@ -364,10 +371,7 @@ export function ReferenceTextEditor({
   };
 
   const refreshCompletion = (view: EditorView) => {
-    const selection = view.state.selection.main;
-    const query = selection.empty
-      ? findActiveNoteReferenceQuery(view.state.doc.toString(), selection.head)
-      : null;
+    const query = activeReferenceQuery(view);
     if (!query || !view.hasFocus) {
       setCompletion(null);
       return;
@@ -385,10 +389,7 @@ export function ReferenceTextEditor({
 
   const chooseCandidate = (candidate: WorldReferenceCandidate, view = viewRef.current) => {
     if (!view) return false;
-    const selection = view.state.selection.main;
-    const query = selection.empty
-      ? findActiveNoteReferenceQuery(view.state.doc.toString(), selection.head)
-      : null;
+    const query = activeReferenceQuery(view);
     if (!query) return false;
     const currentReferences = view.state.field(referenceState).references;
     const insertion = insertNoteReference(
@@ -406,6 +407,12 @@ export function ReferenceTextEditor({
     });
     setCompletion(null);
     return true;
+  };
+
+  const chooseActiveCandidate = (view: EditorView) => {
+    const state = completionRef.current;
+    const candidate = state?.candidates[state.activeIndex];
+    return candidate ? chooseCandidate(candidate, view) : false;
   };
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: CodeMirror owns one editor instance; changing props are synchronized through refs and the controlled-value effect.
@@ -461,21 +468,11 @@ export function ReferenceTextEditor({
               preventDefault: true,
               run: (current) => applyInlineMark("italic", current),
             },
-            {
-              key: "Mod-Alt-1",
+            ...([1, 2, 3] as const).map((level) => ({
+              key: `Mod-Alt-${level}`,
               preventDefault: true,
-              run: (current) => applyHeading(1, current),
-            },
-            {
-              key: "Mod-Alt-2",
-              preventDefault: true,
-              run: (current) => applyHeading(2, current),
-            },
-            {
-              key: "Mod-Alt-3",
-              preventDefault: true,
-              run: (current) => applyHeading(3, current),
-            },
+              run: (current: EditorView) => applyHeading(level, current),
+            })),
             {
               key: "ArrowDown",
               run: () => {
@@ -502,22 +499,8 @@ export function ReferenceTextEditor({
                 return true;
               },
             },
-            {
-              key: "Enter",
-              run: (current) => {
-                const state = completionRef.current;
-                const candidate = state?.candidates[state.activeIndex];
-                return candidate ? chooseCandidate(candidate, current) : false;
-              },
-            },
-            {
-              key: "Tab",
-              run: (current) => {
-                const state = completionRef.current;
-                const candidate = state?.candidates[state.activeIndex];
-                return candidate ? chooseCandidate(candidate, current) : false;
-              },
-            },
+            { key: "Enter", run: chooseActiveCandidate },
+            { key: "Tab", run: chooseActiveCandidate },
             {
               key: "Escape",
               run: () => {

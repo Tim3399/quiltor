@@ -1,5 +1,6 @@
 import { removeAllAssistantHistory } from "../../modules/assistant";
 import { comparableJson, isSameDocumentV1, quiltorClient } from "../../platform";
+import { isRecord } from "../../shared/isRecord";
 
 export type DocumentFamily = "manuscript" | "figures" | "storyboards";
 
@@ -371,7 +372,7 @@ function readMarks(holder: DraftHolder): Record<string, string> {
   try {
     const raw = storage().get(marksKey(holder));
     const parsed: unknown = raw ? JSON.parse(raw) : {};
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    if (!isRecord(parsed)) return {};
     return Object.fromEntries(
       Object.entries(parsed).filter(
         (entry): entry is [string, string] => typeof entry[1] === "string",
