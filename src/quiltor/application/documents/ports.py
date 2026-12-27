@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from quiltor.application.documents.types import DocumentWriter, StoredDocument
+from quiltor.application.documents.types import AssistantInteraction, DocumentWriter, StoredDocument
 from quiltor.application.errors import ApplicationConflict
 
 DocumentKind = Literal["manuscript", "figures", "storyboards"]
@@ -72,7 +72,7 @@ class DocumentRepository(Protocol):
 
     def list_assistant_interactions(
         self, database: Path, limit: int = 50
-    ) -> list[dict[str, Any]]: ...
+    ) -> list[AssistantInteraction]: ...
 
 
 __all__ = ["DocumentKind", "DocumentRepository", "RevisionConflict"]
