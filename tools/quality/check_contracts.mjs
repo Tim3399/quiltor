@@ -239,6 +239,7 @@ function differentialCandidate(base, { operation, path, value }) {
   const parent = parts.reduce((node, part) => node[part], candidate);
   if (operation === "remove") delete parent[key];
   else if (value?.$special === "astral") parent[key] = "\u{1F600}".repeat(value.count);
+  else if (value?.$special === "list") parent[key] = Array(value.count).fill(value.of);
   else parent[key] = value;
   return candidate;
 }
@@ -422,13 +423,22 @@ try {
               // What the runtimes accept, the published schema accepts too. Not the reverse:
               // the schema says less than the decoders.
               const base = parseJson(contractPath(value.baseFixture, `${label} baseFixture`));
-              for (const item of value.cases ?? []) {
-                if (item.expect !== "accept") continue;
-                const candidate = differentialCandidate(base, item);
+              const accepted = (id, candidate) =>
                 validate(candidate, schema, schemaPath).forEach((error) => {
-                  fail(`${display(fixturePath)} ${item.id}`, error);
+                  fail(`${display(fixturePath)} ${id}`, error);
                 });
-              }
+              for (const item of value.cases ?? [])
+                if (item.expect === "accept") accepted(item.id, differentialCandidate(base, item));
+              for (const { id, path, alsoRemove = [], absent } of value.optionalPresence ?? [])
+                if (absent === "accept")
+                  accepted(
+                    id,
+                    [...alsoRemove, path].reduce(
+                      (candidate, gone) =>
+                        differentialCandidate(candidate, { operation: "remove", path: gone }),
+                      base,
+                    ),
+                  );
             } catch (error) {
               fail(display(fixturePath), error.message);
             }

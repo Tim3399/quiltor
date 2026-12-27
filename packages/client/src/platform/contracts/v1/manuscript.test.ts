@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import manuscriptSchema from "../../../../../../contracts/application-api/manuscript/v1.schema.json";
 import fixture from "../../../../../../contracts/fixtures/application-api/manuscript/wire.v1.json";
 import manifest from "../../../../../../contracts/manifest.json";
 import { decodeManuscriptV1, encodeManuscriptV1 } from "./manuscript";
@@ -26,6 +27,34 @@ describe("manuscript wire v1", () => {
     const invalid = copy(fixture);
     (invalid.payload.chapters[0] as Record<string, unknown>).inBook = "no";
     expect(() => decodeManuscriptV1(invalid)).toThrow();
+  });
+
+  it.each([
+    ["", true],
+    ["*", true],
+    [" * ", true],
+    ["*\n", true],
+    ["\n*", true],
+    ["*\u2028", true],
+    ["a\nb", true],
+    // On these alone client and server differed before (T-645).
+    ["\u0085", true],
+    ["\u001c", true],
+    ["\u001d", true],
+    ["\u001e", true],
+    ["\u001f", true],
+    ["\ufeff", false],
+    ["   ", false],
+    ["\n", false],
+    [" \r\n ", false],
+    ["\u2028", false],
+  ])("keeps the JSON Schema aligned with the decoder for the scene symbol %j", (symbol, valid) => {
+    const { pattern } = manuscriptSchema.$defs.bookLayout.properties.sceneSymbol;
+    const wire = copy(fixture);
+    wire.payload.bookLayout.sceneSymbol = symbol;
+    expect(new RegExp(pattern, "u").test(symbol)).toBe(valid);
+    if (valid) expect(() => decodeManuscriptV1(wire)).not.toThrow();
+    else expect(() => decodeManuscriptV1(wire)).toThrow();
   });
 
   it("round-trips complete trashed chapters and rejects id collisions", () => {
