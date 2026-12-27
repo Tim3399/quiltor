@@ -85,10 +85,29 @@ describe("StyleInspectorPanel", () => {
     const { props, rerender } = panel();
     fireEvent.click(screen.getByRole("button", { name: "eben" }));
     expect(props.style.select).toHaveBeenCalledWith(first);
-    expect(props.onReveal).toHaveBeenCalledWith(first);
+    expect(props.onReveal).toHaveBeenLastCalledWith(first, false);
     rerender({ style: { ...props.style, selected: first } });
     expect(screen.getByText("Hinweis 8")).toBeTruthy();
     expect(screen.queryByText("statt dessen")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Im Text zeigen" }));
+    expect(props.onReveal).toHaveBeenLastCalledWith(first, true);
+  });
+
+  it("closes the open finding when it is pressed again", () => {
+    const { props } = panel({}, { selected: first });
+    const row = screen.getByRole("button", { name: "eben" });
+    expect(row).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(row);
+    expect(props.style.select).toHaveBeenCalledExactlyOnceWith(null);
+    expect(props.onReveal).not.toHaveBeenCalled();
+  });
+
+  it("leads nowhere while another text stands in the editor", () => {
+    const { props } = panel({ onReveal: undefined }, { selected: first });
+    expect(screen.getByText("Hinweis 8")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Im Text zeigen" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Eben" }));
+    expect(props.style.select).toHaveBeenCalledWith(later);
   });
 
   it("opens the folded group of a finding that was selected in the text", () => {
@@ -198,6 +217,8 @@ describe("StyleInspectorPanel", () => {
     });
     fireEvent.click(screen.getByText("Wortlisten"));
     const field = screen.getByLabelText("Diese Wörter melden", { selector: "input" });
+    // The longest word the document takes.
+    expect(field).toHaveAttribute("maxlength", "100");
     fireEvent.change(field, { target: { value: " plötzlich " } });
     fireEvent.click(screen.getByRole("button", { name: "Wort zum Melden hinzufügen" }));
     expect(props.onSettings).toHaveBeenLastCalledWith({ styleWords: ["nun", "plötzlich"] });

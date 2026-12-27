@@ -47,6 +47,7 @@ function wrapper({ children }: { children: ReactNode }) {
 function setup(
   initial: { selectionKey: string; current: Chapter },
   withManuscript: typeof manuscript = manuscript,
+  place: { coversText?: boolean; writingAidShown?: boolean; onShowWritingAid?: () => void } = {},
 ) {
   return renderHook(
     (props: { selectionKey: string; current: Chapter }) =>
@@ -58,6 +59,7 @@ function setup(
         onUpdateCurrent: vi.fn(),
         onInspectorOpen: vi.fn(),
         onShowWritingAid: vi.fn(),
+        ...place,
         onError: vi.fn(),
       }),
     { wrapper, initialProps: initial },
@@ -297,6 +299,37 @@ describe("useWritingAssistance", () => {
     expect(result.current.activeMode).toBe("check");
     expect(result.current.markedIssues).toEqual([at]);
     expect(result.current.selectedIssue).toEqual(at);
+  });
+
+  it("does not cover the text when a style mark in it is tapped", async () => {
+    const onShowWritingAid = vi.fn();
+    const at = { from: 0, to: 3, ruleId: "R", category: "", message: "", replacements: [] };
+    const found = { ...at, id: "style-1", category: "longSentence", style: true };
+    assistance.checkStyle.mockResolvedValue({ issues: [found] });
+    const place = { coversText: true, onShowWritingAid };
+    const { result } = setup({ selectionKey: "a", current: chapter("Alt") }, manuscript, place);
+    await act(async () => {});
+    await act(async () => result.current.style.check());
+    act(() => result.current.onIssue(found));
+    expect(onShowWritingAid).not.toHaveBeenCalled();
+    // The finding is open once the author calls the writing aid.
+    expect(result.current.activeMode).toBe("style");
+    expect(result.current.style.selected).toEqual(found);
+
+    // A grammar mark is a single word with its correction in the panel.
+    act(() => result.current.onIssue({ ...at, id: "i1" }));
+    expect(onShowWritingAid).toHaveBeenCalledOnce();
+  });
+
+  it("marks no style finding while the writing aid is closed", async () => {
+    const own = { chapters: [], styleWords: ["Alt"] };
+    const hidden = setup({ selectionKey: "a", current: chapter("Alt") }, own, {
+      writingAidShown: false,
+    });
+    await act(async () => {});
+    act(() => hidden.result.current.setHelperMode("style"));
+    expect(hidden.result.current.style.issues).toHaveLength(1);
+    expect(hidden.result.current.markedIssues).toEqual([]);
   });
 
   it("asks without the groups switched off, and an automatic check asks again", async () => {

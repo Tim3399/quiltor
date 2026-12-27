@@ -1,11 +1,15 @@
-import { fireEvent, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApplicationGatewayError, type WritingAssistanceStatus } from "../../platform";
+import { TextWorkspace } from "./TextWorkspace";
 import {
   figures,
+  historyApi,
   manuscript,
   renderWritingAid,
   requireValue,
+  TestProviders,
   writingAssistanceApi,
 } from "./TextWorkspace.testSupport";
 
@@ -39,7 +43,7 @@ function status(overrides: Partial<WritingAssistanceStatus> = {}): WritingAssist
   };
 }
 
-function render() {
+function renderAid() {
   const view = renderWritingAid({
     manuscript,
     figures,
@@ -51,7 +55,7 @@ function render() {
   return within(view.container);
 }
 
-async function lookUp(rendered: ReturnType<typeof render>, word: string) {
+async function lookUp(rendered: ReturnType<typeof renderAid>, word: string) {
   await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
   const field = await rendered.findByLabelText("Suchbegriff");
   fireEvent.change(field, { target: { value: word } });
@@ -73,7 +77,7 @@ describe("TextWorkspace writing aid failures", () => {
       version: "test",
       results: [],
     });
-    const rendered = render();
+    const rendered = renderAid();
     await lookUp(rendered, "Baum");
     await rendered.findByText("Keine Ergebnisse gefunden.");
     expect(rendered.getByText("Nur Grundwortschatz installiert")).toBeTruthy();
@@ -89,7 +93,7 @@ describe("TextWorkspace writing aid failures", () => {
       version: "test",
       results: [],
     });
-    const rendered = render();
+    const rendered = renderAid();
     await lookUp(rendered, "Baum");
     await rendered.findByText("Keine Ergebnisse gefunden.");
     expect(rendered.queryByText("Nur Grundwortschatz installiert")).toBeNull();
@@ -100,7 +104,7 @@ describe("TextWorkspace writing aid failures", () => {
     vi.spyOn(writingAssistanceApi, "lookup").mockRejectedValue(
       failure("writing_assistance.not_installed"),
     );
-    const rendered = render();
+    const rendered = renderAid();
     await lookUp(rendered, "Baum");
     await rendered.findByText("Sprachdaten sind nicht installiert.");
     expect(rendered.queryByText("Die Anfrage konnte nicht ausgeführt werden.")).toBeNull();
@@ -111,7 +115,7 @@ describe("TextWorkspace writing aid failures", () => {
     vi.spyOn(writingAssistanceApi, "checkGrammar").mockRejectedValue(
       failure("writing_assistance.grammar_start_failed"),
     );
-    const rendered = render();
+    const rendered = renderAid();
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
     fireEvent.click(await rendered.findByRole("tab", { name: "Grammatik" }));
     fireEvent.click(rendered.getByRole("button", { name: "Text prüfen" }));
@@ -124,7 +128,7 @@ describe("TextWorkspace writing aid failures", () => {
       .spyOn(writingAssistanceApi, "status")
       .mockRejectedValueOnce(new TypeError("Failed to fetch"))
       .mockResolvedValue(status());
-    const rendered = render();
+    const rendered = renderAid();
     await rendered.findByText("Der Zustand der Schreibhilfe konnte nicht geladen werden.");
     expect(rendered.queryByRole("button", { name: "Sprachdaten installieren" })).toBeNull();
 
@@ -157,13 +161,88 @@ describe("TextWorkspace writing aid failures", () => {
     expect(rendered.queryByRole("button", { name: "Text prüfen" })).toBeNull();
   });
 
+  it("keeps the text free on a small screen, however often a marked place is tapped", async () => {
+    vi.spyOn(writingAssistanceApi, "status").mockRejectedValue(new TypeError("Failed to fetch"));
+    function SmallScreen() {
+      const [open, setOpen] = useState(true);
+      return (
+        <TextWorkspace
+          manuscript={{ ...manuscript, styleWords: ["welt"] }}
+          figures={figures}
+          onChange={vi.fn()}
+          focus={false}
+          onFocus={vi.fn()}
+          viewportMode="compact"
+          inspectorOpen={open}
+          onInspectorOpen={setOpen}
+        />
+      );
+    }
+    render(<SmallScreen />, { wrapper: TestProviders });
+    fireEvent.click(await screen.findByRole("radio", { name: "Schreibhilfe" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Stil" }));
+    fireEvent.click(screen.getByRole("button", { name: "Welt" }));
+    // The message can be read before the author goes to the text.
+    expect(screen.getByText(/^Steht auf deiner Liste/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Im Text zeigen" }));
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Stil" })).toBeNull());
+
+    const mark = () => requireValue(document.querySelector(".writing-issue"), "Mark missing");
+    fireEvent.click(mark());
+    fireEvent.click(mark());
+    expect(screen.queryByRole("tab", { name: "Stil" })).toBeNull();
+  });
+
+  it("takes the style marks away with the column they belong to", async () => {
+    vi.spyOn(writingAssistanceApi, "status").mockRejectedValue(new TypeError("Failed to fetch"));
+    const view = renderWritingAid({
+      manuscript: { ...manuscript, styleWords: ["welt"] },
+      figures,
+      onChange: vi.fn(),
+      focus: false,
+      onFocus: vi.fn(),
+      viewportMode: "wide",
+      inspectorOpen: true,
+    });
+    const rendered = within(view.container);
+    fireEvent.click(rendered.getByRole("tab", { name: "Stil" }));
+    expect(view.container.querySelectorAll(".writing-issue")).toHaveLength(1);
+    fireEvent.click(rendered.getByRole("radio", { name: "Kapitel" }));
+    expect(view.container.querySelectorAll(".writing-issue")).toHaveLength(0);
+  });
+
+  it("does not lead from a finding into an old version", async () => {
+    vi.spyOn(writingAssistanceApi, "status").mockRejectedValue(new TypeError("Failed to fetch"));
+    vi.spyOn(historyApi, "log").mockResolvedValue({ ok: true, commits: [] });
+    const view = renderWritingAid({
+      manuscript: { ...manuscript, styleWords: ["welt"] },
+      figures,
+      onChange: vi.fn(),
+      focus: false,
+      onFocus: vi.fn(),
+      viewportMode: "wide",
+      inspectorOpen: true,
+    });
+    const rendered = within(view.container);
+    fireEvent.click(rendered.getByRole("tab", { name: "Stil" }));
+    fireEvent.click(rendered.getByRole("button", { name: "Welt" }));
+    expect(rendered.getByRole("button", { name: "Im Text zeigen" })).toBeTruthy();
+    const context = within(rendered.getByRole("toolbar", { name: "Manuskript" }));
+    fireEvent.click(context.getByRole("button", { name: "Weitere Aktionen" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Versionen" }));
+    await waitFor(() => expect(historyApi.log).toHaveBeenCalled());
+    // The finding can still be read.
+    expect(rendered.getByText(/^Steht auf deiner Liste/)).toBeTruthy();
+    expect(rendered.queryByRole("button", { name: "Im Text zeigen" })).toBeNull();
+  });
+
   it("says Java is missing instead of offering a LanguageTool install that cannot work", async () => {
     vi.spyOn(writingAssistanceApi, "status").mockResolvedValue(
       status({
         grammar: { ...grammar, available: false, installed: false, javaVersion: null },
       }),
     );
-    const rendered = render();
+    const rendered = renderAid();
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
     fireEvent.click(await rendered.findByRole("tab", { name: "Grammatik" }));
     await rendered.findByText("Für die lokale Grammatikprüfung wird Java 17 oder neuer benötigt.");
@@ -174,7 +253,7 @@ describe("TextWorkspace writing aid failures", () => {
     vi.spyOn(writingAssistanceApi, "status").mockResolvedValue(
       status({ grammar: { ...grammar, available: false, installed: false, javaVersion: 21 } }),
     );
-    const rendered = render();
+    const rendered = renderAid();
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
     fireEvent.click(await rendered.findByRole("tab", { name: "Grammatik" }));
     await rendered.findByRole("button", { name: "LanguageTool lokal installieren" });
@@ -195,7 +274,7 @@ describe("TextWorkspace writing aid failures", () => {
     const check = vi
       .spyOn(writingAssistanceApi, "checkGrammar")
       .mockResolvedValue({ ok: true, locale: "de-DE", issues: [] });
-    const rendered = render();
+    const rendered = renderAid();
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
     fireEvent.click(await rendered.findByRole("tab", { name: "Grammatik" }));
     fireEvent.click(rendered.getByRole("button", { name: "Text prüfen" }));
@@ -217,7 +296,7 @@ describe("TextWorkspace writing aid failures", () => {
         },
       }),
     );
-    const rendered = render();
+    const rendered = renderAid();
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
     fireEvent.click(await rendered.findByRole("tab", { name: "Grammatik" }));
     await rendered.findByText(
@@ -242,7 +321,7 @@ describe("TextWorkspace writing aid failures", () => {
         },
       }),
     );
-    const rendered = render();
+    const rendered = renderAid();
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
     fireEvent.click(await rendered.findByRole("tab", { name: "Grammatik" }));
     await rendered.findByText(

@@ -107,7 +107,8 @@
 }
 .writing-aid-mode-scroll {
   width: auto;
-  margin: var(--space-10) var(--space-16) 0;
+  /* The panel's own inset is enough: four tabs need the width of the column. */
+  margin: var(--space-10) 0 0;
 }
 .helper-modes {
   width: max-content;
@@ -125,7 +126,7 @@
   min-width: max-content;
   min-height: var(--control-compact);
   flex: 1 0 max-content;
-  padding: 0 var(--space-6);
+  padding: 0 var(--space-4);
   overflow: visible;
   border-radius: var(--radius);
   background: var(--transparent);

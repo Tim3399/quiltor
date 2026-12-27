@@ -4,7 +4,7 @@ export const writing = {
   // asterisks. Only the export writes Markdown markers.
   formatBold: "Bold",
   formatItalic: "Italic",
-  // The writing aid shows exactly one section at a time: look up, check, insert. What is
+  // The writing aid shows exactly one section at a time: look up, grammar, style, insert. What is
   // marked appears in the search field -- a separate selection card said the same thing twice.
   helperLookup: "Look up",
   helperCheck: "Grammar",
@@ -53,6 +53,10 @@ export const writing = {
   styleIntro:
     "Looks for long sentences, filler words, passive voice, repetitions and stock phrases in this chapter.",
   styleNothingFound: "No style notes found.",
+  styleCheckError: "The style check could not be completed.",
+  styleServerUnavailable: "The style check is not responding right now. Try again shortly.",
+  styleTooLong: "This chapter is too long for the style check. Split it into smaller chapters.",
+  styleShowInText: "Show in text",
   styleOutdated: "Text or rules have changed since the check.",
   stylePreset: "Preset: {value}",
   styleOwnWord: "Your words",
