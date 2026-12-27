@@ -5,6 +5,7 @@ import {
   ConnectionLineType,
   ConnectionMode,
   type Edge,
+  type NodeChange,
   Panel,
   ReactFlow,
   type ReactFlowInstance,
@@ -18,13 +19,17 @@ import type { NoteMark, NoteReference, WorldReferenceTarget } from "../../shared
 import { useLatest } from "../../shared/hooks/useLatest";
 import { useWorkspaceKeydown } from "../../shared/hooks/useWorkspaceKeydown";
 import {
+  type CardPlaces,
   cardKindColor,
   GraphViewportChrome,
   graphConnectionKey,
   graphRelationshipEdgeTypes,
   isGraphDeleteShortcut,
+  keepMovedCards,
   positionGraphRelationshipEdgeLabels,
+  settledPlaces,
   useArrangementLock,
+  useArrowKeyMoves,
 } from "../graph";
 import type { ElementNote, ElementNoteTarget } from "../notes";
 import { type WorldReferenceCandidate, worldReferenceKey } from "../world-references";
@@ -50,7 +55,7 @@ import {
   insertStoryboardNodeAtLayerFront,
   keepMeasuredFlowNodes,
   moveStoryboardNodeInLayer,
-  moveStoryboardNodeWithGroupMembers,
+  moveStoryboardNodes,
   noteNode,
   STORYBOARD_GRID_SIZE,
   STORYBOARD_NODE_DRAG_MIME,
@@ -81,6 +86,8 @@ import "./StoryboardWorkspace.css";
  * map has nothing to be hidden.
  */
 const LIBRARY_COVERS_MAP_QUERY = "(max-width: 820px) and (max-height: 980px)";
+
+const NO_CARDS: ReadonlySet<string> = new Set();
 
 function libraryCoversMap(): boolean {
   return (
@@ -397,10 +404,18 @@ function StoryboardWorkspaceInner({
   // those across keystrokes that arrive faster than it settles. Some fifty characters typed
   // quickly into a card threw "Maximum update depth exceeded", blanked the page and lost the
   // text before it was saved (D-T-177-F1).
+  const [movedByKeys, setMovedByKeys] = useState<{
+    ids: ReadonlySet<string>;
+    selectedId: string | null;
+  } | null>(null);
   const [mirroredNodes, setMirroredNodes] = useState<StoryboardFlowNode[] | null>(null);
   if (mirroredNodes !== derivedNodes) {
     setMirroredNodes(derivedNodes);
-    setFlowNodes((current) => keepMeasuredFlowNodes(derivedNodes, current));
+    // Cards moved with the keys stay selected, until another one is selected in the workspace.
+    const moved = movedByKeys?.selectedId === selectedId ? movedByKeys.ids : NO_CARDS;
+    setFlowNodes((current) =>
+      keepMovedCards(keepMeasuredFlowNodes(derivedNodes, current), current, moved),
+    );
   }
 
   // The default board: when the active one is gone (replaced state, deleted board), fall back
@@ -580,11 +595,8 @@ function StoryboardWorkspaceInner({
     [placeCandidate],
   );
 
-  const previewGroupMove = useCallback((id: string, position: { x: number; y: number }) => {
-    const currentNodes = latestStateRef.current.nodes;
-    if (currentNodes.find((node) => node.id === id)?.kind !== "group") return;
-    const previewNodes = moveStoryboardNodeWithGroupMembers(currentNodes, id, position);
-    if (previewNodes === currentNodes) return;
+  const previewMoves = useCallback((positions: CardPlaces) => {
+    const previewNodes = moveStoryboardNodes(latestStateRef.current.nodes, positions);
     const previewPositions = new Map(
       previewNodes.map((node) => [node.id, { x: node.x, y: node.y }] as const),
     );
@@ -600,13 +612,34 @@ function StoryboardWorkspaceInner({
     );
   }, []);
 
-  const commitNodeMove = useCallback(
-    (id: string, position: { x: number; y: number }) =>
+  const previewGroupMove = useCallback(
+    (id: string, position: { x: number; y: number }) => {
+      const dragged = latestStateRef.current.nodes.find((node) => node.id === id);
+      if (dragged?.kind === "group") previewMoves(new Map([[id, position]]));
+    },
+    [previewMoves],
+  );
+
+  const commitMoves = useCallback(
+    (positions: CardPlaces) =>
       changeFromLatest((current) => {
-        const nodes = moveStoryboardNodeWithGroupMembers(current.nodes, id, position);
+        const nodes = moveStoryboardNodes(current.nodes, positions);
         return nodes === current.nodes ? current : { ...current, nodes };
       }),
     [changeFromLatest],
+  );
+  const trackArrowKeys = useArrowKeyMoves((moved) => {
+    setMovedByKeys({ ids: new Set(moved.keys()), selectedId });
+    commitMoves(moved);
+  });
+  const onNodesChange = useCallback(
+    (changes: NodeChange<StoryboardFlowNode>[]) => {
+      setFlowNodes((current) => applyNodeChanges(changes, current));
+      const moving = trackArrowKeys(changes);
+      if (moving?.size) previewMoves(moving);
+      else if (!moving) commitMoves(settledPlaces(changes));
+    },
+    [commitMoves, previewMoves, trackArrowKeys],
   );
 
   const addBoard = useCallback(
@@ -862,9 +895,7 @@ function StoryboardWorkspaceInner({
               onInit={(instance) => {
                 flow.current = instance;
               }}
-              onNodesChange={(changes) =>
-                setFlowNodes((current) => applyNodeChanges(changes, current))
-              }
+              onNodesChange={onNodesChange}
               onNodeClick={(_, node) => {
                 setSelectedId(node.id);
                 setSelectedEdgeId(null);
@@ -882,7 +913,7 @@ function StoryboardWorkspaceInner({
                 setSelectedEdgeId(null);
               }}
               onNodeDrag={(_, node) => previewGroupMove(node.id, node.position)}
-              onNodeDragStop={(_, node) => commitNodeMove(node.id, node.position)}
+              onNodeDragStop={(_, node) => commitMoves(new Map([[node.id, node.position]]))}
               onConnect={(connection) => {
                 changeFromLatest((current) => {
                   const edge = connectedStoryboardEdge(

@@ -235,24 +235,30 @@ export function storyboardGroupMemberIds(
   });
 }
 
-export function moveStoryboardNodeWithGroupMembers(
+/** The cards at their new places, and with every moved group the cards inside it. */
+export function moveStoryboardNodes(
   nodes: StoryboardNode[],
-  nodeId: string,
-  position: { x: number; y: number },
+  positions: ReadonlyMap<string, { x: number; y: number }>,
 ): StoryboardNode[] {
-  const movedNode = nodes.find((node) => node.id === nodeId);
-  if (!movedNode || (movedNode.x === position.x && movedNode.y === position.y)) return nodes;
-
-  const delta = { x: position.x - movedNode.x, y: position.y - movedNode.y };
-  const memberIds =
-    movedNode.kind === "group"
-      ? new Set(storyboardGroupMemberIds(movedNode, nodes))
-      : new Set<string>();
-
+  const targets = new Map(positions);
+  for (const group of nodes) {
+    const to = positions.get(group.id);
+    if (!to || group.kind !== "group") continue;
+    const members = new Set(storyboardGroupMemberIds(group, nodes));
+    for (const node of nodes) {
+      // A card that was moved itself has its own place already.
+      if (!members.has(node.id) || targets.has(node.id)) continue;
+      targets.set(node.id, { x: node.x + to.x - group.x, y: node.y + to.y - group.y });
+    }
+  }
+  const movesTo = (node: StoryboardNode) => {
+    const to = targets.get(node.id);
+    return to && (to.x !== node.x || to.y !== node.y) ? to : undefined;
+  };
+  if (!nodes.some(movesTo)) return nodes;
   return nodes.map((node) => {
-    if (node.id === nodeId) return { ...node, ...position };
-    if (!memberIds.has(node.id)) return node;
-    return { ...node, x: node.x + delta.x, y: node.y + delta.y };
+    const to = movesTo(node);
+    return to ? { ...node, x: to.x, y: to.y } : node;
   });
 }
 

@@ -145,7 +145,7 @@ describe("useFigureCanvas", () => {
       expect(onChange).toHaveBeenCalledOnce();
     });
 
-    it("leaves the end of a drag as it was, for every card of the selection", () => {
+    it("saves every card of a dragged selection, in one change", () => {
       const onChange = vi.fn();
       const { result } = setup(onChange);
       act(() => {
@@ -159,7 +159,7 @@ describe("useFigureCanvas", () => {
       ]);
     });
 
-    it("changes nothing where no card moved", () => {
+    it("changes nothing while a drag is still running", () => {
       const onChange = vi.fn();
       const { result } = setup(onChange);
       act(() => {

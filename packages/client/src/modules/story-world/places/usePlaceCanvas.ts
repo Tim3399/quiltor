@@ -14,10 +14,12 @@ import { useI18n } from "../../../i18n";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
 import {
+  keepMovedCards,
   type MeasuredSizes,
   minimapFitReserve,
   NO_MEASURED_SIZES,
   rememberMeasured,
+  useArrowKeyMoves,
   withMeasured,
 } from "../../graph";
 import { GRID_SIZE, type SemanticZoomTier, semanticZoomTier } from "../figures/relationships";
@@ -93,7 +95,11 @@ export type PlaceCanvasController = {
   toFlowPosition: (client: { x: number; y: number }) => { x: number; y: number } | undefined;
   onNodeDragStart: (event: MouseEvent | TouchEvent, node: PlaceFlowNode) => void;
   onNodeDrag: (event: MouseEvent | TouchEvent, node: PlaceFlowNode) => void;
-  onNodeDragStop: (event: MouseEvent | TouchEvent, node: PlaceFlowNode) => void;
+  onNodeDragStop: (
+    event: MouseEvent | TouchEvent,
+    node: PlaceFlowNode,
+    dragged?: PlaceFlowNode[],
+  ) => void;
 };
 
 /** How long the map-edge hint stays before it goes by itself. */
@@ -308,8 +314,15 @@ export function usePlaceCanvas({
   // Read inside a change handler, where the render's own `nodes` would be the
   // list from before the gesture started.
   const latestFlowNodesRef = useLatest(nodes);
-  // eslint-disable-next-line react-hooks/set-state-in-effect -- React Flow owns this list during a gesture (onNodesChange applies drags to it); it is replaced from derivedNodes only when those change, after the commit, so a render cannot overwrite a drag in progress
-  useEffect(() => setFlowNodes(derivedNodes), [derivedNodes]);
+  // The cards last moved with the keys (keepMovedCards).
+  const movedByKeys = useRef<ReadonlySet<string>>(new Set());
+  // React Flow owns this list during a gesture (onNodesChange applies drags to it); it is replaced
+  // from derivedNodes only when those change, after the commit, so a render cannot overwrite a drag
+  // in progress.
+  useEffect(
+    () => setFlowNodes((shown) => keepMovedCards(derivedNodes, shown, movedByKeys.current)),
+    [derivedNodes],
+  );
   // The drag session is a ref, so it is ended after the commit; the preview already went in render.
   useEffect(() => {
     void levelId;
@@ -642,20 +655,20 @@ export function usePlaceCanvas({
    * map is later moved or resized. Dropped anywhere else, it goes back to being
    * a place on the level itself, positioned outright.
    */
-  const commitDrag = useCallback(
+  const placeDropped = useCallback(
     (
+      current: FigureState,
       node: {
         id: string;
         position: { x: number; y: number };
         measured?: { width?: number; height?: number };
       },
       pointer?: DragClientPoint,
-    ) => {
+    ): FigureState => {
       const { x, y } = node.position;
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return;
-      const current = latestStateRef.current;
+      if (!Number.isFinite(x) || !Number.isFinite(y)) return current;
       const dragged = current.nodes.find((item) => item.id === node.id);
-      if (!dragged) return;
+      if (!dragged) return current;
       const pin = isPlaceDisplayPin(dragged);
 
       // An anchored place is drawn around its centre, so React Flow reports the centre too.
@@ -688,16 +701,30 @@ export function usePlaceCanvas({
         grid: snapToGrid ? GRID_SIZE : 0,
       });
 
-      const next = {
+      return {
         ...current,
         nodes: current.nodes.map((item) => (item.id === node.id ? { ...item, ...patch } : item)),
       };
+    },
+    [levelId, snapToGrid],
+  );
+  const commitPlaces = useCallback(
+    (next: FigureState, ids: string[]) => {
+      if (next === latestStateRef.current) return;
       latestStateRef.current = next;
       onChange(next);
-      window.requestAnimationFrame(() => updateNodeInternals([node.id]));
+      window.requestAnimationFrame(() => updateNodeInternals(ids));
     },
-    [levelId, onChange, snapToGrid, updateNodeInternals],
+    [onChange, updateNodeInternals],
   );
+  // A place moved with the arrow keys has come to rest like a dropped one, only without a pointer.
+  const trackArrowKeys = useArrowKeyMoves((moved) => {
+    movedByKeys.current = new Set(moved.keys());
+    let next = latestStateRef.current;
+    for (const [id, position] of moved)
+      next = placeDropped(next, { id, position, measured: measured.get(id) });
+    commitPlaces(next, [...moved.keys()]);
+  });
 
   const previewForDrag = useCallback((event: MouseEvent | TouchEvent, node: PlaceFlowNode) => {
     const item = latestStateRef.current.nodes.find((place) => place.id === node.id);
@@ -842,12 +869,13 @@ export function usePlaceCanvas({
         const { x, y } = change.position;
         setLivePosition(change.dragging ? { id: change.id, x, y } : null);
       }
+      trackArrowKeys(acceptedChanges);
       setMeasured((known) => rememberMeasured(known, acceptedChanges));
       setFlowNodes((current) => applyNodeChanges(acceptedChanges, current));
     },
     onNodeDragStart: startPlaceDrag,
     onNodeDrag: movePlaceDrag,
-    onNodeDragStop: (event, node) => {
+    onNodeDragStop: (event, node, dragged = []) => {
       const session = dragSession.current;
       const cancelledEvent = event.type === "touchcancel" || event.type === "pointercancel";
       if (cancelledEvent && session) session.cancelled = true;
@@ -860,7 +888,14 @@ export function usePlaceCanvas({
         setFlowNodes(derivedNodes);
         return;
       }
-      commitDrag(node, pointer);
+      // The pointer holds one card; the others of the selection stand where they are drawn.
+      let next = placeDropped(latestStateRef.current, node, pointer);
+      const others = dragged.filter((other) => other.id !== node.id);
+      for (const other of others) next = placeDropped(next, other);
+      commitPlaces(
+        next,
+        [node, ...others].map(({ id }) => id),
+      );
     },
   };
 }
