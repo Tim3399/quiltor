@@ -20,6 +20,8 @@
     <w:p w14:paraId="10000007"><w:pPr><w:rPr><w:ins w:id="11" w:author="Lektorat" w:date="2026-12-01T10:05:00Z"/></w:rPr></w:pPr><w:ins w:id="12" w:author="Lektorat" w:date="2026-12-01T10:05:00Z"><w:r><w:t>Niemand antwortete.</w:t></w:r></w:ins></w:p>
     <!-- 6: became a list entry. 7: deleted in it. -->
     <w:p w14:paraId="10000008"><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/><w:ins w:id="13" w:author="Lektorat" w:date="2026-12-01T10:06:00Z"/></w:numPr></w:pPr><w:r><w:t>Brot</w:t></w:r><w:del w:id="14" w:author="Lektorat" w:date="2026-12-01T10:06:00Z"><w:r><w:delText xml:space="preserve"> und Salz</w:delText></w:r></w:del></w:p>
+    <!-- Still 6: the entry above has a deletion, but the list itself goes on. -->
+    <w:p w14:paraId="1000000A"><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/><w:ins w:id="17" w:author="Lektorat" w:date="2026-12-01T10:06:00Z"/></w:numPr></w:pPr><w:r><w:t>Wasser</w:t></w:r></w:p>
     <!-- 8: made bold. 9: deleted by somebody else. Two comments, one of them on deleted text. -->
     <w:p w14:paraId="10000009"><w:commentRangeStart w:id="0"/><w:r><w:rPr><w:b/><w:rPrChange w:id="15" w:author="Lektorat" w:date="2026-12-01T10:07:00Z"><w:rPr/></w:rPrChange></w:rPr><w:t>Halt!</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r><w:r><w:t xml:space="preserve"> Sie blieb stehen</w:t></w:r><w:commentRangeStart w:id="1"/><w:del w:id="16" w:author="Autorin" w:date="2026-12-02T09:00:00Z"><w:r><w:delText xml:space="preserve"> wie immer</w:delText></w:r></w:del><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r><w:r><w:t>.</w:t></w:r></w:p>
     <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>

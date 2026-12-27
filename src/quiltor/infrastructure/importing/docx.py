@@ -23,6 +23,7 @@ from quiltor.domain.text_offsets import utf16_length
 from quiltor.domain.white_space import trimmed_name
 from quiltor.infrastructure.importing.archive_members import safe_member
 from quiltor.infrastructure.importing.tracked_changes import (
+    CHANGE_ELEMENTS,
     accept_tracked_changes,
     has_unsettled_changes,
 )
@@ -42,13 +43,18 @@ _WORD = re.compile(r"\w+", re.UNICODE)
 
 
 def parse_docx(file_name: str, payload: bytes) -> ParsedManuscript:
-    document, styles, warnings, package_title = _docx_parts(payload)
+    document, styles, warnings, package_title, notes = _docx_parts(payload)
+    warnings["footnotes_endnotes"] += len(notes)
     return _parse_document(file_name, document, styles, warnings, package_title)
 
 
 def parse_docx_units(file_name: str, payload: bytes) -> ParsedUnitManuscript:
-    document, styles, warnings, package_title = _docx_parts(payload)
+    document, styles, warnings, package_title, notes = _docx_parts(payload)
+    referenced = _note_references(document)
     tracked_changes = _accept_changes(document)
+    # Word keeps a note whose reference was deleted until the deletion is accepted.
+    gone = referenced - _note_references(document)
+    warnings["footnotes_endnotes"] += sum(note not in gone for note in notes)
     parsed, title = _paragraph_units(file_name, document, styles, warnings, package_title)
     units = tuple(
         ImportUnit(index, text, marks, heading)
@@ -78,8 +84,9 @@ def _accept_changes(document: ET.Element) -> int:
     if body is None:
         return 0
     number = accept_tracked_changes(body)
-    # A table or a text box is refused as such below, whatever was changed in it.
-    if has_unsettled_changes(body) and not {part.tag for part in body.iter()} & _STRUCTURES:
+    # A table, a text box or a table of contents is refused as such below, whatever was changed
+    # in it: accepting its changes in Word would not help.
+    if has_unsettled_changes(body) and not _has_refused_structure(body):
         raise TrackedChangesManuscriptContent("The DOCX contains changes that cannot be settled.")
     return number
 
@@ -114,11 +121,12 @@ def _docx_parts(payload: bytes):
         document = _read_xml(archive, "word/document.xml")
         styles = _styles(archive) if "word/styles.xml" in names else _StyleBook.empty()
         warnings = _package_warnings(names)
+        notes: list[tuple[str, str | None]] = []
         for part, tag in (("word/footnotes.xml", "footnote"), ("word/endnotes.xml", "endnote")):
             if part in names:
-                warnings["footnotes_endnotes"] += _real_notes(_read_xml(archive, part), tag)
+                notes += _real_notes(_read_xml(archive, part), tag)
         package_title = _core_title(archive) if "docProps/core.xml" in names else ""
-        return document, styles, warnings, package_title
+        return document, styles, warnings, package_title, notes
 
 
 def _read_xml(archive: zipfile.ZipFile, name: str) -> ET.Element:
@@ -306,6 +314,17 @@ _INVISIBLE_MARKERS = frozenset(
 )
 
 
+_BODY_CHILDREN = frozenset({f"{W}p", f"{W}sectPr", *_INVISIBLE_MARKERS})
+
+
+def _has_refused_structure(body: ET.Element) -> bool:
+    """Whether the body holds a structure the reader refuses, tracked changes aside."""
+
+    return any(part.tag in _STRUCTURES for part in body.iter()) or any(
+        child.tag not in _BODY_CHILDREN and child.tag not in CHANGE_ELEMENTS for child in body
+    )
+
+
 def _unsupported_rpr(rpr: ET.Element | None, ignored: frozenset | set = frozenset()) -> bool:
     if rpr is None:
         return False
@@ -324,10 +343,22 @@ def _package_warnings(names: list[str]) -> Counter:
     return warnings
 
 
-def _real_notes(root: ET.Element, tag: str) -> int:
+def _real_notes(root: ET.Element, tag: str) -> list[tuple[str, str | None]]:
     """Notes the author wrote, without the separators Word keeps in every notes part (T-334)."""
 
-    return sum(note.get(f"{W}type", "normal") == "normal" for note in root.findall(f"{W}{tag}"))
+    return [
+        (tag, note.get(f"{W}id"))
+        for note in root.findall(f"{W}{tag}")
+        if note.get(f"{W}type", "normal") == "normal"
+    ]
+
+
+def _note_references(document: ET.Element) -> set[tuple[str, str | None]]:
+    return {
+        (tag, reference.get(f"{W}id"))
+        for tag in ("footnote", "endnote")
+        for reference in document.iter(f"{W}{tag}Reference")
+    }
 
 
 # Word's Symbol font places its glyphs at private code points F020-F0FF (ECMA-376
@@ -468,16 +499,13 @@ def _paragraph_units(
     if body is None:
         raise InvalidManuscriptFile("The DOCX has no document body.")
     moves = {f"{W}moveFrom", f"{W}moveTo"}
-    forbidden = {*_STRUCTURES, f"{W}ins", f"{W}del"}
     tags = {element.tag for element in body.iter()}
-    if tags & forbidden:
+    if tags & (CHANGE_ELEMENTS - moves) or _has_refused_structure(body):
         raise UnsupportedManuscriptContent("The DOCX contains unsupported body structures.")
     if tags & moves:
         # Moves are the only refused structure here, and Word settles them itself (accept or
         # reject), which the message to the author says (T-413).
         raise TrackedMoveManuscriptContent("The DOCX contains tracked moves.")
-    if any(child.tag not in {f"{W}p", f"{W}sectPr", *_INVISIBLE_MARKERS} for child in body):
-        raise UnsupportedManuscriptContent("The DOCX contains unsupported body structures.")
     # A comment over whole paragraphs starts in w:body; it is still a comment the author loses.
     warnings["comments"] += len(body.findall(f"{W}commentRangeStart"))
     paragraphs = body.findall(f"{W}p")

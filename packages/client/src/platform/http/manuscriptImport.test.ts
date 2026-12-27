@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import trackedChangesFixture from "../../../../../contracts/fixtures/application-api/manuscript-import/preview-tracked-changes.v2.json";
 import { response } from "../../test/response";
 import { createManuscriptImportHttpGateway } from "./manuscriptImport";
 
@@ -201,6 +202,16 @@ describe("manuscript import HTTP gateway", () => {
     );
     const { preview: decoded } = await createManuscriptImportHttpGateway().preview(source);
     expect(decoded.trackedChanges).toBe(read);
+  });
+
+  it("reads the shared preview of a Word file with accepted changes (T-202)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(trackedChangesFixture)));
+    const { preview: decoded } = await createManuscriptImportHttpGateway().preview({
+      ...source,
+      fileName: trackedChangesFixture.preview.fileName,
+    });
+    expect(decoded).toEqual(trackedChangesFixture.preview);
+    expect(decoded.trackedChanges).toBe(2);
   });
 
   it.each([0, -1, 1.5, "4", null])("refuses %s as a number of accepted changes", async (value) => {
