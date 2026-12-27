@@ -31,7 +31,7 @@ import stat
 import tempfile
 import threading
 import zlib
-from collections import OrderedDict
+from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
@@ -82,6 +82,7 @@ from quiltor.application.server_time import wire_time
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
 from quiltor.infrastructure.persistence import map_image_keepers
 from quiltor.infrastructure.persistence.installing import install_world
+from quiltor.infrastructure.persistence.mirror import is_remembered
 from quiltor.infrastructure.persistence.mirror_adoption import bring_over_refused
 from quiltor.infrastructure.persistence.sqlite.map_image_references import ids_in_copy
 from quiltor.infrastructure.platform.restore_staging import COPY_PREFIX, restore_staging
@@ -795,11 +796,20 @@ class SnapshotStore:
         return WorldDamaged()
 
     def _collect(
-        self, ctx: HistoryContext, *, verify: bool = False, database: bool = True
+        self,
+        ctx: HistoryContext,
+        *,
+        verify: bool = False,
+        database: bool = True,
+        left_out: list[tuple[str, str]] | None = None,
     ) -> dict[str, bytes]:
         """The world exactly as it stands right now: the database plus the
         human-readable mirrors, read straight from where they live. There is no
-        staging copy to keep in sync."""
+        staging copy to keep in sync.
+
+        A file a version cannot take never keeps the version from being made: it stays where
+        it is, and `left_out` gets its folder and the reason (N3-F3, T-688). A mirror Quiltor
+        wrote itself that cannot be read is an error all the same."""
         files: dict[str, bytes] = {}
         if database and ctx.database.exists():
             # sqlite3's backup API, not a file copy: the database may have
@@ -829,18 +839,31 @@ class SnapshotStore:
         for directory, name in ((ctx.manuscripts, "manuscripts"), (ctx.profiles, "profiles")):
             if not directory.exists():
                 continue
-            names = [path.name for path in directory.glob("*.md")]
-            kept, left_out = version_file_paths(name, names)
-            for path, filename in kept.items():
-                files[path] = (directory / filename).read_bytes()
-            # Said once per version, not at every look at what has changed. No file name.
-            if left_out and verify and self._structured_logger is not None:
-                self._structured_logger.event(
-                    "warning",
-                    "backup.file_left_out",
-                    world_id=ctx.database.stem,
-                    reason=f"{left_out} file(s) in {name} under a name no version accepts",
-                )
+            skipped: list[str] = []
+            names = []
+            for path in directory.glob("*.md"):
+                try:
+                    if not path.is_file():
+                        skipped.append("not_a_file")
+                    elif path.stat().st_size > MAX_TEXT_FILE_BYTES:
+                        skipped.append("too_large")
+                    else:
+                        names.append(path.name)
+                except OSError:
+                    if is_remembered(directory, path.name):
+                        raise
+                    skipped.append("unreadable")
+            kept, refused = version_file_paths(name, names)
+            skipped += ["name_refused"] * refused
+            for version_path, filename in kept.items():
+                try:
+                    files[version_path] = (directory / filename).read_bytes()
+                except OSError:
+                    if is_remembered(directory, filename):
+                        raise
+                    skipped.append("unreadable")
+            if left_out is not None:
+                left_out.extend((name, reason) for reason in skipped)
         return files
 
     def _database_digests(self, ctx: HistoryContext) -> list[str]:
@@ -941,10 +964,12 @@ class SnapshotStore:
         labelled "changes" or "automatic"; a written one is labelled `kind`."""
         if kind not in SNAPSHOT_KINDS:
             raise ValueError(f"Unknown snapshot kind: {kind!r}")
-        current = self._collect(ctx, verify=True)
+        left_out: list[tuple[str, str]] = []
+        current = self._collect(ctx, verify=True, left_out=left_out)
         # After the check above, so that a damaged world is left as it is.
         if self._bring_over_mirrors(ctx):
-            current = self._collect(ctx, verify=True)
+            left_out.clear()
+            current = self._collect(ctx, verify=True, left_out=left_out)
         # The index is parsed once for the whole version (F-549s4-1).
         index = self._index_path(ctx)
         payload_before = index.read_bytes() if index.exists() else b""
@@ -998,6 +1023,7 @@ class SnapshotStore:
         entry["id"] = manifest_identifier(entry, FORMAT_VERSION)
         entry = validate_manifest(entry, expected_world=ctx.root.name).document
         self._append_entry(ctx, entry, (payload_before, retained_bytes))
+        self._log_left_out(ctx, left_out)
         try:
             self._append_label(ctx, entry["id"], kind)
         except OSError as error:
@@ -1023,6 +1049,20 @@ class SnapshotStore:
         if push and warning is not None:
             result["warnings"] = [warning]
         return result
+
+    def _log_left_out(self, ctx: BackupContext, left_out: list[tuple[str, str]]) -> None:
+        """One line per folder and reason; no file name, which is the author's."""
+        if self._structured_logger is None:
+            return
+        for (folder, reason), count in sorted(Counter(left_out).items()):
+            self._structured_logger.event(
+                "warning",
+                "backup.file_left_out",
+                world_id=ctx.database.stem,
+                folder=folder,
+                reason=reason,
+                count=count,
+            )
 
     def _bring_over_mirrors(self, ctx: BackupContext) -> bool:
         try:

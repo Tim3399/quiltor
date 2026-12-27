@@ -108,6 +108,9 @@ FIELD_RULES: dict[str, Callable[[Any], Any | None]] = {
     "error_type": _matching(_IDENTIFIER_RE, 128),
     # A name the code chose (push, worlds, fetch_blob, ...), never an endpoint or a world.
     "operation": _matching(_IDENTIFIER_RE, 64),
+    # A folder of a world's text mirrors, and how many of its files a line is about.
+    "folder": _matching(_IDENTIFIER_RE, 64),
+    "count": _integer,
     "traceback": _text(MAX_TRACEBACK),
     "sqlite_code": _integer,
     "sqlite_name": _matching(_IDENTIFIER_RE, 128),
@@ -215,7 +218,7 @@ EVENTS: dict[str, frozenset[str]] = {
     # could not be recorded: the exception's type only, never its text or path (T-165).
     "backup.label_failed": frozenset({"request_id", "error_type"}),
     "backup.mirror_rename_failed": frozenset({"request_id", "error_type"}),
-    "backup.file_left_out": frozenset({"request_id", "world_id", "reason"}),
+    "backup.file_left_out": frozenset({"request_id", "world_id", "folder", "reason", "count"}),
     # Never email or name: `sub` is the one identifier an operator needs (D-49).
     # hosts/web/server.py, when /login finds the identity provider away: the exception's
     # type only (T-253).

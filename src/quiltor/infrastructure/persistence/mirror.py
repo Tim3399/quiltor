@@ -339,6 +339,11 @@ def mirrors_adopted(directory: Path) -> bool:
     return _remembered(directory) is not None
 
 
+def is_remembered(directory: Path, name: str) -> bool:
+    """Whether the ledger of this folder names the file as one Quiltor wrote."""
+    return same_name(name) in {same_name(known) for known in _remembered(directory) or {}}
+
+
 def adopt(directory: Path, files: Mapping[str, str]) -> None:
     """The first run: remember the files that are exactly what Quiltor wrote before.
 

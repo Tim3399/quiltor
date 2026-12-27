@@ -39,6 +39,7 @@ from quiltor.application.backups import BackupGatewayError, BackupServerAnswer, 
 from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
+from quiltor.infrastructure.backup import snapshots
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
@@ -574,6 +575,20 @@ class _PrivacyServer(_LiveServer):
         ):
             self.request("POST", "/api/backup", {"worldId": self.world_id, "message": ""})
 
+    def scenario_backup_file_left_out(self):
+        # A file of the author's own that no version takes, and a renaming that fails; the
+        # names and the error carry canaries (N3-F4). The note makes sure a version is made.
+        folder = self.application.data_directory / "manuscripts" / self.world_id
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{CANARIES['prose']}\u2215.md").write_bytes(b"x")
+        (folder / "neu.md").write_bytes(os.urandom(8).hex().encode())
+        with patch.object(
+            snapshots,
+            "bring_over_refused",
+            side_effect=OSError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"]),
+        ):
+            self.request("POST", "/api/backup", {"worldId": self.world_id, "message": ""})
+
     def scenario_login_store(self):
         # A broken file of the backup logins is put aside for a new one: the composed runtime,
         # with the folder's name, the server and the token as canaries (D-639). No real DPAPI.
@@ -885,6 +900,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_assistant_claim",
         "scenario_assistant_result_discarded",
         "scenario_backup_label",
+        "scenario_backup_file_left_out",
         "scenario_login_store",
         "scenario_login_held",
         "scenario_pdf",
