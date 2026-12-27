@@ -543,7 +543,8 @@ function collectDomFindings(options: {
   // The part of a control that shows: what its scrolling and clipping ancestors leave of it. An
   // entry scrolled out of a list has a box where the list's surroundings are, but is not there
   // (T-195). An ancestor clips only what it contains: a fixed control belongs to the viewport,
-  // an absolute one to its positioned ancestor. Null when nothing shows.
+  // an absolute one to its positioned ancestor. Null when nothing shows, or no more than a pixel
+  // of what was cut: the sample points below would lie outside so thin a strip.
   const shownPart = (element: Element): DOMRect | null => {
     const box = element.getBoundingClientRect();
     let { left, top, right, bottom } = box;
@@ -565,7 +566,12 @@ function collectDomFindings(options: {
         bottom = Math.min(bottom, area.top + node.clientTop + node.clientHeight);
       }
     }
-    return right > left && bottom > top ? new DOMRect(left, top, right - left, bottom - top) : null;
+    const shown = new DOMRect(left, top, Math.max(0, right - left), Math.max(0, bottom - top));
+    if (shown.width === 0 || shown.height === 0) return null;
+    const cutToALine =
+      (shown.width <= 1 && shown.width < box.width) ||
+      (shown.height <= 1 && shown.height < box.height);
+    return cutToALine ? null : shown;
   };
   const interactiveElements = rendered.filter(
     (element) =>

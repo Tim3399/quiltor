@@ -391,6 +391,11 @@
           "path": "fixtures/application-api/manuscript-import/preview.v2.json",
           "mediaType": "application/json",
           "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/manuscript-import/preview-tracked-changes.v2.json",
+          "mediaType": "application/json",
+          "role": "example"
         }
       ]
     },

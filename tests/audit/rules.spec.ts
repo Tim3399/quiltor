@@ -284,6 +284,16 @@ test.describe("overlap in a scrolling list (T-195)", () => {
     expect(byRule(findings, "overlap")).toEqual([]);
   });
 
+  test("does not judge an entry of which less than a pixel shows", async ({ page }) => {
+    // The list ends 0.3px into the second entry.
+    expect(byRule(await analyze(page, list("", "height:60.3px")), "overlap")).toEqual([]);
+    // A control that is no higher than that on its own is judged as before.
+    const thin = `<button id="thin" style="position:fixed;left:0;top:20px;width:200px;height:1px;min-height:0;padding:0;border:0"></button>
+      <button id="over" style="position:fixed;z-index:1;left:0;top:0;width:200px;height:60px">Darüber</button>`;
+    const hits = byRule(await analyze(page, thin), "overlap");
+    expect(hits.map((hit) => hit.selector)).toContain("button#thin");
+  });
+
   test("still reports what covers an entry where it shows", async ({ page }) => {
     const cover = (top: number, height: number) =>
       `<button id="cover" style="position:fixed;left:0;top:${top}px;width:200px;height:${height}px">Darauf</button>`;
