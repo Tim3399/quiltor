@@ -61,6 +61,8 @@ the app's own origin. Its `detail` is a JSON text:
 | `refused`  | `id`, `answer`, `greeting` | the key was missing, stale or wrong                 |
 | `answer`   | `id`, `answer`             | when the operation is done; `answer` is version 1's |
 
+- The greeting comes once the page's own scripts have run (`document.readyState` is `complete`), so
+  a page that listens from its start hears it.
 - `greeting` is `{ number, key }`. Every load ends the old key. Two greetings can overtake each
   other, so the page takes one only if its number is higher than the last one it took.
 - A refused request was not carried out: its answer is `native_bridge.not_ready`, and the page may
@@ -71,5 +73,8 @@ the app's own origin. Its `detail` is a JSON text:
   Then the request has failed (`native_bridge.invoke_failed`). An accepted `file.save` has no
   limit, as its dialog is open; `session.reopen` has 10 seconds in all; an accepted `browser.open`
   has 10 more and then counts as not opened, without a second try in the page.
-- `browser.open` starts only once the page has its `accepted`. Otherwise the host answers
-  `native_bridge.not_ready`, so an address is never opened by the host and by the page.
+- The event can be cancelled. The page calls `preventDefault()` on a message whose request still
+  waits, and on no other.
+- `browser.open` starts only once a waiting request has taken its `accepted` that way, within 2
+  seconds. Otherwise the host answers `native_bridge.not_ready`, so an address is never opened by
+  the host and by the page. The other operations start in any case.

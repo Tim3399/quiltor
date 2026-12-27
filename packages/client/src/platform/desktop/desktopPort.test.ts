@@ -109,6 +109,26 @@ describe("the page's end of the desktop port (T-277)", () => {
     expect(seen.end).toBe("failed");
   });
 
+  it("gives up on a second try that is lost, by the limit of the first", async () => {
+    const seen = ask(sessionReopenRequest("l"));
+    await wait(4_000);
+    tellPage({ kind: "refused", id: "l", answer: "first", greeting: nextGreeting() });
+    expect(written).toHaveLength(2);
+    await wait(5_999);
+    expect(seen.end).toBeUndefined();
+    await wait(1);
+    expect(seen.end).toBe("failed");
+  });
+
+  it("takes a message only while its request waits, so the host opens no address late", async () => {
+    ask(browserOpenRequest("m", "https://example.org/"));
+    expect(accept("unknown")).toBe(false);
+    expect(accept("m")).toBe(true);
+    ask(browserOpenRequest("n", "https://example.org/"));
+    await wait(10_000);
+    expect(accept("n")).toBe(false);
+  });
+
   it("waits for the save dialog as long as it is open", async () => {
     const seen = ask(fileSaveRequest("e", "a.md", "QQ=="));
     accept("e");
