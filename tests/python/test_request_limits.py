@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.client
+import ipaddress
 import json
 import socket
 import threading
@@ -188,13 +189,13 @@ class WaitingConnectionTests(LimitedServer):
 
 class ShareOfOneClientTests(LimitedServer):
     def test_an_account_leaves_threads_to_the_others(self) -> None:
-        port = self.limited(MAX_HANDLER_THREADS=8)
+        port = self.limited(MAX_HANDLER_THREADS=16)
         alice, bob = self.login("alice"), self.login("bob")
         world = self.create_world(alice)
-        for _ in range(2):
+        for _ in range(4):
             self.connect(port, self.head_of_save(alice, world, 20) + b"{")
         self.eventually(
-            lambda: self.limited_server.account_requests._held.get("alice") == 2, "not both read"
+            lambda: self.limited_server.account_requests._held.get("alice") == 4, "not all read"
         )
         status, body = self.get(port, "/api/worlds", {"Cookie": f"{SESSION_COOKIE}={alice}"})
         self.assertEqual((status, json.loads(body)["error"]["code"]), (503, "server.busy"))
@@ -204,16 +205,16 @@ class ShareOfOneClientTests(LimitedServer):
         )
 
     def held_by_two_accounts(self, trusted: frozenset[str]) -> int:
-        """A server of four threads, two of them taken from one forwarded address; its port."""
+        """A server of eight threads, four of them taken from one forwarded address; its port."""
         accounts = [self.login("alice"), self.login("bob")]
         worlds = [self.create_world(account) for account in accounts]
         self.application.trusted_proxies = trusted
-        port = self.limited(MAX_HANDLER_THREADS=4)
-        for account, world in zip(accounts, worlds, strict=True):
+        port = self.limited(MAX_HANDLER_THREADS=8)
+        for account, world in 2 * list(zip(accounts, worlds, strict=True)):
             forwarded = "X-Forwarded-For: 192.0.2.7\r\n"
             self.connect(port, self.head_of_save(account, world, 20, forwarded) + b"{")
         self.eventually(
-            lambda: sum(self.limited_server.address_requests._held.values()) == 2, "not both read"
+            lambda: sum(self.limited_server.address_requests._held.values()) == 4, "not all read"
         )
         return port
 
@@ -252,53 +253,134 @@ class OverlappingSmallRequestTests(LimitedServer):
                 self.assertEqual(response.status, expected, response.read())
 
 
+class AccountFloorTests(LimitedServer):
+    def test_an_account_is_left_four_requests_however_few_threads(self) -> None:
+        self.limited(MAX_HANDLER_THREADS=8)
+        self.assertEqual(self.limited_server.account_requests._each, 4)
+
+
+class RefusedShareTests(LimitedServer):
+    def test_a_refused_request_gives_its_thread_back_at_once(self) -> None:
+        port = self.limited(MAX_HANDLER_THREADS=16)
+        alice = self.login("alice")
+        world = self.create_world(alice)
+        for _ in range(4):
+            self.connect(port, self.head_of_save(alice, world, 20) + b"{")
+        self.eventually(
+            lambda: self.limited_server.account_requests._held.get("alice") == 4, "not all read"
+        )
+        started = time.monotonic()
+        refused = self.connect(port, self.head_of_save(alice, world, 60_000))
+        reply = b""
+        while chunk := refused.recv(4096):
+            reply += chunk
+        self.assertIn(b"503", reply)
+        self.assertLess(time.monotonic() - started, 1.5, "waited for a body nobody sends")
+
+
+class BodyTimeTests(unittest.TestCase):
+    def test_a_slow_line_can_still_save_a_whole_manuscript(self) -> None:
+        length = 600 * 1024
+        self.assertGreaterEqual(server.body_read_seconds(length), length / (8 * 1024))
+        self.assertLessEqual(server.body_read_seconds(64 * 1024 * 1024), 180)
+
+
+class AnonymousShareTests(LimitedServer):
+    def test_readers_without_an_account_leave_threads_to_those_with_one(self) -> None:
+        release = threading.Event()
+        self.addCleanup(release.set)
+        real = server.Handler.serve_client
+
+        def slow(handler) -> None:
+            release.wait(TIMEOUT)
+            real(handler)
+
+        patched = patch.object(server.Handler, "serve_client", slow)
+        patched.start()
+        self.addCleanup(patched.stop)
+        port = self.limited(MAX_HANDLER_THREADS=16)
+        httpd = self.limited_server
+        for _ in range(16):
+            self.connect(port, b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        self.eventually(
+            lambda: httpd.anonymous_requests._held.get("anonymous") == 8, "not half of them"
+        )
+        cookie = {"Cookie": f"{SESSION_COOKIE}={self.login('alice')}"}
+        self.assertEqual(self.get(port, "/api/worlds", cookie)[0], 200)
+        self.assertEqual(httpd.anonymous_requests._held.get("anonymous"), 8)
+
+
+class ClientKeyTests(unittest.TestCase):
+    def test_one_ipv6_line_is_one_client(self) -> None:
+
+        def key(text: str) -> str:
+            return server._client_key(ipaddress.ip_address(text))
+
+        self.assertEqual(key("2001:db8:1:2::1"), key("2001:db8:1:2:ffff::9"))
+        self.assertNotEqual(key("2001:db8:1:2::1"), key("2001:db8:1:3::1"))
+        self.assertEqual(key("::ffff:192.0.2.7"), "192.0.2.7")
+
+
 class BodyBudgetTests(LimitedServer):
     SIZE = 400 * 1024
 
-    def saves(self, port: int, accounts: list[str], count: int) -> list[tuple[int, str]]:
-        """`count` bodies at once, none complete before all are answered or admitted."""
-        world = {account: self.create_world(account) for account in accounts}
-        arrived = threading.Barrier(count + 1)
-        answers: list[tuple[int, str]] = []
-        lock = threading.Lock()
+    def body(self) -> bytes:
+        return b'{"elements":[' + b" " * (self.SIZE - 15) + b"]}"
 
-        def save(account: str) -> None:
-            head = self.head_of_save(account, world[account], self.SIZE)
-            with socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT) as connection:
-                connection.sendall(head + b'{"elements":[')
-                arrived.wait(TIMEOUT)
-                arrived.wait(TIMEOUT)
-                connection.sendall(b" " * (self.SIZE - 15) + b"]}")
-                response = http.client.HTTPResponse(connection)
-                response.begin()
-                payload = json.loads(response.read())
-            with lock:
-                answers.append((response.status, payload.get("error", {}).get("code", "")))
+    def start(self, port: int, account: str, world: str) -> socket.socket:
+        """A save of which all but the last byte has been sent."""
+        head = self.head_of_save(account, world, self.SIZE)
+        return self.connect(port, head + self.body()[:-1])
 
-        threads = [
-            threading.Thread(target=save, args=(accounts[index % len(accounts)],))
-            for index in range(count)
-        ]
-        for thread in threads:
-            thread.start()
-        arrived.wait(TIMEOUT)
-        time.sleep(0.5)
-        arrived.wait(TIMEOUT)
-        for thread in threads:
-            thread.join(TIMEOUT)
-        self.assertEqual(len(answers), count)
-        return answers
+    def held(self, bytes_: int) -> None:
+        self.eventually(
+            lambda: sum(self.limited_server.bodies._held.values()) == bytes_,
+            f"never held {bytes_} bytes",
+        )
+
+    @staticmethod
+    def answer(connection: socket.socket) -> tuple[int, str]:
+        response = http.client.HTTPResponse(connection)
+        response.begin()
+        payload = json.loads(response.read())
+        return response.status, payload.get("error", {}).get("code", "")
+
+    def one_too_many(self, port: int, accounts: list[str], admitted: int) -> None:
+        worlds = [self.create_world(account) for account in accounts]
+        saves = []
+        for index in range(admitted):
+            saves.append(
+                self.start(port, accounts[index % len(accounts)], worlds[index % len(accounts)])
+            )
+            self.held((index + 1) * (self.SIZE - 1))
+        refused = self.start(port, accounts[0], worlds[0])
+        self.assertEqual(self.answer(refused), (503, "server.busy"))
+        for save in saves:
+            save.sendall(self.body()[-1:])
+            self.assertNotEqual(self.answer(save)[0], 503)
+        self.held(0)
 
     def test_bodies_beyond_the_total_get_503_and_their_answer(self) -> None:
         port = self.limited(MAX_BODY_BYTES=3 * self.SIZE)
-        answers = self.saves(port, [self.login("alice"), self.login("bob")], 10)
-        self.assertEqual(answers.count((503, "server.busy")), 7, answers)
-        self.assertEqual(self.limited_server.bodies._held, {})
+        self.one_too_many(port, [self.login("alice"), self.login("bob")], 3)
 
     def test_bodies_of_one_account_have_a_share_of_their_own(self) -> None:
         port = self.limited(MAX_BODY_BYTES_PER_ACCOUNT=2 * self.SIZE)
-        answers = self.saves(port, [self.login("alice")], 5)
-        self.assertEqual(answers.count((503, "server.busy")), 3, answers)
+        self.one_too_many(port, [self.login("alice")], 2)
+
+    def test_json_bodies_of_one_account_are_no_more_than_the_largest(self) -> None:
+        port = self.limited(MAX_BODY=self.SIZE + 100)
+        self.one_too_many(port, [self.login("alice")], 1)
+
+    def test_an_announced_body_costs_nothing_until_it_arrives(self) -> None:
+        port = self.limited(MAX_BODY_BYTES=self.SIZE)
+        alice, bob = self.login("alice"), self.login("bob")
+        world = self.create_world(alice)
+        for _ in range(4):
+            self.connect(port, self.head_of_save(alice, world, self.SIZE))
+        save = self.start(port, bob, self.create_world(bob))
+        save.sendall(self.body()[-1:])
+        self.assertNotEqual(self.answer(save)[0], 503)
 
     def test_a_small_body_passes_while_the_budget_is_used_up(self) -> None:
         port = self.limited(MAX_BODY_BYTES=0)
