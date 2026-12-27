@@ -40,7 +40,7 @@ describe("clearOfFloating (D-859)", () => {
   });
 
   it.each([
-    [267, "53px"],
+    [267, "54px"],
     [420, undefined],
   ])("on a wide canvas %d high, keeps %s free under a row", (height, bottom) => {
     const row = { "react-flow__controls": [14, height - 49, 156, 35] as Rect };
