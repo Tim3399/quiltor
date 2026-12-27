@@ -84,6 +84,8 @@ export const tools = {
   comparison: "Vergleich",
   byWord: "Wortweise",
   byLine: "Zeilenweise",
+  tooLongForWords:
+    "Für einen wortweisen Vergleich sind die Texte zu lang. Du siehst die Änderungen zeilenweise.",
   allFiles: "Alle Dateien",
   textOnly: "Nur Text",
   states: "Stände",

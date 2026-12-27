@@ -116,7 +116,9 @@ export function VersionsPanel({
     [selected, setSelected] = useState("WORK"),
     [word, setWord] = useState(true),
     [all, setAll] = useState(false);
-  const [result, setResult] = useState<{ diff: string; empty: string } | null>(null);
+  const [result, setResult] = useState<{ diff: string; empty: string; byWord?: boolean } | null>(
+    null,
+  );
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [ready, setReady] = useState(false);
   const [note, setNote] = useState("");
@@ -182,6 +184,7 @@ export function VersionsPanel({
         if (superseded) return;
         setResult({
           diff: value.diff,
+          byWord: word && value.mode !== "line",
           empty: value.diff
             ? ""
             : value.newFiles.length
@@ -197,9 +200,11 @@ export function VersionsPanel({
     };
   }, [selected, word, all, t, ready, commits]);
 
+  // Very long texts come back compared by line although words were asked for (T-692).
+  const byWord = result?.byWord ?? word;
   const segments = useMemo(
-    () => (result?.diff ? parseDiff(result.diff, word) : []),
-    [result, word],
+    () => (result?.diff ? parseDiff(result.diff, byWord) : []),
+    [result, byWord],
   );
   // Every newly parsed diff starts with its first segments expanded.
   const [openFor, setOpenFor] = useState(segments);
@@ -407,6 +412,11 @@ export function VersionsPanel({
             <EmptyState headingLevel={3} size="compact" title={result.empty || t("noChanges")} />
           ) : (
             <>
+              {word && !byWord && (
+                <p className="diff-note" role="status">
+                  {t("tooLongForWords")}
+                </p>
+              )}
               <ul className="diff-summary">
                 {segments.map((segment) => (
                   <li key={segment.path}>
@@ -424,7 +434,7 @@ export function VersionsPanel({
                         <span className="diff-summary-title">{segment.title}</span>
                         {!segment.binary && (
                           <span className="diff-stat">
-                            {t(word ? "statWords" : "statLines", {
+                            {t(byWord ? "statWords" : "statLines", {
                               added: segment.added,
                               removed: segment.removed,
                             })}
@@ -464,7 +474,7 @@ export function VersionsPanel({
                                     : ""
                               }
                             >
-                              {word ? markWords(line) : line}
+                              {byWord ? markWords(line) : line}
                             </div>
                           ),
                         )}

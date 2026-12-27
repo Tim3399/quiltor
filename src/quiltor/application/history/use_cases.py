@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import threading
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from typing import Any
 
+from quiltor.application.history.comparison_slots import ComparisonSlots
 from quiltor.application.history.ports import HistoryReader
 from quiltor.application.history.types import (
     ChapterComparisonInputs,
@@ -16,22 +16,17 @@ from quiltor.application.history.types import (
     HistoryContext,
 )
 
-# A comparison holds the files it compares in memory and renders them in Python; a chapter's
-# comparison or timeline copies a version's database for each version it reads. This many at once.
-_COMPARISONS_AT_ONCE = 2
-
 
 class HistoryUseCases:
     def __init__(self, history: HistoryReader, sanitize_filename: Callable[[str], str]) -> None:
         self._history = history
         self._sanitize_filename = sanitize_filename
-        self._comparisons = threading.BoundedSemaphore(_COMPARISONS_AT_ONCE)
+        self._comparisons = ComparisonSlots()
 
-    @contextmanager
-    def comparison_slot(self) -> Generator[None]:
-        """Wait until a comparison may run. Taken before the application's lock, never under it."""
-        with self._comparisons:
-            yield
+    def comparison_slot(self, owner: str) -> AbstractContextManager[None]:
+        """Wait until `owner` may compare; `HistoryComparisonBusy` when that takes too long.
+        Taken before the application's lock, never under it."""
+        return self._comparisons.taking(owner)
 
     def entries(self, context: HistoryContext) -> list[dict[str, Any]]:
         return self._history.history(context)

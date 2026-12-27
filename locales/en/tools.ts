@@ -82,6 +82,8 @@ export const tools = {
   comparison: "Comparison",
   byWord: "By word",
   byLine: "By line",
+  tooLongForWords:
+    "The texts are too long to compare word by word. The changes are shown line by line.",
   allFiles: "All files",
   textOnly: "Text only",
   states: "States",

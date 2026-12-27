@@ -39,8 +39,8 @@ def diff(handler, request: Request, app) -> None:
 def _read_then_render(handler, request: Request, app, read, render) -> None:
     """Saves and versions wait for `read` only, never for `render` (T-549, T-682): the first
     reads the index under the application's lock, the second works on the blobs, which never
-    change. Only so many of these run at once."""
-    with app.history.comparison_slot():
+    change. Only so many of these run at once, and one of each account (T-692)."""
+    with app.history.comparison_slot(request.session.sub):
         with app.lock:
             inputs = read()
         try:
