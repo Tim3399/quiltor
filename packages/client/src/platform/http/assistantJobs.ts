@@ -4,7 +4,6 @@ import type {
   AssistantJobState,
   AssistantReply,
 } from "../../modules/assistant";
-import { sleep } from "../../shared/sleep";
 import {
   ApplicationGatewayError,
   type AssistantBatchRequest,
@@ -12,6 +11,7 @@ import {
   type AssistantJobWait,
 } from "../application";
 import { type AssistantJobWireV1, decodeAssistantJobV1 } from "../contracts/v1/assistant";
+import { abortError, delay } from "./abort";
 import { currentUiLocale } from "./locale";
 import {
   applicationCodeForHttpStatus,
@@ -45,10 +45,6 @@ type AssistantJobCreateWireV1 = Omit<AssistantJobCreateResult, "job"> & {
   job: AssistantJobWireV1;
 };
 
-function abortError(): DOMException {
-  return new DOMException("The operation was aborted.", "AbortError");
-}
-
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortError();
 }
@@ -62,10 +58,6 @@ function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
     if (signal.aborted) abort();
     void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
-}
-
-async function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  if (!(await sleep(ms, signal))) throw abortError();
 }
 
 async function createJob(
