@@ -110,7 +110,7 @@ class DocumentRouteServices:
     documents: Any
     lock: AbstractContextManager[bool]
     render_pdf: Callable[[str], bytes]
-    issue_render_token: Callable[[str], str]
+    issue_render_token: Callable[[str, str], str]
     # A preview's first saved change makes it a real world with a title of its own.
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
     # The PDF route logs its failure category (F-269-13).
@@ -592,8 +592,8 @@ class WebApplication:
             summary=opened.summary.public(),
         )
 
-    def issue_render_token(self, subject: str) -> str:
-        return self.identity.issue_render_token(subject)
+    def issue_render_token(self, subject: str, world_id: str = "") -> str:
+        return self.identity.issue_render_token(subject, world_id)
 
     def redeem_render_token(self, token: str) -> str | None:
         return self.identity.redeem_render_token(token)

@@ -90,6 +90,27 @@ class Request:
 GET: dict[str, Registration] = {}
 SAVE: dict[str, Registration] = {}
 
+#: What the print page of a PDF export asks for besides the routes of its own world (T-555).
+RENDER_READS = frozenset(
+    {
+        "/api/version",
+        "/api/whoami",
+        "/api/capabilities",
+        "/api/worlds",
+        "/api/writing-assistance/status",
+        "/api/assistant/install/status",
+    }
+)
+#: The only write a render session makes, and it writes nothing: the page opens its world.
+RENDER_OPEN = "/api/worlds/open"
+
+
+def render_may(table: dict[str, Registration], path: str, registration: Registration) -> bool:
+    """Whether a render session may ask this route at all. Which world, the dispatch checks."""
+    if table is SAVE:
+        return path == RENDER_OPEN
+    return registration.world or path in RENDER_READS
+
 
 def _register(table: dict[str, Registration], path: str, **options):
     def decorate(function: Route) -> Route:

@@ -188,7 +188,7 @@ class NoUrlOrTokenTests(unittest.TestCase):
         # through the full application composition (test_architecture_contracts).
         logger = StdlibStructuredLogger(name="quiltor.test.pdf", stream=stream)
         return SimpleNamespace(
-            issue_render_token=lambda sub: TOKEN,
+            issue_render_token=lambda sub, _world: TOKEN,
             release_render_token=lambda token: None,
             render_available=True,
             hosted=False,

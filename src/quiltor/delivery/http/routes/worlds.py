@@ -22,7 +22,11 @@ from quiltor.delivery.http.world_quota import refuse_over_preview_quota, refuse_
 @get("/api/worlds")
 def list_worlds(handler, request: Request, app) -> None:
     with app.lock:
-        handler.send_json({"ok": True, "worlds": app.worlds.list(request.session.sub)})
+        worlds = app.worlds.list(request.session.sub)
+    only = handler.render_world
+    if only is not None:  # a render session sees the world it renders, no other (T-555)
+        worlds = [world for world in worlds if world["id"] == only]
+    handler.send_json({"ok": True, "worlds": worlds})
 
 
 @get("/api/worlds/trash")
@@ -186,6 +190,8 @@ def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:
             # A sync target is device sync, which a hosted server refuses (D-61).
             return handler.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
         owner = request.session.sub
+        if not creating and handler.refuse_foreign_render_world(str(payload.get("id", ""))):
+            return
         # Opening waits for another process before app.lock, like any request on a world: under
         # app.lock it could not wait at all (F-536-10).
         looking = (

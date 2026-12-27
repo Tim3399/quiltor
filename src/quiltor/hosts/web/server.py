@@ -46,6 +46,7 @@ import errno
 import hmac
 import http.cookies
 import http.server
+import io
 import ipaddress
 import json
 import os
@@ -60,6 +61,8 @@ import traceback
 import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
+from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -74,7 +77,7 @@ from quiltor.application.errors import is_drive_gone
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
-from quiltor.hosts.web import stop_signals
+from quiltor.hosts.web import static_compression, stop_signals
 from quiltor.infrastructure.identity.runtime import ProviderAnswerInvalid, ProviderUnavailable
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.platform.ports import ProcessLockTimeout
@@ -321,6 +324,11 @@ def static_cache_control(path: str) -> str:
     immutable.
     """
     return CACHE_IMMUTABLE if HASHED_ASSET.match(path) else CACHE_REVALIDATE
+
+
+# One per process: dist/ does not change under a running server, and a rebuilt file is
+# noticed by its time and size.
+COMPRESSED = static_compression.CompressedFiles()
 
 
 def is_html(content_type: str) -> bool:
@@ -1025,9 +1033,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """A route's refusal, as a WARNING line in the current request's context."""
         self.application.observability.logger.event("warning", event, **fields)
 
+    @property
+    def render_world(self) -> str | None:
+        return self._render_world
+
+    def refuse_foreign_render_world(self, world_id: str) -> bool:
+        """Answer 403 where a render session names another world than the one it renders."""
+        if self._render_world is None or world_id == self._render_world:
+            return False
+        self.send_api_error(403, error_code="auth.forbidden", retryable=False)
+        return True
+
     def _resolve_world_or_respond(self, session, world_id: str) -> WebWorldContext | None:
         reason: str
         self.names_world(world_id)
+        if self.refuse_foreign_render_world(world_id):
+            return None
         try:
             # Under the lock every removal of this world's files takes: opening migrates and so
             # creates a database that is missing, and a preview discarded in between came back
@@ -1091,6 +1112,47 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # gate for requests that resolved to nobody, then -- only for routes that
     # asked for it -- resolving the caller's world.
 
+    def send_head(self):
+        """A text file of the built client, gzipped where the client takes it (T-332).
+
+        GET and HEAD both come through here; everything else is left to the base class.
+        """
+        target = Path(self.translate_path(self.path))
+        if (
+            target.suffix.lower() not in static_compression.COMPRESSIBLE
+            or self.path.split("?", 1)[0].endswith("/")
+            or not target.is_file()
+        ):
+            return super().send_head()
+        # A range counts bytes of the file as it is.
+        accept = "" if "Range" in self.headers else self.headers.get("Accept-Encoding", "")
+        try:
+            answer = COMPRESSED.representation(target, accept)
+        except OSError:
+            return super().send_head()
+        unchanged = self._not_modified(answer)
+        self.send_response(304 if unchanged else 200)
+        if not unchanged:
+            self.send_header("Content-Type", self.guess_type(str(target)))
+            self.send_header("Content-Length", str(len(answer.body)))
+            if answer.encoding:
+                self.send_header("Content-Encoding", answer.encoding)
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("ETag", answer.etag)
+        self.send_header("Last-Modified", self.date_time_string(int(answer.modified)))
+        self.end_headers()
+        return None if unchanged else io.BytesIO(answer.body)
+
+    def _not_modified(self, answer: static_compression.Representation) -> bool:
+        tags = self.headers.get("If-None-Match")
+        if tags is not None:
+            return static_compression.matches(tags, answer.etag)
+        try:
+            since = parsedate_to_datetime(self.headers.get("If-Modified-Since", ""))
+        except (TypeError, ValueError):
+            return False
+        return since.tzinfo is not None and int(answer.modified) <= since.timestamp()
+
     def serve_client(self) -> None:
         """Hand the request to SimpleHTTPRequestHandler, which serves the built
         Vite client out of dist/. The fallback for anything not an API route."""
@@ -1110,6 +1172,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._request_body_read = False
         self._acts_on_world = False
         self._world_id = ""
+        self._render_world = None
         self._client_gone_type = ""
         requested_path = self.path.split("?", 1)[0]
         # From the registry or a fixed bucket, never from the path itself: a path is
@@ -1306,6 +1369,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         )
         session = resolve(self)
         _note_session(session)
+        # Not from the request's cookie: the request that redeems the token has none yet.
+        self._render_world = (
+            self.application.identity.render_world(session.session_id) if session else None
+        )
         redirect = getattr(self, identity.REDIRECT_ATTR, None)
         if redirect is not None:
             # A secret came in through the query string. The cookie above is
@@ -1350,6 +1417,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._discard_unread_body()
             self.log_rejection("sync.forbidden_hosted", route=path)
             return self.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
+
+        if self._render_world is not None and not api_routes.render_may(table, path, registration):
+            self._discard_unread_body()
+            return self.send_api_error(403, error_code="auth.forbidden", retryable=False)
 
         request = api_routes.Request(path=path, query=query, session=session)
         if registration.world and table is api_routes.SAVE:

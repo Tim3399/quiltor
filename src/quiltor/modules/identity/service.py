@@ -81,36 +81,40 @@ class Identity:
     def __init__(self, sessions: IdentityGateway, render_tokens: RenderTokenStore) -> None:
         self.auth = sessions
         self._render_tokens = render_tokens
-        # Session ids that a render token redeemed into, with their expiry. Only
+        # Session ids that a render token redeemed into, with their expiry and world. Only
         # these may write from the render's own loopback origin on a hosted
         # server (T-370); every other session keeps the public-origin check.
-        self._render_sessions: dict[str, float] = {}
+        self._render_sessions: dict[str, tuple[float, str]] = {}
         self._render_sessions_lock = threading.Lock()
 
     @property
     def render_tokens(self) -> RenderTokenStore:
         return self._render_tokens
 
-    def issue_render_token(self, subject: str) -> str:
-        return self._render_tokens.issue(subject)
+    def issue_render_token(self, subject: str, world_id: str = "") -> str:
+        return self._render_tokens.issue(subject, world_id)
 
     def redeem_render_token(self, token: str) -> str | None:
         return self._render_tokens.redeem(token)
 
-    def _remember_render_session(self, session_id: str, ttl: float) -> None:
+    def _remember_render_session(self, session_id: str, ttl: float, world_id: str) -> None:
         now = time.time()
         with self._render_sessions_lock:
-            for key in [k for k, expires in self._render_sessions.items() if expires <= now]:
+            for key in [k for k, (expires, _) in self._render_sessions.items() if expires <= now]:
                 self._render_sessions.pop(key, None)
-            self._render_sessions[session_id] = now + ttl
+            self._render_sessions[session_id] = (now + ttl, world_id)
 
     def is_render_session(self, session_id: str | None) -> bool:
         """Whether this cookie value is a live session a render token redeemed into."""
+        return self.render_world(session_id) is not None
+
+    def render_world(self, session_id: str | None) -> str | None:
+        """The one world a render session may read; None for every other session (T-555)."""
         if not session_id:
-            return False
+            return None
         with self._render_sessions_lock:
-            expires = self._render_sessions.get(session_id)
-        return expires is not None and expires > time.time()
+            entry = self._render_sessions.get(session_id)
+        return entry[1] if entry is not None and entry[0] > time.time() else None
 
     def is_premium(self, session: auth.SessionData) -> bool:
         """Whether this session may use the server-side assistant."""
@@ -133,15 +137,16 @@ class Identity:
             return session
         if not token:
             return None
-        sub = self._render_tokens.redeem(token)
-        if not sub:
+        grant = self._render_tokens.redeem_grant(token)
+        if not grant or not grant[0]:
             return None
+        sub, world_id = grant
         # Scoped to the render itself, not a normal 24h login: this cookie only
         # exists so the headless render can act as the requesting user for the
         # one page load it needs.
         ttl = self._render_tokens.ttl_seconds
         session_id = self.auth.create_session(sub, "", "", ttl=ttl)
-        self._remember_render_session(session_id, ttl)
+        self._remember_render_session(session_id, ttl, world_id)
         queue_session_cookie(handler, session_id, max_age=ttl)
         return self.auth.get_session(session_id)
 
