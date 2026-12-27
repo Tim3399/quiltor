@@ -66,6 +66,13 @@ export type UnsavedCause =
   /** The page is going or hidden; nothing may be awaited any more. */
   | { kind: "leaving" };
 
+const BUSY_RETRY_MS = 5000;
+const BUSY_RETRY_MAX_MS = 60_000;
+const BUSY_RETRIES = 10;
+const isBusy = (reason: unknown) =>
+  reason instanceof ApplicationGatewayError &&
+  (reason.code === "server.busy" || reason.status === 503);
+
 /** A save that has not answered by then may never do so: a hanging connection fails nothing. */
 const KEEP_AFTER_PENDING_MS = 3000;
 
@@ -182,6 +189,20 @@ export function useAutosave<T>(
   }, [save, settled, failed, watched]);
   // Read only, by the debounce timer, which must run the flush of the latest render.
   const flushRef = useLatest(flush);
+  // A busy server says "in a moment": the save is tried again by itself, further apart
+  // each time.
+  const busyRetries = useRef(0);
+  useEffect(() => {
+    if (phase === "saved") busyRetries.current = 0;
+    if (!isBusy(failure) || busyRetries.current >= BUSY_RETRIES) return;
+    const wait = Math.min(BUSY_RETRY_MAX_MS, BUSY_RETRY_MS * 2 ** busyRetries.current);
+    const again = window.setTimeout(() => {
+      busyRetries.current += 1;
+      void flushRef.current().catch(() => undefined);
+    }, wait);
+    return () => clearTimeout(again);
+  }, [failure, phase]);
+
   useEffect(() => {
     if (!value) return;
     if (acceptedReplacement.current === value) {
