@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import ANY, patch
 
 import _isolation  # noqa: F401
+from database_files import names_without_leftovers
 
 from quiltor.delivery.http.world_quota import positive_env_int
 from quiltor.infrastructure.importing.archive_members import safe_member
@@ -146,6 +147,18 @@ class SharedHelperTests(unittest.TestCase):
         ):
             self.assertEqual(linux.process_start(4242), "then")
         asked.assert_called_once_with(4242)
+
+    def test_only_what_a_clean_close_leaves_beside_its_database_is_left_out(self):
+        for name, files, expected in (
+            ("a clean close", {"w": b"db", "w-wal": b"", "w-shm": b"index"}, ["w"]),
+            ("a log with content", {"w": b"db", "w-wal": b"log"}, ["w", "w-wal"]),
+            ("no database", {"w-wal": b"", "w-shm": b"index"}, ["w-shm", "w-wal"]),
+            ("other files", {"w": b"db", "w-journal": b"", "x": b""}, ["w", "w-journal", "x"]),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as temporary:
+                for file, content in files.items():
+                    (Path(temporary) / file).write_bytes(content)
+                self.assertEqual(names_without_leftovers(Path(temporary)), expected)
 
 
 if __name__ == "__main__":
