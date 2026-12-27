@@ -76,6 +76,7 @@ export function usePlaceMeasuring() {
   return {
     measuring,
     calibration,
+    calibrating,
     selection: useMemo(() => measureSelectionOf(shownTargets), [shownTargets]),
     points: useMemo(() => measurePointsOf(shownTargets), [shownTargets]),
     pick,

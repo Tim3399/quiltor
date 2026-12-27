@@ -118,8 +118,7 @@ function PlacesWorkspaceInner({
     height: number;
   } | null>(null);
   const measure = usePlaceMeasuring();
-  const { measuring, calibration } = measure;
-  const calibrating = calibration !== null;
+  const { measuring, calibration, calibrating } = measure;
   const [deletePlace, setDeletePlace] = useState<FigureNode | null>(null);
   const [blockedDeletion, setBlockedDeletion] = useState<{
     name: string;
