@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { TextField } from "../../design";
-import { useI18n } from "../../i18n";
+import { type MessageKey, useI18n } from "../../i18n";
 import type { DuePlan } from "./dueDate";
 import { useSettledEntry } from "./useSettledEntry";
 
@@ -23,8 +23,9 @@ export function DueDateField({
     read: (draft) => (draft === "" && input.current?.validity.badInput ? null : draft),
     onSettle: (dueDate) => onChange(dueDate || undefined),
   });
-  const text = (key: "duePast" | "dueToday" | "dueOpen", words: number, days = 0) =>
-    t(words === 1 ? (`${key}One` as const) : key, {
+  // One word has a sentence of its own.
+  const text = (one: MessageKey, more: MessageKey, words: number, days = 0) =>
+    t(words === 1 ? one : more, {
       words: words.toLocaleString(locale),
       days: days.toLocaleString(locale),
     });
@@ -45,9 +46,11 @@ export function DueDateField({
       <p role="status">
         {plan?.state === "noGoal" && t("dueWithoutGoal")}
         {plan?.state === "reached" && t("dueReached")}
-        {plan?.state === "past" && text("duePast", plan.missing)}
+        {plan?.state === "past" && text("duePastOne", "duePast", plan.missing)}
         {plan?.state === "open" &&
-          text(plan.days === 1 ? "dueToday" : "dueOpen", plan.perDay, plan.days)}
+          (plan.days === 1
+            ? text("dueTodayOne", "dueToday", plan.perDay)
+            : text("dueOpenOne", "dueOpen", plan.perDay, plan.days))}
       </p>
     </div>
   );

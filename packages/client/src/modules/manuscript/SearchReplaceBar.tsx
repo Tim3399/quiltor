@@ -1,5 +1,12 @@
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { type KeyboardEvent, type MouseEvent, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button, Checkbox, IconButton, TextField } from "../../design";
 import { useI18n } from "../../i18n";
 import { hasOuterBlank, type TextSearchOptions } from "./search";
@@ -92,13 +99,11 @@ export function SearchReplaceBar({
 
   // The keyboard of a phone covers the window without making it smaller, so no unit of CSS
   // knows how much of it is left.
-  const bar = useRef<HTMLElement>(null);
+  const [visibleHeight, setVisibleHeight] = useState(() => window.visualViewport?.height);
   useEffect(() => {
     const { visualViewport } = window;
     if (!visualViewport) return;
-    const measure = () =>
-      bar.current?.style.setProperty("--visible-height", `${visualViewport.height}px`);
-    measure();
+    const measure = () => setVisibleHeight(visualViewport.height);
     visualViewport.addEventListener("resize", measure);
     return () => visualViewport.removeEventListener("resize", measure);
   }, []);
@@ -136,7 +141,11 @@ export function SearchReplaceBar({
 
   return (
     <search
-      ref={bar}
+      style={
+        visibleHeight === undefined
+          ? undefined
+          : ({ "--visible-height": `${visibleHeight}px` } as CSSProperties)
+      }
       className="text-search-navigation text-replace-bar"
       aria-label={t("searchAndReplace")}
       onKeyDown={onKeyDown}
