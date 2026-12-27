@@ -18,7 +18,8 @@ import { expect, test } from "./support/world-fixture";
  */
 
 type Workspace = "Text" | "Figuren" | "Timeline" | "Orte" | "Storyboard";
-type Zoom = "standard" | "min" | "max";
+/** `fit` and `refit`: the dock's fit button pressed once and twice (T-373). */
+type Zoom = "standard" | "min" | "max" | "fit" | "refit";
 type Language = "de" | "en";
 
 const SIZES = [
@@ -82,6 +83,14 @@ async function openWorld(page: Page, language: Language) {
  */
 async function zoomTo(page: Page, zoom: Zoom): Promise<boolean> {
   if (zoom === "standard") return true;
+  if (zoom === "fit" || zoom === "refit") {
+    const fit = page.locator(".react-flow__controls-fitview").first();
+    for (let press = 0; press < (zoom === "fit" ? 1 : 2); press += 1) {
+      await fit.click();
+      await waitForSettledLayout(page);
+    }
+    return true;
+  }
   const control = page
     .locator(zoom === "min" ? ".react-flow__controls-zoomout" : ".react-flow__controls-zoomin")
     .first();
@@ -97,10 +106,32 @@ async function zoomTo(page: Page, zoom: Zoom): Promise<boolean> {
   return true;
 }
 
+/** A fitted view of the places names at least half of them on the canvas (D-869). */
+async function expectPlacesNamed(page: Page, id: string) {
+  const { all, named } = await page.evaluate(() => {
+    const canvas = document.querySelector(".places-flow-area .react-flow")?.getBoundingClientRect();
+    const nodes = [...document.querySelectorAll<HTMLElement>(".react-flow__node-place")];
+    const readable = nodes.filter((node) => {
+      const box = node.getBoundingClientRect();
+      // A marker of the overview tier shows one letter; a name has more.
+      return (
+        canvas &&
+        node.innerText.trim().length >= 4 &&
+        box.left >= canvas.left - 1 &&
+        box.right <= canvas.right + 1 &&
+        box.top >= canvas.top - 1 &&
+        box.bottom <= canvas.bottom + 1
+      );
+    });
+    return { all: nodes.length, named: readable.length };
+  });
+  expect.soft(named * 2, `${id}: ${named} of ${all} places named`).toBeGreaterThanOrEqual(all);
+}
+
 async function check(page: Page, id: string, zoom: Zoom = "standard") {
   await waitForSettledLayout(page);
   const found = await labelFindings(page, {
-    panelsCover: zoom === "standard",
+    panelsCover: zoom === "standard" || zoom === "fit" || zoom === "refit",
     cardsPile: zoom === "min",
   });
   const target = process.env.LABEL_INVENTORY;
@@ -131,7 +162,11 @@ for (const { workspace, menu } of VIEWS) {
           (size === SIZES[1] || size === DESKTOP)
             ? ["standard", "min", "max"]
             : ["standard"];
-        for (const zoom of zooms) {
+        const presses: readonly Zoom[] =
+          language === "de" && workspace === "Orte" && (size === SIZES[0] || size === SIZES[1])
+            ? ["fit", "refit"]
+            : [];
+        for (const zoom of [...zooms, ...presses]) {
           const id = `${view} ${size.width}x${size.height} ${language} ${zoom}`;
           await page.setViewportSize(size);
           await openWorld(page, language);
@@ -150,6 +185,9 @@ for (const { workspace, menu } of VIEWS) {
             await expect(page.getByRole("menu")).toBeVisible();
           }
           await check(page, id, zoom);
+          if (workspace === "Orte" && zoom !== "min" && zoom !== "max") {
+            await expectPlacesNamed(page, id);
+          }
         }
       }
     }
