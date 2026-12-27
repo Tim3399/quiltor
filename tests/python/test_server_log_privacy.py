@@ -45,6 +45,7 @@ from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
+from quiltor.infrastructure.persistence import map_image_keepers
 from quiltor.infrastructure.persistence.assistant_usage import ledger_path
 from quiltor.infrastructure.persistence.sqlite import restore as restore_module
 from quiltor.infrastructure.persistence.sqlite.connection import connection
@@ -763,6 +764,9 @@ class _PrivacyServer(_LiveServer):
         )
         in_step = {"baseFingerprint": sync.fingerprint(context)}
         sync._state.save(world_id, "https://backup.example.test", "account", in_step)
+        context.root.mkdir(parents=True, exist_ok=True)
+        note = context.root / map_image_keepers.NOTE_NAME
+        note.write_text(CANARIES["exception"], encoding="utf-8")
         with patch.object(type(sync._state), "save", side_effect=failure):
             self.assertEqual(self.request("POST", "/api/worlds/open", {"id": world_id})[0], 200)
             sweeps.running[world_id].join(30)
@@ -943,6 +947,7 @@ class ServerLogPrivacyTests(_PrivacyServer):
             {
                 "storage.map_images_removed",
                 "storage.map_images_kept",
+                "storage.map_image_note_failed",
                 "sync.baseline_not_saved",
             },
             self.events(),

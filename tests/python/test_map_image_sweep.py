@@ -13,6 +13,7 @@ import threading
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import call, patch
 
 import _isolation  # noqa: F401
@@ -271,6 +272,63 @@ class MapImageSweepTests(unittest.TestCase):
         self.start_again()
         self.assertEqual(self.copies_read_by_the_sweep(), 4)
 
+    def note_failures(self, error_type: str) -> list:
+        return [
+            call(
+                "warning",
+                "storage.map_image_note_failed",
+                world_id=self.world_id,
+                error_type=error_type,
+            )
+        ]
+
+    def test_a_damaged_note_costs_a_second_reading_and_keeps_the_image(self) -> None:
+        self.save(self.image)
+        self.services.backups.commit(self.context(), "Mit Karte", push=False)
+        self.save()
+        self.forget_local_backups()
+        self.age()
+        note = self.context().root / map_image_keepers.NOTE_NAME
+        for text, error_type in (
+            ("{", "JSONDecodeError"),
+            ("[]", "ValueError"),
+            ("[" * 200_000, "RecursionError"),
+        ):
+            with self.subTest(error_type=error_type):
+                note.write_text(text, encoding="utf-8")
+                self.start_again()
+                with patch.object(self.app.observability.logger, "event") as event:
+                    self.assertEqual(self.copies_read_by_the_sweep(), 1)
+                self.assertEqual(event.mock_calls, self.note_failures(error_type))
+                self.assertEqual(list(json.loads(note.read_bytes())), [self.image])
+
+    def test_a_damaged_note_does_not_end_the_sweep(self) -> None:
+        self.save()
+        self.services.backups.commit(self.context(), "Ohne Karte", push=False)
+        self.age()
+        (self.context().root / map_image_keepers.NOTE_NAME).write_text("{", encoding="utf-8")
+        self.open_world()
+        self.assertFalse(self.stored())
+
+    def test_a_note_that_cannot_be_written_keeps_the_image_and_the_sweep(self) -> None:
+        self.save(self.image)
+        self.services.backups.commit(self.context(), "Mit Karte", push=False)
+        self.save()
+        self.forget_local_backups()
+        self.age()
+
+        def refuse(**_options):
+            raise PermissionError(errno.EACCES, "read-only")
+
+        with (
+            patch.object(map_image_keepers, "tempfile", SimpleNamespace(mkstemp=refuse)),
+            patch.object(self.app.observability.logger, "event") as event,
+        ):
+            self.assertEqual(self.copies_read_by_the_sweep(), 1)
+        self.assertEqual(event.mock_calls, self.note_failures("PermissionError"))
+        self.start_again()
+        self.assertEqual(self.copies_read_by_the_sweep(), 1)
+
     def test_a_backup_that_keeps_an_image_is_read_again_only_when_it_is_gone(self) -> None:
         self.save(self.image)
         self.forget_local_backups()
@@ -442,6 +500,21 @@ class MapImageSweepTests(unittest.TestCase):
         self.assertTrue(self.stored())
         self.open_world()
         self.assertTrue(self.stored())
+
+    def test_the_time_of_an_image_is_kept_with_its_zone(self) -> None:
+        """A synchronized world carries it to a device that may be in another one (D-803)."""
+
+        def zone() -> timedelta | None:
+            with connection(self.database) as database:
+                (text,) = database.execute("SELECT created_at FROM place_map_images").fetchone()
+            return datetime.fromisoformat(text).utcoffset()
+
+        self.assertIsNotNone(zone(), "stored")
+        self.save(self.image)
+        self.age()
+        self.assertIsNone(zone(), "the test ages it without a zone")
+        self.save()
+        self.assertIsNotNone(zone(), "dropped")
 
     def test_storing_the_same_image_again_starts_its_grace_period_anew(self) -> None:
         self.age()

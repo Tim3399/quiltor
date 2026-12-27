@@ -837,7 +837,8 @@ class SnapshotStore:
 
     def noted_images(self, ctx: HistoryContext, /) -> set[str]:
         """The map images an earlier `map_images` found in a version that is still there."""
-        return set(map_image_keepers.noted(ctx.root, set(self._database_digests(ctx))))
+        digests = set(self._database_digests(ctx))
+        return set(map_image_keepers.noted(ctx.root, digests, self._structured_logger))
 
     def map_images(
         self, ctx: HistoryContext, wanted: set[str], stopped: Callable[[], bool], /
@@ -856,7 +857,7 @@ class SnapshotStore:
         finally:
             if keepers:
                 earlier = map_image_keepers.noted(ctx.root, set(digests))
-                map_image_keepers.note(ctx.root, earlier | keepers)
+                map_image_keepers.note(ctx.root, earlier | keepers, self._structured_logger)
         return set(keepers)
 
     def _manifest_of(self, entry: dict[str, Any] | None) -> dict[str, str]:
