@@ -267,7 +267,18 @@ export function useCornerFitOptions(drawn?: (canvas: HTMLElement | null) => Card
       around: number,
       options: Omit<FitViewOptions, "padding" | "minZoom" | "maxZoom"> = {},
     ): FitViewOptions => {
-      const now = () => currentFit(store.getState(), around, drawn);
+      // A fit reads all three values in one go, so what is worked out for the first serves the others.
+      let kept: { state: ReactFlowState; fit: Fit } | null = null;
+      const now = () => {
+        const state = store.getState();
+        if (kept?.state !== state) {
+          kept = { state, fit: currentFit(state, around, drawn) };
+          queueMicrotask(() => {
+            kept = null;
+          });
+        }
+        return kept.fit;
+      };
       return {
         ...options,
         get padding() {

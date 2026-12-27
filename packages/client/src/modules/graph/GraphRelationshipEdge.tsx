@@ -329,6 +329,47 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
   );
 }
 
+const sameFields = (
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+  same: (key: string) => boolean = () => false,
+) => {
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key] || same(key))
+  );
+};
+
+/**
+ * A full pass with the edges of the one before it wherever nothing about them changed, so that
+ * React Flow draws only the others again.
+ */
+export function keepUnchangedEdges<EdgeType extends Edge>(
+  placed: EdgeType[],
+  before: readonly EdgeType[],
+): EdgeType[] {
+  const known = new Map(before.map((edge) => [edge.id, edge]));
+  const result = placed.map((edge) => {
+    const previous = known.get(edge.id);
+    if (!previous) return edge;
+    const a = (edge.data ?? {}) as GraphRelationshipEdgeData;
+    const b = (previous.data ?? {}) as GraphRelationshipEdgeData;
+    const samePlace = (key: string) =>
+      (key === "labelPlacement" && a.labelPlacement && b.labelPlacement
+        ? sameFields({ ...a.labelPlacement }, { ...b.labelPlacement })
+        : false) ||
+      (key === "labelSize" && a.labelSize && b.labelSize
+        ? sameFields({ ...a.labelSize }, { ...b.labelSize })
+        : false);
+    return sameFields(edge, previous, (key) => key === "data" && sameFields(a, b, samePlace))
+      ? previous
+      : edge;
+  });
+  const shapes = routeShapesOfPass.get(placed);
+  if (shapes) routeShapesOfPass.set(result, shapes);
+  return result;
+}
+
 function cssToken(value: unknown, fallback: string): string {
   return typeof value === "string" ? value : fallback;
 }

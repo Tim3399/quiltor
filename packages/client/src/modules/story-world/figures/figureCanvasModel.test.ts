@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { de } from "../../../../../../locales/de";
+import en from "../../../../../../locales/en";
 import type { Translate } from "../../../i18n";
 import type { FigureState } from "../model";
 import {
@@ -10,8 +11,10 @@ import {
   createRelationshipFlowEdges,
 } from "./figureCanvasModel";
 
-const t = ((key: keyof typeof de, variables: Record<string, string> = {}) =>
-  de[key].replace(/\{(\w+)\}/g, (_, name: string) => variables[name])) as Translate;
+const translate = (messages: Record<keyof typeof de, string>) =>
+  ((key: keyof typeof de, variables: Record<string, string> = {}) =>
+    messages[key].replace(/\{(\w+)\}/g, (_, name: string) => variables[name])) as Translate;
+const t = translate(de);
 
 const state: FigureState = {
   nodes: [
@@ -55,7 +58,7 @@ describe("figure canvas model", () => {
   });
 
   it("projects every relationship and hides only relationship edges when requested", () => {
-    const relationships = createRelationshipFlowEdges(state, [], null, "e2");
+    const relationships = createRelationshipFlowEdges(state, [], null);
 
     expect(relationships.map((edge) => edge.id)).toEqual(["e1", "e2", "e3"]);
     expect(relationships[1]).toMatchObject({
@@ -64,7 +67,7 @@ describe("figure canvas model", () => {
       target: "c",
       sourceHandle: "out",
       targetHandle: "in",
-      selected: true,
+      selected: false,
       className:
         "graph-relationship-edge edge-line-dotted edge-dotted edge-directed edge-color-blue",
       type: "graphRelationship",
@@ -130,6 +133,17 @@ describe("belongsOnFigureBoard", () => {
     );
     expect(mara.ariaLabel).toBe("Lotsin: Mara");
     expect(createFigureFlowNodes(world.nodes, t)[1].ariaLabel).toBe("Ort: Hafen");
+  });
+
+  it.each([
+    ["Figur: Ohne Titel", t],
+    ["Character: Untitled", translate(en)],
+  ])("names a card without a name as the list does: %s (F-393s5-4)", (label, language) => {
+    const [card] = createFigureFlowNodes(
+      [{ id: "new", x: 0, y: 0, name: "", type: "person" }],
+      language,
+    );
+    expect(card.ariaLabel).toBe(label);
   });
 
   it("stacks a favourite above ordinary elements, whatever order they were made in", () => {

@@ -21,8 +21,8 @@ test("The ring stands where the inspector says, after a drag and after a click w
       .evaluateAll((cards) => cards.map((element) => element.getAttribute("data-id")).sort());
   const several = (...figures: { id: string }[]) => figures.map(({ id }) => id).sort();
   // The list marks the figure the inspector shows.
-  const shows = (name: string) =>
-    expect(page.locator(".world-overview__item[aria-current]")).toHaveText(name);
+  const shown = page.locator(".world-overview__item[aria-current]");
+  const shows = (name: string) => expect(shown).toHaveText(name);
   const position = { x: 8, y: 8 };
   const drag = async (id: string) => {
     const place = () => card(id).evaluate((element) => element.style.transform);
@@ -59,7 +59,7 @@ test("The ring stands where the inspector says, after a drag and after a click w
   await expect.poll(ringed).toEqual([a.id]);
   await shows(a.name);
 
-  // The same with a hand that slips: too far for a click, too little to move a card (F-393s4-1).
+  // The same with a hand that slips: too far for a click (F-393s4-1).
   await card(b.id).click({ position, modifiers });
   await expect.poll(ringed).toEqual(several(a, b));
   await shows(b.name);
@@ -74,4 +74,20 @@ test("The ring stands where the inspector says, after a drag and after a click w
   await page.keyboard.up(key);
   await expect.poll(ringed).toEqual([a.id]);
   await shows(a.name);
+
+  // The last one taken out closes the inspector (F-393s7-1).
+  await card(a.id).click({ position, modifiers });
+  await expect.poll(ringed).toEqual([]);
+  await expect(shown).toHaveCount(0);
+
+  // The keys on a focused card choose as a click does; Escape lets go (F-393s5-2).
+  await card(b.id).press("Enter");
+  await expect.poll(ringed).toEqual([b.id]);
+  await shows(b.name);
+  await card(c.id).press("Space");
+  await expect.poll(ringed).toEqual([c.id]);
+  await shows(c.name);
+  await card(c.id).press("Escape");
+  await expect.poll(ringed).toEqual([]);
+  await expect(shown).toHaveCount(0);
 });
