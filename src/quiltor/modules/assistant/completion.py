@@ -9,7 +9,7 @@ import re
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import KW_ONLY, dataclass, field
 from typing import Any, Protocol
 
 from quiltor.domain.story_world.knowledge import (
@@ -562,6 +562,7 @@ class CompletionRequest:
     """What is asked, the same for every part of an extraction."""
 
     question: str
+    _: KW_ONLY
     history: list[dict[str, Any]] | None = None
     chapter_ids: list[str] | None = None
     run_batches: bool = False
