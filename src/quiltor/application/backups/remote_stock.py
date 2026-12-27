@@ -11,11 +11,14 @@ from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.errors import (
     BackupGatewayError,
     BackupRestoreFailed,
+    BackupServerAnswer,
+    BackupServerFailed,
     BackupSnapshotNotFound,
 )
 from quiltor.application.backups.ports import RemoteBackupGateway, SnapshotHistory
 from quiltor.application.backups.types import BackupAuthorization, WorldBackupContext
 from quiltor.application.errors import ApplicationUnavailable
+from quiltor.application.synchronization.errors import SyncGatewayFailure
 
 #: What a check of the manifest and its files says when the backup server sent them wrong.
 SERVER_CONTENT_CODES = frozenset(
@@ -51,6 +54,7 @@ class RemoteStock:
 
     entry: dict[str, Any]
     blobs: dict[str, bytes]
+    kind: str = ""
 
     def read(self, digest: str) -> bytes:
         """A file of the version. One gone from the history since it was fetched fails before
@@ -83,6 +87,19 @@ def pick_snapshot(available: list[dict[str, Any]], snapshot_id: str) -> dict[str
     return entry
 
 
+def remote_kind(
+    remote: RemoteBackupGateway,
+    context: WorldBackupContext,
+    entry: dict[str, Any],
+    authorization: BackupAuthorization,
+) -> str:
+    """Who named this version, as the endpoint has it; "" where it says nothing (T-163)."""
+    try:
+        return remote.label(context, str(entry["id"]), authorization)
+    except (BackupServerAnswer, BackupServerFailed, BackupContractError, SyncGatewayFailure):
+        return ""  # an endpoint without labels, none for this version, or not reached
+
+
 class RemoteVersions:
     def __init__(self, remote: RemoteBackupGateway, history: SnapshotHistory) -> None:
         self._remote = remote
@@ -100,7 +117,7 @@ class RemoteVersions:
             entry,
             lambda digest: self._remote.fetch_blob(context, digest, authorization),
         )
-        return RemoteStock(entry, blobs)
+        return RemoteStock(entry, blobs, remote_kind(self._remote, context, entry, authorization))
 
     def source(
         self,
@@ -108,12 +125,16 @@ class RemoteVersions:
         snapshot_id: str,
         authorization: BackupAuthorization | None,
         stock: RemoteStock | None,
-    ) -> tuple[dict[str, Any], Callable[[str], bytes]]:
+    ) -> tuple[dict[str, Any], Callable[[str], bytes], str]:
         """The version to restore and how to read its files: from `stock` without the
         network, else from the server."""
         if stock is not None:
-            return stock.entry, stock.read
+            return stock.entry, stock.read, stock.kind
         if authorization is None:
             raise BackupSnapshotNotFound(params={"operation": "restore"})
         entry = pick_snapshot(self._remote.snapshots(context, authorization), snapshot_id)
-        return entry, lambda digest: self._remote.fetch_blob(context, digest, authorization)
+        return (
+            entry,
+            lambda digest: self._remote.fetch_blob(context, digest, authorization),
+            remote_kind(self._remote, context, entry, authorization),
+        )

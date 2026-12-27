@@ -16,6 +16,7 @@ import { createTestWorld, expect, test } from "./support/world-fixture";
 import { ifMatch, revisionFromEtag } from "./support/etag";
 
 async function openBlankWorld(page: Page, title = "Testwelt", backupUrl = "") {
+  // world: each test of this helper puts in the content it measures, or needs none.
   const world = await createTestWorld(page, title, backupUrl);
   await page.goto(`/?world=${world.id}`);
   await waitForManuscriptReady(page);
@@ -2122,6 +2123,7 @@ test("Note references and flexible profile fields stay stable across a rename", 
     "Reference persistence and target navigation are independent of window width.",
   );
 
+  // world: two elements whose names and fields the references are followed by.
   const world = await createTestWorld(page, `Notizreferenz ${crypto.randomUUID()}`);
   const worldId = encodeURIComponent(world.id);
   const initial = await page.request.get(`/api/state?world=${worldId}`);
@@ -2719,6 +2721,7 @@ test("Moving preserves every element across autosave and a reload", async ({ pag
   // The test covers seeding, delayed autosave and a full reload across three viewports. The
   // extra budget replaces no waiting: the persistence step stays tied to the PUT response.
   test.setTimeout(45_000);
+  // world: a grid of twelve figures, so that every position is compared.
   const world = await createTestWorld(page, `Drag Regression ${crypto.randomUUID()}`);
   // Both calls name the world, exactly as the focused platform/http adapters do for every request:
   // creating a world no longer makes it the process's "active" one, so a request
@@ -3279,6 +3282,7 @@ test("The dark theme is preserved and accessible across the core views", async (
 
 test("The start page loads a world and takes on its variable title", async ({ page }) => {
   const title = `Öffentliche Testwelt ${crypto.randomUUID()}`;
+  // world: reads no world content, an empty world is enough.
   await createTestWorld(page, title);
   await page.goto("/");
   // Bounded by the test timeout like every other cold start, not by five seconds.
@@ -3304,7 +3308,9 @@ test("A world moves to trash normally but permanent deletion requires a sustaine
   page,
 }) => {
   const title = `Löschtest ${crypto.randomUUID()}`;
+  // world: reads no world content, only its title and address.
   const world = await createTestWorld(page, title, "https://backup.example.com/remote-remains");
+  // world: a second world that stays, its content unread.
   await createTestWorld(page, `Aktive Testwelt ${crypto.randomUUID()}`);
   await page.goto("/");
   await page.getByRole("button", { name: `${title} – Welt löschen` }).click();
@@ -3356,6 +3362,7 @@ test("A world moves to trash normally but permanent deletion requires a sustaine
 test("The language is chosen in the world picker and nowhere else", async ({ page }) => {
   test.setTimeout(30_000);
   const title = `Language Test World ${crypto.randomUUID()}`;
+  // world: reads no world content, an empty world is enough.
   await createTestWorld(page, title, "https://backup.example.com/language-test");
   await page.goto("/");
   await page.getByRole("radio", { name: "English" }).click();

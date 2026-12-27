@@ -62,6 +62,8 @@ import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager, suppress
 from email.utils import parsedate_to_datetime
+from functools import partial
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -80,7 +82,7 @@ from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
 from quiltor.delivery.http.login_language import LOGIN_UI_LOCALES, login_ui_locale
 from quiltor.hosts.web import static_compression, stop_signals
-from quiltor.hosts.web.admission import RequestReader, Shares
+from quiltor.hosts.web.admission import Hold, RequestReader, Shares
 from quiltor.infrastructure.identity.runtime import ProviderAnswerInvalid, ProviderUnavailable
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.platform.ports import ProcessLockTimeout
@@ -101,13 +103,14 @@ BODY_READ_DEADLINE_SECONDS = 180.0
 # Below that deadline a body gets the time its size needs on a slow line, so that a small one
 # cannot be made to last three minutes.
 BODY_READ_BASE_SECONDS = 30.0
-BODY_MIN_BYTES_PER_SECOND = 32 * 1024
-# Request bodies in memory at once, by their declared length: one account of a hosted server,
-# and all requests together. One account fits a whole project import and a save beside it.
+BODY_MIN_BYTES_PER_SECOND = 4 * 1024
+# Request bodies in memory at once, counted as their bytes arrive: one account of a hosted
+# server, and all requests together. One account fits a whole project import and a save beside
+# it. Of JSON bodies, which parsing multiplies, an account has no more than the largest one.
 MAX_BODY_BYTES_PER_ACCOUNT = 80 * 1024 * 1024
 MAX_BODY_BYTES = 128 * 1024 * 1024
-# A smaller body is not counted, so that a save of ordinary size never waits for an import.
-# The handler threads bound these.
+# A smaller body is not counted against these, so that a note or a short save never waits for
+# an import. A larger one can be refused as busy, and the client sends it again by itself.
 UNCOUNTED_BODY_BYTES = 256 * 1024
 # At most this many handler threads at once; a further connection is answered 503 with
 # Retry-After on the accepting thread. Overridable for an operator who sized the host.
@@ -134,9 +137,40 @@ SERVER_BUSY_RETRY_AFTER_SECONDS = 5
 # make us wait.
 REFUSED_BODY_DISCARD_LIMIT = 64 * 1024
 REFUSED_BODY_DISCARD_TIMEOUT_SECONDS = 2.0
+# A request over a share is answered first; only what has arrived by then is thrown away, so
+# that its thread is free again at once.
+REFUSED_SHARE_DISCARD_SECONDS = 0.05
 # A body refused only because the server is busy is a save that comes again: its client is
 # still sending and has to live to read the 503, so more is thrown away, after the answer.
 BUSY_BODY_DISCARD_TIMEOUT_SECONDS = 5.0
+
+
+def _client_key(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> str:
+    """What one client is counted under: an IPv6 line has a whole /64 to itself."""
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped:
+            return str(address.ipv4_mapped)
+        return f"{address.exploded[:19]}::/64"
+    return str(address)
+
+
+def body_read_seconds(length: int) -> float:
+    """How long a body of `length` bytes may take to arrive."""
+    return min(
+        BODY_READ_DEADLINE_SECONDS, BODY_READ_BASE_SECONDS + length / BODY_MIN_BYTES_PER_SECOND
+    )
+
+
+class BodyBudgetExceeded(BaseException):
+    """The bytes of a body no longer fit beside the others: `unread` of them are still to come.
+
+    Not an Exception: a route that takes an unreadable body for an empty one must not take
+    this for one, the dispatcher answers it."""
+
+    def __init__(self, unread: int) -> None:
+        super().__init__("body budget")
+        self.unread = unread
+
 
 RequestBodyRejectionReason = Literal[
     "missing_length",
@@ -350,6 +384,15 @@ def static_cache_control(path: str) -> str:
 # One per process: dist/ does not change under a running server, and a rebuilt file is
 # noticed by its time and size.
 COMPRESSED = static_compression.CompressedFiles()
+
+
+def is_file_name(path: str) -> bool:
+    """Whether the file system can be asked for `path` at all. For a NUL or a lone surrogate
+    open() raises ValueError, which would be a 500; a name that is only too long is an OSError."""
+    try:
+        return b"\0" not in os.fsencode(path)
+    except UnicodeEncodeError:
+        return False
 
 
 def is_html(content_type: str) -> bool:
@@ -623,6 +666,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._discard_unread_body()
             self._request_body_read = True
             raise RequestBodyRejected("content_type")
+        self._json_body = True
         body = self.read_request_body(length)
         try:
             decoded = body.decode("utf-8")
@@ -711,10 +755,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """Read the request body. Every route that reads it goes through here, so
         the dispatcher knows afterwards whether a refusal left it unread."""
         self._request_body_read = True
-        deadline = time.monotonic() + min(
-            BODY_READ_DEADLINE_SECONDS,
-            BODY_READ_BASE_SECONDS + length / BODY_MIN_BYTES_PER_SECOND,
-        )
+        deadline = time.monotonic() + body_read_seconds(length)
+        holds = [self._body_hold if length > UNCOUNTED_BODY_BYTES else None]
+        holds.append(self._json_hold if self._json_body else None)
         # Not a list of chunks to join, which would hold the body twice.
         body = io.BytesIO()
         remaining = length
@@ -727,8 +770,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 chunk = self.rfile.read1(min(remaining, 1024 * 1024))
                 if not chunk:
                     break
-                body.write(chunk)
                 remaining -= len(chunk)
+                if not all(hold.add(len(chunk)) for hold in holds if hold is not None):
+                    raise BodyBudgetExceeded(remaining)
+                body.write(chunk)
         except TimeoutError as error:
             self.close_connection = True
             raise RequestBodyRejected("timeout") from error
@@ -742,7 +787,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return 0
 
     def _discard_unread_body(
-        self, limit: int = REFUSED_BODY_DISCARD_LIMIT, seconds: float | None = None
+        self,
+        limit: int = REFUSED_BODY_DISCARD_LIMIT,
+        seconds: float | None = None,
+        unread: int | None = None,
     ) -> None:
         """Read and drop a small body that no route has read, so the close does not
         reset the connection; see REFUSED_BODY_DISCARD_LIMIT. Anything unbounded,
@@ -752,7 +800,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         and waiting for it again would stall until the deadline."""
         if self.headers.get("Transfer-Encoding"):
             return
-        length = self._content_length()
+        length = self._content_length() if unread is None else unread
         if length <= 0 or length > limit:
             return
         # One deadline for the whole body: a timeout per recv would let a client that
@@ -923,14 +971,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not trusted:
             return ""
         try:
-            peer = str(ipaddress.ip_address(str(self.client_address[0]).split("%", 1)[0]))
+            direct = ipaddress.ip_address(str(self.client_address[0]).split("%", 1)[0])
         except ValueError:
             return ""
-        if peer not in trusted:
-            return peer
+        if str(direct) not in trusted:
+            return _client_key(direct)
         forwarded = ",".join(self.headers.get_all("X-Forwarded-For") or [])
         try:
-            return str(ipaddress.ip_address(forwarded.rsplit(",", 1)[-1].strip()))
+            return _client_key(ipaddress.ip_address(forwarded.rsplit(",", 1)[-1].strip()))
         except ValueError:
             return ""
 
@@ -1172,7 +1220,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         GET and HEAD both come through here; everything else is left to the base class.
         """
         translated = self.translate_path(self.path)
-        if "\0" in translated:  # open() raises ValueError for it, which would be a 500
+        if not is_file_name(translated):
             self.send_error(404, "File not found")
             return None
         target = Path(translated)
@@ -1187,9 +1235,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # loopback, where gzip saves nothing and costs time at every start.
         plain = "Range" in self.headers or self.application.operation_profile == DESKTOP
         accept = "" if plain else self.headers.get("Accept-Encoding", "")
+        # A page carries the policy, so its tag changes with it and a 304 sends it too: a
+        # browser holding the page must not keep the policy of an earlier start (T-287).
+        page = is_html(self.guess_type(translated))
+        policy = getattr(self.application, "content_security_policy", None) if page else None
+        salt = "" if policy is None else "-" + sha256(":".join(policy).encode()).hexdigest()[:8]
         file = None
         try:
-            answer = COMPRESSED.representation(target, accept, self._holds)
+            answer = COMPRESSED.representation(
+                target, accept, partial(self._holds, dated=not page), salt
+            )
             if answer.unchanged:
                 length = 0
             elif answer.body is not None:
@@ -1202,6 +1257,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 file.close()
             return super().send_head()
         self.send_response(304 if answer.unchanged else 200)
+        if answer.unchanged and page:
+            self._content_type = "text/html"  # not sent; end_headers adds the page's headers
         if not answer.unchanged:
             self.send_header("Content-Type", self.guess_type(translated))
             self.send_header("Content-Length", str(length))
@@ -1217,13 +1274,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """No index of a directory: the client names every file it needs (S268-107)."""
         self.send_error(404)
 
-    def _holds(self, etag: str, modified: float) -> bool:
+    def _holds(self, etag: str, modified: float, *, dated: bool) -> bool:
+        """Whether the client has this answer; `dated` False where the file's time cannot say."""
         tags = self.headers.get("If-None-Match")
         if tags is not None:
             return static_compression.matches(tags, etag)
+        if not dated:
+            return False
         try:
             since = parsedate_to_datetime(self.headers.get("If-Modified-Since", ""))
-        except (TypeError, ValueError):
+        except (TypeError, IndexError, OverflowError, ValueError):
             return False
         return since.tzinfo is not None and int(modified) <= since.timestamp()
 
@@ -1247,6 +1307,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._error_code = None
         self._bytes_out = 0
         self._request_body_read = False
+        self._body_hold: Hold | None = None
+        self._json_hold: Hold | None = None
+        self._json_body = False
         self._acts_on_world = False
         self._world_id = ""
         self._render_world = None
@@ -1427,9 +1490,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         address = self.login_client_address() if self.application.identity.multi_user else ""
         with cast(Server, self.server).address_requests.held(address) as admitted:
             if not admitted:
-                self._discard_unread_body()
-                return self._refuse_busy()
+                return self._refuse_share()
             self._dispatch_admitted(table, on_miss=on_miss)
+
+    def _refuse_share(self) -> None:
+        """503 before the body is waited for: a refused request keeps no thread."""
+        self._refuse_busy()
+        self._discard_unread_body(seconds=REFUSED_SHARE_DISCARD_SECONDS)
+        self._request_body_read = True
 
     def _refuse_busy(self) -> None:
         """503 `server.busy`: the same request is welcome in a moment."""
@@ -1461,10 +1529,29 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             resolve = identities.resolve
         session = resolve(self)
         _note_session(session)
+        # Who has no account shares one part of the threads with everybody else who has none,
+        # client files included; a signed-in request counts under its account, whatever it asks.
+        httpd = cast(Server, self.server)
+        shared = self.application.identity.multi_user
+        account = session.sub if shared and session is not None else ""
+        if shared and session is None:
+            share = httpd.anonymous_requests.held("anonymous")
+        elif registration is None and not path.startswith("/api/"):
+            # A browser loads the client over six connections at once, also for the PDF
+            # export while that request is running: not out of the share of the API.
+            share = httpd.account_files.held(account)
+        else:
+            share = httpd.account_requests.held(account)
+        with share as admitted:
+            if not admitted:
+                return self._refuse_share()
+            self._dispatch_session(table, registration, session, account, path, query, on_miss)
+
+    def _dispatch_session(
+        self, table: dict, registration, session, account: str, path: str, query: dict, on_miss
+    ) -> None:
         # Not from the request's cookie: the request that redeems the token has none yet.
-        self._render_world = (
-            self.application.identity.render_world(session.session_id) if session else None
-        )
+        self._render_world = session.render_world if session else None
         redirect = getattr(self, identity.REDIRECT_ATTR, None)
         if redirect is not None:
             # A secret came in through the query string. The cookie above is
@@ -1520,21 +1607,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.send_api_error(403, error_code="auth.forbidden", retryable=False)
 
         httpd = cast(Server, self.server)
-        shared = self.application.identity.multi_user
-        account = session.sub if shared and session is not None else ""
-        with httpd.account_requests.held(account) as admitted:
-            if not admitted:
-                self._discard_unread_body()
-                return self._refuse_busy()
-            length = self._content_length() if table is api_routes.SAVE else 0
-            counted = length if UNCOUNTED_BODY_BYTES < length <= MAX_BODY_BYTES_PER_ACCOUNT else 0
-            with httpd.bodies.held(account, counted) as admitted:
-                if not admitted:
-                    self._refuse_busy()
-                    return self._discard_unread_body(
-                        MAX_BODY_BYTES_PER_ACCOUNT, BUSY_BODY_DISCARD_TIMEOUT_SECONDS
-                    )
+        saving = table is api_routes.SAVE
+        try:
+            with (
+                httpd.bodies.growing(account) as body,
+                httpd.documents.growing(account) as parsed,
+            ):
+                if saving:
+                    self._body_hold, self._json_hold = body, parsed
                 self._ask_route(table, registration, session, path, query)
+        except BodyBudgetExceeded as refused:
+            # What this request held is free again while the rest of it is thrown away.
+            self._refuse_busy()
+            self._discard_unread_body(
+                MAX_BODY_BYTES_PER_ACCOUNT,
+                BUSY_BODY_DISCARD_TIMEOUT_SECONDS,
+                unread=refused.unread,
+            )
 
     def _ask_route(self, table: dict, registration, session, path: str, query: dict) -> None:
         request = api_routes.Request(path=path, query=query, session=session)
@@ -1644,8 +1733,13 @@ class Server(socketserver.ThreadingTCPServer):
         self.relay_poll_slots = threading.BoundedSemaphore(MAX_RELAY_POLL_THREADS)
         # Of the threads, one address of a hosted server gets half and one account a quarter
         # for its API requests; a page and its files load well within that.
-        self.address_requests = Shares(max(1, MAX_HANDLER_THREADS // 2))
-        self.account_requests = Shares(max(1, MAX_HANDLER_THREADS // 4))
+        self.address_requests = Shares(max(4, MAX_HANDLER_THREADS // 2))
+        # Opening a world asks for three documents at once, and the PDF export for more while
+        # it waits: four is the least an account is left with.
+        self.account_requests = Shares(max(4, MAX_HANDLER_THREADS // 4))
+        self.account_files = Shares(max(6, MAX_HANDLER_THREADS // 4))
+        self.anonymous_requests = Shares(max(4, MAX_HANDLER_THREADS // 2))
+        self.documents = Shares(MAX_BODY)
         self.bodies = Shares(MAX_BODY_BYTES_PER_ACCOUNT, MAX_BODY_BYTES)
         # Connections with a thread and no whole request yet, and since when.
         self._waiting: dict[object, float] = {}

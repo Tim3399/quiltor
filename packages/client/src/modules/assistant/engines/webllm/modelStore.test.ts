@@ -1,0 +1,223 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createModelStore } from "./modelStore";
+import { createWebllmExecutor } from "./webllmExecutor";
+import { createWebllmRuntime } from "./webllmRuntime";
+import type { WebllmCompletion, WebllmEngine, WebllmPackage, WebllmRuntime } from "./webllmTypes";
+
+// Loading, dropping and removing the model at the same time (T-676). Every step is held by a
+// promise of its own, so each order is chosen here and not by the clock.
+
+function held<T>() {
+  let resolve: (value: T) => void = () => {};
+  let reject: (reason: unknown) => void = () => {};
+  const promise = new Promise<T>((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+const settle = () => new Promise((resolve) => setTimeout(resolve));
+
+function engineOf(unload: () => Promise<void> = async () => {}): WebllmEngine {
+  return {
+    chat: { completions: { create: vi.fn(async () => ({})) } },
+    getMessage: async () => "",
+    interruptGenerate: vi.fn(),
+    unload: vi.fn(unload),
+  };
+}
+
+function storeOver(runtime: Partial<WebllmRuntime>) {
+  const whole = {
+    load: vi.fn<WebllmRuntime["load"]>(async () => engineOf()),
+    isCached: vi.fn(async () => true),
+    remove: vi.fn(async () => {}),
+    ...runtime,
+  };
+  return { runtime: whole, store: createModelStore(whole, {}) };
+}
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("removing the model (T-676)", () => {
+  it("ends a load under way at once, and only then deletes", async () => {
+    const order: string[] = [];
+    const { store, runtime } = storeOver({
+      load: vi.fn<WebllmRuntime["load"]>((_onProgress, signal) => {
+        signal?.addEventListener("abort", () => order.push("load ended"));
+        return new Promise(() => {});
+      }),
+      remove: vi.fn(async () => {
+        order.push("deleted");
+      }),
+    });
+    const phases: string[] = [];
+    const download = store.download().catch((error: Error) => error.message);
+    store.subscribe(() => phases.push(store.getState().phase));
+    await store.remove();
+    expect(order).toEqual(["load ended", "deleted"]);
+    expect(await download).toBe("model not loaded");
+    // The load that was ended is no failure to show.
+    expect(phases).toEqual(["absent"]);
+    expect(runtime.load).toHaveBeenCalledTimes(1);
+  });
+
+  it("ends the worker of the load", async () => {
+    const worker = { terminate: vi.fn() };
+    const webllm = {
+      prebuiltAppConfig: { model_list: [] },
+      CreateWebWorkerMLCEngine: vi.fn(() => new Promise<never>(() => {})),
+      hasModelInCache: vi.fn(async () => true),
+      deleteModelAllInfoInCache: vi.fn(async () => {
+        expect(worker.terminate).toHaveBeenCalledTimes(1);
+      }),
+    } satisfies WebllmPackage;
+    const store = createModelStore(
+      createWebllmRuntime(webllm, () => worker as unknown as Worker),
+      {},
+    );
+    void store.download().catch(() => {});
+    await store.remove();
+    expect(store.getState()).toEqual({ phase: "absent" });
+  });
+
+  it("starts no load before the removal has ended", async () => {
+    let cached = true;
+    const deleted = held<void>();
+    const { store, runtime } = storeOver({
+      isCached: vi.fn(async () => cached),
+      remove: vi.fn(async () => {
+        await deleted.promise;
+        cached = false;
+      }),
+    });
+    await store.engine();
+    const removal = store.remove();
+    await settle();
+    expect(runtime.remove).toHaveBeenCalledTimes(1);
+    const ticket = store.engine();
+    const download = store.download().catch((error: Error) => error.message);
+    // Asked again, it is the same removal.
+    const again = store.remove();
+    await settle();
+    expect(runtime.load).toHaveBeenCalledTimes(1);
+
+    deleted.resolve();
+    await Promise.all([removal, again]);
+    expect(runtime.remove).toHaveBeenCalledTimes(1);
+    // The second removal ended the download that waited for the first one.
+    expect(await download).toBe("model not loaded");
+    // A ticket never downloads.
+    await expect(ticket).resolves.toBeNull();
+    expect(runtime.load).toHaveBeenCalledTimes(1);
+    expect(store.getState()).toEqual({ phase: "absent" });
+  });
+
+  it("lets a download asked for meanwhile begin after it", async () => {
+    const deleted = held<void>();
+    const { store, runtime } = storeOver({ remove: vi.fn(() => deleted.promise) });
+    const removal = store.remove();
+    const download = store.download();
+    await settle();
+    expect(runtime.load).not.toHaveBeenCalled();
+    deleted.resolve();
+    await removal;
+    await download;
+    expect(runtime.load).toHaveBeenCalledTimes(1);
+    expect(store.getState()).toEqual({ phase: "ready" });
+  });
+
+  it.each([
+    ["the panel", "refresh"],
+    ["a ticket", "engine"],
+  ] as const)("is not undone by what the cache told %s before it", async (_, asks) => {
+    const answer = held<boolean>();
+    const isCached = vi.fn(async () => false).mockImplementationOnce(() => answer.promise);
+    const { store, runtime } = storeOver({ isCached });
+    const asked = store[asks]();
+    await store.remove();
+    answer.resolve(true);
+    await asked;
+    expect(runtime.load).not.toHaveBeenCalled();
+    expect(store.getState()).toEqual({ phase: "absent" });
+  });
+
+  it("is not undone by a ticket that waits for the GPU after it", async () => {
+    const { store } = storeOver({});
+    await store.remove();
+    store.setWaiting(true);
+    store.setWaiting(false);
+    expect(store.getState()).toEqual({ phase: "absent" });
+  });
+
+  it("answers a ticket queued behind another one without the removed engine", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let cached = true;
+    const running = held<WebllmCompletion>();
+    let gone = false;
+    const engine = engineOf(async () => {
+      gone = true;
+      running.reject(new Error("ModelNotLoadedError: the worker of this engine was ended"));
+    });
+    engine.chat.completions.create = vi.fn(async () => {
+      if (gone) throw new Error("ModelNotLoadedError: the worker of this engine was ended");
+      return running.promise;
+    });
+    const { store, runtime } = storeOver({
+      load: vi.fn(async () => engine),
+      isCached: vi.fn(async () => cached),
+      remove: vi.fn(async () => {
+        cached = false;
+      }),
+    });
+    const gpu = { worked: () => {}, back: async () => "ready" as const };
+    const executor = createWebllmExecutor(store, { grammar: true, gpu });
+    const signal = new AbortController().signal;
+    const answers = Promise.all([executor.execute({}, signal), executor.execute({}, signal)]);
+    await settle();
+    await store.remove();
+    const none = { error: { code: "engine_unavailable", detail: "model not loaded" } };
+    expect(await answers).toEqual([none, none]);
+    expect(runtime.load).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("replacing an engine (T-676)", () => {
+  it("unloads the old one before the new one loads", async () => {
+    const unloaded = held<void>();
+    const old = engineOf(() => unloaded.promise);
+    const fresh = engineOf();
+    const engines = [old, fresh];
+    const { store, runtime } = storeOver({
+      load: vi.fn(async () => engines.shift() as WebllmEngine),
+    });
+    await store.engine();
+    const dropped = store.discard(old);
+    await settle();
+    const next = store.engine();
+    const download = store.download();
+    await settle();
+    expect(old.unload).toHaveBeenCalledTimes(1);
+    expect(runtime.load).toHaveBeenCalledTimes(1);
+    unloaded.resolve();
+    await Promise.all([dropped, download]);
+    await expect(next).resolves.toBe(fresh);
+    expect(runtime.load).toHaveBeenCalledTimes(2);
+  });
+
+  it("removes the model only after the dropped engine has unloaded", async () => {
+    const unloaded = held<void>();
+    const old = engineOf(() => unloaded.promise);
+    const { store, runtime } = storeOver({ load: vi.fn(async () => old) });
+    await store.engine();
+    void store.discard(old);
+    await settle();
+    const removal = store.remove();
+    await settle();
+    expect(runtime.remove).not.toHaveBeenCalled();
+    unloaded.resolve();
+    await removal;
+    expect(store.getState()).toEqual({ phase: "absent" });
+  });
+});

@@ -111,28 +111,28 @@ describe("explicit autosave flush", () => {
     expect(result.current.error).toBe("Server unavailable");
   });
 
-  it("sends a forbidden save again until the server takes it", async () => {
+  it("sends a save a busy server refused again by itself, further apart each time", async () => {
     vi.useFakeTimers();
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const forbidden = new ApplicationGatewayError("Forbidden", "auth.forbidden");
+    const busy = new ApplicationGatewayError("Busy", "server.busy");
     const save = vi
       .fn()
-      .mockRejectedValueOnce(forbidden)
-      .mockRejectedValueOnce(forbidden)
+      .mockRejectedValueOnce(busy)
+      .mockRejectedValueOnce(busy)
       .mockResolvedValue(undefined);
     const { result, rerender } = renderHook(({ value }) => useAutosave(value, save, 25), {
       initialProps: { value: { body: "saved" } },
       wrapper,
     });
-    const draft = { body: "typed during the export" };
-    rerender({ value: draft });
+    rerender({ value: { body: "draft" } });
     await act(async () => vi.advanceTimersByTimeAsync(25));
-    expect(result.current.phase).toBe("error");
-    await act(async () => vi.advanceTimersByTimeAsync(6000));
-    expect(save).toHaveBeenLastCalledWith(draft);
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(save).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(save).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
     expect(save).toHaveBeenCalledTimes(3);
     expect(result.current.phase).toBe("saved");
-    expect(result.current.error).toBe("");
   });
 
   it("never reports success while every retry still rejects", async () => {

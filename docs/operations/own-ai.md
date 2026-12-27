@@ -47,6 +47,8 @@ An own key for a cloud provider is planned for a later version. This version has
 | `0`             | off: `GET /api/capabilities` reports `instance.clientAi: false`, `GET /api/assistant/status` reports no `clientEngines`, and a job on an own AI as well as the relay routes answer `403 assistant.client_ai_disabled` |
 | any other value | The start stops.                                                                                                                                                                                                      |
 
+Only while it is on does the `Content-Security-Policy` let the page load from the model hosts.
+
 `QUILTOR_ASSISTANT_CLIENT_JOBS` limits how many such jobs one process runs at once. Each
 account has at most one at a time.
 

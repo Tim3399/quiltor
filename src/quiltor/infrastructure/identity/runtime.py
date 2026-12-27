@@ -597,7 +597,15 @@ class StdlibIdentityGateway:
             if key not in self._sessions:
                 self._owner_sessions.pop(owner, None)
 
-    def create_session(self, sub: str, email: str, name: str, *, ttl: float | None = None) -> str:
+    def create_session(
+        self,
+        sub: str,
+        email: str,
+        name: str,
+        *,
+        ttl: float | None = None,
+        render_world: str | None = None,
+    ) -> str:
         if not isinstance(sub, str) or not sub or len(sub) > 255:
             raise ValueError("Invalid session subject.")
         session_id = self._token_factory(32)
@@ -618,6 +626,7 @@ class StdlibIdentityGateway:
                 sub=sub,
                 email=email,
                 name=name,
+                render_world=render_world,
                 created_at=now,
                 expires_at=now + lifetime,
                 session_id=session_id,
