@@ -155,11 +155,13 @@ export function createModelStore(
         silence = setTimeout(() => given.abort(new Error(words)), limit);
       };
       alive();
+      let failure: ModelState | undefined;
       const nowOnDevice = () => {
         const news = !onDevice;
         onDevice = true;
-        if (news && !over && !given.signal.aborted && state.phase === "downloading")
-          set({ ...state, ...here() });
+        // The answer may come after the load has failed: that failure lies on the device, too.
+        const own = over ? state === failure : state.phase === "downloading";
+        if (news && own && !given.signal.aborted) set({ ...state, ...here() });
         alive();
       };
       void runtime.isCached().then(
@@ -183,7 +185,8 @@ export function createModelStore(
         // After a removal the phase is no longer this load's to tell.
         if (loading?.given === given) {
           loading = null;
-          set({ phase: "error", message: message(error), ...here() });
+          failure = { phase: "error", message: message(error), ...here() };
+          set(failure);
         }
         throw error;
       } finally {
@@ -208,13 +211,17 @@ export function createModelStore(
       try {
         const cached = await runtime.isCached();
         if (asked === moves && state.phase !== ("waiting" as ModelState["phase"]))
-          set(cached ? { phase: "cached", quiet: quiet() } : { phase: "absent" });
+          if (cached)
+            // Why a load failed stays said until the model is found to be there.
+            set({ phase: "cached", quiet: quiet() });
+          else if (state.phase !== ("error" as ModelState["phase"])) set({ phase: "absent" });
       } catch (error) {
         if (asked === moves) set({ phase: "error", message: message(error) });
       }
     },
     async download() {
-      await load();
+      // "Try again" for a model the page knows to lie there.
+      await load(state.phase === "cached" || (state.phase === "error" && !!state.onDevice));
     },
     async engine() {
       for (;;) {

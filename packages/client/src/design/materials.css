@@ -11,8 +11,9 @@
   backdrop-filter: blur(var(--blur-sheet));
 }
 
-/* What cannot be used until something above it is done: it stays where it is and recedes. */
-.material-veiled {
+/* What cannot be used until something above it is done: its controls recede and its text stays
+   as readable as before. */
+.material-veiled :is(button, input, select, textarea):disabled {
   opacity: var(--opacity-veil);
 }
 

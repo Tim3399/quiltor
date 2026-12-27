@@ -199,7 +199,8 @@ describe("a model load that never answers (F-576s6-1)", () => {
     expect(ticket.at).toBeLessThan(270_000);
     // Tried once more, and both given up.
     expect(signals.map((signal) => signal?.aborted)).toEqual([true, true]);
-    expect(store.getState()).toEqual({ phase: "error", message: LOAD_SILENT });
+    // The model lies on the device, so it may be asked again (T-288).
+    expect(store.getState()).toEqual({ phase: "error", message: LOAD_SILENT, onDevice: true });
 
     load.mockImplementation(async () => freshEngine());
     const next = watched(executor.execute(PAYLOAD, live(), { answerBySeconds: 300 }));

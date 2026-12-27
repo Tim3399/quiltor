@@ -127,11 +127,19 @@ export function AssistantDrawer({
   const locked = !sending && STATE_LOCKS[state].veil;
   // Nothing moves the focus when the lock sets in or goes: the note above is announced (D-830).
   const nextStepRef = useRef<HTMLDivElement>(null);
+  const nextStep = t(state === "working" ? "assistantPreparing" : "assistantNextStep");
+
+  // Read before the commit: after it a disabled control may have lost the focus already.
+  const wasLocked = useRef(false);
+  const hadFocus = useRef(false);
+  if (locked && !wasLocked.current)
+    hadFocus.current = !!document.activeElement && document.activeElement !== document.body;
+  wasLocked.current = locked;
 
   // A control the lock disables, or a list it closes, leaves the focus nowhere; the note takes
   // it then, and only then. In a timeout: the browser drops the focus after the frame.
   useEffect(() => {
-    if (!locked) return;
+    if (!locked || !hadFocus.current) return;
     const timer = window.setTimeout(() => {
       const at = document.activeElement;
       if (!at || at === document.body || at.matches(":disabled")) nextStepRef.current?.focus();
@@ -242,15 +250,10 @@ export function AssistantDrawer({
       <div
         ref={nextStepRef}
         className="assistant-status"
-        aria-live="polite"
-        // Named and focusable only while everything below waits for it.
-        {...(locked
-          ? {
-              role: "group",
-              "aria-label": t(state === "working" ? "assistantPreparing" : "assistantNextStep"),
-              tabIndex: -1,
-            }
-          : {})}
+        // Always focusable: what loses that while it has the focus drops it to the page.
+        tabIndex={-1}
+        // Named only while everything below waits for it.
+        {...(locked ? { role: "group", "aria-label": nextStep } : {})}
       >
         <AssistantStatusPanel
           status={status}
@@ -263,6 +266,10 @@ export function AssistantDrawer({
           usage={usage}
         />
       </div>
+      {/* Only the state is read out; the source count and the usage below it are not. */}
+      <p className="sr-only" aria-live="polite">
+        {locked ? nextStep : ""}
+      </p>
       <section
         className={locked ? "assistant-world-update material-veiled" : "assistant-world-update"}
         aria-label={t("updateWorldFromManuscript")}

@@ -7,6 +7,12 @@
   grid-template-rows: auto minmax(0, 1fr) auto;
 }
 
+/* In a low sheet the surface gives way, so that only its list scrolls and every entry is
+   reached by finger. */
+.ui-popover-sheet .ui-dropdown-menu__surface {
+  min-height: 0;
+}
+
 .ui-dropdown-menu__header {
   min-width: 0;
   grid-row: 1;
