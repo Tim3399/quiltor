@@ -122,6 +122,22 @@ describe("manuscript import dialog", () => {
     );
   });
 
+  it("says how many tracked changes were accepted, and asks for no confirmation (T-202)", async () => {
+    const shown = vi
+      .spyOn(quiltorClient.application.manuscriptImport, "preview")
+      .mockResolvedValue({ ok: true, preview: { ...preview(), warnings: [], trackedChanges: 7 } });
+    renderDialog();
+    choose();
+    expect(await screen.findByText(/^Angenommene Änderungen.*: 7\./)).toBeInTheDocument();
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Als neues Projekt importieren" })).toBeEnabled();
+
+    shown.mockResolvedValue({ ok: true, preview: { ...preview(), title: "Ohne Änderungen" } });
+    choose();
+    expect(await screen.findByDisplayValue("Ohne Änderungen")).toBeInTheDocument();
+    expect(screen.queryByText(/Angenommene Änderungen/)).not.toBeInTheDocument();
+  });
+
   it("takes a new request id once when an earlier attempt blocks the import", async () => {
     const ids = ["request-one", "request-two"];
     vi.spyOn(quiltorClient.application.manuscriptImport, "createRequestId").mockImplementation(

@@ -540,6 +540,33 @@ function collectDomFindings(options: {
   }
 
   // --- overlap ----------------------------------------------------------------------------
+  // The part of a control that shows: what its scrolling and clipping ancestors leave of it. An
+  // entry scrolled out of a list has a box where the list's surroundings are, but is not there
+  // (T-195). An ancestor clips only what it contains: a fixed control belongs to the viewport,
+  // an absolute one to its positioned ancestor. Null when nothing shows.
+  const shownPart = (element: Element): DOMRect | null => {
+    const box = element.getBoundingClientRect();
+    let { left, top, right, bottom } = box;
+    let position = getComputedStyle(element).position;
+    for (let node = element.parentElement; node && node !== root; node = node.parentElement) {
+      if (position === "fixed") break;
+      const style = getComputedStyle(node);
+      if (position === "absolute" && style.position === "static") continue;
+      position = style.position;
+      // The body's overflow belongs to the viewport.
+      if (node === document.body) break;
+      const area = node.getBoundingClientRect();
+      if (style.overflowX !== "visible") {
+        left = Math.max(left, area.left + node.clientLeft);
+        right = Math.min(right, area.left + node.clientLeft + node.clientWidth);
+      }
+      if (style.overflowY !== "visible") {
+        top = Math.max(top, area.top + node.clientTop);
+        bottom = Math.min(bottom, area.top + node.clientTop + node.clientHeight);
+      }
+    }
+    return right > left && bottom > top ? new DOMRect(left, top, right - left, bottom - top) : null;
+  };
   const interactiveElements = rendered.filter(
     (element) =>
       element.matches(INTERACTIVE) &&
@@ -549,8 +576,8 @@ function collectDomFindings(options: {
   const modal = document.querySelector('[aria-modal="true"]');
   for (const element of interactiveElements) {
     if (modal && !modal.contains(element)) continue;
-    const box = element.getBoundingClientRect();
-    if (isTiny(box)) continue;
+    const box = shownPart(element);
+    if (!box || isTiny(box)) continue;
     const inset = Math.max(0.5, Math.min(2, box.width / 4, box.height / 4));
     const points: [number, number, boolean][] = [
       [box.left + box.width / 2, box.top + box.height / 2, true],

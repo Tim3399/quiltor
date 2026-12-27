@@ -168,6 +168,9 @@ function decodePreview(value: unknown, expectedFileName: string): ManuscriptImpo
   const counts = record.counts as Record<string, unknown>;
   const sourceParagraphs = safeCount(counts.sourceParagraphs);
   if (sourceParagraphs !== units.length) invalidResponse();
+  const trackedChanges =
+    record.trackedChanges === undefined ? undefined : safeCount(record.trackedChanges);
+  if (trackedChanges === 0) invalidResponse();
   return {
     format,
     fileName: expectedFileName,
@@ -182,6 +185,7 @@ function decodePreview(value: unknown, expectedFileName: string): ManuscriptImpo
       importedParagraphs: safeCount(counts.importedParagraphs),
     },
     warnings,
+    ...(trackedChanges === undefined ? {} : { trackedChanges }),
   };
 }
 

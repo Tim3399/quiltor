@@ -616,6 +616,7 @@ def _public_preview_v2(file_name, digest, parsed, title, chapters):
             "importedParagraphs": imported_paragraphs,
         },
         "warnings": list(parsed.warnings),
+        **({"trackedChanges": parsed.tracked_changes} if parsed.tracked_changes else {}),
     }
 
 
