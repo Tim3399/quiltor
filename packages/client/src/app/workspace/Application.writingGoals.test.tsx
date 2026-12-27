@@ -55,6 +55,13 @@ it("shows the goal of the book in the status line and gives the focus back", asy
   close(shown);
   expect(await screen.findByText("1 von 80.000 Wörtern")).toBeInTheDocument();
   expect(button).toHaveFocus();
+  fireEvent.click(button);
+  const again = await dialog();
+  fireEvent.change(within(again).getByRole("textbox", { name: "Wortziel des Buches" }), {
+    target: { value: "1" },
+  });
+  close(again);
+  expect(await screen.findByText("1 von 1 Wort")).toBeInTheDocument();
 });
 
 it("opens from the command palette and gives the focus back to where it was", async () => {

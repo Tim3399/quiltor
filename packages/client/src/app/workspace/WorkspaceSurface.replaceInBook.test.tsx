@@ -143,6 +143,17 @@ describe("the replace in the whole book", () => {
     expect(bodies()).toEqual(START);
   });
 
+  it("deletes the words in all chapters, and one undo brings them back", async () => {
+    await openDialog(" Tor", "");
+    expect(dialog().getByText(/wird gelöscht\./)).toHaveTextContent("„ Tor“ wird gelöscht.");
+    expect(document.querySelector("ins")).toBeNull();
+    fireEvent.click(confirm());
+    await closed();
+    expect(bodies()).toEqual(["Tor und.", "Anna am.", "Noch ein."]);
+    act(() => history.undo());
+    expect(bodies()).toEqual(START);
+  });
+
   it("changes only what is ticked", async () => {
     await openDialog("Tor", "Tür");
     fireEvent.click(dialog().getByRole("checkbox", { name: /Tor und/ }));

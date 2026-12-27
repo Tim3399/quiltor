@@ -62,6 +62,11 @@ it("says the real numbers above a full goal", () => {
   expect(bar).toHaveAttribute("aria-valuenow", "500");
 });
 
+it("says a goal of one word in the singular", () => {
+  render(<Stateful start={1} words={3} />);
+  expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuetext", "3 von 1 Wort (300 %)");
+});
+
 it("does not call a goal reached one word too early", () => {
   render(<Stateful start={1000} words={999} />);
   expect(screen.getByRole("progressbar")).toHaveAttribute(

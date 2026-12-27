@@ -905,7 +905,7 @@ export function App() {
           </StatusBarItem>
           <StatusBarItem>
             {target
-              ? t("wordsOfTarget", {
+              ? t(target === 1 ? "wordsOfOne" : "wordsOfTarget", {
                   words: words.toLocaleString(locale),
                   target: target.toLocaleString(locale),
                 })

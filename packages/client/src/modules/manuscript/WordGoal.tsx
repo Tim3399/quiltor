@@ -46,7 +46,7 @@ export function WordGoal({ label, progressLabel, target, max, words, onChange }:
           value={words}
           max={target}
           showValue
-          valueLabel={t("wordGoalProgress", {
+          valueLabel={t(target === 1 ? "wordGoalProgressOfOne" : "wordGoalProgress", {
             words: words.toLocaleString(locale),
             target: target.toLocaleString(locale),
             percent: Math.floor((words / target) * 100).toLocaleString(locale),

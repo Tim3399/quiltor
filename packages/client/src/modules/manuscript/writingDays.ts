@@ -1,10 +1,7 @@
+import { MAX_DAY_WORDS, MAX_WRITING_DAYS } from "../../platform";
 import { isChapterInBook } from "./binder/manuscriptTree";
 import type { Chapter, Manuscript } from "./model";
 import { chapterWords } from "./wordCount";
-
-/** Eleven years. The server refuses more; see `domain/story_world/validation.py`. */
-const MAX_WRITING_DAYS = 4_000;
-const MAX_DAY_WORDS = 10_000_000;
 
 /**
  * The words the author has just added to a chapter, or removed, on the day they did it (T-204).

@@ -50,6 +50,19 @@ function renderSearch(
 }
 
 describe("SearchDialog manuscript results", () => {
+  it("finds an umlaut that is written as a letter and a mark", () => {
+    const { onSelect } = renderSearch(vi.fn(), {
+      chapters: [{ id: "c1", title: "Prolog", body: "Die Tu\u0308r stand auf.", note: "" }],
+    });
+    fireEvent.change(screen.getByLabelText("Suchbegriff"), { target: { value: "Tür" } });
+    fireEvent.click(screen.getByRole("option", { name: /1 Treffer im Text/ }));
+    expect(onSelect).toHaveBeenCalledWith({
+      workspace: "text",
+      id: "c1",
+      textSearch: { query: "Tür", from: 4, to: 8 },
+    });
+  });
+
   it("shows matching passages and passes the exact first occurrence to the editor", () => {
     const { onSelect, onWorkspace } = renderSearch();
     fireEvent.change(screen.getByLabelText("Suchbegriff"), { target: { value: "Nebel" } });

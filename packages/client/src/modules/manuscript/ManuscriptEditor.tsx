@@ -124,6 +124,8 @@ export type ManuscriptEditorHandle = {
   focus: () => void;
   /** The caret the author sees; a native one CodeMirror has not read yet is taken over first. */
   getPosition: () => ManuscriptEditorPosition;
+  /** The words selected at this moment; `onSelection` reports them a frame later. */
+  selectedText: () => string;
   restorePosition: (position: ManuscriptEditorPosition) => void;
   /** Run after CodeMirror has completed its pending geometry measurement and scroll anchoring. */
   afterMeasure?: (callback: (hasFocus: boolean) => void) => () => void;
@@ -628,6 +630,11 @@ export function ManuscriptEditor({
         if (instance.hasFocus) takeUnreadSelection();
         const { anchor, head } = instance.state.selection.main;
         return { anchor, head, focused: instance.hasFocus };
+      },
+      selectedText: () => {
+        if (instance.hasFocus) takeUnreadSelection();
+        const { from, to } = instance.state.selection.main;
+        return instance.state.sliceDoc(from, to);
       },
       restorePosition: ({ anchor, head, focused }) => {
         const length = instance.state.doc.length;

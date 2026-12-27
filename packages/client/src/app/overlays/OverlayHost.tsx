@@ -118,10 +118,11 @@ export function OverlayHost({
 }) {
   const { t } = useI18n();
   const openAssistantJob = useOpenAssistantJob(accountSub, worldId);
+  // Each has a boundary of its own: the one around the application would hide the workspace while
+  // a dialog loads, and the element the focus came from with it.
   return (
     <>
       {(assistantEverOpened || openAssistantJob) && (
-        // Its own boundary: loading the closed drawer must not blank the workspace meanwhile.
         <Suspense fallback={null}>
           <AssistantDrawer
             worldId={worldId}
@@ -155,40 +156,46 @@ export function OverlayHost({
         </Suspense>
       )}
       {overlay === "palette" && (
-        <SearchDialog
-          manuscript={manuscript}
-          figures={figures}
-          storyboards={storyboards}
-          onClose={onCloseOverlay}
-          onWorkspace={onWorkspace}
-          onSelect={onTarget}
-          onCommand={onCommand}
-          onShowSetAside={onShowSetAside}
-          onOpenChapterTrash={onOpenChapterTrash}
-          syncAvailable={syncAvailable}
-          versionsAvailable={versionsAvailable}
-        />
+        <Suspense fallback={null}>
+          <SearchDialog
+            manuscript={manuscript}
+            figures={figures}
+            storyboards={storyboards}
+            onClose={onCloseOverlay}
+            onWorkspace={onWorkspace}
+            onSelect={onTarget}
+            onCommand={onCommand}
+            onShowSetAside={onShowSetAside}
+            onOpenChapterTrash={onOpenChapterTrash}
+            syncAvailable={syncAvailable}
+            versionsAvailable={versionsAvailable}
+          />
+        </Suspense>
       )}
       {overlay === "versions" && (
-        <VersionsDialog
-          key={versions.id}
-          tab={versions.tab}
-          focusNote={versions.focusNote}
-          onClose={onCloseOverlay}
-          flush={flushAll}
-          manuscript={manuscript}
-          onDocumentsReplaced={onDocumentsReplaced}
-          outcome={outcome}
-          syncAvailable={syncAvailable}
-        />
+        <Suspense fallback={null}>
+          <VersionsDialog
+            key={versions.id}
+            tab={versions.tab}
+            focusNote={versions.focusNote}
+            onClose={onCloseOverlay}
+            flush={flushAll}
+            manuscript={manuscript}
+            onDocumentsReplaced={onDocumentsReplaced}
+            outcome={outcome}
+            syncAvailable={syncAvailable}
+          />
+        </Suspense>
       )}
       {overlay === "goals" && (
-        <WritingGoalsDialog
-          manuscript={manuscript}
-          today={today}
-          onUpdate={onManuscriptUpdate}
-          onClose={onCloseOverlay}
-        />
+        <Suspense fallback={null}>
+          <WritingGoalsDialog
+            manuscript={manuscript}
+            today={today}
+            onUpdate={onManuscriptUpdate}
+            onClose={onCloseOverlay}
+          />
+        </Suspense>
       )}
       {pendingRename && (
         <ConfirmDialog

@@ -145,4 +145,5 @@ it("knows an element by its name and by its other names", () => {
   expect(isElementName(nodes, " anna ")).toBe(true);
   expect(isElementName(nodes, "die Kapitänin")).toBe(true);
   expect(isElementName(nodes, "Ann")).toBe(false);
+  expect(isElementName([{ ...nodes[0], name: "" }], "  ")).toBe(false);
 });
