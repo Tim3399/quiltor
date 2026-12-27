@@ -24,10 +24,13 @@ import _isolation  # noqa: F401
 from quiltor.bootstrap.application import build_assistant_services
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
 from quiltor.infrastructure.inference.relay.tickets import (
+    ANSWER_LIMIT_SECONDS,
     ANSWER_SECONDS,
     DELIVER_SECONDS,
     FAILURE_WINDOW_SECONDS,
     FINISHED_SECONDS,
+    JOB_TOTAL_SECONDS,
+    PROGRESS_SECONDS,
     UNSTARTED_SECONDS,
     RelayAnswerTimeout,
     RelayDeliveryTimeout,
@@ -36,7 +39,10 @@ from quiltor.infrastructure.inference.relay.tickets import (
     RelayTooManyFailures,
 )
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
-from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
+from quiltor.infrastructure.persistence.assistant_jobs import (
+    ABANDONED_CLIENT_JOB_SECONDS,
+    AssistantJobStore,
+)
 from quiltor.modules.assistant.completion import _run_part
 from quiltor.modules.assistant.engines import ClientEngineFailure
 from quiltor.modules.assistant.jobs import AssistantJobRunner
@@ -202,29 +208,40 @@ class RelayDeliveryTests(RelayTestCase):
                 self.assertIsInstance(error, InferenceTimeoutError)
                 self.assertEqual(cast(InferenceTimeoutError, error).timeout_seconds, seconds)
 
-    def test_each_part_of_an_extraction_has_twenty_minutes(self):
-        # D-238: a part past its 20 minutes ends; the next part starts its own 20 minutes.
-        call = Call(self.engine)
-        ticket = present(self.pick_up())
-        self.answer(ticket.token, _output("{}"))
-        call.join()
-        self.clock.advance(19 * 60)
-        self.engine.start_part()
-        self.clock.advance(19 * 60)
-        call = Call(self.engine)
-        # Still waiting for its answer: the part opened its own time. (Checked before picking
-        # the ticket up: the fake clock stands, so a ticket that never comes would wait forever.)
-        call.thread.join(0.5)
-        self.assertTrue(call.thread.is_alive(), call.error)
-        ticket = present(self.pick_up())
-        self.answer(ticket.token, _output("{}"))
-        call.join()
-        self.assertIsNone(call.error)
-        self.clock.advance(2 * 60)
-        call = Call(self.engine)
-        call.join()
-        self.assertIsInstance(call.error, InferenceDeadlineError)
-        self.assertEqual(cast(InferenceDeadlineError, call.error).timeout_seconds, 20 * 60.0)
+    def test_each_part_of_an_extraction_has_its_own_time(self):
+        # D-238: a part past its time ends; the next part starts its own. In the browser that is
+        # 40 minutes: six slow calls of one part took 18 (T-585).
+        for kind, minutes in (("webllm", 40), ("cloud", 20)):
+            with self.subTest(kind=kind):
+                job = f"parts-{kind}"
+                self.tickets.bind_job(job, **ALICE)
+                engine = RelayInferenceEngine(
+                    self.tickets, job, {"kind": kind, "grammar": True}, clock=self.clock
+                )
+
+                def answered(job: str = job, engine: RelayInferenceEngine = engine) -> None:
+                    call = Call(engine)
+                    # Checked before picking the ticket up: the fake clock stands, so a ticket
+                    # that never comes would wait forever.
+                    call.thread.join(0.5)
+                    self.assertTrue(call.thread.is_alive(), call.error)
+                    ticket = present(self.tickets.next_for(**ALICE, job_id=job, wait=2))
+                    self.answer(ticket.token, _output("{}"))
+                    call.join()
+                    self.assertIsNone(call.error)
+
+                answered()
+                self.clock.advance((minutes - 1) * 60)
+                engine.start_part()
+                self.clock.advance((minutes - 1) * 60)
+                answered()
+                self.clock.advance(2 * 60)
+                call = Call(engine)
+                call.join()
+                self.assertIsInstance(call.error, InferenceDeadlineError)
+                self.assertEqual(
+                    cast(InferenceDeadlineError, call.error).timeout_seconds, minutes * 60.0
+                )
 
     def test_a_job_in_parts_has_two_hours_altogether(self):
         # D-238: however many parts, the job ends after two hours.
@@ -296,6 +313,138 @@ class RelayDeliveryTests(RelayTestCase):
         self.assertLess(time.monotonic() - started, 1)
         self.assertIsInstance(call.error, InferenceUnavailableError)
         self.assertEqual(str(call.error), "cancelled")
+
+
+class RelayProgressTests(RelayTestCase):
+    """A browser that is slow but writes keeps its ticket; one that is gone does not (T-585)."""
+
+    #: How often the page looks whether its model wrote on (PROGRESS_POLL_MS).
+    POLL = 15.0
+
+    def progress(self, token: str, **binding: str) -> None:
+        self.tickets.progress(token, **{**ALICE, **binding})
+
+    def _write(self, call: Call, token: str, seconds: float) -> None:
+        """The browser writes for that long and says so at every look."""
+        for _ in range(int(seconds / self.POLL)):
+            self.clock.advance(self.POLL)
+            self.progress(token)
+        self._still_waits(call)
+
+    def _still_waits(self, call: Call) -> None:
+        _waiter_looked(self.clock, gone=lambda: not call.thread.is_alive())
+        self.assertTrue(call.thread.is_alive(), call.error)
+
+    def _timed_out_after(self, call: Call, seconds: float) -> None:
+        call.join(PATIENCE)
+        self.assertIsInstance(call.error, InferenceTimeoutError)
+        self.assertEqual(cast(InferenceTimeoutError, call.error).timeout_seconds, seconds)
+
+    def test_a_slow_answer_that_is_still_being_written_completes(self):
+        call = Call(self.engine)
+        ticket = present(self.pick_up())
+        self._write(call, ticket.token, 420)
+        self.answer(ticket.token, _output('{"message": "Tarek."}'))
+        call.join(PATIENCE)
+        self.assertIsNone(call.error)
+        self.assertEqual(call.result["message"], "Tarek.")
+
+    def test_without_progress_the_ticket_ends_at_its_answer_time(self):
+        call = Call(self.engine)
+        present(self.pick_up())
+        self.clock.advance(299)
+        self._still_waits(call)
+        self.clock.advance(1)
+        self._timed_out_after(call, 300.0)
+
+    def test_early_progress_neither_shortens_nor_stretches_the_answer_time(self):
+        call = Call(self.engine)
+        ticket = present(self.pick_up())
+        self._write(call, ticket.token, 150)
+        self.clock.advance(149)
+        self._still_waits(call)
+        self.clock.advance(1)
+        self._timed_out_after(call, ANSWER_SECONDS["webllm"])
+
+    def test_a_browser_gone_while_writing_is_given_up_soon_after_its_last_sign(self):
+        call = Call(self.engine)
+        ticket = present(self.pick_up())
+        self._write(call, ticket.token, 300)
+        self.clock.advance(PROGRESS_SECONDS - 1)
+        self._still_waits(call)
+        self.clock.advance(1)
+        self._timed_out_after(call, 300 + PROGRESS_SECONDS)
+        self.assertLess(PROGRESS_SECONDS, ANSWER_SECONDS["webllm"])
+
+    def test_endless_progress_ends_at_the_limit(self):
+        call = Call(self.engine)
+        ticket = present(self.pick_up())
+        limit = ANSWER_LIMIT_SECONDS["webllm"]
+        self._write(call, ticket.token, limit - self.POLL)
+        self.clock.advance(self.POLL)
+        with self.assertRaises(RelayTicketExpired):
+            self.progress(ticket.token)
+        self._timed_out_after(call, limit)
+        # Not counted: the page could not know.
+        self.assertEqual(len(self.tickets._recent_failures(ALICE["session_id"])), 0)
+
+    def test_the_limit_ends_before_another_process_counts_the_job_as_abandoned(self):
+        self.assertLessEqual(
+            JOB_TOTAL_SECONDS + DELIVER_SECONDS + ANSWER_LIMIT_SECONDS["webllm"],
+            ABANDONED_CLIENT_JOB_SECONDS,
+        )
+
+    def test_a_cloud_answer_is_not_stretched(self):
+        engine = RelayInferenceEngine(
+            self.tickets, JOB, {"kind": "cloud", "provider": "openai"}, clock=self.clock
+        )
+        call = Call(engine)
+        ticket = present(self.pick_up())
+        self.clock.advance(ANSWER_SECONDS["cloud"] - 1)
+        self.progress(ticket.token)
+        self.clock.advance(1)
+        self._timed_out_after(call, ANSWER_SECONDS["cloud"])
+
+    def test_an_operators_longer_answer_time_stays(self):
+        engine = RelayInferenceEngine(
+            self.tickets,
+            JOB,
+            {"kind": "webllm"},
+            clock=self.clock,
+            answer_seconds={"webllm": 900.0, "cloud": 120.0},
+        )
+        call = Call(engine)
+        ticket = present(self.pick_up())
+        self._write(call, ticket.token, 885)
+        self.clock.advance(15)
+        self._timed_out_after(call, 900.0)
+
+    def test_progress_does_not_stretch_a_resumed_ticket_past_its_part(self):
+        engine = RelayInferenceEngine(
+            self.tickets, JOB, {"kind": "webllm"}, clock=self.clock, job_seconds=400.0
+        )
+        call = Call(engine)
+        present(self.pick_up())
+        self.clock.advance(50)
+        self.tickets.resume(JOB, **ALICE, runner="second")
+        ticket = present(self.tickets.next_for(**ALICE, job_id=JOB, wait=0, runner="second"))
+        self._write(call, ticket.token, 345)
+        self.clock.advance(5)
+        self._timed_out_after(call, 350.0)
+
+    def test_progress_is_the_sessions_own_and_ends_with_the_ticket(self):
+        call = Call(self.engine)
+        ticket = present(self.pick_up())
+        for binding in ({"session_id": "session-b"}, {"world_id": "b" * 32}, {"sub": "bob"}):
+            with self.subTest(binding=binding), self.assertRaises(RelayTicketNotFound):
+                self.progress(ticket.token, **binding)
+        self.answer(ticket.token, _output("{}"))
+        call.join(PATIENCE)
+        with self.assertRaises(RelayTicketExpired):
+            self.progress(ticket.token)
+        self.tickets.release_job(JOB)
+        with self.assertRaises(RelayTicketExpired):
+            self.progress(ticket.token)
 
 
 class RelayLatePickUpTests(RelayTestCase):

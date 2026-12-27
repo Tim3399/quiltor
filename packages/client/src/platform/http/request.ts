@@ -271,6 +271,24 @@ export async function readJson(response: Response): Promise<unknown> {
   return response.json().catch(() => null);
 }
 
+/** `readJson` that tells of every piece of the body as it arrives. */
+async function readJsonInPieces(response: Response, onPiece: () => void): Promise<unknown> {
+  if (!response.body) return readJson(response);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return JSON.parse(text + decoder.decode());
+      onPiece();
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return null;
+  }
+}
+
 /** Serialize before delegating, preserving synchronous JSON serialization errors. */
 export function postJson<T>(
   url: string,
@@ -287,9 +305,20 @@ export function postJson<T>(
   return requestJson<T>(url, init);
 }
 
-/** Small shared HTTP boundary. Port-specific decoders remain with their owning adapter. */
-export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  return decodedJson<T>(await fetchOrFail(url, { cache: "no-store", ...init }));
+/**
+ * Small shared HTTP boundary. Port-specific decoders remain with their owning adapter.
+ * `onArriving` is told when the answer begins and of every piece of it.
+ */
+export async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  onArriving?: () => void,
+): Promise<T> {
+  const response = await fetchOrFail(url, { cache: "no-store", ...init });
+  onArriving?.();
+  const data = await (onArriving ? readJsonInPieces(response, onArriving) : readJson(response));
+  if (!response.ok) throw httpResponseError(response, data);
+  return data as T;
 }
 
 /** A TypeError of the network call itself becomes a `NetworkFailure`; an abort passes as it is. */
@@ -315,10 +344,4 @@ export function fetchOrFail(input: string, init?: RequestInit): Promise<Response
 /** The body of a download; a connection lost on the way is a `NetworkFailure` as well. */
 export function readBlob(response: Response): Promise<Blob> {
   return orNetworkFailure(() => response.blob());
-}
-
-async function decodedJson<T>(response: Response): Promise<T> {
-  const data = await readJson(response);
-  if (!response.ok) throw httpResponseError(response, data);
-  return data as T;
 }

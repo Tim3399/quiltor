@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
+import { I18nProvider, translateUiMessage } from "../../i18n";
 import { NetworkFailure } from "../../platform";
 import { AssistantConversation } from "./AssistantConversation";
 import {
@@ -12,6 +12,7 @@ import {
   setup,
 } from "./AssistantDrawer.testSupport";
 import type { AssistantEntry } from "./conversationTypes";
+import { SAVE_LIMIT_MS } from "./onceSaved";
 
 describe("assistant conversation content", () => {
   it("shows why a running job cannot go on here and keeps it cancellable (T-421)", async () => {
@@ -388,6 +389,40 @@ describe("assistant conversation content", () => {
     expect(api.chat).not.toHaveBeenCalled();
     finishFlush?.();
     await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(1));
+  });
+
+  it("gives a save up that never returns, and asks again on a click (T-585, N11)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const onBeforeSend = vi
+        .fn<() => Promise<void>>()
+        .mockReturnValueOnce(new Promise(() => {}))
+        .mockResolvedValue(undefined);
+      vi.mocked(api.chat).mockResolvedValue(reply({ message: "Jetzt hat es geklappt." }));
+      setup("world-1", CHAPTERS, true, onBeforeSend);
+      await screen.findByText("Was soll ich in der Welt nachtragen?");
+      await askQuestion("Wer ist Tarek?");
+      const stuck = translateUiMessage("de", "assistantErrorSaveStuck");
+      await act(() => vi.advanceTimersByTimeAsync(SAVE_LIMIT_MS / 2));
+      expect(screen.queryByText(stuck)).not.toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(SAVE_LIMIT_MS / 2));
+      expect(await screen.findByText(stuck)).toBeInTheDocument();
+      expect(api.chat).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText("Erneut versuchen"));
+      expect(await screen.findByText("Jetzt hat es geklappt.")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends the wait for a save on a cancel", async () => {
+    const onBeforeSend = vi.fn(() => new Promise<void>(() => {}));
+    setup("world-1", CHAPTERS, true, onBeforeSend);
+    await screen.findByText("Was soll ich in der Welt nachtragen?");
+    await askQuestion("Wer ist Tarek?");
+    fireEvent.click(await screen.findByRole("button", { name: "Anfrage abbrechen" }));
+    expect(await screen.findByText("Anfrage abgebrochen.")).toBeInTheDocument();
+    expect(api.chat).not.toHaveBeenCalled();
   });
 
   it.each([

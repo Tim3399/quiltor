@@ -108,7 +108,11 @@ export function AssistantStatusPanel({
               {t(
                 globalThis.isSecureContext === false
                   ? "assistantEngineNeedsHttps"
-                  : "assistantEngineBrowserUnsupported",
+                  : choice.tooLittleMemory
+                    ? "assistantEngineBrowserTooLittleMemory"
+                    : choice.gpuTooLimited
+                      ? "assistantEngineBrowserGpuTooLimited"
+                      : "assistantEngineBrowserUnsupported",
               )}
             </small>
           )}

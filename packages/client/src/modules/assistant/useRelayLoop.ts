@@ -90,6 +90,31 @@ export function relayAnswerFor(request: RelayRequestV1, result: ClientEngineResu
 }
 
 /**
+ * Tells the server that the model is still writing the answer to this ticket (T-585). One report at
+ * a time; a lost one is made up for by the next, and a refused one is the last: the ticket is over,
+ * which the answer then finds out itself.
+ */
+function progressReporter(
+  relay: AssistantRelayGateway,
+  { ticket, seq }: RelayRequestV1,
+  signal: AbortSignal,
+): () => void {
+  let quiet = false;
+  return () => {
+    if (quiet || signal.aborted) return;
+    quiet = true;
+    relay.relayAnswer({ ticket, seq, progress: true }, signal).then(
+      ({ kind }) => {
+        quiet = kind === "ended";
+      },
+      () => {
+        quiet = false;
+      },
+    );
+  };
+}
+
+/**
  * Work a client job's tickets until it is over: `relay/next`, the executor, `relay/answer`.
  * A 401 ends the loop as `unauthorized`; any other final status (404, 410, ...) as `ended`,
  * and the caller reads the job. Network failures are retried. An abort stops at once; the
@@ -122,7 +147,12 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
     const takenAt = performance.now();
     let result: ClientEngineResult;
     try {
-      result = await executor.execute(request.payload, signal, request.limits);
+      result = await executor.execute(
+        request.payload,
+        signal,
+        { ...request.limits, takenAt },
+        progressReporter(relay, request, signal),
+      );
     } catch (error) {
       result = {
         error: {

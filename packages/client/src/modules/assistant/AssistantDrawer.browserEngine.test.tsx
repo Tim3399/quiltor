@@ -4,7 +4,9 @@ import { I18nProvider } from "../../i18n";
 import { CapabilitiesProvider, type InstanceCapabilities } from "../../shared/capabilities";
 import { AssistantDrawer } from "./AssistantDrawer";
 import { api, CHAPTERS, ONLINE, preferences } from "./AssistantDrawer.testSupport";
+import type { AssistantEntry } from "./conversationTypes";
 import { forgetGpuPage, gpuOccasion, gpuSnapshot } from "./engines/webllm/gpuPage";
+import type { AssistantReply } from "./model";
 
 // The product's hosted server offers the in-browser engine alone; this browser has no WebGPU
 // unless a test says so (the probe is read once per render).
@@ -50,7 +52,9 @@ function renderDrawer({
   webgpu = false,
   first = multiUser ? HOSTED : { ...HOSTED, multiUser: false, assistantInstall: true },
   open = true,
+  entries = [],
 }: {
+  entries?: AssistantEntry[];
   open?: boolean;
   stored?: string;
   webgpu?: boolean;
@@ -62,6 +66,7 @@ function renderDrawer({
   gpu.present = webgpu;
   const store = new Map<string, string>();
   if (stored) store.set("quiltor-assistant-engine", stored);
+  if (entries.length) store.set("quiltor-assistant:world-1", JSON.stringify(entries));
   vi.spyOn(preferences, "get").mockImplementation((key) => store.get(key) ?? null);
   vi.spyOn(preferences, "set").mockImplementation((key, value) => {
     store.set(key, value);
@@ -178,6 +183,37 @@ describe("a stored browser choice survives capabilities that are not there yet (
     expect(screen.getByRole("radio", { name: "Im Browser" })).toBeChecked();
     expect(screen.getByPlaceholderText(COMPOSER)).toBeDisabled();
     expect(store.get("quiltor-assistant-engine")).toBe("webllm");
+  });
+});
+
+describe("a failed request where the browser engine cannot run (T-585)", () => {
+  it("cannot be sent again from the conversation", async () => {
+    const failed = { id: "e1", question: "Wer ist Ada?", applied: [], error: "Abgebrochen." };
+    renderDrawer({ stored: "webllm", entries: [failed] });
+    expect(await screen.findByText(NO_WEBGPU)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Erneut versuchen" })).toBeDisabled();
+    expect(api.chat).not.toHaveBeenCalled();
+  });
+
+  it("nor does anything else in a reply send (F-576s4-2)", async () => {
+    const reply = {
+      ok: true,
+      message: "Welche Ada?",
+      proposals: [],
+      sources: [],
+      broadScope: true,
+      clarification: { candidates: [{ id: "ada", name: "Ada Quill" }] },
+    } as unknown as AssistantReply;
+    renderDrawer({
+      stored: "webllm",
+      entries: [{ id: "e1", question: "Wer ist Ada?", applied: [], reply }],
+    });
+    expect(await screen.findByText(NO_WEBGPU)).toBeInTheDocument();
+    const senders = ["Ada Quill", "Alle Kapitel in Teilen lesen"];
+    for (const name of senders) expect(screen.getByRole("button", { name })).toBeDisabled();
+    fireEvent.click(screen.getByRole("radio", { name: "Server-KI" }));
+    for (const name of senders)
+      await waitFor(() => expect(screen.getByRole("button", { name })).toBeEnabled());
   });
 });
 
