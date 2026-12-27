@@ -19,6 +19,8 @@ export interface GrammarInspectorPanelProps {
   manuscript: Manuscript;
   status: WritingAssistanceStatus | null;
   issues: WritingIssue[];
+  /** Whether `issues` is what a check said about this very text; only then "none" means none. */
+  checked: boolean;
   selectedIssue: WritingIssue | null;
   phase: GrammarPhase;
   /** Shown while `phase` is "error"; the generic sentence when empty. */
@@ -35,6 +37,7 @@ export function GrammarInspectorPanel({
   manuscript,
   status,
   issues,
+  checked,
   selectedIssue,
   phase,
   errorMessage,
@@ -79,7 +82,9 @@ export function GrammarInspectorPanel({
               ? ""
               : issues.length
                 ? t("grammarIssueCount").replace("{count}", String(issues.length))
-                : t("grammarReady")}
+                : checked
+                  ? t("grammarReady")
+                  : ""}
           </span>
         )}
       </div>

@@ -31,6 +31,7 @@ export function WritingAidInspector({
   grammarIssues,
   selectedIssue,
   grammarPhase,
+  grammarChecked,
   grammarError,
   ambiguousMentions,
   symbolPicker,
@@ -104,6 +105,7 @@ export function WritingAidInspector({
               issues={grammarIssues}
               selectedIssue={selectedIssue}
               phase={grammarPhase}
+              checked={grammarChecked}
               errorMessage={grammarError}
               onCheck={onCheckGrammar}
               onInstall={onInstallGrammar}
