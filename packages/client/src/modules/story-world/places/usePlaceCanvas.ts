@@ -21,6 +21,7 @@ import {
   withMeasured,
 } from "../../graph";
 import { GRID_SIZE, type SemanticZoomTier, semanticZoomTier } from "../figures/relationships";
+import { roundedBoardZoom } from "../boardZoom";
 import type { FigureNode, FigureState, MapScale } from "../model";
 import type { PlaceGroundNode } from "./PlaceGround";
 import type { MapBox, PlaceMapFlowNode } from "./PlaceMapNode";
@@ -802,7 +803,7 @@ export function usePlaceCanvas({
       wasAtMapEdge.current = atMapEdge(zoom, minZoom);
     },
     onMove: (viewport) => {
-      const zoom = Math.round(viewport.zoom * 10_000) / 10_000;
+      const zoom = roundedBoardZoom(viewport.zoom, 10_000);
       const atEdge = atMapEdge(zoom, minZoom);
       if (atEdge && !wasAtMapEdge.current && !fitting.current) setMapEdgeReached(true);
       if (!atEdge) setMapEdgeReached(false);

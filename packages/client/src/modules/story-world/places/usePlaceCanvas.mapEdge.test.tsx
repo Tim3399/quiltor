@@ -106,6 +106,14 @@ describe("the map edge hint", () => {
     }
   });
 
+  it("keeps the tier of the zoom just under a boundary, on a move as on init (T-398)", () => {
+    const view = mount();
+    act(() => view.result.current.onInit({ getZoom: () => 0.67996 } as never));
+    expect(view.result.current.zoomTier).toBe("compact");
+    moveTo(view, 0.67996);
+    expect(view.result.current.zoomTier).toBe("compact");
+  });
+
   it("appears when a zoom-out arrives at the edge, and not before", () => {
     const view = mount();
     moveTo(view, 2);
