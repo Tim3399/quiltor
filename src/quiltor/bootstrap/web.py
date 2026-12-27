@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
@@ -37,7 +38,15 @@ from quiltor.bootstrap.application import (
     configured_whole_number,
 )
 from quiltor.bootstrap.map_image_sweeps import MapImageSweeps
-from quiltor.delivery.http.world_quota import storage_low
+from quiltor.bootstrap.periodic_versions import PeriodicVersions
+from quiltor.delivery.http.world_quota import (
+    DEFAULT_MAX_BYTES,
+    DEFAULT_MIN_FREE,
+    MAX_BYTES_ENV,
+    MIN_FREE_ENV,
+    positive_env_int,
+    storage_low,
+)
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.inference.endpoint import DEFAULT_MODEL_NAME
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
@@ -49,7 +58,7 @@ from quiltor.infrastructure.persistence.assistant_usage import (
     ledger_path,
 )
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
-from quiltor.infrastructure.persistence.sqlite.health import is_damage
+from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
 from quiltor.infrastructure.persistence.staging_sweep import sweep_orphaned_staging
 from quiltor.infrastructure.persistence.world_locks import HistoryThenApplication
 from quiltor.infrastructure.platform.ports import AppDirectories
@@ -131,6 +140,8 @@ class DocumentRouteServices:
     # A hosted server renders only a few books at once (T-550).
     hosted: bool = False
     render_slots: RenderSlots = field(default_factory=RenderSlots)
+    # A new sitting keeps an automatic version of the state before it (T-233).
+    before_save: Callable[[WebWorldContext, str], None] = lambda _world, _owner: None
 
 
 @dataclass(frozen=True, slots=True)
@@ -461,6 +472,7 @@ class WebApplication:
     stop_sweeping: threading.Event = field(default_factory=threading.Event)
     # Removes the map images an opened world no longer uses (D-781).
     map_image_sweeps: MapImageSweeps | None = None
+    periodic_versions: PeriodicVersions | None = None
     # World damage already logged, as (world, reason): a client that keeps asking a broken
     # world would otherwise fill the log (T-477).
     damage_logged: set[tuple[str | None, str]] = field(default_factory=set)
@@ -630,8 +642,16 @@ class WebApplication:
         self.stop_sweeping.set()
         if self.sweeping is not None:
             self.sweeping.join(timeout=SWEEP_STOP_SECONDS)
+        if self.periodic_versions is not None:
+            self.periodic_versions.close(SWEEP_STOP_SECONDS)
         if self.presence is not None:
             self.presence.leave()
+
+    def before_save(self, world: WebWorldContext, owner_sub: str) -> None:
+        """Called under `lock` before a document of the world is written."""
+        if self.periodic_versions is not None and not world.preview:
+            title = str((world.summary or {}).get("title", ""))
+            self.periodic_versions.before_save(world.id, title, world.document_location, owner_sub)
 
     def history_lock(self, world_id: str) -> AbstractContextManager[None]:
         """The world's history lock and then `lock`, for a request that writes a history."""
@@ -675,6 +695,7 @@ class WebApplication:
                 release_render_token=self.redeem_render_token,
                 hosted=not self.syncable,
                 render_slots=self.render_slots,
+                before_save=self.before_save,
             )
         if path.startswith("/api/assistant"):
             return AssistantRouteServices(
@@ -779,6 +800,28 @@ _SIGN_IN_VARIABLES = (
     "QUILTOR_OIDC_CLIENT_SECRET",
     "QUILTOR_PUBLIC_URL",
 )
+
+
+#: What the automatic versions of one account may take on a hosted server; 0 turns them off.
+MAX_PERIODIC_BYTES_ENV = "QUILTOR_MAX_PERIODIC_BYTES_PER_ACCOUNT"
+
+
+def periodic_allowance(hosted: bool) -> int | None:
+    """None on a local server; else a quarter of the account's byte limit unless set."""
+    if not hosted:
+        return None
+    configured = os.environ.get(MAX_PERIODIC_BYTES_ENV, "").strip()
+    if configured.isdecimal():
+        return int(configured)
+    return positive_env_int(MAX_BYTES_ENV, DEFAULT_MAX_BYTES) // 4
+
+
+def _disk_below_floor(folder: Path, size: int) -> bool:
+    try:
+        free = shutil.disk_usage(folder).free
+    except OSError:
+        return False
+    return free - size < positive_env_int(MIN_FREE_ENV, DEFAULT_MIN_FREE)
 
 
 def _require_sign_in_configuration() -> None:
@@ -959,6 +1002,20 @@ def build_web_application(
             observability.logger,
         ),
         operation_profile=operation_profile,
+        periodic_versions=PeriodicVersions(
+            application.history_store,
+            application.sync_states,
+            application.world_locks,
+            lock,
+            lambda: application.worlds,
+            observability.logger,
+            check_copy,
+            account_allowance=periodic_allowance(selected_identity.multi_user),
+            disk_low=lambda size: (
+                selected_identity.multi_user
+                and _disk_below_floor(application.worlds.data_directory, size)
+            ),
+        ),
         assistant_max_open_jobs=assistant_max_open_jobs(
             os.environ.get("QUILTOR_ASSISTANT_MAX_OPEN_JOBS", "")
         ),

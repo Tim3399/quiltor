@@ -3,17 +3,13 @@
 from __future__ import annotations
 
 import json
-import re
 import unittest
-from pathlib import Path
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
 from quiltor.infrastructure.backup.sync_state import JsonSyncStateStore, UnreadableSyncState
 from tests.python.test_backup_snapshots import SnapshotStoreCase
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 class _Case(SnapshotStoreCase):
@@ -147,19 +143,6 @@ class PromotionTests(_Case):
         with patch.object(self.store, "_append_label", side_effect=OSError("full")):
             with self.assertRaises(OSError):
                 self._keep()
-
-
-class InertTests(unittest.TestCase):
-    """Removed with the part that makes periodic versions."""
-
-    def test_nothing_makes_a_periodic_version_yet(self):
-        asked = re.compile(r"""kind\s*=\s*["']periodic["']""")
-        makers = [
-            str(path)
-            for path in (ROOT / "src").rglob("*.py")
-            if asked.search(path.read_text(encoding="utf-8"))
-        ]
-        self.assertEqual([], makers)
 
 
 if __name__ == "__main__":

@@ -71,6 +71,7 @@ from quiltor.application.backups.errors import (
     BackupServerFailed,
     BackupServerRefusedSignIn,
 )
+from quiltor.application.backups.periodic_bytes import PERIODIC_BYTES_NAME, periodic_bytes
 from quiltor.application.backups.types import (
     BackupResult,
     BackupStatus,
@@ -651,6 +652,10 @@ class SnapshotStore:
         caller under the same lock: an interruption in between leaves the entry
         unlabelled, and reading falls back to its stored name."""
         _assert_contained(ctx.root, self._labels_path(ctx))
+        if kind != "periodic" and (ctx.root / PERIODIC_BYTES_NAME).exists():
+            entry = self._resolve(ctx, snapshot_id)
+            if entry is not None:
+                self._count_less(ctx, entry)
         with _held(ctx.root) as root, root.open(LABELS_NAME, "a+b") as labels:
             labels.seek(0, os.SEEK_END)
             if labels.tell():
@@ -878,6 +883,7 @@ class SnapshotStore:
         """Repair an interrupted final append before durably recording another entry."""
 
         path = self._index_path(ctx)
+        self._count_less(ctx, entry)
         with _held(ctx.root) as root, root.open(path.name, "r+b") as index:
             payload = index.read()
             # `parsed` spares parsing the index again, as long as nobody wrote to it since.
@@ -917,6 +923,104 @@ class SnapshotStore:
         periodic = [entry for entry in entries if labels.get(entry["id"]) == "periodic"]
         return periodic, frozenset(protected)
 
+    # ----------------------------------------------------- bytes of automatic versions
+
+    def periodic_holdings(
+        self, ctx: HistoryContext, entries: list[SnapshotManifest]
+    ) -> tuple[dict[str, frozenset[str]], dict[str, int]]:
+        """The blobs only automatic versions name, by automatic version, and their stored bytes."""
+        labels = self._labels(ctx)
+        automatic, others = {}, set()
+        for entry in entries:
+            digests = set(_manifest_digests(entry, ctx.root.name).values())
+            if labels.get(entry["id"]) == "periodic":
+                automatic[entry["id"]] = digests
+            else:
+                others |= digests
+        only = {version: frozenset(digests - others) for version, digests in automatic.items()}
+        sizes = {}
+        for digest in frozenset().union(*only.values()):
+            with contextlib.suppress(FileNotFoundError):
+                sizes[digest] = self._blob_path(ctx, digest).stat().st_size
+        return only, sizes
+
+    def _count_less(self, ctx: HistoryContext, entry: SnapshotManifest) -> None:
+        """Before `entry` is named as anything but an automatic version: its blobs that only such
+        versions held count for the account again (R6b). Where that cannot be worked out or
+        written, the write it belongs to fails, rather than leave the number too high."""
+        path = ctx.root / PERIODIC_BYTES_NAME
+        if not path.exists():
+            return
+        only, sizes = self.periodic_holdings(ctx, self.entries(ctx))
+        held = set().union(*only.values())
+        named = held & set(_manifest_digests(entry, ctx.root.name).values())
+        if not named:
+            return
+        _assert_contained(ctx.root, path)
+        with _held(ctx.root) as root, root.open(PERIODIC_BYTES_NAME, "a+b") as number:
+            number.write(f"-{sum(sizes.get(digest, 0) for digest in named)}\n".encode())
+            number.flush()
+            os.fsync(number.fileno())
+
+    def _write_periodic_bytes(self, ctx: HistoryContext, total: int) -> None:
+        """Only under the exclusive history lock: no writer appends meanwhile."""
+        with _held(ctx.root) as root:
+            root.put(PERIODIC_BYTES_NAME, f"{total}\n".encode(), prefix=HISTORY_STAGING_PREFIX)
+
+    def recount_periodic_bytes(self, ctx: HistoryContext) -> int:
+        only, sizes = self.periodic_holdings(ctx, self.entries(ctx))
+        total = sum(sizes.get(digest, 0) for digest in set().union(*only.values()))
+        self._write_periodic_bytes(ctx, total)
+        return total
+
+    # ------------------------------------------------------ making an automatic version
+
+    def mirror_files(self, ctx: BackupContext) -> dict[str, bytes]:
+        """The mirrors a version of the world takes, without its database."""
+        return self._collect(ctx, database=False)
+
+    def newest_holds(self, ctx: HistoryContext, files: Mapping[str, str]) -> bool:
+        """Whether the newest version holds exactly `files`, digests by path."""
+        newest = self._resolve(ctx, "HEAD")
+        return newest is not None and self._manifest_of(newest) == dict(files)
+
+    def append_periodic(
+        self, ctx: BackupContext, files: Mapping[str, bytes], staged: Path, made: datetime
+    ) -> None:
+        """Make `files` a version of its own, dated `made`, from blobs already compressed in
+        `staged` under their digests. Only under the exclusive history lock."""
+        earlier = self.entries(ctx)
+        previous = earlier[-1] if earlier else None
+        if previous is not None:
+            made = max(made, datetime.fromisoformat(previous["created"]).replace(tzinfo=None))
+        _make_root(ctx)
+        manifest = build_manifest_files(sorted(files.items()))
+        for payload in files.values():
+            digest = hashlib.sha256(payload).hexdigest()
+            target = self._blob_path(ctx, digest)
+            _assert_contained(ctx.root, target)
+            if target.exists() and self._holds_blob(ctx, digest, payload):
+                continue
+            if not (staged / digest).exists():
+                raise _damaged_content()
+            with _held(target.parent):
+                os.replace(staged / digest, target)
+        draft: dict[str, object] = {
+            "format": FORMAT_VERSION,
+            "encryption": ENCRYPTION_NONE,
+            "created": made.isoformat(timespec="seconds"),
+            "world": ctx.root.name,
+            "title": ctx.title,
+            "message": _automatic_message(made),
+            "parent": previous["id"] if previous else "",
+            "files": manifest,
+        }
+        draft["id"] = manifest_identifier(draft, FORMAT_VERSION)
+        entry = validate_manifest(draft, expected_world=ctx.root.name).document
+        self._append_entry(ctx, entry)
+        self._append_label(ctx, entry["id"], "periodic")
+        self.recount_periodic_bytes(ctx)
+
     def history_stamp(self, ctx: HistoryContext) -> str:
         """Changes when the index or the labels do: what a plan to thin out was made of."""
         stamp = hashlib.sha256()
@@ -948,6 +1052,12 @@ class SnapshotStore:
             if entry["id"] not in gone
         )
         self._note_pruned(ctx, removed)
+        # Never higher than the truth while the history changes: lowered first, counted after.
+        counted = (ctx.root / PERIODIC_BYTES_NAME).exists()
+        if counted:
+            only, sizes = self.periodic_holdings(ctx, kept)
+            after = sum(sizes.get(digest, 0) for digest in set().union(*only.values()))
+            self._write_periodic_bytes(ctx, min(after, periodic_bytes(ctx.root)))
         with _held(ctx.root) as root:
             root.put(index.name, remaining, prefix=HISTORY_STAGING_PREFIX)
             labels = self._labels_path(ctx)
@@ -957,6 +1067,7 @@ class SnapshotStore:
                 if len(left) != len(said):
                     root.put(LABELS_NAME, b"".join(left), prefix=HISTORY_STAGING_PREFIX)
         self._remove_unnamed_blobs(ctx, kept)
+        self.recount_periodic_bytes(ctx)
         return True
 
     def _note_pruned(self, ctx: BackupContext, removed: list[SnapshotManifest]) -> None:

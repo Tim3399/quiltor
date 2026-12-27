@@ -75,6 +75,10 @@ class WorldFileLocks:
         self._mine = threading.local()
 
     @property
+    def process_locks(self) -> ProcessLocks:
+        return self._locks
+
+    @property
     def lock_file(self) -> Path:
         return self._data / LOCK_FILE_NAME
 
