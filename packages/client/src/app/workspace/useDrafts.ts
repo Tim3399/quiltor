@@ -34,7 +34,7 @@ export type DraftState = "kept" | "no-space" | "not-kept";
 
 export interface DraftOffer {
   found: FoundDraft;
-  /** Written by another version, in a shape this one cannot send. */
+  /** This version cannot send it: it holds a refused value, or another version wrote it. */
   unreadable: boolean;
   /** Past its lifetime: closing the offer deletes it (T-528). */
   expired: boolean;

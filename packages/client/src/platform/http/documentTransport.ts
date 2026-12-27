@@ -1,8 +1,9 @@
 import type { WorldInfo } from "../../modules/story-world";
 import { newRandomId } from "../../shared/pageLocks";
 import type { SaveMark, VersionedDocument, VersionedDocumentGateway } from "../application";
-import { ApplicationGatewayError, SAVE_TIMEOUT_CODE } from "../application";
+import { ApplicationGatewayError, SAVE_INVALID_CODE, SAVE_TIMEOUT_CODE } from "../application";
 import { type DecodedDocumentV1, DOCUMENT_MEDIA_TYPE_V1 } from "../contracts/v1/documentEnvelope";
+import { WireContractError } from "../contracts/v1/validation";
 import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
 import { limitWaiting } from "../exportClock";
 import { currentMessages } from "./locale";
@@ -32,6 +33,21 @@ function staleDocumentSelection(): ApplicationGatewayError {
       retryable: true,
     },
   );
+}
+
+/**
+ * The body of a save. A document that cannot be written down is no failed request, but its text is
+ * just as unsaved: whatever is wrong with it, the author learns of it as of one (T-700).
+ */
+function encodedBody(encode: () => unknown): string {
+  try {
+    return JSON.stringify(encode());
+  } catch (reason) {
+    throw new ApplicationGatewayError(currentMessages().saveInvalid, SAVE_INVALID_CODE, {
+      category: "invalid_request",
+      params: { path: reason instanceof WireContractError ? reason.path : String(reason) },
+    });
+  }
 }
 
 function saveTimedOut(): ApplicationGatewayError {
@@ -261,7 +277,7 @@ export function createDocumentTransport<TModel extends object>(
     const selection = currentWorldSelection(state);
     const expected = state.revisions[kind];
     // Encoding first: what throws was never sent.
-    const body = JSON.stringify(encode(data, expected));
+    const body = encodedBody(() => encode(data, expected));
     const stillHere = () => on === line && isCurrentWorldSelection(state, selection);
     const limit = saveTimeout ? new AbortController() : undefined;
     const stop = saveTimeout && limit && limitWaiting(saveTimeout.afterMs, () => limit.abort());
@@ -351,7 +367,7 @@ export function createDocumentTransport<TModel extends object>(
   ) => {
     const from = currentLine();
     const selection = currentWorldSelection(state);
-    const body = JSON.stringify(encode(data, expectedRevision));
+    const body = encodedBody(() => encode(data, expectedRevision));
     if (out?.body === body && isCurrentWorldSelection(state, out.selection)) return out.answer;
     const repeated =
       unanswered?.body === body && isCurrentWorldSelection(state, unanswered.selection);

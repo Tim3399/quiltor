@@ -737,6 +737,28 @@ class _PrivacyServer(_LiveServer):
             metrics=MagicMock(),
         )
         runner.forget_world("someone", "a" * 32)
+        # The daily prune meets the same queue: the line names the file and the type only.
+        runner._next_prune = 0
+        runner._prune_when_due()
+
+    def scenario_assistant_prune(self):
+        # The daily prune fails (T-705): the line names which file and the exception's type,
+        # never its text.
+        from quiltor.modules.assistant import jobs as assistant_jobs
+
+        failure = sqlite3.OperationalError(f"{CANARIES['exception']} {CANARIES['file_path']}.db")
+        store = MagicMock()
+        store.prune.side_effect = failure
+        runner = assistant_jobs.AssistantJobRunner(
+            MagicMock(),
+            store_factory=lambda: store,
+            interaction_logger=MagicMock(),
+            world_access=MagicMock(),
+            structured_logger=self.application.observability.logger,
+            metrics=MagicMock(),
+        )
+        runner._next_prune = 0
+        runner._prune_when_due()
 
     def scenario_assistant_client_job_not_started(self):
         # The system has no thread left for a claimed client job (F-414-7): the line names the
@@ -938,6 +960,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_backup_remote",
         "scenario_assistant_claim",
         "scenario_assistant_world_jobs_kept",
+        "scenario_assistant_prune",
         "scenario_assistant_client_job_not_started",
         "scenario_assistant_result_discarded",
         "scenario_backup_label",

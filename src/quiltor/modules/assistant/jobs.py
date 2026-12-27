@@ -15,6 +15,7 @@ from quiltor.modules.assistant.kept_parts import KeptParts, fingerprint
 from quiltor.modules.assistant.ports import (
     AssistantInteractionLogger,
     AssistantJobStore,
+    AssistantProgressStore,
     AssistantWorldAccess,
     ChapterTooLongError,
     ExtractionIncompleteError,
@@ -97,6 +98,9 @@ class _DeadlineInference:
 class PremiumRequiredError(Exception):
     """The account no longer holds a confirmed premium role, so the job is not computed."""
 
+
+#: How often a running server removes the jobs whose retention is over and expired progress.
+PRUNE_EVERY_SECONDS = 24 * 60 * 60
 
 #: Seconds a worker pauses after the queue itself failed (a locked database, say).
 CLAIM_RETRY_SECONDS = 1.0
@@ -268,6 +272,7 @@ class AssistantJobRunner:
         world_access: AssistantWorldAccess,
         structured_logger: StructuredLogger,
         metrics: Metrics,
+        progress: AssistantProgressStore | None = None,
         client_runtime_factory: ClientRuntimeFactory | None = None,
         client_slots: int = DEFAULT_CLIENT_JOB_SLOTS,
         server_job_gate: ServerJobGate | None = None,
@@ -284,6 +289,7 @@ class AssistantJobRunner:
         self.world_access = world_access
         self.structured_logger = structured_logger
         self.metrics = metrics
+        self._progress = progress
         self.client_runtime_factory = client_runtime_factory
         self._server_job_gate = server_job_gate
         # None: the extraction has no limit of its own here (only tests construct it so).
@@ -298,7 +304,7 @@ class AssistantJobRunner:
         self._store: AssistantJobStore | None = None
         self._store_lock = threading.Lock()
         self._wake = threading.Event()
-        # The store prunes when it is opened; a server that runs for weeks does it daily (T-553).
+        # Both stores prune when they open; a server that runs for weeks does it daily (T-705).
         self._next_prune = time.monotonic() + PRUNE_EVERY_SECONDS
         self._client_wake = threading.Event()
         self._stop = threading.Event()
@@ -452,23 +458,32 @@ class AssistantJobRunner:
         return result
 
     def forget_world(self, owner_sub: str, world_id: str) -> None:
-        """Remove the jobs of a world that is gone for good, and end those still running (T-705).
+        """Remove the jobs of a world that is gone for good and the progress they reported, and
+        end those still running (T-705).
 
-        Never raises: the world is gone already. A queue that fails is logged; asking for the
-        removal again removes them then.
+        Never raises: the world is gone already. A file that fails is logged. What it keeps then
+        goes with the daily prune or at the next start: a job 7 days after it has ended, its
+        progress once it has expired. The page cannot ask again.
         """
         try:
-            running = self.store.forget_world(owner_sub, world_id)
+            for job_id in self.store.forget_world(owner_sub, world_id):
+                self._close_active_runtime(job_id)
         except Exception as exc:  # noqa: BLE001 - a failing queue must not fail the removal
-            self.structured_logger.event(
-                "error",
-                "assistant.world_jobs_kept",
-                world_id=world_id,
-                error_type=type(exc).__name__,
-            )
-            return
-        for job_id in running:
-            self._close_active_runtime(job_id)
+            self._world_jobs_kept(world_id, exc)
+        # After the jobs are cancelled: a job that reports later finds no entry and makes none.
+        try:
+            if self._progress is not None:
+                self._progress.forget(owner_sub, world_id)
+        except Exception as exc:  # noqa: BLE001 - nor may the progress file
+            self._world_jobs_kept(world_id, exc)
+
+    def _world_jobs_kept(self, world_id: str, exc: Exception) -> None:
+        self.structured_logger.event(
+            "error",
+            "assistant.world_jobs_kept",
+            world_id=world_id,
+            error_type=type(exc).__name__,
+        )
 
     def wait(
         self,
@@ -517,9 +532,22 @@ class AssistantJobRunner:
         if time.monotonic() < self._next_prune:
             return
         self._next_prune = time.monotonic() + PRUNE_EVERY_SECONDS
-        # A held or full disk must not end the worker; the next day tries again.
-        with suppress(Exception):
+        # A held or full disk must not end the worker, nor may one file keep the other from its
+        # turn; the next day tries again.
+        try:
             self.store.prune()
+        except Exception as exc:  # noqa: BLE001 - see above
+            self._prune_failed("jobs", exc)
+        try:
+            if self._progress is not None:
+                self._progress.prune()
+        except Exception as exc:  # noqa: BLE001 - see above
+            self._prune_failed("progress", exc)
+
+    def _prune_failed(self, operation: str, exc: Exception) -> None:
+        self.structured_logger.event(
+            "error", "assistant.prune_failed", operation=operation, error_type=type(exc).__name__
+        )
 
     def _look_for_ended_when_due(self) -> None:
         """A process beside this one may end at any time, not only before this one starts

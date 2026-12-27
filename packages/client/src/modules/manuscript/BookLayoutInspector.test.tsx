@@ -113,39 +113,98 @@ describe("the number fields of the book layout", () => {
       : []),
     ...(layout.pageHeightMm - layout.marginTopMm - layout.marginBottomMm < 30 ? ["height"] : []),
   ];
-  const custom = { ...resolveBookLayout(), pageFormat: "custom" as const };
-  const fields = () => screen.getAllByRole<HTMLInputElement>("spinbutton", { hidden: true });
   const stored = () => JSON.parse(screen.getByTestId("settings").textContent || "{}");
+  /** The fields in the order they stand in. */
+  const keys = [
+    "pageWidthMm",
+    "pageHeightMm",
+    "marginInnerMm",
+    "marginOuterMm",
+    "marginTopMm",
+    "marginBottomMm",
+    "gutterMm",
+    "fontSizePt",
+    "lineHeight",
+    "firstLineIndentEm",
+    "paragraphSpacingEm",
+    "widows",
+    "orphans",
+    "chapterTopMm",
+    "chapterTitleSizePt",
+    "sceneSpaceBeforeMm",
+    "sceneSpaceAfterMm",
+  ] as const;
+  const fieldOf = (key: (typeof keys)[number], layout: BookLayoutSettings) => {
+    const all = screen.getAllByRole<HTMLInputElement>("spinbutton", { hidden: true });
+    expect(all).toHaveLength(rules.length);
+    const field = all[keys.indexOf(key)];
+    expect(Number(field.value)).toBe(layout[key]);
+    return field;
+  };
+  const custom = { ...resolveBookLayout(), pageFormat: "custom" as const };
+  const page = (width: number, height: number, margins: number[]): BookLayoutSettings => {
+    const [marginInnerMm, marginOuterMm, gutterMm, marginTopMm, marginBottomMm] = margins;
+    return {
+      ...custom,
+      ...{ pageWidthMm: width, pageHeightMm: height, marginInnerMm, marginOuterMm, gutterMm },
+      ...{ marginTopMm, marginBottomMm },
+    };
+  };
+  const layouts = {
+    // Here every end is the contract's own.
+    "the default page": { layout: custom, ends: {} },
+    // Here the page and the 30 mm for the text set them.
+    "a page of A5's size": {
+      layout: page(148, 210, [60, 20, 20, 90, 80]),
+      ends: {
+        pageWidthMm: { min: 130 },
+        pageHeightMm: { min: 200 },
+        marginInnerMm: { max: 78 },
+        marginOuterMm: { max: 38 },
+        gutterMm: { max: 38 },
+        marginBottomMm: { max: 90 },
+      },
+    },
+    "a page of 80 mm": {
+      layout: page(80, 80, [20, 15, 5, 20, 15]),
+      ends: {
+        marginInnerMm: { max: 30 },
+        marginOuterMm: { max: 25 },
+        gutterMm: { max: 15 },
+        marginTopMm: { max: 35 },
+        marginBottomMm: { max: 30 },
+      },
+    },
+  };
 
-  it.each(Array.from({ length: rules.length }, (_, index) => index))(
-    "gives the manuscript only values it can be saved with at both ends (field %i)",
-    (index) => {
+  describe.each(Object.entries(layouts))("on %s", (_name, { layout, ends }) => {
+    it.each(keys)("%s takes exactly what the manuscript can be saved with", (key) => {
+      const { minimum, maximum } = schema.$defs.bookLayout.properties[key];
+      const expected = {
+        min: minimum,
+        max: maximum,
+        ...(ends as Partial<Record<string, { min?: number; max?: number }>>)[key],
+      };
       for (const end of ["min", "max"] as const) {
-        render(<InspectorHarness initial={custom} />);
-        expect(fields()).toHaveLength(rules.length);
-        const field = fields()[index];
-        const at = Number(field[end]);
-        fireEvent.change(field, { target: { value: String(at) } });
-        expect(Object.values(stored())).toContain(at);
+        render(<InspectorHarness initial={layout} />);
+        const field = fieldOf(key, layout);
+        expect(Number(field[end]), end).toBe(expected[end]);
+        fireEvent.change(field, { target: { value: String(expected[end]) } });
+        expect(stored()).toEqual({ ...layout, [key]: expected[end] });
         expect(refused(stored())).toEqual([]);
-        const accepted = stored();
-        const outside = end === "min" ? at - 1 : at + 1;
-        fireEvent.change(field, { target: { value: String(outside) } });
-        expect(stored()).toEqual(accepted);
+        const further = expected[end] + (end === "min" ? -0.1 : 0.1);
+        fireEvent.change(field, { target: { value: further.toFixed(1) } });
+        expect(stored(), `${end}, a tenth further`).toEqual({ ...layout, [key]: expected[end] });
         cleanup();
       }
-    },
-  );
+    });
+  });
 
-  it.each([
-    ["Hurenkinder", "widows"],
-    ["Schusterjungen", "orphans"],
-    ["Schriftgröße (pt)", "fontSizePt"],
-    ["Zeilenhöhe", "lineHeight"],
-  ] as const)("accepts all the contract accepts for %s", (label, key) => {
-    render(<InspectorHarness />);
-    const field = screen.getByLabelText<HTMLInputElement>(label);
-    const { minimum, maximum } = schema.$defs.bookLayout.properties[key];
-    expect([Number(field.min), Number(field.max)]).toEqual([minimum, maximum]);
+  it("keeps a page format the margins leave no room on out of the manuscript", () => {
+    const layout = page(300, 300, [80, 60, 20, 40, 40]);
+    render(<InspectorHarness initial={layout} />);
+    fireEvent.change(screen.getByLabelText("Seitenformat"), { target: { value: "a5" } });
+    expect(refused(stored())).toEqual([]);
+    expect(stored()).toEqual(layout);
   });
 });

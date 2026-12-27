@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
-import { ApplicationGatewayError, NetworkFailure } from "../../platform/application/errors";
+import {
+  ApplicationGatewayError,
+  NetworkFailure,
+  SAVE_INVALID_CODE,
+} from "../../platform/application/errors";
 import type { SavePhase } from "../../shared";
 import { useLatest } from "../../shared/hooks/useLatest";
 
@@ -10,6 +14,7 @@ function reportSaveFailure(reason: unknown): void {
   console.warn("save failed", {
     code: gateway?.code ?? "unknown",
     requestId: gateway?.requestId,
+    ...(isSaveInvalid(reason) ? { path: gateway?.params.path } : {}),
   });
 }
 
@@ -42,17 +47,23 @@ function isWorldMissing(reason: unknown): boolean {
   return reason instanceof ApplicationGatewayError && reason.code === "request.not_found";
 }
 
+/** The client's own check refused the document, so nothing was sent (T-700). */
+export function isSaveInvalid(reason: unknown): boolean {
+  return reason instanceof ApplicationGatewayError && reason.code === SAVE_INVALID_CODE;
+}
+
 /**
  * Whether a refused or unanswered save is one to keep a draft for (T-427): the session ended,
- * the account is over its limit, the world is missing, the connection is gone, or the server --
- * or a proxy without one behind it -- answers with an error of its own. Not a conflict: that has
- * its comparison.
+ * the account is over its limit, the world is missing, the client cannot send the document, the
+ * connection is gone, or the server -- or a proxy without one behind it -- answers with an error
+ * of its own. Not a conflict: that has its comparison.
  */
 export function keepsDraft(reason: unknown): boolean {
   return (
     isSessionEnded(reason) ||
     isWorldQuota(reason) ||
     isWorldMissing(reason) ||
+    isSaveInvalid(reason) ||
     reason instanceof NetworkFailure ||
     (reason instanceof ApplicationGatewayError && reason.category === "unavailable")
   );
