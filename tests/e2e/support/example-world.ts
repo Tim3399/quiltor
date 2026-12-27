@@ -160,6 +160,26 @@ export function exampleWorldDocuments({
 }
 
 /**
+ * The small book of the export specs (T-223) as the client's model, with its title page. It stands
+ * beside the test world's manuscript, so a spec seeds it into a world of its own.
+ */
+export function exampleExportBook(lang: WorldLanguage = "de"): {
+  title: string;
+  author: string;
+  manuscript: Manuscript;
+} {
+  const { exportBook } = buildExampleWorld(lang, { include: ["base", "edge"] });
+  if (!exportBook) throw new Error("the check part describes no export book");
+  const envelope = {
+    contract: "quiltor.manuscript",
+    version: 1,
+    revision: 1,
+    payload: exportBook.manuscript,
+  };
+  return { ...exportBook, manuscript: decodeManuscriptV1(envelope).document };
+}
+
+/**
  * The figures the figure graph draws as cards. A place with a picture of its own is a map and
  * is not drawn there, so a spec that counts the cards on the graph counts these.
  */
