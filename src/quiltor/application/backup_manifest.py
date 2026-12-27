@@ -99,6 +99,13 @@ class SnapshotManifest(TypedDict):
     id: str
 
 
+class SyncHead(TypedDict):
+    """The version a backup server holds as the current one (contracts/backup/sync-head)."""
+
+    generation: int
+    snapshotId: str | None
+
+
 @dataclass(frozen=True, slots=True)
 class ManifestFile:
     logical_path: str
@@ -442,6 +449,7 @@ __all__ = [
     "ManifestFile",
     "SnapshotKind",
     "SnapshotManifest",
+    "SyncHead",
     "ValidatedBackupManifest",
     "build_manifest_files",
     "manifest_identifier",

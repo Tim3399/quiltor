@@ -37,6 +37,7 @@ import _isolation  # noqa: F401
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import BackupGatewayError, BackupServerAnswer, CopyCheck
 from quiltor.application.backups.errors import BackupSignOutFailed
+from quiltor.application.synchronization.types import SavedSync
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
 from quiltor.infrastructure.backup import snapshots
@@ -834,7 +835,7 @@ class _PrivacyServer(_LiveServer):
         context = app.application.backups.context(
             world_id, "", location, title=CANARIES["world_name"]
         )
-        in_step = {"baseFingerprint": sync.fingerprint(context)}
+        in_step: SavedSync = {"baseFingerprint": sync.fingerprint(context)}
         sync._state.save(world_id, "https://backup.example.test", "account", in_step)
         context.root.mkdir(parents=True, exist_ok=True)
         note = context.root / map_image_keepers.NOTE_NAME

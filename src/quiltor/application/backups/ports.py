@@ -7,9 +7,10 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, Protocol
 
-from quiltor.application.backup_manifest import SnapshotKind, SnapshotManifest
+from quiltor.application.backup_manifest import SnapshotKind, SnapshotManifest, SyncHead
 from quiltor.application.backups.types import (
     BackupAuthorization,
+    RemoteAccount,
     RestoreLookup,
     RestoreRequest,
     WorldBackupContext,
@@ -141,17 +142,17 @@ class RemoteBackupGateway(Protocol):
         digest: str,
         authorization: BackupAuthorization,
     ) -> bytes: ...
-    def account(self, endpoint: str, authorization: BackupAuthorization) -> dict[str, Any]: ...
+    def account(self, endpoint: str, authorization: BackupAuthorization) -> RemoteAccount: ...
     def sync_head(
         self, context: WorldBackupContext, authorization: BackupAuthorization
-    ) -> dict[str, Any]: ...
+    ) -> SyncHead: ...
     def compare_and_set_head(
         self,
         context: WorldBackupContext,
         expected_generation: int,
         snapshot_id: str,
         authorization: BackupAuthorization,
-    ) -> dict[str, Any]: ...
+    ) -> SyncHead: ...
 
 
 class BackupLoginGateway(Protocol):

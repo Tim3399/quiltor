@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, TypedDict
 
 
 @dataclass(frozen=True)
@@ -70,9 +70,20 @@ class RestoreLookup:
     revisions: dict[str, int] | None
 
 
+class RemoteAccount(TypedDict):
+    """The account at the backup server, which may send more fields than these."""
+
+    accountId: str
+    access: Literal["read-write", "read-only"]
+    usedBytes: int
+    limitBytes: int | None
+    deleteAfter: str | None
+
+
 __all__ = [
     "BackupAuthorization",
     "CopyCheck",
+    "RemoteAccount",
     "RestoreLookup",
     "RestoreReceipt",
     "RestoreRequest",

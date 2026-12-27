@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable, Mapping
 from typing import Any, TypeVar
 
-from quiltor.application.backup_manifest import BackupContractError, SnapshotManifest
+from quiltor.application.backup_manifest import BackupContractError, SnapshotManifest, SyncHead
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.backups.errors import (
     BackupServerAnswer,
@@ -15,6 +15,7 @@ from quiltor.application.backups.errors import (
     BackupServerRefusedSignIn,
     BackupSignOutFailed,
 )
+from quiltor.application.backups.types import RemoteAccount
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.observability import Metrics, StructuredLogger
 from quiltor.infrastructure.backup import remote
@@ -147,13 +148,13 @@ class HttpRemoteBackupGateway:
             "fetch_blob", lambda: remote.fetch_blob(context, digest, authorization)
         )
 
-    def account(self, endpoint: str, authorization: BackupAuthorization) -> dict[str, Any]:
+    def account(self, endpoint: str, authorization: BackupAuthorization) -> RemoteAccount:
         self._require_remote_backup()
         return self._request("account", lambda: remote.account(endpoint, authorization))
 
     def sync_head(
         self, context: WorldBackupContext, authorization: BackupAuthorization
-    ) -> dict[str, Any]:
+    ) -> SyncHead:
         self._require_remote_backup()
         return self._request("sync_head", lambda: remote.sync_head(context, authorization))
 
@@ -163,7 +164,7 @@ class HttpRemoteBackupGateway:
         expected_generation: int,
         snapshot_id: str,
         authorization: BackupAuthorization,
-    ) -> dict[str, Any]:
+    ) -> SyncHead:
         self._require_remote_backup()
         return self._request(
             "compare_and_set_head",

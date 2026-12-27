@@ -34,6 +34,7 @@ EXPORTS = (
     "application-api/manuscript-export/v1.schema.json",
     "application-api/manuscript-epub-export/v1.schema.json",
 )
+SYNC_HEAD = "backup/sync-head/v1.schema.json"
 MANIFEST_V1 = "backup/v1.schema.json"
 MANIFEST_V2 = "backup/v2.schema.json"
 
@@ -41,6 +42,7 @@ MANIFEST_V2 = "backup/v2.schema.json"
 PAIRS: tuple[tuple[Any, str, str], ...] = (
     (list[history.HistoryEntry], HISTORY, "#/$defs/log/properties/commits"),
     (history.ChapterTimeline, TIMELINE, "#"),
+    (backup_manifest.SyncHead, SYNC_HEAD, "#"),
     (backup_manifest.ManifestFileDescriptor, MANIFEST_V2, "#/$defs/file"),
 )
 

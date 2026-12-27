@@ -44,13 +44,14 @@ import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from quiltor.application.backup_manifest import (
     DIGEST_RE,
     MAX_BLOB_BYTES,
     BackupContractError,
     SnapshotManifest,
+    SyncHead,
     strict_json_loads,
     validate_manifest,
     verify_blob,
@@ -60,6 +61,7 @@ from quiltor.application.backups import (
     BackupServerAnswer,
     BackupServerRefusedSignIn,
 )
+from quiltor.application.backups.types import RemoteAccount
 from quiltor.application.synchronization.errors import SyncGatewayFailure
 from quiltor.domain.json_values import MAX_SAFE_INTEGER
 from quiltor.infrastructure.no_redirect import NoRedirect
@@ -215,7 +217,7 @@ def _request(
                 raise SyncGatewayFailure(
                     code,
                     status=exc.code,
-                    head=head if isinstance(head, dict) else None,
+                    head=cast(SyncHead, head) if isinstance(head, dict) else None,
                 ) from exc
         if absent_ok and exc.code == 404:
             return b""
@@ -271,7 +273,7 @@ def _sync_json_request(
         raise SyncGatewayFailure(
             code,
             status=exc.code,
-            head=head if isinstance(head, dict) else None,
+            head=cast(SyncHead, head) if isinstance(head, dict) else None,
         ) from exc
     except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
         raise SyncGatewayFailure("sync.unavailable", status=502) from exc
@@ -280,7 +282,7 @@ def _sync_json_request(
     return value
 
 
-def account(base_url: str, authorization: BackupAuthorization) -> dict[str, Any]:
+def account(base_url: str, authorization: BackupAuthorization) -> RemoteAccount:
     value = _sync_json_request("GET", base_url, "/v1/account", authorization)
     if not {"accountId", "access", "usedBytes", "limitBytes", "deleteAfter"} <= value.keys():
         raise SyncGatewayFailure("sync.invalid_response", status=502)
@@ -311,10 +313,10 @@ def account(base_url: str, authorization: BackupAuthorization) -> dict[str, Any]
                 raise ValueError
         except ValueError as exc:
             raise SyncGatewayFailure("sync.invalid_response", status=502) from exc
-    return value
+    return cast(RemoteAccount, value)
 
 
-def sync_head(ctx: Any, authorization: BackupAuthorization) -> dict[str, Any]:
+def sync_head(ctx: Any, authorization: BackupAuthorization) -> SyncHead:
     value = _sync_json_request("GET", _base(ctx), f"/v1/worlds/{ctx.root.name}/sync", authorization)
     return _validated_head(value)
 
@@ -324,7 +326,7 @@ def compare_and_set_head(
     expected_generation: int,
     snapshot_id: str,
     authorization: BackupAuthorization,
-) -> dict[str, Any]:
+) -> SyncHead:
     if type(expected_generation) is not int or expected_generation < 0:
         raise ValueError("Expected generation must be a non-negative integer.")
     if DIGEST_RE.fullmatch(snapshot_id) is None:
@@ -339,7 +341,7 @@ def compare_and_set_head(
     return _validated_head(value)
 
 
-def _validated_head(value: dict[str, Any]) -> dict[str, Any]:
+def _validated_head(value: dict[str, Any]) -> SyncHead:
     generation = value.get("generation")
     snapshot_id = value.get("snapshotId")
     if type(generation) is not int or generation < 0 or generation > MAX_SAFE_INTEGER:
