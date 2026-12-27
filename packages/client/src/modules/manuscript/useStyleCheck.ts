@@ -3,7 +3,14 @@ import { useI18n } from "../../i18n";
 import { quiltorClient, type WritingAssistanceStatus } from "../../platform";
 import type { Chapter, Manuscript, WritingIssue } from "./model";
 import { isSuperseded, writingAssistanceErrorMessage } from "./writingAssistanceErrors";
-import { carryFindings, findWords, foldWord, styleCategory, styleSettings } from "./writingStyle";
+import {
+  carryFindings,
+  findWords,
+  foldWord,
+  styleCategory,
+  styleGroupsOff,
+  styleSettings,
+} from "./writingStyle";
 
 /** The longest chapter the server checks, in characters. */
 const LONGEST_TEXT = 200_000;
@@ -100,7 +107,7 @@ export function useStyleCheck(
   };
 
   const found = shown?.issues;
-  const off = manuscript.styleGroupsOff;
+  const off = styleGroupsOff(manuscript);
   const body = current?.body ?? "";
   const { styleWords, styleIgnoredWords } = manuscript;
   // The author's own words need no LanguageTool and no run: they are found as the text stands.
@@ -126,7 +133,7 @@ export function useStyleCheck(
     return [
       ...ownWords,
       ...(found ?? []).filter(
-        (issue) => !off?.includes(styleCategory(issue)) && !own.has(`${issue.from}-${issue.to}`),
+        (issue) => !off.includes(styleCategory(issue)) && !own.has(`${issue.from}-${issue.to}`),
       ),
     ].filter(({ from, to }) => !ignored.has(foldWord(body.slice(from, to))));
   }, [found, off, ownWords, styleIgnoredWords, body]);

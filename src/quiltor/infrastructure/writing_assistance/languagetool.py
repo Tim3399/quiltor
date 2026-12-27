@@ -41,7 +41,9 @@ from quiltor.modules.writing_assistance.grammar.groups import (
     grammar_group,
 )
 from quiltor.modules.writing_assistance.grammar.style import (
+    STYLE_LEVEL,
     style_category,
+    style_requests,
     style_rules,
     style_values,
 )
@@ -284,12 +286,16 @@ class LanguageToolManager:
         rules = self._known(url, language, style_rules(groups_off))
         issues = []
         # Without a rule to look for, LanguageTool refuses the request; nothing is to be found.
-        if rules:
-            parameters = {"enabledRules": ",".join(rules), "enabledOnly": "true"}
-            values = style_values(rules, thresholds)
+        for together in style_requests(rules):
+            parameters = {
+                "enabledRules": ",".join(together),
+                "enabledOnly": "true",
+                "level": STYLE_LEVEL,
+            }
+            values = style_values(together, thresholds)
             if values:
                 parameters["ruleValues"] = ",".join(values)
-            issues = [
+            issues += [
                 # Its own ids: both runs can find the same place.
                 {**issue, "id": f"style-{issue['id']}", "category": style_category(issue["ruleId"])}
                 for issue, _, _ in self._issues(url, language, text, parameters)
