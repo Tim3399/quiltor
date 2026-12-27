@@ -111,6 +111,9 @@ class _Progress:
     def finish(self, *args, **kwargs):
         pass
 
+    def forget(self, *args, **kwargs):
+        pass
+
     def read(self, *args, **kwargs):
         return None
 

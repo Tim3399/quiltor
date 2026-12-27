@@ -382,8 +382,11 @@ def run_batches(
         progress.start(owner_sub, world_id, progress_id, len(groups))
     try:
         for index, group in enumerate(groups, start=1):
-            if index > 1 and should_stop is not None and should_stop():
+            if should_stop is not None and should_stop():
                 # A cancelled job starts no further group (T-330); the runner knows the error.
+                # Asked after `start`: the job's world may be gone, and its entry with it (T-705).
+                if progress_id:
+                    progress.forget(owner_sub, world_id, progress_id)
                 raise InferenceUnavailableError("cancelled")
             if run is not None and run.stopped:
                 run.skip(manuscript, group)

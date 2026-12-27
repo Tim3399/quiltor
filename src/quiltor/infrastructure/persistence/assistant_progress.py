@@ -130,6 +130,15 @@ class SQLiteAssistantProgressStore:
                 (self._clock(), owner_sub, world_id, progress_id),
             )
 
+    def forget(self, owner_sub: str, world_id: str, progress_id: str | None = None) -> None:
+        """Remove one entry, or every one of this account and world (T-705)."""
+        with self._connection() as connection:
+            connection.execute(
+                "DELETE FROM assistant_progress "
+                "WHERE owner_sub=? AND world_id=? AND progress_id=COALESCE(?, progress_id)",
+                (owner_sub, world_id, progress_id),
+            )
+
     def read(self, owner_sub: str, world_id: str, progress_id: str) -> dict[str, Any] | None:
         self._scope(owner_sub, world_id, progress_id)
         now = self._clock()
