@@ -229,7 +229,11 @@ export const assistant = {
     "To catch up on what is missing, run “Update world” for these chapters once more.",
   extractionResume: "Continue from part {part}",
   extractionResumeHint:
-    "“Continue from part {part}” keeps what was read before it. If the chapters, the world or the AI have changed since, the AI starts from the beginning.",
+    "“Continue from part {part}” keeps what was read before it. If the chapters, the world, the AI or the language have changed, the AI starts from the beginning, as it does after an update or after 7 days.",
+  extractionResumeStale:
+    "While the AI was reading, something in the manuscript, the world or the storyboard was changed. The new result no longer fits, so the earlier suggestions are back.",
+  extractionResumeFewer:
+    "This run did not finish and brought fewer suggestions than the one before. That is why the earlier suggestions are back.",
   extractionReasonTimeout: "the AI took too long",
   extractionReasonValidation: "the answer could not be read",
   extractionReasonEngine: "the AI could not be reached",

@@ -12,6 +12,7 @@ import type { AssistantEntry, AssistantSendOptions } from "./conversationTypes";
 import { assistantErrorMessage } from "./engineErrors";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import {
+  replyRefused,
   replyRestored,
   replySetAside,
   resumeOfFailure,
@@ -105,6 +106,17 @@ export function useAssistantConversation({
       persistEntries((current) =>
         current.map((entry) => {
           if (entry.id !== entryId) return entry;
+          const refused = replyRefused(entry, reply);
+          if (refused)
+            return {
+              ...replyRestored(entry),
+              resume: resume ? { ...resume, chapterIds: entry.chapterIds } : entry.resume,
+              error: t(refused),
+              requestId: undefined,
+              jobId: undefined,
+              progressId: undefined,
+              jobNotice: undefined,
+            };
           const carried = reviewCarriedOver(entry, reply);
           return {
             ...entry,
@@ -132,7 +144,7 @@ export function useAssistantConversation({
         }),
       );
     },
-    [persistEntries],
+    [persistEntries, t],
   );
 
   // Server jobs outlive the page. A persisted job id resumes polling without

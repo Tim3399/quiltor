@@ -275,7 +275,10 @@ function AssistantExchange({
               {t("planningContextNotice")}
             </div>
           )}
-          <ExtractionMissingNotice reply={reply} resume={entry.error ? undefined : resume} />
+          <ExtractionMissingNotice
+            reply={reply}
+            resume={resume && { ...resume, atError: Boolean(entry.error) }}
+          />
           <p>{resolveAssistantMessage(reply, t)}</p>
           {!!reply.clarification?.candidates.length && (
             <div className="assistant-broadscope">

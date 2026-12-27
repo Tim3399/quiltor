@@ -123,11 +123,15 @@ export function ExtractionMissingNotice({
   resume,
 }: {
   reply: AssistantReply;
-  resume?: { part: number; disabled: boolean; onResume: () => void };
+  /** `atError`: the button stands at the error above, and the words here still name it. */
+  resume?: { part: number; disabled: boolean; atError?: boolean; onResume: () => void };
 }) {
   const { t } = useI18n();
   if (reply.extraction?.complete !== false) return null;
   const missing = reply.extraction.missing ?? [];
+  const button = resume && !resume.atError && (
+    <ResumeButton part={resume.part} disabled={resume.disabled} onResume={resume.onResume} />
+  );
   const list = (items: ExtractionMissing[]) => (
     <ul>
       {items.map((item, index) => (
@@ -145,7 +149,7 @@ export function ExtractionMissingNotice({
       role="status"
       aria-live="off"
       title={t("extractionMissingTitle")}
-      action={resume && <ResumeButton {...resume} />}
+      action={button}
     >
       {missing.length > 0 && (
         <>
