@@ -75,11 +75,11 @@ export const manuscript = {
   lineHeightHelp:
     "The distance between lines as a multiple of the font size. A higher value opens up the page, and the book needs more pages.",
   textAlignmentHelp:
-    "Justified stretches the lines to both margins, except the last one of a paragraph. The gaps between words vary. Left aligned keeps the gaps even and leaves the right edge ragged.",
+    "Justified stretches the lines to both margins, except the last one of a paragraph, and the gaps between words vary. Left aligned keeps the gaps even and leaves the right edge ragged.",
   hyphenationHelp:
     "Breaks long words at the end of a line. Justified text then has fewer wide gaps between words.",
   firstLineIndentHelp:
-    "Indents the first line of a paragraph. A new paragraph is then visible without extra space. The first paragraph of a chapter follows “Indent first paragraph” under “Chapter opening”.",
+    "Indents the first line of a paragraph, so that a new one shows without extra space. The first paragraph of a chapter follows “Indent first paragraph” under “Chapter opening”.",
   firstLineIndentEmHelp: "How far the first line is indented. 1 em equals the font size.",
   paragraphSpacingEmHelp:
     "Extra space after each paragraph. At 0 paragraphs follow each other without a gap.",
