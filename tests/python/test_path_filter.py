@@ -181,6 +181,23 @@ class ConfigTests(unittest.TestCase):
         loaded = path_filter.load_config()
         self.assertIn("browser", loaded.groups)
 
+    def test_the_photos_run_every_suite_that_reads_them(self):
+        """F-414-5: the folder was the backend suite's alone before the client read it (T-414)."""
+        folder = "tests/fixtures/real-files"
+        readers = {
+            "client": "packages/client/src/modules/story-world/places/imageOrientation.test.ts",
+            "browser": "tests/design/map-image-orientation.spec.ts",
+        }
+        for group, reader in readers.items():
+            self.assertIn(folder, (REPO_ROOT / reader).read_text(encoding="utf-8"), group)
+        selected, everything = path_filter.plan(
+            path_filter.load_config(), [f"{folder}/photo-exif6.jpg"]
+        )
+        self.assertEqual(everything, [])
+        for group in ("checks", "python", *readers):
+            with self.subTest(group=group):
+                self.assertTrue(selected[group])
+
     def test_the_desktop_window_runs_for_what_it_depends_on_and_not_for_dist(self):
         """T-459 F-459-1: the book's sources select it, the built dist/ alone does not."""
         loaded = path_filter.load_config()

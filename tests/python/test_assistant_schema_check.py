@@ -509,6 +509,19 @@ class InvokeIntegrationTests(unittest.TestCase):
         with self.assertRaises(InferenceValidationError):
             self.runtime(reply(proposals=hanging))._invoke(extraction_payload())
 
+    def test_what_points_at_an_element_of_the_world_stays_when_a_create_took_its_id(self):
+        """F-414-2: without "new:" the dropped id may be the one of an element that exists."""
+        taken = {"kind": "create_element", "tempId": "oda", "element": {"name": "Oda"}}
+        presence = {"kind": "set_presence", "elementId": "oda", "placeId": "salzmarkt"}
+        relationship = _siegel_relationship("gilde", "oda", "versiegelt", "")
+        with self.assertLogs("quiltor.modules.assistant.reply_check", "WARNING"):
+            result = self.runtime(reply(proposals=[taken, presence, relationship]))._invoke(
+                extraction_payload()
+            )
+        self.assertEqual(
+            [item["kind"] for item in result["proposals"]], ["set_presence", "create_relationship"]
+        )
+
     def test_what_points_at_a_create_that_is_also_there_valid_stays(self):
         create = {"kind": "create_element", "tempId": "new:seal", "element": {"name": "Siegel"}}
         broken = {**create, "element": {"name": ""}}
