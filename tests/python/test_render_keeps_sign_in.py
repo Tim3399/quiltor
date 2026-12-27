@@ -120,7 +120,7 @@ class RenderKeepsTheWindowSignedInTests(_DesktopServer):
 
     def test_a_render_session_is_never_given_the_owners_cookie(self):
         world = self.open_window()
-        token = self.application.issue_render_token(self.identity.master_sub)
+        token = self.application.issue_render_token(self.identity.master_sub, world)
         render_jar = _Jar()
         self.ask("GET", f"/?world={world}&renderToken={token}", render_jar)
         self.assertEqual(render_jar.ages, [self.identity.render_tokens.ttl_seconds])

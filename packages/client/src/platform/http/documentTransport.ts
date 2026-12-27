@@ -3,6 +3,7 @@ import type { SaveMark, VersionedDocument, VersionedDocumentGateway } from "../a
 import { ApplicationGatewayError, SAVE_TIMEOUT_CODE } from "../application";
 import { type DecodedDocumentV1, DOCUMENT_MEDIA_TYPE_V1 } from "../contracts/v1/documentEnvelope";
 import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
+import { limitWaiting } from "./askAgain";
 import { currentMessages } from "./locale";
 import {
   currentWorldSelection,
@@ -269,7 +270,7 @@ export function createDocumentTransport<TModel extends object>(
     const body = JSON.stringify(encode(data, expected));
     const stillHere = () => on === line && isCurrentWorldSelection(state, selection);
     const limit = saveTimeout ? new AbortController() : undefined;
-    const timer = limit && setTimeout(() => limit.abort(), saveTimeout?.afterMs);
+    const stop = saveTimeout && limit && limitWaiting(saveTimeout.afterMs, () => limit.abort());
     try {
       const result = await put(body, expected, on, [], undefined, limit?.signal);
       // An answer from before another version was loaded says nothing about that one.
@@ -281,7 +282,7 @@ export function createDocumentTransport<TModel extends object>(
       if (isConflict(reason) && stillHere()) standOn(expected, newLine());
       throw reason;
     } finally {
-      clearTimeout(timer);
+      stop?.();
     }
   };
 
@@ -294,14 +295,14 @@ export function createDocumentTransport<TModel extends object>(
   const askWhetherStored = async (data: TModel, expected: number, stillHere: () => boolean) => {
     if (!saveTimeout) throw saveTimedOut();
     const question = new AbortController();
-    const timer = setTimeout(() => question.abort(), saveTimeout.clarifyMs);
+    const stop = limitWaiting(saveTimeout.clarifyMs, () => question.abort());
     let stored: VersionedDocument<TModel>;
     try {
       stored = (await read(question.signal)).versioned;
     } catch {
       throw saveTimedOut();
     } finally {
-      clearTimeout(timer);
+      stop();
     }
     if (!stillHere() || stored.revision <= expected || !saveTimeout.same(stored.document, data))
       throw saveTimedOut();
@@ -326,7 +327,7 @@ export function createDocumentTransport<TModel extends object>(
   const worldAsItIs = async (limitMs: number): Promise<WorldInfo | undefined> => {
     const { worldId } = currentWorldSelection(state);
     const question = new AbortController();
-    const timer = setTimeout(() => question.abort(), limitMs);
+    const stop = limitWaiting(limitMs, () => question.abort());
     try {
       const response = await fetchOrFail("/api/worlds", {
         cache: "no-store",
@@ -344,7 +345,7 @@ export function createDocumentTransport<TModel extends object>(
     } catch {
       return undefined;
     } finally {
-      clearTimeout(timer);
+      stop();
     }
   };
 

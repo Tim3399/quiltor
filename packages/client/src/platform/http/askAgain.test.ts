@@ -3,6 +3,14 @@ import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
 import { fetchOrFail } from "./request";
 
+type Gateway = ReturnType<typeof createHttpApplicationGateway>;
+
+const completed = {
+  id: "j1",
+  status: "completed",
+  result: { ok: true, message: "Fertig.", proposals: [], sources: [] },
+};
+
 function answer(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -13,7 +21,7 @@ function answer(status: number, body: unknown): Response {
 const forbidden = () => answer(403, { error: { code: "auth.forbidden" } });
 
 /** An export that runs until `end` is called, and every other path answered by `other`. */
-function serve(other: () => Response) {
+function serve(other: () => Response | Promise<Response>) {
   let end = () => {};
   const exported = new Promise<Response>((resolve) => {
     end = () => resolve(new Response("%PDF", { status: 200 }));
@@ -31,6 +39,74 @@ describe("a call refused while this window makes a PDF", () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  });
+
+  it("saves what was written once an export of 80 s has ended, though a save waits 60 s", async () => {
+    let refused = true;
+    const { end, gateway } = serve(() =>
+      refused ? forbidden() : answer(200, { ok: true, zeit: "12:00:00", revision: 1 }),
+    );
+    const book = gateway.documents.renderBookPdf();
+    const saved = gateway.manuscript.save({ chapters: [] });
+    saved.catch(() => {});
+    await vi.advanceTimersByTimeAsync(80_000);
+    refused = false;
+    end();
+    await book;
+    await vi.advanceTimersByTimeAsync(2000);
+    await expect(saved).resolves.toMatchObject({ revision: 1 });
+  });
+
+  it("is asked once more when the refusal arrives just after the export's own answer", async () => {
+    let refuse = () => {};
+    const held = new Promise<Response>((resolve) => {
+      refuse = () => resolve(forbidden());
+    });
+    let calls = 0;
+    const { end, gateway } = serve(() => {
+      calls += 1;
+      return calls === 1 ? held : answer(200, { ok: true });
+    });
+    const book = gateway.documents.renderBookPdf();
+    const other = fetchOrFail("/api/state");
+    end();
+    await book;
+    refuse();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await other).status).toBe(200);
+  });
+
+  it.each([
+    ["relayNext", (g: Gateway) => g.assistant.relayNext("j1", "run-1"), "idle"],
+    ["relayResume", (g: Gateway) => g.assistant.relayResume("j1", "run-1"), "ok"],
+    [
+      "relayAnswer",
+      (g: Gateway) => g.assistant.relayAnswer({ job: "j1", runner: "run-1" } as never),
+      "ok",
+    ],
+  ] as const)("asks %s again too", async (_name, call, kind) => {
+    let refused = true;
+    const engine = { kind: "cloud", grammar: false, provider: "openai" };
+    const { end, gateway } = serve(() =>
+      refused ? forbidden() : answer(200, { ok: true, engine }),
+    );
+    const book = gateway.documents.renderBookPdf();
+    const result = call(gateway);
+    await vi.advanceTimersByTimeAsync(3000);
+    refused = false;
+    end();
+    await book;
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(result).resolves.toMatchObject({ kind });
+  });
+
+  it("is not asked again for a sync, whose refusal may be the backup server's", async () => {
+    const { end, fetched, gateway } = serve(forbidden);
+    const book = gateway.documents.renderBookPdf();
+    expect((await fetchOrFail("/api/sync", { method: "POST" })).status).toBe(403);
+    expect(fetched).toHaveBeenCalledTimes(2);
+    end();
+    await book;
   });
 
   it("is asked again until the export has its answer", async () => {
@@ -90,23 +166,20 @@ describe("a call refused while this window makes a PDF", () => {
     await book;
   });
 
-  it("keeps a job that is polled through the export", async () => {
+  it("never calls a job unreachable that is polled through an export of 30 s", async () => {
     let refused = true;
     const { end, gateway } = serve(() =>
-      refused
-        ? forbidden()
-        : answer(200, {
-            ok: true,
-            job: { id: "j1", status: "completed", result: { ok: true, reply: "Fertig." } },
-          }),
+      refused ? forbidden() : answer(200, { ok: true, job: completed }),
     );
+    const waits: unknown[] = [];
     const book = gateway.documents.renderBookPdf();
-    const reply = gateway.assistant.wait("j1");
-    await vi.advanceTimersByTimeAsync(5000);
+    const reply = gateway.assistant.wait("j1", undefined, (wait) => waits.push(wait));
+    await vi.advanceTimersByTimeAsync(30_000);
     refused = false;
     end();
     await book;
     await vi.advanceTimersByTimeAsync(2000);
-    await expect(reply).resolves.toMatchObject({ reply: "Fertig." });
+    await expect(reply).resolves.toMatchObject({ message: "Fertig." });
+    expect(waits).not.toContain("unreachable");
   });
 });
