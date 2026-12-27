@@ -185,6 +185,8 @@ class AssistantJobStore(Protocol):
 
     def recover_interrupted(self) -> None: ...
 
+    def forget_world(self, owner_sub: str, world_id: str) -> list[str]: ...
+
 
 @runtime_checkable
 class AssistantInteractionLogger(Protocol):

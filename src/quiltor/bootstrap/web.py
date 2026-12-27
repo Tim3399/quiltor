@@ -95,6 +95,8 @@ class WorldRouteServices:
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
     # No default: a table of its own would exclude nobody (T-502).
     world_lifecycle: WorldLifecycleLocks = field(kw_only=True)
+    # Removes the assistant's jobs of a world that is gone for good, by owner and world (T-705).
+    forget_world_jobs: Callable[[str, str], None] = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -605,6 +607,9 @@ class WebApplication:
                 self.application.example_worlds,
                 self.active_writes,
                 world_lifecycle=self.world_lifecycle,
+                forget_world_jobs=lambda owner_sub, world_id: self.assistant_jobs.forget_world(
+                    owner_sub, world_id
+                ),
             )
         if path in {
             "/api/state",

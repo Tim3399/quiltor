@@ -645,6 +645,22 @@ class _PrivacyServer(_LiveServer):
         with patch.object(assistant_jobs, "CLAIM_RETRY_SECONDS", 0):
             self.assertIsNone(runner._claim(claim, "client"))
 
+    def scenario_assistant_world_jobs_kept(self):
+        # The queue fails while a world goes for good (T-705): the line names the world's id and
+        # the exception's type, never its text.
+        from quiltor.modules.assistant import jobs as assistant_jobs
+
+        failure = sqlite3.OperationalError(f"{CANARIES['exception']} {CANARIES['file_path']}.db")
+        runner = assistant_jobs.AssistantJobRunner(
+            MagicMock(),
+            store_factory=MagicMock(side_effect=failure),
+            interaction_logger=MagicMock(),
+            world_access=MagicMock(),
+            structured_logger=self.application.observability.logger,
+            metrics=MagicMock(),
+        )
+        runner.forget_world("someone", "a" * 32)
+
     def scenario_pdf(self):
         # A failed PDF render whose stderr quotes the render URL with its token and the
         # author's text, and the start-up warning of QUILTOR_PDF_SANDBOX=off. Only the
@@ -789,6 +805,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_backup",
         "scenario_backup_remote",
         "scenario_assistant_claim",
+        "scenario_assistant_world_jobs_kept",
         "scenario_assistant_result_discarded",
         "scenario_backup_label",
         "scenario_login_store",
