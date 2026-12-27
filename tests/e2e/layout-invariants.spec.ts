@@ -570,6 +570,11 @@ test("Timeline: the time system select gives way between 641 and 820px, whatever
       .boundingBox();
     if (!settings || !undo) throw new Error(`${width}px: a toolbar button is not rendered`);
     const gap = undo.x - (settings.x + settings.width);
+    const cut = await select
+      .locator(".ui-select-option__content")
+      .evaluate((content) => content.scrollWidth - content.clientWidth);
+    // The premise: the name asks for more than the select has, so something has to give way.
+    if (cut <= 0) messages.push(`${width}px: the name fits the select, the row proves nothing`);
     // Neither rule above sees these two: a control squeezed to nothing, one lying on another.
     if (selectWidth < 60) messages.push(`${width}px: the select is only ${selectWidth}px wide`);
     if (gap < 0) messages.push(`${width}px: the settings button lies ${-gap}px on undo`);
