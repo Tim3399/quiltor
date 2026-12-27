@@ -253,9 +253,7 @@ class BookDocumentContractTests(unittest.TestCase):
         hidden_window._wait_until_rendered(window, 1)
 
     def test_hidden_window_fails_immediately_on_pagination_error(self):
-        window = SimpleNamespace(
-            run_js=lambda _script: json.dumps({"value": {"state": "error"}})
-        )
+        window = SimpleNamespace(run_js=lambda _script: json.dumps({"value": {"state": "error"}}))
         with self.assertRaisesRegex(RuntimeError, "pagination error"):
             hidden_window._wait_until_rendered(window, 1)
 

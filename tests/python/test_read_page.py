@@ -42,7 +42,7 @@ class ReadPageTests(unittest.TestCase):
         return read_page(SimpleNamespace(run_js=_in_node), expression)
 
     def test_a_value_comes_back_as_it_is(self):
-        text = "it's \"quoted\" \\ </script> \u2028\u2029 \u00fc \U0001f600"
+        text = 'it\'s "quoted" \\ </script> \u2028\u2029 \u00fc \U0001f600'
         for value in (0, False, "", "true", 1.5, text, {"a": [1, None]}):
             with self.subTest(value=value):
                 self.assertEqual(self.read(json.dumps(value)), value)

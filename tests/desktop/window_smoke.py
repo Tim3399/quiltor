@@ -128,9 +128,9 @@ class Page:
             "}).catch(function (e) {"
             f"window.__smoke[{name}] = {{ error: String(e) }}; }}); return true; }})()"
         )
-        answer = self.wait_for(
-            f"(window.__smoke || {{}})[{name}] || null", seconds
-        ) or {"error": f"no answer within {seconds:.0f} s"}
+        answer = self.wait_for(f"(window.__smoke || {{}})[{name}] || null", seconds) or {
+            "error": f"no answer within {seconds:.0f} s"
+        }
         text = answer.pop("text", None)
         file = answer.pop("file", None)
         pages = pdf_pages(base64.b64decode(file)) if file else 0
@@ -156,9 +156,9 @@ class Page:
             f"window.__smoke[{name}] = r; }}).catch(function (e) {{"
             f"window.__smoke[{name}] = {{ error: String(e) }}; }}); return true; }})()"
         )
-        return self.wait_for(
-            f"(window.__smoke || {{}})[{name}] || null", seconds
-        ) or {"error": f"no answer within {seconds:.0f} s"}
+        return self.wait_for(f"(window.__smoke || {{}})[{name}] || null", seconds) or {
+            "error": f"no answer within {seconds:.0f} s"
+        }
 
 
 #: The identity the window's app runs with, taken from the call that builds the window's address.
