@@ -43,6 +43,7 @@ export const writing = {
     "Ein externer Grammatikdienst ist eingetragen, aber nicht freigegeben.",
   grammarIssueCount: "{count} Hinweise gefunden.",
   grammarReady: "Keine offenen Grammatikhinweise.",
+  grammarPending: "Prüfung ausstehend",
   writingAttribution: "Quellen und Lizenzen",
   writingDataMissing: "Sprachdaten sind nicht installiert.",
   writingDataInstall: "Sprachdaten installieren",
