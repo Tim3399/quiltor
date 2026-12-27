@@ -36,7 +36,7 @@ from quiltor.bootstrap.application import (
     build_writing_assistance_service,
 )
 from quiltor.bootstrap.map_image_sweeps import MapImageSweeps
-from quiltor.delivery.http.world_quota import disk_low
+from quiltor.delivery.http.world_quota import storage_low
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.inference.endpoint import DEFAULT_MODEL_NAME
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
@@ -666,7 +666,7 @@ class WebApplication:
                 self.assistant_max_open_jobs if self.identity.multi_user else None,
                 self.assistant_client_ai,
                 self.assistant_services.relay_tickets,
-                lambda: not self.syncable and disk_low(self.application.worlds.data_directory),
+                lambda: storage_low(self.syncable, self.application.worlds),
             )
         if path.startswith("/api/sync"):
             return SynchronizationRouteServices(

@@ -119,7 +119,11 @@ class PdfExportUnavailable(ApplicationNotSupported):
 
 
 class PdfRenderBusy(ApplicationUnavailable):
-    """Every one-shot token of the PDF render is taken: retry once some expire (D-667)."""
+    """No PDF can be rendered right now: retry in a minute.
+
+    The account or the server renders already, another account waits for its turn (T-550), or
+    every one-shot token is taken until some expire (D-667).
+    """
 
     code = "pdf.render_busy"
 
