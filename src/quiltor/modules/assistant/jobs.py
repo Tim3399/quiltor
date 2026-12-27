@@ -719,6 +719,53 @@ class AssistantJobRunner:
         kept.adopt()
         return kept
 
+    def _against_world(
+        self, result: dict[str, Any], payload: dict[str, Any], owner_sub: str, world_id: str
+    ) -> dict[str, Any]:
+        """The answer as it stands for the world of now: one that changed since the question
+        makes the answer's proposals stale."""
+        language = str(payload.get("language") or "de")
+        expected_checkpoint = payload.get("documentRevisions")
+        if isinstance(expected_checkpoint, dict):
+            expected_revisions = {
+                str(key): int(value)
+                for key, value in expected_checkpoint.items()
+                if isinstance(value, int)
+            }
+            current_revisions = self.world_access.revisions(owner_sub, world_id)
+            if all(
+                current_revisions.get(key) == value for key, value in expected_revisions.items()
+            ):
+                return result
+            return _stale_context_result(
+                result,
+                expected_revisions=expected_revisions,
+                current_revisions=current_revisions,
+                language=language,
+            )
+        # Compatibility for jobs queued before document checkpoints shipped.
+        expected_revision = int(payload.get("worldRevision") or 0)
+        current_revision = self.world_access.revision(owner_sub, world_id)
+        if current_revision == expected_revision:
+            return result
+        return _stale_world_result(
+            result,
+            expected_revision=expected_revision,
+            current_revision=current_revision,
+            language=language,
+        )
+
+    def _count_failed_parts(self, result: dict[str, Any]) -> None:
+        """A partial extraction is a completed job; what failed in it is counted here."""
+        for step in result.get("agentTrace") or []:
+            if isinstance(step, dict) and step.get("step") == "extraction_failures":
+                for failure in step.get("failures") or []:
+                    self.metrics.increment(
+                        "assistant_extraction_parts_failed",
+                        error=str(failure.get("error")),
+                        reason=str(failure.get("reason")),
+                    )
+
     def _execute(self, job: dict[str, Any], assistant: Any) -> None:
         started = time.monotonic()
         job_id = str(job["id"])
@@ -761,34 +808,7 @@ class AssistantJobRunner:
             result = _with_engine_step(result, engine)
             if not self.world_access.exists(owner_sub, world_id):
                 raise FileNotFoundError("The world for this assistant job no longer exists.")
-            expected_checkpoint = payload.get("documentRevisions")
-            if isinstance(expected_checkpoint, dict):
-                expected_revisions = {
-                    str(key): int(value)
-                    for key, value in expected_checkpoint.items()
-                    if isinstance(value, int)
-                }
-                current_revisions = self.world_access.revisions(owner_sub, world_id)
-                if any(
-                    current_revisions.get(key) != value for key, value in expected_revisions.items()
-                ):
-                    result = _stale_context_result(
-                        result,
-                        expected_revisions=expected_revisions,
-                        current_revisions=current_revisions,
-                        language=str(payload.get("language") or "de"),
-                    )
-            else:
-                # Compatibility for jobs queued before document checkpoints shipped.
-                expected_revision = int(payload.get("worldRevision") or 0)
-                current_revision = self.world_access.revision(owner_sub, world_id)
-                if current_revision != expected_revision:
-                    result = _stale_world_result(
-                        result,
-                        expected_revision=expected_revision,
-                        current_revision=current_revision,
-                        language=str(payload.get("language") or "de"),
-                    )
+            result = self._against_world(result, payload, owner_sub, world_id)
             interaction_id = self.interaction_logger.record(
                 question,
                 result,
@@ -809,15 +829,7 @@ class AssistantJobRunner:
                 self._discarded(job_id)
             if terminal and terminal["status"] == "completed":
                 self.metrics.increment("assistant_jobs_completed")
-                # A partial extraction is a completed job; what failed in it is counted here.
-                for step in result.get("agentTrace") or []:
-                    if isinstance(step, dict) and step.get("step") == "extraction_failures":
-                        for failure in step.get("failures") or []:
-                            self.metrics.increment(
-                                "assistant_extraction_parts_failed",
-                                error=str(failure.get("error")),
-                                reason=str(failure.get("reason")),
-                            )
+                self._count_failed_parts(result)
                 self.metrics.observe("assistant_job_duration_seconds", time.monotonic() - started)
                 self.structured_logger.event(
                     "info",
