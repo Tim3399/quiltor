@@ -253,6 +253,69 @@ describe("TextWorkspace writing aid failures", () => {
     await waitFor(() => expect(marks()).toEqual(["Hallo"]));
   });
 
+  it("keeps the grammar marks on a small screen after a style section that found nothing", async () => {
+    vi.spyOn(writingAssistanceApi, "status").mockResolvedValue({
+      ok: true,
+      installed: false,
+      stale: false,
+      version: "test",
+      grammar: {
+        supported: true,
+        unsupportedReason: "",
+        available: true,
+        installed: true,
+        running: false,
+        version: "6.6",
+        javaVersion: 17,
+        javaRequired: 17,
+        externalConfigured: false,
+        externalEnabled: false,
+        download: { url: "", checksum: "", license: "LGPL" },
+      },
+    });
+    vi.spyOn(writingAssistanceApi, "checkGrammar").mockResolvedValue({
+      ok: true,
+      locale: "de-DE",
+      issues: [
+        {
+          id: "i1",
+          from: 0,
+          to: 5,
+          ruleId: "SPELL",
+          category: "Rechtschreibung",
+          message: "Möglicher Fehler",
+          replacements: ["Hallo"],
+        },
+      ],
+    });
+    function SmallScreen() {
+      const [open, setOpen] = useState(true);
+      return (
+        <TextWorkspace
+          manuscript={{ ...manuscript, grammarMode: "automatic" }}
+          figures={figures}
+          onChange={vi.fn()}
+          focus={false}
+          onFocus={vi.fn()}
+          viewportMode="compact"
+          inspectorOpen={open}
+          onInspectorOpen={setOpen}
+        />
+      );
+    }
+    render(<SmallScreen />, { wrapper: TestProviders });
+    fireEvent.click(await screen.findByRole("radio", { name: "Schreibhilfe" }));
+    const marks = () =>
+      Array.from(document.querySelectorAll(".writing-issue"), (mark) => mark.textContent);
+    // The automatic check waits for a pause in the typing.
+    await waitFor(() => expect(marks()).toEqual(["Hallo"]), { timeout: 3000 });
+    fireEvent.click(screen.getByRole("tab", { name: "Stil" }));
+    fireEvent.click(screen.getByRole("button", { name: "Details schließen" }));
+
+    await waitFor(() => expect(screen.queryByRole("tab", { name: "Stil" })).toBeNull());
+    expect(marks()).toEqual(["Hallo"]);
+  });
+
   it("takes the style marks away with the column they belong to", async () => {
     vi.spyOn(writingAssistanceApi, "status").mockRejectedValue(new TypeError("Failed to fetch"));
     const view = renderWritingAid({
