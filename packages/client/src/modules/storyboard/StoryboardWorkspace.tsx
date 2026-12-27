@@ -459,7 +459,7 @@ function StoryboardWorkspaceInner({
       }
     }, 0);
     return () => window.clearTimeout(timer);
-  }, [currentBoardId]);
+  }, [currentBoardId, cornerFitOptions]);
 
   useEffect(() => {
     // A new request id intentionally replays navigation even when the stable target id is equal.
@@ -504,7 +504,7 @@ function StoryboardWorkspaceInner({
       });
     };
     window.setTimeout(() => center(10), 0);
-  }, [targetId, targetRequestId]);
+  }, [targetId, targetRequestId, cornerFitOptions]);
 
   const positionAtCanvasCenter = useCallback(() => {
     const bounds = canvas.current?.getBoundingClientRect();
