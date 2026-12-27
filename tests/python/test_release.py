@@ -3961,6 +3961,12 @@ class PathFilterContractTests(unittest.TestCase):
                 "run its check once",
             ),
             (
+                "a job under a condition",
+                "    runs-on: ubuntu-24.04\n",
+                "    if: github.event_name == 'pull_request'\n    runs-on: ubuntu-24.04\n",
+                "no job under a condition",
+            ),
+            (
                 "one group per branch again",
                 "github.event_name == 'pull_request' && github.ref || github.run_id",
                 "github.ref",
@@ -3999,6 +4005,11 @@ class PathFilterContractTests(unittest.TestCase):
                 "a second check that may fail",
                 "      - run: true\n        continue-on-error: true\n",
                 "run its check once",
+            ),
+            (
+                "a second job under a condition",
+                "  later:\n    if: always()\n    runs-on: ubuntu-24.04\n    steps: []\n",
+                "no job under a condition",
             ),
         ):
             with self.subTest(name=name):
@@ -5437,8 +5448,8 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "a registry push in another workflow",
                 w.validate_write_jobs_need_tests_and_gate,
                 bootstrap,
-                '          git push origin "HEAD:$TARGET_BRANCH"\n',
-                '          git push origin "HEAD:$TARGET_BRANCH"\n          docker push ghcr.io/x\n',
+                "          bash tools/ci/push-baselines.sh ",
+                "          docker push ghcr.io/x\n          bash tools/ci/push-baselines.sh ",
                 "pushes to a registry",
             ),
             # C-19

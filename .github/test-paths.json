@@ -294,6 +294,12 @@
       "reason": "Documents the backend suite reads: the architecture views, ci.md, the READMEs and THIRD-PARTY-NOTICES.md."
     },
     {
+      "name": "docs-read-by-backend",
+      "patterns": ["docs/operations/installation.md", "docs/betrieb/installation.md"],
+      "groups": ["checks", "python"],
+      "reason": "test_pdf_sandbox_profile.py compares the AppArmor profile of the two language guides."
+    },
+    {
       "name": "docs",
       "patterns": [
         "docs/**/*.md",

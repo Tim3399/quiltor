@@ -286,8 +286,8 @@ them: `llama_conformance` (`docs/architecture/local-ai-conformance.md`) and `pdf
 runner that keeps its restriction, and expects a PDF export to end in `sandbox_unavailable`
 without the profile and in a PDF with it.
 
-No job but `plan` reads `github.event_name`. `workflow_contract.py` checks both inputs (boolean,
-default true), the expression and that rule. `test_release.py` evaluates the expression from
+No job but `plan` reads `github.event_name`. `workflow_contract.py` checks `full_matrix` in both
+triggers (boolean, default true), the expression and that rule. `test_release.py` evaluates the expression from
 test.yml with GitHub's comparison rules for these cases:
 
 | Case                                  | Result  |
@@ -467,6 +467,8 @@ node tools/dev/test-shards.mjs update --suite design --os linux durations-run/br
 The same for `windows` (`browser-durations-windows-2025-*`) and `macos`
 (`browser-durations-macos-15-*`). `update` replaces that suite and system entirely, so renamed
 tests drop out, and writes the file sorted: the same reports give the same bytes.
+The design reports of these two systems exist only in a run that takes the design suite there: a
+push to main, or a manual run with `design_on_every_system`.
 `node tools/dev/test-shards.mjs plan --os <system> --slots <n> [--offset …] [--max-tests …]`
 prints the expected slot durations.
 
@@ -999,6 +1001,12 @@ stood in the queue in one night. It now starts
 - on a dispatch, always.
 
 A started run still looks first and ends after one small job when no picture is missing.
+
+**A push during the run.** The pictures take 3 to 7 minutes, and the branch may move meanwhile.
+`tools/ci/push-baselines.sh` then puts the picture commit on top of the new head and pushes again, at
+most three times and never with force. When the new commits changed one of the paths above, it stops
+without a push: that push has a run of its own, which makes the pictures. When the branch was
+rewritten, or holds another version of a picture, the job is red and asks for a dispatch.
 
 **A missing picture is noticed without this run.** `visual-baseline-reach` in Test compares the
 names in the spec with the files of every system, runs in every full matrix and on every pull
