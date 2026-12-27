@@ -9,7 +9,8 @@ import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemir
 import type { VersionDiffProjection } from "../history";
 import { normalizeMarks } from "./marks";
 import type { EntityMention, TextMark, WritingIssue } from "./model";
-import { type ReadabilityStep, readability } from "./readability";
+import { editorReadability, type ReadabilityStep } from "./readability";
+import "./readabilityForms.css";
 
 type SearchDecorationState = {
   matches: Array<{ from: number; to: number }>;
@@ -99,7 +100,7 @@ class ReadabilityBarWidget extends WidgetType {
 
   toDOM() {
     const bar = document.createElement("span");
-    bar.className = `readability-bar is-${this.step}`;
+    bar.className = `readability-bar readability-form is-${this.step}`;
     bar.setAttribute("role", "img");
     bar.setAttribute("aria-label", this.label);
     bar.title = this.label;
@@ -116,8 +117,10 @@ function drawBars(doc: Text, labels: Record<ReadabilityStep, string> | null) {
   if (!labels) return Decoration.none;
   const found: Range<Decoration>[] = [];
   let at = 0;
-  for (const text of doc.iterLines()) {
-    const read = readability.paragraph(text);
+  const lines = [...doc.iterLines()];
+  const reads = editorReadability.paragraphs(lines);
+  for (const [line, text] of lines.entries()) {
+    const read = reads[line];
     if (read) {
       found.push(Decoration.line({ class: "has-readability" }).range(at));
       found.push(

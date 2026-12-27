@@ -15,7 +15,9 @@ export const manuscript = {
   standardPages: "Standard pages",
   readability: "Readability",
   readabilityEasy: "easy to read",
-  readabilityMedium: "medium to read",
+  readabilityMedium: "a little harder",
+  readabilityNamed: "Readability: {step}",
+  readabilityLegend: "Readability at the edge",
   readabilityHard: "hard to read",
   readabilityExplained:
     "From 0 to 100, from sentence length and syllables per word: the higher, the easier. A guide while revising.",

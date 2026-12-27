@@ -74,13 +74,16 @@
 }
 .prose-editor {
   display: block;
-  width: 100%;
+  /* It clips; the room at its sides is for the readability bars beside the text, which stays
+     where it was. */
+  width: calc(100% + 2 * var(--space-14));
+  margin-inline: calc(-1 * var(--space-14));
   min-height: 65vh;
   resize: none;
   overflow: hidden;
   border: 0;
   background: var(--transparent);
-  padding: var(--space-18) 0;
+  padding: var(--space-18) var(--space-14);
   font: 400 var(--font-size-body-reading) / 1.72 var(--prose);
   letter-spacing: 0.002em;
   field-sizing: content;
@@ -174,8 +177,7 @@
 .prose-editor .cm-line {
   padding: 0;
 }
-/* How a paragraph reads, at its edge: the three steps differ in line form, not in colour, so
-   they stay apart without it and in forced colours. */
+/* How a paragraph reads, at its edge. Wider than its line, so that a pointer finds the title. */
 .prose-editor .cm-line.has-readability {
   position: relative;
 }
@@ -183,13 +185,7 @@
   position: absolute;
   inset-block: var(--space-2);
   inset-inline-start: calc(-1 * var(--space-14));
-  border-inline-start: var(--space-2) solid var(--muted);
-}
-.prose-editor .readability-bar.is-medium {
-  border-inline-start: var(--space-4) dashed var(--muted);
-}
-.prose-editor .readability-bar.is-hard {
-  border-inline-start: var(--space-6) double var(--muted);
+  width: var(--space-12);
 }
 .prose-editor .cm-placeholder {
   color: var(--muted);

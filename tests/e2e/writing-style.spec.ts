@@ -271,7 +271,11 @@ const barLooks = (page: Page) =>
           label: bar.getAttribute("title"),
           form: borderInlineStartStyle,
           colour: borderInlineStartColor,
-          seen: box.height > 0 && box.width > 0 && box.left >= 0 && box.right <= innerWidth,
+          // Painted: the page shows the bar itself at its middle. A box that an ancestor
+          // clips away has a place too, but nothing is hit there.
+          seen:
+            box.height > 0 &&
+            document.elementFromPoint(box.left + 1, box.top + box.height / 2) === bar,
         };
       }),
     );
@@ -289,12 +293,14 @@ for (const colorScheme of ["light", "dark"] as const)
       await expect(chapterText(page).locator(".readability-bar")).toHaveCount(3);
       const looks = await barLooks(page);
       expect(looks.map(({ label, form }) => [label, form])).toEqual([
-        ["leicht zu lesen", "solid"],
-        ["mittel zu lesen", "dashed"],
-        ["schwer zu lesen", "double"],
+        ["Lesbarkeit: leicht zu lesen", "solid"],
+        ["Lesbarkeit: etwas anspruchsvoller", "dashed"],
+        ["Lesbarkeit: schwer zu lesen", "double"],
       ]);
       expect(looks.every(({ seen }) => seen)).toBe(true);
       expect(looks.map(({ colour }) => colour)).not.toContain("rgba(0, 0, 0, 0)");
+      for (const bar of await chapterText(page).locator(".readability-bar").all())
+        await bar.scrollIntoViewIfNeeded();
       await testInfo.attach("bars", {
         body: await page.screenshot(),
         contentType: "image/png",
@@ -310,6 +316,7 @@ test("the readability bars stay on a screen 320 px wide", async ({ page }, testI
   await page.keyboard.press("Escape");
   await expect(chapterText(page).locator(".readability-bar")).toHaveCount(3);
   expect((await barLooks(page)).every(({ seen }) => seen)).toBe(true);
+  await testInfo.attach("bars", { body: await page.screenshot(), contentType: "image/png" });
   expect(
     await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
   ).toBeLessThanOrEqual(0);

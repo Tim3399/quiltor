@@ -16,7 +16,9 @@ export const manuscript = {
   standardPages: "Normseiten",
   readability: "Lesbarkeit",
   readabilityEasy: "leicht zu lesen",
-  readabilityMedium: "mittel zu lesen",
+  readabilityMedium: "etwas anspruchsvoller",
+  readabilityNamed: "Lesbarkeit: {step}",
+  readabilityLegend: "Lesbarkeit am Rand",
   readabilityHard: "schwer zu lesen",
   readabilityExplained:
     "Von 0 bis 100 aus Satzlänge und Silben je Wort: je höher, desto leichter. Zur Orientierung beim Überarbeiten.",

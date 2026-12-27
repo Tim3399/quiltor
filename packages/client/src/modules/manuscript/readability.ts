@@ -7,9 +7,16 @@
  */
 
 /** Fewer words than this say nothing about how a passage reads. */
-export const FEWEST_WORDS = 10;
+const FEWEST_WORDS = 10;
 
 export type ReadabilityStep = "easy" | "medium" | "hard";
+
+/** The words for each step, as keys of the catalogue. */
+export const READABILITY_WORDS = {
+  easy: "readabilityEasy",
+  medium: "readabilityMedium",
+  hard: "readabilityHard",
+} as const satisfies Record<ReadabilityStep, string>;
 
 export interface TextCounts {
   sentences: number;
@@ -26,10 +33,15 @@ export interface Readability {
 // Written with a full stop that ends no sentence.
 const ABBREVIATION =
   /(?<![\p{L}\p{N}])(?:Dr|Prof|Hr|Fr|Nr|St|Mr|Mrs|bzw|ca|usw|etc|vgl|ggf|evtl|inkl|sog|\p{L})\.(?!$)/giu;
+// A word that opens a sentence far more often than it follows a number or "usw.".
+const OPENER =
+  "(?!\\s+(?:Der|Die|Das|Er|Sie|Es|Ich|Wir|Und|Aber|Dann|Doch|Da|Nun|Ein|Eine|In|Im|Als)(?![\\p{L}]))";
+const CAN_END = /^(?:usw|etc)\./i;
+const STARTS_NO_OPENER = new RegExp(`^${OPENER}`, "u");
 // "am 3. Mai": one or two digits with a full stop are a place in a row.
-const ORDINAL = /(?<![\p{L}\p{N}.,])(\d{1,2})\.(?=\s+\p{L})/gu;
+const ORDINAL = new RegExp(`(?<![\\p{L}\\p{N}.,])(\\d{1,2})\\.${OPENER}(?=\\s+\\p{L})`, "gu");
 // An end mark, what closes a quotation, then the end or a word that does not go on in lower case.
-const SENTENCE_END = /[.!?…]+["'»«“”‘’)\]]*(?=\s*$|\s+(?![\s"'»«„“”‚‘([–—-]*\p{Ll}))/gu;
+const SENTENCE_END = /[.!?…]+["'»«“”‘’›‹)\]]*(?=\s*$|\s+(?![\s"'»«„“”‚‘›‹([–—-]*\p{Ll}))/gu;
 const WORD = /[\p{L}\p{N}]+(?:[-'’.,][\p{L}\p{N}]+)*/gu;
 const VOWELS = /aa|ee|oo|au|äu|eu|ei|ai|ie|ey|ay|[aeiouäöüyéèê]/g;
 
@@ -41,12 +53,19 @@ function syllablesOf(word: string): number {
 }
 
 /** What one paragraph holds. A paragraph without words holds no sentence either. */
-export function countParagraph(paragraph: string): TextCounts {
+export function countParagraph(text: string): TextCounts {
+  // A decomposed umlaut, as text from a PDF may carry it, would split its word.
+  const paragraph = text.normalize("NFC");
   const words = paragraph.match(WORD) ?? [];
   if (words.length === 0) return { sentences: 0, words: 0, syllables: 0 };
   const plain = paragraph
     .replace(ORDINAL, "$1")
-    .replace(ABBREVIATION, (short) => short.slice(0, -1));
+    .replace(ABBREVIATION, (short, at: number, all: string) =>
+      // "usw." before a word that opens a sentence has ended one.
+      CAN_END.test(short) && !STARTS_NO_OPENER.test(all.slice(at + short.length))
+        ? short
+        : short.slice(0, -1),
+    );
   const parts = plain.split(SENTENCE_END).filter((part) => part.match(WORD));
   return {
     sentences: Math.max(1, parts.length),
@@ -62,30 +81,29 @@ export function rate({ sentences, words, syllables }: TextCounts): Readability |
   return { value, step: value >= 60 ? "easy" : value >= 40 ? "medium" : "hard" };
 }
 
-/** Enough for a long chapter many times over; then it starts anew. */
-const KEPT_PARAGRAPHS = 20_000;
-
 /**
- * Reads paragraphs and chapters and keeps what it counted: after a key press only the paragraph
- * that changed is counted again.
+ * Reads the paragraphs of one text and keeps their counts until the next read, so after a key
+ * press only the paragraph that changed is counted again. Nothing of earlier texts stays.
  */
 export function createReadability(count: (paragraph: string) => TextCounts = countParagraph) {
-  const kept = new Map<string, TextCounts>();
-  const countsOf = (paragraph: string) => {
-    let counts = kept.get(paragraph);
-    if (!counts) {
-      if (kept.size >= KEPT_PARAGRAPHS) kept.clear();
-      counts = count(paragraph);
-      kept.set(paragraph, counts);
-    }
-    return counts;
+  let kept = new Map<string, TextCounts>();
+  const countsOf = (texts: readonly string[]) => {
+    const next = new Map<string, TextCounts>();
+    const all = texts.map((text) => {
+      const counts = next.get(text) ?? kept.get(text) ?? count(text);
+      next.set(text, counts);
+      return counts;
+    });
+    kept = next;
+    return all;
   };
   return {
-    paragraph: (text: string) => rate(countsOf(text)),
+    /** How each paragraph of a text reads. */
+    paragraphs: (texts: readonly string[]) => countsOf(texts).map(rate),
+    /** The text as a whole, short paragraphs included. */
     chapter(body: string) {
       const all = { sentences: 0, words: 0, syllables: 0 };
-      for (const paragraph of body.split("\n")) {
-        const counts = countsOf(paragraph);
+      for (const counts of countsOf(body.split("\n"))) {
         all.sentences += counts.sentences;
         all.words += counts.words;
         all.syllables += counts.syllables;
@@ -95,5 +113,6 @@ export function createReadability(count: (paragraph: string) => TextCounts = cou
   };
 }
 
-/** The one the editor and the chapter details share. */
-export const readability = createReadability();
+// One for each place that reads: a shared one would forget the other's text with every read.
+export const editorReadability = createReadability();
+export const chapterReadability = createReadability();

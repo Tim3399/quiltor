@@ -7,7 +7,7 @@ import type { TimelineMoment, TimeSystem } from "../story-world";
 import type { ChapterActionsMenuProps } from "./ChapterActionsMenu";
 import { ChapterStoryTimeFields } from "./ChapterStoryTimeFields";
 import type { Chapter } from "./model";
-import { type ReadabilityStep, readability } from "./readability";
+import { chapterReadability, READABILITY_WORDS } from "./readability";
 import { WordGoal } from "./WordGoal";
 import { chapterWords, standardPages } from "./wordCount";
 import "./ChapterInspector.css";
@@ -21,12 +21,6 @@ export interface ChapterInspectorProps {
   /** Opens the goals of the whole book. */
   onOpenWritingGoals?: () => void;
 }
-
-export const READABILITY_WORDS = {
-  easy: "readabilityEasy",
-  medium: "readabilityMedium",
-  hard: "readabilityHard",
-} as const satisfies Record<ReadabilityStep, string>;
 
 /**
  * Everything the selected chapter can be told to do.
@@ -45,7 +39,7 @@ export function ChapterInspector({
 }: ChapterInspectorProps) {
   const { t, locale } = useI18n();
   const words = chapterWords(current);
-  const read = readability.chapter(current.body);
+  const read = chapterReadability.chapter(current.body);
 
   return (
     <SidePanelBody className="chapter-inspector">

@@ -45,6 +45,7 @@ import {
   NO_SEARCH_MATCHES,
 } from "./ManuscriptEditor";
 import type { Chapter, EntityMention, TextMark, WritingIssue } from "./model";
+import { READABILITY_WORDS, type ReadabilityStep } from "./readability";
 import { SearchNavigation } from "./SearchNavigation";
 import type { ManuscriptSearchMatch } from "./search";
 import type { ChapterHistoryState } from "./useChapterHistory";
@@ -161,11 +162,12 @@ export function EditorSurface({
   const readabilityLabels = useMemo(
     () =>
       readabilityShown
-        ? {
-            easy: t("readabilityEasy"),
-            medium: t("readabilityMedium"),
-            hard: t("readabilityHard"),
-          }
+        ? (Object.fromEntries(
+            Object.entries(READABILITY_WORDS).map(([step, word]) => [
+              step,
+              t("readabilityNamed", { step: t(word) }),
+            ]),
+          ) as Record<ReadabilityStep, string>)
         : null,
     [readabilityShown, t],
   );

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { countParagraph, createReadability, rate } from "./readability";
 
-const read = (text: string) => createReadability().paragraph(text);
+const read = (text: string) => createReadability().paragraphs([text])[0];
 
 describe("readability by Flesch-Amstad", () => {
   it("matches the value worked out by hand", () => {
@@ -35,6 +35,23 @@ describe("readability by Flesch-Amstad", () => {
       "Er ging — und kam nie wieder – das war alles.",
       { sentences: 1, words: 9, syllables: 11 },
     ],
+    [
+      "inner quotation marks",
+      "›Komm her.‹ Anna ging zur Tür. ›Bleib.‹ Er blieb noch.",
+      { sentences: 4, words: 10, syllables: 11 },
+    ],
+    ["a decomposed umlaut", "U\u0308ber O\u0308l.", { sentences: 1, words: 2, syllables: 3 }],
+    [
+      "a number at a sentence's end",
+      "Er war erst 17. Die Mutter weinte.",
+      { sentences: 2, words: 7, syllables: 10 },
+    ],
+    [
+      "usw. at a sentence's end",
+      "Brot, Salz usw. Er ging.",
+      { sentences: 2, words: 5, syllables: 5 },
+    ],
+    ["usw. inside a sentence", "Brot usw. kaufte er.", { sentences: 1, words: 4, syllables: 5 }],
     ["no end mark", "Ein Satz ohne Punkt", { sentences: 1, words: 4, syllables: 5 }],
     ["a scene break", "⁂", { sentences: 0, words: 0, syllables: 0 }],
   ])("counts %s", (_case, text, counts) => {
@@ -59,7 +76,7 @@ describe("readability by Flesch-Amstad", () => {
   it("takes the chapter as a whole, short paragraphs included", () => {
     // Twice 5 words, 1 sentence, 5 syllables: 180 − 5 − 58.5 = 116.5, shown as 100.
     const reader = createReadability();
-    expect(reader.paragraph("Er ging und kam.")).toBeUndefined();
+    expect(reader.paragraphs(["Er ging und kam."])).toEqual([undefined]);
     expect(reader.chapter("Er ging und sie kam.\n\nEr ging und sie kam.")).toEqual({
       value: 100,
       step: "easy",
@@ -74,12 +91,16 @@ describe("readability by Flesch-Amstad", () => {
       (_, at) => `${"Das Wort steht hier. ".repeat(12)}Nummer ${at}.`,
     );
     expect(countParagraph(paragraphs.join("\n")).words).toBe(5000);
-    reader.chapter(paragraphs.join("\n"));
+    reader.paragraphs(paragraphs);
     expect(count).toHaveBeenCalledTimes(100);
     count.mockClear();
-    paragraphs[41] += " N";
-    reader.chapter(paragraphs.join("\n"));
-    for (const paragraph of paragraphs) reader.paragraph(paragraph);
+    const changed = [...paragraphs];
+    changed[41] += " N";
+    reader.paragraphs(changed);
+    expect(count.mock.calls).toEqual([[changed[41]]]);
+    // What an earlier key press held is gone: going back counts it again.
+    count.mockClear();
+    reader.paragraphs(paragraphs);
     expect(count.mock.calls).toEqual([[paragraphs[41]]]);
   });
 });
