@@ -33,14 +33,27 @@ _DELIVERED = "delivered"
 def event_script(origin: str, message: dict[str, Any]) -> str:
     """The script that hands a message to the page, if the window shows a page of `origin`.
 
+    A greeting waits for the page's own scripts: WebKitGTK can report a load before they have run,
+    and then nobody would hear it.
+
+    It returns `_DELIVERED` only if a request in the page still waited for the message: the page
+    says so by `preventDefault`.
+
     The check comes first and `location` cannot be replaced by a page, so another document neither
     gets the message nor learns that there was one. ASCII only (see `read_page`).
     """
     detail = json.dumps(json.dumps(message))
+    later = (
+        " if (document.readyState !== 'complete')"
+        " { window.addEventListener('load', send, { once: true }); return 'later'; }"
+        if message["kind"] == "greeting"
+        else ""
+    )
     return (
         f"(function () {{ if (location.origin !== {json.dumps(origin)}) return null;"
-        f" window.dispatchEvent(new CustomEvent({json.dumps(EVENT_NAME)}, {{ detail: {detail} }}));"
-        f" return {json.dumps(_DELIVERED)}; }})()"
+        f" var send = function () {{ return window.dispatchEvent(new CustomEvent("
+        f"{json.dumps(EVENT_NAME)}, {{ cancelable: true, detail: {detail} }})); }};{later}"
+        f" return send() ? 'unheard' : {json.dumps(_DELIVERED)}; }})()"
     )
 
 
@@ -58,7 +71,7 @@ class Delivery:
         self._over.set()
 
     def arrived_within(self, seconds: float) -> bool:
-        """Whether the app's page has it by then; a failed or a late one has not arrived."""
+        """Whether a request in the app's page took it by then; a failed or a late one did not."""
         return self._over.wait(seconds) and self.arrived
 
 
@@ -174,7 +187,7 @@ class Receiver:
 
     def _serve(self, request_id: str, request: dict[str, Any], accepted: Delivery) -> None:
         arrived = accepted.arrived_within(ACCEPTED_SECONDS)
-        # A page that was not told opens the address itself, which must not happen twice.
+        # A page that was not told or gave up opens the address itself: it must not happen twice.
         lost = request.get("operation") == BROWSER_OPEN and not arrived
         answer = not_ready(request_id) if lost else self._bridge.invoke(request)
         self._outbox.put({"kind": "answer", "id": request_id, "answer": answer})

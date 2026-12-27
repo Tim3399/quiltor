@@ -10,24 +10,28 @@ function takesText(target: Element): boolean {
   return editable !== null && editable.getAttribute("contenteditable") !== "false";
 }
 
-/** Whether a dropped file has a use here. The chapter editor inserts a text file by itself. */
-function takesFiles(target: Element): boolean {
-  return target.matches("input[type=file]") || target.closest(".cm-editor") !== null;
+/** Whether the chapter editor inserts a dropped text file here. */
+function isOpenChapter(target: Element): boolean {
+  return target.closest("[contenteditable]")?.matches(".cm-content[contenteditable=true]") ?? false;
 }
 
 function guard(event: DragEvent): void {
   const { dataTransfer, target } = event;
   if (event.defaultPrevented || !dataTransfer) return;
-  const at = target instanceof Element ? target : document.documentElement;
+  // Firefox can name the text itself as the place.
+  const place = target instanceof Text ? target.parentElement : target;
+  const at = place instanceof Element ? place : document.documentElement;
   const { types } = dataTransfer;
-  // A dragged picture of a page comes with its address as well: as a file it is refused first.
-  const refused = types.includes("Files")
-    ? !takesFiles(at)
-    : types.includes("text/uri-list") && !takesText(at);
-  if (!refused) return;
+  // A dragged picture of a page comes with its address as well: it counts as a file.
+  const files = types.includes("Files");
+  if (files) {
+    // The browser fills a file field itself, but not once the page has taken the drag.
+    if (at.matches("input[type=file]:not(:disabled)")) return;
+  } else if (!types.includes("text/uri-list") || takesText(at)) return;
   event.preventDefault();
-  // The pointer says that nothing will happen.
-  if (event.type === "dragover") dataTransfer.dropEffect = "none";
+  // An open chapter gets its `drop` only because of the line above. Elsewhere the pointer says
+  // that nothing will happen.
+  if (event.type === "dragover" && !(files && isOpenChapter(at))) dataTransfer.dropEffect = "none";
 }
 
 /**

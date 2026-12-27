@@ -9,6 +9,8 @@ from __future__ import annotations
 import contextlib
 import importlib.util
 import io
+import json
+import tempfile
 import unittest
 import zlib
 from pathlib import Path
@@ -32,6 +34,8 @@ PORT: dict[str, Any] = {
     "portLargeSeconds": 1.5,
     "portLargeSaved": SAVED,
     "portLargeBytes": 99_999_999,
+    "portOpened": [{"status": "opened"}, "https://example.org/"],
+    "portOpenedLate": [],
     "portOldKeyRefused": True,
     "portReopen": "code",
     "portSpent": 200,
@@ -42,6 +46,7 @@ PORT: dict[str, Any] = {
     "clientTextSaved": True,
     "clientHeard": ["accepted", "answer", "accepted", "answer"],
     "clientInvoked": 0,
+    "foreignRefused": 4,
     "foreignCodes": 0,
     "foreignAsked": 0,
     "foreignHeard": [],
@@ -147,13 +152,43 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
         self.assertIn("ok    E: still signed in long after the PDF", text)
 
     def test_every_result_of_the_port_is_a_check(self):
-        """T-277: a value that is missing or wrong is red, but for the time of the large save."""
+        """T-277: a value that is missing is red."""
         for name in PORT:
             with self.subTest(name=name), patch.dict(PORT):
                 del PORT[name]
                 made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3}
                 code, text = self._run("macos", {**made, "saveAfter": 200, "whoamiAfter": 200})
-                self.assertEqual(code, 0 if name == "portLargeSeconds" else 1, text)
+                self.assertEqual(code, 1, text)
+
+    def test_a_large_save_accepted_too_late_and_a_step_that_broke_off_are_red(self):
+        made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3}
+        healthy = {**made, "saveAfter": 200, "whoamiAfter": 200}
+        self.assertEqual(self._run("macos", healthy)[0], 0)
+        for wrong in ({"portLargeSeconds": 15.1}, {"broken": {"port": "silent"}}):
+            with self.subTest(wrong=wrong), patch.dict(PORT, wrong):
+                self.assertEqual(self._run("macos", healthy)[0], 1)
+
+    def test_a_step_that_cannot_go_on_ends_alone_and_is_reported_at_once(self):
+        smoke, result = self.smoke, {"whoami": 200}
+
+        def silent() -> None:
+            result["portAccepted"] = True
+            raise smoke.NotMeasured("the port sent no answer")
+
+        with tempfile.TemporaryDirectory() as folder:
+            report = Path(folder) / "report.json"
+            with patch.dict(smoke.RUNNING, {"report": report}):
+                smoke.stage("port", result, silent)
+                self.assertEqual(
+                    json.loads(report.read_text(encoding="utf-8")),
+                    {
+                        "whoami": 200,
+                        "portAccepted": True,
+                        "broken": {"port": "the port sent no answer"},
+                    },
+                )
+                smoke.stage("client", result, lambda: result.update(clientSaid=True))
+                self.assertTrue(json.loads(report.read_text(encoding="utf-8"))["clientSaid"])
 
     def test_windows_without_a_pdf_fails_on_the_pdf_and_the_session(self):
         code, text = self._run("windows", FAILED)
