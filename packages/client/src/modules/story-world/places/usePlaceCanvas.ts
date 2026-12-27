@@ -32,8 +32,6 @@ import { type PlaceFlowNode, placePosition } from "./PlaceNode";
 import {
   atMapEdge,
   createGroundNode,
-  createMeasurementPoints,
-  createMeasurePointNodes,
   createPinNodes,
   createPlaceFlowNodes,
   createPlaceMapNodes,
@@ -41,7 +39,6 @@ import {
   isExpandedMap,
   isPlaceDisplayPin,
   type LivePositions,
-  MEASURE_POINT_PREFIX,
 } from "./placeCanvasModel";
 import {
   type DragClientPoint,
@@ -50,9 +47,8 @@ import {
   placesAfterDrop,
 } from "./placeDragModel";
 import type { ImageCrop } from "./placeImageCrop";
-import { type MeasureEndpoint, scaleForPoints } from "./placeLevels";
-import { mapDistance, type ResizeGesture } from "./placeMap";
-import { createPlaceMeasurementEdges } from "./placeMeasurementGraph";
+import type { ResizeGesture } from "./placeMap";
+import { useMeasuredStretches } from "./useMeasuredStretches";
 
 export type PlaceCanvasController = {
   nodes: (PlaceFlowNode | PlaceMapFlowNode | PlaceGroundNode)[];
@@ -163,7 +159,7 @@ export function usePlaceCanvas({
   expandRequest?: { id: string; sequence: number };
   onChange: (state: FigureState) => void;
 }): PlaceCanvasController {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [zoomTier, setZoomTier] = useState<SemanticZoomTier>("detail");
   const [viewportZoom, setViewportZoom] = useState(1);
   // What a handle is being dragged to right now, so the map follows the
@@ -549,76 +545,16 @@ export function usePlaceCanvas({
     return () => window.clearTimeout(settle);
   }, [expandRequest, maps, minZoom, surface]);
 
-  const measurePointNodes = useMemo(
-    () => (measuring ? (createMeasurePointNodes(measurePoints) as PlaceFlowNode[]) : []),
-    [measuring, measurePoints],
-  );
-  const measurablePoints = useMemo(
-    () => [
-      ...createMeasurementPoints([...nodes, ...pins], laidOutMaps),
-      ...measurePoints.map((point, index) => ({
-        id: `${MEASURE_POINT_PREFIX}${index}`,
-        name: t("measurePointName"),
-        mapX: point.x,
-        mapY: point.y,
-        free: true,
-      })),
-    ],
-    [nodes, pins, laidOutMaps, measurePoints, t],
-  );
-
-  const edges = useMemo(
-    () =>
-      measuring
-        ? createPlaceMeasurementEdges({
-            points: measurablePoints,
-            selection: measureSelection,
-            nearest: measureMode === "distances",
-            // Called while the edges are built, so it reads the nodes of this render.
-            scaleFor: (from, to) => {
-              const nodes = state.nodes;
-              const endpoint = (id: string): MeasureEndpoint | undefined => {
-                if (id.startsWith(MEASURE_POINT_PREFIX)) {
-                  const point = measurePoints[Number(id.slice(MEASURE_POINT_PREFIX.length))];
-                  return point ? { point } : undefined;
-                }
-                const place = nodes.find((node) => node.id === id);
-                return place ? { place } : undefined;
-              };
-              const first = endpoint(from);
-              const second = endpoint(to);
-              // Two ends on the same laid-out map are read in that map's own
-              // units; anything else in the units of the level they are on.
-              return first && second
-                ? scaleForPoints(nodes, laidOutMaps, first, second, levelScale)
-                : levelScale;
-            },
-            t,
-            locale,
-          })
-        : [],
-    [
-      measuring,
-      measureSelection,
-      measurablePoints,
-      measurePoints,
-      measureMode,
-      laidOutMaps,
-      state.nodes,
-      levelScale,
-      t,
-      locale,
-    ],
-  );
-
-  // The stretch between the two picked ends, in flow units, for a scale taken from it.
-  const targetedLength = useMemo(() => {
-    if (measureSelection.length !== 2) return undefined;
-    const [from, to] = measureSelection.map((id) =>
-      measurablePoints.find((point) => point.id === id),
-    );
-    return from && to ? mapDistance(from, to) : undefined;
-  }, [measureSelection, measurablePoints]);
+  const { measurePointNodes, edges, targetedLength } = useMeasuredStretches({
+    measuring,
+    selection: measureSelection,
+    points: measurePoints,
+    nearest: measureMode === "distances",
+    places: state.nodes,
+    drawn: useMemo(() => [...nodes, ...pins], [nodes, pins]),
+    maps: laidOutMaps,
+    levelScale,
+  });
 
   /**
    * What framing the level is supposed to show.
