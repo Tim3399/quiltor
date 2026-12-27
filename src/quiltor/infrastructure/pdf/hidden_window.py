@@ -14,17 +14,21 @@ ever selected.
 
 from __future__ import annotations
 
+import threading
 import time
 from contextlib import contextmanager, suppress
 
 from quiltor.infrastructure.pdf.book_document import RENDER_STATE_JS, render_state
-from quiltor.infrastructure.pdf.read_page import NoAnswerError, read_page
+from quiltor.infrastructure.pdf.read_page import PageScriptError, read_page
 
 POLL_INTERVAL_SECONDS = 0.25
+#: The least a question gets, so that one asked just before the limit is not called unanswered.
+LAST_SECONDS = 1.0
+CLOSE_SECONDS = 5.0
 
 
 @contextmanager
-def printable_window(url: str, timeout: int):
+def printable_window(url: str, timeout: float):
     """Yield a hidden pywebview window showing `url`, once the book has rendered.
 
     Destroyed on the way out, including when the caller raises -- a leaked
@@ -47,12 +51,10 @@ def printable_window(url: str, timeout: int):
         _wait_until_rendered(window, timeout)
         yield window
     finally:
-        # A failing destroy must never mask the real error.
-        with suppress(Exception):
-            window.destroy()
+        _close(window)
 
 
-def _wait_until_rendered(window, timeout: int) -> None:
+def _wait_until_rendered(window, timeout: float) -> None:
     """Poll the DOM until the book is on the page.
 
     Four times a second, not as fast as possible: hammering the web view with
@@ -60,26 +62,36 @@ def _wait_until_rendered(window, timeout: int) -> None:
     enough to render -- a mistake already made once against WKWebView.
     """
     deadline = time.monotonic() + timeout
-    answered = True
-    while time.monotonic() < deadline:
-        state = "waiting"
+    cause = ""
+    while (left := deadline - time.monotonic()) > 0:
         try:
-            state = render_state(read_page(window, RENDER_STATE_JS))
-            answered = True
+            # One question may take all the time that is left: a second one beside it would only
+            # wait for the same page.
+            state = render_state(read_page(window, RENDER_STATE_JS, max(left, LAST_SECONDS)))
+        except PageScriptError as error:
+            cause = f" The page's script failed: {error}"
+        except Exception as error:  # noqa: BLE001
+            # Broad on purpose: while the page is still loading, none of it matters -- the next
+            # poll asks again. What stays that way is named below.
+            cause = f" {error}"
+        else:
             if state == "ready":
                 return
             if state == "error":
                 raise RuntimeError("The book view reported a pagination error.")
-        except NoAnswerError:
-            # Usual while the page is still loading; said below if it stays that way.
-            answered = False
-        except Exception:
-            # Broad on purpose: run_js raises whatever the platform web view raises
-            # (pywebview, WKWebView, WebView2, GTK) while the page is still loading, and
-            # none of it matters -- the next poll asks again. Only the pagination error
-            # raised above is real and is re-raised.
-            if state == "error":
-                raise
+            cause = ""
         time.sleep(POLL_INTERVAL_SECONDS)
-    silent = "" if answered else " It did not answer the last question."
-    raise RuntimeError(f"The book view was not ready after {timeout}s.{silent}")
+    raise RuntimeError(f"The book view was not ready after {timeout}s.{cause}")
+
+
+def _close(window) -> None:
+    """Destroy the window, but do not wait for good: closing waits for the window's own thread."""
+
+    def destroy() -> None:
+        # A failing destroy must never mask the real error.
+        with suppress(Exception):
+            window.destroy()
+
+    closing = threading.Thread(target=destroy, name="close-hidden-window", daemon=True)
+    closing.start()
+    closing.join(CLOSE_SECONDS)

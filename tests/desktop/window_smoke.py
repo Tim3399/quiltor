@@ -104,7 +104,8 @@ class Page:
         self.calls = 0
 
     def evaluate(self, expression: str) -> Any:
-        return read_page(self.window, expression)
+        # Longer than the product's limit: one of the scripts here hands over 100 MB.
+        return read_page(self.window, expression, 60)
 
     def wait_for(self, expression: str, seconds: float) -> Any:
         deadline = time.monotonic() + seconds

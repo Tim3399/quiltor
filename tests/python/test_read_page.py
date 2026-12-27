@@ -9,6 +9,8 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
+import time
 import unittest
 from types import SimpleNamespace
 from typing import Any
@@ -16,7 +18,12 @@ from typing import Any
 import _isolation  # noqa: F401
 
 from quiltor.infrastructure.pdf.book_document import PAPER_GEOMETRY_JS, RENDER_STATE_JS
-from quiltor.infrastructure.pdf.read_page import NoAnswerError, PageScriptError, read_page
+from quiltor.infrastructure.pdf.read_page import (
+    NoAnswerError,
+    NotLoadedError,
+    PageScriptError,
+    read_page,
+)
 
 NODE = shutil.which("node")
 RUNNER = """
@@ -68,6 +75,40 @@ class ReadPageTests(unittest.TestCase):
     def test_a_script_that_a_platform_would_cut_is_refused(self):
         with self.assertRaisesRegex(ValueError, "ASCII"):
             self.read("'\u00fc'")
+
+
+class SilentPageTests(unittest.TestCase):
+    """pywebview waits without a limit for a page whose script never ends (F-277s4-1)."""
+
+    def ask(self, loaded: bool) -> None:
+        over = threading.Event()
+        self.addCleanup(over.set)
+        page = threading.Event()
+        if loaded:
+            page.set()
+        # Ends by itself: without the limit the test is red after five seconds and does not hang.
+        window = SimpleNamespace(
+            run_js=lambda _script: over.wait(5) and None,
+            events=SimpleNamespace(before_load=page),
+        )
+        read_page(window, "1", 0.1)
+
+    def test_a_page_that_never_answers_ends_at_the_limit(self):
+        before = time.monotonic()
+        with self.assertRaises(NoAnswerError):
+            self.ask(loaded=True)
+        self.assertLess(time.monotonic() - before, 4)
+
+    def test_a_page_that_has_not_loaded_by_the_limit_is_told_apart(self):
+        with self.assertRaises(NotLoadedError):
+            self.ask(loaded=False)
+
+    def test_what_run_js_raises_is_a_page_that_did_not_load(self):
+        def run_js(_script: str) -> None:
+            raise RuntimeError("Main window failed to start")
+
+        with self.assertRaisesRegex(NotLoadedError, "did not load: Main window failed"):
+            read_page(SimpleNamespace(run_js=run_js), "1")
 
 
 if __name__ == "__main__":
