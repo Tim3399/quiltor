@@ -19,7 +19,6 @@ const filledWithoutTheAuthorsWords = [
   "installingAssistantStep",
   "installingAssistantStepPending",
   "nProposals",
-  "newChapterTitle",
   "orphanedMentionsRemoved",
   "sourcesIndexed",
   "unitsNoScale",

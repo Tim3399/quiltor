@@ -93,9 +93,8 @@ REFUSED_NAMES = (
 
 
 # One successful request per contract operation, and what it must answer. The loop over the
-# schema fails for an operation without an entry. `session.reopen` is not in this line's schema
-# (it comes with release/3.27.0, T-460); its entry is used once the schema lists it, with a
-# bridge that has an open code and the window's origin and a window that shows that origin.
+# schema fails for an operation without an entry. `session.reopen` (T-460) needs a bridge that has
+# an open code and the window's origin, and a window that shows that origin.
 SUCCESS_CASES: dict[str, dict[str, Any]] = {
     "file.save": {
         "bridge": {},
