@@ -39,3 +39,8 @@ const currentReserve = () => minimapFitReserve();
 export function useMinimapFitReserve(): number {
   return useSyncExternalStore(subscribe, currentReserve, currentReserve);
 }
+
+/** The padding of a fit: `around` the canvas, and the minimap's strip at its lower edge. */
+export function minimapFitPadding(reserve: number, around: number) {
+  return reserve ? { x: around, top: around, bottom: `${reserve}px` as const } : around;
+}

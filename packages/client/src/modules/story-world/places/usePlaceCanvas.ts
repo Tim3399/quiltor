@@ -15,6 +15,7 @@ import { useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
 import {
   type MeasuredSizes,
+  minimapFitPadding,
   NO_MEASURED_SIZES,
   rememberMeasured,
   useMinimapFitReserve,
@@ -599,7 +600,7 @@ export function usePlaceCanvas({
     () => {
       const reserve = ground && boundToGround ? 0 : minimapReserve;
       return {
-        padding: reserve ? { x: 0.12, top: 0.12, bottom: `${reserve}px` as const } : 0.12,
+        padding: minimapFitPadding(reserve, 0.12),
         maxZoom: 1,
         ...(fitTargets.length ? { nodes: fitTargets } : {}),
       };

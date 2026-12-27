@@ -4,7 +4,12 @@ import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } fro
 import { Button, EmptyState } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { useLatest } from "../../../shared/hooks/useLatest";
-import { graphRelationshipEdgeTypes, positionGraphRelationshipEdgeLabels } from "../../graph";
+import {
+  graphRelationshipEdgeTypes,
+  minimapFitPadding,
+  positionGraphRelationshipEdgeLabels,
+  useMinimapFitReserve,
+} from "../../graph";
 import { ModeBanner } from "../ModeBanner";
 import { StoryGraphCanvas } from "../StoryGraphCanvas";
 import {
@@ -97,6 +102,8 @@ export function useFigureEdgeLabels(
 // Module constants, not literals in render: React Flow keeps both in its store, and every edge
 // and every minimap node renders again when one of them is new (T-372).
 const DEFAULT_EDGE_OPTIONS = { type: "smoothstep" } as const;
+// The room React Flow leaves round a fit when nothing is asked for.
+const FIT_PADDING = 0.1;
 function figureMinimapColor(node: Node): string {
   return minimapColorForKind((node.data as FigureCardData).figure.type);
 }
@@ -124,6 +131,12 @@ export function FigureCanvas({
     if ((edge.data as { kind?: string } | undefined)?.kind !== "relationship") return;
     onSelectEdgeRef.current(edge.id);
   }, []);
+  // The first view and the dock's fit button keep the cards clear of the minimap (T-684).
+  const minimapReserve = useMinimapFitReserve();
+  const fitViewOptions = useMemo(
+    () => ({ padding: minimapFitPadding(minimapReserve, FIT_PADDING) }),
+    [minimapReserve],
+  );
   const nodesRef = useLatest(nodes);
   const pendingTouch = useRef<{
     timer: number;
@@ -235,6 +248,7 @@ export function FigureCanvas({
         connectionMode: ConnectionMode.Loose,
         connectionLineType: ConnectionLineType.SmoothStep,
         defaultEdgeOptions: DEFAULT_EDGE_OPTIONS,
+        fitViewOptions,
         onInit: controller.onInit,
         onMove: (_, viewport) => controller.onMove(viewport),
         onNodeClick: (_, node: FigureFlowNode) => onSelectNode(node.id),
