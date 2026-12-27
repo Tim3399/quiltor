@@ -45,17 +45,28 @@ class _Changes:
     def __init__(self) -> None:
         self._found: Counter[str] = Counter()
         self._open: dict[str, tuple[str, str]] = {}
+        self._layout_by: set[str] = set()
 
-    def meet(self, aspect: str, kind: str, change: ET.Element) -> None:
+    def meet(self, aspect: str, kind: str, change: ET.Element, beside: str = "") -> None:
+        """`beside` is an aspect whose open piece this change may belong to as well."""
+
         piece = (kind, change.get(f"{W}author", ""))
-        if self._open.get(aspect) != piece:
+        if self._open.get(aspect) != piece and self._open.get(beside) != piece:
             self._found[kind] += 1
         # Always the piece met last: the runs of one change then hold the same name, and no name
         # is read again for each of them.
         self._open[aspect] = piece
 
-    def end(self, aspect: str) -> None:
-        self._open.pop(aspect, None)
+    def end(self, *aspects: str) -> None:
+        for aspect in aspects:
+            self._open.pop(aspect, None)
+
+    def layout(self, notes: list[ET.Element]) -> None:
+        """The notes on the former layout of the next paragraph, by one person or by several."""
+
+        people = {note.get(f"{W}author", "") for note in notes}
+        self._found["layout"] += len(people - self._layout_by)
+        self._layout_by = people
 
     @property
     def number(self) -> int:
@@ -76,7 +87,7 @@ def accept_tracked_changes(body: ET.Element) -> int:
         if child.tag in CHANGE_ELEMENTS and not len(child):
             continue
         if child.tag == f"{W}sectPr":
-            _drop_former_look(child, changes, "section")
+            _settle_section(child, changes)
         if child.tag != f"{W}p":
             children.append(child)
             continue
@@ -157,29 +168,35 @@ def _accept_run(run: ET.Element, within: tuple[str, ET.Element] | None, changes:
         changes.end("text")
     else:
         changes.meet("text", *within)
-    if properties is None or not _drop_former_look(properties, changes, "look"):
-        changes.end("look")
+    former = _take_former_look(properties) if properties is not None else []
+    if former:
+        changes.meet("look", "look", former[0], beside="look of the mark")
+    else:
+        changes.end("look", "look of the mark")
 
 
 def _mark_goes(properties: ET.Element | None, changes: _Changes) -> bool:
     """Whether the paragraph mark was deleted or moved away; settles the paragraph's layout."""
 
     if properties is None:
-        changes.end("layout")
-        changes.end("text")
+        changes.layout([])
+        changes.end("text", "look of the mark")
         return False
     # The list belongs to the layout: entry after entry turned into a list is one piece.
     layout = [properties, *properties.findall(f"{W}numPr")]
-    if not any([_drop_former_look(part, changes, "layout") for part in layout]):
-        changes.end("layout")
+    changes.layout([note for part in layout for note in _take_former_look(part)])
     section = properties.find(f"{W}sectPr")
     if section is not None:
-        _drop_former_look(section, changes, "section")
+        _settle_section(section, changes)
     mark = properties.find(f"{W}rPr")
     if mark is None:
-        changes.end("text")
+        changes.end("text", "look of the mark")
         return False
-    _drop_former_look(mark, changes, "look")
+    former = _take_former_look(mark)
+    if former:
+        changes.meet("look of the mark", "look", former[0], beside="look")
+    else:
+        changes.end("look of the mark")
     settled = {part.tag: part for part in mark if part.tag in _REMOVED or part.tag in _KEPT}
     mark[:] = [part for part in mark if part.tag not in settled]
     # An inserted mark that somebody deleted again is gone.
@@ -191,16 +208,21 @@ def _mark_goes(properties: ET.Element | None, changes: _Changes) -> bool:
     return False
 
 
-def _drop_former_look(properties: ET.Element, changes: _Changes, aspect: str) -> bool:
-    """Drop the notes on how it looked before; a list entry notes with w:ins that it became one."""
+def _settle_section(section: ET.Element, changes: _Changes) -> None:
+    former = _take_former_look(section)
+    if former:
+        changes.meet("section", "section", former[0])
+
+
+def _take_former_look(properties: ET.Element) -> list[ET.Element]:
+    """Take out the notes on how it looked before; a list entry notes with w:ins that it became
+    one."""
 
     noted = _FORMER_LOOK | {f"{W}ins"} if properties.tag == f"{W}numPr" else _FORMER_LOOK
     former = [part for part in properties if part.tag in noted]
-    if not former:
-        return False
-    changes.meet(aspect, aspect, former[0])
-    properties[:] = [part for part in properties if part.tag not in noted]
-    return True
+    if former:
+        properties[:] = [part for part in properties if part.tag not in noted]
+    return former
 
 
 __all__ = ["CHANGE_ELEMENTS", "accept_tracked_changes", "has_unsettled_changes"]
