@@ -81,25 +81,31 @@ Measured in [run 42884579021](https://github.com/Tim3399/quiltor/actions/runs/42
 `tests/python/fixtures/llama-conformance/llama-answers-<release>.jsonl`, and
 `llama_conformance.py --release <release> --replay <file>` grades them again exactly as CI does,
 without fetching or starting anything.
+The `b12360` column and its answers were recorded in a throw-away container on linux-arm64
+(T-273), not in CI.
 
-| Case | `b10218` (the product's pin) | `b12183`    | What the server answered                                                                              | Contract code       |
-| ---- | ---------------------------- | ----------- | ----------------------------------------------------------------------------------------------------- | ------------------- |
-| C01  | pass                         | pass        | 200, `finish_reason: stop`                                                                            |                     |
-| C02  | fail, known                  | fail, known | 200 and an answer to a request without `model` (400 expected)                                         | N22                 |
-| C03  | fail, known                  | fail, known | 200 and an answer to the role `robot` (400 expected)                                                  | N23                 |
-| C17  | pass                         | pass        | 200, `finish_reason: length` after one token                                                          |                     |
-| C20  | fail, known                  | fail, known | 400 `exceed_context_size_error`, integer `code`, no `param`, `n_prompt_tokens`/`n_ctx`                | N1, N2, N3          |
-| C22  | fail, known                  | fail, known | broken JSON body refused: 400 on `b12183`, 500 `server_error` on `b10218`; integer `code`, no `param` | N1; N24 on `b10218` |
-| C39  | skip                         | skip        | 404, `/x/v1/tokenize` is not offered                                                                  |                     |
-| C40a | skip                         | skip        | 404, `/x/v1/health` is not offered                                                                    |                     |
+C01 is not deterministic: its request carries no seed and no temperature. On `b12360` it ended
+with `finish_reason: length` instead of `stop` in 2 of 5 suite runs, and in 9 of 40 identical
+requests. A run that is red only on C01 is this; C01 is not on the list of known deviations.
 
-Both releases grade **conformant with known deviations**. C20 checks the error envelope of
-the context error, and the recorded answers show N1 to N3 on both pins, so the envelope is
+| Case | `b10218`    | `b12183`    | `b12360` (the product's pin) | What the server answered                                                                              | Contract code       |
+| ---- | ----------- | ----------- | ---------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------- |
+| C01  | pass        | pass        | pass, see below              | 200, `finish_reason: stop`                                                                            |                     |
+| C02  | fail, known | fail, known | fail, known                  | 200 and an answer to a request without `model` (400 expected)                                         | N22                 |
+| C03  | fail, known | fail, known | fail, known                  | 200 and an answer to the role `robot` (400 expected)                                                  | N23                 |
+| C17  | pass        | pass        | pass                         | 200, `finish_reason: length` after one token                                                          |                     |
+| C20  | fail, known | fail, known | fail, known                  | 400 `exceed_context_size_error`, integer `code`, no `param`, `n_prompt_tokens`/`n_ctx`                | N1, N2, N3          |
+| C22  | fail, known | fail, known | fail, known                  | broken JSON body refused: 400 on `b12183`, 500 `server_error` on `b10218`; integer `code`, no `param` | N1; N24 on `b10218` |
+| C39  | skip        | skip        | skip                         | 404, `/x/v1/tokenize` is not offered                                                                  |                     |
+| C40a | skip        | skip        | skip                         | 404, `/x/v1/health` is not offered                                                                    |                     |
+
+The three releases grade **conformant with known deviations** (the recorded answers). C20 checks the error envelope of
+the context error, and the recorded answers show N1 to N3 on every pin, so the envelope is
 measured without a new run. C02 and C03 carry N22 and N23 (Orchestrator D-174): llama-server
 accepts a request without `model` and an unknown role. Neither reaches Quiltor: `engine.py`
 always sets `model`, the client only sends the roles `system` and `user`, and an answer cut off
-with `finish_reason: length` is refused by `shared/contract.py`. C22 sends a body that is no JSON. Run 43020642393 measured it: both pins refuse it in
-llama's envelope (N1), and `b10218` answers with 500 `server_error` instead of 400 (N24).
+with `finish_reason: length` is refused by `shared/contract.py`. C22 sends a body that is no JSON. Run 43020642393 measured it: `b10218` and `b12183` refuse it in
+llama's envelope (N1), and `b10218` answers with 500 `server_error` instead of 400 (N24). `b12360` answers 400 in llama's envelope (N1).
 
 A change of `LLAMA_CPP_RELEASE` needs an entry here and in the pins file; a test fails otherwise.
 
