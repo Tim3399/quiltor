@@ -10,6 +10,7 @@ import {
 import type { FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
 import { storyNodeZIndex } from "../storyNodeStacking";
 import type { FigureFlowNode } from "./FigureNode";
+import { figureDisplayLabel } from "./figureLabel";
 import {
   figureJourney,
   journeyHandles,
@@ -49,10 +50,12 @@ export function countBoardElements(nodes: readonly FigureNode[]): number {
   return nodes.filter(belongsOnFigureBoard).length;
 }
 
-export function createFigureFlowNodes(figures: FigureNode[]): FigureFlowNode[] {
+export function createFigureFlowNodes(figures: FigureNode[], t: Translate): FigureFlowNode[] {
   return figures.filter(belongsOnFigureBoard).map((figure) => ({
     id: figure.id,
     type: "story",
+    // From afar the card is a marker without a word on it: the name has to be said on its own.
+    ariaLabel: t("figureNodeLabel", { kind: figureDisplayLabel(figure, t), name: figure.name }),
     position: { x: figure.x, y: figure.y },
     zIndex: storyNodeZIndex(figure.important),
     // Only ever spelled out when it is false. A node saying it is

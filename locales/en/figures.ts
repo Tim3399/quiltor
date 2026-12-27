@@ -64,6 +64,7 @@ export const figures = {
   hideGrid: "Hide grid",
   showPaths: "Show paths",
   hidePaths: "Hide paths",
+  figureNodeLabel: "{kind}: {name}",
   figureInspectorLabel: "Character inspector",
   inspector: "Inspector",
   closeSelection: "Close selection",

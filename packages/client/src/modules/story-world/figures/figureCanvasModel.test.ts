@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { de } from "../../../../../../locales/de";
+import type { Translate } from "../../../i18n";
 import type { FigureState } from "../model";
 import {
   applyFigureNodeContext,
@@ -7,6 +9,9 @@ import {
   createFigureFlowNodes,
   createRelationshipFlowEdges,
 } from "./figureCanvasModel";
+
+const t = ((key: keyof typeof de, variables: Record<string, string> = {}) =>
+  de[key].replace(/\{(\w+)\}/g, (_, name: string) => variables[name])) as Translate;
 
 const state: FigureState = {
   nodes: [
@@ -31,7 +36,7 @@ const state: FigureState = {
 
 describe("figure canvas model", () => {
   it("keeps node persistence flags in the flow projection", () => {
-    const nodes = createFigureFlowNodes(state.nodes);
+    const nodes = createFigureFlowNodes(state.nodes, t);
 
     expect(nodes.map((node) => node.position)).toEqual([
       { x: 0, y: 0 },
@@ -118,18 +123,30 @@ describe("belongsOnFigureBoard", () => {
     edges: [],
   };
 
+  it("names every card by its kind and name, for the marker it is from afar (F-393s4-2)", () => {
+    const [mara] = createFigureFlowNodes(
+      [{ id: "mara", x: 0, y: 0, name: "Mara", type: "person", label: "Lotsin" }],
+      t,
+    );
+    expect(mara.ariaLabel).toBe("Lotsin: Mara");
+    expect(createFigureFlowNodes(world.nodes, t)[1].ariaLabel).toBe("Ort: Hafen");
+  });
+
   it("stacks a favourite above ordinary elements, whatever order they were made in", () => {
-    const nodes = createFigureFlowNodes([
-      { id: "fav", x: 0, y: 0, name: "Libelle", type: "ort", important: true },
-      { id: "later", x: 0, y: 0, name: "Später", type: "ort" },
-    ]);
+    const nodes = createFigureFlowNodes(
+      [
+        { id: "fav", x: 0, y: 0, name: "Libelle", type: "ort", important: true },
+        { id: "later", x: 0, y: 0, name: "Später", type: "ort" },
+      ],
+      t,
+    );
 
     expect(nodes.map((node) => node.zIndex)).toEqual([4, 0]);
   });
 
   it("leaves a map out, because it is the sheet and not an element of the world", () => {
     expect(belongsOnFigureBoard(world.nodes[2])).toBe(false);
-    expect(createFigureFlowNodes(world.nodes).map((node) => node.id)).toEqual(["mara", "hafen"]);
+    expect(createFigureFlowNodes(world.nodes, t).map((node) => node.id)).toEqual(["mara", "hafen"]);
   });
 
   it("leaves an ordinary place standing", () => {
@@ -137,7 +154,7 @@ describe("belongsOnFigureBoard", () => {
   });
 
   it("changes nothing in the document -- the filtering happens when drawing", () => {
-    createFigureFlowNodes(world.nodes);
+    createFigureFlowNodes(world.nodes, t);
 
     expect(world.nodes).toHaveLength(3);
   });

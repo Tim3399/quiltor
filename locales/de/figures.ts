@@ -64,6 +64,7 @@ export const figures = {
   hideGrid: "Raster ausblenden",
   showPaths: "Wege einblenden",
   hidePaths: "Wege ausblenden",
+  figureNodeLabel: "{kind}: {name}",
   figureInspectorLabel: "Figuren-Inspector",
   inspector: "Inspector",
   closeSelection: "Auswahl schließen",

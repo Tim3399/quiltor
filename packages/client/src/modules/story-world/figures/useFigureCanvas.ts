@@ -153,7 +153,7 @@ export function useFigureCanvas({
   // written from the board's own zoom (nodeZoom), so a step of the wheel inside a tier renders
   // neither a card nor the board (T-372). The tier reaches the cards through the canvas: a new
   // tier keeps these nodes, their measured sizes and the edges between them (T-393).
-  const derivedNodes = useMemo(() => createFigureFlowNodes(state.nodes), [state.nodes]);
+  const derivedNodes = useMemo(() => createFigureFlowNodes(state.nodes, t), [state.nodes, t]);
   // Read only, by the derivedNodes effect below.
   const nodeContextRef = useLatest({ timeline, activeMomentId, guestsByPlace });
   const [nodes, setFlowNodes] = useState<FigureFlowNode[]>(() =>
@@ -196,6 +196,20 @@ export function useFigureCanvas({
       else onDeselectNode();
     }
   };
+  // React Flow selects a card when its drag begins, and no click tells the workspace. A move
+  // chooses no figure, so the ring goes back to the one the inspector shows (F-393s3-1). Of
+  // several it may have taken that one out: a click with Command or Ctrl that slips a little is a
+  // drag. The inspector then goes on as after such a click (F-393s4-1).
+  const settleDragRef = useLatest((cards: number) => {
+    if (cards === 1) {
+      setFlowNodes((current) => selectOnly(current, selectedId));
+      return;
+    }
+    const ringed = nodes.filter((node) => node.selected);
+    if (!selectedId || ringed.some((node) => node.id === selectedId)) return;
+    const left = ringed.at(-1);
+    if (left) onSelectNode(left.id);
+  });
   // The timeline context is merged into the flow nodes React Flow already holds: onNodesChange
   // writes positions, dimensions and selection into `nodes`, and this update maps over those
   // current nodes. Deriving it during render would have to start from derivedNodes and lose what
@@ -384,8 +398,11 @@ export function useFigureCanvas({
         if (change.type === "position" && change.dragging === false && change.position)
           settled.set(change.id, change.position);
       }
-      if (heldArrows.current.size === 0) commitNodePositions(settled);
-      else for (const [id, position] of settled) movedMeanwhile.current.set(id, position);
+      if (heldArrows.current.size === 0) {
+        commitNodePositions(settled);
+        // A second finger on the board ends a drag here alone, without onNodeDragStop.
+        if (settled.size > 0) settleDragRef.current(settled.size);
+      } else for (const [id, position] of settled) movedMeanwhile.current.set(id, position);
     },
     [commitNodePositions],
   );
@@ -472,9 +489,8 @@ export function useFigureCanvas({
     onNodeClick,
     onNodeDragStop: (node, dragged = [node]) => {
       commitNodePositions(new Map([[node.id, node.position]]));
-      // React Flow selects a card when its drag begins, and no click tells the workspace. A move
-      // chooses no figure, so the ring goes back to the one the inspector shows (F-393s3-1).
-      if (dragged.length === 1) setFlowNodes((current) => selectOnly(current, selectedId));
+      // A drag too short to move a card is reported here alone.
+      settleDragRef.current(dragged.length);
     },
   };
 }
