@@ -272,7 +272,7 @@ const FAN_OUT = Array.from({ length: 8 }, (_, index) => ({
 function describeFanOut(api, world) {
   const { t } = api;
   const { figures } = world;
-  const node = (id, type, x, y) => ({
+  const node = (id, type, x, y, extra = {}) => ({
     id,
     x,
     y,
@@ -282,6 +282,7 @@ function describeFanOut(api, world) {
     sub: t(`el.${id}.sub`),
     accent: "ink",
     profile: { notes: t(`el.${id}.notes`), fields: [] },
+    ...extra,
   });
   figures.nodes.push(
     node("x-die-acht", "organisation", 3880, 885),
@@ -298,8 +299,9 @@ function describeFanOut(api, world) {
     })),
   );
 
-  // A place where ten people have been, enough to make its inspector scroll (T-121).
-  figures.nodes.push(node("x-hafen-gedraengt", "ort", 4640, 885));
+  // A place where ten people have been, enough to make its inspector scroll (T-121). On the map
+  // it stands between the others: far out it made every first view of the places tiny.
+  figures.nodes.push(node("x-hafen-gedraengt", "ort", 4640, 885, { mapX: 1420, mapY: 1440 }));
   const crowd = [...FAN_OUT.map((spec) => spec.id), "x-hinrik", "x-jorun"];
   figures.presence.push(
     ...crowd.map((elementId, index) => ({
