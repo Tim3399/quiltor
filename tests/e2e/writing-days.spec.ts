@@ -40,6 +40,7 @@ test("What is written today is shown last, and first with a goal of the day", as
   await page.getByRole("option", { name: /Schreibziele/ }).click();
   const goals = page.getByRole("dialog", { name: "Schreibziele", exact: true });
   await goals.getByLabel("Wörter pro Tag").fill("500");
+  await goals.getByLabel("Wörter pro Tag").press("Enter");
   await expect(goals.getByRole("progressbar", { name: "Heute geschrieben" })).toHaveAttribute(
     "aria-valuetext",
     "3 von 500 Wörtern (0 %)",

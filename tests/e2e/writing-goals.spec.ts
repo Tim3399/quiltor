@@ -48,12 +48,14 @@ test("Both goals survive a reload, when they are set and when they are taken awa
 
   const trigger = await openToolbarOverflow(page, "Manuskript", "Schreibziele");
   await bookGoal(page).fill("5");
+  await bookGoal(page).press("Enter");
   const bar = goals(page).getByRole("progressbar");
   await expect(bar).toHaveAttribute("aria-valuetext", "7 von 5 Wörtern (140 %)");
   await closeInto(page, trigger);
   await expect(words).toHaveText("7 von 5 Wörtern");
   await openDetails(page);
-  await chapterGoal(page).fill("2000");
+  await chapterGoal(page).fill("2.000");
+  await chapterGoal(page).blur();
   await expect
     .poll(() => stored(page, world.id))
     .toEqual({
@@ -65,11 +67,23 @@ test("Both goals survive a reload, when they are set and when they are taken awa
   await expect(words).toHaveText("7 von 5 Wörtern");
   await openDetails(page);
   await expect(chapterGoal(page)).toHaveValue("2000");
+  await expect(page.getByRole("progressbar", { name: "Fortschritt des Kapitels" })).toHaveAttribute(
+    "aria-valuetext",
+    "7 von 2.000 Wörtern (0 %)",
+  );
+  await chapterGoal(page).fill("3000");
+  await chapterGoal(page).press("Enter");
+  await expect.poll(() => stored(page, world.id)).toMatchObject({ chapter: 3000 });
+
+  await page.reload();
+  await openDetails(page);
+  await expect(chapterGoal(page)).toHaveValue("3000");
   await chapterGoal(page).fill("");
   const button = page.getByRole("button", { name: "Schreibziele für das Buch" });
   await button.click();
   await expect(bookGoal(page)).toHaveValue("5");
   await bookGoal(page).fill("");
+  // Closed with the cursor still in the field.
   await closeInto(page, button);
   await expect.poll(() => stored(page, world.id)).toEqual({ book: undefined, chapter: undefined });
 
@@ -77,6 +91,68 @@ test("Both goals survive a reload, when they are set and when they are taken awa
   await expect(words).toHaveText("7 Wörter gesamt");
   await openDetails(page);
   await expect(chapterGoal(page)).toHaveValue("");
+});
+
+test("Keys one after another leave the goal alone until the field is left", async ({ page }) => {
+  const world = await seedManuscriptWorld(page, "Schreibziele", {
+    ...BOOK,
+    writingGoal: { wordTarget: 80_000 },
+  });
+  const trigger = await openToolbarOverflow(page, "Manuskript", "Schreibziele");
+  const bar = goals(page).getByRole("progressbar");
+  for (const [keys, message] of [
+    ["1.5", /ganze Zahl/],
+    ["100000000", /ganze Zahl/],
+  ] as const) {
+    await bookGoal(page).fill("");
+    await bookGoal(page).pressSequentially(keys);
+    await expect(bar).toHaveAttribute("aria-valuetext", "7 von 80.000 Wörtern (0 %)");
+    await bookGoal(page).press("Enter");
+    await expect(goals(page).getByText(message)).toBeVisible();
+    await expect(bar).toHaveAttribute("aria-valuetext", "7 von 80.000 Wörtern (0 %)");
+  }
+  await bookGoal(page).fill("");
+  await bookGoal(page).pressSequentially("90.000");
+  await closeInto(page, trigger);
+  await expect.poll(() => stored(page, world.id)).toMatchObject({ book: { wordTarget: 90_000 } });
+});
+
+test("A chapter with a goal keeps its story time and its state in the list", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "The spec sets the width of the window itself.");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await seedManuscriptWorld(page, "Schreibziele", {
+    chapters: [
+      BOOK.chapters[0],
+      {
+        ...BOOK.chapters[1],
+        body: "wort ".repeat(800),
+        wordTarget: 2000,
+        // A moment the timeline does not have: its label is a long one.
+        storyTime: { startMomentId: "fort" },
+      },
+      { ...BOOK.chapters[1], id: "c3", title: "Notiz", wordTarget: 2000 },
+    ],
+  });
+  /** The parts of the row that do not show their whole text. */
+  const cut = (row: Locator) =>
+    row.evaluate((element) =>
+      [...element.querySelectorAll<HTMLElement>(".chapter-meta > *")]
+        .filter((part) => {
+          const { right } = part.getBoundingClientRect();
+          const frame = (part.parentElement as HTMLElement).getBoundingClientRect();
+          return part.scrollWidth > part.clientWidth || right > frame.right + 0.5;
+        })
+        .map((part) => part.className),
+    );
+  const short = page.getByRole("button", { name: /Notiz 3 von 2\.000 Wörtern/ });
+  await expect(short.getByText("3/2.000")).toBeVisible();
+  expect(await cut(short)).toEqual([]);
+  const full = page.getByRole("button", { name: /Beiseite 800 von 2\.000 Wörtern/ });
+  await expect(full.getByText("Zurückgestellt")).toBeVisible();
+  await expect(full.getByText("Zeitpunkt nicht mehr verfügbar")).toBeVisible();
+  expect(await cut(full)).not.toContain("chapter-set-aside");
 });
 
 test("The palette opens the goals and gives the focus back to the text", async ({ page }) => {
@@ -123,6 +199,7 @@ for (const [language, title, label] of [
       const dialog = page.getByRole("dialog", { name: title, exact: true });
       // An error is the longest text the field shows.
       await dialog.getByLabel(label).fill("10000001");
+      await dialog.getByLabel(label).press("Enter");
       await expect(dialog.getByLabel(label)).toHaveAttribute("aria-invalid", "true");
       const cut = await dialog.evaluate((element) =>
         [element, ...element.querySelectorAll<HTMLElement>("*")]

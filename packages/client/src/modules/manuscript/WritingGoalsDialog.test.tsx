@@ -26,10 +26,11 @@ function open(value: Manuscript = manuscript) {
       />
     </TestProviders>,
   );
-  const enter = (input: string) =>
-    fireEvent.change(screen.getByRole("spinbutton", { name: "Wortziel des Buches" }), {
-      target: { value: input },
-    });
+  const enter = (input: string, name = "Wortziel des Buches") => {
+    const field = screen.getByRole("textbox", { name });
+    fireEvent.change(field, { target: { value: input } });
+    fireEvent.blur(field);
+  };
   return { enter, onUpdate, change: () => onUpdate.mock.lastCall![0] };
 }
 
@@ -62,11 +63,9 @@ it("sets what was written today against the goal of a day", () => {
 });
 
 it("changes the goal of a day alone", () => {
-  const { change } = open();
-  fireEvent.change(screen.getByRole("spinbutton", { name: "Wörter pro Tag" }), {
-    target: { value: "750" },
-  });
-  expect(change()(manuscript).writingGoal).toEqual({ wordTarget: 10, dailyWords: 750 });
+  const { change, enter } = open();
+  enter("1.000", "Wörter pro Tag");
+  expect(change()(manuscript).writingGoal).toEqual({ wordTarget: 10, dailyWords: 1000 });
 });
 
 describe("the due date", () => {

@@ -57,9 +57,9 @@ describe("TextWorkspace chapter binder", () => {
       inspectorOpen: true,
     });
     const details = within(within(view.container).getByRole("complementary", { name: "Details" }));
-    fireEvent.change(details.getByRole("spinbutton", { name: "Wortziel des Kapitels" }), {
-      target: { value: "2000" },
-    });
+    const goal = details.getByRole("textbox", { name: "Wortziel des Kapitels" });
+    fireEvent.change(goal, { target: { value: "2.000" } });
+    fireEvent.blur(goal);
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
         chapters: [expect.objectContaining({ id: "c1", wordTarget: 2000 })],

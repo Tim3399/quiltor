@@ -111,6 +111,16 @@
 .chapter-words {
   flex: none;
 }
+/* With a goal the count is the longest part: it gives way before the story time. */
+.chapter-words.has-target {
+  min-width: 0;
+  flex: 0 1000 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chapter-words.has-target ~ .chapter-set-aside {
+  flex: none;
+}
 .chapter-meta {
   min-width: 0;
   display: flex;

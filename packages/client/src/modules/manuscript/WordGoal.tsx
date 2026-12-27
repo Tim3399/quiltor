@@ -1,6 +1,7 @@
-import { useState } from "react";
 import { ProgressBar, TextField } from "../../design";
 import { useI18n } from "../../i18n";
+import { useSettledEntry } from "./useSettledEntry";
+import { wholeNumber } from "./writingGoals";
 import "./WordGoal.css";
 
 interface WordGoalProps {
@@ -17,34 +18,27 @@ interface WordGoalProps {
 /** A goal in words and how far the text has come: for a chapter and for the book (T-204). */
 export function WordGoal({ label, progressLabel, target, max, words, onChange }: WordGoalProps) {
   const { t, locale } = useI18n();
-  const saved = target === undefined ? "" : String(target);
-  const [field, setField] = useState({ draft: saved, saved, valid: true });
-  // Undo, or another place that sets the same goal: the field follows.
-  if (field.saved !== saved) setField({ draft: saved, saved, valid: true });
+  const entry = useSettledEntry({
+    saved: target === undefined ? "" : String(target),
+    read: (draft) => {
+      if (!draft.trim()) return "";
+      const goal = wholeNumber(draft, locale);
+      return goal !== null && goal >= 1 && goal <= max ? String(goal) : null;
+    },
+    onSettle: (goal) => onChange(goal ? Number(goal) : undefined),
+  });
 
   return (
     <div className="word-goal">
       <TextField
         label={label}
-        type="number"
         inputMode="numeric"
-        min={1}
-        max={max}
-        step={1}
-        value={field.draft}
-        error={field.valid ? undefined : t("wordGoalRange", { max: max.toLocaleString(locale) })}
-        onChange={({ target: input }) => {
-          const next = Number(input.value);
-          // An entry that is no number reads as empty; it must not take the goal away.
-          const empty = input.value === "" && !input.validity.badInput;
-          const valid = empty || (Number.isInteger(next) && next >= 1 && next <= max);
-          setField({
-            draft: input.value,
-            saved: valid ? (empty ? "" : String(next)) : saved,
-            valid,
-          });
-          if (valid) onChange(empty ? undefined : next);
-        }}
+        autoComplete="off"
+        value={entry.draft}
+        error={entry.refused ? t("wordGoalRange", { max: max.toLocaleString(locale) }) : undefined}
+        onChange={(event) => entry.onDraft(event.target.value)}
+        onBlur={entry.onBlur}
+        onKeyDown={entry.onKeyDown}
       />
       {target !== undefined && (
         <ProgressBar

@@ -50,6 +50,28 @@ describe("ChapterTree", () => {
     );
     expect(screen.getByRole("button", { name: /Opening 2 von 2\.000 Wörtern/ })).toBeVisible();
     expect(screen.getByRole("button", { name: /Arrival 1 Wörter/ })).toBeVisible();
+    expect(screen.getByText("2/2.000")).toBeVisible();
+  });
+
+  it("writes every count of the list the same way", () => {
+    const long = { ...manuscript.chapters[0], body: "wort ".repeat(1234) };
+    render(
+      <TestProviders>
+        <ChapterTree
+          manuscript={{
+            ...manuscript,
+            chapters: [long, { ...long, id: "chapter-2", title: "Arrival", wordTarget: 2000 }],
+          }}
+          structure={structure}
+          viewportMode="wide"
+          onClose={vi.fn()}
+          onSelect={vi.fn()}
+          onStructureChange={vi.fn()}
+        />
+      </TestProviders>,
+    );
+    expect(screen.getByRole("button", { name: /Opening 1\.234 Wörter/ })).toBeVisible();
+    expect(screen.getByText("1.234/2.000")).toBeVisible();
   });
 
   it("owns folder disclosure and row selection independently from the binder shell", () => {
