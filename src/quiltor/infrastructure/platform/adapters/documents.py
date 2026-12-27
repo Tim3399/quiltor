@@ -131,7 +131,7 @@ def _own_link_target(path: str) -> str:
         status = os.fstat(held)
         shared = status.st_mode & 0o022 and not status.st_mode & stat.S_ISVTX
         if shared or status.st_uid not in (_this_account(), 0):
-            raise PermissionError(errno.EPERM, "Another account may replace the link", path)
+            raise PermissionError("Another account may replace the link")
         # Again, now that only this account and root can have put it there.
         _require_own_link(os.stat(name, dir_fd=held, follow_symlinks=False), path)
         return os.readlink(name, dir_fd=held)
@@ -141,7 +141,7 @@ def _own_link_target(path: str) -> str:
 
 def _require_own_link(status: os.stat_result, path: str) -> None:
     if not stat.S_ISLNK(status.st_mode) or status.st_uid != _this_account():
-        raise PermissionError(errno.EPERM, "The link belongs to another account", path)
+        raise PermissionError("The link belongs to another account")
 
 
 def _this_account() -> int | None:

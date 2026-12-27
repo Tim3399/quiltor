@@ -226,7 +226,7 @@ class GrammarRouteTests(unittest.TestCase):
             def send_api_error(self, status, *, error_code, retryable=None):
                 sent.append(error_code)
 
-        def check(language, text, words):
+        def check(language, text, words, groups_off):
             raise JavaMissing(params={"required": 17})
 
         app = SimpleNamespace(writing_assistance=SimpleNamespace(check=check))
