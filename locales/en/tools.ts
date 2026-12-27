@@ -39,7 +39,7 @@ export const tools = {
   syncTargetWithout: "Everything keeps working without sync; projects can also be moved by export.",
   cloudLastSync: "Last confirmed synchronization",
   cloudStorage: "Cloud storage",
-  cloudUsedBytes: "{used} bytes used",
+  cloudUsedBytes: "{used} {used|byte|bytes} used",
   cloudNoQuotaSpecified: "No storage limit reported",
   cloudReadOnly:
     "This cloud account is read-only. You can retrieve existing versions; new uploads are blocked. Your local work remains fully available.",

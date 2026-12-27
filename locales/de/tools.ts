@@ -41,7 +41,7 @@ export const tools = {
     "Ohne Abgleich bleibt alles nutzbar; Projekte lassen sich auch per Export übertragen.",
   cloudLastSync: "Letzter bestätigter Abgleich",
   cloudStorage: "Cloud-Speicher",
-  cloudUsedBytes: "{used} Bytes belegt",
+  cloudUsedBytes: "{used} {used|Byte|Bytes} belegt",
   cloudNoQuotaSpecified: "Keine Speichergrenze mitgeteilt",
   cloudReadOnly:
     "Dieses Cloud-Konto ist nur lesbar. Du kannst vorhandene Stände abrufen; neue Uploads sind gesperrt. Deine lokale Arbeit bleibt uneingeschränkt nutzbar.",

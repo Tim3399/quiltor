@@ -410,7 +410,11 @@ function AssistantExchange({
                     disabled={sending || unsendable}
                     onClick={() => onRunBatch(entry.id)}
                   >
-                    {t("readAllChaptersInParts")}
+                    {t(
+                      reply.broadScope.chapterCount === 1
+                        ? "readOneChapterInParts"
+                        : "readAllChaptersInParts",
+                    )}
                   </Button>
                 </div>
               </div>
