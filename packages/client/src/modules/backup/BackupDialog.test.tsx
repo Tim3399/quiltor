@@ -191,6 +191,27 @@ describe("BackupDialog", () => {
     expect(screen.queryByText(/Clipboard access/)).not.toBeInTheDocument();
   });
 
+  it("shows no paths and offers none to copy where a hosted server names none (T-693)", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({ ok: true, backups: [] });
+    vi.spyOn(quiltorClient.application.backup, "location").mockResolvedValue({
+      ok: true,
+      storage: {
+        databasePath: "",
+        backupDirectory: "",
+        lastSuccessfulBackup: null,
+        scope: "application-host",
+        canOpenFolder: false,
+      },
+    });
+    renderDialog();
+
+    fireEvent.click(await screen.findByText("Speicherort der Sicherungen"));
+    expect(screen.getByText("Letzte erfolgreiche Sicherung")).toBeVisible();
+    expect(screen.queryByText("Datenbankdatei")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sicherungsordner")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pfad kopieren" })).not.toBeInTheDocument();
+  });
+
   it("keeps the storage location closed until asked for", async () => {
     vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({ ok: true, backups: [] });
     renderDialog();

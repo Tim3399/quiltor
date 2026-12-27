@@ -218,18 +218,20 @@ export function BackupDialog({
           <Disclosure className="backup-storage" summary={t("backupStorageTitle")}>
             <p>{t("backupStorageScope")}</p>
             <dl>
-              <div>
-                <dt>{t("backupDatabasePath")}</dt>
-                <dd>
-                  <code>{storage.databasePath}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>{t("backupDirectory")}</dt>
-                <dd>
-                  <code>{storage.backupDirectory}</code>
-                </dd>
-              </div>
+              {[
+                [t("backupDatabasePath"), storage.databasePath],
+                [t("backupDirectory"), storage.backupDirectory],
+              ].map(
+                ([name, path]) =>
+                  path && (
+                    <div key={name}>
+                      <dt>{name}</dt>
+                      <dd>
+                        <code>{path}</code>
+                      </dd>
+                    </div>
+                  ),
+              )}
               <div>
                 <dt>{t("backupLastSuccessful")}</dt>
                 <dd>
@@ -239,14 +241,18 @@ export function BackupDialog({
                 </dd>
               </div>
             </dl>
-            <Button
-              appearance="secondary"
-              size="compact"
-              icon={<Copy />}
-              onClick={() => void copyPath(storage.backupDirectory)}
-            >
-              {copiedPath === storage.backupDirectory ? t("backupPathCopied") : t("backupCopyPath")}
-            </Button>
+            {storage.backupDirectory && (
+              <Button
+                appearance="secondary"
+                size="compact"
+                icon={<Copy />}
+                onClick={() => void copyPath(storage.backupDirectory)}
+              >
+                {copiedPath === storage.backupDirectory
+                  ? t("backupPathCopied")
+                  : t("backupCopyPath")}
+              </Button>
+            )}
           </Disclosure>
         )}
         <div className="utility-split backup-browser">

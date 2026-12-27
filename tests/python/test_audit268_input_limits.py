@@ -295,6 +295,8 @@ class ThreadLimitTests(HostedHarness):
             httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         return httpd, serve(httpd)
 
+    # The waiting connection keeps its thread here: test_request_limits.py covers the rest.
+    @patch.object(server, "MIN_REQUEST_WAIT_SECONDS", 60)
     def test_a_full_handler_pool_answers_503_with_retry_after(self) -> None:
         httpd, stop_server = self._second_server(1)
         port = httpd.server_address[1]
