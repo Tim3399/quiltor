@@ -67,6 +67,7 @@ import { DraftListDialog } from "./workspace/DraftListDialog";
 import { DraftOfferDialog } from "./workspace/DraftOfferDialog";
 import { DraftsNotice } from "./workspace/DraftsNotice";
 import {
+  byFamily,
   DOCUMENT_FAMILIES,
   type DocumentFamily,
   documentGateway,
@@ -164,11 +165,7 @@ export function App() {
   const replaceRequestTaken = useCallback(() => setReplaceRequest(0), []);
   const [projectExportOpen, setProjectExportOpen] = useState(false);
   const [gettingStartedOpen, setGettingStartedOpen] = useState(false);
-  const [mirrorWarnings, setMirrorWarnings] = useState<Record<DocumentFamily, boolean>>({
-    manuscript: false,
-    figures: false,
-    storyboards: false,
-  });
+  const [mirrorWarnings, setMirrorWarnings] = useState(() => byFamily(() => false));
   // The world selection the documents in the histories belong to; null once they were released.
   const documentsBinding = useRef<WorldBinding | null>(null);
   // Which load the workspace shows; the editor stays unmounted until it is "loaded".
@@ -255,11 +252,9 @@ export function App() {
         if (!open || !loadedManuscript.chapters.some((chapter) => chapter.id === open))
           setCurrentChapterId(loadedManuscript.chapters[0]?.id || "");
       }
-      setMirrorWarnings((current) => ({
-        manuscript: held.includes("manuscript") && current.manuscript,
-        figures: held.includes("figures") && current.figures,
-        storyboards: held.includes("storyboards") && current.storyboards,
-      }));
+      setMirrorWarnings((current) =>
+        byFamily((family) => held.includes(family) && current[family]),
+      );
       pendingLoadsRef.current = held;
       setPendingLoadsState(held);
       if (held.length > 0) {
@@ -310,11 +305,7 @@ export function App() {
     [],
   );
   // Which families hold unsaved work, as the drafts need it before the save hooks below exist.
-  const [unsavedFamilies, setUnsavedFamilies] = useState({
-    manuscript: false,
-    figures: false,
-    storyboards: false,
-  });
+  const [unsavedFamilies, setUnsavedFamilies] = useState(() => byFamily(() => false));
   const drafts = useDrafts({
     holder: shell.holder ?? null,
     worldId: session.world?.id,
@@ -491,25 +482,25 @@ export function App() {
     undefined,
     drafts.options.storyboards,
   );
-  const { isDirty: isManuscriptDirty, discard: discardManuscript } = manuscriptSave;
-  const { isDirty: isFiguresDirty, discard: discardFigures } = figureSave;
-  const { isDirty: isStoryboardsDirty, discard: discardStoryboards } = storyboardSave;
   const saveByFamily = {
     manuscript: manuscriptSave,
     figures: figureSave,
     storyboards: storyboardSave,
   };
-  const saves = [manuscriptSave, figureSave, storyboardSave];
-  const connectionLost = useConnectionLost(saves);
+  // Read only, by callbacks that run after the render: the save functions change with the session.
+  const saveByFamilyRef = useLatest(saveByFamily);
+  const allSaves = DOCUMENT_FAMILIES.map((family) => saveByFamily[family]);
+  const connectionLost = useConnectionLost(allSaves);
   // Only the manuscript save has a limit and a hint (D-F-R2-5).
   const slowSave = useSlowSave(manuscriptRequest, manuscriptSave.phase, manuscriptSave.failure);
   // Leaving the world or signing out that did not happen, until it is dismissed, tried again,
   // or no longer true because everything got saved.
   const [blockedAction, setBlockedAction] = useState<BlockedAction | null>(null);
-  if (blockedAction && blockedAction !== "logoutFailed" && allSaved(saves)) setBlockedAction(null);
+  if (blockedAction && blockedAction !== "logoutFailed" && allSaved(allSaves))
+    setBlockedAction(null);
   // The server has ended the session, but text typed meanwhile is still unsaved here (F-425-1).
   const [endedSession, setEndedSession] = useState<IdentityLogoutResult | null>(null);
-  if (endedSession && allSaved(saves)) setEndedSession(null);
+  if (endedSession && allSaved(allSaves)) setEndedSession(null);
   const shownFamily: DocumentFamily =
     workspace.workspace === "text"
       ? "manuscript"
@@ -624,11 +615,7 @@ export function App() {
   );
 
   const busyPhases = new Set(["dirty", "saving", "error"]);
-  const unsavedNow = {
-    manuscript: busyPhases.has(manuscriptSave.phase),
-    figures: busyPhases.has(figureSave.phase),
-    storyboards: busyPhases.has(storyboardSave.phase),
-  };
+  const unsavedNow = byFamily((family) => busyPhases.has(saveByFamily[family].phase));
   if (DOCUMENT_FAMILIES.some((family) => unsavedNow[family] !== unsavedFamilies[family]))
     setUnsavedFamilies(unsavedNow);
   const unsavedList = DOCUMENT_FAMILIES.filter((family) => unsavedNow[family]);
@@ -776,39 +763,32 @@ export function App() {
   }
   const { today, ...todayWords } = useTodayWords(manuscript, session.world?.id);
   const flushAll = useCallback(async () => {
+    const saves = () => Object.values(saveByFamilyRef.current);
     do {
-      await Promise.all([manuscriptSave.flush(), figureSave.flush(), storyboardSave.flush()]);
+      await Promise.all(saves().map((save) => save.flush()));
       // A stream that finished first may have changed while another one was still saving.
-    } while (manuscriptSave.isDirty() || figureSave.isDirty() || storyboardSave.isDirty());
-  }, [
-    manuscriptSave.flush,
-    manuscriptSave.isDirty,
-    figureSave.flush,
-    figureSave.isDirty,
-    storyboardSave.flush,
-    storyboardSave.isDirty,
-  ]);
+    } while (saves().some((save) => save.isDirty()));
+  }, []);
   // Unbind the documents from their world, so nothing that happens to them later is saved.
   // `force` is for a world the server has just replaced; the documents stay on screen then.
   const releaseDocuments = useCallback(
     ({ clear, force = false }: { clear: boolean; force?: boolean }): boolean => {
       const worldId = documentsBinding.current?.worldId ?? null;
+      const saves = Object.values(saveByFamilyRef.current);
       if (force) {
         // The server already holds other documents; unbind before anything else can run.
         documentsBinding.current = null;
-        discardManuscript({ onScreen: true });
-        discardFigures({ onScreen: true });
-        discardStoryboards({ onScreen: true });
+        for (const save of saves) save.discard({ onScreen: true });
         return true;
       }
-      if (isManuscriptDirty() || isFiguresDirty() || isStoryboardsDirty()) {
+      if (saves.some((save) => save.isDirty())) {
         console.warn("[quiltor] release refused: unsaved changes", {
           worldId,
           at: new Date().toISOString(),
         });
         return false;
       }
-      if (!(discardManuscript() && discardFigures() && discardStoryboards())) {
+      if (!saves.every((save) => save.discard())) {
         console.warn("[quiltor] release refused: a save is still running", {
           worldId,
           at: new Date().toISOString(),
@@ -825,18 +805,7 @@ export function App() {
       }
       return true;
     },
-    [
-      discardFigures,
-      discardManuscript,
-      discardStoryboards,
-      figureHistory.clear,
-      isFiguresDirty,
-      isManuscriptDirty,
-      isStoryboardsDirty,
-      manuscriptHistory.clear,
-      setPendingLoads,
-      storyboardHistory.clear,
-    ],
+    [figureHistory.clear, manuscriptHistory.clear, setPendingLoads, storyboardHistory.clear],
   );
   // After a restore or sync without a confirmation (T-447).
   const outcome = useOutcome({
@@ -913,19 +882,16 @@ export function App() {
     leaveWorld();
     await session.openExample(locale);
   }, [leaveWorld, locale, releaseDocuments, session.openExample, session.previewExpired]);
-  const unsavedDocuments = useCallback(
-    () =>
-      (
-        [
-          ["manuscript", isManuscriptDirty, latestManuscriptRef],
-          ["figures", isFiguresDirty, latestFiguresRef],
-          ["storyboards", isStoryboardsDirty, latestStoryboardsRef],
-        ] as const
-      )
-        .filter(([, isDirty]) => isDirty())
-        .map(([family, , latest]) => [family, latest.current] as const),
-    [isFiguresDirty, isManuscriptDirty, isStoryboardsDirty],
-  );
+  const unsavedDocuments = useCallback(() => {
+    const latest = {
+      manuscript: latestManuscriptRef.current,
+      figures: latestFiguresRef.current,
+      storyboards: latestStoryboardsRef.current,
+    };
+    return DOCUMENT_FAMILIES.filter((family) => saveByFamilyRef.current[family].isDirty()).map(
+      (family) => [family, latest[family]] as const,
+    );
+  }, []);
   // The author deleted a draft, or another tab let go of one: there may be room now (F-427-1).
   const { retry: retryKeeping } = drafts;
   const retryDrafts = useCallback(
