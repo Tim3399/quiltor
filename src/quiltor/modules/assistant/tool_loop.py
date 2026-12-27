@@ -251,7 +251,7 @@ def _answer_only(
     repairs = 0
     while True:
         prompt_tokens = _prompt_tokens(messages, count_tokens)
-        available = RUNTIME_CONFIG.context_tokens - prompt_tokens - RUNTIME_CONFIG.template_reserve
+        available = output_headroom(prompt_tokens)
         if available < RUNTIME_CONFIG.minimum_output_tokens:
             return _failure("tool_context_limit", messages, trace, prompt_tokens, 0, 0, 0)
         response_format = json_schema_format(reply)
@@ -340,6 +340,11 @@ def run_tool_loop(
     result_chars = 0
     result_tokens = 0
 
+    def fail(reason: str) -> ToolLoopResult:
+        return _failure(
+            reason, messages, trace, prompt_tokens, tool_rounds, tool_calls, result_tokens
+        )
+
     def finish_with_final() -> None:
         # Rounds or read budget used up: ask once more, allowing only an answer (5 b, c).
         nonlocal final_only, schema
@@ -367,28 +372,12 @@ def run_tool_loop(
 
     while True:
         prompt_tokens = _prompt_tokens(messages, count_tokens)
-        if (
-            RUNTIME_CONFIG.context_tokens - prompt_tokens - RUNTIME_CONFIG.template_reserve
-            < RUNTIME_CONFIG.minimum_output_tokens
-        ):
-            return _failure(
-                "tool_context_limit",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
-        available_output_tokens = (
-            RUNTIME_CONFIG.context_tokens - prompt_tokens - RUNTIME_CONFIG.template_reserve
-        )
+        available_output_tokens = output_headroom(prompt_tokens)
+        if available_output_tokens < RUNTIME_CONFIG.minimum_output_tokens:
+            return fail("tool_context_limit")
         step_payload = {
             **payload,
-            "max_tokens": min(
-                int(payload.get("max_tokens") or RUNTIME_CONFIG.base_output_tokens),
-                available_output_tokens,
-            ),
+            "max_tokens": min(answer_reserve, available_output_tokens),
             "messages": messages,
             "response_format": json_schema_format(schema, "quiltor_read_tool_step"),
         }
@@ -410,29 +399,13 @@ def run_tool_loop(
         }:
             if second_chance():
                 continue
-            return _failure(
-                "invalid_tool_step",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
+            return fail("invalid_tool_step")
 
         if raw_step["action"] == "final":
             if set(raw_step) != {"action", "final"} or not isinstance(raw_step.get("final"), dict):
                 if second_chance():
                     continue
-                return _failure(
-                    "invalid_final_step",
-                    messages,
-                    trace,
-                    prompt_tokens,
-                    tool_rounds,
-                    tool_calls,
-                    result_tokens,
-                )
+                return fail("invalid_final_step")
             trace.append(
                 {
                     "step": "tool_loop",
@@ -457,35 +430,11 @@ def run_tool_loop(
         if set(raw_step) != {"action", "toolCalls"} or calls is None:
             if second_chance():
                 continue
-            return _failure(
-                "invalid_tool_calls",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
+            return fail("invalid_tool_calls")
         if tool_rounds >= MAX_TOOL_ROUNDS:
-            return _failure(
-                "tool_round_limit",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
+            return fail("tool_round_limit")
         if tool_calls + len(calls) > MAX_TOOL_CALLS:
-            return _failure(
-                "tool_call_limit",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
+            return fail("tool_call_limit")
 
         tool_rounds += 1
         tool_calls += len(calls)
@@ -516,27 +465,11 @@ def run_tool_loop(
         except Exception:  # noqa: BLE001
             for entry in attempt_entries:
                 entry["status"] = "execution_error"
-            return _failure(
-                "tool_execution_error",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
+            return fail("tool_execution_error")
         if len(envelopes) != len(calls):
             for entry in attempt_entries:
                 entry["status"] = "invalid_results"
-            return _failure(
-                "invalid_tool_results",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
+            return fail("invalid_tool_results")
         for index, (call, envelope) in enumerate(zip(calls, envelopes, strict=False)):
             if (
                 not isinstance(envelope, dict)
@@ -549,15 +482,7 @@ def run_tool_loop(
                 for entry in attempt_entries:
                     entry["status"] = "batch_rejected"
                 attempt_entries[index]["status"] = "rejected"
-                return _failure(
-                    "tool_execution_rejected",
-                    messages,
-                    trace,
-                    prompt_tokens,
-                    tool_rounds,
-                    tool_calls,
-                    result_tokens,
-                )
+                return fail("tool_execution_rejected")
 
         try:
             envelopes = tuple(_for_model(item) for item in envelopes)
@@ -565,15 +490,7 @@ def run_tool_loop(
         except (TypeError, ValueError):
             for entry in attempt_entries:
                 entry["status"] = "invalid_results"
-            return _failure(
-                "invalid_tool_results",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
+            return fail("invalid_tool_results")
 
         # Before the round is appended it must leave the answer its room (5 a): the largest
         # successful result becomes result_too_large until the round fits. The step message is
@@ -602,15 +519,7 @@ def run_tool_loop(
         if result_chars > MAX_TOOL_RESULT_CHARS or result_tokens > MAX_TOOL_RESULT_TOKENS:
             for entry in attempt_entries:
                 entry["status"] = "result_limit"
-            return _failure(
-                "tool_result_limit",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
+            return fail("tool_result_limit")
 
         for entry, envelope, serialized_envelope in zip(
             attempt_entries, envelopes, serialized_envelopes, strict=False
