@@ -20,7 +20,7 @@ from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
-from quiltor.hosts.desktop import app
+from quiltor.hosts.desktop import app, web_view
 from quiltor.hosts.desktop.bridge import (
     BRIDGE_VERSION,
     BROWSER_OPEN,
@@ -85,8 +85,77 @@ class PywebviewDownloadTests(unittest.TestCase):
         self.assertTrue(webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"])
         self.assertEqual(len(webview.settings), 3)
 
+    def test_a_local_file_in_the_window_reads_no_other(self):
+        """F-277s10-2: pywebview's default would let it."""
+        webview = SimpleNamespace(settings={"ALLOW_FILE_URLS": True})
+        app.keep_local_files_closed(webview)
+        self.assertEqual(webview.settings, {"ALLOW_FILE_URLS": False})
+
+    def test_main_sets_both_before_the_window_is_made(self):
+        calls = [
+            ast.unparse(node.func)
+            for node in sorted(
+                (node for node in ast.walk(_main_function()) if isinstance(node, ast.Call)),
+                key=lambda node: node.lineno,
+            )
+        ]
+        made = calls.index("create_bridged_window")
+        self.assertLess(calls.index("keep_pywebview_downloads_off"), made)
+        self.assertLess(calls.index("keep_local_files_closed"), made)
+        # Nothing has started yet when the author learns that there is no window.
+        self.assertLess(calls.index("offer_missing_web_view"), calls.index("_start_server"))
+
+
+class _Webview:
+    """pywebview as far as the choice of its web view goes: made on the first use of `screens`."""
+
+    def __init__(self, choice: str) -> None:
+        self.renderer: str | None = None
+        self._choice = choice
+
+    @property
+    def screens(self) -> list[Any]:
+        self.renderer = self._choice
+        return []
+
+
+class MissingWebViewTests(unittest.TestCase):
+    """F-277s10-1: a clear message instead of an empty window, with the way to WebView2."""
+
+    def offered(self, renderer: str, *, ok: bool = True, windows: bool = True):
+        with (
+            patch.object(system, "WEB_VIEW_CAN_BE_MISSING", windows),
+            patch.object(system, "ask_author", return_value=ok) as ask,
+            patch.object(web_view.webbrowser, "open") as browser,
+        ):
+            return web_view.offer_missing_web_view(_Webview(renderer)), ask, browser
+
+    def test_windows_without_webview2_offers_the_download(self):
+        missing, ask, browser = self.offered("mshtml")
+        self.assertTrue(missing)
+        ask.assert_called_once_with("Quiltor", web_view.MISSING_WEB_VIEW)
+        browser.assert_called_once_with(web_view.DOWNLOAD_PAGE)
+
+    def test_cancel_opens_no_page_and_still_no_window(self):
+        missing, _, browser = self.offered("mshtml", ok=False)
+        self.assertTrue(missing)
+        browser.assert_not_called()
+
+    def test_with_webview2_or_on_another_system_nothing_is_said(self):
+        for renderer, windows in (("edgechromium", True), ("gtkwebkit2", False)):
+            with self.subTest(renderer=renderer):
+                missing, ask, _ = self.offered(renderer, windows=windows)
+                self.assertFalse(missing)
+                ask.assert_not_called()
+
+    def test_both_languages_name_what_is_missing(self):
+        self.assertEqual(set(web_view.MISSING_WEB_VIEW), {"de", "en"})
+        for text in web_view.MISSING_WEB_VIEW.values():
+            self.assertIn("Microsoft Edge WebView2", text)
+
     def test_the_bridge_is_handed_to_the_window(self):
-        # create_bridged_window attaches the bridge and opens its port (T-644, T-277); test_desktop_bridge_page drives what it builds through pywebview.
+        # create_bridged_window attaches the bridge and opens its port (T-644, T-277);
+        # test_desktop_bridge_page drives what it builds through pywebview.
         bridged = next(
             (
                 node
@@ -554,7 +623,8 @@ class NativeBridgeTests(unittest.TestCase):
         self.assertEqual(self.bridge._directory, folder)
 
     def test_the_bridge_marks_everything_but_invoke_as_host_plumbing(self):
-        # A second line only: pywebview never sees the bridge (T-644). What the page reaches is proven in test_desktop_bridge_page.
+        # A second line only: pywebview never sees the bridge (T-644). What the page reaches is
+        # proven in test_desktop_bridge_page.
         exposed = [
             name
             for name in dir(self.bridge)

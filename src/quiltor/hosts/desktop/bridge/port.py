@@ -17,6 +17,8 @@ from collections.abc import Callable
 from contextlib import suppress
 from typing import Any
 
+from quiltor.hosts.desktop.web_view import draws_natively
+
 from .api import BROWSER_OPEN, NativeBridge, not_ready, usable_request_id
 
 REQUEST_NAME = "quiltorRequest"
@@ -40,7 +42,8 @@ def event_script(origin: str, message: dict[str, Any]) -> str:
     says so by `preventDefault`.
 
     The check comes first and `location` cannot be replaced by a page, so another document neither
-    gets the message nor learns that there was one. ASCII only (see `read_page`).
+    gets the message nor learns that there was one. That holds where the web view runs the script
+    itself (`native_run_js`). ASCII only (see `read_page`).
     """
     detail = json.dumps(json.dumps(message))
     later = (
@@ -223,9 +226,22 @@ def request_port(receive: Callable[[Any], None]) -> Any:
     return RequestPort()
 
 
+def native_run_js(window: Any) -> Callable[[str], Any]:
+    """The window's `run_js`, refused unless one of the three web views we support draws it."""
+
+    def run(script: str) -> Any:
+        import webview  # pyright: ignore[reportMissingImports] -- desktop extra
+
+        if not draws_natively(webview):
+            raise RuntimeError("This web view would show the page the key.")
+        return window.run_js(script)
+
+    return run
+
+
 def open_port(window: Any, bridge: NativeBridge, origin: str) -> None:
     """Give the window its port, before `webview.start()`: no document finds another state."""
-    outbox = Outbox(lambda script: window.run_js(script), origin)
+    outbox = Outbox(native_run_js(window), origin)
     greeter = Greeter(outbox)
     window.state = request_port(Receiver(bridge, outbox, greeter))
     window.events.loaded += greeter.greet

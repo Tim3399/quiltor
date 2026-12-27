@@ -14,6 +14,7 @@ import json
 import os
 import socket
 import tempfile
+import threading
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -122,7 +123,7 @@ class ContentSecurityPolicyTests(unittest.TestCase):
         self.assertEqual(csp_mode("report-only", LOCAL), "report-only")
 
     def test_s269_1_the_desktop_window_stays_report_only(self):
-        """D-198: pywebview builds its bridge with `new Function`; enforce is unproven there."""
+        """D-198: enforce is unproven there. Nothing of ours needs `eval` any more (T-277)."""
         self.assertEqual(csp_mode("", DESKTOP), "report-only")
 
 
@@ -745,6 +746,7 @@ class NativeBridgeTests(unittest.TestCase):
 
     def test_s269_5_a_page_on_a_foreign_origin_cannot_use_the_bridge(self):
         """S269-5: closed with T-277. Such a page can write to the port, but has no key."""
+        self.bridge.attach(SimpleNamespace())  # a request let through would ask for a path
         outbox = MagicMock()
         greeter = port.Greeter(outbox)
         receive = port.Receiver(self.bridge, outbox, greeter)
@@ -758,6 +760,9 @@ class NativeBridgeTests(unittest.TestCase):
             with self.subTest(key=key):
                 receive({"key": key, "request": request})
                 self.assertEqual(outbox.put.call_args.args[0]["kind"], "refused")
+        for thread in threading.enumerate():
+            if thread.name == "quiltor-bridge-request":
+                thread.join(10)
         self.assertEqual(self.asked, [])
         self.assertFalse(self.target.exists())
 

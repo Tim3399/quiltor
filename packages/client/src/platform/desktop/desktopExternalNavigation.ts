@@ -1,3 +1,4 @@
+import { isDesktopWindow } from "../desktopWindow";
 import type { ExternalNavigationGateway } from "../PlatformGateway";
 import { desktopPort } from "./desktopPort";
 import {
@@ -21,7 +22,8 @@ function absoluteUrl(url: string): string | null {
 /**
  * pywebview's Cocoa backend drops windows opened by script, so in the desktop an
  * external address goes to the system browser through the bridge (T-278). Without a
- * bridge, or for an address of this server (relative), `fallback` keeps the old way.
+ * bridge, or for an address of this server (relative), `fallback` keeps the old way; in a desktop
+ * window that has lost its bridge an external address does not count as opened.
  *
  * Only the host's `opened` counts as opened; it also says so when the launcher has given no
  * verdict after 5 seconds. Any refusal, a failed launcher included, is the host's verdict and
@@ -38,7 +40,10 @@ export function desktopExternalNavigation(
     async open(url) {
       const nativeBridge = desktopPort();
       const address = absoluteUrl(url);
-      if (!nativeBridge || address === null) return fallback.open(url);
+      if (!nativeBridge || address === null) {
+        const opened = await fallback.open(url);
+        return opened && (address === null || !isDesktopWindow());
+      }
       const requestId = createRequestId();
       try {
         const raw = await nativeBridge.invoke(browserOpenRequest(requestId, address));

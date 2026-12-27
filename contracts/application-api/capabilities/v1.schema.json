@@ -61,6 +61,10 @@
           "description": "The server runs with QUILTOR_TEST_HOOKS=1, so the client may offer its test profile. Read from the environment only; false on every real installation.",
           "type": "boolean"
         },
+        "desktopWindow": {
+          "description": "Sent by the desktop app only, always true: the page runs in its window, which refuses downloads. Without the native bridge the client then reports no file as saved (T-277).",
+          "type": "boolean"
+        },
         "windowStoreKept": {
           "description": "Sent by the desktop app only: false when its window forgets what the page stores once it closes (another port, a disposable folder). Missing means kept, as in a browser (T-458).",
           "type": "boolean"

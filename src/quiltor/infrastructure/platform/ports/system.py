@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import BinaryIO, Literal, Protocol, runtime_checkable
@@ -32,6 +33,7 @@ class HeldDirectory(Protocol):
 @runtime_checkable
 class SystemAdapter(Protocol):
     TRAY_SUPPORTS_BACKGROUND_THREAD: bool
+    WEB_VIEW_CAN_BE_MISSING: bool
     RENAME_REFUSES_EXISTING_TARGET: bool
     MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS: bool
 
@@ -47,6 +49,7 @@ class SystemAdapter(Protocol):
 
     def executable_name(self, stem: str) -> str: ...
 
+    def ask_author(self, title: str, texts: Mapping[str, str]) -> bool: ...
     def strip_quarantine(self, path: Path) -> None: ...
 
     def is_apple_silicon(self) -> bool: ...

@@ -13,6 +13,7 @@ const INSTANCE_CAPABILITY_KEYS = [
   "grammarInstall",
   "clientAi",
   "testHooks",
+  "desktopWindow",
   "windowStoreKept",
 ] as const;
 

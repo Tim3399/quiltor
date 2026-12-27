@@ -1,3 +1,4 @@
+import { isDesktopWindow } from "../desktopWindow";
 import type { FileGateway, SaveFileResult } from "../PlatformGateway";
 import { desktopPort } from "./desktopPort";
 import { fileSaveRequest, nextNativeRequestId, parseFileSaveResponse } from "./nativeBridgeV1";
@@ -12,11 +13,16 @@ function base64(blob: Blob): Promise<string> {
   });
 }
 
+const UNCONNECTED: FileGateway = {
+  save: async () => ({ status: "failed", code: "native_bridge.not_connected" }),
+};
+
+/** Null in a browser. */
 export function desktopFileGateway(
   createRequestId: () => string = nextNativeRequestId,
 ): FileGateway | null {
   const nativeBridge = desktopPort();
-  if (!nativeBridge) return null;
+  if (!nativeBridge) return isDesktopWindow() ? UNCONNECTED : null;
   return {
     async save(name, content): Promise<SaveFileResult> {
       try {

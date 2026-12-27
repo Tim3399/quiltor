@@ -79,6 +79,7 @@ class SingleUserCapabilitiesTest(_InstallStubs):
         self.application.window_store_kept = True
         _, _, body = self.capabilities()
         self.assertIs(body["instance"]["windowStoreKept"], True)
+        self.assertIs(body["instance"]["desktopWindow"], True)
 
     def test_no_other_host_sends_the_window_store_flag(self):
         for profile in ("local", "desktop", "hosted"):
@@ -86,6 +87,7 @@ class SingleUserCapabilitiesTest(_InstallStubs):
                 self.application.operation_profile = profile
                 _, _, body = self.capabilities()
                 self.assertNotIn("windowStoreKept", body["instance"])
+                self.assertNotIn("desktopWindow", body["instance"])
 
     def test_a_hosted_profile_turns_off_sync_and_every_install(self):
         # The profile alone, without OIDC: the flags follow it, not multi_user.

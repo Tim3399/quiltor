@@ -171,6 +171,10 @@ class PywebviewDispatcherTests(unittest.TestCase):
         thread = patch.object(util, "Thread", _Inline)
         thread.start()
         self.addCleanup(thread.stop)
+        # What webview.start() sets; into any other web view the port sends nothing.
+        renderer = patch("webview.renderer", "edgechromium")
+        renderer.start()
+        self.addCleanup(renderer.stop)
         self.bridge, self.window = self._bridged()
 
     def _bridged(self, **bridge_arguments: Any) -> tuple[NativeBridge, Any]:

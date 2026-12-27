@@ -7,6 +7,7 @@ import os
 import platform
 import subprocess
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 
 from quiltor.infrastructure.platform.adapters.linux import ps_start, run_ps
@@ -16,6 +17,7 @@ from quiltor.infrastructure.platform.constants import APP_NAME
 from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = False
+WEB_VIEW_CAN_BE_MISSING = False
 # os.rename onto an existing file replaces it.
 RENAME_REFUSES_EXISTING_TARGET = False
 # A folder is made and written in through descriptors opened with O_SEARCH and O_NOFOLLOW (T-642, T-651).
@@ -62,6 +64,11 @@ def bind_child_lifetime(process: object) -> None:
 
 def executable_name(stem: str) -> str:
     return stem
+
+
+def ask_author(title: str, texts: Mapping[str, str]) -> bool:
+    """Only Windows asks before there is a window."""
+    return False
 
 
 def strip_quarantine(path: Path) -> None:

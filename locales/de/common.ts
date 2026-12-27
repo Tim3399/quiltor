@@ -46,6 +46,8 @@ export const common = {
   fileSaveDialogFailed: "Der Speichern-Dialog ließ sich nicht öffnen. Versuche es erneut.",
   fileSaveWriteFailed:
     "Die Datei konnte nicht geschrieben werden. Prüfe Speicherplatz und Schreibrechte und versuche es erneut.",
+  fileSaveNotConnected:
+    "Das Fenster hat keine Verbindung zum Programm. Es wurde keine Datei gespeichert. Starte Quiltor neu und versuche es noch einmal.",
   fileSaveNotReady: "Die Desktop-App ist noch nicht bereit. Versuche es gleich erneut.",
   fileSaveUnavailable: "Speichern ist in dieser Fassung der Desktop-App nicht verfügbar.",
   errorBackupPreviewFailed:

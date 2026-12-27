@@ -365,6 +365,24 @@ class ContractCompletenessTests(unittest.TestCase):
         self.assertIn(system.os_name(), ("macos", "windows", "linux"))
         self.assertIn(system.machine_arch(), ("arm64", "x64"))
 
+    def test_only_windows_can_lack_its_web_view(self):
+        self.assertTrue(windows.WEB_VIEW_CAN_BE_MISSING)
+        self.assertFalse(macos.WEB_VIEW_CAN_BE_MISSING or linux.WEB_VIEW_CAN_BE_MISSING)
+
+    def test_the_question_before_the_window_is_in_the_language_of_windows(self):
+        import ctypes
+
+        for language, wanted in ((0x0407, "Text"), (0x0C07, "Text"), (0x0409, "text")):
+            dll = MagicMock()
+            dll.kernel32.GetUserDefaultUILanguage.return_value = language
+            dll.user32.MessageBoxW.return_value = 1
+            with (
+                self.subTest(language=hex(language)),
+                patch.object(ctypes, "windll", dll, create=True),
+            ):
+                self.assertTrue(windows.ask_author("Quiltor", {"de": "Text", "en": "text"}))
+                self.assertEqual(dll.user32.MessageBoxW.call_args.args[1:3], (wanted, "Quiltor"))
+
     def test_executable_name_differs_only_on_windows(self):
         self.assertEqual(macos.executable_name("llama-server"), "llama-server")
         self.assertEqual(linux.executable_name("llama-server"), "llama-server")
