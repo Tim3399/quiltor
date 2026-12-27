@@ -13,11 +13,12 @@
 // and writes protocol.log and protocol.json into the output directory, beside the log of every
 // app and proxy container, kept before the container is removed.
 //
-// Nothing is pulled and nothing is pushed. Containers, network and volume carry the prefix
-// `t364-` and are removed at the end, also after a failure. A second run beside another one
-// takes its own --prefix (`t364-` and more, for example `t364-b-`) and --port-base; its image
-// carries that prefix too. The image `quiltor:<prefix>vorlauf` stays until --remove-image says
-// otherwise, so a repeat run can use --skip-build.
+// Docker pulls the two proxy images when they are missing, official ones by their digests, and
+// the build its base images, which the Dockerfile pins. Nothing is pushed. Containers, network
+// and volume carry the prefix `t364-` and are removed at the end, also after a failure. A second
+// run beside another one takes its own --prefix (`t364-` and more, for example `t364-b-`) and
+// --port-base; its image carries that prefix too. The image `quiltor:<prefix>vorlauf` stays until
+// --remove-image says otherwise, so a repeat run can use --skip-build.
 //
 // The hosted mode here has a local identity: no OIDC issuer, which the product allows. What
 // the stage proves is the hosted transport -- public URL, origin check, proxy compression,
@@ -77,6 +78,11 @@ const SPECS = [
   "manuscript-epub-export",
   "print-preview",
 ].map((name) => `tests/e2e/${name}.spec.ts`);
+
+const CADDY_IMAGE =
+  "caddy:2.11.9@sha256:ba5419d52b77fc3e52d78418342ed27f009d9d36dbae790d12a5dfbbde1b4ab7";
+const NGINX_IMAGE =
+  "nginx:1.28.0-alpine@sha256:30f1c0d78e0ad60901648be663a710bdadf19e4c10ac6782c235200619158284";
 
 const port = Number(values["port-base"]);
 if ([8000, 8010].some((forbidden) => port <= forbidden && forbidden < port + 10)) {
@@ -287,12 +293,12 @@ async function startBehind(proxyName, proxyPort) {
       ? [
           "-v",
           `${join(root, "tests/proxy/Caddyfile")}:/etc/caddy/Caddyfile:ro`,
-          process.env.T364_CADDY_IMAGE ?? "36c24ad91a7f",
+          process.env.T364_CADDY_IMAGE ?? CADDY_IMAGE,
         ]
       : [
           "-v",
           `${join(root, "tests/proxy/nginx.conf")}:/etc/nginx/conf.d/default.conf:ro`,
-          "nginx:1.28.0-alpine",
+          NGINX_IMAGE,
         ];
   const proxy = docker(
     "run",
