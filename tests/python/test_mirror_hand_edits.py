@@ -613,6 +613,21 @@ class VersionAfterTheUpdate(MirrorCase):
         self.assertEqual(["01 - a\u2215b.md"], [path.name for path in profiles.glob("*.md")])
         return profiles
 
+    def test_a_renaming_that_fails_keeps_no_version_from_being_made(self) -> None:
+        self.save(chapter("a", "Anfang", "Eins."))
+        target = "quiltor.infrastructure.backup.snapshots.bring_over_refused"
+        with (
+            patch(target, side_effect=OSError("held")),
+            self.assertLogs("quiltor", "WARNING") as said,
+        ):
+            self.keep_version()
+        failed = [
+            vars(record)["structured_fields"]
+            for record in said.records
+            if record.getMessage() == "backup.mirror_rename_failed"
+        ]
+        self.assertEqual(["OSError"], [fields["error_type"] for fields in failed])
+
     def keep_version(self) -> dict:
         backups = self.services.backups
         context = backups.context(self.world, "", self.location)
@@ -675,25 +690,100 @@ class OwnFileUnderARefusedName(MirrorCase):
         )
         self.assertEqual(b"meins", self.files()["a\u2215b.md"])
 
-    def test_the_log_names_the_reason_and_not_the_file(self) -> None:
+    def logged_commit(self, message: str = "Stand") -> tuple[dict, list[dict]]:
+        """Keep a version through the real logger and its schema."""
+        import io
+
         from quiltor.infrastructure.backup.snapshots import SnapshotStore
+        from quiltor.infrastructure.observability.stdlib import StdlibStructuredLogger
 
-        events: list[tuple] = []
+        stream = io.StringIO()
+        logger = StdlibStructuredLogger("quiltor.test.left_out", stream)
+        answer = SnapshotStore(self.data / "history", structured_logger=logger).commit(
+            self.context, message, push=False
+        )
+        return answer, [json.loads(line) for line in stream.getvalue().splitlines()]
 
-        class Log:
-            def event(self, level: str, name: str, **fields: object) -> None:
-                events.append((level, name, fields))
+    def left_out_lines(self, lines: list[dict]) -> list[tuple]:
+        return [
+            (line["folder"], line["reason"], line["count"])
+            for line in lines
+            if line["event"] == "backup.file_left_out"
+        ]
 
+    def test_the_log_names_the_reason_and_not_the_file(self) -> None:
         (self.folder / "a\u2215b.md").write_bytes(b"meins")
 
-        SnapshotStore(self.data / "history", structured_logger=Log()).commit(
-            self.context, "Stand", push=False
+        answer, lines = self.logged_commit()
+
+        self.assertTrue(answer["created"])
+        self.assertEqual([("manuscripts", "name_refused", 1)], self.left_out_lines(lines))
+        self.assertNotIn("a\u2215b", json.dumps(lines, ensure_ascii=False))
+
+    def test_no_line_where_no_version_is_made(self) -> None:
+        (self.folder / "a\u2215b.md").write_bytes(b"meins")
+        self.logged_commit()
+
+        answer, lines = self.logged_commit()
+
+        self.assertFalse(answer["created"])
+        self.assertEqual([], self.left_out_lines(lines))
+
+    def test_a_large_file_and_a_folder_keep_no_version_from_being_made(self) -> None:
+        from quiltor.application.backup_manifest import MAX_TEXT_FILE_BYTES
+
+        (self.folder / "gross.md").write_bytes(b"x" * (MAX_TEXT_FILE_BYTES + 1))
+        (self.folder / "x.md").mkdir()
+
+        answer, lines = self.logged_commit()
+
+        self.assertTrue(answer["created"])
+        self.assertEqual(
+            [("manuscripts", "not_a_file", 1), ("manuscripts", "too_large", 1)],
+            self.left_out_lines(lines),
         )
 
-        said = [fields for _, name, fields in events if name == "backup.file_left_out"]
-        self.assertEqual(1, len(said), events)
-        self.assertNotIn("a\u2215b", str(said))
-        self.assertIn("manuscripts", str(said))
+    def unreadable(self, path: Path) -> None:
+        if os.name == "nt":
+            self.skipTest("Windows has no read permission to take away with chmod")
+        if os.geteuid() == 0:
+            self.skipTest("root reads a file without read permission")
+        path.chmod(0)
+        self.addCleanup(path.chmod, 0o600)
+
+    def test_a_file_of_ones_own_that_cannot_be_read_is_left_out(self) -> None:
+        (self.folder / "zu.md").write_bytes(b"meins")
+        self.unreadable(self.folder / "zu.md")
+
+        answer, lines = self.logged_commit()
+
+        self.assertTrue(answer["created"])
+        self.assertEqual([("manuscripts", "unreadable", 1)], self.left_out_lines(lines))
+
+    def test_a_mirror_of_quiltors_that_cannot_be_read_is_an_error(self) -> None:
+        self.unreadable(self.folder / "01 - Anfang.md")
+
+        with self.assertRaises(PermissionError):
+            self.logged_commit()
+
+    def test_an_unreadable_file_is_left_out_on_any_system(self) -> None:
+        real = Path.read_bytes
+
+        def read_bytes(path: Path) -> bytes:
+            if path.name in refused:
+                raise PermissionError(13, "held")
+            return real(path)
+
+        (self.folder / "zu.md").write_bytes(b"meins")
+        with patch.object(Path, "read_bytes", read_bytes):
+            refused = {"zu.md"}
+            answer, lines = self.logged_commit()
+            refused = {"01 - Anfang.md"}
+            with self.assertRaises(PermissionError):
+                self.logged_commit("Noch einer")
+
+        self.assertTrue(answer["created"])
+        self.assertEqual([("manuscripts", "unreadable", 1)], self.left_out_lines(lines))
 
     def test_two_that_differ_in_the_composition_are_both_kept(self) -> None:
         (self.folder / self.COMPOSED).write_bytes(b"zusammengesetzt")
