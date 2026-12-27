@@ -37,6 +37,11 @@ def committed(name: str) -> Any:
     return json.loads((HERE / name).read_text(encoding="utf-8"))
 
 
+def ordered(value: Any) -> str:
+    """Compared as text: XGrammar holds a model to the order of the properties."""
+    return json.dumps(value, ensure_ascii=False)
+
+
 def fits(value: Any, schema: Any) -> bool:
     """The shape keywords of lac-schema-v1: enough to tell an envelope or a branch apart."""
     if "anyOf" in schema:
@@ -62,7 +67,8 @@ class MeasurementFilesTest(unittest.TestCase):
         for name, full in export.schemas().items():
             with self.subTest(schema=name):
                 wire = export.json_schema_format(full, name)["json_schema"]["schema"]
-                self.assertEqual(wire, committed(f"schemas/{name}.json"), AGAIN.format("schemas"))
+                file = committed(f"schemas/{name}.json")
+                self.assertEqual(ordered(wire), ordered(file), AGAIN.format("schemas"))
 
     def test_the_prompt_is_the_request_the_assistant_sends(self) -> None:
         export = load("export_prompt")
@@ -72,11 +78,15 @@ class MeasurementFilesTest(unittest.TestCase):
                 sent = export.capture(past)
                 request = document["variants"][name]["request"]
                 for key, value in request.items():
-                    self.assertEqual(sent[key], value, AGAIN.format("prompt"))
+                    self.assertEqual(ordered(sent[key]), ordered(value), AGAIN.format("prompt"))
+        # The page loads prompt.js alone: the same data behind a name, as the exporter wrote it.
         script = (HERE / "prompt.js").read_text(encoding="utf-8")
-        # prompt.js is prompt.json behind a name, reformatted: the schema's envelope is in both.
-        self.assertIn("window.QUILTOR_PROMPT =", script)
-        self.assertEqual(script.count("quiltor_read_tool_step"), len(document["variants"]))
+        data = script.partition("window.QUILTOR_PROMPT = ")[2].rstrip().removesuffix(";")
+        self.assertEqual(ordered(json.loads(data)), ordered(document), AGAIN.format("prompt"))
+
+    def test_the_page_does_not_count_on_an_unknown_number(self) -> None:
+        page = (HERE / "index.html").read_text(encoding="utf-8")
+        self.assertIn('counted === null ? "unbekannt" : counted + 11', page)
 
     def test_the_measuring_cases_wrap_a_tool_step_in_its_envelope(self) -> None:
         fidelity = load("schema_fidelity")

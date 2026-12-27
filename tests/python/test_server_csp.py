@@ -78,11 +78,11 @@ class LiveServer:
 
         test.addCleanup(stop)
 
-    def get(self, path: str) -> http.client.HTTPResponse:
+    def get(self, path: str, headers: dict[str, str] | None = None) -> http.client.HTTPResponse:
         connection = http.client.HTTPConnection(
             "127.0.0.1", self.httpd.server_address[1], timeout=REQUEST_TIMEOUT
         )
-        connection.request("GET", path)
+        connection.request("GET", path, headers=headers or {})
         response = connection.getresponse()
         response.read()
         connection.close()
@@ -169,6 +169,40 @@ WEBLLM_HOSTS = [
     "https://cdn-lfs-eu-1.hf.co",
     "https://raw.githubusercontent.com",
 ]
+
+
+class CachedPageTests(unittest.TestCase):
+    """A browser that holds the page asks again with its tag; the policy it keeps must be new."""
+
+    def test_after_a_changed_setting_the_old_tag_brings_the_new_policy(self):
+        for name, before, after in (
+            ("QUILTOR_ASSISTANT_CLIENT_AI", "0", "1"),
+            ("QUILTOR_ASSISTANT_CLIENT_AI", "1", "0"),
+            ("QUILTOR_CSP", "enforce", "report-only"),
+            ("QUILTOR_CSP", "enforce", "off"),
+            ("QUILTOR_CSP_CONNECT_EXTRA", "", "https://models.example.org"),
+        ):
+            with self.subTest(setting=name, before=before, after=after):
+                environment = {"QUILTOR_CSP": "enforce"}
+                old = LiveServer(self, {**environment, name: before}).get("/")
+                new = LiveServer(self, {**environment, name: after})
+                for headers in (
+                    {"If-None-Match": old.getheader("ETag") or ""},
+                    {"If-Modified-Since": old.getheader("Last-Modified") or ""},
+                ):
+                    answer = new.get("/", headers)
+                    self.assertEqual(answer.status, 200, headers)
+                    fresh = new.get("/")
+                    for policy in (ENFORCE, REPORT_ONLY):
+                        self.assertEqual(answer.getheader(policy), fresh.getheader(policy))
+
+    def test_a_304_for_the_page_carries_the_policy(self):
+        server_ = LiveServer(self, {"QUILTOR_CSP": "enforce"})
+        first = server_.get("/")
+        again = server_.get("/", {"If-None-Match": first.getheader("ETag") or ""})
+        self.assertEqual(again.status, 304)
+        self.assertEqual(again.getheader(ENFORCE), first.getheader(ENFORCE))
+        self.assertEqual(again.getheader("X-Frame-Options"), "DENY")
 
 
 class ConnectSrcTests(unittest.TestCase):

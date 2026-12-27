@@ -160,7 +160,12 @@ class StaticCompressionTests(HostedHarness):
                 self.assertEqual(headers.get("etag"), packed["etag"])
         status, _, _ = self.get("/", Accept_Encoding="gzip", If_None_Match=plain["etag"])
         self.assertEqual(status, 200)
+        # The page's headers can change without the file, so its date says nothing.
         status, _, _ = self.get("/", If_Modified_Since=plain["last-modified"])
+        self.assertEqual(status, 200)
+        script = self._script()
+        _, held, _ = self.get(script)
+        status, _, _ = self.get(script, If_Modified_Since=held["last-modified"])
         self.assertEqual(status, 304)
 
     def test_a_range_request_gets_the_file_as_it_is(self) -> None:

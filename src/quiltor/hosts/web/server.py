@@ -62,6 +62,8 @@ import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from email.utils import parsedate_to_datetime
+from functools import partial
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
@@ -1134,9 +1136,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # loopback, where gzip saves nothing and costs time at every start.
         plain = "Range" in self.headers or self.application.operation_profile == DESKTOP
         accept = "" if plain else self.headers.get("Accept-Encoding", "")
+        # A page carries the policy, so its tag changes with it and a 304 sends it too: a
+        # browser holding the page must not keep the policy of an earlier start (T-287).
+        page = is_html(self.guess_type(translated))
+        policy = getattr(self.application, "content_security_policy", None) if page else None
+        salt = "" if policy is None else "-" + sha256(":".join(policy).encode()).hexdigest()[:8]
         file = None
         try:
-            answer = COMPRESSED.representation(target, accept, self._holds)
+            answer = COMPRESSED.representation(
+                target, accept, partial(self._holds, dated=not page), salt
+            )
             if answer.unchanged:
                 length = 0
             elif answer.body is not None:
@@ -1149,6 +1158,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 file.close()
             return super().send_head()
         self.send_response(304 if answer.unchanged else 200)
+        if answer.unchanged and page:
+            self._content_type = "text/html"  # not sent; end_headers adds the page's headers
         if not answer.unchanged:
             self.send_header("Content-Type", self.guess_type(translated))
             self.send_header("Content-Length", str(length))
@@ -1160,10 +1171,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         return file
 
-    def _holds(self, etag: str, modified: float) -> bool:
+    def _holds(self, etag: str, modified: float, *, dated: bool) -> bool:
+        """Whether the client has this answer; `dated` False where the file's time cannot say."""
         tags = self.headers.get("If-None-Match")
         if tags is not None:
             return static_compression.matches(tags, etag)
+        if not dated:
+            return False
         try:
             since = parsedate_to_datetime(self.headers.get("If-Modified-Since", ""))
         except (TypeError, ValueError):
