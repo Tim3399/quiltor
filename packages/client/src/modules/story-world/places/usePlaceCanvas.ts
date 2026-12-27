@@ -26,7 +26,12 @@ import {
   clearOfFloating,
 } from "../../graph";
 import { roundedBoardZoom } from "../boardZoom";
-import { GRID_SIZE, type SemanticZoomTier, semanticZoomTier } from "../figures/relationships";
+import {
+  GRID_SIZE,
+  SEMANTIC_ZOOM_TIER_STARTS,
+  type SemanticZoomTier,
+  semanticZoomTier,
+} from "../figures/relationships";
 import type { FigureNode, FigureState, MapScale } from "../model";
 import type { PlaceGroundNode } from "./PlaceGround";
 import type { MapBox, PlaceMapFlowNode } from "./PlaceMapNode";
@@ -513,7 +518,13 @@ export function usePlaceCanvas({
   const fitAgainIfCut = () => {
     window.setTimeout(() => {
       if (latestGroundRef.current || !cardPastCanvas(store.getState().domNode)) return;
-      bounds.whileFitting(() => flow.current?.fitView(latestFitOptionsRef.current));
+      // Narrower sides, and never a coarser tier: the names stay (D-811).
+      const zoom = flow.current?.getZoom() ?? 0;
+      const minZoom = Math.max(0, ...SEMANTIC_ZOOM_TIER_STARTS.filter((start) => start <= zoom));
+      const padding = clearOfFloating(store.getState().domNode, { x: "4px", y: 0.12 });
+      bounds.whileFitting(() =>
+        flow.current?.fitView({ ...latestFitOptionsRef.current, padding, minZoom }),
+      );
     }, 250);
   };
 
