@@ -71,14 +71,51 @@ describe("PlatformGateway", () => {
       expect(document.querySelector("textarea")).toBeNull();
     });
 
-    it("throws when the fallback is refused, and still gives the focus back", async () => {
-      withoutClipboard(() => false);
+    it("throws when the fallback is refused, and still gives focus and selection back", async () => {
+      const execCommand = vi.fn(() => false);
+      withoutClipboard(execCommand);
       const { button } = pageWithSelection();
 
       await expect(createPlatformGateway().clipboard.writeText("Quiltor")).rejects.toThrow();
 
+      expect(execCommand).toHaveBeenCalledWith("copy");
       expect(document.activeElement).toBe(button);
+      expect(String(document.getSelection())).toBe("Ein markierter Satz.");
       expect(document.querySelector("textarea")).toBeNull();
+    });
+
+    it("leaves the focus on the button when setting the selection pulls it away", async () => {
+      withoutClipboard(() => true);
+      const { button, paragraph } = pageWithSelection();
+      const editor = document.createElement("div");
+      editor.tabIndex = 0;
+      document.body.append(editor);
+      const selection = document.getSelection()!;
+      const set = selection.setBaseAndExtent.bind(selection);
+      // What Chromium and Safari do for a selection inside editable text.
+      const spy = vi.spyOn(selection, "setBaseAndExtent").mockImplementation((...args) => {
+        set(...args);
+        editor.focus();
+      });
+
+      await createPlatformGateway().clipboard.writeText("Quiltor");
+
+      expect(spy).toHaveBeenCalledWith(paragraph, 0, paragraph, 1);
+      expect(document.activeElement).toBe(button);
+    });
+
+    it("leaves the selection inside a text field as it was", async () => {
+      withoutClipboard(() => true);
+      const input = document.createElement("input");
+      input.value = "Der Hafen";
+      document.body.append(input);
+      input.focus();
+      input.setSelectionRange(4, 9);
+
+      await createPlatformGateway().clipboard.writeText("Quiltor");
+
+      expect(document.activeElement).toBe(input);
+      expect([input.selectionStart, input.selectionEnd]).toEqual([4, 9]);
     });
   });
 

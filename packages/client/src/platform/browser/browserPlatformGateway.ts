@@ -57,19 +57,20 @@ function copyThroughSelection(text: string) {
   const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   // Selecting the field below drops the page's selection; a text control keeps its own.
   const selection = document.getSelection();
-  const ranges: Range[] = [];
-  if (selection && !focused?.matches("input, textarea")) {
-    for (let index = 0; index < selection.rangeCount; index += 1) {
-      ranges.push(selection.getRangeAt(index).cloneRange());
-    }
-  }
+  const {
+    anchorNode = null,
+    anchorOffset = 0,
+    focusNode = null,
+    focusOffset = 0,
+  } = selection ?? {};
+  const inControl = focused?.matches("input, textarea") === true;
   const field = document.createElement("textarea");
   field.value = text;
   field.readOnly = true;
   field.style.position = "fixed";
   field.style.opacity = "0";
-  // Inside an open modal dialog: everything outside it is inert and takes no focus.
-  (focused?.closest("dialog") ?? document.body).append(field);
+  // The body takes the focus under every overlay of the app: none of them makes it inert.
+  document.body.append(field);
   try {
     field.focus({ preventScroll: true });
     field.select();
@@ -79,9 +80,11 @@ function copyThroughSelection(text: string) {
   } finally {
     field.remove();
     focused?.focus({ preventScroll: true });
-    if (ranges.length) {
-      selection?.removeAllRanges();
-      for (const range of ranges) selection?.addRange(range);
+    if (!inControl && anchorNode && focusNode) {
+      // Base and extent, so that a selection made backwards stays backwards.
+      selection?.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+      // A selection set inside editable text takes the focus there in Chromium and Safari.
+      if (document.activeElement !== focused) focused?.focus({ preventScroll: true });
     }
   }
 }

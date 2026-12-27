@@ -63,6 +63,7 @@ export const writing = {
     "Die Sprachdaten enthalten bisher nur wenige Beispielwörter. Die meisten Wörter fehlen deshalb noch.",
   writingNoResults: "Keine Ergebnisse gefunden.",
   writingMore: "Mehr anzeigen",
+  writingCopyFailed: "Kopieren war nicht möglich. Ein Klick auf das Wort setzt es in den Text ein.",
   writingCopy: "„{word}“ kopieren",
   translationDirection: "Übersetzungsrichtung",
   germanToEnglish: "Deutsch → Englisch",

@@ -61,6 +61,7 @@ export const writing = {
     "The language data so far holds only a few sample words, so most words are still missing.",
   writingNoResults: "No results found.",
   writingMore: "Show more",
+  writingCopyFailed: "The word could not be copied. Click it to insert it into the text.",
   writingCopy: "Copy “{word}”",
   translationDirection: "Translation direction",
   germanToEnglish: "German → English",
