@@ -46,6 +46,18 @@ describe("WebLLM panel (T-61 part 7)", () => {
   });
 
   it.each([
+    [{ phase: "absent" }, 1],
+    [{ phase: "cached" }, 0],
+  ] as const)("asks the cache again on focus from %o (T-288)", (state, times) => {
+    const store = storeIn(state);
+    const view = renderPanel(store);
+    vi.mocked(store.refresh).mockClear();
+    fireEvent(window, new Event("focus"));
+    expect(store.refresh).toHaveBeenCalledTimes(times);
+    view.unmount();
+  });
+
+  it.each([
     ["load that stopped answering (F-576s6-1)", LOAD_SILENT, "webllmLoadSilent"],
     ["download that stands still (T-676)", DOWNLOAD_SILENT, "webllmDownloadSilent"],
     ["removal that did not end (T-676)", REMOVE_SILENT, "webllmRemoveSilent"],

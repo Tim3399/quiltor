@@ -123,10 +123,11 @@ for (const setting of CASES) {
         await expect(next).toBeVisible();
         for (const selector of VEILED) {
           await expect(page.locator(selector)).toHaveClass(/material-veiled/);
-          await expect(page.locator(selector)).toHaveCSS("opacity", "0.55");
+          await expect(page.locator(selector)).toHaveCSS("opacity", "1");
           await expect(page.locator(selector)).not.toHaveAttribute("inert", "");
         }
         await expect(next).toHaveCSS("opacity", "1");
+        await expect(page.getByPlaceholder(/./).last()).toHaveCSS("opacity", "0.55");
         await expect(page.getByRole("button", { name: "Nachricht senden" })).toBeDisabled();
         await shoot();
       });
@@ -155,4 +156,26 @@ test("the model goes away while a list is open on a compact screen (D-830)", asy
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByRole("listbox")).toHaveCount(0);
   await expect(page.getByRole("group", { name: "Nächster Schritt" })).toBeFocused();
+});
+
+test("the note keeps the focus when the lock goes (F-N23s6-5)", async ({ page }) => {
+  await serve(page, { ...CASES[1], status: { available: true, installed: true, reason: "" } });
+  let gone = true;
+  await page.route("**/api/assistant/status*", (route) =>
+    gone
+      ? route.fulfill({
+          json: { ok: true, mode: "local", chunks: 0, premium: true, ...CASES[1].status },
+        })
+      : route.fallback(),
+  );
+  await openEditor(page);
+  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
+  const note = page.getByRole("group", { name: "Nächster Schritt" });
+  await note.focus();
+
+  gone = false;
+  // The drawer asks again when the window gets the focus.
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(note).toHaveCount(0);
+  await expect(page.locator(".assistant-status")).toBeFocused();
 });

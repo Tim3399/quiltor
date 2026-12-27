@@ -259,6 +259,56 @@ describe("lacksModel (T-288)", () => {
     remove: async () => {},
   });
 
+  it("is not while a model on this device loads, and is while one is downloaded", async () => {
+    const held = (there: boolean) => ({
+      load: vi.fn(() => new Promise<never>(() => {})),
+      isCached: async () => there,
+      remove: async () => {},
+    });
+    const loading = createModelStore(held(true), undefined);
+    void loading.engine();
+    await vi.waitFor(() => expect(loading.getState().phase).toBe("downloading"));
+    expect(lacksModel(loading.getState())).toBe(false);
+    const downloading = createModelStore(held(false), undefined);
+    void downloading.download();
+    await new Promise((done) => setTimeout(done));
+    expect(lacksModel(downloading.getState())).toBe(true);
+  });
+
+  it("is no longer once another tab has brought the model", async () => {
+    let there = false;
+    const store = createModelStore({ ...runtime(false), isCached: async () => there }, undefined);
+    await store.refresh();
+    expect(lacksModel(store.getState())).toBe(true);
+    there = true;
+    await store.refresh();
+    expect(lacksModel(store.getState())).toBe(false);
+  });
+
+  it("is not from the start of a second try for a model on this device", async () => {
+    const store = createModelStore(
+      { ...runtime(true), load: vi.fn(() => new Promise<never>(() => {})) },
+      undefined,
+    );
+    await store.refresh();
+    void store.download();
+    expect(lacksModel(store.getState())).toBe(false);
+  });
+
+  it("is not where a load failed before the cache had answered", async () => {
+    let answer: (there: boolean) => void = () => {};
+    const store = createModelStore(
+      {
+        ...runtime(true),
+        isCached: () => new Promise<boolean>((done) => (answer = done)),
+      },
+      undefined,
+    );
+    await expect(store.download()).rejects.toThrow("no GPU");
+    answer(true);
+    await vi.waitFor(() => expect(lacksModel(store.getState())).toBe(false));
+  });
+
   it("is so where the download failed", async () => {
     const store = createModelStore(runtime(false), undefined);
     await expect(store.download()).rejects.toThrow("no GPU");
