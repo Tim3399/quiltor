@@ -75,7 +75,6 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
         output = io.StringIO()
         with (
             patch.object(smoke, "WINDOWS", system == "windows"),
-            patch.object(smoke, "LINUX", system == "linux"),
             patch.object(smoke, "taken_port", contextlib.nullcontext),
             patch.object(
                 smoke, "start_once", lambda _home, name, _step, _watch: dict(canned[name])
@@ -109,9 +108,11 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
         self.assertIn("FAIL  E: saving works long after the PDF", text)
         self.assertIn("FAIL  E: still signed in long after the PDF", text)
 
-    def test_macos_without_a_pdf_and_with_the_session_kept_is_green(self):
+    def test_macos_without_a_pdf_fails_even_when_the_session_is_kept(self):
+        """A check there too since T-277, so a PDF lost to a stricter policy is seen."""
         code, text = self._run("macos", {**FAILED, "saveAfter": 200, "whoamiAfter": 200})
-        self.assertEqual(code, 0, text)
+        self.assertEqual(code, 1, text)
+        self.assertIn("FAIL  E: the book comes out as a PDF of several pages", text)
         self.assertIn("ok    E: saving works long after the PDF", text)
         self.assertIn("ok    E: still signed in long after the PDF", text)
 

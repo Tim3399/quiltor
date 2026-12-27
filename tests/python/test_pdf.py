@@ -7,6 +7,7 @@ for something its sandbox would refuse.
 """
 
 import importlib.util
+import json
 import os
 import unittest
 from pathlib import Path
@@ -243,16 +244,27 @@ class WebView2ThreadTests(unittest.TestCase):
 class BookDocumentContractTests(unittest.TestCase):
     def test_hidden_window_waits_for_explicit_pagination_readiness(self):
         window = SimpleNamespace(
-            evaluate_js=lambda script: (
-                {"state": "ready"} if script == book_document.RENDER_STATE_JS else None
+            run_js=lambda script: (
+                json.dumps({"value": {"state": "ready"}})
+                if book_document.RENDER_STATE_JS in script
+                else None
             )
         )
         hidden_window._wait_until_rendered(window, 1)
 
     def test_hidden_window_fails_immediately_on_pagination_error(self):
-        window = SimpleNamespace(evaluate_js=lambda _script: {"state": "error"})
+        window = SimpleNamespace(run_js=lambda _script: json.dumps({"value": {"state": "error"}}))
         with self.assertRaisesRegex(RuntimeError, "pagination error"):
             hidden_window._wait_until_rendered(window, 1)
+
+    def test_a_page_that_never_answered_is_named_after_the_limit(self):
+        waiting = json.dumps({"value": {"state": "waiting"}})
+        cases = ((None, r"ready after 0\.1s\. It did not answer"), (waiting, r"after 0\.1s\.$"))
+        for answer, message in cases:
+            with self.subTest(answer=answer):
+                window = SimpleNamespace(run_js=lambda _script, answer=answer: answer)
+                with self.assertRaisesRegex(RuntimeError, message):
+                    hidden_window._wait_until_rendered(window, 0.1)
 
     def test_paper_geometry_rejects_missing_non_finite_and_implausible_dimensions(self):
         invalid = (

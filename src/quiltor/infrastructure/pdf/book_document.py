@@ -7,8 +7,8 @@ import math
 MIN_PAPER_MM = 50.0
 MAX_PAPER_MM = 1000.0
 
-# Both snippets are expressions because WKWebView and pywebview evaluate an
-# expression rather than a function body.
+# Both snippets are expressions, without a semicolon: WKWebView evaluates one, and `read_page`
+# puts it in brackets.
 RENDER_STATE_JS = """
 (function () {
   var root = document.querySelector('.print-document');
@@ -21,7 +21,7 @@ RENDER_STATE_JS = """
     return { state: 'ready' };
   }
   return { state: 'waiting' };
-})();
+})()
 """
 
 PAPER_GEOMETRY_JS = """
@@ -32,7 +32,7 @@ PAPER_GEOMETRY_JS = """
     widthMm: Number(root.getAttribute('data-book-width-mm')),
     heightMm: Number(root.getAttribute('data-book-height-mm'))
   };
-})();
+})()
 """
 
 

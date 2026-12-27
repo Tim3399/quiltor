@@ -206,8 +206,7 @@ The script starts `Xvfb` itself (`xvfb-run` needs `xauth`: the former Debian ima
 image has it, and starting Xvfb directly works in both), sets `DISPLAY` and `PYTHONPATH=src`,
 and runs the smoke with the desktop venv's Python. It takes about two to three minutes.
 Before it, `tests/desktop/webkitgtk_export.py` prints a page of two sheets through the WebKitGTK
-renderer alone. A failed PDF is a FAIL on Linux and Windows; on macOS it is a note until a runner
-has printed. A mutant of the bridge wiring (for example
+renderer alone. A failed PDF is a FAIL on every system. A mutant of the bridge wiring (for example
 `open_code=None` in `quiltor.hosts.desktop.app`) goes through `tools/dev/mutate.mjs` with the
 same script as its command.
 

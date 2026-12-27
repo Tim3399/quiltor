@@ -418,9 +418,10 @@ test.yml:
   tests (`tests/python/test_desktop_bridge_page.py`, T-644) with `QUILTOR_TEST_REQUIRE_PYWEBVIEW=1`,
   so they fail instead of skipping; the backend suite has no pywebview and skips them. The desktop
   steps run only when the plan selects the `desktop` group (desktop host, PDF renderers, sign-in,
-  the book's pagination, `package-lock.json`, the bridge's test module); `dist/` alone does not
-  select it. Under Windows the book PDF must come out with more than one page; under macOS it is
-  reported only until a runner has printed (T-459).
+  the content policy, the client's side of the bridge, the book's pagination, `package-lock.json`,
+  the bridge's test module); `dist/` alone does not
+  select it. The book PDF must come out with more than one page on every system, macOS included
+  since T-277.
 - **The real WKWebView prints run there too, on macOS** (T-616): three tests of
   `test_wkwebview_concurrent_prints.py` that every other run skips for want of pyobjc. They use the
   same locked packages and download nothing. A skip is red. The module's tests that can raise a
