@@ -3,7 +3,7 @@ import { parseSync } from "vite";
 type SyntaxNode = { type: string; [field: string]: unknown };
 
 /** One call of `t` whose key is spelled out in the source. */
-export type FilledSentence = {
+type FilledSentence = {
   /** Both keys of `t(one ? "a" : "b")`. */
   keys: string[];
   /** The parameter names, or undefined when the call builds them from something else. */
