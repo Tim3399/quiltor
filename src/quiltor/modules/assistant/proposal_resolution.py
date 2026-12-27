@@ -342,23 +342,31 @@ def resolve_proposals(
         if isinstance(item, dict)
     }
     created = [
-        raw["tempId"]
+        (raw["kind"], raw["tempId"])
         for raw in value
         if isinstance(raw, dict)
         and raw.get("kind") in _CREATES
         and isinstance(raw.get("tempId"), str)
     ]
     # What the model itself still uses in this reply is no free id either.
-    taken = earlier | set(created)
+    taken = earlier | {temp_id for _, temp_id in created}
     # Fixed before anything is read: when a create is refused, what hangs on it is refused too
     # and never falls to the earlier part's element.
     own_ids = {
         temp_id: _next_free_id(temp_id, taken)
-        for temp_id in dict.fromkeys(created)
+        for temp_id in dict.fromkeys(temp_id for _, temp_id in created)
         if temp_id in earlier
     }
-    resolved_temporary_elements = dict(own_ids)
-    resolved_temporary_moments = dict(own_ids)
+    # Each kind its own: beside a new element an earlier part's moment keeps its tempId, and the
+    # other way round (F-N1s5-1).
+    resolved_temporary_elements, resolved_temporary_moments = (
+        {
+            temp_id: own_ids[temp_id]
+            for kind, temp_id in created
+            if kind == of and temp_id in own_ids
+        }
+        for of in ("create_element", "create_timeline_moment")
+    )
     open_names = {
         str(node.get("id")): str(node.get("name") or "")
         for node in figures.get("nodes") or []
