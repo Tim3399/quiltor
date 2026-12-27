@@ -1263,7 +1263,11 @@ describe("measuring to a free point", () => {
   it.each([
     ["by Escape", () => fireEvent.keyDown(document, { key: "Escape" })],
     [
-      "by its button",
+      "by the button in the toolbar",
+      () => fireEvent.click(screen.getByRole("button", { name: "Distanz messen" })),
+    ],
+    [
+      "by the button of the banner",
       () => fireEvent.click(screen.getByRole("button", { name: "Distanz messen beenden" })),
     ],
   ])("forgets its points when measuring stops %s", (_, stop) => {
