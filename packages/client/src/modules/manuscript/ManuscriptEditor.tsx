@@ -37,9 +37,11 @@ import {
   setIssueDecorations,
   setMarkDecorations,
   setMentionDecorations,
+  setReadabilityBars,
   setSearchDecorations,
   setVersionDiffDecorations,
 } from "./editorDecorations";
+import type { ReadabilityStep } from "./readability";
 import { mapMarks, toggleMark } from "./marks";
 import { mapMentions } from "./mentions";
 import type { EntityMention, TextMark, TextMarkKind, WritingIssue } from "./model";
@@ -172,6 +174,7 @@ export function ManuscriptEditor({
   issues = NO_ISSUES,
   entities = NO_ENTITIES,
   held = null,
+  readabilityLabels = null,
   searchMatches = NO_SEARCH_MATCHES,
   activeSearchMatch = null,
   readOnly = false,
@@ -200,6 +203,8 @@ export function ManuscriptEditor({
   entities?: FigureNode[];
   /** The passage the writing aid is holding, kept visible while focus is elsewhere. */
   held?: { from: number; to: number } | null;
+  /** The words of the three readability steps; with them every paragraph carries its bar. */
+  readabilityLabels?: Record<ReadabilityStep, string> | null;
   searchMatches?: Array<{ from: number; to: number }>;
   activeSearchMatch?: { from: number; to: number } | null;
   readOnly?: boolean;
@@ -901,6 +906,9 @@ export function ManuscriptEditor({
   useEffect(() => {
     decorate(view.current, setHeldSelection.of(held));
   }, [held]);
+  useEffect(() => {
+    decorate(view.current, setReadabilityBars.of(readabilityLabels));
+  }, [readabilityLabels]);
   useEffect(() => {
     decorate(
       view.current,
