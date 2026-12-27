@@ -3,8 +3,15 @@ export const tools = {
     "Der Abgleich überträgt deine Versionen zu einem Server, damit du auf anderen Geräten weiterschreiben kannst. Er startet nur, wenn du ihn auslöst.",
   cloudLocalIndependence:
     "Schreiben, Papierkorb, Wiederherstellung und Projektexport bleiben ohne Cloud nutzbar.",
+  automaticStoppedSpace: "Automatische Versionen pausieren: Der Platz dafür ist aufgebraucht.",
+  automaticStoppedDisk: "Automatische Versionen pausieren: Der Datenträger ist fast voll.",
+  automaticStoppedSize: "Automatische Versionen pausieren: Diese Welt ist dafür zu groß.",
+  automaticStoppedLocks:
+    "Automatische Versionen pausieren: Am Speicherort lassen sich keine Dateien sperren.",
+  automaticStoppedData:
+    "Automatische Versionen pausieren: Daten des Versionsverlaufs sind nicht lesbar.",
   versionsIntro:
-    "Eine Version hältst du selbst fest, mit einer kurzen Notiz. Du kannst sie jederzeit vergleichen oder wiederherstellen.",
+    "Eine Version hältst du selbst fest, mit einer kurzen Notiz. Beim Schreiben legt Quiltor außerdem selbst Versionen an. Ältere davon werden nach und nach weniger, bei Welten mit großen Kartenbildern früher; von dir festgehaltene bleiben immer. Du kannst jede Version vergleichen oder wiederherstellen.",
   cloudUnconfigured: "Keine Cloud eingerichtet",
   cloudUnlinked: "Dieses Gerät wurde noch nicht abgeglichen",
   cloudUnlinkedHelp:

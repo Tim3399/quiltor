@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, NotRequired, Protocol, TypedDict
 
-from quiltor.application.backup_manifest import SnapshotKind, SnapshotManifest
+from quiltor.application.backup_manifest import SaidKind, SnapshotKind, SnapshotManifest
 
 
 class HistoryContext(Protocol):
@@ -96,7 +96,7 @@ class VersionLine(TypedDict):
     shortHash: str
     date: str
     subject: str
-    kind: SnapshotKind
+    kind: SaidKind
 
 
 class HistoryEntry(VersionLine):

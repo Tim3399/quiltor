@@ -48,6 +48,7 @@ from quiltor.application.backup_manifest import (
     MAX_TOTAL_BYTES,
     BackupContractError,
     ManifestFile,
+    SaidKind,
     SnapshotKind,
     SnapshotManifest,
     build_manifest_files,
@@ -186,7 +187,7 @@ def _version_line(entry: SnapshotManifest, labels: Mapping[str, SnapshotKind]) -
     }
 
 
-def _said_kind(kind: SnapshotKind) -> SnapshotKind:
+def _said_kind(kind: SnapshotKind) -> SaidKind:
     """The kind a reader is told: that a version may be thinned out is this machine's matter."""
     return "automatic" if kind == "periodic" else kind
 

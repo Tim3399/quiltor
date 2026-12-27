@@ -4,6 +4,7 @@ import { createPortal } from "react-dom";
 import { Alert, Button, ConfirmDialog, TextArea } from "../../design";
 import { useI18n } from "../../i18n";
 import {
+  type AutomaticStoppedWire,
   applicationErrorMessage,
   type OutcomeTracking,
   quiltorClient,
@@ -15,6 +16,14 @@ import type { SnapshotInfo } from "./model";
 import { snapshotName } from "./snapshotName";
 import { ComparisonView, useVersionComparison } from "./VersionComparison";
 import "./VersionsPanel.css";
+
+const STOPPED_TEXT = {
+  space: "automaticStoppedSpace",
+  disk: "automaticStoppedDisk",
+  size: "automaticStoppedSize",
+  locks: "automaticStoppedLocks",
+  data: "automaticStoppedData",
+} as const satisfies Record<AutomaticStoppedWire, string>;
 
 export function VersionsPanel({
   flush,
@@ -38,6 +47,7 @@ export function VersionsPanel({
 }) {
   const { t, locale } = useI18n();
   const [commits, setCommits] = useState<SnapshotInfo[]>([]);
+  const [stopped, setStopped] = useState<AutomaticStoppedWire>();
   const [ready, setReady] = useState(false);
   const comparison = useVersionComparison(commits, ready);
   const { selected, setSelected, word, setWord, all, setAll } = comparison;
@@ -60,6 +70,7 @@ export function VersionsPanel({
   const loadLog = async () => {
     const value = await quiltorClient.application.history.log();
     setCommits(value.commits);
+    setStopped(value.automaticStopped);
     setReady(true);
     return value.commits;
   };
@@ -164,6 +175,7 @@ export function VersionsPanel({
   return (
     <div className="versions-tab">
       <p className="muted">{t("versionsIntro")}</p>
+      {stopped && <Alert tone="info">{t(STOPPED_TEXT[stopped])}</Alert>}
       <section className="versions-tab__hold" aria-label={t("holdVersion")}>
         <TextArea
           label={t("snapshotMessage")}

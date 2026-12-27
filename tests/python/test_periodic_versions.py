@@ -218,9 +218,13 @@ class LimitTests(_Case):
             with self.subTest(reason=reason), change:
                 self._sitting(reason)
                 self.assertEqual(reason, periodic.stopped(self.history))
+                _, listed, _ = self.server.json("GET", f"/api/history?world={self.world}")
+                self.assertEqual(reason, listed["automaticStopped"])
                 self.assertEqual(count, len(self._entries()))
         self._sitting("wieder")
         self.assertIsNone(periodic.stopped(self.history))
+        _, listed, _ = self.server.json("GET", f"/api/history?world={self.world}")
+        self.assertNotIn("automaticStopped", listed)
         self.assertEqual(count + 1, len(self._entries()))
 
     def test_a_sync_state_that_cannot_be_read_stops_them(self):

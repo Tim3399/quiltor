@@ -59,7 +59,7 @@ _UNPORTABLE_CHARACTERS = _CONFUSABLE_SEPARATORS | frozenset('<>:"/\\|?*')
 
 # Who named a snapshot (contracts/persistence/history-labels). The store keeps it
 # beside the history; the client words every kind but "manual" itself.
-SnapshotKind = Literal[
+SaidKind = Literal[
     "manual",
     "automatic",
     "changes",
@@ -67,10 +67,10 @@ SnapshotKind = Literal[
     "cloud-sync",
     "before-cloud-sync",
     "cloud-sync-conflict",
-    # A writing backup Quiltor made on its own as the author worked (T-233): the only kind
-    # that may be thinned out. "automatic" to every reader of a list.
-    "periodic",
 ]
+# A writing backup Quiltor made on its own as the author worked (T-233): the only kind that may
+# be thinned out. "automatic" to every reader of a list.
+SnapshotKind = Literal[SaidKind, "periodic"]
 
 
 class BackupContractError(ValueError):
@@ -481,6 +481,7 @@ __all__ = [
     "MAX_TOTAL_BYTES",
     "BackupContractError",
     "ManifestFile",
+    "SaidKind",
     "SnapshotKind",
     "SnapshotManifest",
     "SyncHead",

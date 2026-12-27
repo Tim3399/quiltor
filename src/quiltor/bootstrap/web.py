@@ -242,6 +242,8 @@ class HistoryRouteServices:
     version_restored: Any = None
     # After a successful restore: damage met later is new and is logged again (D-536).
     forget_world_damage: Callable[[str], None] = lambda _world_id: None
+    # Why automatic versions have stopped for a world (T-233), None where they have not.
+    automatic_stopped: Callable[[str], str | None] = lambda _world_id: None
     history_lock: HistoryLock = field(kw_only=True)
 
 
@@ -767,6 +769,11 @@ class WebApplication:
                 self.application.worlds.finish_promotion,
                 self.application.backups.version_restored,
                 self.forget_world_damage,
+                automatic_stopped=(
+                    self.periodic_versions.stopped
+                    if self.periodic_versions is not None
+                    else lambda _world_id: None
+                ),
                 history_lock=self.history_lock,
             )
         if path.startswith("/api/writing-assistance"):

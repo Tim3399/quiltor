@@ -3,8 +3,14 @@ export const tools = {
     "Syncing transfers your versions to a server so you can keep writing on other devices. It starts only when you trigger it.",
   cloudLocalIndependence:
     "Writing, trash, restoration and project export remain available without cloud access.",
+  automaticStoppedSpace: "Automatic versions are paused: The space set aside for them is used up.",
+  automaticStoppedDisk: "Automatic versions are paused: The disk is nearly full.",
+  automaticStoppedSize: "Automatic versions are paused: This world is too large for them.",
+  automaticStoppedLocks: "Automatic versions are paused: The storage cannot lock files.",
+  automaticStoppedData:
+    "Automatic versions are paused: Data of the version history cannot be read.",
   versionsIntro:
-    "You keep a version yourself, with a short note. You can compare or restore it at any time.",
+    "You keep a version yourself, with a short note. Quiltor also makes versions on its own while you write. Older ones of those thin out over time, sooner in worlds with large map pictures; versions you keep always stay. You can compare or restore any version.",
   cloudUnconfigured: "No cloud configured",
   cloudUnlinked: "This device has not been synchronized",
   cloudUnlinkedHelp:

@@ -80,6 +80,12 @@ class PeriodicVersions:
     def _data(self) -> Path:
         return self.worlds().data_directory
 
+    def stopped(self, world_id: str) -> periodic.Stopped | None:
+        """Why automatic versions have stopped for the world, for the Versions dialog."""
+        if self.account_allowance == 0:
+            return None
+        return periodic.stopped(self.store.history_dir / world_id)
+
     # ------------------------------------------------------------------ the save
 
     def before_save(

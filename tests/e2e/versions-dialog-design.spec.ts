@@ -19,7 +19,7 @@ const tabs = [
     name: "Versionen",
     ready: "Vor der Überarbeitung",
     explanation:
-      "Eine Version hältst du selbst fest, mit einer kurzen Notiz. Du kannst sie jederzeit vergleichen oder wiederherstellen.",
+      "Eine Version hältst du selbst fest, mit einer kurzen Notiz. Beim Schreiben legt Quiltor außerdem selbst Versionen an. Ältere davon werden nach und nach weniger, bei Welten mit großen Kartenbildern früher; von dir festgehaltene bleiben immer. Du kannst jede Version vergleichen oder wiederherstellen.",
   },
   {
     name: "Automatische Sicherungen",
