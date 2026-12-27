@@ -378,7 +378,7 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
   });
 
   it("keeps notes and other names, and adds what is not there (F-N20s9-4)", () => {
-    const own = { alias: "Die  Wirtin", source: "author" as const };
+    const own = { alias: "Die  Wirtin", source: "manual" as const };
     const more = {
       profile: { notes: "Von der KI" },
       aliases: [{ alias: "die wirtin" }, { alias: "Adele" }],

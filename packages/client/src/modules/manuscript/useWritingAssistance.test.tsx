@@ -233,7 +233,7 @@ describe("useWritingAssistance", () => {
 
     it("stops the running check of the old text and frees the button", async () => {
       assistance.checkGrammar.mockImplementation(
-        (_text: string, _words: string[], signal: AbortSignal) =>
+        (_text: string, _words: string[], _off: string[], signal: AbortSignal) =>
           new Promise((_, reject) =>
             signal.addEventListener("abort", () =>
               reject(new DOMException("aborted", "AbortError")),
@@ -247,97 +247,6 @@ describe("useWritingAssistance", () => {
       await act(async () => rerender({ selectionKey: "a", current: chapter("Neu") }));
       expect(result.current.grammarPhase).toBe("idle");
       expect(result.current.grammarChecked).toBe(false);
-    });
-  });
-
-  describe("a grammar suggestion after its text has moved (F-204s7-1)", () => {
-    const typed = "Herr Kern hat ein Fahrad.";
-    const issue = { id: "i1", from: 18, to: 24, message: "m", replacements: ["Fahrrad"] };
-
-    /** The hook with `typed` checked, and an editor that writes into the text it is given. */
-    async function checked() {
-      assistance.checkGrammar.mockResolvedValue({ issues: [issue] });
-      const view = setup({ selectionKey: "a", current: chapter(typed) });
-      await act(async () => {});
-      await act(async () => view.result.current.checkGrammar());
-      let text = typed;
-      view.result.current.editor.current = {
-        replaceSelection: (from: number, to: number, expected: string, words: string) => {
-          if (text.slice(from, to) !== expected) return false;
-          text = text.slice(0, from) + words + text.slice(to);
-          return true;
-        },
-      } as ManuscriptEditorHandle;
-      return {
-        ...view,
-        text: () => text,
-        /** As undo, redo and another tab do it: the body changes, the editor reports nothing. */
-        body: (next: string) => {
-          text = next;
-          view.rerender({ selectionKey: "a", current: chapter(next) });
-        },
-      };
-    }
-
-    it("is written where its words are", async () => {
-      const { result, text } = await checked();
-      const [found] = result.current.grammarIssues;
-      act(() => result.current.setSelectedIssue(found));
-      act(() => result.current.applyIssue(found, "Fahrrad"));
-      expect(text()).toBe("Herr Kern hat ein Fahrrad.");
-      expect(result.current.grammarIssues).toEqual([]);
-      expect(result.current.selectedIssue).toBeNull();
-    });
-
-    it.each([
-      ["an undo", "Kern hat ein Fahrad. Und Lau auch."],
-      ["a change from another tab", "Am Morgen. Herr Kern hat ein Fahrad."],
-    ])("leaves the list and the text alone after %s", async (_, moved) => {
-      const { result, text, body } = await checked();
-      const [found] = result.current.grammarIssues;
-      act(() => result.current.setSelectedIssue(found));
-      expect(result.current.selectedIssue).not.toBeNull();
-
-      body(moved);
-      expect(result.current.grammarIssues).toEqual([]);
-      expect(result.current.selectedIssue).toBeNull();
-      // A click that was already on its way.
-      act(() => result.current.applyIssue(found, "Fahrrad"));
-      expect(text()).toBe(moved);
-    });
-
-    it("is back with its words after the redo", async () => {
-      const { result, text, body } = await checked();
-      body("Kern hat ein Fahrad. Und Lau auch.");
-      body(typed);
-      const [found] = result.current.grammarIssues;
-      act(() => result.current.applyIssue(found, "Fahrrad"));
-      expect(text()).toBe("Herr Kern hat ein Fahrrad.");
-    });
-
-    it("leaves the list when its words are not the ones it was found with", async () => {
-      const { result, text } = await checked();
-      const [found] = result.current.grammarIssues;
-      act(() => result.current.applyIssue({ ...found, words: "Fahrat" }, "Fahrrad"));
-      expect(text()).toBe(typed);
-      expect(result.current.grammarIssues).toEqual([]);
-    });
-
-    it("stops the running check of the old text and frees the button", async () => {
-      assistance.checkGrammar.mockImplementation(
-        (_text: string, _words: string[], signal: AbortSignal) =>
-          new Promise((_, reject) =>
-            signal.addEventListener("abort", () =>
-              reject(new DOMException("aborted", "AbortError")),
-            ),
-          ),
-      );
-      const { result, rerender } = setup({ selectionKey: "a", current: chapter(typed) });
-      await act(async () => {});
-      act(() => result.current.checkGrammar());
-      expect(result.current.grammarPhase).toBe("checking");
-      await act(async () => rerender({ selectionKey: "a", current: chapter("Neu") }));
-      expect(result.current.grammarPhase).toBe("idle");
     });
   });
 
@@ -538,6 +447,8 @@ describe("useWritingAssistance", () => {
       message: "",
       replacements: [],
     };
+    // The hook keeps the words a finding was made for with it (T-706).
+    const kept = { ...at, words: "Alt" };
     const found = { ...at, id: "style-1", category: "fillerWord", style: true };
     assistance.checkGrammar.mockResolvedValue({ issues: [at] });
     assistance.checkStyle.mockResolvedValue({ issues: [found] });
@@ -545,7 +456,7 @@ describe("useWritingAssistance", () => {
     await act(async () => {});
     await act(async () => result.current.checkGrammar());
     await act(async () => result.current.style.check());
-    expect(result.current.markedIssues).toEqual([at]);
+    expect(result.current.markedIssues).toEqual([kept]);
 
     act(() => result.current.onIssue(found));
     expect(result.current.activeMode).toBe("style");
@@ -553,10 +464,10 @@ describe("useWritingAssistance", () => {
     expect(result.current.style.selected).toEqual(found);
     expect(result.current.selectedIssue).toBeNull();
 
-    act(() => result.current.onIssue(at));
+    act(() => result.current.onIssue(kept));
     expect(result.current.activeMode).toBe("check");
-    expect(result.current.markedIssues).toEqual([at]);
-    expect(result.current.selectedIssue).toEqual(at);
+    expect(result.current.markedIssues).toEqual([kept]);
+    expect(result.current.selectedIssue).toEqual(kept);
   });
 
   it("does not cover the text when a style mark in it is tapped", async () => {

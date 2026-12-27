@@ -198,10 +198,13 @@ describe("useFigureCanvas", () => {
       expect(ringed(result.current.nodes)).toEqual(ring);
     });
 
-    it("the ring goes back where a second finger ends the drag (F-393s4-1)", () => {
+    it.each([
+      ["a drag", [true, false]],
+      ["one that moved its card by less than a grid step (F-706s2-1)", [false]],
+    ])("the ring goes back where a second finger ends %s (F-393s4-1)", (_name, reports) => {
       const result = dragBela(ada);
       // React Flow reports the end of such a drag as a change alone.
-      for (const dragging of [true, false])
+      for (const dragging of reports)
         act(() =>
           result.current.onNodesChange([
             { id: "b", type: "position", position: { x: 30, y: 40 }, dragging },

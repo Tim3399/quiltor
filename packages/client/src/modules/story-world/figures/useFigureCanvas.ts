@@ -390,10 +390,11 @@ export function useFigureCanvas({
       const chosen = changes.filter((change) => change.type === "select");
       if (chosen.length) shownRef.current = applyNodeChanges(chosen, shownRef.current);
       if (byKeys) return;
-      const settled = settledPlaces(changes);
-      commitNodePositions(settled);
-      // A second finger on the board ends a drag here alone, without onNodeDragStop.
-      if (settled.size > 0) settleDragRef.current(settled.size);
+      commitNodePositions(settledPlaces(changes));
+      // A second finger on the board ends a drag here alone, without onNodeDragStop. One that
+      // moved no card yet has taken the ring all the same, so every reported end counts.
+      const ended = settledPlaces(reported).size;
+      if (ended > 0) settleDragRef.current(ended);
     },
     [commitNodePositions, trackArrowKeys],
   );
