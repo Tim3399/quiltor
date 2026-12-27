@@ -9,6 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import quote
 
 import _isolation  # noqa: F401
 
@@ -25,11 +26,14 @@ class Held:
     def __init__(self, case: unittest.TestCase, name: str) -> None:
         self.entered = threading.Semaphore(0)
         self.release = threading.Event()
+        #: A held call that went on by itself: whatever waited for it proves nothing then.
+        self.expired = False
         real = getattr(SnapshotStore, name)
 
         def held(*args, **kwargs):
             self.entered.release()
-            self.release.wait(WAIT)
+            if not self.release.wait(WAIT):
+                self.expired = True
             return real(*args, **kwargs)
 
         patcher = patch.object(SnapshotStore, name, held)
@@ -66,12 +70,12 @@ class ComparisonBesideSaves(unittest.TestCase):
         for thread in self.threads:
             thread.join(WAIT)
 
-    def _save(self, first: str, second: str) -> None:
+    def _save(self, first: str, second: str, title: str = "Anfang") -> None:
         status, envelope, _ = self.server.json("GET", f"/api/manuscript?world={self.world}")
         self.assertEqual(200, status, envelope)
         envelope["payload"] = {
             "chapters": [
-                {"id": "a", "title": "Anfang", "body": first, "note": ""},
+                {"id": "a", "title": title, "body": first, "note": ""},
                 {"id": "z", "title": "Zweites", "body": second, "note": ""},
             ]
         }
@@ -113,6 +117,7 @@ class ComparisonBesideSaves(unittest.TestCase):
         self.assertTrue(self._keep_version("zwei")["created"])
         self._save("Dritte Fassung.", "Bleibt gleich.")
         self.assertEqual([], box, "the comparison is still held")
+        self.assertFalse(held.expired, "the version or the save waited for the comparison")
 
         held.release.set()
         self._join()
@@ -131,6 +136,7 @@ class ComparisonBesideSaves(unittest.TestCase):
 
         self.assertTrue(self._keep_version("zwei")["created"])
         self._save("Dritte Fassung.", "Bleibt gleich.")
+        self.assertFalse(held.expired, "the version or the save waited for a comparison")
 
         held.release.set()
         self._join()
@@ -148,8 +154,19 @@ class ComparisonBesideSaves(unittest.TestCase):
                     _calls.append(kwargs)
                     return real(*args, **kwargs)
 
-                with patch.object(SnapshotStore, "_collect", counted):
+                parsed = []
+                parse = SnapshotStore._parse_index
+
+                def parsing(*args, _parsed=parsed, _parse=parse):
+                    _parsed.append(1)
+                    return _parse(*args)
+
+                with (
+                    patch.object(SnapshotStore, "_collect", counted),
+                    patch.object(SnapshotStore, "_parse_index", parsing),
+                ):
                     answer = self._keep_version("zwei")
+                self.assertEqual(1, len(parsed), "the index was parsed more than once")
                 self.assertEqual(changed, answer["created"])
                 self.assertEqual(1, len(calls))
                 self.assertEqual(0, answer["status"]["changeCount"])
@@ -206,6 +223,7 @@ class ComparisonBesideSaves(unittest.TestCase):
         for turn, (path, expected) in enumerate(cases.items()):
             with self.subTest(path=path):
                 held.release.clear()
+                held.expired = False
                 while held.entered.acquire(blocking=False):  # left from the turn before
                     pass
                 box = self._ask(path)
@@ -215,6 +233,7 @@ class ComparisonBesideSaves(unittest.TestCase):
                 self.assertTrue(self._keep_version(f"daneben {turn}")["created"])
                 self.assertLess(time.monotonic() - started, 10)
                 self.assertEqual([], box, "the reading is still held")
+                self.assertFalse(held.expired, "the version or the save waited for the reading")
                 held.release.set()
                 self._join()
                 self.assertEqual(200, box[0], box)
@@ -229,6 +248,7 @@ class ComparisonBesideSaves(unittest.TestCase):
         boxes.append(self._ask("chapter-timeline?chapterId=a"))
         self.assertFalse(held.entered.acquire(timeout=1), "a third request read versions")
         self._save("Dritte Fassung.", "Bleibt gleich.")
+        self.assertFalse(held.expired or rendering.expired, "the save waited for a request")
 
         rendering.release.set()
         held.release.set()
@@ -247,6 +267,61 @@ class ComparisonBesideSaves(unittest.TestCase):
         held.release.set()
         self._join()
         self.assertEqual(404, box[0], box)
+
+    def test_all_files_line_by_line_go_through_the_two_steps(self) -> None:
+        path = f"/api/history/diff?ref=WORK&all=1&mode=line&world={self.world}"
+        status, answer, _ = self.server.json("GET", path)
+        self.assertEqual(200, status, answer)
+        self.assertEqual("line", answer["mode"])
+        self.assertIn("Binary files a/world.sqlite3", answer["diff"])
+        self.assertIn("@@", answer["diff"])
+
+        self._keep_version("zwei")
+        status, answer, _ = self.server.json("GET", path)
+        self.assertEqual(200, status, answer)
+        self.assertEqual("", answer["diff"])
+
+    def test_chapter_text_of_a_version_is_read_beside_saves(self) -> None:
+        # A title the file name cannot carry as it is.
+        title = "Was: nun?"
+        self._save("Fassung mit Titel.", "Bleibt gleich.", title)
+        self._keep_version("zwei")
+        _, history, _ = self.server.json("GET", f"/api/history?world={self.world}")
+        kept = history["commits"][0]["hash"]
+        self._save("Spätere Fassung.", "Bleibt gleich.", title)
+        path = f"chapter-text?ref={kept}&chapter=1&title={quote(title)}"
+        expected = {"ok": True, "isNew": False, "text": "Fassung mit Titel."}
+        held = Held(self, "_read_blob")
+
+        box = self._ask(path)
+        self.assertTrue(held.entered.acquire(timeout=WAIT))
+        self._save("Daneben.", "Bleibt gleich.", title)
+        self.assertEqual([], box, "the reading is still held")
+        self.assertFalse(held.expired, "the save waited for the reading")
+
+        held.release.set()
+        self._join()
+        self.assertEqual([200, expected], box)
+
+    def test_a_damaged_version_of_a_world_that_exists_is_no_404(self) -> None:
+        _, history, _ = self.server.json("GET", f"/api/history?world={self.world}")
+        first = history["commits"][0]["hash"]
+        index = next(Path(self.server.application.data_directory).rglob("index.jsonl"))
+        kept = {index.name, "labels.jsonl"}
+        for path in index.parent.rglob("*"):
+            if path.is_file() and path.name not in kept:
+                path.unlink()
+
+        for path in (
+            f"diff?ref={first}",
+            f"chapter-text?ref={first}&chapter=1&title=Anfang",
+            "chapter-comparison?chapterId=a",
+            "chapter-timeline?chapterId=a",
+        ):
+            with self.subTest(path=path):
+                box = self._ask(path)
+                self._join()
+                self.assertNotIn(box[0], (200, 404), box)
 
     def test_a_world_deleted_for_good_meanwhile_is_not_found(self) -> None:
         _, history, _ = self.server.json("GET", f"/api/history?world={self.world}")
