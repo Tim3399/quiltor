@@ -1114,12 +1114,15 @@ class _Answer:
     ambiguous: dict[str, list[dict[str, str]]] = field(default_factory=dict)
     discarded: int = 0
 
-    def settle(self, resolution: ProposalResolutionResult, trace: list[dict[str, Any]]) -> None:
-        """Take the proposals as they were resolved, in place of an earlier attempt's."""
+    def settle(self, resolution: ProposalResolutionResult, call: _Call) -> None:
+        """Take the proposals as they were resolved, in place of an earlier attempt's. A question
+        that asks for no change keeps none."""
         self.satisfied_kinds = set()
         self.decisions = []
         self.ambiguous = {}
-        self.complete(resolution, trace)
+        self.complete(resolution, call.trace)
+        if not call.mutation_requested:
+            self.reply["proposals"] = []
 
     def complete(self, resolution: ProposalResolutionResult, trace: list[dict[str, Any]]) -> None:
         """Take the proposals as they were resolved, on top of what was decided before."""
@@ -1623,9 +1626,7 @@ def _settle_proposals(
     resolution = call.resolve(answer.reply["proposals"])
     if resolution.clarification is not None:
         return resolution
-    answer.settle(resolution, call.trace)
-    if not call.mutation_requested:
-        answer.reply["proposals"] = []
+    answer.settle(resolution, call)
     call.trace.append(answer.proposed("propose"))
     present = {item.get("kind") for item in answer.reply["proposals"]} | answer.satisfied_kinds
     if frame.required - present:
@@ -1642,13 +1643,11 @@ def _settle_proposals(
             resolution = call.resolve(answer.reply["proposals"])
             if resolution.clarification is not None:
                 return resolution
-            answer.settle(resolution, call.trace)
-            if not call.mutation_requested:
-                answer.reply["proposals"] = []
+            answer.settle(resolution, call)
             call.trace.append(answer.proposed("repair"))
     if (
         not call.request.extraction
-        and MUTATION_REQUEST.search(call.question)
+        and call.mutation_requested
         and not answer.reply["proposals"]
         and not answer.satisfied_kinds
     ):
@@ -1658,7 +1657,7 @@ def _settle_proposals(
         resolution = call.resolve([found] if found else [])
         if resolution.clarification is not None:
             return resolution
-        answer.settle(resolution, call.trace)
+        answer.settle(resolution, call)
     return None
 
 
