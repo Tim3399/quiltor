@@ -358,14 +358,19 @@ describe("taking a draft over", () => {
       { value, baseRevision: 3 },
       { isAlive: () => false },
     );
-    const saveExpected = vi
-      .spyOn(quiltorClient.application.manuscript, "saveExpected")
-      .mockResolvedValue(saved);
+    // The real save, down to the request: it is the encoding that refused the layout.
+    const sent = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response(JSON.stringify(saved), { status: 200 }));
     renderApp();
     await adopt();
     await screen.findByRole("button", { name: "Entwurf" });
-    expect(body(saveExpected.mock.calls[0][0])).toBe("Entwurf");
     await waitFor(() => expect(draftKeys()).toEqual([]));
+    const puts = sent.mock.calls.filter(([, init]) => init?.method === "PUT");
+    expect(puts).toHaveLength(1);
+    const request = JSON.parse(String(puts[0][1]?.body));
+    expect(request.payload.chapters).toEqual([expect.objectContaining(DRAFT.chapters[0])]);
+    expect(request.payload.bookLayout).toEqual({ ...value.bookLayout, widows: 5 });
   });
 
   it("writes nothing down when nothing was sent", async () => {
