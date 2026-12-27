@@ -184,6 +184,11 @@ describe("TextWorkspace writing aid failures", () => {
     fireEvent.click(screen.getByRole("button", { name: "Welt" }));
     // The message can be read before the author goes to the text.
     expect(screen.getByText(/^Steht auf deiner Liste/)).toBeTruthy();
+    // "Kapitel" takes the marks of the writing aid along, also on a small screen.
+    fireEvent.click(screen.getByRole("radio", { name: "Kapitel" }));
+    await waitFor(() => expect(document.querySelector(".writing-issue")).toBeNull());
+    fireEvent.click(screen.getByRole("radio", { name: "Schreibhilfe" }));
+    await waitFor(() => expect(document.querySelector(".writing-issue")).not.toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Im Text zeigen" }));
     await waitFor(() => expect(screen.queryByRole("tab", { name: "Stil" })).toBeNull());
 
@@ -191,6 +196,61 @@ describe("TextWorkspace writing aid failures", () => {
     fireEvent.click(mark());
     fireEvent.click(mark());
     expect(screen.queryByRole("tab", { name: "Stil" })).toBeNull();
+  });
+
+  it("shows the grammar marks again once the writing aid is left on the style section", async () => {
+    vi.spyOn(writingAssistanceApi, "status").mockResolvedValue({
+      ok: true,
+      installed: false,
+      stale: false,
+      version: "test",
+      grammar: {
+        supported: true,
+        unsupportedReason: "",
+        available: true,
+        installed: true,
+        running: false,
+        version: "6.6",
+        javaVersion: 17,
+        javaRequired: 17,
+        externalConfigured: false,
+        externalEnabled: false,
+        download: { url: "", checksum: "", license: "LGPL" },
+      },
+    });
+    vi.spyOn(writingAssistanceApi, "checkGrammar").mockResolvedValue({
+      ok: true,
+      locale: "de-DE",
+      issues: [
+        {
+          id: "i1",
+          from: 0,
+          to: 5,
+          ruleId: "SPELL",
+          category: "Rechtschreibung",
+          message: "Möglicher Fehler",
+          replacements: ["Hallo"],
+        },
+      ],
+    });
+    renderWritingAid({
+      manuscript: { ...manuscript, grammarMode: "automatic", styleWords: ["welt"] },
+      figures,
+      onChange: vi.fn(),
+      focus: false,
+      onFocus: vi.fn(),
+      inspectorOpen: true,
+    });
+    const marks = () =>
+      Array.from(document.querySelectorAll(".writing-issue"), (mark) => mark.textContent);
+    // The automatic check waits for a pause in the typing.
+    await waitFor(() => expect(marks()).toEqual(["Hallo"]), { timeout: 3000 });
+    fireEvent.click(screen.getByRole("tab", { name: "Stil" }));
+    await waitFor(() => expect(marks()).toEqual(["Welt"]));
+
+    fireEvent.click(screen.getByRole("radio", { name: "Kapitel" }));
+
+    await waitFor(() => expect(marks()).toEqual(["Hallo"]));
   });
 
   it("takes the style marks away with the column they belong to", async () => {
