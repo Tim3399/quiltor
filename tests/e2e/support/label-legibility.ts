@@ -11,12 +11,13 @@ import type { Page } from "@playwright/test";
  * - `cut` -- the text's own box reaches past an ancestor that clips it (`overflow` hidden or
  *   clip). A scroll container and the canvas pane are viewports, not clips: a label that
  *   half leaves them has been scrolled or panned there, so it is skipped rather than counted.
- * - A `truncated` or `cut` label whose whole text is its own tooltip (`title`) is a shortening
- *   by intent, as T-373 allows it: the text stays a pointer away, and in the page for a screen
+ * - A `truncated` or `cut` label whose whole text is its own tooltip (`title`), or that of the
+ *   element around it (a card's name beside its symbol), is a shortening by intent, as T-373 allows it: the text stays a pointer away, and in the page for a screen
  *   reader. It is not counted.
  * - `overlap` -- two labels' text boxes intersect and, at the middle of the intersection,
  *   the page shows one of them: the other lies underneath. When neither is on top, something
- *   else (a dialog, a menu) covers both, and that is not a fault of the labels.
+ *   else (a dialog, a menu) covers both, and that is not a fault of the labels. A canvas panel
+ *   (controls, attribution) lies over the canvas like that: what is under it can be panned out.
  */
 export async function labelFindings(page: Page, { tolerance = 1 } = {}): Promise<string[]> {
   return page.evaluate((tol) => {
@@ -99,7 +100,7 @@ export async function labelFindings(page: Page, { tolerance = 1 } = {}): Promise
     // covered, not overlapped.
     const layer = (element: Element) =>
       element.closest(
-        "[role='menu'], [role='dialog'], [role='alertdialog'], [role='listbox'], [role='tooltip'], [data-radix-popper-content-wrapper]",
+        "[role='menu'], [role='dialog'], [role='alertdialog'], [role='listbox'], [role='tooltip'], [data-radix-popper-content-wrapper], .react-flow__panel",
       );
     // The canvas pane or scroll container a label moves with. Canvas content panned under a
     // panel is out of view there, not overlapped; only labels in one viewport can collide.
@@ -116,7 +117,8 @@ export async function labelFindings(page: Page, { tolerance = 1 } = {}): Promise
       return null;
     };
     const intended = (element: Element, text: string) =>
-      (element.getAttribute("title") ?? "").replace(/\s+/g, " ").trim() === text;
+      (element.closest("[title]")?.getAttribute("title") ?? "").replace(/\s+/g, " ").trim() ===
+      text;
     const quote = (text: string) => `"${text.length > 40 ? `${text.slice(0, 39)}…` : text}"`;
     for (const { element, text } of labels) {
       if (!(element instanceof HTMLElement) || intended(element, text)) continue;
