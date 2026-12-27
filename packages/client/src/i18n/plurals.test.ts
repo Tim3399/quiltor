@@ -62,6 +62,8 @@ const SAID_ELSEWHERE = [
   "broadScopeMessage",
   // The length limit of a field, never one character.
   "proposalTooLong",
+  "proposalCut",
+  "proposalShorten",
 ];
 
 describe("counted things", () => {
