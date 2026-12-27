@@ -426,7 +426,7 @@ def _describe_changes(changes: list[str]) -> str | None:
 
 
 #: Path, old text and new text of a file to the lines of its comparison.
-_Compare = Callable[[str, str, str], list[str]]
+_Compare = Callable[[str, str, str], str]
 _CHAPTER_STATE_CACHE_SIZE = 4096
 
 
@@ -1229,16 +1229,16 @@ class SnapshotStore:
     ) -> dict[str, Any]:
         """The comparison of `inputs`. Needs no lock: it reads blobs only. Texts too long to be
         compared by words are compared by lines, and `mode` says so (T-692). `rough` says that
-        lines that did not change may stand there as changed: finding them took too long."""
-        diff = None
+        what did not change may stand there as changed: finding it took too long."""
+        diff, mode = None, "word"
+        compare: WordComparison | LineComparison = WordComparison(len(inputs.files))
         if word_diff:
             with contextlib.suppress(TooMuchWork):
-                diff = self._rendered(ctx, inputs, WordComparison())
-        mode = "line" if diff is None else "word"
-        lines = LineComparison()
+                diff = self._rendered(ctx, inputs, compare)
         if diff is None:
-            diff = self._rendered(ctx, inputs, lines)
-        return {"ok": True, "diff": diff, "newFiles": [], "mode": mode, "rough": lines.rough}
+            mode, compare = "line", LineComparison(len(inputs.files))
+            diff = self._rendered(ctx, inputs, compare)
+        return {"ok": True, "diff": diff, "newFiles": [], "mode": mode, "rough": compare.rough}
 
     def _rendered(self, ctx: HistoryContext, inputs: DiffInputs, compare: _Compare) -> str:
         chunks = []
@@ -1263,7 +1263,7 @@ class SnapshotStore:
         except UnicodeDecodeError:
             return f"{header}\nBinary files a/{path} and b/{path} differ"
         body = compare(path, old, new)
-        return "\n".join([header, *body]) if body else ""
+        return f"{header}\n{body}" if body else ""
 
     def gather(
         self,

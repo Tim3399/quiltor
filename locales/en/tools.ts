@@ -86,7 +86,7 @@ export const tools = {
   tooLongForWords:
     "The texts are too long to compare word by word. The changes are shown line by line.",
   roughComparison:
-    "The texts differ in too many places for an exact comparison. Unchanged lines may be shown as changed too.",
+    "The texts differ in too many places for an exact comparison. Unchanged text may be shown as changed too.",
   tooLargeToCompare: "Changed. This version is too large to compare.",
   compareAgain: "Try again",
   allFiles: "All files",
@@ -109,6 +109,7 @@ export const tools = {
   database: "Database",
   statWords: "+{added} / -{removed} words",
   statLines: "+{added} / -{removed} lines",
+  statBreaks: "+{added} / -{removed} line breaks",
   binaryChange: "Changed, content not shown here.",
   restore: "Restore",
   restoreBackup: "Restore backup",

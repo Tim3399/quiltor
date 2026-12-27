@@ -2,6 +2,7 @@ import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApplicationGatewayError } from "../../platform";
 import { editorViewOf } from "../../test/editorViewOf";
 import { TextWorkspace } from "./TextWorkspace";
 import {
@@ -265,6 +266,33 @@ describe("TextWorkspace editor, search and versions", () => {
       scrollTop: 83,
     });
     expect(view.container.querySelector(".version-diff-added, .version-diff-removed")).toBeNull();
+  });
+
+  it("asks again on a click where no place for the comparison was free (T-692)", async () => {
+    vi.spyOn(historyApi, "log").mockResolvedValue({
+      ok: true,
+      commits: [{ hash: "new", shortHash: "new", date: "2026-02-02", subject: "Neu" }],
+    });
+    const record = { available: true, exists: true, text: "Neue Fassung", marks: [] };
+    const comparison = vi
+      .spyOn(historyApi, "chapterComparison")
+      .mockRejectedValueOnce(new ApplicationGatewayError("busy", "history.comparison_busy"))
+      .mockResolvedValue({ ok: true, selected: record, previous: record });
+    const view = renderWorkspace({
+      manuscript,
+      figures,
+      onChange: vi.fn(),
+      focus: false,
+      onFocus: vi.fn(),
+    });
+    fireEvent.click(within(view.container).getByRole("button", { name: "Weitere Aktionen" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Versionen" }));
+    fireEvent.click(
+      await within(view.container).findByRole("button", { name: "Erneut versuchen" }),
+    );
+    const editor = codeMirrorView(view.container);
+    await waitFor(() => expect(editor.state.doc.toString()).toBe("Neue Fassung"));
+    expect(comparison).toHaveBeenCalledTimes(2);
   });
 
   it("keeps the displayed snapshot stable while another version loads", async () => {

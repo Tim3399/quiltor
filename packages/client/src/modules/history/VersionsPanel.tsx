@@ -28,23 +28,32 @@ interface DiffSegment {
   lines: string[];
   added: number;
   removed: number;
+  /** Line ends that came or went, by words only. */
+  addedBreaks: number;
+  removedBreaks: number;
 }
 
 const GAP_MARK = "⋯";
+/** Ends a mark whose line end came or went. */
+const BREAK_MARK = "¶";
 
 function segmentStats(lines: string[], word: boolean) {
-  let added = 0,
-    removed = 0;
+  const stats = { added: 0, removed: 0, addedBreaks: 0, removedBreaks: 0 };
   for (const line of lines) {
     if (!word) {
-      if (line.startsWith("+")) added++;
-      else if (line.startsWith("-")) removed++;
+      if (line.startsWith("+")) stats.added++;
+      else if (line.startsWith("-")) stats.removed++;
       continue;
     }
-    for (const match of line.matchAll(/\{\+(.*?)\+\}/g)) added += wordCount(match[1] ?? "");
-    for (const match of line.matchAll(/\[-(.*?)-\]/g)) removed += wordCount(match[1] ?? "");
+    const removedBreak = line.endsWith(`${BREAK_MARK}-]`);
+    const addedBreak = line.endsWith(`${BREAK_MARK}+}`);
+    if (removedBreak) stats.removedBreaks++;
+    if (addedBreak) stats.addedBreaks++;
+    const text = removedBreak || addedBreak ? line.slice(0, -3) + line.slice(-2) : line;
+    for (const match of text.matchAll(/\{\+(.*?)\+\}/g)) stats.added += wordCount(match[1] ?? "");
+    for (const match of text.matchAll(/\[-(.*?)-\]/g)) stats.removed += wordCount(match[1] ?? "");
   }
-  return { added, removed };
+  return stats;
 }
 
 function parseDiff(text: string, word: boolean): DiffSegment[] {
@@ -439,7 +448,7 @@ export function VersionsPanel({
             <EmptyState headingLevel={3} size="compact" title={result.empty || t("noChanges")} />
           ) : (
             <>
-              {word && !byWord && (
+              {word && !byWord && segments.some((segment) => !segment.note) && (
                 <p className="diff-note" role="status">
                   {t("tooLongForWords")}
                 </p>
@@ -470,6 +479,11 @@ export function VersionsPanel({
                               added: segment.added,
                               removed: segment.removed,
                             })}
+                            {segment.addedBreaks + segment.removedBreaks > 0 &&
+                              `, ${t("statBreaks", {
+                                added: segment.addedBreaks,
+                                removed: segment.removedBreaks,
+                              })}`}
                           </span>
                         )}
                       </span>
