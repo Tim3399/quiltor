@@ -642,6 +642,14 @@ test("the element library stays fully usable in the compact landscape viewport",
     element.scrollTop = element.scrollHeight;
   });
   await expect.poll(() => results.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+
+  // While a search holds the groups open, their headings promise no folding (T-197).
+  const heading = results.getByRole("button", { name: /^Figur/ });
+  const chevron = heading.locator(".collapsible-group__chevron");
+  await expect(chevron).toHaveCSS("visibility", "visible");
+  await search.fill("Landscape");
+  await expect(heading).toHaveAttribute("aria-disabled", "true");
+  await expect(chevron).toHaveCSS("visibility", "hidden");
 });
 
 test("the focused world search stays usable with the on-screen keyboard showing", async ({
@@ -684,6 +692,13 @@ test("the focused world search stays usable with the on-screen keyboard showing"
   });
   const search = library.getByRole("searchbox", { name: "Welt durchsuchen" });
   const results = library.locator(".storyboard-search-results");
+  // Before the search has the focus as well, the list scrolls in itself and not with its field.
+  const unfocused = await results.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+  }));
+  expect(unfocused.clientHeight).toBeGreaterThanOrEqual(44);
+  expect(unfocused.scrollHeight).toBeGreaterThan(unfocused.clientHeight);
   await search.focus();
   await expect(search).toBeFocused();
   await expect(noteSource).toBeHidden();
@@ -1238,11 +1253,25 @@ test("a dragged group takes its cards along, on the way and in what is saved (T-
     return { ...before, ...Object.fromEntries(moved) };
   };
 
-  // The group's own surface, left of its cards.
-  const box = await card(cards.groupActOne).boundingBox();
-  if (!box) throw new Error("the group has no box");
-  const grab = { x: box.x + box.width * 0.025, y: box.y + box.height * 0.5 };
-  await page.mouse.move(grab.x, grab.y);
+  // The board fits itself for 350 ms once it is open: two readings further apart than that.
+  const viewport = page.locator(".storyboard-flow .react-flow__viewport");
+  let seen: string | null = null;
+  await expect
+    .poll(
+      async () => {
+        const previous = seen;
+        seen = await viewport.getAttribute("style");
+        return seen === previous;
+      },
+      { intervals: [500] },
+    )
+    .toBe(true);
+  // By its head: the note below fills the rest of the group and keeps the pointer for itself.
+  const head = card(cards.groupActOne).locator(".storyboard-node__kind");
+  await head.hover();
+  const box = await head.boundingBox();
+  if (!box) throw new Error("the group's head has no box");
+  const grab = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   await page.mouse.down();
   await page.mouse.move(grab.x + 60, grab.y + 40, { steps: 6 });
   await expect

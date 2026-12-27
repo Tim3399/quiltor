@@ -202,6 +202,9 @@ describe("StoryboardSearchPanel", () => {
       const heading = screen.getByRole("button", { name: /^Figur/ });
       expect(heading).toHaveAttribute("aria-expanded", "true");
       expect(heading).toHaveAttribute("aria-disabled", "true");
+      expect(heading).toHaveAccessibleDescription(
+        "Während der Suche bleiben alle Gruppen aufgeklappt.",
+      );
       fireEvent.click(heading);
       expect(localStorage.getItem(collapsedKey("welt-a"))).toBe(`["person"]`);
       cleanup();

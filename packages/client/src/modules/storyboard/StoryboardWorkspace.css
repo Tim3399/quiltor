@@ -232,7 +232,12 @@
   /* Beside the note card the search field was too narrow for its own placeholder. */
   .storyboard-library {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(min-content, 1fr);
+    /* Room for the search field and one row of its list, not for the whole list: that scrolls
+       in itself, below the field. */
+    grid-template-rows: auto auto minmax(
+        calc(2 * var(--control-touch) + 3 * var(--spacing-regular-tight)),
+        1fr
+      );
   }
 
   .storyboard-library__world {

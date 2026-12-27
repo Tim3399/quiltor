@@ -38,23 +38,32 @@ describe("CollapsibleGroup", () => {
 
   it("stays open while it is locked, and says so (T-197)", () => {
     const onOpenChange = vi.fn();
-    const group = (locked: boolean) => (
-      <CollapsibleGroup id="kind-ort" title="Ort" open locked={locked} onOpenChange={onOpenChange}>
+    const reason = "Während der Suche bleiben alle Gruppen aufgeklappt.";
+    const group = (lockedReason?: string) => (
+      <CollapsibleGroup
+        id="kind-ort"
+        title="Ort"
+        open
+        lockedReason={lockedReason}
+        onOpenChange={onOpenChange}
+      >
         Hafen
       </CollapsibleGroup>
     );
-    const { rerender } = render(group(true));
+    const { rerender } = render(group(reason));
     const trigger = screen.getByRole("button", { name: "Ort" });
     expect(trigger).toHaveAttribute("aria-expanded", "true");
     expect(trigger).toHaveAttribute("aria-disabled", "true");
+    expect(trigger).toHaveAccessibleDescription(reason);
     trigger.focus();
     fireEvent.click(trigger);
     expect(onOpenChange).not.toHaveBeenCalled();
 
     // The same button goes on: whoever stands on it keeps the focus.
-    rerender(group(false));
+    rerender(group());
     expect(trigger).toHaveFocus();
     expect(trigger).not.toHaveAttribute("aria-disabled");
+    expect(trigger).not.toHaveAccessibleDescription();
     fireEvent.click(trigger);
     expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
   });

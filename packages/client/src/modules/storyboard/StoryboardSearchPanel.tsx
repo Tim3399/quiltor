@@ -140,7 +140,7 @@ export function StoryboardSearchPanel({
                   title={groupTitle(group.kind)}
                   count={group.candidates.length}
                   open={searching || !isCollapsed(group.kind)}
-                  locked={searching}
+                  lockedReason={searching ? t("storyboardSearchGroupsOpen") : undefined}
                   onOpenChange={(open) => setCollapsed(group.kind, !open)}
                 >
                   <ul className="storyboard-library__entries">
