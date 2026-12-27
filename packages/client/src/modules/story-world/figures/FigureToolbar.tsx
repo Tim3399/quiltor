@@ -9,7 +9,7 @@ import {
   Plus,
   Upload,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   ConfirmDialog,
   DropdownMenu,
@@ -19,6 +19,7 @@ import {
   Toast,
   ToolbarButton,
   UndoRedoControls,
+  useMediaMatch,
   WorkspaceToolbar,
   WorkspaceToolbarActions,
   WorkspaceToolbarCreateButton,
@@ -60,21 +61,6 @@ export type FigureToolbarProps = {
    width up to 428px; at 430px the whole row was measured to fit. */
 const NARROW_TOOLBAR_QUERY = "(max-width: 429px)";
 
-function useNarrowToolbar() {
-  const [narrow, setNarrow] = useState(
-    () => typeof matchMedia === "function" && matchMedia(NARROW_TOOLBAR_QUERY).matches,
-  );
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const media = matchMedia(NARROW_TOOLBAR_QUERY);
-    const change = () => setNarrow(media.matches);
-    change();
-    media.addEventListener("change", change);
-    return () => media.removeEventListener("change", change);
-  }, []);
-  return narrow;
-}
-
 export function FigureToolbar({
   state,
   connecting,
@@ -100,7 +86,7 @@ export function FigureToolbar({
   const [importError, setImportError] = useState("");
   const [exportError, setExportError] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  const narrow = useNarrowToolbar();
+  const narrow = useMediaMatch(NARROW_TOOLBAR_QUERY);
   const viewItems = (
     <>
       <MenuItem

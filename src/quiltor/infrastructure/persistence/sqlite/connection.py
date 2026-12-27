@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from quiltor.infrastructure.persistence.sqlite import config
+
+_DATABASE_HEADER = b"SQLite format 3\x00"
 
 
 def has_database_header(path: Path) -> bool:
@@ -18,7 +20,7 @@ def has_database_header(path: Path) -> bool:
     """
 
     with path.open("rb") as file:
-        return file.read(16) == b"SQLite format 3\x00"
+        return file.read(16) == _DATABASE_HEADER
 
 
 def has_log(path: Path) -> bool:
@@ -130,4 +132,33 @@ def connection(
         conn.close()
 
 
-__all__ = ["connect", "connection"]
+@contextmanager
+def image_connection(payload: bytes) -> Iterator[sqlite3.Connection]:
+    """A database image, opened in memory; nothing is written to a disk (N3).
+
+    In WAL mode header bytes 18 and 19 are 2, and SQLite does not open such an image from
+    memory, so the copy gets 1 (rollback journal) there. The rows stay the same.
+    """
+
+    if len(payload) < 100 or payload[:16] != _DATABASE_HEADER:
+        raise sqlite3.DatabaseError("The payload is no SQLite database.")
+    image = bytearray(payload)
+    image[18] = image[19] = 1
+    with closing(sqlite3.connect(":memory:")) as database:
+        database.deserialize(bytes(image))
+        yield database
+
+
+def delete_missing_rows(database: sqlite3.Connection, table: str, retained_ids: set[str]) -> None:
+    """Delete the rows of `table` whose id is not among `retained_ids`."""
+
+    removed = [
+        (row[0],)
+        for row in database.execute(f"SELECT id FROM {table}")  # noqa: S608 - table is a module constant
+        if row[0] not in retained_ids
+    ]
+    if removed:
+        database.executemany(f"DELETE FROM {table} WHERE id=?", removed)  # noqa: S608 - table is a module constant
+
+
+__all__ = ["connect", "connection", "delete_missing_rows", "image_connection"]

@@ -14,7 +14,6 @@ import json
 import os
 import socket
 import tempfile
-import threading
 import time
 import unittest
 from contextlib import redirect_stdout
@@ -35,6 +34,7 @@ from quiltor.hosts.web import server
 from quiltor.modules.identity.service import LocalIdentity
 from tests.python import test_backup_routes as backup_routes
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.web_support import make_directories
 
 
@@ -66,15 +66,10 @@ class _LocalServer(unittest.TestCase):
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
     def tearDown(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
         self.application.close()
         self.temp.cleanup()
 

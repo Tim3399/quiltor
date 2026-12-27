@@ -11,7 +11,6 @@ import base64
 import os
 import struct
 import tempfile
-import threading
 import unittest
 import zlib
 from pathlib import Path
@@ -25,6 +24,7 @@ from quiltor.hosts.web import server
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from tests.python.logged_requests import logged_requests
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.test_audit268_identity_support import (
     PUBLIC_URL,
     SESSION_COOKIE,
@@ -225,15 +225,10 @@ class LocalServerTests(unittest.TestCase):
             )
         app.prepare()
         httpd = server.Server(("127.0.0.1", 0), server.Handler, app)
-        thread = threading.Thread(
-            target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        thread.start()
+        stop_server = serve(httpd)
 
         def stop() -> None:
-            httpd.shutdown()
-            httpd.server_close()
-            thread.join(timeout=5)
+            stop_server()
             app.close()
 
         self.addCleanup(stop)

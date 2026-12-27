@@ -13,6 +13,7 @@ import socket
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import PropertyMock, patch
@@ -21,35 +22,21 @@ import _isolation  # noqa: F401
 
 from quiltor.bootstrap.web import AssistantRouteServices
 from quiltor.delivery.http import world_quota
-from quiltor.delivery.http.routes import writing_assistance
 from quiltor.hosts.web import server
 from tests.python.request_timeout import REQUEST_TIMEOUT
-from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
+from tests.python.serving import serve
+from tests.python.test_audit268_identity_support import (
+    SESSION_COOKIE,
+    GrammarHarness,
+    HostedHarness,
+)
 
-CHECK = "/api/writing-assistance/check"
 OK_RESULT = {"ok": True, "matches": []}
 
 ONE_PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
 
-class GrammarLimitTests(HostedHarness):
-    def setUp(self) -> None:
-        super().setUp()
-        # The limiter is process-wide; every test starts with an empty one.
-        patcher = patch.object(
-            writing_assistance, "grammar_limiter", writing_assistance.GrammarLimiter()
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def _check(self, session: str):
-        return self.json_request(
-            "POST",
-            CHECK,
-            {"language": "de-DE", "text": "Hallo Welt.", "customWords": []},
-            cookies={SESSION_COOKIE: session},
-        )
-
+class GrammarLimitTests(GrammarHarness):
     def test_a_second_concurrent_check_of_one_account_is_refused_with_retry_after(self) -> None:
         alice = self.login("alice")
         # A second session of the same account: within one session the newer check takes the
@@ -303,17 +290,13 @@ class PreviewQuotaTests(HostedHarness):
 
 
 class ThreadLimitTests(HostedHarness):
-    def _second_server(self, limit: int) -> tuple[server.Server, threading.Thread]:
+    def _second_server(self, limit: int) -> tuple[server.Server, Callable[[], None]]:
         with patch.object(server, "MAX_HANDLER_THREADS", limit):
             httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
-        thread = threading.Thread(
-            target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        thread.start()
-        return httpd, thread
+        return httpd, serve(httpd)
 
     def test_a_full_handler_pool_answers_503_with_retry_after(self) -> None:
-        httpd, thread = self._second_server(1)
+        httpd, stop_server = self._second_server(1)
         port = httpd.server_address[1]
         holder = socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT)
         try:
@@ -328,12 +311,10 @@ class ThreadLimitTests(HostedHarness):
             self.assertIn(b"Retry-After: 5", reply)
         finally:
             holder.close()
-            httpd.shutdown()
-            httpd.server_close()
-            thread.join(5)
+            stop_server()
 
     def test_a_finished_connection_gives_its_slot_back(self) -> None:
-        httpd, thread = self._second_server(1)
+        httpd, stop_server = self._second_server(1)
         port = httpd.server_address[1]
         try:
             for _ in range(3):
@@ -344,9 +325,7 @@ class ThreadLimitTests(HostedHarness):
                 time.sleep(0.1)
             self.assertTrue(httpd._thread_slots.acquire(blocking=False))
         finally:
-            httpd.shutdown()
-            httpd.server_close()
-            thread.join(5)
+            stop_server()
 
     def test_relay_long_polls_cannot_use_more_than_their_own_pool(self) -> None:
         alice = self.login("alice")

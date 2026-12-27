@@ -8,7 +8,6 @@ come from QUILTOR_BACKUP_URL and the endpoint itself.
 import os
 import sqlite3
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -20,6 +19,7 @@ from quiltor.infrastructure.backup import SnapshotStore, remote
 from quiltor.infrastructure.backup.adapters import HttpRemoteBackupGateway
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.module_loader import load_module_from_path
+from tests.python.serving import serve
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"
 # ACCOUNT is the token's subject, which the endpoint reads off the token rather
@@ -54,10 +54,7 @@ class RestoreTest(unittest.TestCase):
         self.issuer.issue(TOKEN, sub=ACCOUNT)
         self.reference = _load_reference_server(self.root / "served", self.issuer.url)
         self.httpd = self.reference.Server(("127.0.0.1", 0), self.reference.Handler)
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
         self.endpoint = f"http://127.0.0.1:{self.httpd.server_address[1]}"
         self.authorization = BackupAuthorization(self.endpoint, TOKEN)
         self._env = patch.dict(
@@ -67,9 +64,7 @@ class RestoreTest(unittest.TestCase):
 
     def tearDown(self):
         self._env.stop()
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
         self.issuer.stop()
         self.temp.cleanup()
 

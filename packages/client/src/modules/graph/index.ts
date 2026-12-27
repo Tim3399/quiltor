@@ -1,6 +1,7 @@
 export { GRAPH_EDGE_COLORS, type GraphEdgeColor } from "../../shared";
 export * from "./cardPresentation";
 export * from "./connectionModel";
+export * from "./edgeAppearanceLabels";
 export * from "./edgeLabelPlacement";
 export * from "./edgeLineStyle";
 export * from "./edgePresentation";

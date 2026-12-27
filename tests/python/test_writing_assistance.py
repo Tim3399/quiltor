@@ -51,6 +51,7 @@ from quiltor.modules.writing_assistance.service import (
     DICTIONARY_SCHEMA as SERVICE_DICTIONARY_SCHEMA,
 )
 from quiltor.modules.writing_assistance.service import WritingAssistanceService
+from tests.python.serving import serve
 
 
 class WritingAssistanceServiceTests(unittest.TestCase):
@@ -575,9 +576,7 @@ class ReleaseInstallerTests(unittest.TestCase):
                 pass
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Slow)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        self.addCleanup(serve(server))
         data = pinned(self.data, url=f"http://127.0.0.1:{server.server_address[1]}/asset.gz")
         outcome = {}
 

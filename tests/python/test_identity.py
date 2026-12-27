@@ -32,6 +32,7 @@ from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.modules.identity import service as identity
 from quiltor.modules.identity.auth import IdentityConfiguration
 from tests.python.narrowing import present
+from tests.python.serving import serve
 
 
 def local_identity(master_token: str | None = None, gateway=None, render_tokens=None):
@@ -548,10 +549,7 @@ class TokenEndpointRejectionTests(unittest.TestCase):
                 pass
 
         server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        self.addCleanup(serve(server))
         return f"http://127.0.0.1:{server.server_address[1]}/token"
 
     def _post(self, url: str):

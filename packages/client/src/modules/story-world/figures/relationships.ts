@@ -3,6 +3,7 @@ import {
   graphConnectionHandles,
   graphConnectionKey,
   graphConnectionKind,
+  graphEdgeAppearanceLabels,
   graphEdgeLineStyle,
   graphRelationshipKind,
 } from "../../graph";
@@ -37,21 +38,7 @@ export function relationshipInspectorLabels(t: (key: MessageKey) => string) {
     title: t("relationship"),
     directed: t("directed"),
     conflict: t("relationConflict"),
-    lineStyle: t("edgeLineStyle"),
-    lineStyleOptions: {
-      solid: t("edgeLineSolid"),
-      dashed: t("edgeLineDashed"),
-      dotted: t("edgeLineDotted"),
-    },
-    color: t("edgeColor"),
-    colorOptions: {
-      auto: t("edgeColorAuto"),
-      ink: t("edgeColorInk"),
-      gold: t("edgeColorGold"),
-      rose: t("edgeColorRose"),
-      moss: t("edgeColorMoss"),
-      blue: t("edgeColorBlue"),
-    },
+    ...graphEdgeAppearanceLabels(t),
   };
 }
 

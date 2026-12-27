@@ -520,7 +520,9 @@ class RefusalBodyTests(unittest.TestCase):
         return type(error).__name__
 
     def test_a_refusal_keeps_its_code_and_head_or_falls_back(self):
-        too_large = b'{"code":"sync.conflict","pad":"' + b"x" * remote.MAX_METADATA_BYTES + b'"}'
+        empty = b'{"code":"sync.conflict","pad":""}'
+        # Valid JSON, one byte over the limit: only the size rule refuses it.
+        too_large = empty[:-2] + b"x" * (remote.MAX_METADATA_BYTES + 1 - len(empty)) + empty[-2:]
         named = json.dumps({"code": "sync.conflict", "head": self.HEAD}).encode()
         nested = json.dumps(
             {"error": {"code": "sync.conflict", "params": {"head": self.HEAD}}}
