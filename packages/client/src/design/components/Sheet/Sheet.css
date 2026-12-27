@@ -33,6 +33,7 @@
 }
 
 .ui-sheet__header h2 {
+  flex: 1;
   min-width: 0;
   margin: 0;
   font: 600 var(--font-size-section-title) var(--prose);
