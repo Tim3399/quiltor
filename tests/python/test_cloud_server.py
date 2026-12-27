@@ -243,7 +243,7 @@ class CloudServerTest(unittest.TestCase):
                 delay = expires.timestamp() - time.time() + 0.1
                 if delay > 0:
                     time.sleep(delay)
-            status, body = request.result(timeout=5)
+            status, body = request.result(timeout=REQUEST_TIMEOUT)
         self.assertEqual((status, body["code"]), (403, "cloud.account_expired"))
         self.assertFalse((self.root / "served" / ACCOUNT / "world-a" / "blobs" / digest).exists())
 
