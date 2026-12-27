@@ -256,11 +256,11 @@ describe("asking an answered extraction again (T-346, D-838)", () => {
   });
 
   it.each([
-    ["the text", "manuscript", { jobId: "job-2", part: 3 }],
-    ["the world", "figures", undefined],
+    ["the parts it kept", "the text", "manuscript", { jobId: "job-2", part: 3 }],
+    ["nowhere", "the world", "figures", undefined],
   ])(
-    "goes on from the parts an outdated answer kept, unless %s changed",
-    async (_, document, resume) => {
+    "goes on from %s after an answer outdated by a change of %s",
+    async (_from, _what, document, resume) => {
       vi.mocked(api.chat).mockResolvedValueOnce({ ...outdated(document), resume: less().resume });
       opened(ANSWERED);
       await screen.findByRole("button", { name: GO_ON });
@@ -346,6 +346,72 @@ describe("a proposal the world has by now (T-346, D-838)", () => {
     expect(outcome.state.nodes[0]).toMatchObject({ id: "tarek", sub: "Fährmann" });
     expect(stored()[0].applied).toEqual([0]);
   });
+
+  it("forgets a choice that is moot when it is applied (F-N20s9-3)", async () => {
+    // Nobody in the world is called Adele: what was chosen earlier says nothing any more.
+    opened(ANSWERED);
+    fireEvent.click(await screen.findByRole("button", { name: "Übernehmen" }));
+    await waitFor(() => expect(stored()[0].applied).toEqual([0]));
+    expect(stored()[0].candidateChoices).toEqual({});
+  });
+});
+
+describe("an ignored proposal something hangs on (F-N20s7-2)", () => {
+  const read = (name: string, dismissed: number[], resolution?: object) => {
+    const hangs: AssistantProposal = {
+      kind: "update_element",
+      elementId: "new:1",
+      patch: { label: "Fährmann" },
+    };
+    const answer = extraction([name], true);
+    return opened({
+      ...ANSWERED,
+      reply: {
+        ...answer,
+        proposals: [...answer.proposals, hangs],
+        proposalEnvelopes: [
+          { proposal: answer.proposals[0], evidence: [], ...(resolution ? { resolution } : {}) },
+          { proposal: hangs, evidence: [] },
+        ],
+      } as AssistantReply,
+      resume: undefined,
+      dismissed,
+      proposalEdits: {},
+      claimStatuses: { 0: "objective_fact", 1: "objective_fact" },
+      candidateChoices: {},
+      proposalErrors: {},
+    });
+  };
+
+  it("goes to the one element of that name", async () => {
+    const { onApply } = read("Tarek Venn", [0]);
+    fireEvent.click(await screen.findByRole("button", { name: "Übernehmen" }));
+    expect(onApply.mock.results[0].value.state.nodes[0].label).toBe("Fährmann");
+    expect(screen.queryByRole("combobox", { name: /Element ist gemeint/ })).toBeNull();
+  });
+
+  it("asks which one is meant where several are, and offers no new one", async () => {
+    const { onApply } = read("Venn", [0], {
+      operation: "element",
+      outcome: "ambiguous",
+      status: "ambiguous",
+      resolvedId: null,
+      candidateIds: ["tarek", "x-oda"],
+      candidates: [
+        { id: "tarek", name: "Tarek Venn", kind: "person" },
+        { id: "x-oda", name: "Oda Venn", kind: "person" },
+      ],
+    });
+    const apply = await screen.findByRole("button", { name: "Übernehmen" });
+    expect(apply).toBeDisabled();
+    fireEvent.click(screen.getByRole("combobox", { name: "Welches Element ist gemeint?" }));
+    const option = await screen.findByRole("option", { name: "Tarek Venn" });
+    expect(screen.queryByRole("option", { name: "Neu anlegen" })).toBeNull();
+    fireEvent.click(option);
+    await waitFor(() => expect(apply).toBeEnabled());
+    fireEvent.click(apply);
+    expect(onApply.mock.results[0].value.state.nodes[0].label).toBe("Fährmann");
+  });
 });
 
 describe("histories of earlier builds", () => {
@@ -363,12 +429,20 @@ describe("histories of earlier builds", () => {
 
   it("opens one of v3.26 whose answered entry was asked again", async () => {
     const { resume, candidateChoices, ...entry } = ANSWERED;
-    opened({ ...entry, error: "Aus", requestId: "key" });
+    // It had failed while it read these chapters in parts.
+    const tried = { chapterIds: ["c2"], runBatches: true, mode: "chat" as const };
+    opened({ ...entry, ...tried, error: "Aus", requestId: "key" });
     vi.mocked(api.chat).mockResolvedValueOnce(complete());
     const [exchange] = [...document.querySelectorAll<HTMLElement>(".assistant-exchange")];
     fireEvent.click(within(exchange).getByRole("button", { name: "Erneut versuchen" }));
     await screen.findByText("3 Namen");
     expect(stored()).toHaveLength(2);
     expect(names(stored()[0])).toEqual(["Ada", "Bela"]);
+    const [call] = vi.mocked(api.chat).mock.calls;
+    expect(call[3]).toEqual(["c2"]);
+    expect(call[4]).toMatchObject({ runBatches: true, mode: "chat" });
+    // The entry below says how it went; the old message is gone (F-N20s7-5).
+    expect(within(exchange).queryByText("Aus")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Erneut versuchen" })).toBeNull();
   });
 });

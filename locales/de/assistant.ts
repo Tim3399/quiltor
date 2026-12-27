@@ -243,7 +243,7 @@ export const assistant = {
   extractionResumeStale:
     "Während die KI las, wurde am Manuskript, an der Welt oder am Storyboard etwas geändert. Das neue Ergebnis passt nicht mehr dazu.",
   extractionStandsBelow:
-    "Neuer Durchgang. Die früheren Vorschläge stehen unverändert darüber. Steht einer in beiden Listen, genügt es, ihn einmal zu übernehmen.",
+    "Neuer Durchgang. Die früheren Vorschläge stehen unverändert darüber. Was du dort schon übernommen hast, ignorierst oder ergänzt du hier. Was daran hängt, gilt dann für den vorhandenen Eintrag.",
   extractionReasonTimeout: "die KI hat zu lange gebraucht",
   extractionReasonValidation: "die Antwort war nicht lesbar",
   extractionReasonEngine: "die KI war nicht erreichbar",

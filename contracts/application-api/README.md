@@ -243,11 +243,13 @@ failed or an extraction ended on its own account. The client words the code and 
 A world extraction keeps its finished parts with the job, as long as the job is kept, when
 something was left unread. `resumePart` then names the first part without an answer, and a new
 request that names the job as `resumeFrom` takes the parts before it as they were answered,
-without asking a model again. When that job ends with something left unread as well, the parts are
-its own and the earlier job has none any more; cancelled or whole, it leaves them there. A job
-keeps 8 MiB of parts at most; what is beyond is asked again. The server compares what both runs read: the chosen chapters, the
-world, the engine and its model (`engineModel` for one in the browser), the language and the product version. Anything else than equal
-starts with the first part.
+without asking a model again. When that job took them and ends with something left unread as well,
+the parts are its own and the earlier job has none any more; else it leaves them there. A job keeps
+8 MiB of parts at most; what is beyond is asked again. The ended jobs of one account take 64 MiB at
+most, results and parts together; beyond it the oldest are removed before their time. The server
+compares what both runs read: the chosen chapters, the world, the engine and its model
+(`engineModel` for one in the browser), the language and the product version. Anything else than
+equal starts with the first part.
 
 `GET /api/assistant/usage` (`assistant-usage/v1.schema.json`) tells a hosted account how much
 of its day and month limit of the server assistant is used: `percent` (integer 0 to 100,

@@ -97,18 +97,40 @@ KEPT_PARTS = """CASE
 
 #: The job this one went on from loses its parts once they are this one's: a job that ended with
 #: parts to go on from holds them all. A cancelled or whole run leaves them where they were.
+#: The parts of the later job are read once, whatever else the account has (F-N20s8-1).
 MOVE_PARTS = """
 UPDATE assistant_jobs SET request_json='{}'
-WHERE status IN ('completed','failed') AND EXISTS (
-  SELECT 1 FROM assistant_jobs AS later
-  WHERE later.finished_at=:now AND later.status IN ('completed','failed')
-    AND later.owner_sub=assistant_jobs.owner_sub AND later.world_id=assistant_jobs.world_id
-    AND later.id!=assistant_jobs.id
-    AND CASE WHEN json_valid(later.request_json)
-      THEN json_extract(later.request_json, '$.kept.from')=assistant_jobs.id
-        AND json_extract(later.request_json, '$.kept.next')>1
-      ELSE 0 END)
+WHERE status IN ('completed','failed') AND (id, owner_sub, world_id) IN (
+  SELECT CASE WHEN json_valid(later.request_json)
+      AND json_extract(later.request_json, '$.kept.next')>1
+    THEN json_extract(later.request_json, '$.kept.from') END,
+    later.owner_sub, later.world_id
+  FROM assistant_jobs AS later
+  WHERE later.finished_at=:now AND later.status IN ('completed','failed'))
 """
+
+#: What the ended jobs of one account may take in the queue file, results and parts together.
+MAX_ENDED_BYTES = 64 * 1024 * 1024
+
+#: Beyond it the oldest go, as they would after JOB_RETENTION_DAYS. Those that ended just now
+#: stay: whoever asked has not read them yet.
+DROP_OLDEST = """
+DELETE FROM assistant_jobs WHERE id IN (
+  SELECT id FROM (
+    SELECT id, finished_at, SUM(
+        length(CAST(request_json AS BLOB)) + COALESCE(length(CAST(result_json AS BLOB)), 0)
+      ) OVER (PARTITION BY owner_sub ORDER BY finished_at DESC, id) AS held
+    FROM assistant_jobs
+    WHERE status IN ('completed','failed','cancelled') AND finished_at IS NOT NULL
+      AND owner_sub IN (SELECT owner_sub FROM assistant_jobs WHERE finished_at=:now))
+  WHERE held>:limit AND finished_at<:now)
+"""
+
+
+def _settle(conn: sqlite3.Connection, now: str) -> None:
+    """What the jobs that ended at `now` mean for the older ones of their accounts."""
+    conn.execute(MOVE_PARTS, {"now": now})
+    conn.execute(DROP_OLDEST, {"now": now, "limit": MAX_ENDED_BYTES})
 
 
 def _kept(row: sqlite3.Row) -> dict[str, Any] | None:
@@ -605,7 +627,7 @@ class AssistantJobStore:
             else:
                 now = _now()
                 conn.execute(update, {**values, "id": job_id, "now": now})
-                conn.execute(MOVE_PARTS, {"now": now})
+                _settle(conn, now)
             updated = conn.execute(
                 "SELECT * FROM assistant_jobs WHERE id=?",
                 (job_id,),
@@ -674,7 +696,7 @@ class AssistantJobStore:
                 """,  # noqa: S608 - a constant of this module, no input
                 (now, runner),
             ).rowcount
-            conn.execute(MOVE_PARTS, {"now": now})
+            _settle(conn, now)
             released += conn.execute(
                 """
                 UPDATE assistant_jobs
@@ -717,7 +739,7 @@ class AssistantJobStore:
                 """,  # noqa: S608 - a constant of this module, no input
                 (now,),
             )
-            conn.execute(MOVE_PARTS, {"now": now})
+            _settle(conn, now)
             conn.execute(
                 """
                 UPDATE assistant_jobs

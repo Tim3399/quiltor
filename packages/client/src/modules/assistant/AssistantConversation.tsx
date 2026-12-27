@@ -239,7 +239,8 @@ function AssistantExchange({
           {t(entry.jobNotice)}
         </Alert>
       )}
-      {entry.error && (
+      {/* Asked again: the entry below says how that went. */}
+      {entry.error && !followed && (
         <Alert
           className="assistant-error"
           tone="danger"
@@ -488,8 +489,17 @@ function ProposalList({
     indices.filter((index) => !appliedIndices.includes(index) && !dismissedIndices.includes(index));
   const choices = useMemo(
     () =>
-      proposalChoices({ reply, applied: appliedIndices, proposalEdits, candidateChoices }, figures),
-    [reply, appliedIndices, proposalEdits, candidateChoices, figures],
+      proposalChoices(
+        {
+          reply,
+          applied: appliedIndices,
+          dismissed: dismissedIndices,
+          proposalEdits,
+          candidateChoices,
+        },
+        figures,
+      ),
+    [reply, appliedIndices, dismissedIndices, proposalEdits, candidateChoices, figures],
   );
   const blocked = choices.block;
   const applicable = (indices: number[]) =>
@@ -550,10 +560,15 @@ function ProposalList({
               const dismissed = dismissedIndices.includes(index);
               const envelope = reply.proposalEnvelopes?.[index];
               const block = blocked(index);
-              const offer = choices.offer(index);
-              const chooseHint = t(offer?.inWorld ? "candidateExistsHint" : "candidateChoiceHint");
+              const offer = choices.offer(index) ?? [];
+              const inWorld = offer.some(({ extend }) => extend);
+              const fitsSeveral = offer.some(({ extend }) => !extend);
+              const chooseHint = [
+                ...(fitsSeveral || !inWorld ? [t("candidateChoiceHint")] : []),
+                ...(inWorld ? [t("candidateExistsHint")] : []),
+              ].join(" ");
               const chooseLabel = t(
-                offer?.inWorld ? "candidateExistsLabel" : "candidateChoiceLabel",
+                fitsSeveral || dismissed ? "candidateChoiceLabel" : "candidateExistsLabel",
               );
               const canApply = (!extraction || claimStatus(index) === "objective_fact") && !block;
               return (
@@ -589,7 +604,7 @@ function ProposalList({
                         </ChipList>
                       </Disclosure>
                     )}
-                    {extraction && !applied && !dismissed && !!offer?.candidates.length && (
+                    {extraction && choices.asks(index) && (
                       <div className="assistant-claim-review">
                         <span>{chooseLabel}</span>
                         <ListboxSelect
@@ -597,18 +612,21 @@ function ProposalList({
                           value={choices.chosen(index) || ""}
                           options={[
                             { value: "", label: t("candidateUnchosen") },
-                            ...offer.candidates.map(({ id, name }) => ({
+                            ...offer.map(({ id, name, extend }) => ({
                               value: id,
-                              label: offer.inWorld ? t("candidateExtend", { name }) : name,
+                              label: extend && !dismissed ? t("candidateExtend", { name }) : name,
                             })),
-                            { value: CREATE_NEW, label: t("candidateCreateNew") },
+                            // An ignored one only says which is meant by what hangs on it.
+                            ...(dismissed
+                              ? []
+                              : [{ value: CREATE_NEW, label: t("candidateCreateNew") }]),
                           ]}
                           disabled={locked}
                           onChange={(choice) => {
                             if (choice) onChooseCandidate(entryId, index, choice);
                           }}
                         />
-                        {block === "choose" && <small>{chooseHint}</small>}
+                        {block === "choose" && !dismissed && <small>{chooseHint}</small>}
                       </div>
                     )}
                     {extraction && !applied && !dismissed && block === "dependent" && (
