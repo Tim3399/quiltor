@@ -4,11 +4,12 @@ import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/world-fixture";
 
 /**
- * D-358: the navigation dock of the canvases (zoom out, zoom in, fit, lock, overview) stands
- * as a tower on a phone. When the map left over under the docked timeline strip is lower than
- * that tower, its top buttons lay under the strip and could not be tapped (at 360x640 with a
- * chosen moment). Then, and only then, the dock lies on its side. Every board shares the dock
- * (figures, places, storyboard), so the rule is the dock's own and holds on all three.
+ * D-859: on a phone the navigation dock of the canvases (zoom out, zoom in, fit, lock,
+ * overview) lies along the longer side: a row at the bottom of an upright canvas, a tower at
+ * the left of a wide one. D-358: a tower needs its height; on a lower canvas its top buttons
+ * lay under the docked timeline strip and could not be tapped, so it lies on its side there
+ * too. Every board shares the dock (figures, places, storyboard), so the rule is the dock's
+ * own and holds on all three.
  */
 
 type Phone = { name: string; width: number; height: number; touch: boolean };
@@ -201,73 +202,73 @@ test.describe("The dock on the other boards of a phone lying on its side", () =>
   }
 });
 
-test.describe("The dock keeps its order, size and names when it lies on its side", () => {
+test.describe("The dock keeps its order, size and names when it stands as a tower", () => {
   test.use({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true });
 
+  /** The canvas at a height of its own; the screen is 360 wide, so below that it is wide. */
+  const measure = (page: Page, height: number) =>
+    page.evaluate((h) => {
+      const flow = document.querySelector<HTMLElement>(".graph-viewport-surface .react-flow");
+      const surface = document.querySelector<HTMLElement>(".graph-viewport-surface");
+      if (!flow || !surface) return null;
+      surface.style.height = `${h}px`;
+      surface.style.flex = "none";
+      const panel = document.querySelector<HTMLElement>(".react-flow__controls");
+      return {
+        direction: panel ? getComputedStyle(panel).flexDirection : null,
+        height: panel ? panel.getBoundingClientRect().height : 0,
+        inset: Number.parseFloat(
+          getComputedStyle(surface).getPropertyValue("--graph-viewport-inset"),
+        ),
+        insetPx: (() => {
+          const probe = document.createElement("div");
+          probe.style.height = getComputedStyle(surface).getPropertyValue("--graph-viewport-inset");
+          surface.appendChild(probe);
+          const px = probe.getBoundingClientRect().height;
+          probe.remove();
+          return px;
+        })(),
+      };
+    }, height);
+
   test("same five buttons in the same order, 44px each, tab order unchanged", async ({ page }) => {
-    const world = await openBoard(page, "Figuren");
-    const tall = await dock(page);
-    await page
-      .locator(".timeline-strip")
-      .getByRole("button", { name: world.text("moment.t3.title") })
-      .tap();
-    await page.waitForTimeout(400);
-    const low = await dock(page);
-    expect(tall?.direction).toBe("column");
-    expect(low?.direction).toBe("row");
-    expect(low?.order).toEqual(tall?.order);
-    for (const button of low?.buttons ?? []) {
+    await openBoard(page, "Figuren");
+    await page.getByRole("button", { name: /^Zeit(?: (?:ein|aus)blenden)?$/ }).click();
+    const upright = await dock(page);
+    await measure(page, 320);
+    await page.waitForTimeout(300);
+    const wide = await dock(page);
+    expect(upright?.direction).toBe("row");
+    expect(wide?.direction).toBe("column");
+    expect(wide?.order).toEqual(upright?.order);
+    for (const button of [...(upright?.buttons ?? []), ...(wide?.buttons ?? [])]) {
       expect(button.width, button.label).toBe(44);
       expect(button.height, button.label).toBe(44);
     }
-    // The DOM order is the tab order; lying on its side does not reorder it.
+    // The DOM order is the tab order; standing as a tower does not reorder it.
     const dom = await page.evaluate(() =>
       Array.from(document.querySelectorAll(".react-flow__controls button")).map((b) =>
         b.getAttribute("aria-label"),
       ),
     );
-    expect(dom).toEqual(low?.order);
+    expect(dom).toEqual(wide?.order);
   });
 
-  test("the dock lies on its side below its height plus the inset under it, and stands above it", async ({
+  test("a wide canvas holds the tower down to its height plus the inset under it", async ({
     page,
   }) => {
     await openBoard(page, "Figuren");
     // Close the strip so the map is as tall as the screen allows, then size the canvas by hand.
     await page.getByRole("button", { name: /^Zeit(?: (?:ein|aus)blenden)?$/ }).click();
-    const measure = (height: number) =>
-      page.evaluate((h) => {
-        const flow = document.querySelector<HTMLElement>(".graph-viewport-surface .react-flow");
-        const surface = document.querySelector<HTMLElement>(".graph-viewport-surface");
-        if (!flow || !surface) return null;
-        surface.style.height = `${h}px`;
-        surface.style.flex = "none";
-        const panel = document.querySelector<HTMLElement>(".react-flow__controls");
-        return {
-          direction: panel ? getComputedStyle(panel).flexDirection : null,
-          height: panel ? panel.getBoundingClientRect().height : 0,
-          inset: Number.parseFloat(
-            getComputedStyle(surface).getPropertyValue("--graph-viewport-inset"),
-          ),
-          insetPx: (() => {
-            const probe = document.createElement("div");
-            probe.style.height =
-              getComputedStyle(surface).getPropertyValue("--graph-viewport-inset");
-            surface.appendChild(probe);
-            const px = probe.getBoundingClientRect().height;
-            probe.remove();
-            return px;
-          })(),
-        };
-      }, height);
-    const tall = await measure(900);
-    expect(tall?.direction).toBe("column");
-    const tower = tall?.height ?? 0;
-    const limit = tower + (tall?.insetPx ?? 0);
+    expect((await measure(page, 500))?.direction, "an upright canvas").toBe("row");
+    const stands = await measure(page, 320);
+    expect(stands?.direction).toBe("column");
+    const tower = stands?.height ?? 0;
+    const limit = tower + (stands?.insetPx ?? 0);
     expect(tower).toBeGreaterThan(200);
-    const above = await measure(Math.ceil(limit) + 1);
+    const above = await measure(page, Math.ceil(limit) + 1);
     expect(above?.direction, `just above ${limit}px the dock stands`).toBe("column");
-    const below = await measure(Math.floor(limit) - 1);
+    const below = await measure(page, Math.floor(limit) - 1);
     expect(below?.direction, `just below ${limit}px the dock lies`).toBe("row");
   });
 });

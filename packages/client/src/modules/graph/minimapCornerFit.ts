@@ -5,6 +5,7 @@ import {
   useStoreApi,
 } from "@xyflow/react";
 import { useCallback } from "react";
+import { clearOfFloating } from "./floatingReserve";
 import type { GraphRelationshipEdgeData } from "./GraphRelationshipEdge";
 import { MINIMAP_GAP } from "./minimapFit";
 
@@ -254,14 +255,15 @@ function currentFit(
     state,
     minimapBox(state.domNode),
     { min: state.minZoom, max: state.maxZoom },
-    around,
+    clearOfFloating(state.domNode, around),
     drawn?.(state.domNode),
     labels,
   );
 }
 
 /**
- * Options for a fit that keeps every card clear of the minimap.
+ * Options for a fit that keeps every card clear of the minimap and of what else floats over the
+ * canvas.
  *
  * The values are getters: the first fit runs inside React Flow, the moment it has measured the
  * cards, and only then is there anything to work them out from. React Flow reads them at each fit.

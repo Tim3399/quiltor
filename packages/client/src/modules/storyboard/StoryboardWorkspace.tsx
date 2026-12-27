@@ -88,14 +88,7 @@ import "./StoryboardWorkspace.css";
  */
 const LIBRARY_COVERS_MAP_QUERY = "(max-width: 820px) and (max-height: 980px)";
 
-/* A fit keeps the cards clear of what floats over the board: the breadcrumbs above, the dock at
-   the left or below, the minimap (T-373). */
-const STORYBOARD_FIT_PADDING = {
-  top: "72px",
-  right: "16px",
-  bottom: "72px",
-  left: "72px",
-} as const;
+const STORYBOARD_FIT_PADDING = 0.18;
 const NO_CARDS: ReadonlySet<string> = new Set();
 const only = (id: string): ReadonlySet<string> => new Set([id]);
 

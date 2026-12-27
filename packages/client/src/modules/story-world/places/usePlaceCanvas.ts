@@ -5,6 +5,7 @@ import {
   type FitViewOptions,
   type NodeChange,
   type ReactFlowInstance,
+  useStoreApi,
   useUpdateNodeInternals,
   type Viewport,
 } from "@xyflow/react";
@@ -21,6 +22,7 @@ import {
   useArrowKeyMoves,
   useMinimapFitReserve,
   withMeasured,
+  clearOfFloating,
 } from "../../graph";
 import { roundedBoardZoom } from "../boardZoom";
 import { GRID_SIZE, type SemanticZoomTier, semanticZoomTier } from "../figures/relationships";
@@ -180,6 +182,7 @@ export function usePlaceCanvas({
   const [boundToGround, setBoundToGround] = useState(true);
   const flow = useRef<ReactFlowInstance<PlaceFlowNode, Edge> | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
+  const store = useStoreApi();
   const latestStateRef = useLatest(state);
   const changeState = useChangeAhead(latestStateRef, onChange);
 
@@ -488,11 +491,15 @@ export function usePlaceCanvas({
     // the strip there only slid the sheet up and showed its lower edge (T-572).
     () => {
       const reserve = ground && boundToGround ? 0 : minimapReserve;
-      // On a phone the dock stands as a tower at the left edge; the places keep clear of it (T-373).
-      const phone = typeof matchMedia === "function" && matchMedia("(max-width: 719px)").matches;
-      const around = phone ? ({ x: 0.12, y: 0.12, left: "72px" } as const) : 0.12;
+      const around = reserve ? { x: 0.12, top: 0.12, bottom: `${reserve}px` as const } : 0.12;
       return {
-        padding: reserve ? { x: 0.12, top: 0.12, bottom: `${reserve}px` as const } : around,
+        // Read at each fit: the dock is measured where it stands then (D-859). A sheet that is
+        // all there is stays centred (T-572).
+        get padding() {
+          return ground && boundToGround
+            ? around
+            : clearOfFloating(store.getState().domNode, around);
+        },
         maxZoom: 1,
         ...(fitTargets.length ? { nodes: fitTargets } : {}),
       };
