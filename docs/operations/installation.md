@@ -378,7 +378,9 @@ spend limits at the provider bound the overspend. Where you can, keep the curren
   `QUILTOR_TRUSTED_PROXIES` set; without it one client can take all 8. Of large request bodies
   (over 256 KiB), the bytes that have arrived may take 80 MiB per account and 128 MiB in all, and
   the JSON bodies of one account that are in work at once no more than 16 MiB. What goes beyond
-  that gets `503` with `Retry-After`, and the connection is closed.
+  that gets `503` with `Retry-After`, and the connection is closed. Comparisons of versions that
+  are made and not yet read may take 40 MiB per account and 80 MiB in all; a further one gets
+  `503`.
 - **What belongs to the proxy in front:** one client without an account can hold the whole share
   for requests without one and so take the page away from other readers who are not signed in.
   Limits per client address on connections and requests belong in the proxy.
