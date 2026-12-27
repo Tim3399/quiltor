@@ -18,6 +18,8 @@ export const common = {
   errorConflict:
     "The saved version changed. Preserve your draft and compare it with the saved version.",
   errorInvalidRequest: "The request is invalid.",
+  errorRevisionRequired:
+    "Your text was not saved because it is unclear which version it should replace. Use “Rescue draft” to save it, then reload the page.",
   errorInvalidResponse: "Quiltor received an invalid response.",
   errorUnreachable: "Quiltor can't be reached right now. Check your connection and try again.",
   errorUnavailable: "Quiltor is temporarily unavailable. Try again in a moment.",

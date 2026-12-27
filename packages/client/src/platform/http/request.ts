@@ -65,7 +65,7 @@ export function applicationCodeForHttpStatus(
   if (status === 403) return "forbidden";
   if (status === 404) return "not_found";
   if (status === 409) return "conflict";
-  if (status === 400 || status === 422) return "invalid_request";
+  if (status === 400 || status === 422 || status === 428) return "invalid_request";
   if (status != null && status >= 500) return "unavailable";
   return "unknown";
 }
@@ -106,6 +106,7 @@ function localizedStructuredErrorMessage(
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1) return undefined;
     return messages.errorAssistantTooManyJobs.replace("{limit}", String(limit));
   }
+  if (code === "document.revision_required") return messages.errorRevisionRequired;
   if (code === "storage.read_only") return messages.errorStorageReadOnly;
   if (code === "cloud.quota_exceeded") return messages.cloudQuotaExceeded;
   if (code === "cloud.read_only") return messages.cloudReadOnly;

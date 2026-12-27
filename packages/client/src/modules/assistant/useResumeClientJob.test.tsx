@@ -279,7 +279,7 @@ describe("taking up an open client job", () => {
   it("does nothing until the capabilities are known", async () => {
     const view = mount(null);
     await settle();
-    // The whoami fallback stands in for them and says nothing about browser engines.
+    // What stands in for them says nothing about browser engines.
     view.setInstance({ ...KNOWN, clientAi: undefined });
     await settle();
     expect(locks.asked).toEqual([]);

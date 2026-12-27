@@ -143,7 +143,6 @@ class AssistantRouteServices:
     identity: Identity
     # None where one person owns the server: the limit only protects a shared one.
     max_open_jobs: int | None
-    installable: bool = True
     # Whether jobs may name a client engine (T-61, QUILTOR_ASSISTANT_CLIENT_AI).
     client_ai: bool = True
     # Hands the model calls of client-engine jobs to the browser (T-61).
@@ -226,7 +225,6 @@ class IdentityRouteServices:
     identity: Identity
     observability: ObservabilityServices
     version: str
-    syncable: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -380,8 +378,7 @@ def operation_profile_for(*, multi_user: bool, process_role: ProcessRole | None)
 def assistant_installable(app: WebApplication) -> bool:
     """Whether a request may install the assistant runtime and model (T-101).
 
-    The status route and GET /api/capabilities both report this, so the two
-    answers cannot drift apart (T-102).
+    GET /api/capabilities is the one place that says so (T-102, T-188).
 
     Both axes count as well (T-102 D2, D-105 F7): without them the install
     route starts nothing (`LocalAssistantInstallation.start_async` answers
@@ -667,7 +664,6 @@ class WebApplication:
                 self.lock,
                 self.identity,
                 self.assistant_max_open_jobs if self.identity.multi_user else None,
-                assistant_installable(self),
                 self.assistant_client_ai,
                 self.assistant_services.relay_tickets,
                 lambda: not self.syncable and disk_low(self.application.worlds.data_directory),
@@ -743,7 +739,7 @@ class WebApplication:
                 test_hooks=self.test_hooks,
                 window_store_kept=self.window_store_kept,
             )
-        return IdentityRouteServices(self.identity, self.observability, self.version, self.syncable)
+        return IdentityRouteServices(self.identity, self.observability, self.version)
 
 
 #: Set by docker-compose.yml: this deployment has no one-user mode to fall back to.

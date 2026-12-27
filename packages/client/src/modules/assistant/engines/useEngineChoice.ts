@@ -70,7 +70,7 @@ export function useEngineChoice(
   // Only an explicitly stored choice is kept, and only where the server AI would be the silent
   // fallback; without the premium role nothing would move to the server anyway. It is kept
   // until it is known that the browser engine can run: while the capabilities are not loaded
-  // (or the whoami fallback stood in for them and says nothing about `clientAi`) and while the
+  // (or what stands in for them says nothing about `clientAi`) and while the
   // WebGPU probe has not answered, a missing engine is no reason to send her text to the
   // server (D-T-275-F5). A computer of one's own is the one case where the server is the only
   // engine, and the capabilities say so as soon as they are there.

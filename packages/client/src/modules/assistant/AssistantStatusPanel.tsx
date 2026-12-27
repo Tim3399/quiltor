@@ -2,11 +2,7 @@ import { Bot, Database, Download, Gauge, RotateCw } from "lucide-react";
 import { useId } from "react";
 import { Alert, Button, ProgressBar, SegmentedControl } from "../../design";
 import { useI18n } from "../../i18n";
-import {
-  installAllowed,
-  useInstanceCapabilities,
-  useUserCapabilities,
-} from "../../shared/capabilities";
+import { useInstanceCapabilities, useUserCapabilities } from "../../shared/capabilities";
 import { formatMoment } from "../../shared/formatMoment";
 import { type EngineChoice, useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels } from "./engines/useEngineLabels";
@@ -39,6 +35,8 @@ export function AssistantStatusPanel({
 }) {
   const { t, locale } = useI18n();
   const capabilities = useInstanceCapabilities();
+  // Undefined until the server has said: then neither the button nor the note is true (T-188).
+  const installFromHere = capabilities?.assistantInstall;
   // The capabilities say whether this account may use the server's assistant; the
   // status field is the fallback for an older server, and missing means allowed.
   const serverAi = useUserCapabilities().serverAi ?? status?.premium !== false;
@@ -184,7 +182,7 @@ export function AssistantStatusPanel({
             >
               {t("retry")}
             </Button>
-          ) : !installAllowed(capabilities?.assistantInstall, status.installable) ? (
+          ) : installFromHere === undefined ? null : !installFromHere ? (
             <p className="assistant-offline-note">{t("assistantInstalledByOperator")}</p>
           ) : (
             <Button

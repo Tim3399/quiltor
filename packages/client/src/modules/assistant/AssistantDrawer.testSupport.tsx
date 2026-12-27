@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { quiltorClient } from "../../platform";
+import { CapabilitiesProvider, type InstanceCapabilities } from "../../shared/capabilities";
 import type { Chapter } from "../manuscript";
 import type { FigureState } from "../story-world";
 import { AssistantDrawer } from "./AssistantDrawer";
@@ -80,6 +81,7 @@ export function setup(
   chapters: Chapter[] = CHAPTERS,
   open = true,
   onBeforeSend = vi.fn().mockResolvedValue(undefined),
+  capabilities: InstanceCapabilities | null = null,
 ) {
   const onApply = vi.fn(
     (
@@ -89,39 +91,36 @@ export function setup(
   );
   const onNavigate = vi.fn();
   const onClose = vi.fn();
-  const { unmount, rerender } = render(
+  const drawer = (shown: boolean) => (
     <I18nProvider>
-      <AssistantDrawer
-        worldId={worldId}
-        figures={FIGURES}
-        chapters={chapters}
-        currentChapterId={chapters[0]?.id || ""}
-        open={open}
-        onApply={onApply}
-        onNavigate={onNavigate}
-        onBeforeSend={onBeforeSend}
-        onClose={onClose}
-      />
-    </I18nProvider>,
-  );
-  const setOpen = (value: boolean) =>
-    rerender(
-      <I18nProvider>
+      <CapabilitiesProvider value={capabilities}>
         <AssistantDrawer
           worldId={worldId}
           figures={FIGURES}
           chapters={chapters}
           currentChapterId={chapters[0]?.id || ""}
-          open={value}
+          open={shown}
           onApply={onApply}
           onNavigate={onNavigate}
           onBeforeSend={onBeforeSend}
           onClose={onClose}
         />
-      </I18nProvider>,
-    );
+      </CapabilitiesProvider>
+    </I18nProvider>
+  );
+  const { unmount, rerender } = render(drawer(open));
+  const setOpen = (value: boolean) => rerender(drawer(value));
   return { onApply, onNavigate, onBeforeSend, onClose, unmount, setOpen };
 }
+
+/** The same on a server that says whether the assistant may be installed from the page. */
+export const setupWithInstall = (assistantInstall: boolean) =>
+  setup(undefined, undefined, undefined, undefined, {
+    multiUser: false,
+    signOut: false,
+    deviceSync: true,
+    assistantInstall,
+  });
 
 export async function askQuestion(question: string) {
   fireEvent.change(

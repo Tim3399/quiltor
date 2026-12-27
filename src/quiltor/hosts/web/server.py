@@ -77,6 +77,7 @@ from quiltor.application.errors import is_drive_gone
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
+from quiltor.delivery.http.login_language import LOGIN_UI_LOCALES, login_ui_locale
 from quiltor.hosts.web import static_compression, stop_signals
 from quiltor.infrastructure.identity.runtime import ProviderAnswerInvalid, ProviderUnavailable
 from quiltor.infrastructure.observability import schema as log_schema
@@ -219,8 +220,6 @@ def _origin_of(url: str, *, allow_path: bool) -> str | None:
     )
 
 
-# The interface languages the identity provider is configured for (T-175).
-LOGIN_UI_LOCALES = frozenset({"de", "en"})
 LOGIN_STATE_COOKIE = "quiltor_login_state"
 
 # Shown with a 503 when the identity provider cannot be reached for a login (T-253).
@@ -886,11 +885,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # the mails of an account registered there -- use it. Only the languages
         # the realm offers pass; anything else is dropped, never forwarded.
         requested = (parse_qs(urlparse(self.path).query).get("ui_locales") or [""])[0]
-        ui_locale = requested.strip().lower()
+        ui_locale = login_ui_locale(requested)
         try:
             authorize_url, state = self.application.identity.auth.start_login(
                 redirect_uri,
-                ui_locales=ui_locale if ui_locale in LOGIN_UI_LOCALES else None,
+                ui_locales=ui_locale,
                 client=self.login_client_address(),
             )
         except (ProviderUnavailable, ProviderAnswerInvalid) as exc:
@@ -898,7 +897,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "warning", "identity.login_unavailable", error_type=type(exc).__name__
             )
             return self.send_login_unavailable(
-                ui_locale if ui_locale in LOGIN_UI_LOCALES else self.accepted_login_language(),
+                ui_locale or self.accepted_login_language(),
                 # A provider that answers nonsense is its fault, and waiting does not help (T-538).
                 status=502 if isinstance(exc, ProviderAnswerInvalid) else 503,
             )

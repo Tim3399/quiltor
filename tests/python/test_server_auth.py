@@ -1107,11 +1107,12 @@ class LocalIdentityServerTest(unittest.TestCase):
     def test_icons_are_served_as_images(self):
         _assert_icons_served(self, self.port)
 
-    def test_whoami_answers_and_says_there_is_only_one_user(self):
+    def test_whoami_names_the_one_user_and_nothing_about_the_server(self):
         status, body = self._get("/api/whoami")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertFalse(body["multiUser"])
+        # Whether there are accounts at all is a capability, with one source (T-188).
+        self.assertEqual(set(body), {"ok", "sub", "email", "name"})
         self.assertEqual(body["sub"], config.LOCAL_OWNER)
 
     def test_https_public_url_forces_secure_cookie_without_trusting_forwarded_headers(self):

@@ -4,6 +4,7 @@ import { decodeBackupStatusV1 } from "../contracts/v1/backup";
 import { decodeManuscriptV1 } from "../contracts/v1/manuscript";
 import { decodeStoryboardsV1 } from "../contracts/v1/storyboards";
 import { decodeStoryWorldV1 } from "../contracts/v1/storyWorld";
+import { currentUiLocale } from "./locale";
 import {
   type HttpApplicationState,
   invalidResponse,
@@ -132,7 +133,15 @@ export function createBackupHttpGateway(state: HttpApplicationState): BackupGate
       return snapshotResult(wire);
     },
     loginStatus: () => requestJson<BackupLoginStatus>(withWorldQuery(state, "/api/backup/login")),
-    beginLogin: () => postJson<BackupLoginStart>(withWorldQuery(state, "/api/backup/login"), {}),
+    // The issuer's pages open in the language of the interface, as at the web login (T-227).
+    beginLogin: () =>
+      postJson<BackupLoginStart>(
+        withWorldQuery(
+          state,
+          `/api/backup/login?ui_locales=${encodeURIComponent(currentUiLocale())}`,
+        ),
+        {},
+      ),
     signOut: () =>
       postJson<{ ok: true; signedIn: false }>(withWorldQuery(state, "/api/backup/logout"), {}),
     list: () =>

@@ -158,6 +158,11 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
         )
         return handler.send_api_error(400, error_code="document.revision_mismatch")
     expected = header_revision if header_revision is not None else wire.revision
+    if expected is None:
+        # Nobody could say what this save would overwrite (T-556). The envelope may leave the
+        # revision out, a save over HTTP may not; saves from inside the server do not come here.
+        _log_rejected(handler, kind, "document.revision_required", reason="revision_missing")
+        return handler.send_api_error(428, error_code="document.revision_required")
     payload = wire.payload
 
     with app.lock:

@@ -28,6 +28,7 @@ from quiltor.application.backups import (
 from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES
 from quiltor.application.errors import RequestInvalid, is_drive_gone
 from quiltor.delivery.http import errors as http_errors
+from quiltor.delivery.http.login_language import login_ui_locale
 from quiltor.delivery.http.request_bodies import BodyNotAnObject, json_object
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
@@ -541,13 +542,16 @@ def login_begin(handler, request: Request, app) -> None:
     a page navigation, so a redirect would be followed by the fetch itself and
     the issuer's login form would arrive as a response body nobody ever sees.
     The dialog opens the returned URL in a real browser window, which is the
-    only place a login form belongs.
+    only place a login form belongs. `ui_locales` is the interface language, for
+    the issuer's pages and the mails of an account registered there (T-227).
     """
     endpoint = _endpoint_for(request, app)
     if not endpoint:
         return handler.send_exception(BackupEndpointNotConfigured())
     try:
-        authorize_url = app.backups.begin_login(endpoint, _redirect_uri(handler))
+        authorize_url = app.backups.begin_login(
+            endpoint, _redirect_uri(handler), login_ui_locale(request.param("ui_locales"))
+        )
     except Exception as exc:
         # An unreachable endpoint, or one that publishes no issuer: both are the
         # user's to fix, and both read better as one sentence than as a 500.
