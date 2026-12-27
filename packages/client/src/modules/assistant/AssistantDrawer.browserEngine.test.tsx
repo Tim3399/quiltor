@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { CapabilitiesProvider, type InstanceCapabilities } from "../../shared/capabilities";
@@ -11,7 +11,7 @@ import type { AssistantReply } from "./model";
 // The product's hosted server offers the in-browser engine alone; this browser has no WebGPU
 // unless a test says so (the probe is read once per render).
 const gpu = vi.hoisted(() => ({ present: false }));
-const model = vi.hoisted(() => ({ missing: false }));
+const model = vi.hoisted(() => ({ missing: false, listeners: new Set<() => void>() }));
 vi.mock("./engines/registry", () => ({
   clientEngineSlots: (instance: { clientAi?: boolean } | null) =>
     instance?.clientAi === true
@@ -20,7 +20,13 @@ vi.mock("./engines/registry", () => ({
             executor: { execute: vi.fn() },
             wire: () => ({ kind: "webllm" }),
             Panel: () => <button type="button">Modell herunterladen</button>,
-            unready: { subscribe: () => () => {}, get: () => model.missing },
+            unready: {
+              subscribe: (listener: () => void) => {
+                model.listeners.add(listener);
+                return () => model.listeners.delete(listener);
+              },
+              get: () => model.missing,
+            },
           },
         }
       : {},
@@ -269,6 +275,35 @@ describe("assistant without a usable model", () => {
     const note = await nextStep();
     await waitFor(() => expect(note).toHaveTextContent(NO_WEBGPU));
     expect(veiled()).toEqual([true, true, true]);
+  });
+
+  it("gives a conversation with open proposals back unchanged once a model is there", async () => {
+    const reply = {
+      ok: true,
+      message: "Ich schlage eine Figur vor.",
+      proposals: [{ kind: "create_element", tempId: "new:igor", element: { name: "Igor" } }],
+      sources: [],
+      broadScope: false,
+    } as unknown as AssistantReply;
+    model.missing = true;
+    const { store } = renderDrawer({
+      stored: "webllm",
+      webgpu: true,
+      entries: [{ id: "e1", question: "Wer fehlt?", applied: [], reply }],
+    });
+    await nextStep();
+    const conversation = () => document.querySelector(".assistant-messages")?.innerHTML;
+    const locked = conversation();
+    expect(locked).toContain("Igor");
+    const saved = store.get("quiltor-assistant:world-1");
+
+    act(() => {
+      model.missing = false;
+      for (const listener of model.listeners) listener();
+    });
+    expect(veiled()).toEqual([false, false, false]);
+    expect(conversation()).toBe(locked);
+    expect(store.get("quiltor-assistant:world-1")).toBe(saved);
   });
 
   it("leaves everything usable with a model", async () => {

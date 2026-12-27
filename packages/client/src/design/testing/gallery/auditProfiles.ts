@@ -34,7 +34,12 @@ export const designAuditProfiles = {
   },
   Alert: {
     priority: "P1",
-    coverage: { default: ["Tones"], feedbackTones: ["Tones"], longContent: ["LongContent"] },
+    coverage: {
+      default: ["Tones"],
+      feedbackTones: ["Tones"],
+      longContent: ["LongContent"],
+      disabled: ["AboveVeiledArea"],
+    },
   },
   Button: {
     priority: "P0",
