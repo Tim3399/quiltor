@@ -278,13 +278,18 @@ function Planted({
 
 const BED = { width: 300, height: 108 };
 
+/** A young bed fills from the middle outward: the steps from the middle, in the order of
+ * growth. A plant's place never changes. */
+const FROM_MIDDLE = [0, -1, 1, -2, 2, -3, 3, -4, 4, 5];
+
 /** A place in a bed. Plants stand in two staggered rows, a little off the ruler. */
 function bedPlace(plant: Plant, slot: number): Placed {
-  const front = slot % 2 === 1;
+  const step = FROM_MIDDLE[slot] as number;
+  const front = step % 2 !== 0;
   return {
     plant,
-    x: 24 + slot * 28 + (jitter(plant.index, 1) - 0.5) * 7,
-    y: (front ? 97 : 87) + (jitter(plant.index, 2) - 0.5) * 4,
+    x: 146 + step * 27 + (jitter(plant.index, 1) - 0.5) * 7,
+    y: (front ? 99 : 93) + (jitter(plant.index, 2) - 0.5) * 3,
   };
 }
 
