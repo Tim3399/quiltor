@@ -1650,9 +1650,9 @@ class WorkflowBoundaryTests(unittest.TestCase):
 
         mutations = (
             (
-                "final Windows slot repeats the thirteenth",
-                "slot: 14\n            slots: 14",
-                "slot: 13\n            slots: 14",
+                "final Windows slot repeats the fourteenth",
+                "slot: 15\n            slots: 15",
+                "slot: 14\n            slots: 15",
                 "one entry per slot",
             ),
             (
@@ -1663,8 +1663,8 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ),
             (
                 "reused diagnostics name",
-                "diagnostics: windows-2025-14-of-14",
-                "diagnostics: windows-2025-13-of-14",
+                "diagnostics: windows-2025-15-of-15",
+                "diagnostics: windows-2025-14-of-15",
                 "one entry per slot",
             ),
             (
