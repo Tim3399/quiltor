@@ -30,7 +30,6 @@ export interface PopoverProps {
   portalContainerRef?: RefObject<HTMLElement | null>;
 }
 
-/** An anchored desktop popover which can adapt to a modal compact sheet. */
 /** Escape ends here, handled below already or not: an owning modal must not close with it. */
 function closeOnEscape(
   event: Pick<KeyboardEvent, "key" | "defaultPrevented" | "stopPropagation" | "preventDefault">,
@@ -43,6 +42,7 @@ function closeOnEscape(
   close();
 }
 
+/** An anchored desktop popover which can adapt to a modal compact sheet. */
 export function Popover({
   anchorRef,
   open,
