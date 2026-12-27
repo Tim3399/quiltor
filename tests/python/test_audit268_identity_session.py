@@ -687,6 +687,29 @@ class RenderTurnTests(unittest.TestCase):
         self.assertTrue(take("bert"))
         self.assertGreaterEqual(WAITING_SECONDS, RENDER_TIMEOUT_SECONDS + 60)
 
+    def test_of_two_waiting_accounts_the_first_to_retry_gets_the_free_place(self) -> None:
+        slots = RenderSlots(clock=lambda: 0.0)
+
+        def take(owner: str) -> bool:
+            with slots.taking(owner, 1) as taken:
+                return taken
+
+        with slots.taking("anna", 1):
+            self.assertFalse(take("bert"))
+            self.assertFalse(take("carl"))
+        self.assertTrue(take("bert"), "neither has had a turn, so neither is ahead")
+
+    def test_one_waiting_account_leaves_the_second_place_usable(self) -> None:
+        slots = RenderSlots(clock=lambda: 0.0)
+
+        def take(owner: str) -> bool:
+            with slots.taking(owner, 2) as taken:
+                return taken
+
+        with slots.taking("anna", 2), slots.taking("carl", 2):
+            self.assertFalse(take("bert"))
+        self.assertTrue(take("anna"), "one place for bert, one for anna")
+
     def test_two_accounts_taking_turns_do_not_keep_a_waiting_one_out(self) -> None:
         now = [0.0]
         slots = RenderSlots(clock=lambda: now[0])
