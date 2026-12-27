@@ -253,3 +253,38 @@ describe("the assistant drawer of a world with a running job", () => {
     expect(drawer.mounted.mock.calls[0][0].accountSub).toBe("ada");
   });
 });
+
+describe("accepting in the assistant drawer (T-707)", () => {
+  type Apply = (proposals: object[], shown: object[][]) => unknown;
+  const world = {
+    nodes: [{ id: "ada", x: 0, y: 0, name: "Ada", sub: "" }],
+    edges: [],
+  };
+
+  it("keeps what a proposal left partly open has written, and only what was shown", async () => {
+    const change = vi.fn();
+    const show = vi.fn();
+    render(
+      host({
+        assistantOpen: true,
+        assistantEverOpened: true,
+        figures: world,
+        onAssistantFiguresChange: change,
+        onShowFigures: show,
+      }),
+    );
+    await vi.waitFor(() => expect(drawer.mounted).toHaveBeenCalled());
+    const [props] = drawer.mounted.mock.lastCall as unknown as [{ onApply: Apply }];
+    const patch = { label: "Archiv", sub: "Leitet das Archiv" };
+    act(() => {
+      props.onApply(
+        [{ kind: "update_element", elementId: "ada", patch }],
+        // The card showed the label alone: the description is not written, the proposal stays.
+        [[{ place: "ada:label", key: "label", field: "proposalLabel", after: "Archiv" }]],
+      );
+    });
+    expect(change).toHaveBeenCalledOnce();
+    expect(change.mock.calls[0]?.[0].nodes[0]).toMatchObject({ label: "Archiv", sub: "" });
+    expect(show).toHaveBeenCalledOnce();
+  });
+});
