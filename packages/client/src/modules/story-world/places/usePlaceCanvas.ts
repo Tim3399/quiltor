@@ -43,9 +43,14 @@ import {
   type LivePositions,
   MEASURE_POINT_PREFIX,
 } from "./placeCanvasModel";
-import { type DragClientPoint, dragClientPoint, placeDropFrame } from "./placeDragModel";
+import {
+  type DragClientPoint,
+  type DroppedNode,
+  dragClientPoint,
+  placesAfterDrop,
+} from "./placeDragModel";
 import type { ImageCrop } from "./placeImageCrop";
-import { type MeasureEndpoint, placementForDrop, scaleForPoints } from "./placeLevels";
+import { type MeasureEndpoint, scaleForPoints } from "./placeLevels";
 import { mapDistance, type ResizeGesture } from "./placeMap";
 import { createPlaceMeasurementEdges } from "./placeMeasurementGraph";
 
@@ -682,74 +687,20 @@ export function usePlaceCanvas({
     return () => window.clearTimeout(settle);
   }, [nodes, maps.length]);
 
-  /**
-   * Where a drag came to rest decides what the place now belongs to.
-   *
-   * Dropped on a laid-out map, it becomes something standing on that map and is
-   * remembered as a fraction of it -- which is what carries it along when the
-   * map is later moved or resized. Dropped anywhere else, it goes back to being
-   * a place on the level itself, positioned outright.
-   */
   const placeDropped = useCallback(
-    (
-      current: FigureState,
-      node: {
-        id: string;
-        position: { x: number; y: number };
-        measured?: { width?: number; height?: number };
-      },
-      pointer?: DragClientPoint,
-    ): FigureState => {
-      const { x, y } = node.position;
-      if (!Number.isFinite(x) || !Number.isFinite(y)) return current;
-      const dragged = current.nodes.find((item) => item.id === node.id);
-      if (!dragged) return current;
-      const pin = isPlaceDisplayPin(dragged);
-      // As they stand in `current`: a map dragged along is already in its new place.
-      const openMaps = current.nodes.filter((item) =>
-        latestMapsRef.current.some((map) => map.id === item.id),
-      );
-
-      // An anchored place is drawn around its centre, so React Flow reports the centre too.
-      // Everything else here works from the top-left corner -- a place only now being
-      // dragged onto a map still comes from the level and reports the corner, and an opened-out
-      // map is drawn from its corner wherever it lies.
-      const anchored =
-        !isExpandedMap(dragged) &&
-        (Boolean(latestGroundRef.current) ||
-          openMaps.some((map) => map.id === dragged.parentPlaceId));
-      const drop = placeDropFrame({
-        pointer: isExpandedMap(dragged) ? undefined : pointer,
-        position: { x, y },
-        size: node.measured,
-        anchored,
-        pin,
-      });
-
-      const patch = placementForDrop({
-        dragged,
-        nodes: current.nodes,
-        maps: openMaps,
+    (current: FigureState, node: DroppedNode, pointer?: DragClientPoint): FigureState =>
+      placesAfterDrop(current, node, {
+        pointer,
         levelId,
         levelGround: latestGroundRef.current,
-        position: drop.position,
-        size: drop.size,
+        openMapIds: new Set(latestMapsRef.current.map((map) => map.id)),
         // Only a map is held to the ruling, and only while the ruling is drawn.
         // A place is anchored as a fraction of whatever it stands on, so
         // rounding it would fight the thing that keeps it in place -- and
         // snapping to a grid nobody can see moves an author's work without
         // telling them.
         grid: snapToGrid ? GRID_SIZE : 0,
-      });
-
-      const next = { ...dragged, ...patch };
-      const keys = Object.keys(patch) as (keyof typeof patch)[];
-      if (keys.every((key) => next[key] === dragged[key])) return current;
-      return {
-        ...current,
-        nodes: current.nodes.map((item) => (item.id === node.id ? next : item)),
-      };
-    },
+      }),
     [levelId, snapToGrid],
   );
   const commitPlaces = useCallback(
