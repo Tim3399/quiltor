@@ -342,7 +342,8 @@ test("a model load that never answers ends, and the panel offers it again (T-576
     drawer.getByText("nicht mehr reagiert, die Anfrage wurde nicht beantwortet"),
   ).toBeVisible();
   const before = asked.length;
-  await drawer.getByRole("button", { name: "Modell herunterladen" }).click();
+  // The model lies on the device, so it is loaded, not downloaded.
+  await drawer.getByRole("button", { name: "Modell laden" }).click();
   await expect.poll(() => asked.length).toBeGreaterThan(before);
 });
 
