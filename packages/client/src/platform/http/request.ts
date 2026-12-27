@@ -1,8 +1,11 @@
 import type { ApplicationErrorCategory } from "../../shared";
 import { ApplicationGatewayError, NetworkFailure } from "../application";
+import { askAgainWhileExporting } from "./askAgain";
 import { currentMessages } from "./locale";
 
 export { newRequestKey } from "../application/requestKeys";
+
+export const BOOK_PDF_PATH = "/api/book.pdf";
 
 export type HttpApplicationState = {
   activeWorldId: string;
@@ -342,7 +345,9 @@ async function orNetworkFailure<T>(call: () => Promise<T>): Promise<T> {
  * `NetworkFailure` (T-425). `networkCalls.test.ts` names the few calls that may go without it.
  */
 export function fetchOrFail(input: string, init?: RequestInit): Promise<Response> {
-  return orNetworkFailure(() => fetch(input, init));
+  const call = () => orNetworkFailure(() => fetch(input, init));
+  // The export's own refusal is its answer.
+  return input === BOOK_PDF_PATH ? call() : askAgainWhileExporting(call, init?.signal);
 }
 
 /** The body of a download; a connection lost on the way is a `NetworkFailure` as well. */
