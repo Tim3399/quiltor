@@ -9,7 +9,7 @@ import { useLatest } from "../../shared/hooks/useLatest";
 import { randomId } from "../../shared/id";
 import type { FigureNode, FigureState } from "../story-world";
 import { writingVocabulary } from "./autocomplete";
-import type { ManuscriptEditorHandle } from "./ManuscriptEditor";
+import { type ManuscriptEditorHandle, NO_ISSUES } from "./ManuscriptEditor";
 import { addDeterministicMentions, scanEntityMentions } from "./mentions";
 import type { Chapter, EntityMention, Manuscript, TextMark, WritingIssue } from "./model";
 import { useStyleCheck } from "./useStyleCheck";
@@ -38,6 +38,12 @@ interface WritingAssistanceOptions {
    */
   onShowWritingAid: () => void;
   onError: (message: string) => void;
+}
+
+/** The text a check was asked about. */
+interface CheckedText {
+  chapterId: string;
+  body: string;
 }
 
 export function useWritingAssistance({
@@ -72,8 +78,13 @@ export function useWritingAssistance({
   // sentence for every cause.
   const [lookupError, setLookupError] = useState("");
   const [statusFailed, setStatusFailed] = useState(false);
-  const [grammarIssues, setGrammarIssues] = useState<WritingIssue[]>([]);
-  const [selectedIssue, setSelectedIssue] = useState<WritingIssue | null>(null);
+  // What a check says holds for the text it was asked about and for no other. The text travels
+  // with it, so nothing that changes the chapter -- typing, undo, redo, a renaming, another tab --
+  // has to know that there is a list to drop.
+  const [grammarFound, setGrammarFound] = useState<
+    ({ issues: WritingIssue[] } & CheckedText) | null
+  >(null);
+  const [chosenIssue, setSelectedIssue] = useState<WritingIssue | null>(null);
   const [grammarPhase, setGrammarPhase] = useState<
     "idle" | "checking" | "installing" | "unavailable" | "error"
   >("idle");
@@ -81,9 +92,12 @@ export function useWritingAssistance({
   // The pause a `429 writing_assistance.rate_limited` asked for, after which the text is
   // checked once more. A newer check, an edit or a switched item drops it, so one pause never
   // yields two retries. A fresh object per 429, so a second pause restarts the timer.
-  const [grammarPause, setGrammarPause] = useState<{ ms: number } | null>(null);
-  // The chapter text the last answered check was about.
-  const [checkedText, setCheckedText] = useState<{ id: string; body: string } | null>(null);
+  const [requestedPause, setGrammarPause] = useState<({ ms: number } & CheckedText) | null>(null);
+  const ofThisText = <Checked extends CheckedText>(checked: Checked | null) =>
+    checked && checked.chapterId === current?.id && checked.body === current.body ? checked : null;
+  const grammarIssues = ofThisText(grammarFound)?.issues ?? NO_ISSUES;
+  const selectedIssue = grammarIssues.find((issue) => issue.id === chosenIssue?.id) ?? null;
+  const grammarPause = ofThisText(requestedPause);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the vocabulary only reads `manuscript.words`; depending on the whole manuscript would rebuild it on every keystroke
   const vocabulary = useMemo(
     () => writingVocabulary(manuscript, figures),
@@ -113,16 +127,14 @@ export function useWritingAssistance({
     setWritingSelection(null);
     setQuery("");
     setResults([]);
-    setGrammarIssues([]);
-    // Its issues are gone, so the last check says nothing about what is shown.
-    setCheckedText(null);
+    setGrammarFound(null);
     setSelectedIssue(null);
     setGrammarPause(null);
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `selectionKey` is a trigger: switching the edited item aborts the grammar request of the old one
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the item and its text are triggers: a change of either aborts the grammar request of the old one
   useEffect(() => {
     grammarRequest.current?.abort();
-  }, [selectionKey]);
+  }, [selectionKey, current?.body]);
 
   // Without a status the panels cannot tell installed from missing, so a failed
   // request is shown with a way to ask again rather than left as an empty panel.
@@ -306,13 +318,20 @@ export function useWritingAssistance({
           currentRef.current?.id === chapterId &&
           currentRef.current.body === revision
         ) {
-          setGrammarIssues(result.issues);
-          setCheckedText({ id: chapterId, body: revision });
+          const issues = result.issues.map((issue) => ({
+            ...issue,
+            words: revision.slice(issue.from, issue.to),
+          }));
+          setGrammarFound({ chapterId, body: revision, issues });
           setGrammarPhase("idle");
         }
       })
       .catch((error) => {
-        if (error instanceof DOMException && error.name === "AbortError") return;
+        if (error instanceof DOMException && error.name === "AbortError") {
+          // Its text is gone and no newer check runs: without this the button waits for good.
+          if (grammarRequest.current === request) setGrammarPhase("idle");
+          return;
+        }
         if (isSuperseded(error)) {
           // A newer check of this tab replaced this one; it brings the answer, so no retry.
           if (grammarRequest.current === request) setGrammarPhase("idle");
@@ -323,7 +342,7 @@ export function useWritingAssistance({
           // issues stay, and the newest text is checked once the pause is over.
           if (grammarRequest.current !== request) return;
           setGrammarPhase("idle");
-          setGrammarPause({ ms: retryAfterMs(error) });
+          setGrammarPause({ ms: retryAfterMs(error), chapterId, body: revision });
           return;
         }
         setGrammarError(grammarErrorMessage(error));
@@ -351,18 +370,16 @@ export function useWritingAssistance({
       });
   };
   const applyIssue = (issue: WritingIssue, replacement: string) => {
-    if (
-      !current ||
-      current.body.slice(issue.from, issue.to) === "" ||
-      !editor.current?.replaceSelection(
-        issue.from,
-        issue.to,
-        current.body.slice(issue.from, issue.to),
-        replacement,
-      )
-    )
+    if (!current || !issue.words) return;
+    if (current.body.slice(issue.from, issue.to) !== issue.words) {
+      setGrammarFound(
+        (found) =>
+          found && { ...found, issues: found.issues.filter((other) => other.id !== issue.id) },
+      );
       return;
-    setGrammarIssues([]);
+    }
+    if (!editor.current?.replaceSelection(issue.from, issue.to, issue.words, replacement)) return;
+    setGrammarFound(null);
     setSelectedIssue(null);
   };
 
@@ -410,14 +427,7 @@ export function useWritingAssistance({
     marks: TextMark[],
     again = false,
   ) => {
-    if (current && body !== current.body) {
-      setWritingSelection(null);
-      setGrammarIssues([]);
-      setCheckedText(null);
-      setSelectedIssue(null);
-      grammarRequest.current?.abort();
-      setGrammarPause(null);
-    }
+    if (current && body !== current.body) setWritingSelection(null);
     const patch = {
       body,
       mentions: addDeterministicMentions(body, mentions, figures.nodes),
@@ -433,7 +443,7 @@ export function useWritingAssistance({
     (manuscript.grammarMode === "automatic" &&
       !!current?.body &&
       !!status?.grammar?.available &&
-      (checkedText?.id !== current.id || checkedText.body !== current.body));
+      ofThisText(grammarFound) === null);
 
   return {
     editor,

@@ -1,11 +1,25 @@
 import { useState } from "react";
 import type { FigureNode } from "../story-world";
 import type { Manuscript } from "./model";
-import { type ReplaceHit, replaceHits } from "./replace";
+import { type ChapterReplacement, replaceInManuscript } from "./replace";
 import type { ManuscriptUpdate } from "./workspaceTypes";
 
+export interface ReplaceOutcome {
+  replaced: number;
+  skipped: number;
+  /** Titles of the chapters that had another text than the author saw. */
+  leftOut: string[];
+  /** The state before was a version already, under a name of its own. */
+  heldBefore?: boolean;
+}
+
 /** One replacement: the manuscript it was made in, and what came of it. */
-type ReplaceStep = { before?: Manuscript; after?: Manuscript; replaced: number; skipped: number };
+type ReplaceStep = ReplaceOutcome & {
+  places: ChapterReplacement[];
+  replacement: string;
+  before?: Manuscript;
+  after?: Manuscript;
+};
 
 /**
  * Replaces words of the manuscript and knows whether that is still its newest step. Only then
@@ -28,24 +42,26 @@ export function useManuscriptReplace({
   // Something else was changed since: neither the undo nor the message speaks of it any more.
   if (step && manuscript !== step.after && manuscript !== step.before) setStep(null);
 
-  const replace = (chapterId: string, hits: ReplaceHit[], replacement: string) => {
+  const replace = (places: ChapterReplacement[], replacement: string, heldBefore = false) => {
     // Filled in by the update, which runs before the next render reads it.
-    const next: ReplaceStep = { replaced: 0, skipped: hits.length };
+    const next: ReplaceStep = {
+      places,
+      replacement,
+      replaced: 0,
+      skipped: 0,
+      leftOut: [],
+      heldBefore,
+    };
     onUpdate(
       (latest) => {
-        next.before = latest;
-        next.after = latest;
-        const chapter = latest.chapters.find(({ id }) => id === chapterId);
-        if (!chapter) return latest;
-        const result = replaceHits(chapter, hits, replacement, nodes);
-        next.replaced = result.replaced;
-        next.skipped = result.skipped;
-        if (!result.replaced) return latest;
-        next.after = {
-          ...latest,
-          chapters: latest.chapters.map((item) => (item === chapter ? result.chapter : item)),
-        };
-        return next.after;
+        const { manuscript: after, ...outcome } = replaceInManuscript(
+          latest,
+          places,
+          replacement,
+          nodes,
+        );
+        Object.assign(next, outcome, { before: latest, after });
+        return after;
       },
       { replacesText: true, separateHistoryStep: true },
     );
@@ -56,8 +72,10 @@ export function useManuscriptReplace({
   const undone = step?.replaced && manuscript === step.before ? step : null;
   return {
     replace,
+    /** The replacement that is the newest step of the manuscript, or was just taken back. */
+    step,
     /** What the last replacement did, while the manuscript is as it left it. */
-    outcome: done && { replaced: done.replaced, skipped: done.skipped },
+    outcome: done,
     undo: done?.replaced ? onUndo : undefined,
     redo: undone ? onRedo : undefined,
   };

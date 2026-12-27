@@ -68,11 +68,8 @@ export function wireCalendarDate(value: unknown, path: string): string {
   const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date) ?? [];
   const instant = new Date(0);
   instant.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
-  if (
-    Number(year) < 1 ||
-    instant.getUTCMonth() !== Number(month) - 1 ||
-    instant.getUTCDate() !== Number(day)
-  ) {
+  // A day the month does not have lands in another month.
+  if (Number(year) < 1 || instant.getUTCMonth() !== Number(month) - 1) {
     throw new WireContractError(path);
   }
   return date;

@@ -1,6 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useToday } from "./useToday";
+import { lookAtToday, useToday } from "./useToday";
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -31,6 +31,17 @@ it("looks again when the page is shown, for a computer that slept", () => {
     document.dispatchEvent(new Event("visibilitychange"));
   });
   expect(result.current).toBe("2026-03-30");
+});
+
+it("shows the day a word is counted into, for a computer that slept", () => {
+  const { result } = renderHook(() => useToday());
+  vi.setSystemTime(new Date(2026, 2, 30, 8, 0));
+  let day = "";
+  act(() => {
+    day = lookAtToday();
+  });
+  expect(day).toBe("2026-03-30");
+  expect(result.current).toBe(day);
 });
 
 it("leaves no timer behind", () => {

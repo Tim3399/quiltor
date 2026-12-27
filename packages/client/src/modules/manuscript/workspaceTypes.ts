@@ -54,7 +54,9 @@ export interface TextWorkspaceProps {
   textSearch?: TextSearchTarget;
   /** The text of a cited passage to open the chapter at (T-432). */
   passage?: string;
+  /** Not 0: the palette asks for the trash. */
   openChapterTrashToken?: number;
+  onChapterTrashOpened?: () => void;
   /** Not 0: the shortcut or the palette asks for the replace bar. */
   replaceRequest?: number;
   onReplaceRequestTaken?: () => void;

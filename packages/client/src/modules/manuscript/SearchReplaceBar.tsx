@@ -1,12 +1,21 @@
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
-import { type KeyboardEvent, useEffect, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Button, Checkbox, IconButton, TextField } from "../../design";
 import { useI18n } from "../../i18n";
 import { hasOuterBlank, type TextSearchOptions } from "./search";
+import type { ReplaceOutcome } from "./useManuscriptReplace";
 import "./SearchReplaceBar.css";
 
 export interface SearchReplaceBarProps {
   query: string;
+  chapterId?: string;
   options: TextSearchOptions;
   /** Changes each time the bar is asked for: its search field takes the focus. */
   opened: number;
@@ -17,12 +26,14 @@ export interface SearchReplaceBarProps {
   /** The hits of the chapter that "replace all" takes, and those that are linked. */
   freeCount: number;
   linkedCount: number;
-  outcome: { replaced: number; skipped: number } | null;
+  outcome: ReplaceOutcome | null;
   onQuery: (query: string) => void;
   onOptions: (options: TextSearchOptions) => void;
   onNavigate: (offset: number) => void;
   onReplace: (replacement: string) => void;
   onReplaceAll: (replacement: string, includeLinked: boolean) => void;
+  /** Shows the hits of all chapters before anything is replaced. */
+  onReplaceInBook: (replacement: string) => void;
   /** Only while the last replacement is the newest step of the manuscript. */
   onUndo?: () => void;
   onRedo?: () => void;
@@ -32,6 +43,7 @@ export interface SearchReplaceBarProps {
 /** Search and replace in the open chapter (T-204), at the place of the search results. */
 export function SearchReplaceBar({
   query,
+  chapterId,
   options,
   opened,
   current,
@@ -45,6 +57,7 @@ export function SearchReplaceBar({
   onNavigate,
   onReplace,
   onReplaceAll,
+  onReplaceInBook,
   onUndo,
   onRedo,
   onClose,
@@ -56,9 +69,11 @@ export function SearchReplaceBar({
   // The fields as they were at the last replacement: what was typed since is undone first.
   const [settled, setSettled] = useState({ query, replacement: "", opened });
   if (settled.opened !== opened) setSettled({ query, replacement, opened });
-  // Ticked for one search only; the next one starts without the linked places again.
-  const [linkedFor, setLinkedFor] = useState<string | null>(null);
-  const includeLinked = linkedFor === query && linkedCount > 0;
+  // Ticked for one search in one chapter; the next one starts without the linked places again.
+  const [linkedFor, setLinkedFor] = useState<{ query: string; chapterId?: string } | null>(null);
+  if (linkedFor && (linkedFor.query !== query || linkedFor.chapterId !== chapterId))
+    setLinkedFor(null);
+  const includeLinked = linkedFor !== null && linkedCount > 0;
   const count = includeLinked ? freeCount + linkedCount : freeCount;
   const blank = hasOuterBlank(query);
 
@@ -67,6 +82,31 @@ export function SearchReplaceBar({
     searchField.current?.focus();
     searchField.current?.select();
   }, [opened]);
+
+  // A button that has nothing left to replace is disabled and would take the focus along to the
+  // page, where Escape and undo are no longer those of the bar. A finger needs neither, and the
+  // field would open the keyboard over the text.
+  const pressed = useRef<HTMLButtonElement | null>(null);
+  useEffect(() => {
+    void outcome;
+    if (pressed.current?.disabled) searchField.current?.focus();
+    pressed.current = null;
+  }, [outcome]);
+  const press = ({ currentTarget, nativeEvent }: MouseEvent<HTMLButtonElement>) => {
+    const touched = (nativeEvent as PointerEvent).pointerType === "touch";
+    pressed.current = touched ? null : currentTarget;
+  };
+
+  // The keyboard of a phone covers the window without making it smaller, so no unit of CSS
+  // knows how much of it is left.
+  const [visibleHeight, setVisibleHeight] = useState(() => window.visualViewport?.height);
+  useEffect(() => {
+    const { visualViewport } = window;
+    if (!visualViewport) return;
+    const measure = () => setVisibleHeight(visualViewport.height);
+    visualViewport.addEventListener("resize", measure);
+    return () => visualViewport.removeEventListener("resize", measure);
+  }, []);
 
   const replace = (act: () => void) => {
     setSettled({ query, replacement, opened });
@@ -101,6 +141,11 @@ export function SearchReplaceBar({
 
   return (
     <search
+      style={
+        visibleHeight === undefined
+          ? undefined
+          : ({ "--visible-height": `${visibleHeight}px` } as CSSProperties)
+      }
       className="text-search-navigation text-replace-bar"
       aria-label={t("searchAndReplace")}
       onKeyDown={onKeyDown}
@@ -146,7 +191,7 @@ export function SearchReplaceBar({
           <Checkbox
             label={t("replaceLinked", { n: linkedCount })}
             checked={includeLinked}
-            onChange={(event) => setLinkedFor(event.target.checked ? query : null)}
+            onChange={(event) => setLinkedFor(event.target.checked ? { query, chapterId } : null)}
           />
         )}
       </div>
@@ -170,7 +215,10 @@ export function SearchReplaceBar({
           appearance="secondary"
           size="compact"
           disabled={!total}
-          onClick={() => replace(() => onReplace(replacement))}
+          onClick={(event) => {
+            press(event);
+            replace(() => onReplace(replacement));
+          }}
         >
           {t("replaceOne")}
         </Button>
@@ -178,9 +226,23 @@ export function SearchReplaceBar({
           appearance="secondary"
           size="compact"
           disabled={!count}
-          onClick={() => replace(() => onReplaceAll(replacement, includeLinked))}
+          onClick={(event) => {
+            press(event);
+            replace(() => onReplaceAll(replacement, includeLinked));
+          }}
         >
           {t("replaceAllInChapter", { n: count })}
+        </Button>
+        <Button
+          appearance="secondary"
+          size="compact"
+          disabled={!total}
+          onClick={() => {
+            setSettled({ query, replacement, opened });
+            onReplaceInBook(replacement);
+          }}
+        >
+          {t("replaceInBook")}
         </Button>
       </div>
       {activeLinked && <p>{t("replaceLinkGoes")}</p>}
@@ -190,6 +252,11 @@ export function SearchReplaceBar({
             [
               t("replacedCount", { n: outcome.replaced }),
               outcome.skipped > 0 && t("replaceSkipped", { n: outcome.skipped }),
+              outcome.leftOut.length > 0 &&
+                t("replaceLeftOut", {
+                  titles: outcome.leftOut.map((title) => title || t("untitled")).join(", "),
+                }),
+              outcome.heldBefore && t("replaceHeldBefore"),
             ]
               .filter(Boolean)
               .join(" ")}

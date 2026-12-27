@@ -3,7 +3,7 @@ import type { Manuscript } from "../../packages/client/src/modules/manuscript";
 import { seedManuscriptWorld } from "./support/seed";
 import { expect, test } from "./support/world-fixture";
 
-// T-204: the words written today, in the status line, in a reload and in a restored version.
+// T-204: the words written today, in the status line and after a reload.
 
 const BOOK: Manuscript = {
   chapters: [{ id: "c1", title: "Die Ankunft", body: "Der Morgen lag still.", note: "" }],
@@ -31,7 +31,9 @@ test("What is written today is shown last, and first with a goal of the day", as
   await text.click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("ArrowRight");
-  await page.keyboard.type(" Dann kam Wind");
+  await page.keyboard.type(" Dann");
+  await expect(entries(page).last()).toHaveText("Heute 1 Wort");
+  await page.keyboard.type(" kam Wind");
   await expect(entries(page).last()).toHaveText("Heute 3 Wörter");
   await expect.poll(stored).toEqual({ [await calendarDay(page)]: 3 });
 
@@ -40,6 +42,7 @@ test("What is written today is shown last, and first with a goal of the day", as
   await page.getByRole("option", { name: /Schreibziele/ }).click();
   const goals = page.getByRole("dialog", { name: "Schreibziele", exact: true });
   await goals.getByLabel("Wörter pro Tag").fill("500");
+  await goals.getByLabel("Wörter pro Tag").press("Enter");
   await expect(goals.getByRole("progressbar", { name: "Heute geschrieben" })).toHaveAttribute(
     "aria-valuetext",
     "3 von 500 Wörtern (0 %)",

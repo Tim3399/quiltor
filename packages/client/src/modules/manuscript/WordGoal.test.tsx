@@ -1,9 +1,13 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TestProviders } from "./TextWorkspace.testSupport";
 import { WordGoal } from "./WordGoal";
 
+beforeEach(() => {
+  localStorage.clear();
+  onChange.mockClear();
+});
 afterEach(cleanup);
 
 const onChange = vi.fn<(target: number | undefined) => void>();
@@ -30,11 +34,14 @@ function Stateful({ start, words = 800 }: { start?: number; words?: number }) {
   );
 }
 
-const field = () => screen.getByRole("spinbutton", { name: "Ziel" });
-const enter = (value: string) => fireEvent.change(field(), { target: { value } });
+const field = () => screen.getByRole("textbox", { name: "Ziel" });
+const type = (value: string) => fireEvent.change(field(), { target: { value } });
+const enter = (value: string) => {
+  type(value);
+  fireEvent.blur(field());
+};
 
 it("sets a goal and takes it away again with an empty field", () => {
-  onChange.mockClear();
   render(<Stateful />);
   expect(screen.queryByRole("progressbar")).toBeNull();
   enter("2000");
@@ -63,18 +70,51 @@ it("does not call a goal reached one word too early", () => {
   );
 });
 
-it.each(["0", "-5", "1.5", "1000001"])("keeps the goal while the field says %s", (value) => {
-  onChange.mockClear();
+it.each([
+  ["de", "80.000"],
+  ["de", "80 000"],
+  ["de", "80\u00a0000"],
+  ["en", "80,000"],
+  ["en", "80000"],
+])("reads a goal as it is written in the language %s: %s", (locale, written) => {
+  localStorage.setItem("quiltor-interface-language", locale);
+  render(<Stateful />);
+  enter(written);
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(80_000);
+  expect(field()).toHaveValue("80000");
+});
+
+it.each(["0", "-5", "1.5", "80,000", "1.0000", "1000001", "viel"])(
+  "keeps the goal when the field is left with %s, and says why",
+  (value) => {
+    render(<Stateful start={2000} />);
+    enter(value);
+    expect(field()).toHaveAttribute("aria-invalid", "true");
+    expect(field()).toHaveValue(value);
+    expect(screen.getByText(/ganze Zahl von 1 bis 1\.000\.000/)).toBeInTheDocument();
+    expect(onChange).not.toHaveBeenCalled();
+  },
+);
+
+it("sets nothing while a value is being typed", () => {
   render(<Stateful start={2000} />);
-  enter(value);
-  expect(field()).toHaveAttribute("aria-invalid", "true");
-  expect(screen.getByText(/ganze Zahl von 1 bis 1\.000\.000/)).toBeInTheDocument();
+  for (const typed of ["", "1", "1.", "1.5", "15", "1500"]) type(typed);
   expect(onChange).not.toHaveBeenCalled();
+  expect(field()).not.toHaveAttribute("aria-invalid", "true");
+  fireEvent.keyDown(field(), { key: "Enter" });
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(1500);
+});
+
+it("takes the entry over when the field goes away with its dialog", () => {
+  const view = render(<Stateful start={2000} />);
+  type("300");
+  view.unmount();
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(300);
 });
 
 it("shows the goal that an undo brings back", () => {
   render(<Stateful start={2000} />);
   enter("300");
   fireEvent.click(screen.getByRole("button", { name: "undo" }));
-  expect(field()).toHaveValue(2000);
+  expect(field()).toHaveValue("2000");
 });

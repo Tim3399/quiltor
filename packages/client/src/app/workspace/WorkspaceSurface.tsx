@@ -87,6 +87,7 @@ export function WorkspaceSurface({
   currentChapterId,
   onCurrentChapterId,
   openChapterTrashToken,
+  onChapterTrashOpened,
   replaceRequest,
   onReplaceRequestTaken,
   chapterFilter,
@@ -120,6 +121,7 @@ export function WorkspaceSurface({
   currentChapterId: string;
   onCurrentChapterId: (chapterId: string) => void;
   openChapterTrashToken?: number;
+  onChapterTrashOpened?: () => void;
   replaceRequest?: number;
   onReplaceRequestTaken?: () => void;
   chapterFilter?: "all" | "in-book" | "set-aside";
@@ -171,6 +173,7 @@ export function WorkspaceSurface({
         textSearch={target?.workspace === "text" ? target.textSearch : undefined}
         passage={target?.workspace === "text" ? target.passage : undefined}
         openChapterTrashToken={openChapterTrashToken}
+        onChapterTrashOpened={onChapterTrashOpened}
         replaceRequest={replaceRequest}
         onReplaceRequestTaken={onReplaceRequestTaken}
         chapterFilter={chapterFilter}

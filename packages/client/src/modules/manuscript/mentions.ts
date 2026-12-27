@@ -11,7 +11,8 @@ type AmbiguousMentionCandidate = {
   elementIds: string[];
 };
 
-const wordCharacter = /[\p{L}\p{N}_]/u;
+// A mark belongs to the letter before it: "ä" may be written as "a" and a mark of its own.
+const wordCharacter = /[\p{L}\p{M}\p{N}_]/u;
 /** Neither side goes on with a letter, a digit or an underscore; umlauts are letters. */
 export const isWholeWord = (text: string, from: number, to: number) =>
   (!from || !wordCharacter.test(text[from - 1])) &&

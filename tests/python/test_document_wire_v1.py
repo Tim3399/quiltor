@@ -26,7 +26,6 @@ from quiltor.domain.story_world.entity_resolution import (
     ENTITY_ALIAS_SEPARATOR_RANGES_V1,
     normalize_entity_name,
 )
-from quiltor.domain.story_world.validation import MAX_WRITING_DAYS
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = REPO_ROOT / "contracts"
@@ -228,7 +227,7 @@ class DocumentWireV1Tests(unittest.TestCase):
 
     def test_more_writing_days_than_a_document_holds_are_refused(self):
         base = json.loads((CONTRACTS / MANUSCRIPT_FIXTURE).read_text(encoding="utf-8"))
-        for count, accepted in ((MAX_WRITING_DAYS, True), (MAX_WRITING_DAYS + 1, False)):
+        for count, accepted in ((4_000, True), (4_001, False)):
             first = date(2020, 1, 1)
             base["payload"]["writingDays"] = {
                 (first + timedelta(days=day)).isoformat(): 1 for day in range(count)

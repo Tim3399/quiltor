@@ -41,3 +41,16 @@ describe("the accepted side of a differential corpus", () => {
     });
   });
 });
+
+describe("the names of a map in a schema", () => {
+  it("are checked by propertyNames, not passed over", () => {
+    const fixture = "contracts/fixtures/application-api/manuscript/wire.v1.json";
+    const wire = JSON.parse(readFileSync(join(repository, fixture), "utf8"));
+    const withDays = (writingDays) =>
+      checkContractsWith(fixture, { ...wire, payload: { ...wire.payload, writingDays } });
+    const { accepted, output } = withDays({ today: 5 });
+    assert.equal(accepted, false);
+    assert.match(output, /writingDays name "today" does not match/);
+    assert.equal(withDays(wire.payload.writingDays).accepted, true);
+  });
+});

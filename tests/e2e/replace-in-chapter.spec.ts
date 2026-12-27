@@ -20,6 +20,29 @@ const BOOK: Manuscript = {
   ],
 };
 
+/** A name with its link, and a word to replace. */
+const LINKED: Manuscript = {
+  chapters: [
+    {
+      id: "c1",
+      title: "Der Hafen",
+      body: "Herr Kern wartet.",
+      note: "",
+      mentions: [
+        {
+          id: "m1",
+          elementId: "kern",
+          from: 5,
+          to: 9,
+          surface: "Kern",
+          source: "helper",
+          confidence: 1,
+        },
+      ],
+    },
+  ],
+};
+
 const bar = (page: Page) => page.getByRole("search", { name: "Suchen und ersetzen" });
 const text = (page: Page) => page.getByLabel("Kapiteltext");
 const searchField = (page: Page) => bar(page).getByRole("textbox", { name: "Suchen", exact: true });
@@ -59,6 +82,10 @@ test("Search and replace by keyboard alone, and the server takes the result", as
   await expect(text(page)).toHaveText("Kern ging. Herr Lau und  Herr Tor kamen.");
 
   await bar(page).getByRole("button", { name: "Alle im Kapitel ersetzen (2)" }).press("Enter");
+  await expect(
+    bar(page).getByRole("button", { name: "Alle im Kapitel ersetzen (0)" }),
+  ).toBeDisabled();
+  await expect(bar(page).locator(":focus")).toHaveCount(1);
   await expect(text(page)).toHaveText("Kern ging. Lau und  Tor kamen.");
   await searchField(page).fill("  ");
   await replaceField(page).fill(" ");
@@ -79,14 +106,14 @@ test("The bar opens with the selected word, from the menu and from another view"
 }) => {
   await seedManuscriptWorld(page, "Ersetzen", BOOK);
   await text(page)
-    .getByText("Kern")
+    .getByText("Herr")
     .first()
+    // The first word of the line.
     .dblclick({ position: { x: 4, y: 8 } });
-  const word = await page.evaluate(() => getSelection()?.toString().trim());
   await openToolbarOverflow(page, "Manuskript");
   await page.getByRole("menuitem", { name: /Suchen und ersetzen/ }).click();
   await expect(searchField(page)).toBeFocused();
-  await expect(searchField(page)).toHaveValue(word ?? "");
+  await expect(searchField(page)).toHaveValue("Herr");
   await bar(page).getByRole("button", { name: "Textsuche schließen" }).click();
 
   await page.getByRole("button", { name: "Figuren", exact: true }).click();
@@ -118,19 +145,34 @@ for (const [language, label] of [
       language,
     );
     await page.setViewportSize({ width: 320, height: 640 });
-    const world = await seedManuscriptWorld(page, "Ersetzen", BOOK, { open: false });
+    const world = await seedManuscriptWorld(page, "Ersetzen", LINKED, {
+      open: false,
+      elements: [{ id: "kern", name: "Kern" }],
+    });
     await page.goto(`/?world=${world.id}`);
     await page.getByLabel(language === "de" ? "Kapiteltext" : "Chapter text").click();
     await pressReplace(page);
     const search = page.getByRole("search", { name: label });
-    await search.getByRole("textbox").first().fill("Herr ");
+    // A replacement for the outcome and its undo, then a linked hit for the tick and the warning.
+    await search.getByRole("textbox").first().fill("wartet");
+    await search.getByRole("textbox").last().fill("steht");
+    const german = language === "de";
+    const all = german ? /^Alle im Kapitel ersetzen/ : /^Replace all in the chapter/;
+    await search.getByRole("button", { name: all }).click();
+    const undo = german ? "Ersetzen rückgängig machen" : "Undo replace";
+    await expect(search.getByRole("button", { name: undo })).toBeVisible();
+    await search.getByRole("textbox").first().fill("Kern");
+    await search.getByRole("textbox").first().press("Enter");
+    await expect(search.getByRole("checkbox")).toHaveCount(3);
+    await expect(search.locator("p")).toBeVisible();
     const box = await search.boundingBox();
-    expect(box?.height).toBeLessThan(400);
+    expect(box?.height).toBeLessThanOrEqual(640 * 0.45 + 1);
     const cut = await search.evaluate((element) =>
       [...element.querySelectorAll<HTMLElement>("*")]
         .filter((part) => {
           const { left, right, width } = part.getBoundingClientRect();
-          return width > 1 && (left < 0 || right > window.innerWidth);
+          const label = part.matches(".ui-button__label") && part.scrollWidth > part.clientWidth;
+          return label || (width > 1 && (left < 0 || right > window.innerWidth));
         })
         .map((part) => part.className),
     );
@@ -140,3 +182,54 @@ for (const [language, label] of [
       contentType: "image/png",
     });
   });
+
+test("Every button of the bar can be reached in a window of 320 x 256", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "compact", "The size of a phone, or of 400 % zoom.");
+  await page.setViewportSize({ width: 320, height: 256 });
+  await seedManuscriptWorld(page, "Ersetzen", BOOK);
+  await text(page).click();
+  await pressReplace(page);
+  await searchField(page).fill("Herr ");
+  expect((await bar(page).boundingBox())?.height).toBeLessThanOrEqual(256 * 0.45 + 1);
+  const all = bar(page).getByRole("button", { name: "Alle im Kapitel ersetzen (3)" });
+  await all.scrollIntoViewIfNeeded();
+  await expect(all).toBeInViewport({ ratio: 0.95 });
+  await all.click();
+  await expect(text(page)).toHaveText("Kern ging. Lau und  Tor kamen.");
+  const undo = bar(page).getByRole("button", { name: "Ersetzen rückgängig machen" });
+  await undo.scrollIntoViewIfNeeded();
+  await expect(undo).toBeInViewport({ ratio: 0.95 });
+  await undo.click();
+  await expect(text(page)).toHaveText(BODY);
+});
+
+test("The hit is seen between the bar and the keyboard of a phone", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "compact", "Only a phone has such a keyboard.");
+  // A keyboard covers the page and leaves its size alone; only the visual viewport shrinks.
+  const keyboard = 336;
+  await page.addInitScript((height) => {
+    const viewport = window.visualViewport as VisualViewport;
+    Object.defineProperty(viewport, "height", { get: () => window.innerHeight - height });
+  }, keyboard);
+  const lines = Array.from({ length: 60 }, (_, at) =>
+    at === 40 ? "Hier steht das Tor." : `Zeile ${at}.`,
+  );
+  await seedManuscriptWorld(page, "Ersetzen", {
+    chapters: [{ id: "c1", title: "Lang", body: lines.join("\n"), note: "" }],
+  });
+  await text(page).click();
+  await pressReplace(page);
+  await searchField(page).fill("Tor");
+  await searchField(page).press("Enter");
+  const hit = page.locator(".text-search-match").first();
+  await expect(hit).toBeVisible();
+  const free = async () => {
+    const [found, above] = [await hit.boundingBox(), await bar(page).boundingBox()];
+    const height = page.viewportSize()?.height ?? 0;
+    if (!found || !above) return false;
+    return found.y >= above.y + above.height && found.y + found.height <= height - keyboard;
+  };
+  await expect.poll(free).toBe(true);
+});

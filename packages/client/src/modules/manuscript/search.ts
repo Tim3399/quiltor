@@ -11,6 +11,20 @@ function escapedExpression(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+/**
+ * Finds an umlaut in either of its two spellings, one character or a letter and a mark, and no
+ * letter whose mark is not asked for. The places stay those of the text as it is.
+ */
+function eitherSpelling(value: string) {
+  const characters = Array.from(value.normalize("NFC"), (character) => {
+    const apart = character.normalize("NFD");
+    return apart === character
+      ? escapedExpression(character)
+      : `(?:${escapedExpression(character)}|${escapedExpression(apart)})`;
+  });
+  return `${characters.join("")}(?!\\p{M})`;
+}
+
 export interface TextSearchOptions {
   /** What was typed, blanks at the ends included; otherwise they are cut off. */
   exact?: boolean;
@@ -30,7 +44,10 @@ export function textSearchRanges(
   const needle = exact ? query : query.trim();
   if (!needle) return [];
   const words = wholeWord && !hasOuterBlank(needle);
-  const expression = new RegExp(escapedExpression(needle), matchCase ? "gu" : "giu");
+  const expression = new RegExp(
+    exact ? eitherSpelling(needle) : escapedExpression(needle),
+    matchCase ? "gu" : "giu",
+  );
   const ranges: Array<{ from: number; to: number }> = [];
   for (let match = expression.exec(value); match; match = expression.exec(value)) {
     const from = match.index;

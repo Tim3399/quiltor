@@ -41,6 +41,16 @@ describe("manuscript text search", () => {
     expect(textSearchRanges("Fuß Fu", "fu", options)).toEqual([{ from: 4, to: 6 }]);
   });
 
+  it("reads an umlaut in either spelling, and counts in the text as it is", () => {
+    const apart = "a\u0308hnlich a";
+    const options = { exact: true, wholeWord: true };
+    expect(textSearchRanges(apart, "a", options)).toEqual([{ from: 9, to: 10 }]);
+    expect(textSearchRanges(apart, "a", { exact: true })).toEqual([{ from: 9, to: 10 }]);
+    expect(textSearchRanges(apart, "Ähnlich", options)).toEqual([{ from: 0, to: 8 }]);
+    expect(textSearchRanges("ähnlich", "a\u0308h", { exact: true })).toEqual([{ from: 0, to: 2 }]);
+    expect(textSearchRanges("sa\u0308", "s", options)).toEqual([]);
+  });
+
   it("finds a whole word that begins inside a refused one, and ends", () => {
     expect(textSearchRanges("la a a", "a a", { wholeWord: true })).toEqual([{ from: 3, to: 6 }]);
     expect(textSearchRanges("x😀 😀", "😀", { wholeWord: true })).toEqual([{ from: 4, to: 6 }]);

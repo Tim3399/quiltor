@@ -31,16 +31,26 @@ vi.mock("../shell/useCapabilities", () => ({ useCapabilities: () => capabilities
 vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 
 const asked = vi.fn<(workspace: Workspace) => void>();
+const trash = vi.fn<(workspace: Workspace) => void>();
 vi.mock("./WorkspaceSurface", () => ({
   WorkspaceSurface: ({
     workspace,
     replaceRequest,
     onReplaceRequestTaken,
+    openChapterTrashToken,
+    onChapterTrashOpened,
   }: {
     workspace: Workspace;
     replaceRequest: number;
     onReplaceRequestTaken: () => void;
+    openChapterTrashToken: number;
+    onChapterTrashOpened: () => void;
   }) => {
+    useEffect(() => {
+      if (!openChapterTrashToken) return;
+      trash(workspace);
+      onChapterTrashOpened();
+    }, [workspace, openChapterTrashToken, onChapterTrashOpened]);
     useEffect(() => {
       if (!replaceRequest) return;
       asked(workspace);
@@ -50,7 +60,10 @@ vi.mock("./WorkspaceSurface", () => ({
   },
 }));
 
-beforeEach(() => asked.mockReset());
+beforeEach(() => {
+  asked.mockReset();
+  trash.mockReset();
+});
 afterEach(cleanup);
 
 const run = async (command: string) => {
@@ -77,4 +90,16 @@ it("asks each time the shortcut is pressed", async () => {
   fireEvent.keyDown(window, { key: "h", ...keys });
   fireEvent.keyDown(window, { key: "h", ...keys });
   expect(asked).toHaveBeenCalledTimes(2);
+});
+
+it("asks for the trash once, not again after a change of view", async () => {
+  renderApp();
+  await screen.findByText("text 0");
+  fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+  fireEvent.change(await screen.findByLabelText("Suchbegriff"), { target: { value: "xyzzy" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Kapitel-Papierkorb öffnen" }));
+  expect(trash.mock.calls).toEqual([["text"]]);
+  await run("Zum Figurenboard wechseln");
+  expect(screen.getByLabelText("request")).toHaveTextContent("figures 0");
+  expect(trash).toHaveBeenCalledOnce();
 });

@@ -8,7 +8,8 @@ export function useTodayWords(manuscript: Manuscript | null | undefined, worldId
   const due = useMemo(() => (manuscript ? duePlan(manuscript, today) : null), [manuscript, today]);
   // The author's own goal of a day goes before the share the due date asks for.
   const target =
-    manuscript?.writingGoal?.dailyWords ?? (due?.state === "open" ? due.perDay : undefined);
+    manuscript?.writingGoal?.dailyWords ??
+    (due?.state === "open" || due?.state === "reached" ? due.share : undefined);
   const written = manuscript?.writingDays?.[today] !== undefined;
   // Once shown it stays for the day, at 0 too: an undo must not make the line jump.
   const [shownFor, setShownFor] = useState("");

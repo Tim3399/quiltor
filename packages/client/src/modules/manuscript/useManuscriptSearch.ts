@@ -17,6 +17,8 @@ interface ManuscriptSearchOptions {
   textSearch?: TextSearchTarget;
   editor: MutableRefObject<ManuscriptEditorHandle | null>;
   onCurrentId: (id: string) => void;
+  /** Changes when the text changes other than by typing: with an undo, for one. */
+  epoch?: number;
 }
 
 /**
@@ -33,6 +35,14 @@ function anchorOf(
   if (!match) return null;
   const body = chapters.find((chapter) => chapter.id === match.chapterId)?.body ?? "";
   return { ...match, body };
+}
+
+/** A hit that was replaced, the text it was in, and the epoch the new text came with. */
+interface ReplacedHit {
+  match: ManuscriptSearchMatch;
+  body: string;
+  /** Null until the new text is here. */
+  epoch: number | undefined | null;
 }
 
 /** The unchanged text at the start and at the end; what lies between is the edit. */
@@ -115,6 +125,7 @@ export function useManuscriptSearch({
   textSearch,
   editor,
   onCurrentId,
+  epoch,
 }: ManuscriptSearchOptions) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
@@ -161,6 +172,29 @@ export function useManuscriptSearch({
           ? anchorOf(chapters, matches[next])
           : { ...replacedHit, body: body ?? "", moved: true, gone: body === undefined },
       );
+    }
+  }
+  // The hits replaced one by one, the newest last. An undo brings the text back in which such a
+  // hit was found, and with it the hit: the author goes on from there. Typing the old word again
+  // is no undo.
+  const [replacedHits, setReplacedHits] = useState<ReplacedHit[]>([]);
+  const newest = replacedHits.at(-1);
+  if (newest && newest.epoch !== epoch) {
+    const { match, epoch: replacedIn } = newest;
+    const body = chapters.find((chapter) => chapter.id === match.chapterId)?.body;
+    if (replacedIn === null) {
+      if (body !== newest.body)
+        setReplacedHits([...replacedHits.slice(0, -1), { ...newest, epoch }]);
+    } else if (body === newest.body) {
+      setReplacedHits(replacedHits.slice(0, -1));
+      const undone = matches.findIndex(
+        ({ chapterId, from, to }) =>
+          chapterId === match.chapterId && from === match.from && to === match.to,
+      );
+      if (undone >= 0) {
+        setActiveIndex(undone);
+        setAnchor(anchorOf(chapters, matches[undone]));
+      }
     }
   }
   const indexed = matches[activeIndex] ?? null;
@@ -260,9 +294,12 @@ export function useManuscriptSearch({
 
   const navigate = (offset: number) => {
     if (!matches.length) return;
-    const place = followed && !followed.gone ? followed : replacing ? caret() : null;
+    // Next and previous of the bar go on in the chapter the author has open, not from a hit of
+    // the one left behind.
+    const left = replacing && followed?.chapterId !== current?.id;
+    const place = followed && !followed.gone && !left ? followed : replacing ? caret() : null;
     let next: number;
-    if (activeMatch) {
+    if (activeMatch && !left) {
       next = (activeIndex + offset + matches.length) % matches.length;
     } else if (!place) {
       // Nothing to continue from (no hit was ever active, or its chapter left the book): the
@@ -284,6 +321,7 @@ export function useManuscriptSearch({
     setQuery(nextQuery);
     setActiveIndex(0);
     setAnchor(null);
+    setReplacedHits([]);
   };
   const reset = () => {
     restart("");
@@ -320,8 +358,9 @@ export function useManuscriptSearch({
     /** To be called with a replacement of `match`: the search goes on behind the new words. */
     replaced: (match: ManuscriptSearchMatch, replacement: string) => {
       const replacedAnchor = anchorOf(chapters, match);
-      if (replacedAnchor)
-        setReplacedHit({ ...replacedAnchor, to: match.from + replacement.length });
+      if (!replacedAnchor) return;
+      setReplacedHit({ ...replacedAnchor, to: match.from + replacement.length });
+      setReplacedHits((hits) => [...hits, { match, body: replacedAnchor.body, epoch: null }]);
     },
   };
 }

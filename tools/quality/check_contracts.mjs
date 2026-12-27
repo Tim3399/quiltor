@@ -201,6 +201,8 @@ function validate(instance, schema, sourcePath, at = "$") {
       }
     }
     for (const [key, value] of Object.entries(instance)) {
+      if (schema.propertyNames !== undefined)
+        errors.push(...validate(key, schema.propertyNames, sourcePath, `${at} name "${key}"`));
       if (Object.hasOwn(properties, key)) {
         errors.push(...validate(value, properties[key], sourcePath, `${at}.${key}`));
       }
