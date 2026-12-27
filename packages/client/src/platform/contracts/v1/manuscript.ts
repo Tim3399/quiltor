@@ -19,7 +19,9 @@ import {
   validateNoteReferences,
 } from "./noteReference";
 import {
+  oneOf,
   optional,
+  stringOf,
   WireContractError,
   wireArray,
   wireBoolean,
@@ -363,24 +365,9 @@ function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV
     chapterIds.add(id);
     optional(chapter, "inBook", wireBoolean, chapterPath);
     optional(chapter, "wordTarget", wordsUpTo(MAX_CHAPTER_WORDS), chapterPath);
-    optional(
-      chapter,
-      "title",
-      (item, itemPath) => wireString(item, itemPath, { max: 1000 }),
-      chapterPath,
-    );
-    optional(
-      chapter,
-      "body",
-      (item, itemPath) => wireString(item, itemPath, { max: 10_000_000 }),
-      chapterPath,
-    );
-    optional(
-      chapter,
-      "note",
-      (item, itemPath) => wireString(item, itemPath, { max: 100_000 }),
-      chapterPath,
-    );
+    optional(chapter, "title", stringOf({ max: 1000 }), chapterPath);
+    optional(chapter, "body", stringOf({ max: 10_000_000 }), chapterPath);
+    optional(chapter, "note", stringOf({ max: 100_000 }), chapterPath);
     const note = typeof chapter.note === "string" ? chapter.note : "";
     if (chapter.noteReferences !== undefined) {
       validateNoteReferences(chapter.noteReferences, note, `${chapterPath}.noteReferences`);
@@ -533,7 +520,7 @@ function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV
           optional(
             treeItem,
             "parentFolderId",
-            (item, itemPath) => wireString(item, itemPath, { min: 1, max: 200 }),
+            stringOf({ min: 1, max: 200 }),
             `${entryPath}.treeItem`,
           );
           const originalFolderPathValues = wireArray(
@@ -664,20 +651,10 @@ function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV
     }
   }
 
-  optional(
-    payload,
-    "language",
-    (item, itemPath) => wireEnum(item, ["de-DE"] as const, itemPath),
-    path,
-  );
+  optional(payload, "language", oneOf(["de-DE"]), path);
   optional(payload, "bookLayout", validateBookLayoutV1, path);
   validateWritingGoals(payload, path);
-  optional(
-    payload,
-    "grammarMode",
-    (item, itemPath) => wireEnum(item, ["manual", "automatic"] as const, itemPath),
-    path,
-  );
+  optional(payload, "grammarMode", oneOf(["manual", "automatic"]), path);
   if (payload.words !== undefined) {
     for (const [index, word] of wireArray(payload.words, `${path}.words`).entries()) {
       if (typeof word === "string") continue;

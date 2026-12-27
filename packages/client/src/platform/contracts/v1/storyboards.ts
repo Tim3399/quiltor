@@ -23,12 +23,14 @@ import {
   validateNoteReferences,
 } from "./noteReference";
 import {
+  integerOf,
+  oneOf,
   optional,
+  stringOf,
   WireContractError,
   wireArray,
   wireBoolean,
   wireEnum,
-  wireInteger,
   wireNumber,
   wireRecord,
   wireString,
@@ -176,23 +178,17 @@ function storyboardsPayload(value: unknown, path: string): StoryboardsPayloadWir
     optional(
       node,
       "zIndex",
-      (item, itemPath) =>
-        wireInteger(item, itemPath, {
-          min: -MAX_SAFE_WIRE_NUMBER,
-          max: MAX_SAFE_WIRE_NUMBER,
-        }),
+      integerOf({
+        min: -MAX_SAFE_WIRE_NUMBER,
+        max: MAX_SAFE_WIRE_NUMBER,
+      }),
       nodePath,
     );
     const decodedText =
       node.text === undefined
         ? undefined
         : wireString(node.text, `${nodePath}.text`, { max: 100_000 });
-    optional(
-      node,
-      "label",
-      (item, itemPath) => wireString(item, itemPath, { max: 1000 }),
-      nodePath,
-    );
+    optional(node, "label", stringOf({ max: 1000 }), nodePath);
 
     let decodedTarget: StoryboardTargetWireV1 | undefined;
     let noteReferences: NoteReferenceWireV1[] | undefined;
@@ -264,25 +260,10 @@ function storyboardsPayload(value: unknown, path: string): StoryboardsPayloadWir
     if (nodeBoards.get(sourceNodeId) !== boardId || nodeBoards.get(targetNodeId) !== boardId) {
       throw new WireContractError(edgePath);
     }
-    optional(
-      edge,
-      "label",
-      (item, itemPath) => wireString(item, itemPath, { max: 1000 }),
-      edgePath,
-    );
+    optional(edge, "label", stringOf({ max: 1000 }), edgePath);
     optional(edge, "directed", wireBoolean, edgePath);
-    optional(
-      edge,
-      "color",
-      (item, itemPath) => wireEnum(item, GRAPH_EDGE_COLORS, itemPath),
-      edgePath,
-    );
-    optional(
-      edge,
-      "lineStyle",
-      (item, itemPath) => wireEnum(item, GRAPH_EDGE_LINE_STYLES, itemPath),
-      edgePath,
-    );
+    optional(edge, "color", oneOf(GRAPH_EDGE_COLORS), edgePath);
+    optional(edge, "lineStyle", oneOf(GRAPH_EDGE_LINE_STYLES), edgePath);
     return {
       ...edge,
       id,

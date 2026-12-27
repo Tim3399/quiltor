@@ -22,7 +22,10 @@ import {
   validateNoteReferences,
 } from "./noteReference";
 import {
+  numberOf,
+  oneOf,
   optional,
+  stringOf,
   WireContractError,
   type WireRecord,
   wireArray,
@@ -251,40 +254,30 @@ function validateNode(value: unknown, path: string): FigureNodeWireV1 {
   wireString(node.name, `${path}.name`);
   wireNumber(node.x, `${path}.x`);
   wireNumber(node.y, `${path}.y`);
-  optional(node, "type", (item, itemPath) => wireEnum(item, FIGURE_KINDS, itemPath), path);
-  optional(node, "accent", (item, itemPath) => wireEnum(item, ACCENTS, itemPath), path);
+  optional(node, "type", oneOf(FIGURE_KINDS), path);
+  optional(node, "accent", oneOf(ACCENTS), path);
   for (const key of ["label", "sub"]) optionalString(node, key, path);
-  optional(node, "diedMomentId", (item, itemPath) => wireString(item, itemPath, { min: 1 }), path);
+  optional(node, "diedMomentId", stringOf({ min: 1 }), path);
   for (const key of ["dash", "pinned", "important"]) optionalBoolean(node, key, path);
   optional(node, "mapX", wireNumber, path);
   optional(node, "mapY", wireNumber, path);
-  optional(node, "parentPlaceId", (item, itemPath) => wireString(item, itemPath, { min: 1 }), path);
+  optional(node, "parentPlaceId", stringOf({ min: 1 }), path);
   // Normalised, so a place keeps its spot when the level around it is resized.
   // Anything outside the unit square would put it off the surface it belongs to.
   for (const key of ["mapU", "mapV"]) {
-    optional(node, key, (item, itemPath) => wireNumber(item, itemPath, { min: 0, max: 1 }), path);
+    optional(node, key, numberOf({ min: 0, max: 1 }), path);
   }
   optionalBoolean(node, "mapExpanded", path);
-  optional(
-    node,
-    "placeDisplay",
-    (item, itemPath) => wireEnum(item, PLACE_DISPLAYS, itemPath),
-    path,
-  );
+  optional(node, "placeDisplay", oneOf(PLACE_DISPLAYS), path);
   for (const key of ["mapWidth", "mapHeight"]) {
-    optional(node, key, (item, itemPath) => wireNumber(item, itemPath, { exclusiveMin: 0 }), path);
+    optional(node, key, numberOf({ exclusiveMin: 0 }), path);
   }
-  optional(node, "mapImageId", (item, itemPath) => wireString(item, itemPath, { min: 1 }), path);
+  optional(node, "mapImageId", stringOf({ min: 1 }), path);
   // Enlarging is the only direction that means anything: below one the frame
   // would show paper the picture does not cover.
-  optional(
-    node,
-    "mapImageZoom",
-    (item, itemPath) => wireNumber(item, itemPath, { min: 1, max: 8 }),
-    path,
-  );
+  optional(node, "mapImageZoom", numberOf({ min: 1, max: 8 }), path);
   for (const key of ["mapImageU", "mapImageV"]) {
-    optional(node, key, (item, itemPath) => wireNumber(item, itemPath, { min: 0, max: 1 }), path);
+    optional(node, key, numberOf({ min: 0, max: 1 }), path);
   }
   if (node.mapScale !== undefined) {
     const scale = wireRecord(node.mapScale, `${path}.mapScale`);
@@ -304,13 +297,7 @@ function validateNode(value: unknown, path: string): FigureNodeWireV1 {
         throw new WireContractError(aliasPath);
       }
       aliases.add(normalizedName);
-      optional(
-        alias,
-        "source",
-        (item, itemPath) =>
-          wireEnum(item, ["manual", "manuscript", "assistant", "import"] as const, itemPath),
-        aliasPath,
-      );
+      optional(alias, "source", oneOf(["manual", "manuscript", "assistant", "import"]), aliasPath);
     }
   }
   return {
@@ -348,19 +335,9 @@ function validateTimeline(value: unknown, path: string): TimelineMomentWireV1[] 
           );
     optional(moment, "time", wireInteger, momentPath);
     optional(moment, "position", wireInteger, momentPath);
-    optional(
-      moment,
-      "precision",
-      (item, itemPath) => wireEnum(item, PRECISIONS, itemPath),
-      momentPath,
-    );
+    optional(moment, "precision", oneOf(PRECISIONS), momentPath);
     optional(moment, "endTime", wireInteger, momentPath);
-    optional(
-      moment,
-      "endPrecision",
-      (item, itemPath) => wireEnum(item, PRECISIONS, itemPath),
-      momentPath,
-    );
+    optional(moment, "endPrecision", oneOf(PRECISIONS), momentPath);
     if (
       typeof moment.endTime === "number" &&
       typeof moment.time === "number" &&
@@ -383,12 +360,7 @@ function validateTimeSystem(value: unknown, path: string): TimeSystemWireV1 {
   wireString(system.id, `${path}.id`, { min: 1 });
   wireString(system.name, `${path}.name`);
   const kind = wireEnum(system.kind, ["relative", "gregorian", "custom"] as const, `${path}.kind`);
-  optional(
-    system,
-    "unit",
-    (item, itemPath) => wireEnum(item, ["day", "abstract"] as const, itemPath),
-    path,
-  );
+  optional(system, "unit", oneOf(["day", "abstract"]), path);
   if (kind !== "relative" && system.unit === "abstract") {
     throw new WireContractError(`${path}.unit`);
   }
@@ -481,25 +453,10 @@ function storyWorldPayload(value: unknown, path: string): StoryWorldPayloadWireV
     const to = wireString(edge.to, `${edgePath}.to`, { min: 1 });
     if (!nodeIds.has(from) || !nodeIds.has(to)) throw new WireContractError(edgePath);
     optionalString(edge, "label", edgePath);
-    optional(edge, "style", (item, itemPath) => wireEnum(item, EDGE_STYLES, itemPath), edgePath);
-    optional(
-      edge,
-      "lineStyle",
-      (item, itemPath) => wireEnum(item, GRAPH_EDGE_LINE_STYLES, itemPath),
-      edgePath,
-    );
-    optional(
-      edge,
-      "relationshipKind",
-      (item, itemPath) => wireEnum(item, GRAPH_RELATIONSHIP_KINDS, itemPath),
-      edgePath,
-    );
-    optional(
-      edge,
-      "color",
-      (item, itemPath) => wireEnum(item, GRAPH_EDGE_COLORS, itemPath),
-      edgePath,
-    );
+    optional(edge, "style", oneOf(EDGE_STYLES), edgePath);
+    optional(edge, "lineStyle", oneOf(GRAPH_EDGE_LINE_STYLES), edgePath);
+    optional(edge, "relationshipKind", oneOf(GRAPH_RELATIONSHIP_KINDS), edgePath);
+    optional(edge, "color", oneOf(GRAPH_EDGE_COLORS), edgePath);
     for (const key of ["fromHandle", "toHandle"]) optionalString(edge, key, edgePath);
     for (const key of ["directed", "active"]) optionalBoolean(edge, key, edgePath);
     if (edge.versions !== undefined) {
@@ -522,30 +479,10 @@ function storyWorldPayload(value: unknown, path: string): StoryWorldPayloadWireV
           }
         }
         optionalString(version, "label", versionPath);
-        optional(
-          version,
-          "style",
-          (item, itemPath) => wireEnum(item, EDGE_STYLES, itemPath),
-          versionPath,
-        );
-        optional(
-          version,
-          "lineStyle",
-          (item, itemPath) => wireEnum(item, GRAPH_EDGE_LINE_STYLES, itemPath),
-          versionPath,
-        );
-        optional(
-          version,
-          "relationshipKind",
-          (item, itemPath) => wireEnum(item, GRAPH_RELATIONSHIP_KINDS, itemPath),
-          versionPath,
-        );
-        optional(
-          version,
-          "color",
-          (item, itemPath) => wireEnum(item, GRAPH_EDGE_COLORS, itemPath),
-          versionPath,
-        );
+        optional(version, "style", oneOf(EDGE_STYLES), versionPath);
+        optional(version, "lineStyle", oneOf(GRAPH_EDGE_LINE_STYLES), versionPath);
+        optional(version, "relationshipKind", oneOf(GRAPH_RELATIONSHIP_KINDS), versionPath);
+        optional(version, "color", oneOf(GRAPH_EDGE_COLORS), versionPath);
         optionalBoolean(version, "directed", versionPath);
         wireBoolean(version.active, `${versionPath}.active`);
       }
