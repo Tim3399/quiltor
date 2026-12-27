@@ -1405,9 +1405,15 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
         status, headers, document, _ = self._request("GET", path, cookies=cookies)
         self.assertEqual(status, 200)
 
-        with patch.dict("os.environ", {"QUILTOR_MIN_FREE_BYTES": str(10**18)}):
+        logger = self.application.observability.logger
+        with (
+            patch.dict("os.environ", {"QUILTOR_MIN_FREE_BYTES": str(10**18)}),
+            patch.object(logger, "event", wraps=logger.event) as logged,
+        ):
             status, body = self._job(session, world_id, "new")
             self.assertEqual((status, body["error"]["code"]), (503, "server.storage_low"))
+            # A refusal of its own, not a disk error the system never raised (F-N2s1-14).
+            self.assertNotIn("storage.failed", [call.args[1] for call in logged.call_args_list])
             status, body = self._job(session, world_id, "accepted")
             self.assertEqual(status, 200, body)
             status, _, refused, _ = self._request(
