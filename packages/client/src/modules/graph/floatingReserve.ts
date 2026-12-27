@@ -4,9 +4,9 @@ import { MINIMAP_GAP } from "./minimapFit";
 type Padding = NonNullable<FitViewOptions["padding"]>;
 type Side = "top" | "right" | "bottom" | "left";
 
-/** Below this height no tower stands (GraphViewportChrome.css): the row under a board is then
- * in its way. On a wide canvas above it a row keeps to its corner (D-859). */
-const LOW_CANVAS = 250;
+/** Below this height, that of a phone on its side, a row of controls lies over a board's lower
+ * cards on a wide canvas too. On a higher one it keeps to its corner (D-859). */
+const LOW_CANVAS = 320;
 
 /** No side gives up more than this share of the canvas: on a low one the board would else fit at
  * its smallest zoom, and what floats may then lie over a card that panning frees. */
