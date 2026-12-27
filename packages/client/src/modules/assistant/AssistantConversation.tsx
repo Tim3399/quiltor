@@ -12,7 +12,7 @@ import {
 } from "../../design";
 import { type MessageKey, useI18n } from "../../i18n";
 import type { AssistantJobWait } from "../../platform";
-import type { Workspace, WorkspaceTarget } from "../../shared";
+import type { WorkspaceTarget } from "../../shared";
 import type { FigureState } from "../story-world";
 import { CREATE_NEW, candidateBlock } from "./candidateChoice";
 import type { AssistantBatchProgress, AssistantEntry } from "./conversationTypes";
@@ -80,7 +80,7 @@ export function AssistantConversation({
   onSendExplicit: (question: string) => void;
   onRunBatch: (entryId: string) => void;
   onOpenChapterPicker: () => void;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
   onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
@@ -201,7 +201,7 @@ function AssistantExchange({
   onSendExplicit: (question: string) => void;
   onRunBatch: (entryId: string) => void;
   onOpenChapterPicker: () => void;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
   onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
@@ -345,7 +345,7 @@ function SourceList({
 }: {
   sources: AssistantSource[];
   chapterStatuses: ReadonlyMap<string, "set_aside" | "deleted">;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -428,7 +428,7 @@ function ProposalList({
   claimStatuses: Record<number, AssistantClaimStatus>;
   candidateChoices?: Record<number, string>;
   proposalErrors: Record<number, AssistantProposalSkipReason>;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
   onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;

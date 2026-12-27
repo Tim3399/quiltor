@@ -7,7 +7,7 @@ import { createTestWorld, expect, test } from "./support/world-fixture";
 const FILLER = Array.from({ length: 60 }, (_, number) => `Absatz ${number} erzählt vom Hafen.`);
 const CITED = "Anna wartete am Kai auf das Schiff aus Lübeck.";
 
-async function ask(page: Page, cited: string) {
+async function ask(page: Page, cited: string, compact = false) {
   const world = await createTestWorld(page, "Beleg");
   await putVersioned(page, `/api/manuscript?world=${world.id}`, (revision) => ({
     contract: "quiltor.manuscript",
@@ -64,9 +64,12 @@ async function ask(page: Page, cited: string) {
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();
   await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
-  const drawer = page.getByRole("complementary", { name: "Lokaler Assistent" });
+  const drawer = page.getByRole(compact ? "dialog" : "complementary", {
+    name: "Lokaler Assistent",
+  });
   await drawer.getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" }).fill("Wer?");
   await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await drawer.getByText("Quellen · 1").click();
   await drawer.getByRole("button", { name: "Am Kai", exact: true }).click();
 }
 
@@ -94,4 +97,19 @@ test("a passage that is gone opens the chapter and says so", async ({ page }, te
 
   await expect(page.getByLabel("Kapiteltext")).toContainText("Absatz 0 erzählt vom Hafen.");
   await expect(page.getByText("Die belegte Stelle steht nicht mehr im Text.")).toBeVisible();
+});
+
+test("on a compact screen the sheet closes and the editor takes the focus", async ({
+  page,
+}, testInfo) => {
+  test.skip(
+    testInfo.project.name !== "compact",
+    "The assistant covers the text only when compact.",
+  );
+
+  await ask(page, CITED, true);
+
+  await expect(page.getByRole("dialog", { name: "Lokaler Assistent" })).toBeHidden();
+  await expect.poll(() => caretLine(page)).toBe(CITED);
+  await expect(page.getByLabel("Kapiteltext")).toBeFocused();
 });

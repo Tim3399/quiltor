@@ -241,6 +241,7 @@ export function TextWorkspace({
     passage,
     targetId,
     targetRequestId,
+    targetExists: chapters.some((chapter) => chapter.id === targetId),
     current,
     editor: writing.editor,
   });

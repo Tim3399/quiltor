@@ -11,6 +11,7 @@ import {
   type RestoreKeys,
 } from "../../platform";
 import { useFlushedEffect } from "../../shared/hooks/useFlushedEffect";
+import { wordCount } from "../manuscript";
 import type { SnapshotInfo } from "./model";
 import { describePath, type PathKind } from "./pathNames";
 import { snapshotName } from "./snapshotName";
@@ -32,10 +33,6 @@ const NOISE_RE =
   /^(index |--- |\+\+\+ |old mode|new mode|deleted file mode|new file mode|similarity index|rename from|rename to|copy from|copy to)/;
 const GAP_MARK = "⋯";
 
-function wordsIn(text: string) {
-  return text.trim() ? text.trim().split(/\s+/).length : 0;
-}
-
 function segmentStats(lines: string[], word: boolean) {
   let added = 0,
     removed = 0;
@@ -45,10 +42,10 @@ function segmentStats(lines: string[], word: boolean) {
       else if (line.startsWith("-")) removed++;
       continue;
     }
-    for (const match of line.matchAll(/\{\+(.*?)\+\}/g)) added += wordsIn(match[1]);
-    for (const match of line.matchAll(/\[-(.*?)-\]/g)) removed += wordsIn(match[1]);
-    if (line.startsWith("+")) added += wordsIn(line.slice(1));
-    else if (line.startsWith("-")) removed += wordsIn(line.slice(1));
+    for (const match of line.matchAll(/\{\+(.*?)\+\}/g)) added += wordCount(match[1] ?? "");
+    for (const match of line.matchAll(/\[-(.*?)-\]/g)) removed += wordCount(match[1] ?? "");
+    if (line.startsWith("+")) added += wordCount(line.slice(1));
+    else if (line.startsWith("-")) removed += wordCount(line.slice(1));
   }
   return { added, removed };
 }
