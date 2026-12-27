@@ -11,6 +11,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
+import { keepMovedCards, settledPlaces, useArrowKeyMoves } from "../../graph";
 import { type BoardZoom, createBoardZoom, roundedBoardZoom } from "../boardZoom";
 import type { FigureKind, FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
@@ -33,6 +34,8 @@ import {
   type SemanticZoomTier,
   semanticZoomTier,
 } from "./relationships";
+
+type Position = { x: number; y: number };
 
 export type UseFigureCanvasOptions = {
   state: FigureState;
@@ -96,7 +99,7 @@ export function useFigureCanvas({
   const [nodeZoom] = useState(createBoardZoom);
   const flow = useRef<ReactFlowInstance<FigureFlowNode, Edge> | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
-  // Writable: commitNodePosition and alignAllNodes move it ahead to the value they hand to
+  // Writable: commitNodePositions and alignAllNodes move it ahead to the value they hand to
   // onChange, so a second change before the next commit builds on the first.
   const latestStateRef = useLatest(state);
 
@@ -126,6 +129,8 @@ export function useFigureCanvas({
     () => createFigureFlowNodes(state.nodes, zoomTier),
     [state.nodes, zoomTier],
   );
+  // The cards last moved with the keys (keepMovedCards).
+  const movedByKeys = useRef<ReadonlySet<string>>(new Set());
   // Read only, by the derivedNodes effect below.
   const nodeContextRef = useLatest({ timeline, activeMomentId, guestsByPlace });
   const [nodes, setFlowNodes] = useState<FigureFlowNode[]>(() =>
@@ -133,9 +138,9 @@ export function useFigureCanvas({
   );
   useEffect(() => {
     const current = nodeContextRef.current;
-    setFlowNodes(
+    setFlowNodes((shown) =>
       applyFigureNodeContext(
-        derivedNodes,
+        keepMovedCards(derivedNodes, shown, movedByKeys.current),
         current.timeline,
         current.activeMomentId,
         current.guestsByPlace,
@@ -258,24 +263,42 @@ export function useFigureCanvas({
     ],
   );
 
-  const onNodesChange = useCallback((changes: NodeChange<FigureFlowNode>[]) => {
-    setFlowNodes((current) => applyNodeChanges(changes, current));
-  }, []);
-  const commitNodePosition = useCallback(
-    (id: string, position: { x: number; y: number }) => {
-      if (!Number.isFinite(position.x) || !Number.isFinite(position.y)) return;
+  const commitNodePositions = useCallback(
+    (positions: ReadonlyMap<string, Position>) => {
       const current = latestStateRef.current;
+      const movesTo = (node: FigureNode) => {
+        const to = positions.get(node.id);
+        return to &&
+          Number.isFinite(to.x) &&
+          Number.isFinite(to.y) &&
+          (to.x !== node.x || to.y !== node.y)
+          ? to
+          : undefined;
+      };
+      if (!current.nodes.some(movesTo)) return;
       const next = {
         ...current,
-        nodes: current.nodes.map((node) =>
-          node.id === id ? { ...node, x: position.x, y: position.y } : node,
-        ),
+        nodes: current.nodes.map((node) => {
+          const to = movesTo(node);
+          return to ? { ...node, x: to.x, y: to.y } : node;
+        }),
       };
       latestStateRef.current = next;
       onChange(next);
       window.requestAnimationFrame(() => updateNodeInternals(current.nodes.map((node) => node.id)));
     },
     [onChange, updateNodeInternals],
+  );
+  const trackArrowKeys = useArrowKeyMoves((moved) => {
+    movedByKeys.current = new Set(moved.keys());
+    commitNodePositions(moved);
+  });
+  const onNodesChange = useCallback(
+    (changes: NodeChange<FigureFlowNode>[]) => {
+      setFlowNodes((current) => applyNodeChanges(changes, current));
+      if (!trackArrowKeys(changes)) commitNodePositions(settledPlaces(changes));
+    },
+    [commitNodePositions, trackArrowKeys],
   );
   const alignAllNodes = useCallback(() => {
     const current = latestStateRef.current;
@@ -356,6 +379,6 @@ export function useFigureCanvas({
       });
     },
     onNodesChange,
-    onNodeDragStop: (node) => commitNodePosition(node.id, node.position),
+    onNodeDragStop: (node) => commitNodePositions(new Map([[node.id, node.position]])),
   };
 }
