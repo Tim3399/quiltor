@@ -5,7 +5,7 @@
  */
 
 /** `randomUUID` exists on secure origins only, `getRandomValues` always. */
-export function newPageId(): string {
+export function newRandomId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("");
