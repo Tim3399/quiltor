@@ -32,6 +32,7 @@ type FlowProps = {
   onNodeDragStart: (event: MouseEvent, node: MockNode) => void;
   onNodesChange: (changes: (PositionChange | SelectChange)[]) => void;
   onNodeDragStop: (event: MouseEvent, node: MockNode, dragged?: MockNode[]) => void;
+  onNodeDoubleClick: (event: unknown, node: MockNode) => void;
 };
 
 const flow = vi.hoisted(() => ({ props: null as FlowProps | null }));
@@ -207,23 +208,74 @@ describe("places that come to rest (T-698)", () => {
     expect(screen.getByTestId("node-a")).toHaveTextContent(/^0$/);
   });
 
-  it("leave an opened-out map and a pin on it where they are under the arrow keys", () => {
-    const onChange = vi.fn();
-    const state = places(["map", "pin"]);
-    const [map, pin] = state.nodes;
-    const mapped: FigureState = {
+  /** An opened-out map with a place in its middle, and the cards beside it. */
+  function mapped(...beside: string[]): FigureState {
+    const state = places(["map", "pin", ...beside]);
+    const [map, pin, ...cards] = state.nodes;
+    return {
       ...state,
       nodes: [
         { ...map, mapImageId: "image", mapExpanded: true, mapWidth: 480, mapHeight: 480 },
         { ...pin, parentPlaceId: "map", mapU: 0.5, mapV: 0.5, placeDisplay: "pin" },
+        ...cards,
       ],
     };
-    render(content(mapped, onChange));
-    const shown = (id: string) => {
-      const node = props().nodes.find((candidate) => candidate.id === id);
-      if (!node) throw new Error(`${id} is not drawn`);
-      return node;
-    };
+  }
+  const shown = (id: string) => {
+    const node = props().nodes.find((candidate) => candidate.id === id);
+    if (!node) throw new Error(`${id} is not drawn`);
+    return node;
+  };
+
+  // The map comes to rest on the ruling of 48. The card ends where the map was before, and is
+  // reported before it.
+  it.each(["map", "pin", "card"])(
+    "keep a map, a place on it and a card beside it together, held by the %s (F-698s5-1)",
+    (held) => {
+      const onChange = vi.fn();
+      const state = mapped("card");
+      state.nodes[2] = { ...state.nodes[2], mapX: -140, mapY: 220 };
+      render(content(state, onChange));
+      const dragged: MockNode[] = [
+        { id: "card", position: { x: 160, y: 220 }, measured: { width: 80, height: 40 } },
+        { id: "map", position: { x: 300, y: 0 } },
+        { id: "pin", position: { x: 540, y: 240 } },
+      ];
+      const node = dragged.find(({ id }) => id === held) ?? dragged[0];
+      act(() => props().onNodeDragStop(pointer, node, dragged));
+      expect(onChange).toHaveBeenCalledOnce();
+      const [map, pin, card] = (onChange.mock.calls[0][0] as FigureState).nodes;
+      expect(map).toMatchObject({ mapX: 288, mapY: 0 });
+      expect(pin).toEqual(state.nodes[1]);
+      expect(card).toMatchObject({ mapX: 160, mapY: 220 });
+      expect(card.parentPlaceId).toBeUndefined();
+    },
+  );
+
+  it("are not selected any more once another level was open (F-698s5-2)", () => {
+    render(content(mapped()));
+    act(() => props().onNodesChange([{ type: "select", id: "map", selected: true }]));
+    expect(shown("map").selected).toBe(true);
+    act(() => props().onNodeDoubleClick({}, shown("map")));
+    expect(props().nodes.find(({ id }) => id === "map")?.selected).toBeFalsy();
+    fireEvent.click(screen.getByRole("button", { name: "Welt" }));
+    expect(shown("map").selected).toBe(false);
+  });
+
+  it("are not selected any more once they were off the map (F-698s5-2)", () => {
+    const state = mapped();
+    const [map, pin] = state.nodes;
+    const view = render(content(state));
+    act(() => props().onNodesChange([{ type: "select", id: "pin", selected: true }]));
+    const off = { ...pin, parentPlaceId: undefined, mapU: undefined, mapV: undefined };
+    view.rerender(content({ ...state, nodes: [map, off] }));
+    view.rerender(content(state));
+    expect(shown("pin").selected).toBe(false);
+  });
+
+  it("leave an opened-out map and a pin on it where they are under the arrow keys", () => {
+    const onChange = vi.fn();
+    render(content(mapped(), onChange));
     for (const id of ["map", "pin"]) {
       act(() => props().onNodesChange([{ type: "select", id, selected: true }]));
       const before = shown(id);

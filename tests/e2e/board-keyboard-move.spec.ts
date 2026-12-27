@@ -175,6 +175,21 @@ test("On the storyboard the keys act on the card selected with Enter, not on the
   await expect(card(clicked)).toBeVisible();
 });
 
+test("On the storyboard Delete removes the card selected with Enter, not the one clicked before", async ({
+  page,
+}) => {
+  const { card } = await openBoard(page, BOARDS[2]);
+  const clicked = WORLD.cards.referenceMara;
+  await card(clicked).click({ position: { x: 8, y: 8 } });
+  await expect(card(clicked)).toHaveClass(/\bselected\b/);
+  await card().focus();
+  await page.keyboard.press("Enter");
+  await expect(card()).toHaveClass(/\bselected\b/);
+  await page.keyboard.press("Delete");
+  await expect(card()).toHaveCount(0);
+  await expect(card(clicked)).toBeVisible();
+});
+
 test("An opened-out map stays where it is under the arrow keys, and nothing is there to undo", async ({
   page,
 }) => {
@@ -189,6 +204,8 @@ test("An opened-out map stays where it is under the arrow keys, and nothing is t
   await card(map).focus();
   await page.keyboard.press("Enter");
   await expect(card(map)).toHaveClass(/\bselected\b/);
+  // A step of the keys any sooner would join the opening of the map.
+  await page.waitForTimeout(LONGER_THAN_ONE_STEP);
   for (let press = 0; press < 3; press += 1) await page.keyboard.press("ArrowRight");
   await hold(page, "ArrowRight");
   expect(await shown()).toBe(before);

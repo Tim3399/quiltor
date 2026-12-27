@@ -484,6 +484,11 @@ export function usePlaceCanvas({
   const [heldPlaces, setHeldPlaces] = useState<{ selected: ReadonlySet<string> }>({
     selected: new Set(),
   });
+  // One that is no longer drawn here is no longer selected either: the level has changed, the map is
+  // folded, the place has left it. React Flow reports nothing for a node that disappears.
+  const heldIds = new Set([...maps, ...pins].map((node) => node.id));
+  if ([...heldPlaces.selected].some((id) => !heldIds.has(id)))
+    setHeldPlaces({ selected: new Set([...heldPlaces.selected].filter((id) => heldIds.has(id))) });
   const heldNodes = useMemo(
     () =>
       [...maps, ...pins].map(
@@ -685,13 +690,17 @@ export function usePlaceCanvas({
       const dragged = current.nodes.find((item) => item.id === node.id);
       if (!dragged) return current;
       const pin = isPlaceDisplayPin(dragged);
+      // As they stand in `current`: a map dragged along is already in its new place.
+      const openMaps = current.nodes.filter((item) =>
+        latestMapsRef.current.some((map) => map.id === item.id),
+      );
 
       // An anchored place is drawn around its centre, so React Flow reports the centre too.
       // Everything else here works from the top-left corner -- a place only now being
       // dragged onto a map still comes from the level and reports the corner.
       const anchored =
         Boolean(latestGroundRef.current) ||
-        latestMapsRef.current.some((map) => map.id === dragged.parentPlaceId);
+        openMaps.some((map) => map.id === dragged.parentPlaceId);
       const drop = placeDropFrame({
         pointer: isExpandedMap(dragged) ? undefined : pointer,
         position: { x, y },
@@ -703,7 +712,7 @@ export function usePlaceCanvas({
       const patch = placementForDrop({
         dragged,
         nodes: current.nodes,
-        maps: latestMapsRef.current,
+        maps: openMaps,
         levelId,
         levelGround: latestGroundRef.current,
         position: drop.position,
@@ -937,17 +946,25 @@ export function usePlaceCanvas({
         return;
       }
       // One place alone is put under the pointer. Several keep their arrangement: they stay where
-      // they are drawn, whichever of them, or their common frame, the pointer holds.
-      let next = placeDropped(
-        latestStateRef.current,
-        node,
-        dragged.length > 1 ? undefined : pointer,
+      // they are drawn, whichever of them, or their common frame, the pointer holds. The maps come
+      // first, and a place on one of them goes along by itself.
+      const together = dragged.length > 1 ? dragged : [node];
+      const stored = new Map(latestStateRef.current.nodes.map((item) => [item.id, item]));
+      const isOpenMap = (id: string) => {
+        const item = stored.get(id);
+        return item !== undefined && isExpandedMap(item);
+      };
+      const draggedMaps = together.filter(({ id }) => isOpenMap(id));
+      const draggedMapIds = new Set(draggedMaps.map(({ id }) => id));
+      const cards = together.filter(
+        ({ id }) => !isOpenMap(id) && !draggedMapIds.has(stored.get(id)?.parentPlaceId ?? ""),
       );
-      const others = dragged.filter((other) => other.id !== node.id);
-      for (const other of others) next = placeDropped(next, other);
+      let next = latestStateRef.current;
+      for (const moved of [...draggedMaps, ...cards])
+        next = placeDropped(next, moved, together.length > 1 ? undefined : pointer);
       commitPlaces(
         next,
-        [node, ...others].map(({ id }) => id),
+        together.map(({ id }) => id),
       );
     },
   };
