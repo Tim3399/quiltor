@@ -31,6 +31,8 @@ export const SHARED_FEATURE_CLASSES = Object.freeze({
   "place-node__pinned":
     "The pin that holds a place card in place, drawn by PlaceNode; the favourites gallery scene draws the same pin with this class to show a symbol beside a name that is cut off.",
   "story-world-toast": "Message surface of the world views, the same place in figures and places.",
+  "text-search-navigation":
+    "The buttons to the previous and the next hit; the bar of search and replace shows the same pair.",
   "graph-viewport-surface": "Canvas shell from the graph module; world graph and storyboard.",
   "has-minimap": "State of that same shell; it drives the keep-clear areas along the bottom edge.",
   "graph-edge-surface": "Edge surface from the graph module; world graph and storyboard.",

@@ -111,7 +111,7 @@ def _own_link_target(path: str) -> str:
     the folder: from one descriptor, or from a folder in which no other account can.
     """
     if _O_PATH is not None:
-        held = os.open(path, _O_PATH | os.O_NOFOLLOW)
+        held = os.open(path, _O_PATH | getattr(os, "O_NOFOLLOW", 0))
         try:
             _require_own_link(os.fstat(held), path)
             return os.readlink("", dir_fd=held)

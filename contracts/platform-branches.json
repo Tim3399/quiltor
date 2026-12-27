@@ -58,7 +58,7 @@
     ]
   },
   "baseline": {
-    "os": 63,
+    "os": 65,
     "cpu-arch": 12,
     "webview-engine": 1,
     "desktop-vs-browser": 7
