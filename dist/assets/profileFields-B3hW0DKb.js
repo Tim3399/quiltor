@@ -1,0 +1,1 @@
+var e=[{legacyKey:`alter`,label:`profileAge`},{legacyKey:`rolle`,label:`profileRoleInStory`},{legacyKey:`aussehen`,label:`profileAppearance`},{legacyKey:`herkunft`,label:`profileBackground`},{legacyKey:`stimme`,label:`profileVoice`}];export{e as t};
