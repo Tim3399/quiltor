@@ -24,7 +24,7 @@ def load(name: str) -> Any:
     module = importlib.util.module_from_spec(spec)
     # The measuring script's own packages live in a venv of its own; only its cases are read.
     stubs = {name: types.ModuleType(name) for name in ("jsonschema", "xgrammar", "transformers")}
-    stubs["transformers"].AutoTokenizer = None  # type: ignore[attr-defined]
+    vars(stubs["transformers"])["AutoTokenizer"] = None
     with (
         patch.dict(sys.modules, {**stubs, spec.name: module}),
         patch.object(sys, "path", sys.path[:]),
