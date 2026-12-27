@@ -18,6 +18,7 @@ import {
   type RestoreKeys,
 } from "../../platform";
 import { useFlushedEffect } from "../../shared/hooks/useFlushedEffect";
+import { useReloadOnLoad } from "../../shared/hooks/useReloadOnLoad";
 import { isChapterInBook } from "../manuscript";
 import type { BackupPreviewDocuments, BackupStorageLocation } from "./model";
 import "./BackupDialog.css";
@@ -88,14 +89,7 @@ export function BackupDialog({
   });
 
   // Another state was loaded into the page: the backup made before it is the way back.
-  const loads = outcome?.loads ?? 0;
-  const loadsRead = useRef(loads);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a load reads the list again.
-  useEffect(() => {
-    if (loads === loadsRead.current) return;
-    loadsRead.current = loads;
-    void loadList().catch(() => undefined);
-  }, [loads]);
+  useReloadOnLoad(outcome?.loads ?? 0, () => void loadList().catch(() => undefined));
 
   const selectBackup = async (name: string) => {
     if (restoring || restoreWarning) return;

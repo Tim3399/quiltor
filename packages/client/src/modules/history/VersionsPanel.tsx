@@ -12,6 +12,7 @@ import {
   type RestoreKeys,
 } from "../../platform";
 import { useFlushedEffect } from "../../shared/hooks/useFlushedEffect";
+import { useReloadOnLoad } from "../../shared/hooks/useReloadOnLoad";
 import { wordCount } from "../manuscript";
 import type { SnapshotInfo } from "./model";
 import { describePath, type PathKind } from "./pathNames";
@@ -161,14 +162,7 @@ export function VersionsPanel({
     (error) => setResult({ diff: "", empty: applicationErrorMessage(error) }),
   );
   // Another state was loaded into the page: the list and the comparison are of the one before.
-  const loads = outcome?.loads ?? 0;
-  const loadsRead = useRef(loads);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a load reads the list again.
-  useEffect(() => {
-    if (loads === loadsRead.current) return;
-    loadsRead.current = loads;
-    void loadLog().catch(() => undefined);
-  }, [loads]);
+  useReloadOnLoad(outcome?.loads ?? 0, () => void loadLog().catch(() => undefined));
   // A new comparison drops the previous diff while it loads.
   const [comparison, setComparison] = useState({ selected, word, all, commits });
   if (
