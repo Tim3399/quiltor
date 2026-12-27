@@ -103,6 +103,8 @@ class WorldRouteServices:
     world_lifecycle: WorldLifecycleLocks = field(kw_only=True)
     # A person opened a world, with its owner: called under `lock` (D-781).
     world_opened: Callable[[OpenedWorld, str], None] = lambda _world, _owner: None
+    # Removes the assistant's jobs of a world that is gone for good, by owner and world (T-705).
+    forget_world_jobs: Callable[[str, str], None] = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -638,6 +640,9 @@ class WebApplication:
                 self.active_writes,
                 world_lifecycle=self.world_lifecycle,
                 world_opened=self.world_opened,
+                forget_world_jobs=lambda owner_sub, world_id: self.assistant_jobs.forget_world(
+                    owner_sub, world_id
+                ),
             )
         if path in {
             "/api/state",
