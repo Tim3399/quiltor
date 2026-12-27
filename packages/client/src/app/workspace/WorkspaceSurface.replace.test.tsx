@@ -12,6 +12,7 @@ import { WorkspaceSurface } from "./WorkspaceSurface";
 // T-204-5: the replace bar on the real editor and the real history.
 
 const actions = { change: vi.fn(), undo: vi.fn(), redo: vi.fn(), canUndo: false, canRedo: false };
+const NO_CHAPTER: Manuscript = { chapters: [] };
 const START = "Anna ging. Tor und Tor und Tor.";
 const start: Manuscript = {
   chapters: [
@@ -40,17 +41,28 @@ beforeAll(async () => {
   window.innerWidth = 1400;
   await loadTextWorkspace();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 let history: ReturnType<typeof useHistoryState<Manuscript>>;
 const taken = vi.fn();
 beforeEach(() => taken.mockReset());
 
-function Harness({ request = 0 }: { request?: number }) {
+function Harness({
+  request = 0,
+  text = start,
+  target = null,
+}: {
+  request?: number;
+  text?: Manuscript;
+  target?: Parameters<typeof WorkspaceSurface>[0]["target"];
+}) {
   const manuscriptHistory = useHistoryState<Manuscript>();
   const [chapter, setChapter] = useState("c1");
   const { load } = manuscriptHistory;
-  useEffect(() => load(start), [load]);
+  useEffect(() => load(text), [load, text]);
   useEffect(() => {
     history = manuscriptHistory;
   });
@@ -71,7 +83,7 @@ function Harness({ request = 0 }: { request?: number }) {
           storyboardHistory={actions}
           referenceCandidates={[]}
           onFiguresChange={vi.fn()}
-          target={null}
+          target={target}
           onNavigate={vi.fn()}
           focus={false}
           onFocus={vi.fn()}
@@ -214,6 +226,192 @@ describe("the replace bar", () => {
   });
 });
 
+describe("the words the author was at", () => {
+  /** What Escape and the next key press do to the text. */
+  const writeOn = async (text: Awaited<ReturnType<typeof textView>>) => {
+    fireEvent.keyDown(field("Suchen"), { key: "Escape" });
+    act(() => text.dispatch(text.state.replaceSelection("|")));
+  };
+
+  it.each([
+    [START.length, "Anna ging. Pforte und Pforte und Pforte.|"],
+    [START.indexOf(" und Tor."), "Anna ging. Pforte und Pforte| und Pforte."],
+  ])("are where the caret stands after replacing all: %i", async (at, expected) => {
+    const { text } = await openBar();
+    act(() => text.dispatch({ selection: { anchor: at } }));
+    fill("Suchen", "Tor");
+    fill("Ersetzen durch", "Pforte");
+    press("Alle im Kapitel ersetzen (3)");
+    await writeOn(text);
+    expect(body()).toBe(expected);
+  });
+
+  it("are not deleted by the next key press where a hit was selected", async () => {
+    const { text } = await openBar();
+    act(() => text.dispatch({ selection: { anchor: 27, head: 30 } }));
+    fill("Suchen", "Tor");
+    fill("Ersetzen durch", "Pforte");
+    press("Alle im Kapitel ersetzen (3)");
+    await writeOn(text);
+    expect(body()).toBe("Anna ging. Pforte und Pforte und Pforte|.");
+  });
+
+  it("are the same again after the undo", async () => {
+    const { text } = await openBar();
+    act(() => text.dispatch({ selection: { anchor: 18 } }));
+    fill("Suchen", "Tor");
+    fill("Ersetzen durch", "Pforte");
+    press("Alle im Kapitel ersetzen (3)");
+    press("Ersetzen rückgängig machen");
+    await writeOn(text);
+    expect(body()).toBe("Anna ging. Tor und| Tor und Tor.");
+  });
+
+  it("are behind the last replaced hit that can be seen", async () => {
+    const { text } = await openBar();
+    vi.spyOn(text, "coordsAtPos").mockImplementation((at) =>
+      at < 25
+        ? { left: 0, right: 0, top: 10, bottom: 20 }
+        : { left: 0, right: 0, top: 9000, bottom: 9010 },
+    );
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(
+      new DOMRect(0, 0, 500, 500),
+    );
+    fill("Suchen", "Tor");
+    fill("Ersetzen durch", "Pforte");
+    press("Alle im Kapitel ersetzen (3)");
+    vi.restoreAllMocks();
+    await writeOn(text);
+    expect(body()).toBe("Anna ging. Pforte und Pforte| und Pforte.");
+  });
+});
+
+describe("where replacing goes on", () => {
+  const enter = () => fireEvent.keyDown(field("Ersetzen durch"), { key: "Enter" });
+
+  it("is the hit an undo brings back, one step after the other", async () => {
+    await openBar();
+    fill("Suchen", "Tor");
+    fill("Ersetzen durch", "Pforte");
+    enter();
+    enter();
+    expect(screen.getByText("1 von 3")).toBeInTheDocument();
+    undoKey("Ersetzen durch");
+    expect(body()).toBe(START);
+    expect(screen.getByText("1 von 4")).toBeInTheDocument();
+    enter();
+    enter();
+    expect(body()).toBe("Anna ging. Pforte und Pforte und Tor.");
+    act(() => history.undo());
+    act(() => history.undo());
+    expect(screen.getByText("1 von 4")).toBeInTheDocument();
+    enter();
+    expect(body()).toBe("Anna ging. Pforte und Tor und Tor.");
+  });
+
+  it("is not the old word typed again", async () => {
+    const { text } = await openBar();
+    fill("Suchen", "Tor");
+    fill("Ersetzen durch", "Tür");
+    enter();
+    enter();
+    act(() =>
+      text.dispatch({ changes: { from: 12, to: 14, insert: "or" }, userEvent: "input.type" }),
+    );
+    expect(body()).toBe(START);
+    expect(screen.queryByText("1 von 4")).toBeNull();
+  });
+
+  it("is the chapter that was chosen meanwhile", async () => {
+    await openBar();
+    fill("Suchen", "Tor");
+    fill("Ersetzen durch", "Tür");
+    enter();
+    fireEvent.click(screen.getByRole("button", { name: /Am Hafen \d+ Wörter/ }));
+    await waitFor(async () => expect((await textView()).state.doc.toString()).toBe("Noch ein Tor"));
+    enter();
+    expect(screen.getByText("4 von 4")).toBeInTheDocument();
+    enter();
+    expect(body("c2")).toBe("Noch ein Tür");
+    expect(body()).toBe(START);
+  });
+});
+
+it("asks for the linked places anew with every search and in every chapter", async () => {
+  await openBar();
+  act(() =>
+    history.update((latest) => ({
+      ...latest,
+      chapters: latest.chapters.map((chapter) =>
+        chapter.id === "c2"
+          ? { ...chapter, body: START, mentions: start.chapters[0].mentions }
+          : chapter,
+      ),
+    })),
+  );
+  const linked = () => screen.getByRole("checkbox", { name: /Auch verknüpfte Stellen/ });
+  fill("Suchen", "Anna");
+  fireEvent.click(linked());
+  expect(linked()).toBeChecked();
+  fill("Suchen", "Ann");
+  fill("Suchen", "Anna");
+  expect(linked()).not.toBeChecked();
+  fireEvent.click(linked());
+  fireEvent.click(screen.getByRole("button", { name: /Am Hafen \d+ Wörter/ }));
+  await waitFor(() => expect(linked()).not.toBeChecked());
+  fireEvent.click(screen.getByRole("button", { name: /Prolog \d+ Wörter/ }));
+  await waitFor(() => expect(screen.getByLabelText("Kapiteltext")).toBeVisible());
+  expect(linked()).not.toBeChecked();
+});
+
+it("leaves no grammar suggestion at a place of the old text", async () => {
+  const { writingAssistance } = quiltorClient.application;
+  vi.spyOn(writingAssistance, "status").mockResolvedValue({
+    ok: true,
+    installed: true,
+    stale: false,
+    version: "test",
+    grammar: {
+      supported: true,
+      unsupportedReason: "",
+      available: true,
+      installed: true,
+      running: false,
+      version: "6.6",
+      javaVersion: 17,
+      javaRequired: 17,
+      externalConfigured: false,
+      externalEnabled: false,
+      download: { url: "", checksum: "", license: "LGPL" },
+    },
+  });
+  vi.spyOn(writingAssistance, "checkGrammar").mockResolvedValue({
+    ok: true,
+    locale: "de-DE",
+    issues: [
+      {
+        id: "i1",
+        from: 27,
+        to: 30,
+        ruleId: "SPELL",
+        category: "Rechtschreibung",
+        message: "Möglicher Fehler",
+        replacements: ["Turm"],
+      },
+    ],
+  });
+  await openBar();
+  fireEvent.click(screen.getByRole("radio", { name: "Schreibhilfe" }));
+  fireEvent.click(await screen.findByRole("tab", { name: "Grammatik" }));
+  await screen.findByText(/LanguageTool 6\.6/);
+  press("Text prüfen");
+  expect(await screen.findByRole("button", { name: /Tor.*Rechtschreibung/ })).toBeVisible();
+  fill("Suchen", "Tor");
+  fill("Ersetzen durch", "Pforte");
+  press("Alle im Kapitel ersetzen (3)");
+  expect(screen.queryByText("Rechtschreibung")).toBeNull();
+});
+
 describe("undo with the focus in the bar", () => {
   it("takes back exactly the replacement, not what was typed just before", async () => {
     const { text } = await openBar();
@@ -281,9 +479,31 @@ describe("undo with the focus in the bar", () => {
     fill("Suchen", "Tor");
     fill("Ersetzen durch", "Tür");
     press("Alle im Kapitel ersetzen (3)");
+    undoButton()?.focus();
+    expect(undoButton()).toHaveFocus();
     press("Ersetzen rückgängig machen");
     expect(body()).toBe(START);
     expect(field("Suchen")).toHaveFocus();
+  });
+
+  it.each([
+    ["Alle im Kapitel ersetzen (1)", 1],
+    ["Ersetzen", 2],
+  ])("keeps the focus when %s has nothing left to replace", async (name, presses) => {
+    const { text } = await openBar();
+    act(() => type(text, " Ein Fest."));
+    fill("Suchen", "Fest");
+    fill("Ersetzen durch", "Ball");
+    screen.getByRole("button", { name }).focus();
+    for (let count = 0; count < presses; count += 1) press(name);
+    expect(body()).toBe(`${START} Ein Ball.`);
+    expect(field("Suchen")).toHaveFocus();
+    // The first undo is that of the replacement, a second one does nothing.
+    expect(undoKey("Suchen")).toBe(false);
+    expect(undoKey("Suchen")).toBe(false);
+    expect(body()).toBe(`${START} Ein Fest.`);
+    fireEvent.keyDown(document.activeElement as Element, { key: "Escape" });
+    expect(bar()).toBeNull();
   });
 
   it("does not bring back something else than the replacement", async () => {
@@ -322,6 +542,45 @@ describe("where the bar cannot be seen", () => {
     await waitFor(() => expect(bar()).toBeNull());
     press("Weitere Aktionen");
     expect(await screen.findByRole("menuitem", { name: /Suchen und ersetzen/ })).toBeDisabled();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Versionen" }));
+    const entry = async () => {
+      if (!screen.queryByRole("menuitem", { name: /Suchen und ersetzen/ }))
+        press("Weitere Aktionen");
+      return screen.findByRole("menuitem", { name: /Suchen und ersetzen/ });
+    };
+    expect(await entry()).toBeEnabled();
+    expect(bar()).toBeNull();
+  });
+
+  it("does not open without a chapter, nor later when there is one", async () => {
+    const view = render(<Harness text={NO_CHAPTER} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Weitere Aktionen" }));
+    expect(await screen.findByRole("menuitem", { name: /Suchen und ersetzen/ })).toBeDisabled();
+    view.rerender(<Harness text={NO_CHAPTER} request={1} />);
+    expect(taken).toHaveBeenCalledOnce();
+    act(() => history.update(() => start));
+    await textView();
+    expect(bar()).toBeNull();
+  });
+
+  it("gives its place to a search from the whole world", async () => {
+    const { view } = await openBar();
+    fill("Suchen", "Kern");
+    fireEvent.click(screen.getByRole("checkbox", { name: /Groß/ }));
+    view.rerender(
+      <Harness
+        request={1}
+        target={{
+          workspace: "text",
+          id: "c1",
+          requestId: 1,
+          textSearch: { query: "tor ", from: 11, to: 14 },
+        }}
+      />,
+    );
+    await waitFor(() => expect(bar()).toBeNull());
+    // As without the bar: blanks cut off, capitals as they come.
+    expect(screen.getByText("1 von 4")).toBeInTheDocument();
   });
 
   it("closes with Escape and leaves the text the focus", async () => {

@@ -43,6 +43,7 @@ import { SearchReplaceBar } from "./SearchReplaceBar";
 import { SelectionActions } from "./SelectionActions";
 import { TermsSheet } from "./TermsSheet";
 import { moveChapterToTrash, restoreTrashedChapter } from "./trash";
+import { useCaretThroughReplace } from "./useCaretThroughReplace";
 import { useChapterHistory } from "./useChapterHistory";
 import { useManuscriptReplace } from "./useManuscriptReplace";
 import { useManuscriptSearch } from "./useManuscriptSearch";
@@ -247,6 +248,7 @@ export function TextWorkspace({
     textSearch,
     editor: writing.editor,
     onCurrentId: setCurrentId,
+    epoch,
   });
   const replacing = useManuscriptReplace({
     manuscript,
@@ -255,6 +257,7 @@ export function TextWorkspace({
     onUndo,
     onRedo,
   });
+  useCaretThroughReplace({ editor: writing.editor, current, step: replacing.step });
   // The bar stands in the editor: not in the print preview, not beside an old version, and not
   // without a chapter.
   const canReplace = documentsReady && !preview && !history.open && Boolean(current);
@@ -460,6 +463,7 @@ export function TextWorkspace({
   const replaceBar = search.replacing ? (
     <SearchReplaceBar
       query={search.query}
+      chapterId={current?.id}
       options={search.options}
       opened={search.opened}
       current={search.activeMatch ? search.activeIndex + 1 : 0}

@@ -119,7 +119,15 @@ test("A long book lists its hits within a second and replaces them within anothe
     })),
     marks: at.map((from) => ({ kind: "bold" as const, from: from + 13, to: from + 16 })),
   }));
-  const world = await seedManuscriptWorld(page, "Langes Buch", { chapters }, { timeout: 30_000 });
+  const world = await seedManuscriptWorld(
+    page,
+    "Langes Buch",
+    { chapters },
+    {
+      timeout: 30_000,
+      elements: [{ id: "mara", name: "Mara" }],
+    },
+  );
 
   // From the click to the next painted frame in which the result stands, measured in the page.
   await page.evaluate(() => {
@@ -172,4 +180,8 @@ test("A long book lists its hits within a second and replaces them within anothe
       timeout: 30_000,
     })
     .toBe(100);
+  // The links were there all the time: without them the budget says nothing about them.
+  const answer = await page.request.get(`/api/manuscript?world=${world.id}`);
+  const [first] = (await answer.json()).payload.chapters;
+  expect(first.mentions).toHaveLength(20);
 });

@@ -86,6 +86,23 @@ function searchBarMargin(view: EditorView) {
   return { top: (Number.parseFloat(getComputedStyle(bar).top) || 0) + bar.offsetHeight + 4 };
 }
 
+/**
+ * The part of the window in which the text can be read: below a pinned search bar and above the
+ * keyboard of a phone, which covers the page without making it smaller.
+ */
+function readableSpan(view: EditorView) {
+  const scroller = view.dom.closest(".editor-scroll")?.getBoundingClientRect();
+  const { visualViewport } = window;
+  const above = visualViewport ? visualViewport.offsetTop : 0;
+  const below = above + (visualViewport?.height ?? window.innerHeight);
+  return {
+    top: Math.max(above, scroller?.top ?? 0) + (searchBarMargin(view)?.top ?? 0),
+    bottom: Math.min(below, scroller?.bottom ?? below),
+    /** Where a line scrolled to the center comes to stand. */
+    center: scroller ? (scroller.top + scroller.bottom) / 2 : (above + below) / 2,
+  };
+}
+
 /** Where the editor's document starts inside an enclosing scroller, in that scroller's offsets. */
 function documentOffsetIn(view: EditorView, scroller: HTMLElement) {
   return view.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop;
@@ -120,6 +137,8 @@ export type ManuscriptEditorHandle = {
   /** Bold or italic over a range -- the marked one by default. */
   toggleMark: (kind: TextMarkKind, range?: { from: number; to: number }) => boolean;
   cut: (from: number, to: number) => void;
+  /** The last of the places that the author sees at this moment. */
+  lastInView: <Place extends { from: number; to: number }>(places: Place[]) => Place | null;
   /** Scrolls to a range and puts the caret at its start; `focus` is false for a search bar. */
   reveal: (from: number, to: number, focus?: boolean) => void;
 };
@@ -713,13 +732,28 @@ export function ManuscriptEditor({
         });
         instance.focus();
       },
+      lastInView: (places) => {
+        const { from: first, to: last } = instance.viewport;
+        const { top, bottom } = readableSpan(instance);
+        for (const place of [...places].reverse()) {
+          if (place.from < first || place.to > last) continue;
+          const line = instance.coordsAtPos(place.from);
+          if (line && line.bottom > line.top && line.top >= top && line.bottom <= bottom)
+            return place;
+        }
+        return null;
+      },
       reveal: (from, to, focus = true) => {
         const safeFrom = Math.max(0, Math.min(from, instance.state.doc.length)),
           safeTo = Math.max(safeFrom, Math.min(to, instance.state.doc.length));
+        // On a small screen the bar or the keyboard may cover the center: then right below the bar.
+        const { top, bottom, center } = readableSpan(instance);
+        const covered = center - instance.defaultLineHeight < top;
+        const hidden = center + instance.defaultLineHeight > bottom;
         instance.dispatch({
           selection: EditorSelection.cursor(safeFrom),
           effects: EditorView.scrollIntoView(EditorSelection.range(safeFrom, safeTo), {
-            y: "center",
+            y: covered || hidden ? "start" : "center",
           }),
         });
         if (focus) instance.focus();

@@ -28,7 +28,7 @@ export function useSettledEntry({
     if (entry !== null && entry !== saved) onSettle(entry);
   };
   const settleRef = useLatest(settle);
-  useEffect(() => () => settleRef.current(), [settleRef]);
+  useEffect(() => () => settleRef.current(), []);
 
   return {
     draft: field.draft,

@@ -28,6 +28,49 @@ export function splitLinkedHits<T extends Place>(hits: T[], mentions?: EntityMen
   return { linked: touching, free };
 }
 
+/** The text with the hits replaced, which are in order, and where each replacement starts in it. */
+function withReplacements(text: string, hits: Place[], replacement: string) {
+  const starts: number[] = [];
+  let body = "";
+  let copied = 0;
+  for (const hit of hits) {
+    body += text.slice(copied, hit.from);
+    starts.push(body.length);
+    body += replacement;
+    copied = hit.to;
+  }
+  return { body: body + text.slice(copied), starts };
+}
+
+/**
+ * Leads a position from the text before a replacement to the one after it, or back, so that it
+ * stands at the same words. Null when the two texts do not differ by this replacement.
+ */
+export function throughReplacement(
+  before: string,
+  after: string,
+  hits: ReplaceHit[],
+  replacement: string,
+): ((position: number) => number) | null {
+  const changed = inOrder(hits.filter((hit) => hit.text !== replacement));
+  const is = (from: string, to: string) =>
+    from !== to && withReplacements(from, changed, replacement).body === to;
+  const forward = is(before, after);
+  if (!forward && !is(after, before)) return null;
+  return (position) => {
+    let shift = 0;
+    for (const { from, to } of changed) {
+      // The two spans of this hit, in the text the position is of and in the other one.
+      const start = forward ? from : from + shift;
+      const end = forward ? to : start + replacement.length;
+      if (position <= start) break;
+      if (position < end) return forward ? from + shift + replacement.length : to;
+      shift += replacement.length - (to - from);
+    }
+    return forward ? position + shift : position - shift;
+  };
+}
+
 /**
  * The chapter with every hit replaced, in one pass. A hit whose words are no longer at its place
  * is skipped and counted: the text may have changed since it was searched. Bold and italic stay
@@ -45,17 +88,7 @@ export function replaceHits(
   const changed = inOrder(found.filter((hit) => hit.text !== replacement));
   if (!changed.length) return { chapter, replaced: 0, skipped };
 
-  // Where each replacement starts in the new text.
-  const starts: number[] = [];
-  let body = "";
-  let copied = 0;
-  for (const hit of changed) {
-    body += chapter.body.slice(copied, hit.from);
-    starts.push(body.length);
-    body += replacement;
-    copied = hit.to;
-  }
-  body += chapter.body.slice(copied);
+  const { body, starts } = withReplacements(chapter.body, changed, replacement);
 
   /** A position of the old text in the new one; inside a hit it goes to the asked end of it. */
   const moved = (position: number, end: "start" | "end") => {

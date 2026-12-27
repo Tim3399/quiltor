@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FigureNode } from "../story-world";
 import type { Chapter } from "./model";
-import { type ReplaceHit, replaceHits, splitLinkedHits } from "./replace";
+import { type ReplaceHit, replaceHits, splitLinkedHits, throughReplacement } from "./replace";
 import { textSearchRanges } from "./search";
 
 const nodes: FigureNode[] = [
@@ -118,4 +118,41 @@ it("tells the hits that touch a link from the others", () => {
   const mentions = [link(body, "anna", "Anna", 0)];
   expect(splitLinkedHits(found, mentions)).toEqual({ linked: [found[0]], free: [found[1]] });
   expect(splitLinkedHits(found).free).toEqual(found);
+});
+
+describe("a position through a replacement", () => {
+  const before = "Tor und Tor und Ende";
+  const hits = [
+    { from: 0, to: 3, text: "Tor" },
+    { from: 8, to: 11, text: "Tor" },
+  ];
+  const after = "Pforte und Pforte und Ende";
+
+  it.each([
+    [0, 0],
+    [2, 6],
+    [3, 6],
+    [5, 8],
+    [8, 11],
+    [11, 17],
+    [20, 26],
+  ])("%i goes to %i", (position, expected) => {
+    expect(throughReplacement(before, after, hits, "Pforte")?.(position)).toBe(expected);
+  });
+
+  it.each([
+    [0, 0],
+    [2, 3],
+    [6, 3],
+    [8, 5],
+    [17, 11],
+    [26, 20],
+  ])("and back from %i to %i", (position, expected) => {
+    expect(throughReplacement(after, before, hits, "Pforte")?.(position)).toBe(expected);
+  });
+
+  it("is not known where the texts differ by something else", () => {
+    expect(throughReplacement(before, `${after}.`, hits, "Pforte")).toBeNull();
+    expect(throughReplacement(before, before, hits, "Tor")).toBeNull();
+  });
 });

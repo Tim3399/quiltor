@@ -366,7 +366,9 @@ describe("TextWorkspace writing aid", () => {
       manuscript: withBody("Kern sah ein  Fahrad am Tor."),
     });
     const rendered = within(view.container);
-    fireEvent.click(rendered.getByRole("tab", { name: "Prüfen" }));
+    fireEvent.click(rendered.getByRole("tab", { name: "Grammatik" }));
+    // Stands only once the status is there; a click before it would ask for nothing.
+    await rendered.findByText(/LanguageTool 6\.6/);
     fireEvent.click(rendered.getByRole("button", { name: "Text prüfen" }));
     fireEvent.click(await rendered.findByRole("button", { name: /Fahrad/ }));
     expect(rendered.getByRole("button", { name: "Fahrrad" })).toBeTruthy();

@@ -14,7 +14,12 @@ export interface ReplaceOutcome {
 }
 
 /** One replacement: the manuscript it was made in, and what came of it. */
-type ReplaceStep = ReplaceOutcome & { before?: Manuscript; after?: Manuscript };
+type ReplaceStep = ReplaceOutcome & {
+  places: ChapterReplacement[];
+  replacement: string;
+  before?: Manuscript;
+  after?: Manuscript;
+};
 
 /**
  * Replaces words of the manuscript and knows whether that is still its newest step. Only then
@@ -39,7 +44,14 @@ export function useManuscriptReplace({
 
   const replace = (places: ChapterReplacement[], replacement: string, heldBefore = false) => {
     // Filled in by the update, which runs before the next render reads it.
-    const next: ReplaceStep = { replaced: 0, skipped: 0, leftOut: [], heldBefore };
+    const next: ReplaceStep = {
+      places,
+      replacement,
+      replaced: 0,
+      skipped: 0,
+      leftOut: [],
+      heldBefore,
+    };
     onUpdate(
       (latest) => {
         const { manuscript: after, ...outcome } = replaceInManuscript(
@@ -60,6 +72,8 @@ export function useManuscriptReplace({
   const undone = step?.replaced && manuscript === step.before ? step : null;
   return {
     replace,
+    /** The replacement that is the newest step of the manuscript, or was just taken back. */
+    step,
     /** What the last replacement did, while the manuscript is as it left it. */
     outcome: done,
     undo: done?.replaced ? onUndo : undefined,
