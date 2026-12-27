@@ -433,8 +433,6 @@ class SynchronizationUseCases:
         elif compared.state in {"synced", "conflict", "unlinked"}:
             return self._answer(compared, reload_required=False)
 
-        if action == "use-remote" and head["snapshotId"] is None:
-            raise SyncConflict(params={"head": head, "reason": "remote_empty"})
         clean = action == "sync" and compared.state == "remote-pending"
         if clean or action == "use-remote":
             return self._pull(compared, owner_sub, authorization, local_lock, clean=clean)

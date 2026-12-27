@@ -9,6 +9,7 @@ or the response state the caller receives.
 from __future__ import annotations
 
 import copy
+import threading
 import unittest
 from collections.abc import Callable
 from pathlib import Path
@@ -58,6 +59,7 @@ class Harness:
         self.heads_after: list[SyncHead] = []
         self.on_state_load: list[Callable[[], None]] = []
         self.backup: dict[str, dict[str, Any]] | None = None
+        self.restore_options: dict[str, Any] = {}
 
         self.worlds = MagicMock()
         self.worlds.open.side_effect = self._open
@@ -128,7 +130,7 @@ class Harness:
         context: WorldBackupContext,
         entry: dict[str, Any],
         fetch: Any = None,
-        **_options: Any,
+        **options: Any,
     ) -> dict[str, Any]:
         if context.database != LOCAL_DATABASE:
             # Staging reads one blob twice; the second read must come from the cache.
@@ -140,6 +142,7 @@ class Harness:
             if self.backup is not None:
                 self.local = self.backup
             return {}
+        self.restore_options = options
         self.backup = copy.deepcopy(self.local)
         self.local = copy.deepcopy(self.remote_documents)
         return {}
@@ -497,6 +500,62 @@ class PullTests(unittest.TestCase):
             ("synced", True, "safety-1"),
         )
         self.assertEqual(harness.local, harness.remote_documents)
+
+    def test_only_a_pull_over_changes_of_this_device_brings_back_an_older_state(self) -> None:
+        for action, older_state in (("sync", False), ("use-remote", True)):
+            with self.subTest(action=action):
+                harness = self.remote_pending()
+                resolution = {
+                    "expected_generation": 2,
+                    "expected_local_fingerprint": harness.fingerprint(),
+                }
+                harness.sync(action, **(resolution if action == "use-remote" else {}))
+                harness.restore_options["prepare"](Path("staged"))
+                prepared = harness.worlds.prepare_restore.call_args.kwargs
+                self.assertEqual(prepared, {"older_state": older_state})
+
+    def test_keep_local_publishes_although_only_the_server_changed(self) -> None:
+        harness = self.remote_pending()
+        local = copy.deepcopy(harness.local)
+        harness.sync(
+            "keep-local",
+            expected_generation=2,
+            expected_local_fingerprint=harness.fingerprint(),
+        )
+        harness.remote.compare_and_set_head.assert_called_once()
+        self.assertEqual(harness.local, local)
+
+    def test_the_world_is_opened_and_written_only_under_the_local_lock(self) -> None:
+        for name, action in (("pull", "sync"), ("publish", "sync"), ("status", None)):
+            with self.subTest(name):
+                harness = Harness() if name == "publish" else self.remote_pending()
+                if name == "publish":
+                    harness.linked()
+                    harness.edit_locally()
+                held: list[tuple[str, bool]] = []
+                lock = threading.Lock()
+
+                def noted(
+                    kind: str,
+                    call: Any,
+                    held: list[tuple[str, bool]] = held,
+                    lock: Any = lock,
+                ) -> Any:
+                    def run(*arguments: Any, **options: Any) -> Any:
+                        held.append((kind, lock.locked()))
+                        return call(*arguments, **options)
+
+                    return run
+
+                harness.worlds.open.side_effect = noted("open", harness._open)
+                harness.state.save.side_effect = noted("save", harness._state_save)
+                if action is None:
+                    harness.use_cases.status(harness.context, "owner", TOKEN, local_lock=lock)
+                else:
+                    harness.sync(action, local_lock=lock)
+                    self.assertIn(("save", True), held)
+                self.assertGreater(len(held), 1)
+                self.assertEqual([kind for kind, locked in held if not locked], [])
 
     def test_use_remote_on_an_empty_remote_is_a_conflict(self) -> None:
         harness = Harness()
