@@ -8,6 +8,7 @@ import _isolation  # noqa: F401
 
 from quiltor.application.story_world import StoryWorldUseCases
 from quiltor.domain.story_world.entity_resolution import (
+    edit_budget,
     name_distance,
     normalize_entity_name,
     resolve_entity,
@@ -18,6 +19,13 @@ from quiltor.infrastructure.persistence.sqlite.connection import connection
 FIXTURE = json.loads(
     (
         Path(__file__).parents[2] / "contracts/fixtures/story-world/entity-resolution.v3.json"
+    ).read_text(encoding="utf-8")
+)
+
+
+BUDGETS = json.loads(
+    (
+        Path(__file__).parents[2] / "contracts/fixtures/story-world/entity-edit-budget.v1.json"
     ).read_text(encoding="utf-8")
 )
 
@@ -47,6 +55,16 @@ class EntityResolverTest(unittest.TestCase):
                     case["mention"].casefold(), case["candidate"].casefold(), case["budget"]
                 ),
                 case["expected"],
+            )
+
+    def test_shared_typo_budget_and_long_names(self):
+        for case in BUDGETS["budget"]:
+            self.assertEqual(edit_budget(case["length"]), case["budget"], case["length"])
+        for case in BUDGETS["names"]:
+            figures = {"nodes": [{"id": "n", "type": "person", "name": case["name"]}]}
+            result = resolve_entity(figures, case["mention"])
+            self.assertEqual(
+                result.status, "resolved" if case["found"] else "not_found", case["id"]
             )
 
     def test_exact_name_id_alias_and_folded_spelling_resolve(self):

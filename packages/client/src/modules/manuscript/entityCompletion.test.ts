@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizeEntityAliasV1 } from "../../shared";
 import type { FigureNode } from "../story-world";
-import {
-  editBudget,
-  entityCompletion,
-  foldCompletionName,
-  nameDistance,
-} from "./entityCompletion";
+import { entityCompletion, foldCompletionName, nameDistance } from "./entityCompletion";
 
 const figure = (name: string, id = name.toLowerCase()): FigureNode => ({
   id,
@@ -83,7 +78,7 @@ describe("name completion, deterministic first", () => {
   });
 });
 
-describe("name completion, one edit per five characters", () => {
+describe("name completion, one edit per five characters and two at most", () => {
   it("recognizes one typo in an unfinished literal prefix before phonetic folding", () => {
     // `Serapgi` differs from the unfinished prefix `Seraphi` in one of seven typed letters.
     // Comparing only the `ph` -> `f` folded forms would incorrectly turn that into several edits.
@@ -133,14 +128,17 @@ describe("name completion, one edit per five characters", () => {
     expect(suggest("Winterhalter", ["Wintarhaltar"])).toBe("Wintarhaltar");
     expect(suggest("Wintarhaltar", ["Winterhelter"])).toBeNull();
     expect(suggest("Kastalen", ["Kastellan"])).toBeNull(); // eight characters, two edits
+  });
 
-    const typed = "Abcdefghijklmno";
-    const name = Array.from(typed);
-    name[4] = "x";
-    name[9] = "y";
-    name[14] = "z";
-    const threeEdits = name.join("");
-    expect(suggest(typed, [threeEdits])).toBe(threeEdits);
+  it.each([14, 15, 20])("allows two edits and not three at %i characters", (length) => {
+    const typed = "Abcdefghijklmnopqrst".slice(0, length);
+    const misspelt = (...positions: number[]) => {
+      const name = Array.from(typed);
+      for (const position of positions) name[position] = "z";
+      return name.join("");
+    };
+    expect(suggest(typed, [misspelt(4, 9)])).toBe(misspelt(4, 9));
+    expect(suggest(typed, [misspelt(4, 9, 12)])).toBeNull();
   });
 });
 
@@ -209,15 +207,5 @@ describe("name comparison", () => {
     expect(nameDistance("fenster", "tarek", 1)).toBeGreaterThan(1);
     expect(nameDistance("fenster", "tarek", 2)).toBeGreaterThan(2);
     expect(nameDistance("tarek", "ta", 1)).toBeGreaterThan(1);
-  });
-});
-
-describe("the typo budget follows the server (T-297)", () => {
-  it("is one edit per five characters and never more than two, as entity_resolution.edit_budget", () => {
-    expect([4, 5, 9, 10, 14, 15, 21, 40].map(editBudget)).toEqual([0, 1, 1, 2, 2, 2, 2, 2]);
-  });
-
-  it("does not guess three edits away from a long name", () => {
-    expect(suggest("Konstantinopolitanxyz", ["Konstantinopolitaner"])).toBeNull();
   });
 });

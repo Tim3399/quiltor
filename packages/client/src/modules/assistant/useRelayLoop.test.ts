@@ -406,20 +406,29 @@ describe("answer size", () => {
 
   it("shortens a provider's error that would be larger than the server takes (T-241)", () => {
     const fits = relayAnswerFor(ticket(1, 1000), {
-      error: { code: "provider_error", status: 500, detail: "x".repeat(100) },
+      error: { code: "engine_unavailable", status: 500, detail: "x".repeat(100) },
     });
     expect(fits).toEqual({
       ticket: "t1",
       seq: 1,
-      error: { code: "provider_error", status: 500, detail: "x".repeat(100) },
+      error: { code: "engine_unavailable", status: 500, detail: "x".repeat(100) },
     });
+    // The server acts on the code: it stays, and no status is made up (F-N6s1-4).
     const large = relayAnswerFor(ticket(1, 1000), {
-      error: { code: "provider_error", status: 500, detail: "x".repeat(2000) },
+      error: { code: "context_too_large", detail: "x".repeat(2000) },
     });
-    expect(large).toEqual({
+    expect(large).toStrictEqual({
       ticket: "t1",
       seq: 1,
-      error: { code: "provider_error", status: 500, detail: "error too large" },
+      error: { code: "context_too_large", detail: "error too large" },
+    });
+    const unavailable = relayAnswerFor(ticket(1, 1000), {
+      error: { code: "engine_unavailable", status: 500, detail: "x".repeat(2000) },
+    });
+    expect(unavailable).toEqual({
+      ticket: "t1",
+      seq: 1,
+      error: { code: "engine_unavailable", status: 500, detail: "error too large" },
     });
   });
 
