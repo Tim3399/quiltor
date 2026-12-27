@@ -266,6 +266,7 @@ function AssistantExchange({
       )}
       {reply && (
         <div className="assistant-answer">
+          {entry.follows && <p role="note">{t("extractionStandsBelow")}</p>}
           {reply.contextClassesUsed?.includes("planning") && (
             <div
               className="assistant-context-notice"
