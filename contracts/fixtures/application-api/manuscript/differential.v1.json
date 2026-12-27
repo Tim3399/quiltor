@@ -105,7 +105,33 @@
       "path": "/payload/chapters/0/storyTime/endMomentId",
       "absent": "accept",
       "null": "reject"
-    }
+    },
+    {
+      "id": "chapter-word-target",
+      "path": "/payload/chapters/0/wordTarget",
+      "absent": "accept",
+      "null": "reject"
+    },
+    { "id": "writing-goal", "path": "/payload/writingGoal", "absent": "accept", "null": "reject" },
+    {
+      "id": "writing-goal-words",
+      "path": "/payload/writingGoal/wordTarget",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "writing-goal-daily",
+      "path": "/payload/writingGoal/dailyWords",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "writing-goal-due-date",
+      "path": "/payload/writingGoal/dueDate",
+      "absent": "accept",
+      "null": "reject"
+    },
+    { "id": "writing-days", "path": "/payload/writingDays", "absent": "accept", "null": "reject" }
   ],
   "cases": [
     {
@@ -1023,30 +1049,6 @@
       "operation": "remove",
       "path": "/payload",
       "expect": "reject"
-    },
-    {
-      "id": "chapter-word-target",
-      "path": "/payload/chapters/0/wordTarget",
-      "absent": "accept",
-      "null": "reject"
-    },
-    {
-      "id": "writing-goal-words",
-      "path": "/payload/writingGoal/wordTarget",
-      "absent": "accept",
-      "null": "reject"
-    },
-    {
-      "id": "writing-goal-daily",
-      "path": "/payload/writingGoal/dailyWords",
-      "absent": "accept",
-      "null": "reject"
-    },
-    {
-      "id": "writing-goal-due-date",
-      "path": "/payload/writingGoal/dueDate",
-      "absent": "accept",
-      "null": "reject"
     },
     {
       "id": "chapter-word-target-at-min",
