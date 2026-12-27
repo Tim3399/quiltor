@@ -953,18 +953,11 @@ def _say_it_exists(parsed: dict[str, Any], decisions: list[Any], language: str) 
         )
 
 
-def _reply_without_model(
-    question: str,
-    manuscript: dict[str, Any],
-    figures: dict[str, Any],
-    contract: dict[str, Any],
-    chunks: list[Any],
-    trace: list[dict[str, Any]],
-    chapter_ids: list[str] | None,
-    run_batches: bool,
-) -> dict[str, Any] | None:
+def _reply_without_model(call: _Call) -> dict[str, Any] | None:
     """The reply to a request the world itself settles: an audit, a name that is not clear or
     taken already, a question over the whole book. None when the model has to be asked."""
+    question, figures, contract = call.question, call.figures, call.contract
+    chunks, trace = call.chunks, call.trace
     if contract["audit"]:
         audit = validate_world(figures)
         evidence = [chunk.public() for chunk in chunks if chunk.kind == "relationship"][:12]
@@ -1030,8 +1023,8 @@ def _reply_without_model(
                 "elementId": duplicate["id"],
             }
         )
-    if contract["broad"] and not chapter_ids and not run_batches:
-        chapter_count = len({chapter["id"] for chapter in scoped_chapters(manuscript)})
+    if contract["broad"] and not call.request.chapter_ids and not call.request.run_batches:
+        chapter_count = len({chapter["id"] for chapter in scoped_chapters(call.manuscript)})
         trace.append(
             {
                 "step": "preflight",
@@ -1208,9 +1201,7 @@ def _complete_once(
         and chunk.target.get("id") in set(chapter_ids)
     ]
     forced = _forced_context(call, chosen, context)
-    preflight = _reply_without_model(
-        question, manuscript, figures, contract, chunks, trace, chapter_ids, request.run_batches
-    )
+    preflight = _reply_without_model(call)
     if preflight is not None:
         return preflight
     if reads_in_groups(request.run_batches, chapter_ids, request.mode):
