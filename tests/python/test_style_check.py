@@ -442,10 +442,12 @@ class StyleRunTests(StubbedTests):
             self.assertRaisesRegex(RuntimeError, "a defect"),
         ):
             self.style(self.pieces(*range(1, 10)), off=self.ONE_REQUEST)
-        sent = len(calls)
-        time.sleep(0.5)
-        self.assertEqual(len(calls), sent)
-        self.assertLess(sent, 9)
+        # The server sees what was sent; the patch is gone by now, so `calls` would not.
+        sent = len(self.stub.checks)
+        time.sleep(1)
+        # At most the two requests that were on their way; the other six are not sent.
+        self.assertLessEqual(len(self.stub.checks), sent + 2)
+        self.assertLess(len(self.stub.checks), 9)
 
     def test_the_failed_requests_of_a_run_are_in_the_log(self) -> None:
         self.stub.before = lambda asked: 500 if asked["text"][0] == "1" else None
