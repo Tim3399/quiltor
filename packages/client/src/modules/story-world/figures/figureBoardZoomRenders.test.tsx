@@ -141,6 +141,9 @@ const world: FigureState = {
 };
 
 const noop = () => {};
+// One list for all renders, as FigureWorkspace gives it: with a new one each time the board would
+// merge the timeline into its cards again after every render, without end.
+const NONE: never[] = [];
 
 function openBoard() {
   const board = { commits: 0, controller: null as unknown as FigureCanvasController };
@@ -149,8 +152,8 @@ function openBoard() {
       state: world,
       onChange: noop,
       selected: null,
-      timeline: [],
-      presence: [],
+      timeline: NONE,
+      presence: NONE,
       activeMomentId: null,
       journeyOverlayOpen: false,
       relationshipsVisible: true,
