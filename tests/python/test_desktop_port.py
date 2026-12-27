@@ -176,6 +176,8 @@ class KeyTests(PortCase):
 
 
 class DeliveryTests(PortCase):
+    answer: Any = None
+
     def test_a_flood_without_the_key_leaves_no_more_than_the_limit_waiting(self):
         free = threading.Event()
         self.addCleanup(free.set)
