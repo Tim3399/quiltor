@@ -61,7 +61,7 @@ export const writing = {
   styleShowInText: "Im Text zeigen",
   styleOutdated: "Text oder Regeln haben sich seit der Prüfung geändert.",
   styleUnfinished:
-    "{checked} von {total} Absätzen geprüft. Für die übrigen kam rechtzeitig keine Antwort.",
+    "{checked} von {total} Absätzen geprüft. Für die übrigen kam keine Antwort.",
   stylePreset: "Voreinstellung: {value}",
   styleOwnWord: "Eigene Wörter",
   styleOwnWordFound: "Steht auf deiner Liste der Wörter, die Quiltor melden soll.",

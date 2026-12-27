@@ -41,6 +41,8 @@ class StubLanguageTool:
         self.broken = False
         # What a check waits for before it is answered, by what it was asked.
         self.before: Callable[[dict[str, str]], object] = lambda asked: None
+        # Which checks are answered with a body shorter than its Content-Length says.
+        self.cut: Callable[[dict[str, str]], bool] = lambda asked: False
         self.checks: list[dict[str, str]] = []
         self.rule_questions: list[str] = []
         stub = self
@@ -49,12 +51,13 @@ class StubLanguageTool:
             def log_message(self, format: str, *args: object) -> None:
                 pass
 
-            def _answer(self, status: int, document: object) -> None:
+            def _answer(self, status: int, document: object, cut: bool = False) -> None:
                 body = json.dumps(document).encode()
                 self.send_response(status)
-                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Content-Length", str(len(body) + (50 if cut else 0)))
                 self.end_headers()
                 self.wfile.write(body)
+                self.close_connection = True
 
             def do_GET(self) -> None:
                 stub.rule_questions.append(self.path)
@@ -69,7 +72,7 @@ class StubLanguageTool:
                 stub.checks.append(asked)
                 status = stub.before(asked) or (500 if stub.broken else 200)
                 with contextlib.suppress(OSError):  # The other side may have given up.
-                    self._answer(int(str(status)), {"matches": stub.wanted(asked)})
+                    self._answer(int(str(status)), {"matches": stub.wanted(asked)}, stub.cut(asked))
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._server.server_port}"
@@ -403,6 +406,53 @@ class StyleRunTests(StubbedTests):
         result = self.style("Es war.", off=["simpleText"])
         self.assertEqual(result["paragraphs"], {"checked": 0, "total": 1})
         self.assertEqual(len(result["issues"]), 1)
+
+    def test_an_answer_cut_short_costs_only_its_own_request(self) -> None:
+        # IncompleteRead is neither OSError nor ValueError (F-199s2-1).
+        self.stub.cut = lambda asked: asked["text"][0] == "1"
+        self.stub.matches = [match(0, 1, "FILLER_WORDS_DE")]
+        result = self.style(self.pieces(1, 2, 3), off=self.ONE_REQUEST)
+        self.assertEqual(result["paragraphs"], {"checked": 2, "total": 3})
+        self.assertEqual(len(result["issues"]), 2)
+
+    def test_an_answer_of_an_odd_shape_costs_only_its_own_request(self) -> None:
+        original = self.manager._check_section
+
+        def check(url, language, text, parameters, seconds):
+            return [1] if text[0] == "1" else original(url, language, text, parameters, seconds)
+
+        self.stub.matches = [match(0, 1, "FILLER_WORDS_DE")]
+        with patch.object(self.manager, "_check_section", side_effect=check):
+            result = self.style(self.pieces(1, 2, 3), off=self.ONE_REQUEST)
+        self.assertEqual(result["paragraphs"], {"checked": 2, "total": 3})
+
+    def test_a_run_that_fails_sends_nothing_more(self) -> None:
+        original = self.manager._check_section
+        calls = []
+
+        def check(url, language, text, parameters, seconds):
+            calls.append(text)
+            if len(calls) == 1:
+                raise RuntimeError("a defect")
+            time.sleep(0.3)
+            return original(url, language, text, parameters, seconds)
+
+        with (
+            patch.object(self.manager, "_check_section", side_effect=check),
+            self.assertRaisesRegex(RuntimeError, "a defect"),
+        ):
+            self.style(self.pieces(*range(1, 10)), off=self.ONE_REQUEST)
+        sent = len(calls)
+        time.sleep(0.5)
+        self.assertEqual(len(calls), sent)
+        self.assertLess(sent, 9)
+
+    def test_the_failed_requests_of_a_run_are_in_the_log(self) -> None:
+        self.stub.before = lambda asked: 500 if asked["text"][0] == "1" else None
+        with self.assertLogs(_LOG, "WARNING") as logged:
+            self.style(self.pieces(1, 2, 3), off=self.ONE_REQUEST)
+        self.assertEqual(len(logged.records), 1)
+        self.assertIn("1 of the style run's requests", logged.output[0])
 
     def test_a_paragraph_longer_than_a_request_counts_once_and_only_as_a_whole(self) -> None:
         text = "1 " + "a" * GRAMMAR_SECTION_LIMIT + "\n\n\n\nKurz.\n\n  \n\n"
