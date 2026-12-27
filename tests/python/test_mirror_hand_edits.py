@@ -620,7 +620,7 @@ class VersionAfterTheUpdate(MirrorCase):
             patch(target, side_effect=OSError("held")),
             self.assertLogs("quiltor", "WARNING") as said,
         ):
-            self.keep_version()
+            self.assertTrue(self.keep_version()["created"])
         failed = [
             vars(record)["structured_fields"]
             for record in said.records
@@ -634,11 +634,16 @@ class VersionAfterTheUpdate(MirrorCase):
         return backups.commit(context, "Stand", False)
 
     def test_the_version_is_kept_and_the_mirror_renamed(self) -> None:
+        from quiltor.infrastructure.backup.snapshots import SnapshotStore
+
         for ledger in (False, True):
             with self.subTest(ledger=ledger):
                 profiles = self.saved_by_an_earlier_release(ledger=ledger)
                 self.save(chapter("a", "Anfang", f"Eins {ledger}."))
-                self.assertTrue(self.keep_version()["created"])
+                with patch.object(SnapshotStore, "_log_left_out", autospec=True) as said:
+                    self.assertTrue(self.keep_version()["created"])
+                # Renamed and kept, so the version leaves nothing out.
+                self.assertEqual([[]], [call.args[2] for call in said.call_args_list])
                 self.assertEqual(["01 - ab.md"], [path.name for path in profiles.glob("*.md")])
 
     def test_a_changed_mirror_is_set_aside_and_kept(self) -> None:
@@ -765,6 +770,37 @@ class OwnFileUnderARefusedName(MirrorCase):
 
         with self.assertRaises(PermissionError):
             self.logged_commit()
+
+    def test_without_a_ledger_a_mirror_is_known_by_its_name(self) -> None:
+        mirror.ledger_path(self.folder).unlink()
+        real = Path.read_bytes
+
+        def read_bytes(path: Path) -> bytes:
+            if path.name == "01 - Anfang.md":
+                raise PermissionError(13, "held")
+            return real(path)
+
+        with patch.object(Path, "read_bytes", read_bytes), self.assertRaises(PermissionError):
+            self.logged_commit()
+
+    def test_a_file_that_cannot_be_looked_at_is_judged_the_same_way(self) -> None:
+        real = Path.is_file
+
+        def is_file(path: Path) -> bool:
+            if path.name in refused:
+                raise PermissionError(13, "held")
+            return real(path)
+
+        (self.folder / "zu.md").write_bytes(b"meins")
+        with patch.object(Path, "is_file", is_file):
+            refused = {"zu.md"}
+            answer, lines = self.logged_commit()
+            refused = {"01 - Anfang.md"}
+            with self.assertRaises(PermissionError):
+                self.logged_commit("Noch einer")
+
+        self.assertTrue(answer["created"])
+        self.assertEqual([("manuscripts", "unreadable", 1)], self.left_out_lines(lines))
 
     def test_an_unreadable_file_is_left_out_on_any_system(self) -> None:
         real = Path.read_bytes
