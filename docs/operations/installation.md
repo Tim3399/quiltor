@@ -418,6 +418,11 @@ picks the mode:
 - **Hugging Face changes its download hosts from time to time.** When the in-browser
   assistant stops loading its model and the console shows a CSP error, add the blocked
   origin from the console to `QUILTOR_CSP_CONNECT_EXTRA`.
+- **The desktop app's window has no console**, so it cannot show a blocked address. If the policy
+  blocks something there, start the app with `QUILTOR_CSP=report-only` until a new version solves
+  the problem. On macOS, `open -a Quiltor --env QUILTOR_CSP=report-only` in the Terminal does it
+  for one start. On Windows, add the variable to the environment variables of your account,
+  restart Quiltor, and delete the variable again after the update.
 - Whatever the mode, Quiltor cannot be embedded in another site's page.
 
 Start:

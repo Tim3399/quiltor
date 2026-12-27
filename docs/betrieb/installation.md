@@ -409,6 +409,11 @@ Jede Seite trägt eine Content Security Policy und `X-Frame-Options: DENY`. Den 
 - **Hugging Face wechselt seine Download-Hosts gelegentlich.** Lädt der Assistent im Browser
   sein Modell nicht mehr und die Konsole zeigt einen CSP-Fehler, trag die blockierte Adresse
   aus der Konsole in `QUILTOR_CSP_CONNECT_EXTRA` ein.
+- **Das Fenster der Desktop-App hat keine Konsole** und kann eine blockierte Adresse nicht zeigen.
+  Blockiert die Policy dort etwas, starte die App mit `QUILTOR_CSP=report-only`, bis eine neue
+  Fassung das Problem behebt. Unter macOS geht das für einen Start im Terminal mit
+  `open -a Quiltor --env QUILTOR_CSP=report-only`. Unter Windows legst du die Variable in den
+  Umgebungsvariablen deines Kontos an, startest Quiltor neu und löschst sie nach dem Update wieder.
 - Unabhängig vom Modus lässt sich Quiltor nicht in eine fremde Seite einbetten.
 
 Start:

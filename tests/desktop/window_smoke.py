@@ -680,6 +680,15 @@ def window_main(step: str, report: Path, watch_seconds: float) -> None:
     if step == "export":
         count_the_sheets()
 
+    def ask_author(title: str, _texts: Any) -> bool:
+        # The app's own start, but nobody is here to answer: a message would hold it for minutes.
+        report.write_text(
+            json.dumps({"notMeasured": f"{title} says that the web view is missing"}),
+            encoding="utf-8",
+        )
+        return False
+
+    system.ask_author = ask_author
     start = webview.start
 
     def watched(*args: Any, **kwargs: Any) -> None:

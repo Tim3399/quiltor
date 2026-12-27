@@ -155,6 +155,32 @@ class RequiredPywebviewTests(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_PYWEBVIEW or REQUIRE_PYWEBVIEW, NO_PYWEBVIEW)
+class ChoiceOfTheWebViewTests(unittest.TestCase):
+    """F-277s11-1: the real pywebview makes its choice when the app asks, with a backend that only
+    says its name."""
+
+    def test_only_the_old_engine_counts_as_a_missing_web_view(self):
+        import webview  # pyright: ignore[reportMissingImports] -- desktop extra
+
+        from quiltor.hosts.desktop import web_view
+
+        for renderer, missing in (("edgechromium", False), ("mshtml", True)):
+            backend = SimpleNamespace(renderer=renderer, get_screens=lambda: [])
+            with (
+                self.subTest(renderer=renderer),
+                patch.object(web_view.system, "WEB_VIEW_CAN_BE_MISSING", True),
+                patch.object(web_view.system, "ask_author", return_value=False) as ask,
+                patch.object(webview, "guilib", None),
+                patch.object(webview, "renderer", None),
+                patch.object(webview, "initialize", return_value=backend) as initialize,
+            ):
+                self.assertIs(web_view.offer_missing_web_view(webview), missing)
+                self.assertEqual(webview.renderer, renderer)
+                initialize.assert_called_once_with()
+                self.assertEqual(ask.called, missing)
+
+
+@unittest.skipUnless(HAS_PYWEBVIEW or REQUIRE_PYWEBVIEW, NO_PYWEBVIEW)
 class PywebviewDispatcherTests(unittest.TestCase):
     """pywebview's js_bridge_call against the window that create_bridged_window builds."""
 

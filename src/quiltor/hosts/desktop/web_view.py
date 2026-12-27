@@ -9,6 +9,7 @@ into one.
 from __future__ import annotations
 
 import webbrowser
+from contextlib import suppress
 from typing import Any
 
 from quiltor.infrastructure.platform import system
@@ -16,6 +17,9 @@ from quiltor.infrastructure.platform.constants import APP_NAME
 
 #: The three we support. Each runs a script itself, without a function the page could replace.
 NATIVE_RENDERERS = frozenset({"edgechromium", "gtkwebkit2", "wkwebview"})
+
+#: What pywebview falls back to on Windows without WebView2: Internet Explorer's engine.
+OLD_ENGINE = "mshtml"
 
 DOWNLOAD_PAGE = "https://developer.microsoft.com/microsoft-edge/webview2/consumer/"
 MISSING_WEB_VIEW = {
@@ -45,8 +49,11 @@ def offer_missing_web_view(webview: Any) -> bool:
     """Say so where the web view is missing, and offer the way to it. True: there is no window."""
     if not system.WEB_VIEW_CAN_BE_MISSING:
         return False
-    _ = webview.screens  # makes pywebview choose its web view now, before there is a window
-    if draws_natively(webview):
+    # `screens` is a lazy proxy: only its use makes pywebview choose, before there is a window. A
+    # choice that fails is no missing WebView2: the start goes on and shows its own error.
+    with suppress(Exception):
+        len(webview.screens)
+    if webview.renderer != OLD_ENGINE:
         return False
     if system.ask_author(APP_NAME, MISSING_WEB_VIEW):
         webbrowser.open(DOWNLOAD_PAGE)
