@@ -247,7 +247,9 @@ def mirror_profiles(state, profile_dir: Path, *, remember: bool = True) -> None:
 # The mirrors are an output: Quiltor never reads them back. What a person changed in one is
 # theirs, though, and is never overwritten or deleted. A file belongs to Quiltor when its name
 # and its checksum are in the world's ledger (`data/mirror-state/<world>.json`); everything
-# else is set aside as "Von Hand …" before its name is written, or left where it is.
+# else is set aside as "Von Hand …" before its name is written, or left where it is. One file of
+# somebody's own is renamed even so: one that looks like a mirror, or starts with "Von Hand", under
+# a name a version refuses.
 
 LEDGER_DIRECTORY = "mirror-state"
 TEMP_PREFIX = ".quiltor-mirror-"

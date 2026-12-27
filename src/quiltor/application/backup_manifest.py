@@ -335,6 +335,41 @@ class ManifestFileDescriptor(TypedDict):
     size: int
 
 
+def version_file_paths(directory: str, filenames: Iterable[str]) -> tuple[dict[str, str], int]:
+    """The paths a version keeps the files of one text folder under, each with its name on the
+    disk, and how many it has to leave out (N3-F3).
+
+    Whoever makes a file there chooses its name: Finder stores "für" decomposed, which a version
+    refuses. Such a file goes under its composed name; one whose name is refused even then is
+    left out, so that one file never keeps the whole world from being kept. Of two names that
+    only differ in composition or case, the already composed one keeps the name.
+    """
+
+    kept: dict[str, str] = {}
+    taken: set[str] = set()
+    left_out = 0
+    composed_first = sorted(
+        filenames, key=lambda name: (unicodedata.normalize("NFC", name) != name, name)
+    )
+    for filename in composed_first:
+        composed = unicodedata.normalize("NFC", filename)
+        stem, suffix = composed[:-3], composed[-3:]
+        candidate, attempt = composed, 1
+        while True:
+            try:
+                path = _validate_logical_path(f"{directory}/{candidate}")
+            except (BackupContractError, UnicodeError):
+                left_out += 1
+                break
+            if path.casefold() not in taken:
+                taken.add(path.casefold())
+                kept[path] = filename
+                break
+            attempt += 1
+            candidate = f"{stem} ({attempt}){suffix}"
+    return kept, left_out
+
+
 def build_manifest_files(
     files: Iterable[tuple[str, bytes]],
 ) -> dict[str, ManifestFileDescriptor]:
@@ -378,4 +413,5 @@ __all__ = [
     "strict_json_loads",
     "validate_manifest",
     "verify_blob",
+    "version_file_paths",
 ]

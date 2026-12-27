@@ -214,6 +214,8 @@ EVENTS: dict[str, frozenset[str]] = {
     # infrastructure/backup/snapshots.py, when the kind of a snapshot that was written
     # could not be recorded: the exception's type only, never its text or path (T-165).
     "backup.label_failed": frozenset({"request_id", "error_type"}),
+    "backup.mirror_rename_failed": frozenset({"request_id", "error_type"}),
+    "backup.file_left_out": frozenset({"request_id", "world_id", "reason"}),
     # Never email or name: `sub` is the one identifier an operator needs (D-49).
     # hosts/web/server.py, when /login finds the identity provider away: the exception's
     # type only (T-253).
