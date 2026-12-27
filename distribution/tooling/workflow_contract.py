@@ -2465,7 +2465,11 @@ def validate_required_step_conditions(sources: dict[Path, str]) -> None:
                     r"^        uses: actions/upload-artifact@", step, re.MULTILINE
                 ):
                     continue
-                group = re.fullmatch(r"needs\.plan\.outputs\.(run_[a-z0-9_]+) == 'true'", condition)
+                # "&& !cancelled()" only adds a run, after a red step.
+                group = re.fullmatch(
+                    r"needs\.plan\.outputs\.(run_[a-z0-9_]+) == 'true'(?: && !cancelled\(\))?",
+                    condition,
+                )
                 if group and outputs.get(group.group(1)) == plan_output_expression(
                     group.group(1).removeprefix("run_")
                 ):
