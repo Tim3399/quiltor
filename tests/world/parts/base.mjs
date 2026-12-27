@@ -13,9 +13,9 @@
 const ELEMENTS = [
   { id: "oda", type: "person", x: 80, y: 80, accent: "ink" },
   { id: "rat", type: "organisation", x: 460, y: 80, accent: "ink" },
-  { id: "gilde", type: "organisation", x: 840, y: 80, accent: "ink" },
-  { id: "atlas", type: "objekt", x: 1220, y: 80, accent: "gold", important: true },
-  { id: "blatt", type: "objekt", x: 1220, y: 310, accent: "rose" },
+  { id: "gilde", type: "organisation", x: 920, y: 80, accent: "ink" },
+  { id: "atlas", type: "objekt", x: 1300, y: 80, accent: "gold", important: true },
+  { id: "blatt", type: "objekt", x: 1300, y: 310, accent: "rose" },
   {
     id: "nordhafen",
     type: "ort",
@@ -25,8 +25,8 @@ const ELEMENTS = [
     place: { mapX: 300, mapY: 300 },
   },
   { id: "iven", type: "person", x: 460, y: 310, accent: "rose" },
-  { id: "mara", type: "person", x: 840, y: 310, accent: "gold", important: true },
-  { id: "lumen", type: "tier", x: 1220, y: 540, accent: "moss" },
+  { id: "mara", type: "person", x: 920, y: 310, accent: "gold", important: true },
+  { id: "lumen", type: "tier", x: 1300, y: 540, accent: "moss" },
   {
     id: "leuchtturm",
     type: "ort",
@@ -51,11 +51,11 @@ const ELEMENTS = [
     accent: "moss",
     place: { parentPlaceId: "nordhafen", mapU: 0.42, mapV: 0.5, placeDisplay: "card" },
   },
-  { id: "tilo", type: "person", x: 840, y: 540, accent: "moss", died: "t7" },
+  { id: "tilo", type: "person", x: 920, y: 540, accent: "moss", died: "t7" },
   {
     id: "faehrsteg",
     type: "ort",
-    x: 840,
+    x: 920,
     y: 770,
     accent: "ink",
     place: { parentPlaceId: "nordhafen", mapU: 0.59, mapV: 0.62, placeDisplay: "pin" },
@@ -377,8 +377,8 @@ function describeStoryboards(api) {
   const nodes = [
     // Mara's card shows her whole note, which is long: it stands wide, and the archive below it
     // (T-373). The frames take the height the cards now need.
-    group("group-act-one", main, "group1", { x: 30, y: 30, width: 860, height: 1000 }),
-    group("group-act-two", main, "group2", { x: 930, y: 30, width: 650, height: 1000 }),
+    group("group-act-one", main, "group1", { x: 30, y: 30, width: 860, height: 1100 }),
+    group("group-act-two", main, "group2", { x: 930, y: 30, width: 650, height: 1100 }),
     note(
       "note-arrival",
       main,
@@ -410,7 +410,7 @@ function describeStoryboards(api) {
     note("note-rumour", main, "rumour", { x: 70, y: 430, width: 330, height: 180 }),
     reference("reference-archive", main, { kind: "place", id: "archive" }, "el.archive.name", {
       x: 460,
-      y: 790,
+      y: 880,
       width: 260,
       height: 180,
     }),

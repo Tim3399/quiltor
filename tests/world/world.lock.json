@@ -638,7 +638,7 @@
       },
       "sub": "⟦el.atlas.sub⟧",
       "type": "objekt",
-      "x": 1220,
+      "x": 1300,
       "y": 80
     },
     "world.figures.nodes[bela]": {
@@ -678,7 +678,7 @@
       },
       "sub": "⟦el.blatt.sub⟧",
       "type": "objekt",
-      "x": 1220,
+      "x": 1300,
       "y": 310
     },
     "world.figures.nodes[faehrsteg]": {
@@ -702,7 +702,7 @@
       },
       "sub": "⟦el.faehrsteg.sub⟧",
       "type": "ort",
-      "x": 840,
+      "x": 920,
       "y": 770
     },
     "world.figures.nodes[gilde]": {
@@ -722,7 +722,7 @@
       },
       "sub": "⟦el.gilde.sub⟧",
       "type": "organisation",
-      "x": 840,
+      "x": 920,
       "y": 80
     },
     "world.figures.nodes[iven]": {
@@ -784,7 +784,7 @@
       },
       "sub": "⟦el.lumen.sub⟧",
       "type": "tier",
-      "x": 1220,
+      "x": 1300,
       "y": 540
     },
     "world.figures.nodes[mara]": {
@@ -884,7 +884,7 @@
       },
       "sub": "⟦el.mara.sub⟧",
       "type": "person",
-      "x": 840,
+      "x": 920,
       "y": 310
     },
     "world.figures.nodes[nordhafen]": {
@@ -1001,7 +1001,7 @@
       },
       "sub": "⟦el.tilo.sub⟧",
       "type": "person",
-      "x": 840,
+      "x": 920,
       "y": 540
     },
     "world.figures.nodes[x-cluster-1]": {
@@ -2425,7 +2425,7 @@
     },
     "world.storyboards.nodes[group-act-one]": {
       "boardId": "main-storyboard",
-      "height": 1000,
+      "height": 1100,
       "id": "group-act-one",
       "kind": "group",
       "label": "⟦card.group1.label⟧",
@@ -2437,7 +2437,7 @@
     },
     "world.storyboards.nodes[group-act-two]": {
       "boardId": "main-storyboard",
-      "height": 1000,
+      "height": 1100,
       "id": "group-act-two",
       "kind": "group",
       "label": "⟦card.group2.label⟧",
@@ -2541,7 +2541,7 @@
       },
       "width": 260,
       "x": 460,
-      "y": 790,
+      "y": 880,
       "zIndex": 1
     },
     "world.storyboards.nodes[reference-atlas]": {
