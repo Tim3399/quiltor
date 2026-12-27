@@ -4,7 +4,7 @@ import type { Page } from "@playwright/test";
 import { mockExampleWorld, seedExampleWorld } from "./support/example-world";
 import { labelFindings } from "./support/label-legibility";
 import { waitForSettledLayout } from "./support/layout-settled";
-import { expect, test } from "./support/transient-network";
+import { expect, test } from "./support/world-fixture";
 
 /*
  * T-373: every label of the example world can be read in full -- nothing truncated, cut off,
