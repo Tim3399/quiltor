@@ -462,6 +462,13 @@ ${markdownBody(current.body, current.marks)}
       selectedIssue={writing.selectedIssue}
       grammarPhase={writing.grammarPhase}
       grammarError={writing.grammarError}
+      style={writing.style}
+      onRevealIssue={({ from, to }) => {
+        // On a small screen the control column lies over the text.
+        if (viewportMode === "compact") setInspectorOpen(false);
+        requestAnimationFrame(() => writing.editor.current?.reveal(from, to));
+      }}
+      onStyleSettings={(patch) => update((latest) => ({ ...latest, ...patch }))}
       ambiguousMentions={writing.ambiguousMentions}
       symbolPicker={writing.symbolPicker}
       onSymbolPicker={writing.setSymbolPicker}
@@ -476,6 +483,9 @@ ${markdownBody(current.body, current.marks)}
       onApplyIssue={writing.applyIssue}
       onGrammarMode={(grammarMode) =>
         update((latest) => ({ ...latest, language: "de-DE", grammarMode }))
+      }
+      onGrammarGroupsOff={(grammarGroupsOff) =>
+        update((latest) => ({ ...latest, grammarGroupsOff }))
       }
       onInsertEntity={writing.insertEntity}
       onResolveAmbiguous={writing.resolveAmbiguous}
@@ -575,7 +585,7 @@ ${markdownBody(current.body, current.marks)}
                 editorRef={writing.editor}
                 figures={figures}
                 vocabulary={writing.vocabulary}
-                grammarIssues={writing.grammarIssues}
+                issues={writing.markedIssues}
                 held={
                   writing.heldSelection
                     ? { from: writing.heldSelection.from, to: writing.heldSelection.to }

@@ -9,6 +9,7 @@ import type { WorkspaceSelection } from "./workspaceTypes";
 const assistance = vi.hoisted(() => ({
   status: vi.fn(),
   checkGrammar: vi.fn(),
+  checkStyle: vi.fn(),
 }));
 
 vi.mock("../../platform", async (importOriginal) => {
@@ -101,7 +102,7 @@ describe("useWritingAssistance", () => {
     const { result, rerender } = setup({ selectionKey: "a", current: chapter("Alt") });
     await act(async () => {});
     act(() => result.current.checkGrammar());
-    const signal = assistance.checkGrammar.mock.calls[0][2] as AbortSignal;
+    const signal = assistance.checkGrammar.mock.calls[0][3] as AbortSignal;
     expect(signal.aborted).toBe(false);
 
     rerender({ selectionKey: "b", current: chapter("Alt") });
@@ -262,6 +263,72 @@ describe("useWritingAssistance", () => {
       rerender({ selectionKey: "b", current: chapter("Alt") });
       expect(result.current.grammarIssues).toHaveLength(0);
       expect(result.current.grammarPhase).toBe("pending");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks the findings of the open section only, and a mark opens its own section", async () => {
+    const at = {
+      id: "i1",
+      from: 0,
+      to: 3,
+      ruleId: "R",
+      category: "",
+      message: "",
+      replacements: [],
+    };
+    const found = { ...at, id: "style-1", category: "fillerWord", style: true };
+    assistance.checkGrammar.mockResolvedValue({ issues: [at] });
+    assistance.checkStyle.mockResolvedValue({ issues: [found] });
+    const { result } = setup({ selectionKey: "a", current: chapter("Alt") });
+    await act(async () => {});
+    await act(async () => result.current.checkGrammar());
+    await act(async () => result.current.style.check());
+    expect(result.current.markedIssues).toEqual([at]);
+
+    act(() => result.current.onIssue(found));
+    expect(result.current.activeMode).toBe("style");
+    expect(result.current.markedIssues).toEqual([found]);
+    expect(result.current.style.selected).toEqual(found);
+    expect(result.current.selectedIssue).toBeNull();
+
+    act(() => result.current.onIssue(at));
+    expect(result.current.activeMode).toBe("check");
+    expect(result.current.markedIssues).toEqual([at]);
+    expect(result.current.selectedIssue).toEqual(at);
+  });
+
+  it("asks without the groups switched off, and an automatic check asks again", async () => {
+    vi.useFakeTimers();
+    try {
+      assistance.checkGrammar.mockResolvedValue({ issues: [] });
+      const current = chapter("Alt");
+      const { rerender } = renderHook(
+        ({ off }: { off?: string[] }) =>
+          useWritingAssistance({
+            selectionKey: "a",
+            current,
+            manuscript: { chapters: [], grammarMode: "automatic", grammarGroupsOff: off },
+            figures,
+            onChange: vi.fn(),
+            onUpdateCurrent: vi.fn(),
+            onInspectorOpen: vi.fn(),
+            onShowWritingAid: vi.fn(),
+            onError: vi.fn(),
+          }),
+        { wrapper, initialProps: {} },
+      );
+      await act(async () => {});
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(assistance.checkGrammar.mock.lastCall?.[2]).toEqual([]);
+      rerender({ off: ["spelling"] });
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(assistance.checkGrammar.mock.lastCall?.[2]).toEqual(["spelling"]);
+      // The same list again is no new question.
+      rerender({ off: ["spelling"] });
+      await act(async () => vi.advanceTimersByTime(5000));
+      expect(assistance.checkGrammar).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();
     }

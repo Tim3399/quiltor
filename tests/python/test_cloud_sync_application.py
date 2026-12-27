@@ -288,14 +288,15 @@ class CloudSyncApplicationTest(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def _save(self, device, body, *, chapters=True):
+    def _save(self, device, body, *, chapters=True, **settings):
         context, _ = self.devices[device]
         state = {
             "chapters": (
                 [{"id": "chapter-1", "title": "Chapter", "body": body, "note": "Note"}]
                 if chapters
                 else []
-            )
+            ),
+            **settings,
         }
         self.documents.save("manuscript", state, None, context.database)
 
@@ -327,6 +328,20 @@ class CloudSyncApplicationTest(unittest.TestCase):
         self.assertGreater(
             self.documents.revision("manuscript", context_b.database), revision_before
         )
+
+    def test_the_settings_and_word_lists_of_the_writing_checks_reach_the_other_device(self):
+        settings = {
+            "grammarGroupsOff": ["punctuation"],
+            "styleGroupsOff": ["passive"],
+            "styleThresholds": {"longSentence": 30},
+            "styleWords": ["plötzlich"],
+            "styleIgnoredWords": ["eben", "nun ja"],
+        }
+        self._save("a", "Original", **settings)
+        self._sync("a")
+        self._link("b")
+        loaded = self.documents.load("manuscript", self.devices["b"][0].database)
+        self.assertEqual({key: loaded.get(key) for key in settings}, settings)
 
     def _link(self, device):
         """The first take-over of the cloud's copy on a device that has a world of its own."""

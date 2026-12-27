@@ -140,6 +140,11 @@ class ManuscriptExportUseCases:
             "words",
             "activeSymbols",
             "hiddenElements",
+            "grammarGroupsOff",
+            "styleGroupsOff",
+            "styleThresholds",
+            "styleWords",
+            "styleIgnoredWords",
             "importSource",
         }
         counts = {

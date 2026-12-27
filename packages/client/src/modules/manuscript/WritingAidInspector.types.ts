@@ -2,6 +2,8 @@ import type { WritingAssistanceLookupResult, WritingAssistanceStatus } from "../
 import type { FigureNode, FigureState } from "../story-world";
 import type { scanEntityMentions } from "./mentions";
 import type { Chapter, Manuscript, WritingIssue } from "./model";
+import type { StyleSettingsPatch } from "./StyleInspectorPanel";
+import type { StyleCheck } from "./useStyleCheck";
 import type { HelperMode, WritingTool } from "./workspaceTypes";
 
 export type AmbiguousMention = ReturnType<typeof scanEntityMentions>["ambiguous"][number];
@@ -42,6 +44,10 @@ export interface WritingAidInspectorProps {
   grammarPhase: GrammarPhase;
   /** What failed, shown while `grammarPhase` is "error". */
   grammarError: string;
+  style: StyleCheck;
+  /** Shows the place of a style finding in the text. */
+  onRevealIssue: (issue: WritingIssue) => void;
+  onStyleSettings: (patch: StyleSettingsPatch) => void;
   ambiguousMentions: AmbiguousMention[];
   symbolPicker: boolean;
   onSymbolPicker: (open: boolean) => void;
@@ -55,6 +61,7 @@ export interface WritingAidInspectorProps {
   onSelectIssue: (issue: WritingIssue | null) => void;
   onApplyIssue: (issue: WritingIssue, replacement: string) => void;
   onGrammarMode: (mode: Manuscript["grammarMode"]) => void;
+  onGrammarGroupsOff: (groups: string[]) => void;
   onInsertEntity: (entity: FigureNode) => void;
   onResolveAmbiguous: (candidate: AmbiguousMention, entity: FigureNode) => void;
   onManageTerms: () => void;

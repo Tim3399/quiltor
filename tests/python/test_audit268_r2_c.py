@@ -63,7 +63,7 @@ class GrammarAbortTests(GrammarHarness):
         release = threading.Event()
         calls: list[int] = []
 
-        def check(language, text, words):
+        def check(language, text, *_settings):
             calls.append(1)
             if len(calls) == 1:
                 entered.set()
@@ -139,7 +139,7 @@ class GrammarAbortTests(GrammarHarness):
         both_in = threading.Event()
         state = {"inside": 0, "peak": 0}
 
-        def check(language, text, words):
+        def check(language, text, *_settings):
             with guard:
                 state["inside"] += 1
                 state["peak"] = max(state["peak"], state["inside"])

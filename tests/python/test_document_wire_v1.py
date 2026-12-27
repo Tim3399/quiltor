@@ -64,6 +64,8 @@ def _materialize(value):
         return float("inf")
     if isinstance(value, dict) and value.get("$special") == "astral":
         return "😀" * value.get("count", 0)
+    if isinstance(value, dict) and value.get("$special") == "list":
+        return [value["of"]] * value["count"]
     return deepcopy(value)
 
 

@@ -309,7 +309,8 @@ async function textScenario(s: Session): Promise<void> {
 
     for (const [tab, state] of [
       ["Nachschlagen", "text.lookup"],
-      ["Prüfen", "text.check"],
+      ["Grammatik", "text.check"],
+      ["Stil", "text.style"],
       ["Einfügen", "text.insert"],
     ] as const) {
       const toTab = async () => {

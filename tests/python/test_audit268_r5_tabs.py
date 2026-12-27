@@ -14,7 +14,7 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.delivery.http.routes import writing_assistance
-from tests.python.test_audit268_identity_support import GrammarHarness
+from tests.python.test_audit268_identity_support import GRAMMAR_CHECK, GrammarHarness
 from tests.python.test_audit268_r2_c import OK_RESULT
 
 CHECK_SECONDS = 3.0
@@ -77,6 +77,12 @@ class GrammarKeyTests(unittest.TestCase):
         self.assertNotEqual(key("s", "tab-a"), key("s", "tab-b"))
         self.assertNotEqual(key("s", "tab-a"), key("t", "tab-a"))
 
+    def test_the_style_run_of_a_tab_has_a_key_of_its_own(self) -> None:
+        key = writing_assistance.grammar_key
+        self.assertNotEqual(key("s", "tab-a", "style"), key("s", "tab-a"))
+        self.assertNotEqual(key("s", "tab-a", "style"), key("s", "tab-b", "style"))
+        self.assertNotEqual(key("s", None, "style"), key("s", "style"))
+
     def test_a_missing_or_invalid_tab_id_is_the_one_anonymous_key(self) -> None:
         key = writing_assistance.grammar_key
         anonymous = key("s", None)
@@ -86,14 +92,19 @@ class GrammarKeyTests(unittest.TestCase):
 
 
 class TabHeaderThroughTheRouteTests(GrammarHarness):
-    def _race(self, first_tab: str | None, second_tab: str | None):
+    def _race(
+        self,
+        first_tab: str | None,
+        second_tab: str | None,
+        paths: tuple[str, str] = (GRAMMAR_CHECK, GRAMMAR_CHECK),
+    ):
         """The first check is held inside LanguageTool while the second one runs."""
         alice = self.login("alice")
         entered = threading.Event()
         release = threading.Event()
         calls: list[int] = []
 
-        def check(language, text, words):
+        def check(language, text, *_settings):
             calls.append(1)
             if len(calls) == 1:
                 entered.set()
@@ -103,17 +114,18 @@ class TabHeaderThroughTheRouteTests(GrammarHarness):
         results: list[tuple[int, object, dict[str, str]]] = []
 
         def first() -> None:
-            status, document, headers, _ = self._check(alice, first_tab)
+            status, document, headers, _ = self._check(alice, first_tab, paths[0])
             results.append((status, document, headers))
 
         with (
             patch.dict("os.environ", {"QUILTOR_GRAMMAR_MAX_CONCURRENT": "2"}),
             patch.object(self.application.writing_assistance, "check", check),
+            patch.object(self.application.writing_assistance, "check_style", check),
         ):
             thread = threading.Thread(target=first)
             thread.start()
             self.assertTrue(entered.wait(5))
-            second = self._check(alice, second_tab)
+            second = self._check(alice, second_tab, paths[1])
             release.set()
             thread.join(10)
         return results[0], second
@@ -122,6 +134,22 @@ class TabHeaderThroughTheRouteTests(GrammarHarness):
         (status, document, _), second = self._race("tab-a", "tab-b")
         self.assertEqual(second[0], 200, second[1])
         self.assertEqual(status, 200, document)
+
+    def test_a_style_run_and_a_grammar_check_of_one_tab_both_get_their_result(self) -> None:
+        style = "/api/writing-assistance/style"
+        for first, second in ((GRAMMAR_CHECK, style), (style, GRAMMAR_CHECK)):
+            with self.subTest(first=first):
+                (status, document, _), other = self._race("tab-a", "tab-a", (first, second))
+                self.assertEqual(other[0], 200, other[1])
+                self.assertEqual(status, 200, document)
+
+    def test_the_older_style_run_of_one_tab_ends_as_superseded(self) -> None:
+        style = "/api/writing-assistance/style"
+        (status, document, _), second = self._race("tab-a", "tab-a", (style, style))
+        self.assertEqual(second[0], 200, second[1])
+        self.assertEqual(status, 429)
+        assert isinstance(document, dict)
+        self.assertEqual(document["error"]["code"], "writing_assistance.superseded")
 
     def test_the_older_check_of_one_tab_ends_as_superseded_without_retry_after(self) -> None:
         (status, document, headers), second = self._race("tab-a", "tab-a")

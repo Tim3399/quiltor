@@ -25,5 +25,8 @@ export { textSearchRanges } from "./search";
 export { standardPages, wordCount } from "./wordCount";
 export type { ManuscriptEditorSessionState } from "./workspaceTypes";
 
+/** For `apps/design-gallery` only; loaded on demand so no part of it reaches the application. */
+export const loadWritingStyleScene = () => import("./WritingStyleScene");
+
 export const loadTextWorkspace = () =>
   import("./TextWorkspace").then(({ TextWorkspace }) => ({ default: TextWorkspace }));

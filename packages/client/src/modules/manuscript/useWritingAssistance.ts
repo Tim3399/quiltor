@@ -12,6 +12,7 @@ import { writingVocabulary } from "./autocomplete";
 import type { ManuscriptEditorHandle } from "./ManuscriptEditor";
 import { addDeterministicMentions, scanEntityMentions } from "./mentions";
 import type { Chapter, EntityMention, Manuscript, TextMark, WritingIssue } from "./model";
+import { useStyleCheck } from "./useStyleCheck";
 import type { HelperMode, WorkspaceSelection, WritingTool } from "./workspaceTypes";
 import {
   isRateLimited,
@@ -298,7 +299,7 @@ export function useWritingAssistance({
     setGrammarPhase("checking");
     setSelectedIssue(null);
     void quiltorClient.application.writingAssistance
-      .checkGrammar(revision, projectWords(), request.signal)
+      .checkGrammar(revision, projectWords(), manuscript.grammarGroupsOff ?? [], request.signal)
       .then((result) => {
         if (
           grammarRequest.current === request &&
@@ -365,7 +366,7 @@ export function useWritingAssistance({
     setSelectedIssue(null);
   };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `checkGrammar` is recreated every render; the debounced check must restart only when the text, chapter, mode or availability changes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `checkGrammar` is recreated every render; the debounced check must restart only when the text, chapter, mode, rule groups or availability changes
   useEffect(() => {
     // The print page of an export shows no issues, and its session may not ask (T-555).
     if (new URLSearchParams(window.location.search).get("bookRender") === "1") return;
@@ -376,7 +377,13 @@ export function useWritingAssistance({
       window.clearTimeout(timeout);
       grammarRequest.current?.abort();
     };
-  }, [current?.id, current?.body, manuscript.grammarMode, status?.grammar?.available]);
+  }, [
+    current?.id,
+    current?.body,
+    manuscript.grammarMode,
+    manuscript.grammarGroupsOff?.join("\n"),
+    status?.grammar?.available,
+  ]);
 
   // A live selection fills the query, also when the same text is selected somewhere else, so the
   // key carries the position. Handled during render: the query is part of the commit that shows
@@ -390,10 +397,11 @@ export function useWritingAssistance({
     if (liveSelection?.text) setQuery(liveSelection.text);
   }
 
+  const style = useStyleCheck(current, manuscript, status);
   const grammarSupported = status?.grammar?.supported !== false;
   const helperModes: HelperMode[] = grammarSupported
-    ? ["lookup", "check", "insert"]
-    : ["lookup", "insert"];
+    ? ["lookup", "check", "style", "insert"]
+    : ["lookup", "style", "insert"];
   const activeMode: HelperMode = helperModes.includes(helperMode) ? helperMode : "lookup";
 
   const onEditorChange = (
@@ -455,6 +463,9 @@ export function useWritingAssistance({
     statusFailed,
     retryStatus,
     grammarIssues,
+    // One set of marks at a time, that of the open section: a mark is never both.
+    markedIssues: activeMode === "style" ? style.issues : grammarIssues,
+    style,
     selectedIssue,
     setSelectedIssue,
     grammarPhase: grammarPhase === "idle" && grammarDue ? ("pending" as const) : grammarPhase,
@@ -484,8 +495,9 @@ export function useWritingAssistance({
       setSelectionMenuOpen(true);
     },
     onIssue: (issue: WritingIssue) => {
-      setSelectedIssue(issue);
-      setHelperMode("check");
+      if (issue.style) style.select(issue);
+      else setSelectedIssue(issue);
+      setHelperMode(issue.style ? "style" : "check");
       onShowWritingAid();
     },
   };

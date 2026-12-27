@@ -145,10 +145,28 @@ interface ManuscriptPayloadWireV1 {
    * setting was made should show up, not have to be unlocked first.
    */
   hiddenElements?: string[];
+  /** Rule groups of the grammar check the author switched off. */
+  grammarGroupsOff?: string[];
+  /** Rule groups of the style run the author switched off. */
+  styleGroupsOff?: string[];
+  /** The author's thresholds of the style run, by rule group. */
+  styleThresholds?: Record<string, number>;
+  /** Words the author wants the style tab to report, and words it leaves alone. */
+  styleWords?: string[];
+  styleIgnoredWords?: string[];
   [key: string]: unknown;
 }
 
 export type ManuscriptWireV1 = DocumentEnvelopeWireV1<ManuscriptPayloadWireV1>;
+
+/** The most entries and the most characters of one, for the lists the author sets for the checks.
+ * A name from a later version is kept, so an older one can hold the world. */
+const writingLists = {
+  grammarGroupsOff: { most: 50, longest: 100 },
+  styleGroupsOff: { most: 50, longest: 100 },
+  styleWords: { most: 500, longest: 100 },
+  styleIgnoredWords: { most: 500, longest: 100 },
+};
 
 const importWarningCodes = [
   "images",
@@ -590,6 +608,22 @@ function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV
     if (payload[field] === undefined) continue;
     for (const [index, entry] of wireArray(payload[field], `${path}.${field}`).entries()) {
       wireString(entry, `${path}.${field}[${index}]`);
+    }
+  }
+  for (const [field, { most, longest }] of Object.entries(writingLists)) {
+    if (payload[field] === undefined) continue;
+    const entries = wireArray(payload[field], `${path}.${field}`);
+    if (entries.length > most) throw new WireContractError(`${path}.${field}`);
+    for (const [index, entry] of entries.entries()) {
+      wireString(entry, `${path}.${field}[${index}]`, { min: 1, max: longest });
+    }
+  }
+  if (payload.styleThresholds !== undefined) {
+    const itemPath = `${path}.styleThresholds`;
+    const thresholds = Object.entries(wireRecord(payload.styleThresholds, itemPath));
+    if (thresholds.length > 50) throw new WireContractError(itemPath);
+    for (const [key, value] of thresholds) {
+      wireInteger(value, `${itemPath}.${key}`, { min: 0, max: 1000 });
     }
   }
   return {

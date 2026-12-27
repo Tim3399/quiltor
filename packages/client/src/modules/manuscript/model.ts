@@ -122,6 +122,8 @@ export type WritingIssue = {
   category: string;
   message: string;
   replacements: string[];
+  /** Found by the style run; its marks and its list are not those of the grammar check. */
+  style?: boolean;
 };
 
 export interface Manuscript {
@@ -137,5 +139,14 @@ export interface Manuscript {
   activeSymbols?: string[];
   /** World elements the insert panel does not offer. */
   hiddenElements?: string[];
+  /** Rule groups of the grammar check the author switched off. */
+  grammarGroupsOff?: string[];
+  /** Rule groups of the style run the author switched off. */
+  styleGroupsOff?: string[];
+  /** The author's thresholds of the style run, by rule group. */
+  styleThresholds?: Record<string, number>;
+  /** Words the author wants the style tab to report, and words it leaves alone. */
+  styleWords?: string[];
+  styleIgnoredWords?: string[];
   [key: string]: unknown;
 }

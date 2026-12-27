@@ -166,6 +166,25 @@ class ProjectTransferTests(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     destination_worlds.open(imported.id, "alice")
 
+    def test_an_archive_keeps_the_settings_and_word_lists_of_the_writing_checks(self):
+        fields = (
+            "grammarGroupsOff",
+            "styleGroupsOff",
+            "styleThresholds",
+            "styleWords",
+            "styleIgnoredWords",
+        )
+        _title, archive = self.transfer.export(self.created.id, "alice")
+        imported = self.transfer.import_archive(archive, "alice")
+
+        opened = self.worlds.open(imported.id, "alice")
+        loaded = manuscript.load(opened.paths.documents.database)
+        for field in fields:
+            with self.subTest(field):
+                # The fixture of the contract carries each of them.
+                self.assertTrue(self.manuscript[field])
+                self.assertEqual(loaded[field], self.manuscript[field])
+
     def test_an_archive_keeps_a_note_reference_id_an_earlier_release_accepted(self):
         stored_id = "\ufeffgroup-note-ref-opening"
         self.storyboards["nodes"][3]["noteReferences"][0]["id"] = stored_id

@@ -806,6 +806,23 @@
       ]
     },
     {
+      "name": "semantics.writing-style",
+      "version": 1,
+      "owner": "quiltor/core",
+      "compatibility": {
+        "policy": "additive",
+        "rule": "The categories of the style run, the thresholds they take and the groups of the grammar check. Worlds store these names: a new one may be added, none may be renamed or removed."
+      },
+      "schema": "semantics/writing-style/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "fixtures/writing-style.v1.json",
+          "mediaType": "application/json",
+          "role": "golden"
+        }
+      ]
+    },
+    {
       "name": "semantics.world-state-evaluation",
       "version": 1,
       "owner": "quiltor/core",

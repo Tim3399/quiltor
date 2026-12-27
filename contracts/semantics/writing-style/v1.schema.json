@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quiltor.app/contracts/semantics/writing-style/v1.schema.json",
+  "title": "Quiltor writing-style golden fixture v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract", "version", "categories", "grammarGroups"],
+  "properties": {
+    "contract": {
+      "const": "quiltor.writing-style"
+    },
+    "version": {
+      "const": 1
+    },
+    "grammarGroups": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "maxLength": 100 }
+    },
+    "categories": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "threshold": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["min", "max"],
+            "properties": {
+              "min": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "max": {
+                "type": "integer",
+                "maximum": 1000
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
