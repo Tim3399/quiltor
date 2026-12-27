@@ -154,6 +154,10 @@ class Identity:
         """The session for a route that must not keep a login alive (T-584)."""
         return self.resolve(handler)
 
+    def resolve_unspent(self, handler) -> auth.SessionData | None:
+        """The session for a HEAD: no token or code is redeemed, nothing renewed or set."""
+        return self.auth.get_session(handler.get_cookie(SESSION_COOKIE))
+
     def keep_signed_in(self, handler) -> None:
         """Hand the request's own proof of identity back, where a render may have cost it."""
 
@@ -355,6 +359,12 @@ class LocalIdentity(Identity):
             # happens to visit from posting to us.
             return self._master_session(handler)
         return None
+
+    def resolve_unspent(self, handler) -> auth.SessionData | None:
+        session = super().resolve_unspent(handler)
+        if session is None and self.trust_loopback and handler.server_bound_to_loopback():
+            return self.auth.owner_session(self.master_sub)[1]
+        return session
 
     def _spend_presented_code(self, handler) -> None:
         """A code that arrives with a live session is spent all the same (F-460s1-2).

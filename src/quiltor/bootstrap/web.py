@@ -166,6 +166,8 @@ class BackupRouteServices:
     lock: AbstractContextManager[bool]
     backup_authorization: BackupAuthorizationSource
     syncable: bool = True
+    # A hosted server does not tell where its folders are (S268-10).
+    hosted: bool = field(default=False, kw_only=True)
     # After a successful restore: damage met later is new and is logged again (D-536).
     forget_world_damage: Callable[[str], None] = lambda _world_id: None
     # The way back to a world whose file cannot be read (T-439-2).
@@ -687,6 +689,7 @@ class WebApplication:
                 self.syncable,
                 self.forget_world_damage,
                 self.application.damaged_worlds,
+                hosted=self.operation_profile == HOSTED,
                 world_lifecycle=self.world_lifecycle,
             )
         if path.startswith("/api/place-map"):

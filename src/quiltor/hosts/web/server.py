@@ -434,7 +434,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         for key, value in (headers or {}).items():
             self.send_header(key, str(value))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
     def send_api_error(
         self,
@@ -541,21 +542,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         The sandbox directive makes a direct navigation to the image an opaque
         origin, so even then it would have nothing to reach for.
 
-        The id is the content digest, so a given URL can only ever answer with
-        the same bytes and the response may be cached indefinitely. `private`
-        keeps that copy in the one browser that was allowed to ask.
+        `private` keeps the copy in the one browser that was allowed to ask, and
+        `no-cache` makes that browser ask again before it shows the copy: after a
+        logout the same browser may belong to somebody else (S268-7). The id is the
+        content digest, so asking again costs a 304, not the image.
         """
 
-        self.send_response(200)
-        self.send_header("Content-Type", media_type)
-        self.send_header("Content-Length", str(len(body)))
+        unchanged = static_compression.matches(self.headers.get("If-None-Match", ""), f'"{digest}"')
+        self.send_response(304 if unchanged else 200)
+        if not unchanged:
+            self.send_header("Content-Type", media_type)
+            self.send_header("Content-Length", str(len(body)))
         self.send_header("Content-Disposition", "inline")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Content-Security-Policy", "default-src 'none'; sandbox")
-        self.send_header("Cache-Control", "private, max-age=31536000, immutable")
+        self.send_header("Cache-Control", "private, no-cache")
         self.send_header("ETag", f'"{digest}"')
         self.end_headers()
-        self.wfile.write(body)
+        if not unchanged:
+            self.wfile.write(body)
 
     def _read_json_body(self) -> Any:
         """Read and parse the request's JSON body, capped at MAX_BODY so a
@@ -590,9 +595,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             raise RequestBodyRejected("utf8") from error
         try:
             return json.loads(decoded)
-        except ValueError as error:
+        except (ValueError, RecursionError) as error:
             # Not only JSONDecodeError: an integer of more than 4300 digits is a plain
-            # ValueError from json.loads, and since T-538 a plain one answers 500.
+            # ValueError from json.loads, and since T-538 a plain one answers 500. Nesting
+            # deeper than the parser goes is a RecursionError (S268-101).
             raise RequestBodyRejected("json") from error
 
     def reject_foreign_request(self) -> bool:
@@ -1142,6 +1148,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         return None if unchanged else io.BytesIO(answer.body)
 
+    def list_directory(self, path):
+        """No index of a directory: the client names every file it needs (S268-107)."""
+        self.send_error(404)
+
     def _not_modified(self, answer: static_compression.Representation) -> bool:
         tags = self.headers.get("If-None-Match")
         if tags is not None:
@@ -1159,7 +1169,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.path = "/index.html"
         self._static_cache_control = static_cache_control(unquote(self.path.split("?", 1)[0]))
         try:
-            super().do_GET()
+            if self.command == "HEAD":
+                super().do_HEAD()
+            else:
+                super().do_GET()
         finally:
             self._static_cache_control = None
 
@@ -1361,11 +1374,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         # _pending_cookies must already exist here: resolving queues the session
         # cookie onto this very response.
-        resolve = (
-            self.application.identity.resolve_passive
-            if registration is not None and registration.passive
-            else self.application.identity.resolve
-        )
+        identities = self.application.identity
+        if self.command == "HEAD":
+            resolve = identities.resolve_unspent
+        elif registration is not None and registration.passive:
+            resolve = identities.resolve_passive
+        else:
+            resolve = identities.resolve
         session = resolve(self)
         _note_session(session)
         # Not from the request's cookie: the request that redeems the token has none yet.
@@ -1401,6 +1416,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if registration is None:
             self._discard_unread_body()
             return on_miss()
+
+        if self.command == "HEAD":
+            # Checked like the GET it stands for, but no route runs for its headers alone:
+            # that would do the whole work, and for some routes change something.
+            return self.send_api_error(404, error_code="route_not_found")
 
         if registration.operator_only and not self.application.installable:
             # Several people share a hosted server; what it runs is installed by its
@@ -1490,6 +1510,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return self.serve_client()
 
         self._dispatch(api_routes.GET, on_miss=on_miss)
+
+    # Through the same guards and into the same log as a GET (S268-8).
+    do_HEAD = do_GET
 
     def _save(self):
         def on_miss() -> None:
