@@ -73,27 +73,23 @@
 .garden-row {
   width: 160px;
   max-width: 100%;
-  height: 66px;
+  height: var(--height-garden-row);
 }
 
 .garden-small {
+  display: grid;
+  min-height: var(--height-garden-small);
+  /* The button's own room above and below is what the token counts. */
+  padding: 0 var(--spacing-regular-tight);
+  border-top: var(--line-garden-small) solid var(--line);
+  text-align: center;
+}
+
+.garden-small__body {
   display: flex;
-  width: 100%;
   flex-direction: column;
   align-items: center;
   gap: var(--spacing-optical-tight);
-  padding: var(--spacing-compact-base) var(--spacing-regular-tight);
-  border: 0;
-  border-top: 1px solid var(--line);
-  background: var(--transparent);
-  color: var(--ink);
-  font: inherit;
-  text-align: center;
-  cursor: pointer;
-}
-
-.garden-small:hover {
-  background: var(--state-hover-subtle);
 }
 
 .garden-small__next {

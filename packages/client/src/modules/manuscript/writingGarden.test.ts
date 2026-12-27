@@ -183,13 +183,12 @@ describe("rest", () => {
 
   it("ends with the first word, and also when more is cut than written", () => {
     const asleep = book({ "2026-01-01": 100 });
-    expect(gardenOf(write(asleep, 1), TODAY)).toMatchObject({ resting: false, wordsToday: 1 });
+    expect(gardenOf(write(asleep, 1), TODAY)).toMatchObject({ resting: false, wordsLeft: 99 });
     const cut = write(write(asleep, -200), 150);
     expect(cut.writingDays?.[TODAY]).toBe(-50);
     expect(gardenOf(cut, TODAY)).toEqual({
       grown: 1,
       resting: false,
-      wordsToday: 0,
       minimum: 100,
       wordsLeft: 150,
       grewToday: false,

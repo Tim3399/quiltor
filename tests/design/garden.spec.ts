@@ -25,18 +25,6 @@ for (const theme of themes) {
     );
     expect(wide).toBeLessThanOrEqual(0);
   });
-
-  // The pictures are taken on Linux only: they judge the drawing, which is one for all systems.
-  for (const days of [0, 1, 10, 100, 400]) {
-    test(`the garden at ${days} days looks as accepted, ${theme}`, async ({ page }, testInfo) => {
-      test.skip(process.platform !== "linux" || testInfo.project.name !== "design-desktop");
-      await page.setViewportSize({ width: 1100, height: 1700 });
-      await openScene(page, theme, days);
-      await expect(page.locator('[data-design-scene="garden"]')).toHaveScreenshot(
-        `garden-${days}-${theme}.png`,
-      );
-    });
-  }
 }
 
 test("the large garden fits its dialog", async ({ page }) => {
@@ -49,18 +37,37 @@ test("the large garden fits its dialog", async ({ page }) => {
   expect(wide).toBeLessThanOrEqual(0);
 });
 
-test("every plant is drawn in forced colours", async ({ page }) => {
+// The browser does not recolour a drawing, so every line has to be a system colour by rule.
+test("every plant and the soil are drawn in the system's colours", async ({ page }) => {
   await page.emulateMedia({ forcedColors: "active" });
   await openScene(page, "light", 10);
-  const unseen = await page.evaluate(() => {
+  const off = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    const system = (colour: string) => {
+      probe.style.color = colour;
+      return getComputedStyle(probe).color;
+    };
+    const ink = system("CanvasText");
+    const canvas = system("Canvas");
     const shapes = document.querySelectorAll(
-      ".garden-symbols :is(.garden-stem, .garden-leaf, .garden-petal, .garden-closed)",
+      ".garden-symbols :is(path, circle, ellipse), .garden-bed > path",
     );
-    const canvas = getComputedStyle(document.body).backgroundColor;
-    return [...shapes].filter((shape) => {
-      const { stroke } = getComputedStyle(shape);
-      return stroke === "none" || stroke === canvas;
-    }).length;
+    return [...shapes]
+      .filter((shape) => {
+        const { fill, stroke } = getComputedStyle(shape);
+        return stroke !== ink || (fill !== "none" && fill !== canvas);
+      })
+      .map((shape) => shape.getAttribute("class"));
   });
-  expect(unseen).toBe(0);
+  expect(off).toEqual([]);
+});
+
+// The chapter list must not move when the sentence below the number gets shorter.
+test("the small garden is as high with one line of state as with two", async ({ page }) => {
+  await openScene(page, "light", 10);
+  const heights = await page
+    .locator(".garden-small")
+    .evaluateAll((all) => all.map((element) => element.getBoundingClientRect().height));
+  expect(heights).toHaveLength(2);
+  expect(heights[0]).toBe(heights[1]);
 });

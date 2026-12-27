@@ -12,32 +12,45 @@ export function GardenView(garden: GardenState) {
   const plants = gardenPlants(garden.grown);
   const blossoms = plants.filter((plant) => plant.stage === "blossom").length;
   const beds = gardenBeds(garden.grown);
+  // At rest before the first blossom there is none to call closed.
+  const young = blossoms === 0;
   const picture = t(
     garden.resting
-      ? plants.length === 1
-        ? "gardenPictureRestingOne"
-        : "gardenPictureResting"
+      ? young
+        ? "gardenPictureRestingYoung"
+        : plants.length === 1
+          ? "gardenPictureRestingOne"
+          : "gardenPictureResting"
       : plants.length > 1
         ? "gardenPicture"
-        : blossoms
-          ? "gardenPictureFirst"
-          : "gardenPictureYoung",
+        : young
+          ? "gardenPictureYoung"
+          : "gardenPictureFirst",
     { plants: plants.length.toLocaleString(locale), blossoms: blossoms.toLocaleString(locale) },
   );
   return (
     <div className="garden-view">
       <p>{text.state}</p>
-      {garden.resting && <p className="garden-view__help">{t("gardenRestingHelp")}</p>}
+      {garden.resting && (
+        <p className="garden-view__help">
+          {t(young ? "gardenRestingHelpYoung" : "gardenRestingHelp")}
+        </p>
+      )}
       {garden.grown > 0 && (
         <p className="garden-view__numbers">
           {text.grown}
-          {" · "}
-          {/* What the picture's label says, for those who see it. */}
-          {picture}
+          {/* The picture's label, for those who see it; a screen reader has it there. */}
+          <span aria-hidden="true">
+            {" · "}
+            {picture}
+          </span>
         </p>
       )}
       <GardenSymbols prefix={prefix} />
-      <div className="garden-view__beds" role="img" aria-label={picture}>
+      <div
+        className="garden-view__beds"
+        {...(garden.grown > 0 ? { role: "img", "aria-label": picture } : { "aria-hidden": true })}
+      >
         {(beds.length ? beds : [[]]).map((bed) => (
           <GardenBed
             key={bed[0]?.index ?? "empty"}

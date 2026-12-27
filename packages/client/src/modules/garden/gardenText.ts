@@ -5,36 +5,33 @@ import { FULL_DAYS } from "./gardenPicture";
 export type GardenState = {
   grown: number;
   resting: boolean;
-  wordsToday: number;
+  /** Words still to write today until something grows, from the day's real sum. */
+  wordsLeft: number;
   minimum: number;
   grewToday: boolean;
 };
 
-export function useGardenText({ grown, resting, wordsToday, minimum, grewToday }: GardenState) {
+export function useGardenText({ grown, resting, wordsLeft, minimum, grewToday }: GardenState) {
   const { t, locale } = useI18n();
   const number = (value: number) => value.toLocaleString(locale);
-  const left = Math.max(0, minimum - wordsToday);
+  /** The one sentence of state, the same for both gardens (D-848). */
+  const next = resting
+    ? t("gardenResting")
+    : grewToday
+      ? t("gardenTodayDone")
+      : t(wordsLeft === 1 ? "gardenWordsLeftOne" : "gardenWordsLeft", {
+          words: number(wordsLeft),
+        });
   return {
     grown:
       grown > FULL_DAYS
         ? t("gardenGrownMore")
         : t(grown === 1 ? "gardenGrownOne" : "gardenGrown", { days: number(grown) }),
-    /** What the small garden says below the number (D-848). */
-    next: resting
-      ? t("gardenResting")
-      : grewToday || left === 0
-        ? t("gardenTodayDone")
-        : t(left === 1 ? "gardenWordsLeftOne" : "gardenWordsLeft", { words: number(left) }),
-    /** The one sentence of state at the head of the large garden. */
-    state: resting
-      ? t("gardenResting")
-      : grown === 0
+    next,
+    /** At the head of the large garden: before the first day, what makes it grow. */
+    state:
+      grown === 0 && !resting
         ? t(minimum === 1 ? "gardenEmptyOne" : "gardenEmpty", { minimum: number(minimum) })
-        : grewToday
-          ? t("gardenTodayDone")
-          : t(minimum === 1 ? "gardenTodayOfOne" : "gardenToday", {
-              words: number(wordsToday),
-              minimum: number(minimum),
-            }),
+        : next,
   };
 }

@@ -8,7 +8,6 @@ import {
   withKeptDays,
 } from "./gardenDays";
 import type { Manuscript } from "./model";
-import { wordsWrittenOn } from "./writingDays";
 
 /** The garden stays awake this many days, the last counted one included. */
 const AWAKE_DAYS = 3;
@@ -27,7 +26,6 @@ export function gardenOf(manuscript: WritingRecord, today: string) {
   return {
     grown: counted.size,
     resting: counted.size > 0 && !awake,
-    wordsToday: wordsWrittenOn(manuscript, today),
     minimum,
     // What was cut today has to be written again first.
     wordsLeft: grewToday ? 0 : minimum - (manuscript.writingDays?.[today] ?? 0),

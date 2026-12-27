@@ -1,16 +1,4 @@
-/* As high as the small garden with two lines of its second sentence (garden.css). */
 .garden-slot {
-  --garden-row: 66px;
-  --garden-line: 1px;
-
   flex: none;
-  min-height: calc(
-    var(--garden-row) +
-    var(--garden-line) +
-    3lh +
-    2 *
-    var(--spacing-compact-base) +
-    3 *
-    var(--spacing-optical-tight)
-  );
+  min-height: var(--height-garden-small);
 }

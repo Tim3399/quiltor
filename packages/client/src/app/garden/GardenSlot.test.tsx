@@ -12,16 +12,14 @@ vi.mock("../../modules/garden", async (original) => {
 afterEach(cleanup);
 // Read ahead: how long the test runner takes for the files is not what is tested here.
 beforeAll(async () => {
-  await Promise.all([
-    import("../../modules/garden/SmallGarden"),
-    import("../../modules/garden/GardenDialog"),
-  ]);
+  const garden =
+    await vi.importActual<typeof import("../../modules/garden")>("../../modules/garden");
+  await Promise.all([garden.loadSmallGarden(), garden.loadGardenDialog()]);
 }, 60_000);
 
 const garden = {
   grown: 1,
   resting: false,
-  wordsToday: 40,
   minimum: 100,
   wordsLeft: 60,
   grewToday: false,
