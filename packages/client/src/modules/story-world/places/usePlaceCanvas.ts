@@ -22,6 +22,7 @@ import {
   useArrowKeyMoves,
   useMinimapFitReserve,
   withMeasured,
+  cardPastCanvas,
   clearOfFloating,
 } from "../../graph";
 import { roundedBoardZoom } from "../boardZoom";
@@ -504,9 +505,17 @@ export function usePlaceCanvas({
         ...(fitTargets.length ? { nodes: fitTargets } : {}),
       };
     },
-    [fitTargets, ground, boundToGround, minimapReserve],
+    [fitTargets, ground, boundToGround, minimapReserve, store],
   );
   const latestFitOptionsRef = useLatest(fitViewOptions);
+  /* Place cards grow on the board as the zoom falls, so a fit reckoned with their old size can
+     leave one past the edge: asked once more when the new size is measured (T-373). */
+  const fitAgainIfCut = () => {
+    window.setTimeout(() => {
+      if (latestGroundRef.current || !cardPastCanvas(store.getState().domNode)) return;
+      bounds.whileFitting(() => flow.current?.fitView(latestFitOptionsRef.current));
+    }, 250);
+  };
 
   // Keyed on what the flow actually renders rather than on what was derived for
   // it: the derived list changes a commit earlier, and fitting then would frame
@@ -531,6 +540,7 @@ export function usePlaceCanvas({
     const settle = window.setTimeout(() => {
       setPendingFit(false);
       bounds.whileFitting(() => flow.current?.fitView(latestFitOptionsRef.current));
+      fitAgainIfCut();
     }, 60);
     return () => window.clearTimeout(settle);
   }, [nodes, maps.length]);
@@ -693,6 +703,7 @@ export function usePlaceCanvas({
       setViewportZoom(zoom);
       setZoomTier(semanticZoomTier(zoom));
       bounds.startAt(zoom);
+      fitAgainIfCut();
     },
     onMove: (viewport) => {
       const zoom = roundedBoardZoom(viewport.zoom, 10_000);

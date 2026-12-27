@@ -48,3 +48,18 @@ export function clearOfFloating(canvas: HTMLElement | null, around: Padding): Pa
   );
   return { top, right, bottom, left };
 }
+
+/** Whether a card of the board lies past the edge of its canvas. */
+export function cardPastCanvas(canvas: HTMLElement | null | undefined): boolean {
+  const frame = canvas?.getBoundingClientRect();
+  if (!canvas || !frame) return false;
+  return [...canvas.querySelectorAll(".react-flow__node")].some((card) => {
+    const box = card.getBoundingClientRect();
+    return (
+      box.left < frame.left - 1 ||
+      box.right > frame.right + 1 ||
+      box.top < frame.top - 1 ||
+      box.bottom > frame.bottom + 1
+    );
+  });
+}

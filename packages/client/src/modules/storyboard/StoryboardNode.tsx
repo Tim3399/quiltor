@@ -233,6 +233,7 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   const isNoteCard = item.kind === "note";
   const { ref: noteRef, overflowing } = useOverflowing();
   const [writing, setWriting] = useState(false);
+  const finger = useRef(0);
   // A reference or storyboard card is called what its title line says (T-662).
   const name =
     item.kind === "reference" || item.kind === "storyboard"
@@ -276,6 +277,17 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
       ref={isNoteCard ? undefined : noteRef}
       // While the note is written in, the wheel scrolls its text and not the board.
       className={writing ? `${className} nowheel` : className}
+      // The canvas takes the browser's own touch scrolling, so the written text is scrolled here.
+      onTouchStart={(event) => {
+        finger.current = event.touches[0].clientY;
+      }}
+      onTouchMove={(event) => {
+        const scroller = event.currentTarget.querySelector<HTMLElement>(".cm-scroller");
+        if (!writing || !scroller || event.touches.length !== 1) return;
+        const zoom = scroller.getBoundingClientRect().height / scroller.offsetHeight || 1;
+        scroller.scrollTop += (finger.current - event.touches[0].clientY) / zoom;
+        finger.current = event.touches[0].clientY;
+      }}
       onFocus={() => setWriting(true)}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) setWriting(false);

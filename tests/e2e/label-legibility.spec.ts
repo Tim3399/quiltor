@@ -48,7 +48,7 @@ const cases: [string, string, RegExp][] = [
   ],
   [
     "a label under the padding of another label",
-    `<span style="${box}">Nordhafen am Meer</span><button style="${box};left:110px;top:0;padding:12px 30px;background:#000">X</button>`,
+    `<span style="${box}">Nordhafen am Meer</span><button style="${box};left:80px;top:0;padding:12px 90px;background:#000">X</button>`,
     /^covered: "Nordhafen am Meer" in span by button$/,
   ],
   [

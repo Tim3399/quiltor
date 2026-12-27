@@ -20,7 +20,10 @@ async function writeLongNote(page: Page) {
   const measure = () =>
     card.evaluate((node) => {
       const inner = node.querySelector<HTMLElement>(".cm-scroller");
-      const caret = node.querySelector(".cm-cursor-primary")?.getBoundingClientRect();
+      const selection = window.getSelection();
+      const caret = selection?.rangeCount
+        ? selection.getRangeAt(0).getBoundingClientRect()
+        : undefined;
       const frame = inner?.getBoundingClientRect();
       return {
         card: (node as HTMLElement).offsetHeight,

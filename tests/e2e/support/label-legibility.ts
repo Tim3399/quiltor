@@ -235,11 +235,11 @@ export async function labelFindings(
           canvas = true;
           if (offX || offY) away = true;
           // In a fitted view nothing has been panned there: a label or its card is cut.
+          // A card is judged by its own box: the text of an ellipsis runs past it unseen.
           const card = element.closest(".react-flow__node")?.getBoundingClientRect() ?? box;
           if (
             panels &&
-            (away ||
-              card.left < rect.left - tol ||
+            (card.left < rect.left - tol ||
               card.right > rect.right + tol ||
               card.top < rect.top - tol ||
               card.bottom > rect.bottom + tol)
@@ -372,7 +372,7 @@ export async function labelFindings(
           continue;
         }
         const { backgroundColor, backgroundImage } = getComputedStyle(node);
-        if (backgroundImage !== "none" || !/^transparent$|, 0\)$/.test(backgroundColor))
+        if (backgroundImage !== "none" || !/^transparent$|^rgba\(.*, 0\)$/.test(backgroundColor))
           return true;
         if (/^(img|canvas|video)$/i.test(node.nodeName)) return true;
         const text = textBox(node);
@@ -394,6 +394,8 @@ export async function labelFindings(
         const card = element.closest(".react-flow__node");
         const other = hit.closest(".react-flow__node");
         if (pile && card && other && card !== other) continue;
+        // Circles of the overview tier lie on one another by design, their names with them.
+        if (element.closest(".zoom-overview") && hit.closest(".zoom-overview")) continue;
         // Another label on top of it that was told as an overlap is not told twice.
         if (
           labels.some(
