@@ -168,6 +168,19 @@ class UrllibJsonTransport:
         return document
 
 
+def purge_pending(pending: dict[str, dict[str, Any]], now: float, ttl: float) -> None:
+    """Forget the started logins whose callback did not come in time."""
+    stale = [state for state, entry in pending.items() if now - float(entry["created_at"]) > ttl]
+    for state in stale:
+        pending.pop(state, None)
+
+
+def take_pending(pending: dict[str, dict[str, Any]], state: str) -> dict[str, Any] | None:
+    """The started login of ``state``, once; every candidate is compared in constant time."""
+    matched = next((key for key in pending if hmac.compare_digest(key, state)), None)
+    return pending.pop(matched, None) if matched is not None else None
+
+
 class StdlibIdentityGateway:
     """One injected identity runtime; no module-level sessions or login state."""
 
@@ -359,15 +372,37 @@ class StdlibIdentityGateway:
     def new_state(self) -> str:
         return self._token_factory(24)
 
-    def _purge_pending(self) -> None:
-        now = self._clock()
-        stale = [
-            key
-            for key, entry in self._pending.items()
-            if now - float(entry["created_at"]) > PENDING_LOGIN_TTL
-        ]
-        for key in stale:
-            self._pending.pop(key, None)
+    def authorization_request(
+        self,
+        redirect_uri: str,
+        *,
+        client_id: str,
+        scope: str,
+        issuer: str | None = None,
+        ui_locales: str | None = None,
+    ) -> tuple[str, str, dict[str, Any]]:
+        """The URL that starts a login, its state, and what the callback is checked against."""
+        document = self.discover(issuer)
+        verifier, challenge = self.new_pkce_pair()
+        state = self.new_state()
+        nonce = self.new_state()
+        params = {
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "scope": scope,
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        }
+        if ui_locales:
+            params["ui_locales"] = ui_locales
+        return (
+            f"{document['authorization_endpoint']}?{urllib.parse.urlencode(params)}",
+            state,
+            {"verifier": verifier, "redirect_uri": redirect_uri, "nonce": nonce},
+        )
 
     def start_login(
         self,
@@ -377,12 +412,15 @@ class StdlibIdentityGateway:
         ui_locales: str | None = None,
         client: str = "",
     ) -> tuple[str, str]:
-        document = self.discover(issuer)
-        verifier, challenge = self.new_pkce_pair()
-        state = self.new_state()
-        nonce = self._token_factory(24)
+        url, state, checks = self.authorization_request(
+            redirect_uri,
+            client_id=self.client_id,
+            scope="openid email profile",
+            issuer=issuer,
+            ui_locales=ui_locales,
+        )
         with self._lock:
-            self._purge_pending()
+            purge_pending(self._pending, self._clock(), PENDING_LOGIN_TTL)
             # Refuse rather than evict: the flooder is turned away and the logins
             # already in progress stay (S268-2).
             # No known client address (empty): only the global cap below applies.
@@ -395,32 +433,13 @@ class StdlibIdentityGateway:
             if len(self._pending) >= MAX_PENDING_LOGINS:
                 oldest = min(self._pending, key=lambda key: self._pending[key]["created_at"])
                 self._pending.pop(oldest, None)
-            self._pending[state] = {
-                "client": client,
-                "verifier": verifier,
-                "redirect_uri": redirect_uri,
-                "nonce": nonce,
-                "created_at": self._clock(),
-            }
-        params = {
-            "response_type": "code",
-            "client_id": self.client_id,
-            "redirect_uri": redirect_uri,
-            "scope": "openid email profile",
-            "state": state,
-            "nonce": nonce,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-        }
-        if ui_locales:
-            params["ui_locales"] = ui_locales
-        return f"{document['authorization_endpoint']}?{urllib.parse.urlencode(params)}", state
+            self._pending[state] = {"client": client, **checks, "created_at": self._clock()}
+        return url, state
 
     def consume_pending_login(self, state: str) -> dict[str, Any] | None:
         with self._lock:
-            self._purge_pending()
-            matched = next((key for key in self._pending if hmac.compare_digest(key, state)), None)
-            return self._pending.pop(matched, None) if matched is not None else None
+            purge_pending(self._pending, self._clock(), PENDING_LOGIN_TTL)
+            return take_pending(self._pending, state)
 
     def exchange_code(
         self,
