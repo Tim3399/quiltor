@@ -216,14 +216,19 @@ def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:
             else:
                 world_id = str(payload.get("id", ""))
                 try:
-                    app.worlds.bring_back(world_id)
+                    # The render only reads: it moves no file back and starts no sweep
+                    # of the world's images, both of which a person's opening does.
+                    rendering = handler.render_world is not None
+                    if not rendering:
+                        app.worlds.bring_back(world_id)
                     opened = app.worlds.open(world_id, owner)
                     world = opened.summary.public()
                 except FileNotFoundError as exc:
                     return handler.send_exception(exc)
                 except PermissionError as exc:
                     return handler.send_exception(exc)
-                app.world_opened(opened, owner)
+                if not rendering:
+                    app.world_opened(opened, owner)
         handler.send_json({"ok": True, "world": world})
     except Exception as exc:
         handler.send_exception(exc)

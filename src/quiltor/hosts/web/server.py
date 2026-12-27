@@ -75,6 +75,7 @@ from quiltor.application import (
 )
 from quiltor.application.errors import is_drive_gone
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
+from quiltor.bootstrap.web import DESKTOP
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
 from quiltor.hosts.web import static_compression, stop_signals
@@ -1117,50 +1118,74 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         GET and HEAD both come through here; everything else is left to the base class.
         """
-        target = Path(self.translate_path(self.path))
+        translated = self.translate_path(self.path)
+        if "\0" in translated:  # open() raises ValueError for it, which would be a 500
+            self.send_error(404, "File not found")
+            return None
+        target = Path(translated)
         if (
             target.suffix.lower() not in static_compression.COMPRESSIBLE
             or self.path.split("?", 1)[0].endswith("/")
-            or not target.is_file()
+            # False, not an error, for a name the file system refuses; the base answers 404.
+            or not os.path.isfile(translated)
         ):
             return super().send_head()
-        # A range counts bytes of the file as it is.
-        accept = "" if "Range" in self.headers else self.headers.get("Accept-Encoding", "")
+        # A range counts bytes of the file as it is. The desktop's own window reads over
+        # loopback, where gzip saves nothing and costs time at every start.
+        plain = "Range" in self.headers or self.application.operation_profile == DESKTOP
+        accept = "" if plain else self.headers.get("Accept-Encoding", "")
+        file = None
         try:
-            answer = COMPRESSED.representation(target, accept)
+            answer = COMPRESSED.representation(target, accept, self._holds)
+            if answer.unchanged:
+                length = 0
+            elif answer.body is not None:
+                file, length = io.BytesIO(answer.body), len(answer.body)
+            else:
+                file = target.open("rb")  # streamed in pieces, as the base class does
+                length = os.fstat(file.fileno()).st_size
         except OSError:
+            if file is not None:
+                file.close()
             return super().send_head()
-        unchanged = self._not_modified(answer)
-        self.send_response(304 if unchanged else 200)
-        if not unchanged:
-            self.send_header("Content-Type", self.guess_type(str(target)))
-            self.send_header("Content-Length", str(len(answer.body)))
+        self.send_response(304 if answer.unchanged else 200)
+        if not answer.unchanged:
+            self.send_header("Content-Type", self.guess_type(translated))
+            self.send_header("Content-Length", str(length))
             if answer.encoding:
                 self.send_header("Content-Encoding", answer.encoding)
         self.send_header("Vary", "Accept-Encoding")
         self.send_header("ETag", answer.etag)
         self.send_header("Last-Modified", self.date_time_string(int(answer.modified)))
         self.end_headers()
-        return None if unchanged else io.BytesIO(answer.body)
+        return file
 
-    def _not_modified(self, answer: static_compression.Representation) -> bool:
+    def _holds(self, etag: str, modified: float) -> bool:
         tags = self.headers.get("If-None-Match")
         if tags is not None:
-            return static_compression.matches(tags, answer.etag)
+            return static_compression.matches(tags, etag)
         try:
             since = parsedate_to_datetime(self.headers.get("If-Modified-Since", ""))
         except (TypeError, ValueError):
             return False
-        return since.tzinfo is not None and int(answer.modified) <= since.timestamp()
+        return since.tzinfo is not None and int(modified) <= since.timestamp()
 
     def serve_client(self) -> None:
         """Hand the request to SimpleHTTPRequestHandler, which serves the built
         Vite client out of dist/. The fallback for anything not an API route."""
+        self._answer_from_dist(super().do_GET)
+
+    def do_HEAD(self) -> None:
+        self._pending_cookies = []  # no dispatch before it, so nothing of an earlier request
+        self._answer_from_dist(super().do_HEAD)
+
+    def _answer_from_dist(self, answer: Callable[[], None]) -> None:
+        """GET and HEAD of the built client alike, so both send the same headers."""
         if self.path.split("?")[0] == "/":
             self.path = "/index.html"
         self._static_cache_control = static_cache_control(unquote(self.path.split("?", 1)[0]))
         try:
-            super().do_GET()
+            answer()
         finally:
             self._static_cache_control = None
 
@@ -1418,7 +1443,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.log_rejection("sync.forbidden_hosted", route=path)
             return self.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
 
-        if self._render_world is not None and not api_routes.render_may(table, path, registration):
+        if self._render_world is not None and not api_routes.render_may(table, path):
             self._discard_unread_body()
             return self.send_api_error(403, error_code="auth.forbidden", retryable=False)
 

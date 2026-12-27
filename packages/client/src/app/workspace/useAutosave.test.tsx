@@ -111,6 +111,30 @@ describe("explicit autosave flush", () => {
     expect(result.current.error).toBe("Server unavailable");
   });
 
+  it("sends a forbidden save again until the server takes it", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const forbidden = new ApplicationGatewayError("Forbidden", "auth.forbidden");
+    const save = vi
+      .fn()
+      .mockRejectedValueOnce(forbidden)
+      .mockRejectedValueOnce(forbidden)
+      .mockResolvedValue(undefined);
+    const { result, rerender } = renderHook(({ value }) => useAutosave(value, save, 25), {
+      initialProps: { value: { body: "saved" } },
+      wrapper,
+    });
+    const draft = { body: "typed during the export" };
+    rerender({ value: draft });
+    await act(async () => vi.advanceTimersByTimeAsync(25));
+    expect(result.current.phase).toBe("error");
+    await act(async () => vi.advanceTimersByTimeAsync(6000));
+    expect(save).toHaveBeenLastCalledWith(draft);
+    expect(save).toHaveBeenCalledTimes(3);
+    expect(result.current.phase).toBe("saved");
+    expect(result.current.error).toBe("");
+  });
+
   it("never reports success while every retry still rejects", async () => {
     const save = vi.fn().mockRejectedValue(new Error("Storage unavailable"));
     const { result, rerender } = renderHook(({ value }) => useAutosave(value, save), {

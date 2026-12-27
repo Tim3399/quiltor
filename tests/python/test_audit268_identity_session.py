@@ -402,17 +402,19 @@ class RenderTokenTests(HostedHarness):
             self.request("GET", f"/api/state?world={world}&renderToken={token}")
         self.assertNotIn(token, self.log.text())
 
-    @unittest.expectedFailure
     def test_a_redeemed_token_opens_only_the_read_routes_of_its_world(self) -> None:
         """S268-6: the 90 s session made from a render token can write, delete and export,
         although the render only reads one world."""
         alice = self.login("alice")
         world = self.create_world(alice)
         token = self.issue(alice, world)
-        status, _, _, _ = self.request(
+        # The request that redeems the token is limited already: it has no cookie yet.
+        status, refused, _, _ = self.json_request(
             "POST", f"/api/worlds/delete?renderToken={token}", {"id": world}
         )
-        self.assertEqual(status, 401)
+        self.assertEqual((status, refused["error"]["code"]), (403, "auth.forbidden"))
+        listed = self.json_request("GET", "/api/worlds", cookies={SESSION_COOKIE: alice})[1]
+        self.assertIn(world, [entry["id"] for entry in listed["worlds"]])
 
     def test_capacity_of_the_token_store_is_bounded(self) -> None:
         alice = self.login("alice")
