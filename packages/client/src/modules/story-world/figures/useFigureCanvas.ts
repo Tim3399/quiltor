@@ -129,13 +129,11 @@ export function useFigureCanvas({
     () => presenceByPlace(state.nodes, presence, timeline, activeMomentId),
     [state.nodes, presence, timeline, activeMomentId],
   );
-  // The cards never get the zoom: the surface carries it as CSS variables, written from the
-  // board's own zoom (nodeZoom), so a step of the wheel inside a tier renders neither a card
-  // nor the board (T-372).
-  const derivedNodes = useMemo(
-    () => createFigureFlowNodes(state.nodes, zoomTier),
-    [state.nodes, zoomTier],
-  );
+  // The nodes know neither the zoom nor its tier. The surface carries the zoom as CSS variables,
+  // written from the board's own zoom (nodeZoom), so a step of the wheel inside a tier renders
+  // neither a card nor the board (T-372). The tier reaches the cards through the canvas: a new
+  // tier keeps these nodes, their measured sizes and the edges between them (T-393).
+  const derivedNodes = useMemo(() => createFigureFlowNodes(state.nodes), [state.nodes]);
   // Read only, by the derivedNodes effect below.
   const nodeContextRef = useLatest({ timeline, activeMomentId, guestsByPlace });
   const [nodes, setFlowNodes] = useState<FigureFlowNode[]>(() =>

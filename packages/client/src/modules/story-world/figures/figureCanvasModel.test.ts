@@ -30,15 +30,14 @@ const state: FigureState = {
 };
 
 describe("figure canvas model", () => {
-  it("keeps node persistence flags and semantic LOD in the flow projection", () => {
-    const nodes = createFigureFlowNodes(state.nodes, "overview");
+  it("keeps node persistence flags in the flow projection", () => {
+    const nodes = createFigureFlowNodes(state.nodes);
 
     expect(nodes.map((node) => node.position)).toEqual([
       { x: 0, y: 0 },
       { x: 300, y: 0 },
       { x: 150, y: 240 },
     ]);
-    expect(nodes[0].data).toMatchObject({ zoomTier: "overview" });
     expect(nodes[1].draggable).toBe(false);
 
     const withGuests = applyFigureNodeContext(
@@ -120,23 +119,17 @@ describe("belongsOnFigureBoard", () => {
   };
 
   it("stacks a favourite above ordinary elements, whatever order they were made in", () => {
-    const nodes = createFigureFlowNodes(
-      [
-        { id: "fav", x: 0, y: 0, name: "Libelle", type: "ort", important: true },
-        { id: "later", x: 0, y: 0, name: "Später", type: "ort" },
-      ],
-      "overview",
-    );
+    const nodes = createFigureFlowNodes([
+      { id: "fav", x: 0, y: 0, name: "Libelle", type: "ort", important: true },
+      { id: "later", x: 0, y: 0, name: "Später", type: "ort" },
+    ]);
 
     expect(nodes.map((node) => node.zIndex)).toEqual([4, 0]);
   });
 
   it("leaves a map out, because it is the sheet and not an element of the world", () => {
     expect(belongsOnFigureBoard(world.nodes[2])).toBe(false);
-    expect(createFigureFlowNodes(world.nodes, "detail").map((node) => node.id)).toEqual([
-      "mara",
-      "hafen",
-    ]);
+    expect(createFigureFlowNodes(world.nodes).map((node) => node.id)).toEqual(["mara", "hafen"]);
   });
 
   it("leaves an ordinary place standing", () => {
@@ -144,7 +137,7 @@ describe("belongsOnFigureBoard", () => {
   });
 
   it("changes nothing in the document -- the filtering happens when drawing", () => {
-    createFigureFlowNodes(world.nodes, "detail");
+    createFigureFlowNodes(world.nodes);
 
     expect(world.nodes).toHaveLength(3);
   });

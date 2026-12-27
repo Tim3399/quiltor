@@ -86,7 +86,6 @@ const node: FigureFlowNode = {
     figure: { id: "ada", x: 0, y: 0, name: "Ada", type: "person" },
     deceased: false,
     guests: [],
-    zoomTier: "detail",
   },
 };
 

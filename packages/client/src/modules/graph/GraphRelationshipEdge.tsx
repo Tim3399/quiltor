@@ -11,6 +11,7 @@ import {
 import { Clock3, GitFork } from "lucide-react";
 import {
   type CSSProperties,
+  memo,
   type ReactNode,
   useLayoutEffect,
   useRef,
@@ -433,7 +434,39 @@ function InteractiveGraphEdgeLabel({
   );
 }
 
-export function GraphRelationshipEdge({
+/**
+ * Whether an edge draws the same. Where its label is placed, the edge draws the route of that
+ * placement (`data.pathData`) and not the ends React Flow hands it. When cards change their size,
+ * React Flow moves the ends first and the placement follows a commit later, so without this every
+ * edge of the board was drawn twice, the first time as it already stood there (T-393).
+ */
+export function graphRelationshipEdgePropsEqual(
+  previous: EdgeProps<GraphRelationshipFlowEdge>,
+  next: EdgeProps<GraphRelationshipFlowEdge>,
+): boolean {
+  const drawsPlacedRoute = Boolean(next.data?.pathData && next.data.labelPlacement);
+  return (
+    previous.id === next.id &&
+    previous.data === next.data &&
+    previous.selected === next.selected &&
+    previous.label === next.label &&
+    previous.style === next.style &&
+    previous.labelStyle === next.labelStyle &&
+    previous.labelBgStyle === next.labelBgStyle &&
+    previous.markerStart === next.markerStart &&
+    previous.markerEnd === next.markerEnd &&
+    previous.interactionWidth === next.interactionWidth &&
+    (drawsPlacedRoute ||
+      (previous.sourceX === next.sourceX &&
+        previous.sourceY === next.sourceY &&
+        previous.targetX === next.targetX &&
+        previous.targetY === next.targetY &&
+        previous.sourcePosition === next.sourcePosition &&
+        previous.targetPosition === next.targetPosition))
+  );
+}
+
+export const GraphRelationshipEdge = memo(function GraphRelationshipEdge({
   id,
   sourceX,
   sourceY,
@@ -543,7 +576,7 @@ export function GraphRelationshipEdge({
       )}
     </>
   );
-}
+}, graphRelationshipEdgePropsEqual);
 
 export const graphRelationshipEdgeTypes = {
   [GRAPH_RELATIONSHIP_EDGE_TYPE]: GraphRelationshipEdge,

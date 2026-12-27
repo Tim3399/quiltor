@@ -1,11 +1,12 @@
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { type ButtonHTMLAttributes, type ReactNode, useState } from "react";
+import { type ButtonHTMLAttributes, type ReactNode, useContext, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "../../../design";
 import { I18nProvider } from "../../../i18n";
 import type { Manuscript } from "../../manuscript";
 import type { FigureState } from "../model";
+import { StoryNodeZoomTier } from "../StoryNodeCard";
 import { FigureWorkspace } from "./FigureWorkspace";
 
 // The edges the board handed to React Flow last, to see whether a zoom step built them anew.
@@ -30,7 +31,7 @@ vi.mock("@xyflow/react", async (importOriginal) => ({
     connectionLineType?: string;
     defaultEdgeOptions?: { type?: string };
     edges: Array<{ id: string; data?: { kind?: string } }>;
-    nodes: Array<{ id: string; data: { deceased: boolean; zoomTier: string } }>;
+    nodes: Array<{ id: string; data: { deceased: boolean } }>;
     nodesConnectable: boolean;
     children?: ReactNode;
     onConnect: (connection: {
@@ -45,6 +46,7 @@ vi.mock("@xyflow/react", async (importOriginal) => ({
     onPaneClick?: () => void;
   }) => {
     renderedEdges.current = edges;
+    const zoomTier = useContext(StoryNodeZoomTier);
     return (
       <div
         data-testid="figure-flow"
@@ -54,7 +56,7 @@ vi.mock("@xyflow/react", async (importOriginal) => ({
         {nodes.map((node) => (
           <div key={node.id}>
             <output aria-label={`Kontext ${node.id}`}>
-              {String(node.data.deceased)}:{node.data.zoomTier}
+              {String(node.data.deceased)}:{zoomTier}
             </output>
             <button type="button" onClick={() => onNodeClick(null, node)}>
               Testauswahl {node.id}
@@ -536,7 +538,7 @@ describe("FigureWorkspace relationships", () => {
     );
   });
 
-  it("preserves timeline context when semantic zoom reprojects the nodes", () => {
+  it("preserves timeline context when the zoom tier changes", () => {
     const state: FigureState = {
       nodes: [{ id: "a", x: 0, y: 0, name: "Ada", type: "person", diedMomentId: "t1" }],
       edges: [],

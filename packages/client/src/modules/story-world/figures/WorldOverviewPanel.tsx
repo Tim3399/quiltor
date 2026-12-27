@@ -1,5 +1,5 @@
 import { Boxes, Building2, Lightbulb, MapPin, PawPrint, Users } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import {
   Button,
   CollapsibleGroup,
@@ -48,8 +48,11 @@ export interface WorldOverviewPanelProps {
  * The canvas answers how things relate, the inspector answers what one of them is. This
  * panel answers the question neither of them can while the surface is large: what is in
  * here at all, and where do I find it without hunting across the board.
+ *
+ * Memoised: it stands beside a canvas that renders on its own for every card it measures or
+ * drags, and none of that changes the list (T-393).
  */
-export function WorldOverviewPanel({
+export const WorldOverviewPanel = memo(function WorldOverviewPanel({
   state,
   worldId,
   selectedId,
@@ -138,4 +141,4 @@ export function WorldOverviewPanel({
       </footer>
     </SidePanel>
   );
-}
+});

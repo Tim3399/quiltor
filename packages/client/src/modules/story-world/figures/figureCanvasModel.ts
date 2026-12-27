@@ -21,7 +21,6 @@ import {
   relationshipHandles,
   resolveRelationship,
   resolveRelationshipOverview,
-  type SemanticZoomTier,
 } from "./relationships";
 
 const EMPTY_NODES: FigureNode[] = [];
@@ -49,10 +48,7 @@ export function countBoardElements(nodes: readonly FigureNode[]): number {
   return nodes.filter(belongsOnFigureBoard).length;
 }
 
-export function createFigureFlowNodes(
-  figures: FigureNode[],
-  zoomTier: SemanticZoomTier,
-): FigureFlowNode[] {
+export function createFigureFlowNodes(figures: FigureNode[]): FigureFlowNode[] {
   return figures.filter(belongsOnFigureBoard).map((figure) => ({
     id: figure.id,
     type: "story",
@@ -66,7 +62,6 @@ export function createFigureFlowNodes(
       figure,
       deceased: false,
       guests: EMPTY_NODES,
-      zoomTier,
     },
   }));
 }
