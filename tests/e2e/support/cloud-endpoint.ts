@@ -1,15 +1,5 @@
-import { type ChildProcess, spawn } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  freePort,
-  isolatedEnvironment,
-  pythonCommand,
-  ROOT,
-  terminate,
-  waitFor,
-} from "./python-process";
+import { freePort, PythonProcesses, ROOT } from "./python-process";
 
 /**
  * A real sync setup for the product suite, with nothing on the wire stubbed (T-164, D-87).
@@ -37,8 +27,7 @@ export interface CloudEndpoint {
 }
 
 export async function startCloudEndpoint(): Promise<CloudEndpoint> {
-  const [python, prefix] = pythonCommand();
-  const scratch = mkdtempSync(join(tmpdir(), "quiltor-e2e-cloud-"));
+  const processes = new PythonProcesses("quiltor-e2e-cloud-", "quiltor");
   const [issuerPort, endpointPort, quiltorPort] = await Promise.all([
     freePort(),
     freePort(),
@@ -46,60 +35,39 @@ export async function startCloudEndpoint(): Promise<CloudEndpoint> {
   ]);
   const issuerUrl = `http://127.0.0.1:${issuerPort}`;
   const endpointUrl = `http://127.0.0.1:${endpointPort}`;
-  const children: ChildProcess[] = [];
-  const logs: string[] = [];
-  const launch = (name: string, args: string[], environment: Record<string, string>) => {
-    const child = spawn(python, [...prefix, ...args], {
-      cwd: ROOT,
-      // In memory: the sign-in must not reach the machine's real credential store.
-      env: {
-        ...isolatedEnvironment(join(scratch, "quiltor")),
-        PYTHONUNBUFFERED: "1",
-        ...environment,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const collect = (chunk: Buffer) => logs.push(`[${name}] ${chunk.toString()}`);
-    child.stdout?.on("data", collect);
-    child.stderr?.on("data", collect);
-    children.push(child);
-    return child;
-  };
-  const stop = async () => {
-    await Promise.all(children.map(terminate));
-    // As in test-hooks-server.ts: the locks of a dead process are freed a moment late on Windows.
-    rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  };
-  const output = () => logs.join("").slice(-4000);
 
   try {
-    const issuer = launch("issuer", ["tests/e2e/support/cloud_issuer.py", String(issuerPort)], {
-      PYTHONPATH: ROOT,
-    });
-    await waitFor(`${issuerUrl}/.well-known/openid-configuration`, issuer, output);
+    await processes.start(
+      "issuer",
+      ["tests/e2e/support/cloud_issuer.py", String(issuerPort)],
+      { PYTHONPATH: ROOT },
+      `${issuerUrl}/.well-known/openid-configuration`,
+    );
 
-    const endpoint = launch(
+    await processes.start(
       "endpoint",
       ["services/backup-server/server.py", "--host", "127.0.0.1", "--port", String(endpointPort)],
       {
-        QUILTOR_BACKUP_ROOT: join(scratch, "endpoint"),
+        QUILTOR_BACKUP_ROOT: join(processes.scratch, "endpoint"),
         QUILTOR_BACKUP_OIDC_ISSUER: issuerUrl,
         QUILTOR_BACKUP_OIDC_CLIENT_ID: "quiltor-backup",
         QUILTOR_BACKUP_OIDC_CLIENT_SECRET: "e2e-secret",
         QUILTOR_BACKUP_PUBLIC_URL: endpointUrl,
         QUILTOR_BACKUP_OIDC_ALLOW_INSECURE_LOOPBACK: "1",
       },
+      `${endpointUrl}/.well-known/oauth-protected-resource`,
     );
-    await waitFor(`${endpointUrl}/.well-known/oauth-protected-resource`, endpoint, output);
 
-    const quiltor = launch("quiltor", ["apps/web/server.py", String(quiltorPort), "--no-open"], {
-      QUILTOR_BACKUP_OIDC_ALLOW_INSECURE_LOOPBACK: "1",
-    });
     const quiltorUrl = `http://127.0.0.1:${quiltorPort}`;
-    await waitFor(`${quiltorUrl}/`, quiltor, output);
-    return { quiltorUrl, endpointUrl, stop };
+    await processes.start(
+      "quiltor",
+      ["apps/web/server.py", String(quiltorPort), "--no-open"],
+      { QUILTOR_BACKUP_OIDC_ALLOW_INSECURE_LOOPBACK: "1" },
+      `${quiltorUrl}/`,
+    );
+    return { quiltorUrl, endpointUrl, stop: processes.stop };
   } catch (error) {
-    await stop();
+    await processes.stop();
     throw error;
   }
 }
