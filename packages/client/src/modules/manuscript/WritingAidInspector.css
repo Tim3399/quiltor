@@ -126,7 +126,8 @@
   min-width: max-content;
   min-height: var(--control-compact);
   flex: 1 0 max-content;
-  padding: 0 var(--space-4);
+  /* The least room: what is left over is shared between the tabs. */
+  padding: 0 var(--space-3);
   overflow: visible;
   border-radius: var(--radius);
   background: var(--transparent);
