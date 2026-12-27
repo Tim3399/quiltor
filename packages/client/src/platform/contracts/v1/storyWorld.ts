@@ -89,30 +89,28 @@ interface FigureNodeWireV1 {
   [key: string]: unknown;
 }
 
-interface RelationshipVersionWireV1 {
-  momentId: string;
-  from?: string;
-  to?: string;
+/** How a relationship is drawn, at an edge and at each of its versions. */
+interface RelationshipLookWireV1 {
   label?: string;
   style?: "solid" | "dashed" | "blood" | "gold";
   lineStyle?: GraphEdgeLineStyle;
   relationshipKind?: GraphRelationshipKind;
   directed?: boolean;
   color?: GraphEdgeColor;
+}
+
+interface RelationshipVersionWireV1 extends RelationshipLookWireV1 {
+  momentId: string;
+  from?: string;
+  to?: string;
   active: boolean;
   [key: string]: unknown;
 }
 
-interface FigureEdgeWireV1 {
+interface FigureEdgeWireV1 extends RelationshipLookWireV1 {
   id: string;
   from: string;
   to: string;
-  label?: string;
-  style?: "solid" | "dashed" | "blood" | "gold";
-  lineStyle?: GraphEdgeLineStyle;
-  relationshipKind?: GraphRelationshipKind;
-  directed?: boolean;
-  color?: GraphEdgeColor;
   fromHandle?: string;
   toHandle?: string;
   active?: boolean;
@@ -200,6 +198,14 @@ function optionalString(record: WireRecord, key: string, path: string): void {
 
 function optionalBoolean(record: WireRecord, key: string, path: string): void {
   optional(record, key, wireBoolean, path);
+}
+
+function validateLook(record: WireRecord, path: string): void {
+  optionalString(record, "label", path);
+  optional(record, "style", oneOf(EDGE_STYLES), path);
+  optional(record, "lineStyle", oneOf(GRAPH_EDGE_LINE_STYLES), path);
+  optional(record, "relationshipKind", oneOf(GRAPH_RELATIONSHIP_KINDS), path);
+  optional(record, "color", oneOf(GRAPH_EDGE_COLORS), path);
 }
 
 function validateProfile(value: unknown, path: string): ProfileWireV1 {
@@ -452,11 +458,7 @@ function storyWorldPayload(value: unknown, path: string): StoryWorldPayloadWireV
     const from = wireString(edge.from, `${edgePath}.from`, { min: 1 });
     const to = wireString(edge.to, `${edgePath}.to`, { min: 1 });
     if (!nodeIds.has(from) || !nodeIds.has(to)) throw new WireContractError(edgePath);
-    optionalString(edge, "label", edgePath);
-    optional(edge, "style", oneOf(EDGE_STYLES), edgePath);
-    optional(edge, "lineStyle", oneOf(GRAPH_EDGE_LINE_STYLES), edgePath);
-    optional(edge, "relationshipKind", oneOf(GRAPH_RELATIONSHIP_KINDS), edgePath);
-    optional(edge, "color", oneOf(GRAPH_EDGE_COLORS), edgePath);
+    validateLook(edge, edgePath);
     for (const key of ["fromHandle", "toHandle"]) optionalString(edge, key, edgePath);
     for (const key of ["directed", "active"]) optionalBoolean(edge, key, edgePath);
     if (edge.versions !== undefined) {
@@ -478,11 +480,7 @@ function storyWorldPayload(value: unknown, path: string): StoryWorldPayloadWireV
             if (!nodeIds.has(endpoint)) throw new WireContractError(`${versionPath}.${key}`);
           }
         }
-        optionalString(version, "label", versionPath);
-        optional(version, "style", oneOf(EDGE_STYLES), versionPath);
-        optional(version, "lineStyle", oneOf(GRAPH_EDGE_LINE_STYLES), versionPath);
-        optional(version, "relationshipKind", oneOf(GRAPH_RELATIONSHIP_KINDS), versionPath);
-        optional(version, "color", oneOf(GRAPH_EDGE_COLORS), versionPath);
+        validateLook(version, versionPath);
         optionalBoolean(version, "directed", versionPath);
         wireBoolean(version.active, `${versionPath}.active`);
       }
