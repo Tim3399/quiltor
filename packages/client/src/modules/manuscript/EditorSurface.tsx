@@ -77,6 +77,9 @@ interface EditorSurfaceProps {
   onHistoryRetry: () => void;
   previousChapter?: ChapterTurnTarget;
   nextChapter?: ChapterTurnTarget;
+  /** The chapter whose title field takes the focus as soon as it shows: a new one. */
+  titleFocusChapterId?: string;
+  onTitleFocused?: () => void;
   onCreateChapter: () => void;
   onNavigateChapter: (id: string) => void;
   onUpdateTitle: (title: string) => void;
@@ -129,6 +132,8 @@ export function EditorSurface({
   onHistoryRetry,
   previousChapter,
   nextChapter,
+  titleFocusChapterId,
+  onTitleFocused,
   onCreateChapter,
   onNavigateChapter,
   onUpdateTitle,
@@ -258,6 +263,12 @@ export function EditorSurface({
   }, [cancelPendingTitleSelection, currentChapterId]);
 
   useEffect(() => cancelPendingTitleSelection, [cancelPendingTitleSelection]);
+
+  useEffect(() => {
+    if (!titleFocusChapterId || titleFocusChapterId !== currentChapterId || historyOpen) return;
+    titleRef.current?.focus();
+    onTitleFocused?.();
+  }, [currentChapterId, historyOpen, onTitleFocused, titleFocusChapterId]);
 
   useEffect(() => {
     if (!currentChapterId) return;

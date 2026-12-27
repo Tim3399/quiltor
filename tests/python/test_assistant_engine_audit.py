@@ -114,6 +114,11 @@ class EngineInTheAuditTests(unittest.TestCase):
         self.assertEqual(self.logger.records[-1]["engine"], WEBLLM)
         self.assertEqual(self.logger.records[-1]["error"], "model gone")
 
+    def test_a_failed_job_keeps_the_id_of_its_interaction(self):
+        failed = self._run(SERVER, fail=True)
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["interactionId"], "interaction-1")
+
 
 class InteractionEngineColumnTests(unittest.TestCase):
     def test_a_recorded_interaction_reads_back_its_engine(self):

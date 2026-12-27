@@ -13,6 +13,9 @@ versioned schema or reference, and the fixtures that pin its behaviour.
 - `writing-data/`: the release manifest of the prebuilt writing-assistance dictionary.
 - `semantics/`: schemas for cross-runtime golden semantic fixtures.
 - `fixtures/`: canonical examples consumed by every implementation.
+- `quality/`: schemas of the registers the quality checks compare with the code,
+  [`platform-branches.json`](platform-branches.json) and
+  [`design-exceptions.json`](design-exceptions.json).
 
 Run `node tools/quality/check_contracts.mjs` after changing a contract. The
 checker uses only the Node standard library and verifies the registry, canonical

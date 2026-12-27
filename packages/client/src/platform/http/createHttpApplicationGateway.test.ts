@@ -14,7 +14,7 @@ const platform: PlatformGateway = {
     keys: () => [],
   },
   clipboard: { writeText: async () => undefined },
-  externalNavigation: { open: () => undefined },
+  externalNavigation: { open: async () => true },
   files: { save: async () => ({ status: "saved" }) },
   session: { openCode: async () => null, reopensInPlace: () => false },
 };

@@ -19,7 +19,8 @@ from quiltor.domain.story_world.knowledge import KnowledgeChunk, build_knowledge
 #: What a run reads beside the chapters. The engine is its kind and provider; a browser names its
 #: model beside it.
 _READ = ("mode", "question", "language", "engine", "engineModel", "figures", "worldRevision")
-_TEXT_KINDS = frozenset({"chapter", "chapter-note"})
+#: The chunks that carry manuscript text; the others tell of the world.
+MANUSCRIPT_KINDS = frozenset({"chapter", "chapter-note"})
 
 
 def _digest(value: object) -> str:
@@ -108,7 +109,9 @@ class KeptParts:
         self._parts[key] = {
             "key": key,
             "result": result,
-            "sent": [[chunk.id, len(chunk.text)] for chunk in sent if chunk.kind in _TEXT_KINDS],
+            "sent": [
+                [chunk.id, len(chunk.text)] for chunk in sent if chunk.kind in MANUSCRIPT_KINDS
+            ],
             "world": world,
             "ahead": ahead,
         }

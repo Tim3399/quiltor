@@ -12,7 +12,7 @@ declare global {
   }
 }
 
-function bridge(): NativeBridgeV1 | null {
+export function desktopBridge(): NativeBridgeV1 | null {
   const candidate = globalThis.window.pywebview?.api;
   return candidate && typeof candidate.invoke === "function" ? (candidate as NativeBridgeV1) : null;
 }
@@ -30,7 +30,7 @@ function base64(blob: Blob): Promise<string> {
 export function desktopFileGateway(
   createRequestId: () => string = nextNativeRequestId,
 ): FileGateway | null {
-  const nativeBridge = bridge();
+  const nativeBridge = desktopBridge();
   if (!nativeBridge) return null;
   return {
     async save(name, content): Promise<SaveFileResult> {

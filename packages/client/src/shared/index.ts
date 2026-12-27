@@ -32,12 +32,13 @@ export { relativeTime } from "./relativeTime";
 export type { SavePhase } from "./save";
 export { shortcut } from "./shortcut";
 export type { Theme, ThemePreference } from "./theme";
-export type {
-  TextSearchTarget,
-  ViewportMode,
-  Workspace,
-  WorkspaceLayout,
-  WorkspaceTarget,
+export {
+  currentViewportMode,
+  type TextSearchTarget,
+  type ViewportMode,
+  type Workspace,
+  type WorkspaceLayout,
+  type WorkspaceTarget,
 } from "./workspace";
 export type { NoteReference, WorldReferenceTarget } from "./worldReference";
 export {

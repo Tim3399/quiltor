@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quiltor.app/contracts/quality/design-exceptions/v1.schema.json",
+  "title": "Design exception register v1",
+  "description": "Every place product code builds its own dialog, menu, overlay, portal or styled surface instead of a design-system component, with the reason and what is to happen. tools/quality/check_design_system_debt.mjs compares it with the code.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "baseline", "entries"],
+  "properties": {
+    "version": { "const": 1 },
+    "baseline": {
+      "description": "Number of entries per kind. Both more and fewer entries than this fail the check.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["role", "anchor-button", "inline-style", "portal", "fixed-overlay"],
+      "properties": {
+        "role": { "$ref": "#/$defs/total" },
+        "anchor-button": { "$ref": "#/$defs/total" },
+        "inline-style": { "$ref": "#/$defs/total" },
+        "portal": { "$ref": "#/$defs/total" },
+        "fixed-overlay": { "$ref": "#/$defs/total" }
+      }
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "symbol", "kind", "pattern", "count", "reason", "decision"],
+        "properties": {
+          "file": { "type": "string", "pattern": "^packages/client/src/[^\\\\]+$" },
+          "symbol": {
+            "description": "Qualified component or function name; for CSS the full selector chain.",
+            "type": "string",
+            "minLength": 1
+          },
+          "kind": { "enum": ["role", "anchor-button", "inline-style", "portal", "fixed-overlay"] },
+          "pattern": { "type": "string", "minLength": 1 },
+          "count": { "type": "integer", "minimum": 1 },
+          "reason": { "type": "string", "minLength": 10 },
+          "decision": {
+            "enum": ["use-existing-later", "new-shared-component", "custom-by-design"]
+          },
+          "task": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "total": { "type": "integer", "minimum": 0 }
+  }
+}
