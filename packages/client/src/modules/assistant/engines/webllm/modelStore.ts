@@ -22,7 +22,7 @@ export type ModelState =
   /** The author has it removed; a download asked for meanwhile has its own phase (F-676s4-2). */
   | { phase: "removing" }
   /**
-   * `onDevice`: it was the load of a model that lies there, which may be tried again.
+   * `onDevice`: the model lies there, so its load may be tried again.
    * `failed`: what did, where it was no load: the removal, or the question whether the model is there.
    */
   | { phase: "error"; message: string; onDevice?: boolean; failed?: "removal" | "question" };
@@ -55,6 +55,12 @@ export const DOWNLOAD_SILENCE_MS = 20 * 60_000;
  * later load waits for it. Placeholder, not measured.
  */
 export const REMOVE_LIMIT_MS = 60_000;
+
+/**
+ * How long the cache may take to say what a failed removal has left. Without an answer the model
+ * counts as not there until the next question. Placeholder, not measured.
+ */
+export const LEFT_LIMIT_MS = 5_000;
 
 /** Why a load ends that the author's removal of the model overtook. */
 const REMOVED = "model not loaded";
@@ -316,37 +322,38 @@ export function createModelStore(
           // A load that failed or was ended has nothing to unload.
         }
         let after: ModelState = { phase: "absent" };
+        let late: Promise<unknown> | undefined;
+        const never = new AbortController().signal;
         try {
           const deletion = runtime.remove().then(() => true);
-          const deleted = await within(
-            () => deletion,
-            REMOVE_LIMIT_MS,
-            false,
-            new AbortController().signal,
-          );
+          const deleted = await within(() => deletion, REMOVE_LIMIT_MS, false, never);
           if (!deleted) {
             after = { phase: "error", message: REMOVE_SILENT, failed: "removal" };
-            // It may still end. Then the model is gone, unless a load or another removal began.
-            const given = moves;
-            const gone = () => {
-              if (loading || given !== moves) return;
-              moves += 1;
-              set({ phase: "absent" });
-            };
-            void deletion.then(gone, () => {});
+            late = deletion;
           }
         } catch (error) {
           after = { phase: "error", message: message(error), failed: "removal" };
         }
+        const given = moves;
+        // What a failed removal has left decides whether the model can still be asked. Known before
+        // the phase ends, or the drawer would name a next step for a moment (F-676s5-2, F-676s6-1).
+        if (after.phase === "error" && !loading) {
+          const left = within(() => runtime.isCached(), LEFT_LIMIT_MS, false, never);
+          if (await left.catch(() => false)) after = { ...after, onDevice: true };
+        }
         removing = null;
         // A download that waited for this has the phase already.
         if (!loading) set(after);
+        // One that was given up may still end. Then the model is gone, unless a load or another
+        // removal began.
+        const gone = () => {
+          if (loading || given !== moves) return;
+          moves += 1;
+          set({ phase: "absent" });
+        };
+        void late?.then(gone, () => {});
       });
       set({ phase: "removing" });
-      // What a failed removal has left decides whether the model can still be asked (F-676s5-2).
-      void removing.then(() => {
-        if (state.phase === "error") void refresh();
-      });
       return removing;
     },
   };
