@@ -287,10 +287,8 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
           isNoteCard ? t("storyboardNotePlaceholder") : t("storyboardNodeNotePlaceholder")
         }
         size="compact"
-        // On a reference or storyboard card the note is still a note, not a single line:
-        // the card is 210px tall and resizable, so the text fills what is there. A fixed
-        // row count left the rest of the card empty and forced scrolling inside the field
-        // while space sat next to it.
+        // On a reference or storyboard card the note is still a note, not a single line: the
+        // text takes whatever height the card has, rather than a fixed row count.
         fill
         labelHidden
         fieldClassName="storyboard-node-note-field nodrag nopan"

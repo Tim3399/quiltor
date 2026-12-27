@@ -212,7 +212,6 @@ export function ChapterTree({
                name does not know the gaps the eye sees. */
             spokenLabel={[String(position), title, words, storyTime].filter(Boolean).join(" ")}
             words={shortWords || words}
-            hasTarget={Boolean(chapter.wordTarget)}
             storyTime={storyTime}
             inBook={inBook}
             dragDrop={dragDrop}
