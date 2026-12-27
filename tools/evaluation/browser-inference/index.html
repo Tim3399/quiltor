@@ -245,7 +245,9 @@
               completions: {
                 create: async (request) => {
                   void Promise.resolve().then(() => busy(grammarMs));
-                  const tokens = window.QUILTOR_PROMPT.variants.base.promptTokens + 11;
+                  // Exported without the tokenizer, the count is not known (T-304).
+                  const counted = window.QUILTOR_PROMPT.variants.base.promptTokens;
+                  const tokens = counted === null ? "unbekannt" : counted + 11;
                   if (FAKE_ENGINE === "context-error" || tokens > chatOptions.context_window_size)
                     throw new ContextWindowSizeExceededError(tokens, chatOptions.context_window_size);
                   throw new Error(`unknown fake-engine ${FAKE_ENGINE}`);

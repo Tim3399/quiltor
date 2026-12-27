@@ -78,14 +78,19 @@ class CompressedFiles:
         self.held = 0
 
     def representation(
-        self, path: Path, accept: str, holds: Callable[[str, float], bool] = lambda _t, _m: False
+        self,
+        path: Path,
+        accept: str,
+        holds: Callable[[str, float], bool] = lambda _t, _m: False,
+        salt: str = "",
     ) -> Representation:
         """What to send for `path`; `holds` says whether the client has that tag already.
 
         A file is read when it is seen for the first time (its tag, in pieces) and when its
         copy is made; not to answer "not modified". The gzip tag starts with the coding
         instead of ending in it: Caddy's `encode` strips a trailing `-gzip"` from
-        `If-None-Match`. Raises OSError as stat does.
+        `If-None-Match`. `salt` goes into the tag, for headers that change without the file.
+        Raises OSError as stat does.
         """
         status = path.stat()
         # A file system without file numbers answers 0; then the name has to do.
@@ -93,13 +98,13 @@ class CompressedFiles:
         entry = self._entry(key, status, path)
         modified = status.st_mtime
         if status.st_size >= MIN_BYTES and wants_gzip(accept):
-            etag = f'"gzip-{entry.digest}"'
+            etag = f'"gzip-{entry.digest}{salt}"'
             if holds(etag, modified):
                 return Representation(etag, "gzip", modified, unchanged=True)
             body = self._copy(key, entry)
             if body is not None:
                 return Representation(etag, "gzip", modified, body=body)
-        etag = f'"{entry.digest}"'
+        etag = f'"{entry.digest}{salt}"'
         return Representation(etag, "", modified, unchanged=holds(etag, modified))
 
     def _current(self, key: tuple[int, int], stamp: tuple[int, int]) -> _Entry | None:
