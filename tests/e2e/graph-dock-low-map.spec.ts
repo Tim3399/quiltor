@@ -203,12 +203,20 @@ test.describe("The dock on the other boards of a phone lying on its side", () =>
 });
 
 test.describe("The map-edge hint on an upright phone", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
   test("stands above the dock and leaves all five buttons free", async ({ page }) => {
     const world = await openBoard(page, "Orte");
     const city = world.text("el.nordhafen.name");
-    await page.getByRole("button", { name: `${city} öffnen`, exact: true }).tap();
+    // A marker of the overview has no commands: nearer to it until its card offers to open it.
+    const node = page.locator('.react-flow__node[data-id="nordhafen"]');
+    const open = page.getByRole("button", { name: `${city} öffnen`, exact: true });
+    for (let step = 0; step < 20 && !(await open.isVisible()); step += 1) {
+      await node.hover();
+      await page.mouse.wheel(0, -200);
+      await page.waitForTimeout(300);
+    }
+    await open.click();
     await expect(page.locator(".place-level-trail")).toContainText(city);
     await page.waitForTimeout(500);
     const hint = page.locator(".place-map-edge-hint");
