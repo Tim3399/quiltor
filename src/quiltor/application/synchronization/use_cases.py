@@ -555,6 +555,19 @@ class SynchronizationUseCases:
             response["warnings"] = warnings
         return response
 
+    def _head_snapshot(
+        self, context: WorldBackupContext, head: dict[str, Any], authorization: BackupAuthorization
+    ) -> tuple[str, dict[str, Any]]:
+        """The id and the manifest of the snapshot the server's head names."""
+        snapshot_id = head.get("snapshotId")
+        if not isinstance(snapshot_id, str):
+            raise SyncConflict(params={"head": head, "reason": "remote_empty"})
+        snapshots = self._remote.snapshots(context, authorization)
+        entry = next((item for item in snapshots if item.get("id") == snapshot_id), None)
+        if entry is None:
+            raise SyncGatewayFailure("sync.snapshot_unavailable", status=502)
+        return snapshot_id, entry
+
     def _pull(
         self,
         context: WorldBackupContext,
@@ -569,13 +582,7 @@ class SynchronizationUseCases:
         clean: bool = False,
     ) -> dict[str, Any]:
         """`clean`: this device had no change of its own, so nothing older comes back."""
-        snapshot_id = head.get("snapshotId")
-        if not isinstance(snapshot_id, str):
-            raise SyncConflict(params={"head": head, "reason": "remote_empty"})
-        snapshots = self._remote.snapshots(context, authorization)
-        entry = next((item for item in snapshots if item.get("id") == snapshot_id), None)
-        if entry is None:
-            raise SyncGatewayFailure("sync.snapshot_unavailable", status=502)
+        snapshot_id, entry = self._head_snapshot(context, head, authorization)
         _documents, cached_blobs, target_fingerprint = self._validated_remote_documents(
             context, entry, authorization
         )
@@ -749,13 +756,7 @@ class SynchronizationUseCases:
         authorization: BackupAuthorization,
     ) -> dict[str, Any]:
         _account, _account_id, head = self._remote_context(context, authorization, owner_sub)
-        snapshot_id = head.get("snapshotId")
-        if not isinstance(snapshot_id, str):
-            raise SyncConflict(params={"head": head, "reason": "remote_empty"})
-        snapshots = self._remote.snapshots(context, authorization)
-        entry = next((item for item in snapshots if item.get("id") == snapshot_id), None)
-        if entry is None:
-            raise SyncGatewayFailure("sync.snapshot_unavailable", status=502)
+        snapshot_id, entry = self._head_snapshot(context, head, authorization)
         documents, _cached, _target = self._validated_remote_documents(
             context, entry, authorization
         )
