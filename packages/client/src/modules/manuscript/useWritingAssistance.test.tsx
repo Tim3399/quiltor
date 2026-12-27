@@ -172,8 +172,9 @@ describe("useWritingAssistance", () => {
         ["?bookRender=1", 0],
         ["", 1],
       ] as const) {
+        vi.clearAllMocks();
         window.history.replaceState(null, "", `/${search}`);
-        renderHook(
+        const { unmount } = renderHook(
           () =>
             useWritingAssistance({
               selectionKey: "a",
@@ -188,8 +189,12 @@ describe("useWritingAssistance", () => {
             }),
           { wrapper },
         );
+        // The status has to be there before the pause can start: React runs the effect that
+        // waits only when `act` ends.
+        await act(async () => {});
         await act(async () => vi.advanceTimersByTimeAsync(1000));
         expect(assistance.checkGrammar).toHaveBeenCalledTimes(calls);
+        unmount();
       }
     } finally {
       window.history.replaceState(null, "", "/");
