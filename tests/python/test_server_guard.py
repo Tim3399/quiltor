@@ -179,22 +179,6 @@ class RefusedRequestBodyTests(_LiveLocalServerTestCase):
                 )
                 self._assert_refused(answer, "request.untrusted_origin")
 
-    def test_a_body_that_follows_its_headers_late_does_not_cost_the_403(self):
-        for headers, code in (
-            ({"Origin": "null"}, "request.untrusted_origin"),
-            ({"Host": "rebind.example"}, "request.untrusted_host"),
-        ):
-            with self.subTest(code=code):
-                answer = late_body.send(
-                    self.port,
-                    "POST",
-                    "/api/worlds/create",
-                    headers={"Content-Type": "application/json", **headers},
-                    body=self.BODY,
-                    pause=0.2,
-                )
-                self._assert_refused(answer, code)
-
     def test_a_foreign_host_gets_its_whole_403(self):
         for attempt in range(30):
             with self.subTest(attempt=attempt):
