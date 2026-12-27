@@ -9,19 +9,12 @@ const sourceRoot = join(process.cwd(), "packages/client/src");
 // These messages are filled outside of `t`, and only with a number or a text of Quiltor's own. A
 // name, title or word of the author goes through `t`: `.replace` reads `$&` in it (T-677).
 const filledWithoutTheAuthorsWords = [
-  "agentTraceSteps",
   "contextNChaptersForced",
   "deleteKind",
-  "grammarIssueCount",
   "grammarJavaMissing",
-  "importDiagramDescription",
   "installingAssistant",
   "installingAssistantStep",
   "installingAssistantStepPending",
-  "nProposals",
-  "orphanedMentionsRemoved",
-  "sourcesIndexed",
-  "unitsNoScale",
 ];
 // Fills in the author's words with a function in one pass, for the same reason `t` does.
 const filledByAFunction = "SCOPES[item.scope]";

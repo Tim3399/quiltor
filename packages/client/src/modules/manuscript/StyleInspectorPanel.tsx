@@ -124,7 +124,7 @@ export function StyleInspectorPanel({
           : checking || !style.checked
             ? ""
             : issues.length
-              ? t("grammarIssueCount").replace("{count}", String(issues.length))
+              ? t("grammarIssueCount", { count: issues.length })
               : t("styleNothingFound")
       }
     >

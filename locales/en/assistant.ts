@@ -15,7 +15,7 @@ export const assistant = {
   assistantEngineSuggestionsOnly: "{engine} · suggestions only",
   newChat: "New chat",
   closeAssistant: "Close assistant",
-  sourcesIndexed: "{n} sources indexed",
+  sourcesIndexed: "{n} {n|source|sources} indexed",
   sourcesScopeDescription:
     "World, manuscript, profiles, relationships, timeline, and Storyboard planning",
   localModelUnavailable: "Local model unreachable",
@@ -72,7 +72,7 @@ export const assistant = {
     "The request failed. Try again. If that does not help, reload the page.",
   pickChaptersIndividually: "Select chapters individually",
   readAllChaptersInParts: "Read all chapters in parts",
-  nProposals: "{n} proposals",
+  nProposals: "{n} {n|proposal|proposals}",
   applyAll: "Apply all",
   packageOnlyTogetherHelp:
     "This proposal belongs to an atomic package and can only be applied together with the others.",
@@ -144,7 +144,7 @@ export const assistant = {
   proposalPlace: "Place",
   proposalMoment: "Moment",
   proposalDirected: "Directed relationship",
-  agentTraceSteps: "Trace ({n} steps)",
+  agentTraceSteps: "Trace ({n} {n|step|steps})",
   processingChapterGroups: "Reading chapters …",
   assistantSearchingWorld: "Searching your world …",
   contextNChaptersForced: "Context: chapter selection ({n})",
@@ -193,9 +193,9 @@ export const assistant = {
   proposalsPreparedMany:
     "{n} related changes prepared as a reviewable proposal. Nothing has been applied yet.",
   auditFoundIssues:
-    "Structurally fully checked: {relationships} relationships with {relationshipStates} timed states, {elements} elements, {timelineMoments} moments, and {presenceEntries} presence entries. Found: {items}. Nothing was changed.",
+    "Structurally fully checked: {relationships} {relationships|relationship|relationships} with {relationshipStates} {relationshipStates|timed state|timed states}, {elements} {elements|element|elements}, {timelineMoments} {timelineMoments|moment|moments}, and {presenceEntries} {presenceEntries|presence entry|presence entries}. Found: {items}. Nothing was changed.",
   auditNoIssues:
-    "Structurally fully checked: {relationships} relationships with {relationshipStates} timed states, {elements} elements, {timelineMoments} moments, and {presenceEntries} presence entries. No technical contradictions found. Whether direction and labelling fit the story is not checked by this; that requires evaluating concrete manuscript passages as evidence.",
+    "Structurally fully checked: {relationships} {relationships|relationship|relationships} with {relationshipStates} {relationshipStates|timed state|timed states}, {elements} {elements|element|elements}, {timelineMoments} {timelineMoments|moment|moments}, and {presenceEntries} {presenceEntries|presence entry|presence entries}. No technical contradictions found. Whether direction and labelling fit the story is not checked by this; that requires evaluating concrete manuscript passages as evidence.",
   issueMissingEndpoint: "Relationship {id} has a missing endpoint",
   issueDuplicateRelationship: "Relationship {id} is structurally duplicated",
   issueMissingMoment: "Relationship {id} references a missing moment {momentId}",
@@ -219,7 +219,7 @@ export const assistant = {
     "Chapters processed: {chapters}. Prepared 1 proposal. Each proposal can be reviewed and applied individually.",
   chapterGroupLabel: "Reading: {titles}",
   chapterGroupPartLabel: "Reading: {titles}. Part {part} of about {parts}",
-  chapterPartsDone: "{done} of about {total} parts done",
+  chapterPartsDone: "{done} of about {total} {total|part|parts} done",
   batchSummaryPartial:
     "{proposals} proposals prepared, but not everything was read. What is missing is in the note. Each proposal can be reviewed and applied individually.",
   batchSummaryPartialOne:

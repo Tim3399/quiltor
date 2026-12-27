@@ -22,7 +22,7 @@ export const manuscriptExport = {
   manuscriptExportManuscriptWords: "Manuscript words",
   manuscriptExportExportedWords: "Exported words",
   manuscriptExportCountsHelp: "Word counts cover chapter body text and exclude headings.",
-  manuscriptExportChapterWords: "{count} words",
+  manuscriptExportChapterWords: "{count} {count|word|words}",
   manuscriptExportWarnings: "Review before download",
   manuscriptExportWarningsHelp:
     "These contents remain in the project but are not included in the DOCX file.",

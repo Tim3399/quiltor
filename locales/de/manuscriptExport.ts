@@ -22,7 +22,7 @@ export const manuscriptExport = {
   manuscriptExportManuscriptWords: "Wörter im Manuskript",
   manuscriptExportExportedWords: "Exportierte Wörter",
   manuscriptExportCountsHelp: "Wortzahlen beziehen sich auf den Kapiteltext ohne Überschriften.",
-  manuscriptExportChapterWords: "{count} Wörter",
+  manuscriptExportChapterWords: "{count} {count|Wort|Wörter}",
   manuscriptExportWarnings: "Vor dem Download prüfen",
   manuscriptExportWarningsHelp:
     "Diese Inhalte bleiben im Projekt, werden aber nicht in die DOCX-Datei übernommen.",

@@ -77,7 +77,9 @@
 }
 .timeline-meta-card {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 180px;
+  /* Name and note on one line; the note, where an author writes most, gets the wider column. */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr);
+  align-items: start;
   gap: 0 var(--space-14);
   padding: var(--space-18);
   border: 1px solid var(--line);
@@ -87,10 +89,6 @@
 .timeline-title-field,
 .timeline-note-field {
   margin-bottom: 0;
-}
-.timeline-note-field {
-  grid-column: 1 / -1;
-  margin-top: var(--space-14);
 }
 .timeline-note-control {
   min-height: 68px;

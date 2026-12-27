@@ -85,6 +85,20 @@ export function MomentEditor({
           value={moment.title}
           onChange={(event) => onPatch({ title: event.target.value })}
         />
+        <NoteEditor
+          owner={{ kind: "timeline", id: moment.id }}
+          fieldClassName="timeline-note-field"
+          className="timeline-note-control"
+          label={t("optionalNote")}
+          value={moment.note || ""}
+          references={moment.noteReferences}
+          marks={moment.noteMarks}
+          placeholder={t("timelineNotePlaceholder")}
+          onChange={(note, noteReferences, noteMarks) =>
+            onPatch({ note, noteReferences, noteMarks })
+          }
+          focus={noteFocusCopy(t, moment.title)}
+        />
         {system.kind !== "relative" && (
           <MomentCalendarFields
             system={system}
@@ -109,20 +123,6 @@ export function MomentEditor({
             t={t}
           />
         )}
-        <NoteEditor
-          owner={{ kind: "timeline", id: moment.id }}
-          fieldClassName="timeline-note-field"
-          className="timeline-note-control"
-          label={t("optionalNote")}
-          value={moment.note || ""}
-          references={moment.noteReferences}
-          marks={moment.noteMarks}
-          placeholder={t("timelineNotePlaceholder")}
-          onChange={(note, noteReferences, noteMarks) =>
-            onPatch({ note, noteReferences, noteMarks })
-          }
-          focus={noteFocusCopy(t, moment.title)}
-        />
       </section>
     </>
   );

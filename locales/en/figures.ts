@@ -73,7 +73,7 @@ export const figures = {
   deleteElementDescription: "“{name}” and every relationship to it will be removed.",
   importDiagram: "Import character board",
   importDiagramDescription:
-    "{nodes} elements and {edges} relationships will replace the current state. A backup is created automatically first.",
+    "{nodes} {nodes|element|elements} and {edges} {edges|relationship|relationships} will replace the current state. A backup is created automatically first.",
   importAction: "Import",
   unmarkImportant: "Remove favorite",
   markImportant: "Mark as favorite",
@@ -119,7 +119,7 @@ export const figures = {
   durationUnknown: "Duration unknown",
   durationSameDay: "on the same day",
   durationOneDay: "1 day",
-  durationDays: "{days} days",
+  durationDays: "{days} {days|day|days}",
   durationTimesOutOfOrder: "Times out of order",
   durationDatesOutOfOrder: "Dates out of order",
   unchanged: "Unchanged",

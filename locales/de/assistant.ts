@@ -16,7 +16,7 @@ export const assistant = {
   assistantEngineSuggestionsOnly: "{engine} · nur Vorschläge",
   newChat: "Neuer Chat",
   closeAssistant: "Assistent schließen",
-  sourcesIndexed: "{n} Quellen indexiert",
+  sourcesIndexed: "{n} {n|Quelle|Quellen} indexiert",
   sourcesScopeDescription:
     "Welt, Manuskript, Steckbriefe, Beziehungen, Timeline und Storyboard-Planung",
   localModelUnavailable: "Lokales Modell nicht erreichbar",
@@ -75,7 +75,7 @@ export const assistant = {
     "Die Anfrage ist fehlgeschlagen. Versuche es noch einmal. Wenn das nicht hilft, lade die Seite neu.",
   pickChaptersIndividually: "Kapitel einzeln auswählen",
   readAllChaptersInParts: "Alle Kapitel in Teilen lesen",
-  nProposals: "{n} Vorschläge",
+  nProposals: "{n} {n|Vorschlag|Vorschläge}",
   applyAll: "Alle übernehmen",
   packageOnlyTogetherHelp:
     "Dieser Vorschlag gehört zu einem atomaren Paket und wird nur gemeinsam übernommen.",
@@ -147,7 +147,7 @@ export const assistant = {
   proposalPlace: "Ort",
   proposalMoment: "Zeitpunkt",
   proposalDirected: "Gerichtete Beziehung",
-  agentTraceSteps: "Ablauf ({n} Schritte)",
+  agentTraceSteps: "Ablauf ({n} {n|Schritt|Schritte})",
   processingChapterGroups: "Kapitel werden gelesen …",
   assistantSearchingWorld: "Ich durchsuche deine Welt …",
   contextNChaptersForced: "Kontext: Kapitelauswahl ({n})",
@@ -198,9 +198,9 @@ export const assistant = {
   proposalsPreparedMany:
     "{n} zusammengehörige Änderungen als prüfbarer Vorschlag vorbereitet. Es wurde noch nichts angewendet.",
   auditFoundIssues:
-    "Strukturell vollständig geprüft: {relationships} Beziehungen mit {relationshipStates} Zeitständen, {elements} Elemente, {timelineMoments} Zeitpunkte und {presenceEntries} Anwesenheits-Einträge. Gefunden: {items}. Es wurde nichts geändert.",
+    "Strukturell vollständig geprüft: {relationships} {relationships|Beziehung|Beziehungen} mit {relationshipStates} {relationshipStates|Zeitstand|Zeitständen}, {elements} {elements|Element|Elemente}, {timelineMoments} {timelineMoments|Zeitpunkt|Zeitpunkte} und {presenceEntries} {presenceEntries|Anwesenheits-Eintrag|Anwesenheits-Einträge}. Gefunden: {items}. Es wurde nichts geändert.",
   auditNoIssues:
-    "Strukturell vollständig geprüft: {relationships} Beziehungen mit {relationshipStates} Zeitständen, {elements} Elemente, {timelineMoments} Zeitpunkte und {presenceEntries} Anwesenheits-Einträge. Keine technischen Widersprüche gefunden. Ob Richtung und Beschriftung inhaltlich zur Geschichte passen, ist damit nicht geprüft; dafür müssen konkrete Manuskriptstellen als Belege ausgewertet werden.",
+    "Strukturell vollständig geprüft: {relationships} {relationships|Beziehung|Beziehungen} mit {relationshipStates} {relationshipStates|Zeitstand|Zeitständen}, {elements} {elements|Element|Elemente}, {timelineMoments} {timelineMoments|Zeitpunkt|Zeitpunkte} und {presenceEntries} {presenceEntries|Anwesenheits-Eintrag|Anwesenheits-Einträge}. Keine technischen Widersprüche gefunden. Ob Richtung und Beschriftung inhaltlich zur Geschichte passen, ist damit nicht geprüft; dafür müssen konkrete Manuskriptstellen als Belege ausgewertet werden.",
   issueMissingEndpoint: "Beziehung {id} hat einen fehlenden Endpunkt",
   issueDuplicateRelationship: "Beziehung {id} ist strukturell doppelt",
   issueMissingMoment: "Beziehung {id} verweist auf einen fehlenden Zeitpunkt {momentId}",
@@ -219,12 +219,12 @@ export const assistant = {
   duplicateElementIssue: "doppeltes Element",
   duplicateMomentIssue: "doppelter Zeitpunkt",
   batchSummary:
-    "{chapters} Kapitel verarbeitet, {proposals} Vorschläge vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
+    "{chapters} Kapitel verarbeitet, {proposals} {proposals|Vorschlag|Vorschläge} vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
   batchSummaryOne:
     "{chapters} Kapitel verarbeitet, 1 Vorschlag vorbereitet. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",
   chapterGroupLabel: "Liest: {titles}",
   chapterGroupPartLabel: "Liest: {titles}. Teil {part} von etwa {parts}",
-  chapterPartsDone: "{done} von etwa {total} Teilen fertig",
+  chapterPartsDone: "{done} von etwa {total} {total|Teil|Teilen} fertig",
   // Partial result of a world update (T-416): a failed part is missing, the rest holds.
   batchSummaryPartial:
     "{proposals} Vorschläge vorbereitet, aber nicht alles wurde gelesen. Was fehlt, steht im Hinweis. Jeder Vorschlag kann einzeln geprüft und übernommen werden.",

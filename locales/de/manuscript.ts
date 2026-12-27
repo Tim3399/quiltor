@@ -287,7 +287,8 @@ export const manuscript = {
     "Das Buch-PDF konnte nicht erzeugt werden: Der Server erlaubt dem PDF-Renderer die Sandbox nicht. Die Betreiberin oder der Betreiber muss das Container-Profil anpassen oder QUILTOR_PDF_SANDBOX=off setzen.",
   ambiguousMentions: "Mehrdeutige Verknüpfungen",
   worldObject: "Weltobjekt",
-  orphanedMentionsRemoved: "{count} verwaiste Verknüpfungen wurden entfernt.",
+  orphanedMentionsRemoved:
+    "{count} {count|verwaiste Verknüpfung wurde|verwaiste Verknüpfungen wurden} entfernt.",
   updateEntityMentions: "Manuskript aktualisieren?",
   updateEntityMentionsDescription:
     "„{from}“ wurde in „{to}“ umbenannt. Sollen alle verknüpften Vorkommen im Manuskript ersetzt werden?",

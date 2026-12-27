@@ -30,7 +30,7 @@ describe("WorldOverviewPanel", () => {
     const panel = screen.getByRole("complementary", { name: "Weltübersicht" });
 
     expect(within(panel).getByText("3 Elemente")).toBeVisible();
-    expect(within(panel).getByText("1 Beziehungen")).toBeVisible();
+    expect(within(panel).getByText("1 Beziehung")).toBeVisible();
     const groups = within(panel).getAllByRole("heading", { level: 3 });
     expect(groups.map((group) => group.textContent)).toEqual(["Figur2", "Ort1"]);
   });

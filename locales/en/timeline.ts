@@ -9,7 +9,7 @@ export const timeline = {
   timelineNext: "Next moment",
   timelineOf: "{current} of {total}",
   timelinePoint: "Moment {number}",
-  timelineOwnChanges: "{count} own changes. Later moments inherit this state.",
+  timelineOwnChanges: "{count} {count|own change|own changes}. Later moments inherit this state.",
   timelineEarlier: "Earlier",
   timelineLater: "Later",
   timelineActions: "Moment actions",
@@ -40,7 +40,7 @@ export const timeline = {
   timelineDeathSelected: "Click to assign the selected element",
   timelineDeathHelp: "Drop a character here or select one first",
   timelineDeleteDescription:
-    "“{title}” and {count} own changes will be removed. Later moments will inherit a different state as a result.",
+    "“{title}” and {count} {count|own change|own changes} will be removed. Later moments will inherit a different state as a result.",
   deleteTimeMomentDescription:
     "“{title}” will be removed from the timeline. Relationship changes at this moment fall back to the previous state.",
   timelineCloseRelation: "Close relationship inspector",

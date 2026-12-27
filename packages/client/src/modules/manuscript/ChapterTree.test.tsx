@@ -49,7 +49,7 @@ describe("ChapterTree", () => {
       </TestProviders>,
     );
     expect(screen.getByRole("button", { name: /Opening 2 von 2\.000 Wörtern/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: /Arrival 1 Wörter/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Arrival 1 Wort/ })).toBeVisible();
     expect(screen.getByText("2/2.000")).toBeVisible();
   });
 
