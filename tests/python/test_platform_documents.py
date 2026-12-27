@@ -65,11 +65,20 @@ print(json.dumps({"outcome": outcome, "opened": opened}))
 """
 
 
+def write_as_owner(target: Path, payload: bytes) -> None:
+    """The export in this process, which takes the account that owns the scene for its own:
+    where the suite runs as root, root has given the scene to the author."""
+    owner = AUTHOR if IS_ROOT else os.geteuid()
+    with patch.object(documents, "_this_account", return_value=owner):
+        write_atomically(target, payload)
+
+
 class AtomicWriteTests(unittest.TestCase):
     def setUp(self):
         self.directory = TemporaryDirectory()
         self.addCleanup(self._clean_up)
-        self.base = Path(self.directory.name)
+        # Resolved: the export resolves folders, and the temp folder may lie behind a link.
+        self.base = Path(self.directory.name).resolve()
         self.base.chmod(0o755)
         self.adapter = self.base / "documents_under_test.py"
         shutil.copyfile(documents.__file__, self.adapter)
@@ -161,6 +170,80 @@ class AtomicWriteTests(unittest.TestCase):
         self.assertEqual((real / "Buch.pdf").read_bytes(), b"NEW EXPORT")
         self.assertTrue(chosen.is_symlink())
         self.assertTrue((self.home / "middle.pdf").is_symlink())
+
+    @unittest.skipUnless(NAMES_OWNERS, "links are followed only where the system names owners")
+    def test_as_many_own_links_as_the_system_follows_are_followed(self):
+        self._file(self.home / "real.pdf", b"previous")
+        name = "real.pdf"
+        for number in range(1, 42):
+            self._link(self.home / f"{number}.pdf", name)
+            name = f"{number}.pdf"
+
+        with self.assertRaises(OSError) as loop:
+            write_as_owner(self.home / "41.pdf", b"one too many")
+        self.assertEqual(loop.exception.errno, errno.ELOOP)
+        write_as_owner(self.home / "40.pdf", b"NEW EXPORT")
+        self.assertEqual((self.home / "real.pdf").read_bytes(), b"NEW EXPORT")
+
+    @unittest.skipUnless(
+        NAMES_OWNERS and hasattr(os, "O_PATH"), "this system holds no descriptor of a link"
+    )
+    def test_the_target_is_read_from_the_link_whose_owner_was_checked(self):
+        """The swap another account can make between two looks at one name, forced: a second
+        link takes the name just before the target is read."""
+        folder = self._folder("open", 0o777)
+        real = self._file(self.home / "real.pdf", b"previous")
+        private = self._file(self.home / "private.key", b"private", 0o600)
+        chosen = self._link(folder / "Buch.pdf", str(real))
+        other = self._link(folder / ".other", str(private))
+        read = os.readlink
+
+        def swapped(*args, **kwargs):
+            if os.path.lexists(other):
+                os.rename(other, chosen)
+            return read(*args, **kwargs)
+
+        with patch.object(documents.os, "readlink", swapped):
+            write_as_owner(chosen, b"NEW EXPORT")
+
+        self.assertFalse(os.path.lexists(other), "the swap did not happen")
+        self.assertEqual(private.read_bytes(), b"private")
+        self.assertEqual(real.read_bytes(), b"NEW EXPORT")
+
+    @unittest.skipUnless(NAMES_OWNERS, "a folder others may rename in exists only with owners")
+    def test_without_a_descriptor_a_link_is_followed_only_where_no_other_may_rename(self):
+        real = self._file(self.home / "real.pdf", b"previous")
+        for mode, followed in ((0o755, True), (0o775, False), (0o777, False), (0o1777, True)):
+            with self.subTest(mode=oct(mode)), patch.object(documents, "_O_PATH", None):
+                chosen = self._link(self._folder(f"f{mode:o}", mode) / "Buch.pdf", str(real))
+                real.write_bytes(b"previous")
+                if followed:
+                    write_as_owner(chosen, b"NEW EXPORT")
+                else:
+                    with self.assertRaises(PermissionError):
+                        write_as_owner(chosen, b"NEW EXPORT")
+                self.assertEqual(real.read_bytes(), b"NEW EXPORT" if followed else b"previous")
+
+    @unittest.skipUnless(IS_ROOT, NEEDS_ROOT)
+    def test_without_a_descriptor_another_accounts_sticky_folder_is_not_trusted(self):
+        real = self._file(self.home / "real.pdf", b"previous")
+        folder = self._folder("theirs", 0o1777, OTHER, OTHER_GROUP)
+        chosen = self._link(folder / "Buch.pdf", str(real))
+
+        with patch.object(documents, "_O_PATH", None), self.assertRaises(PermissionError):
+            write_as_owner(chosen, b"NEW EXPORT")
+        self.assertEqual(real.read_bytes(), b"previous")
+
+    def test_where_the_system_names_no_owner_no_link_is_followed(self):
+        real = self._file(self.home / "real.pdf", b"previous")
+        chosen = self._link(self.home / "Buch.pdf", str(real))
+
+        with (
+            patch.object(documents, "_this_account", return_value=None),
+            self.assertRaises(PermissionError),
+        ):
+            write_atomically(chosen, b"NEW EXPORT")
+        self.assertEqual(real.read_bytes(), b"previous")
 
     @unittest.skipIf(NAMES_OWNERS, "where the system names owners, own links are followed")
     def test_without_owners_no_link_is_followed(self):
@@ -274,13 +357,17 @@ class AtomicWriteTests(unittest.TestCase):
 
     @unittest.skipUnless(IS_ROOT, NEEDS_ROOT)
     def test_the_group_bits_are_dropped_where_the_group_cannot_be_kept(self):
-        target = self._file(self.home / "Buch.pdf", b"for strangers", 0o664, gid=STRANGERS)
+        # Others get no more than the old group had: its members are others afterwards.
+        for before, after in ((0o664, 0o604), (0o604, 0o600), (0o606, 0o600)):
+            with self.subTest(mode=oct(before)):
+                target = self._file(self.home / "Buch.pdf", b"for strangers", before, gid=STRANGERS)
 
-        self.assertEqual(self._export(target)["outcome"], "saved")
-        self.assertEqual(target.read_bytes(), b"NEW EXPORT")
-        self.assertEqual(
-            (target.stat().st_gid, stat.S_IMODE(target.stat().st_mode)), (AUTHOR_GROUP, 0o604)
-        )
+                self.assertEqual(self._export(target)["outcome"], "saved")
+                self.assertEqual(target.read_bytes(), b"NEW EXPORT")
+                self.assertEqual(
+                    (target.stat().st_gid, stat.S_IMODE(target.stat().st_mode)),
+                    (AUTHOR_GROUP, after),
+                )
 
     @unittest.skipUnless(IS_ROOT, NEEDS_ROOT)
     def test_a_setgid_folder_keeps_the_group_by_itself(self):
@@ -388,6 +475,39 @@ class AtomicWriteTests(unittest.TestCase):
 
         self.assertEqual(target.read_bytes(), b"export")
         self.assertEqual(self._listing(self.home), ["Buch.pdf"])
+
+    @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "this system opens through links")
+    def test_the_in_place_write_follows_no_link_put_there_meanwhile(self):
+        other = self._file(self.home / "other.pdf", b"another file")
+        target = self._file(self.home / "Buch.pdf", b"previous")
+
+        def refused(source, destination):
+            os.unlink(destination)
+            os.symlink(other, destination)
+            raise PermissionError(errno.EACCES, "Access is denied")
+
+        with patch("os.replace", side_effect=refused), self.assertRaises(OSError):
+            write_atomically(target, b"export")
+        self.assertEqual(other.read_bytes(), b"another file")
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "this system has no FIFO")
+    def test_the_in_place_write_takes_a_regular_file_only(self):
+        target = self._file(self.home / "Buch.pdf", b"previous")
+        readers: list[int] = []
+        # Looked up when called: Windows has neither.
+        mkfifo, nonblocking = getattr(os, "mkfifo"), getattr(os, "O_NONBLOCK")  # noqa: B009
+
+        def refused(source, destination):
+            os.unlink(destination)
+            mkfifo(destination)
+            # With a reader the open succeeds, so the check behind it is what refuses.
+            readers.append(os.open(destination, os.O_RDONLY | nonblocking))
+            raise PermissionError(errno.EACCES, "Access is denied")
+
+        with patch("os.replace", side_effect=refused), self.assertRaises(IsADirectoryError):
+            write_atomically(target, b"export")
+        self.assertEqual(os.read(readers[0], 64), b"")
+        os.close(readers[0])
 
     # -- the steps that make it atomic and durable (D-755 (e), F-294s1-5, F-294s3-1/-2/-4)
 

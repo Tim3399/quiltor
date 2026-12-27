@@ -11,6 +11,8 @@ from pathlib import Path
 
 # As many links in a row as Linux follows before it reports a loop.
 _MAX_LINKS = 40
+# A descriptor of a link itself, to read owner and target from one object. Linux only.
+_O_PATH = getattr(os, "O_PATH", None)
 # Never wait for a reader of a FIFO, never take a terminal; absent where the system has none.
 _PROBE_FLAGS = (
     getattr(os, "O_NOFOLLOW", 0)
@@ -34,9 +36,15 @@ def write_atomically(target: Path, payload: bytes) -> None:
     temporary file. A hard kill can leave it behind with the whole payload: accepted, a sweep
     of a folder the user chose would be the larger risk.
 
+    Where the system gives no descriptor of a link (macOS), a link is followed only in a folder
+    no other account may rename in: this account's or root's, and either writable by nobody
+    else or sticky. Windows has no O_NOFOLLOW: a link put at the file after the walk above is
+    followed there.
+
     A replaced file is a new file. It keeps its permission bits (without setuid, setgid and
     sticky) and its group where the system lets this account set it; where not, the group
-    bits are dropped, so no one reads it who could not before. It does not keep its owner,
+    bits are dropped and others get no more than that group had, so no one reads it who
+    could not before. It does not keep its owner,
     ACLs, extended attributes or other hard links: another name of the same file keeps the
     previous content. A new file gets the permissions of an ordinary write.
 
@@ -74,7 +82,8 @@ def _chosen_file(target: Path) -> Path:
     """The file a write to ``target`` lands in, following only this account's links."""
     path = os.fspath(target)
     followed = False
-    for _ in range(_MAX_LINKS):
+    # One round more than links: the file behind the last one has to be looked at.
+    for _ in range(_MAX_LINKS + 1):
         try:
             status = os.lstat(path)
         except FileNotFoundError:
@@ -85,9 +94,7 @@ def _chosen_file(target: Path) -> Path:
             if not stat.S_ISREG(status.st_mode):
                 raise IsADirectoryError(errno.EISDIR, "Not a regular file", path)
             break
-        if status.st_uid != _this_account():
-            raise PermissionError(errno.EPERM, "The link belongs to another account", path)
-        path = os.path.join(os.path.dirname(path), os.readlink(path))
+        path = os.path.join(os.path.dirname(path), _own_link_target(path))
         followed = True
     else:
         raise OSError(errno.ELOOP, "Too many levels of links", path)
@@ -95,6 +102,34 @@ def _chosen_file(target: Path) -> Path:
     # there after the check above.
     folder, name = os.path.split(path)
     return Path(os.path.realpath(folder or os.curdir)) / name
+
+
+def _own_link_target(path: str) -> str:
+    """Where the link at ``path`` points, if it is this account's.
+
+    Owner and target come from the same link, also while another account swaps the names in
+    the folder: from one descriptor, or from a folder in which no other account can.
+    """
+    if _O_PATH is not None:
+        held = os.open(path, _O_PATH | os.O_NOFOLLOW)
+        try:
+            _require_own_link(os.fstat(held), path)
+            return os.readlink("", dir_fd=held)
+        finally:
+            os.close(held)
+    _require_own_link(os.lstat(path), path)
+    folder = os.stat(os.path.dirname(path) or os.curdir)
+    shared = folder.st_mode & 0o022 and not folder.st_mode & stat.S_ISVTX
+    if shared or folder.st_uid not in (_this_account(), 0):
+        raise PermissionError(errno.EPERM, "Another account may replace the link", path)
+    # Again, now that only this account and root can have put it there.
+    _require_own_link(os.lstat(path), path)
+    return os.readlink(path)
+
+
+def _require_own_link(status: os.stat_result, path: str) -> None:
+    if not stat.S_ISLNK(status.st_mode) or status.st_uid != _this_account():
+        raise PermissionError(errno.EPERM, "The link belongs to another account", path)
 
 
 def _this_account() -> int | None:
@@ -146,7 +181,8 @@ def _take_over_access(handle: int, existing: os.stat_result) -> None:
         with suppress(OSError):
             fchown(handle, -1, existing.st_gid)
         if os.fstat(handle).st_gid != existing.st_gid:
-            mode &= ~0o070
+            # Its members now count as others: those get no more than the group had.
+            mode = (mode & 0o700) | (mode & (mode >> 3) & 0o007)
     # Windows has no fchmod before Python 3.13 and keeps only a read-only flag, which the
     # trial open has refused already. A file system may refuse; the file then stays 0600.
     if fchmod is not None:
@@ -155,7 +191,8 @@ def _take_over_access(handle: int, existing: os.stat_result) -> None:
 
 
 def _write_in_place(final: Path, payload: bytes) -> None:
-    """The plain write of before, without following a link put at ``final`` meanwhile."""
+    """The plain write of before, without following a link put at ``final`` meanwhile where
+    the system has O_NOFOLLOW."""
     flags = os.O_WRONLY | os.O_CREAT | _PROBE_FLAGS
     handle = os.open(final, flags, 0o666)
     try:
