@@ -421,7 +421,15 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
       id: "fair",
       title: "Der Markt",
       note: "Ada wartet am Brunnen",
-      noteReferences: [{ id: "r1", elementId: "ada", from: 0, to: 3, surface: "Ada" }],
+      noteReferences: [
+        {
+          id: "r1",
+          target: { kind: "entity" as const, id: "ada" },
+          from: 0,
+          to: 3,
+          surface: "Ada",
+        },
+      ],
       noteMarks: [{ kind: "bold" as const, from: 4, to: 10 }],
     };
     const state = applyAssistantProposalsWithResult(

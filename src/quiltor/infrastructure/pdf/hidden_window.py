@@ -52,7 +52,7 @@ def printable_window(url: str, timeout: int):
             window.destroy()
 
 
-def _wait_until_rendered(window, timeout: int) -> None:
+def _wait_until_rendered(window, timeout: float) -> None:
     """Poll the DOM until the book is on the page.
 
     Four times a second, not as fast as possible: hammering the web view with
