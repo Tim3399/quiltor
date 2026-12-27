@@ -116,10 +116,94 @@ describe("going on from part k", () => {
     const again = await screen.findByRole("button", { name: "Weiter ab Teil 5" });
     expect(screen.getByText(PARTIAL)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Erneut versuchen" })).toBeNull();
+    // Error and notice give the same advice (F-N20s1-4).
+    expect(screen.getAllByText(/„Weiter ab Teil 5“ behält/)).toHaveLength(2);
+    expect(screen.queryByText(/starte „Welt aktualisieren“/)).toBeNull();
     vi.mocked(api.chat).mockResolvedValueOnce(extraction(["Ada"], true));
     fireEvent.click(again);
     await screen.findByText("1 Namen");
     expect(vi.mocked(api.chat).mock.calls[2][4]?.resumeFrom).toBe("job-2");
+  });
+
+  const outdated = () =>
+    reply({
+      message: "veraltet",
+      staleContext: {
+        changedDocuments: ["manuscript"],
+        expectedRevisions: {},
+        currentRevisions: {},
+      },
+    });
+  const less = () => ({ ...extraction(["Dora"], false), resume: { jobId: "job-2", part: 3 } });
+
+  it.each([
+    ["the world changed meanwhile", outdated, /^Während die KI las/, "job-1", 2],
+    [
+      "it ends partial with fewer proposals",
+      less,
+      /^Dieser Durchgang kam nicht zu Ende/,
+      "job-2",
+      3,
+    ],
+  ])(
+    "gives the partial reply back with the author's work when %s",
+    async (_, answer, words, jobId, part) => {
+      await updated(partial);
+      const [entry] = stored();
+      entry.dismissed = [1];
+      entry.claimStatuses = { 0: "objective_fact", 1: "unresolved" };
+      preferences.set(KEY, JSON.stringify([entry]));
+      cleanup();
+      setup(WORLD);
+      vi.mocked(api.chat).mockResolvedValueOnce(answer());
+      await screen.findByRole("button", { name: GO_ON });
+      goOn();
+      expect(await screen.findByText(words)).toBeVisible();
+      expect(screen.getByText(PARTIAL)).toBeVisible();
+      expect(screen.getAllByRole("button", { name: `Weiter ab Teil ${part}` })).toHaveLength(1);
+      expect(stored()[0]).toMatchObject({
+        dismissed: [1],
+        claimStatuses: { 0: "objective_fact", 1: "unresolved" },
+        resume: { jobId, part },
+      });
+      expect(stored()[0].before).toBeUndefined();
+    },
+  );
+
+  it.each([
+    ["outdated", outdated],
+    ["smaller", less],
+  ])("gives it back as well when the %s answer comes after a reload", async (_, answer) => {
+    preferences.set(
+      KEY,
+      JSON.stringify([
+        {
+          id: "entry",
+          question: "Aktualisiere",
+          mode: "world_extraction",
+          applied: [],
+          dismissed: [1],
+          jobId: "job-2",
+          before: extraction(["Ada", "Bela"], false),
+          resume: { jobId: "job-1", part: 2 },
+        },
+      ]),
+    );
+    vi.mocked(api.wait).mockResolvedValueOnce(answer());
+    setup(WORLD);
+    expect(await screen.findByText(PARTIAL)).toBeVisible();
+    expect(stored()[0].jobId).toBeUndefined();
+    expect(stored()[0].dismissed).toEqual([1]);
+    expect(stored()[0].reply?.proposals).toHaveLength(2);
+  });
+
+  it("takes a partial answer that brings as much as before", async () => {
+    await updated(partial);
+    vi.mocked(api.chat).mockResolvedValueOnce(extraction(["Ada", "Dora"], false));
+    goOn();
+    await waitFor(() => expect(stored()[0].reply?.proposals).toHaveLength(2));
+    expect(stored()[0].reply?.proposals[1]).toMatchObject({ element: { name: "Dora" } });
+    expect(stored()[0].error).toBeUndefined();
   });
 
   it("brings it back after a cancel and still goes on from the first job", async () => {

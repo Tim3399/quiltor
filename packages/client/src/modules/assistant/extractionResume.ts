@@ -1,3 +1,4 @@
+import type { MessageKey } from "../../i18n";
 import type { AssistantEntry } from "./conversationTypes";
 import type { AssistantReply, ExtractionResume } from "./model";
 
@@ -21,6 +22,20 @@ export function replySetAside(entry: AssistantEntry): AssistantEntry {
 export function replyRestored(entry: AssistantEntry): AssistantEntry {
   if (!entry.before) return entry;
   return { ...entry, reply: entry.before, before: undefined };
+}
+
+/**
+ * Why this answer does not take the place of the partial reply the run went on from: it brings
+ * less than the author already has. Undefined when it does.
+ */
+export function replyRefused(
+  { before }: AssistantEntry,
+  reply: AssistantReply,
+): MessageKey | undefined {
+  if (!before) return undefined;
+  if (reply.staleContext || reply.staleWorld) return "extractionResumeStale";
+  const fewer = reply.proposals.length < before.proposals.length;
+  return fewer && reply.extraction?.complete === false ? "extractionResumeFewer" : undefined;
 }
 
 /**

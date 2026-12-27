@@ -210,6 +210,76 @@ describe("assistant job API", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["the server's AI", undefined],
+    ["a browser AI", { kind: "webllm", grammar: true } as AssistantEngineWire],
+  ])("names the job of %s that is created after the abort (T-576)", async (_, engine) => {
+    let answer!: (created: Response) => void;
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) => {
+      return new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    const created = vi.fn();
+    const asked = application.assistant.chat(
+      "Who is Tarek?",
+      [],
+      controller.signal,
+      undefined,
+      undefined,
+      "held-key",
+      created,
+      engine,
+    );
+    controller.abort();
+    // The author is let go at once, the request is not cut off.
+    await expect(asked).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).not.toBe(true);
+    expect(created).not.toHaveBeenCalled();
+
+    answer(response({ ok: true, created: true, coalesced: false, job: queuedJob() }, 202));
+    await vi.waitFor(() =>
+      expect(created).toHaveBeenCalledWith(expect.objectContaining({ id: "job-1" })),
+    );
+    // Named, and nothing more: no wait for it begins.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not create the job again after an abort, nor when it comes first", async () => {
+    let fail!: (error: Error) => void;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((_, reject) => {
+          fail = reject;
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    const asked = application.assistant.chat("Who is Tarek?", [], controller.signal);
+    controller.abort();
+    await expect(asked).rejects.toMatchObject({ name: "AbortError" });
+    fail(new TypeError("Failed to fetch"));
+    await new Promise((resolve) => setTimeout(resolve));
+    await expect(
+      application.assistant.chat("Who is Tarek?", [], controller.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels a job in the world it was asked for, also when another one is open", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      response({ ok: true, job: cancelledJob() }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await application.assistant.cancelJob("job-1", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      id: "job-1",
+      worldId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    });
+  });
+
   it("reports the durable server job before resuming it through the polling endpoint", async () => {
     const fetchMock = vi
       .fn()

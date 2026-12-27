@@ -120,6 +120,19 @@ class WhoStartsTheSidecarTests(unittest.TestCase):
         self.assertTrue(first and len(first) >= 32, "the sidecar Quiltor starts gets a key")
         self.assertNotEqual(first, second, "every start has its own key")
 
+    def test_another_runtime_is_another_model(self):
+        # The parts of an extraction are kept for one model only (T-346).
+        def identity(log_name):
+            started = (cast(Any, object()), Path(log_name))
+            with patch.object(select, "start_runtime", return_value=started):
+                return self._engine().model_identity
+
+        llama, metal = identity("llama-server.log"), identity("mlx-server.log")
+        self.assertEqual(llama, identity("llama-server.log"))
+        self.assertNotEqual(llama, metal)
+        os.environ["QUILTOR_AI_MODEL"] = "another"
+        self.assertNotEqual(llama, identity("llama-server.log"))
+
     def test_an_external_endpoint_starts_nothing(self):
         os.environ["QUILTOR_AI_URL"] = "https://api.example.com"
         os.environ["QUILTOR_AI_KEY"] = "provider-key"
