@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Callable, Mapping
-from contextlib import AbstractContextManager, nullcontext, suppress
+from collections.abc import Callable, Generator, Mapping
+from contextlib import AbstractContextManager, contextmanager, nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -113,10 +113,16 @@ class SynchronizationUseCases:
             title=opened.summary.title,
         )
 
-    @staticmethod
-    def _same_endpoint(original: WorldBackupContext, current: WorldBackupContext) -> None:
-        if original.endpoint_url != current.endpoint_url:
-            raise SyncConflict(params={"reason": "configuration_changed"})
+    @contextmanager
+    def _current(
+        self, context: WorldBackupContext, owner_sub: str, local_lock: LocalLock | None
+    ) -> Generator[WorldBackupContext]:
+        """The world as it is now, under the local lock; its server must still be the same."""
+        with self._locked(local_lock):
+            current = self._current_context(context, owner_sub)
+            if context.endpoint_url != current.endpoint_url:
+                raise SyncConflict(params={"reason": "configuration_changed"})
+            yield current
 
     def _preserve_local_conflict(self, context: WorldBackupContext) -> None:
         self._history.commit(
@@ -223,9 +229,7 @@ class SynchronizationUseCases:
                 and isinstance(target_fingerprint, str)
                 and previous_revisions is not None
             ):
-                with self._locked(local_lock):
-                    current = self._current_context(context, owner_sub)
-                    self._same_endpoint(context, current)
+                with self._current(context, owner_sub, local_lock) as current:
                     current_fingerprint = self.fingerprint(current)
                     if current_fingerprint != target_fingerprint:
                         return saved
@@ -247,9 +251,7 @@ class SynchronizationUseCases:
         if pending is not None and head.get("snapshotId") == pending.get("snapshotId"):
             fingerprint = pending.get("fingerprint")
             if isinstance(fingerprint, str):
-                with self._locked(local_lock):
-                    current = self._current_context(context, owner_sub)
-                    self._same_endpoint(context, current)
+                with self._current(context, owner_sub, local_lock) as current:
                     self.fingerprint(current)
                     completed = self._baseline(head, fingerprint, last_synced_at=_now())
                     self._state.save(context.root.name, context.endpoint_url, account_id, completed)
@@ -301,21 +303,15 @@ class SynchronizationUseCases:
             context = self._current_context(context, owner_sub)
             local = self.fingerprint(context)
         account, account_id, head = self._remote_context(context, authorization, owner_sub)
-        with self._locked(local_lock):
-            current = self._current_context(context, owner_sub)
-            self._same_endpoint(context, current)
-            context = current
+        with self._current(context, owner_sub, local_lock) as context:
             local = self.fingerprint(context)
         saved = self._state.load(context.root.name, context.endpoint_url, account_id)
         saved = self._acknowledge_pending(context, account_id, head, saved, owner_sub, local_lock)
         state = self._classify(local, head, saved)
         if state == "conflict":
-            with self._locked(local_lock):
-                current = self._current_context(context, owner_sub)
-                self._same_endpoint(context, current)
-                self._preserve_local_conflict(current)
-                context = current
-                local = self.fingerprint(current)
+            with self._current(context, owner_sub, local_lock) as context:
+                self._preserve_local_conflict(context)
+                local = self.fingerprint(context)
         return context, local, account, account_id, head, saved, state
 
     @staticmethod
@@ -493,12 +489,9 @@ class SynchronizationUseCases:
         owner_sub: str,
         local_lock: LocalLock | None,
     ) -> SyncAnswer:
-        with self._locked(local_lock):
-            current = self._current_context(context, owner_sub)
-            self._same_endpoint(context, current)
-            if self.fingerprint(current) != local:
+        with self._current(context, owner_sub, local_lock) as context:
+            if self.fingerprint(context) != local:
                 raise SyncConflict(params={"reason": "local_changed"})
-            context = current
             self._history.commit(
                 context, "Cloud sync", push=False, authorization=None, kind="cloud-sync"
             )
@@ -517,9 +510,7 @@ class SynchronizationUseCases:
             "snapshotId": snapshot_id,
             "fingerprint": local,
         }
-        with self._locked(local_lock):
-            current = self._current_context(context, owner_sub)
-            self._same_endpoint(context, current)
+        with self._current(context, owner_sub, local_lock) as current:
             if self.fingerprint(current) != local:
                 raise SyncConflict(params={"reason": "local_changed"})
             saved = self._state.load(context.root.name, context.endpoint_url, account_id) or {}
@@ -533,9 +524,7 @@ class SynchronizationUseCases:
         warnings: list[SyncWarning] = []
         if transfer_warning is not None:
             warnings.append("sync.state_not_saved")
-        with self._locked(local_lock):
-            current = self._current_context(context, owner_sub)
-            self._same_endpoint(context, current)
+        with self._current(context, owner_sub, local_lock) as current:
             current_fingerprint = self.fingerprint(current)
             try:
                 self._state.save(context.root.name, context.endpoint_url, account_id, baseline)
@@ -600,12 +589,9 @@ class SynchronizationUseCases:
         current_head = self._remote.sync_head(context, authorization)
         if current_head != head:
             raise SyncConflict(params={"head": current_head, "reason": "remote_changed"})
-        with self._locked(local_lock):
-            current = self._current_context(context, owner_sub)
-            self._same_endpoint(context, current)
-            if self.fingerprint(current) != expected_local:
+        with self._current(context, owner_sub, local_lock) as context:
+            if self.fingerprint(context) != expected_local:
                 raise SyncConflict(params={"reason": "local_changed"})
-            context = current
             previous_revisions = self._documents.revision_checkpoint(context.database)
             safety_entry: SnapshotManifest | None = None
             if self._documents.exists(context.database):
