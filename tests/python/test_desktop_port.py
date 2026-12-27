@@ -6,6 +6,7 @@ drives the port is judged in `test_desktop_bridge_page.py`.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
@@ -300,7 +301,11 @@ class DeliveryTests(PortCase):
 @unittest.skipUnless(NODE, "Node.js required to run the script")
 class EventScriptTests(unittest.TestCase):
     def run_in(
-        self, origin: str, message: dict[str, Any], takes: bool = True, ready: str = "complete"
+        self,
+        origin: str | None,
+        message: dict[str, Any],
+        takes: bool = True,
+        ready: str = "complete",
     ) -> dict[str, Any]:
         assert NODE
         script = port.event_script(ORIGIN, message)
@@ -341,12 +346,48 @@ class EventScriptTests(unittest.TestCase):
                 self.assertEqual((result["value"], result["early"]), ("delivered", 1))
 
     def test_a_page_of_another_origin_hears_nothing(self):
-        for origin in ("http://127.0.0.1:8844", "http://localhost:8843", "null", f"{ORIGIN}.evil"):
+        # What `location.origin` says at each address: "null" for a file, about:blank and data:.
+        for origin in (
+            "https://example.org",
+            "http://127.0.0.1",
+            "http://127.0.0.1:9999",
+            "http://127.0.0.1:8844",
+            "http://127.0.0.1:8843.example.org",
+            "http://127.0.0.1:8843@example.org",
+            "https://127.0.0.1:8843",
+            "http://localhost:8843",
+            "file://",
+            "null",
+            "",
+            None,
+        ):
             for message in FIXTURE["messages"].values():
                 with self.subTest(origin=origin, kind=message["kind"]):
                     self.assertEqual(
                         self.run_in(origin, message), {"value": None, "heard": [], "early": 0}
                     )
+
+
+class OnlyWayTests(unittest.TestCase):
+    """No code of ours lets pywebview evaluate text in the page or call a function of the host.
+
+    On Windows nothing else would show it: WebView2 lets injected code past the content policy.
+    """
+
+    def test_the_source_uses_nothing_of_pywebview_that_needs_eval(self):
+        source = Path(__file__).resolve().parents[2] / "src" / "quiltor"
+        # A function of `expose` answers with `eval`; `dom` and `evaluate_js` run their script in it.
+        refused = {"evaluate_js", "expose", "dom"}
+        files = sorted(source.rglob("*.py"))
+        self.assertGreater(len(files), 100)
+        found = []
+        for file in files:
+            for node in ast.walk(ast.parse(file.read_text(encoding="utf-8"), str(file))):
+                name = getattr(node, "attr", getattr(node, "value", None))
+                if isinstance(name, str) and name in refused:
+                    line = getattr(node, "lineno", 0)
+                    found.append(f"{file.relative_to(source).as_posix()}:{line} {name}")
+        self.assertEqual(found, [])
 
 
 class FixtureTests(PortCase):

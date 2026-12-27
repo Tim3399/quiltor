@@ -29,7 +29,7 @@ from quiltor.bootstrap import LOOPBACK_HOSTS, build_identity, build_web_applicat
 from quiltor.bootstrap.application import AssistantServices
 from quiltor.bootstrap.web import DESKTOP, HOSTED, LOCAL, content_security_policy, csp_mode
 from quiltor.hosts.desktop import app as desktop_app
-from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, NativeBridge
+from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, NativeBridge, port
 from quiltor.hosts.web import server
 from quiltor.modules.identity.service import LocalIdentity
 from tests.python import test_backup_routes as backup_routes
@@ -743,12 +743,23 @@ class NativeBridgeTests(unittest.TestCase):
         }
         self.assertEqual(published, {"invoke"})
 
-    @unittest.expectedFailure
     def test_s269_5_a_page_on_a_foreign_origin_cannot_use_the_bridge(self):
-        """S269-5: invoke never asks which page is calling."""
-        self.bridge.attach(SimpleNamespace(get_current_url=lambda: "https://evil.example/"))
-        answer = self._save("book.pdf")
-        self.assertFalse(answer["ok"])
+        """S269-5: closed with T-277. Such a page can write to the port, but has no key."""
+        outbox = MagicMock()
+        greeter = port.Greeter(outbox)
+        receive = port.Receiver(self.bridge, outbox, greeter)
+        request = {
+            "version": BRIDGE_VERSION,
+            "id": "audit",
+            "operation": FILE_SAVE,
+            "payload": {"name": "book.pdf", "content": "eA==", "encoding": "base64"},
+        }
+        for key in (None, "", "guessed"):
+            with self.subTest(key=key):
+                receive({"key": key, "request": request})
+                self.assertEqual(outbox.put.call_args.args[0]["kind"], "refused")
+        self.assertEqual(self.asked, [])
+        self.assertFalse(self.target.exists())
 
 
 if __name__ == "__main__":

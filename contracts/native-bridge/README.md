@@ -29,8 +29,7 @@ A client sends any other character in its encoded form: `new URL(address).href`,
 backslash that it leaves in the query or the fragment written as `%5C`.
 
 The host answers in this order: a refused address is `native_bridge.invalid_request`;
-no window yet is `native_bridge.not_ready`; a window that does not show a page of
-the app is `native_bridge.capability_unavailable`; a third start of the system
+no window yet is `native_bridge.not_ready`; a third start of the system
 browser within 5 seconds is `native_bridge.rate_limited`; a launcher that reports
 failure is `native_bridge.internal_error`; otherwise `opened`. A launcher that has
 given no verdict after 5 seconds counts as `opened`, whatever it says later. The
@@ -46,6 +45,10 @@ an operation: the caller that sent the request reads the result as its operation
 
 The envelope above travels without `eval`. `contracts/fixtures/native-bridge/transport.v1.json`
 holds one example of each message; the host's and the client's tests both read it.
+
+This is the only way to the bridge: the host publishes no function to the page. The operations do
+not ask which page a request comes from, as none is reached without the current key, and only the
+app's own page is told that.
 
 **Page to host.** The page sets `window.pywebview.state.quiltorRequest` to `{ key, request }`. The
 port keeps nothing, and no other name of that state does anything. A request without an ID of 1 to

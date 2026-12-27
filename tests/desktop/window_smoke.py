@@ -17,9 +17,8 @@ to get a thread that drives the page, and nothing else.
      the page asks the native bridge for a fresh open code, spends it on its own origin, and the
      next save goes through (T-460). With `open_code=None`, a wrong attribute name, the process
      token instead of a code, or a bridge that gives no code, this step is red. Then the window
-     shows a page of another loopback origin and asks again from there: no code. With a check of
-     the window's address that lets any address through, or an address that does not follow the
-     navigation, this step is red as well.
+     shows a page of another loopback origin, which finds no function of ours and gets no code
+     through the port (step G). With a port that takes any key, this step is red as well.
 
   G  in the same start, before the other origin: the port of T-277, which needs no `eval`. The page
      starts without a key, takes it from the refusal, saves a file (the save dialog is replaced in
@@ -31,8 +30,8 @@ to get a thread that drives the page, and nothing else.
 
   H  in the same start, between the two: the app's own client on that port. It loses its session,
      what is typed then comes out as a file through "Entwurf retten", the app's own button signs in
-     again and the text is saved. The host wrote the file, and no request took the old way. This
-     step asks the shipped `dist/`: with one older than the client's sources it is red.
+     again and the text is saved. The host wrote the file. This step asks the shipped `dist/`: with
+     one older than the client's sources it is red.
 
 A window that never loads is a failure too: nothing was measured.
 
@@ -161,24 +160,17 @@ class Page:
         return answer.get("status") or answer.get("error")
 
     def bridge(self, operation: str, payload: dict, seconds: float = 30) -> dict:
-        """One request of the native bridge's v1 envelope, the way the client sends it."""
-        self.calls += 1
-        name = json.dumps(f"bridge-{self.calls}")
-        request = {
-            "version": 1,
-            "id": f"smoke-{self.calls}",
-            "operation": operation,
-            "payload": payload,
-        }
-        self.evaluate(
-            "(function () { window.__smoke = window.__smoke || {};"
-            f"window.pywebview.api.invoke({json.dumps(request)}).then(function (r) {{"
-            f"window.__smoke[{name}] = r; }}).catch(function (e) {{"
-            f"window.__smoke[{name}] = {{ error: String(e) }}; }}); return true; }})()"
-        )
-        return self.wait_for(f"(window.__smoke || {{}})[{name}] || null", seconds) or {
-            "error": f"no answer within {seconds:.0f} s"
-        }
+        """One request of the native bridge's v1 envelope through the port, with a fresh key."""
+        self.listen()
+        try:
+            name = self.send(self.key(), operation, json.dumps(payload))
+            return self.heard(name, "answer", seconds).get("answer") or {}
+        except NotMeasured as error:
+            return {"error": str(error)}
+
+    def functions(self) -> object:
+        """The functions pywebview offers the page the window shows."""
+        return self.evaluate("Object.keys((window.pywebview || {}).api || { none: 1 })")
 
     def listen(self) -> None:
         """Keep what the port sends to this page, with the time it came.
@@ -354,7 +346,7 @@ def client(page: Page, result: dict[str, Any], world: str) -> None:
     page.window.load_url(f"{home}/?world={world}")
     if not page.wait_for(
         "!!(document.querySelector('.prose-editor .cm-content') && window.pywebview"
-        " && window.pywebview.state && window.pywebview.api && window.pywebview.api.invoke)",
+        " && window.pywebview.state)",
         LOAD_SECONDS,
     ):
         raise NotMeasured("the window never showed the chapter")
@@ -362,9 +354,7 @@ def client(page: Page, result: dict[str, Any], world: str) -> None:
     page.wait_for("document.readyState === 'complete'", 30)
     page.listen()
     page.evaluate(
-        "(function () { var api = window.pywebview.api, invoke = api.invoke; window.__invoked = 0;"
-        "api.invoke = function (request) { window.__invoked += 1; return invoke(request); };"
-        "window.__press = function (name) {"
+        "(function () { window.__press = function (name) {"
         "var found = Array.from(document.querySelectorAll('button')).filter(function (one) {"
         "return !one.disabled && (one.getAttribute('aria-label') || one.textContent).trim()"
         " === name; })[0]; if (found) found.click(); return !!found; }; return true; })()"
@@ -409,7 +399,7 @@ def client(page: Page, result: dict[str, Any], world: str) -> None:
         "window.__native.map(function (one) { return one.kind; })"
         ".filter(function (kind) { return kind !== 'greeting'; })"
     )
-    result["clientInvoked"] = page.evaluate("window.__invoked")
+    result["homeFunctions"] = page.functions()
 
 
 def malformed(page: Page, result: dict[str, Any]) -> None:
@@ -432,9 +422,7 @@ def malformed(page: Page, result: dict[str, Any]) -> None:
 def foreign(page: Page, result: dict[str, Any]) -> None:
     """The window shows a page of another loopback origin and asks the bridge from there.
 
-    pywebview hands `window.pywebview.api` to every page the window shows, so the bridge's own
-    check of the window's address (`get_current_url`) is the only guard (T-460). Asked here of
-    the real web view, which may report an address that lags behind a navigation.
+    pywebview gives its state to every page the window shows, so the key is the only guard (T-277).
     """
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -458,13 +446,7 @@ def foreign(page: Page, result: dict[str, Any]) -> None:
         result["foreignOrigin"] = page.wait_for(
             f"location.origin === {json.dumps(origin)} ? location.origin : ''", 30
         )
-        result["foreignHasBridge"] = bool(
-            page.wait_for(
-                "!!(window.pywebview && window.pywebview.api && window.pywebview.api.invoke)", 30
-            )
-        )
-        if result["foreignHasBridge"]:
-            result["foreignBridge"] = page.bridge("session.reopen", {})
+        page.wait_for("!!(window.pywebview && window.pywebview.state)", 30)
         page.listen()
         codes, asked, refused = RUNNING["codes"], len(RUNNING["asked"]), RUNNING["refused"]
         for key in ("", "guessed"):
@@ -476,6 +458,7 @@ def foreign(page: Page, result: dict[str, Any]) -> None:
         result["foreignRefused"] = RUNNING["refused"] - refused  # so all four have arrived
         result["foreignCodes"] = RUNNING["codes"] - codes
         result["foreignAsked"] = len(RUNNING["asked"]) - asked
+        result["foreignFunctions"] = page.functions()
         result["foreignHeard"] = page.evaluate("window.__native")
         page.window.load_url(f"{home}/")
         wait_until_loaded(page)
@@ -820,7 +803,7 @@ def check_port(failures: list[str], result: dict[str, Any]) -> None:
     holds("clientSignIn", True, "the app offers to sign in again")
     holds("clientTextSaved", True, "and saves the text typed meanwhile")
     holds("clientHeard", ["accepted", "answer"] * 2, "both went through the port at first try")
-    holds("clientInvoked", 0, "and none through the exposed function")
+    holds("homeFunctions", [], "the host offers the page no function")
     holds("foreignRefused", 4, "all four requests of the page of another origin were refused")
     holds("foreignCodes", 0, "the page of another origin made the host give no code")
     holds("foreignAsked", 0, "nor ask where to save a file")
@@ -883,22 +866,16 @@ def run(watch_seconds: float) -> int:
     check(failures, reopened.get("spent") == 200, "F: spending it signs the window in again")
     check(failures, reopened.get("whoamiAfter") == 200, "F: the window is signed in again")
     check(failures, reopened.get("saveAfter") == 200, "F: the text typed meanwhile is saved")
-    foreign_answer = reopened.get("foreignBridge") or {}
     check(
         failures,
         reopened.get("foreignOrigin") not in (None, "", usual),
         f"F: the window showed a page of another origin ({reopened.get('foreignOrigin')})",
     )
+    functions = reopened.get("foreignFunctions")
     check(
         failures,
-        reopened.get("foreignHasBridge") is True,
-        "F: that page has the bridge object, so only the bridge's own check stands in its way",
-    )
-    refusal = (foreign_answer.get("error") or {}).get("code")
-    check(
-        failures,
-        foreign_answer.get("ok") is False and refusal == "native_bridge.capability_unavailable",
-        f"F: the page of another origin gets no code ({json.dumps(foreign_answer)})",
+        functions == [],
+        f"F: that page finds no function of ours ({json.dumps(functions)})",
     )
     broken = reopened.get("broken")
     check(failures, not broken, f"G, H: every step came to its end ({json.dumps(broken)})")
