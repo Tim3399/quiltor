@@ -52,6 +52,8 @@ const allowedGerman = [
     { file, text: '"Quiltor-Normseite.docx"' },
     { file, text: '"Quiltor-Manuskript.epub"' },
   ]),
+  // How a German sentence ends and a German syllable sounds: rules, not interface text.
+  { file: "modules/manuscript/readability.ts", text: "" },
   // Scenes of the design gallery, not of the product.
   { file: "modules/story-world/StoryNodeFavouritesScene.tsx", text: "" },
   { file: "modules/manuscript/WritingStyleScene.tsx", text: "" },
