@@ -171,7 +171,7 @@ describe("name completion, silence is the cheaper answer", () => {
     expect(suggest("Serapgi", ["Seraphine", "Seraglio"])).toBe("Seraphine");
   });
 
-  it("repairs the first letter when the name still meets the 80 percent threshold", () => {
+  it("repairs the first letter when the name stays within the edit budget", () => {
     expect(suggest("Darek", ["Tarek"])).toBe("Tarek");
   });
 
