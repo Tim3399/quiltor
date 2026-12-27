@@ -8,16 +8,11 @@ import {
   useState,
 } from "react";
 import { BrandMark } from "../config/BrandMark";
-import { PageState, StatusBarItem } from "../design";
+import { PageState } from "../design";
 import { useI18n } from "../i18n";
 import { GettingStartedDialog } from "../modules/getting-started";
 import { loginUrl } from "../modules/identity";
-import {
-  bookWordCount,
-  chaptersInBook,
-  type Manuscript,
-  standardPages,
-} from "../modules/manuscript";
+import type { Manuscript } from "../modules/manuscript";
 import {
   type ElementNoteTarget,
   NoteReferenceProvider,
@@ -31,7 +26,6 @@ import {
   type RecoveryDocuments,
 } from "../modules/recovery";
 import {
-  countBoardElements,
   ExamplePreviewNotice,
   type FigureState,
   kindLabel,
@@ -67,6 +61,7 @@ import { sessionEndedKey } from "./shell/sessionEndedKey";
 import { useCapabilities } from "./shell/useCapabilities";
 import { useShellStatus } from "./shell/useShellStatus";
 import { useTheme } from "./shell/useTheme";
+import { WorkspaceSummary } from "./shell/WorkspaceSummary";
 import { useApplicationShortcuts } from "./shortcuts/useApplicationShortcuts";
 import { DraftListDialog } from "./workspace/DraftListDialog";
 import { DraftOfferDialog } from "./workspace/DraftOfferDialog";
@@ -779,75 +774,7 @@ export function App() {
     const failure = saveByFamily[adoptedLate].failure as ApplicationGatewayError;
     if (failure.category === "conflict") setAdoptedLate(null);
   }
-  // What is open belongs in the status line. The numbers are here anyway; every workspace
-  // counts the thing it can give an account of.
   const { today, ...todayWords } = useTodayWords(manuscript, session.world?.id);
-  const { target: dailyTarget, words: wordsToday, shown: showsToday } = todayWords;
-  const summary = useMemo(() => {
-    if (workspace.workspace === "text") {
-      const bookChapters = manuscript ? chaptersInBook(manuscript) : [];
-      const words = manuscript ? bookWordCount(manuscript) : 0;
-      const target = manuscript?.writingGoal?.wordTarget;
-      const todayEntry = showsToday && (
-        <StatusBarItem essential={dailyTarget !== undefined}>
-          {dailyTarget === undefined
-            ? t(wordsToday === 1 ? "todayWordsOne" : "todayWords", {
-                words: wordsToday.toLocaleString(locale),
-              })
-            : t(dailyTarget === 1 ? "todayWordsOfOne" : "todayWordsOfTarget", {
-                words: wordsToday.toLocaleString(locale),
-                target: dailyTarget.toLocaleString(locale),
-              })}
-        </StatusBarItem>
-      );
-      return (
-        <>
-          {dailyTarget !== undefined && todayEntry}
-          <StatusBarItem>{t("nChapters", { n: bookChapters.length })}</StatusBarItem>
-          <StatusBarItem>
-            {t("nStandardPages", {
-              n: standardPages(words, locale),
-            })}
-          </StatusBarItem>
-          <StatusBarItem>
-            {target
-              ? t(target === 1 ? "wordsOfOne" : "wordsOfTarget", {
-                  words: words.toLocaleString(locale),
-                  target: target.toLocaleString(locale),
-                })
-              : t("nWordsTotal", { n: words.toLocaleString(locale) })}
-          </StatusBarItem>
-          {/* Without a goal it stands last, so nothing moves when it appears. */}
-          {dailyTarget === undefined && todayEntry}
-        </>
-      );
-    }
-    if (workspace.workspace === "storyboard") {
-      return (
-        <StatusBarItem>
-          {t("storyboardNodeCount", { count: storyboards?.nodes.length ?? 0 })}
-        </StatusBarItem>
-      );
-    }
-    return (
-      <>
-        <StatusBarItem>
-          {t("nElements", { n: countBoardElements(figures?.nodes ?? []) })}
-        </StatusBarItem>
-        <StatusBarItem>{t("nRelationships", { n: figures?.edges.length ?? 0 })}</StatusBarItem>
-      </>
-    );
-  }, [
-    workspace.workspace,
-    manuscript,
-    figures,
-    storyboards,
-    dailyTarget,
-    wordsToday,
-    showsToday,
-    t,
-    locale,
-  ]);
   const flushAll = useCallback(async () => {
     do {
       await Promise.all([manuscriptSave.flush(), figureSave.flush(), storyboardSave.flush()]);
@@ -1240,7 +1167,17 @@ export function App() {
               whoami={shell.account}
               onLogout={signOutOffered ? logout : undefined}
               version={shell.version}
-              summary={summary}
+              summary={
+                <WorkspaceSummary
+                  workspace={workspace.workspace}
+                  manuscript={manuscript}
+                  figures={figures}
+                  storyboards={storyboards}
+                  dailyTarget={todayWords.target}
+                  wordsToday={todayWords.words}
+                  showsToday={todayWords.shown}
+                />
+              }
               notice={
                 worldDamaged ||
                 session.world.preview ||
