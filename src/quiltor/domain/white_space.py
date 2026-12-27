@@ -1,5 +1,7 @@
 """The white space the wire contracts know, which is not the one `str.strip()` knows."""
 
+import re
+
 # What `\s` and `String.prototype.trim` take as white space in ECMAScript: the set the wire
 # schemas and the client judge edges by.
 ECMASCRIPT_WHITESPACE = (
@@ -9,6 +11,19 @@ ECMASCRIPT_WHITESPACE = (
 
 # What `str.strip()` takes off and `trim()` leaves: U+001C to U+001F and U+0085.
 _PYTHON_ONLY_WHITESPACE = "\x1c\x1d\x1e\x1f\x85"
+
+
+_WORD = re.compile(f"[^{ECMASCRIPT_WHITESPACE}]+")
+
+
+def word_count(value: str) -> int:
+    """The words of a text as the author counts them: what stands between white space (D-217).
+
+    Editor and client count this way (`wordCount.ts`); contracts/fixtures/word-count.v1.json
+    holds both to it.
+    """
+
+    return len(_WORD.findall(value))
 
 
 def trimmed_name(value: str, limit: int | None = None) -> str:
@@ -24,4 +39,4 @@ def trimmed_name(value: str, limit: int | None = None) -> str:
     return value.strip(edges)[:limit].strip(edges)
 
 
-__all__ = ["ECMASCRIPT_WHITESPACE", "trimmed_name"]
+__all__ = ["ECMASCRIPT_WHITESPACE", "trimmed_name", "word_count"]

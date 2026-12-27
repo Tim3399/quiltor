@@ -49,10 +49,9 @@ class RenderSlots:
         if owner in self._owners:
             return False
         mine = self._served.get(owner, -math.inf)
-        # The waiting accounts whose last render is older than this one's go first.
-        ahead = sum(
-            other != owner and self._served.get(other, -math.inf) < mine for other in self._refused
-        )
+        # The waiting accounts whose last render is older than this one's go first. An account
+        # that waits itself is not older than itself, so it never counts.
+        ahead = sum(self._served.get(other, -math.inf) < mine for other in self._refused)
         if ahead >= limit - len(self._owners):
             self._refused[owner] = now
             return False

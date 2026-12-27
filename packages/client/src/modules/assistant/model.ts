@@ -149,6 +149,8 @@ export interface AssistantReply {
     missing?: ExtractionMissing[];
   } | null;
   agentTrace?: Array<{ step: string; [key: string]: unknown }>;
+  /** Beside the reply of a job, not part of it. */
+  resume?: ExtractionResume;
   broadScope?: { chapterCount: number; estimateSeconds: number };
   clarification?: { candidates: Array<{ id: string; name: string; kind: string }> };
   staleWorld?: { expectedRevision: number; currentRevision: number };
@@ -158,6 +160,9 @@ export interface AssistantReply {
     currentRevisions: Record<string, number>;
   };
 }
+
+/** An ended extraction another run can go on from, and the part it begins with (T-346). */
+export type ExtractionResume = { jobId: string; part: number };
 
 /** Why a job on the user's own engine failed: a code to word, never text to show. */
 export type AssistantEngineError = { code: string; detail?: string; resetAt?: string };
@@ -188,6 +193,8 @@ export interface AssistantJobState {
   engine?: string;
   /** When a usage limit that stopped the job resets, UTC (T-584); absent otherwise. */
   resetAt?: string;
+  /** The part another run can go on from: the job kept the finished ones before it (T-346). */
+  resumePart?: number;
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;

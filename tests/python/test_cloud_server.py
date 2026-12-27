@@ -20,6 +20,7 @@ from quiltor.application.backup_manifest import build_manifest_files, manifest_i
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.module_loader import load_module_from_path
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"
 TOKEN = "cloud-token"
@@ -53,16 +54,11 @@ class CloudServerTest(unittest.TestCase):
         self.issuer.issue(TOKEN, sub=ACCOUNT)
         self.reference = _load_server(self.root / "served", self.issuer.url)
         self.httpd = self.reference.Server(("127.0.0.1", 0), self.reference.Handler)
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
         self.endpoint = f"http://127.0.0.1:{self.httpd.server_address[1]}"
 
     def tearDown(self) -> None:
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
         self.issuer.stop()
         self.temporary.cleanup()
 
@@ -243,7 +239,7 @@ class CloudServerTest(unittest.TestCase):
                 delay = expires.timestamp() - time.time() + 0.1
                 if delay > 0:
                     time.sleep(delay)
-            status, body = request.result(timeout=5)
+            status, body = request.result(timeout=REQUEST_TIMEOUT)
         self.assertEqual((status, body["code"]), (403, "cloud.account_expired"))
         self.assertFalse((self.root / "served" / ACCOUNT / "world-a" / "blobs" / digest).exists())
 

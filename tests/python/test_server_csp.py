@@ -150,6 +150,7 @@ class HtmlOnlyTests(unittest.TestCase):
     def test_a_stored_image_keeps_its_own_sandbox_policy(self):
         handler = MagicMock(spec=server.Handler)
         handler.application = self.server.app
+        handler.headers = {}
         handler.wfile = MagicMock()
         sent: list[tuple[str, str]] = []
         handler.send_header.side_effect = lambda key, value: sent.append((key, value))

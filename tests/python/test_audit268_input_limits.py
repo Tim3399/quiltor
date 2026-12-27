@@ -13,6 +13,7 @@ import socket
 import threading
 import time
 import unittest
+from collections.abc import Callable
 from types import SimpleNamespace
 from typing import cast
 from unittest.mock import PropertyMock, patch
@@ -21,33 +22,21 @@ import _isolation  # noqa: F401
 
 from quiltor.bootstrap.web import AssistantRouteServices
 from quiltor.delivery.http import world_quota
-from quiltor.delivery.http.routes import writing_assistance
 from quiltor.hosts.web import server
 from tests.python.request_timeout import REQUEST_TIMEOUT
-from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
+from tests.python.serving import serve
+from tests.python.test_audit268_identity_support import (
+    SESSION_COOKIE,
+    GrammarHarness,
+    HostedHarness,
+)
 
-CHECK = "/api/writing-assistance/check"
 OK_RESULT = {"ok": True, "matches": []}
 
+ONE_PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
 
-class GrammarLimitTests(HostedHarness):
-    def setUp(self) -> None:
-        super().setUp()
-        # The limiter is process-wide; every test starts with an empty one.
-        patcher = patch.object(
-            writing_assistance, "grammar_limiter", writing_assistance.GrammarLimiter()
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
 
-    def _check(self, session: str):
-        return self.json_request(
-            "POST",
-            CHECK,
-            {"language": "de-DE", "text": "Hallo Welt.", "customWords": []},
-            cookies={SESSION_COOKIE: session},
-        )
-
+class GrammarLimitTests(GrammarHarness):
     def test_a_second_concurrent_check_of_one_account_is_refused_with_retry_after(self) -> None:
         alice = self.login("alice")
         # A second session of the same account: within one session the newer check takes the
@@ -201,8 +190,11 @@ class PreviewQuotaTests(HostedHarness):
         requests = []
         for kind, world in saves:
             path = f"/api/{kind}?world={world}"
+            if kind == "place-maps":
+                requests.append((path, {"data": ONE_PIXEL_PNG}, {}))
+                continue
             _, envelope, headers, _ = self.json_request("GET", path, cookies=cookies)
-            requests.append((path, envelope, headers["etag"]))
+            requests.append((path, envelope, {"If-Match": headers["etag"]}))
         both = threading.Barrier(len(requests))
         read = server.Handler._read_json_body
 
@@ -213,10 +205,8 @@ class PreviewQuotaTests(HostedHarness):
 
         answers: list[int] = []
 
-        def post(path: str, envelope, etag: str) -> None:
-            status, *_ = self.json_request(
-                "POST", path, envelope, headers={"If-Match": etag}, cookies=cookies
-            )
+        def post(path: str, envelope, headers: dict[str, str]) -> None:
+            status, *_ = self.json_request("POST", path, envelope, headers=headers, cookies=cookies)
             answers.append(status)
 
         with patch.object(server.Handler, "_read_json_body", reading):
@@ -234,6 +224,20 @@ class PreviewQuotaTests(HostedHarness):
         answers = self._first_saves_at_once([("manuscript", preview) for preview in previews])
 
         self.assertEqual(answers, [200, 403])
+        _, listed, _, _ = self.json_request(
+            "GET", "/api/worlds", cookies={SESSION_COOKIE: self.alice}
+        )
+        self.assertEqual(len(listed["worlds"]), 2)
+
+    def test_a_map_upload_is_asked_again_at_the_write(self) -> None:
+        self.create_world(self.alice)
+        previews = [self._preview(self.alice)[1]["world"]["id"] for _ in range(2)]
+
+        answers = self._first_saves_at_once(
+            [("place-maps", previews[0]), ("manuscript", previews[1])]
+        )
+
+        self.assertEqual(answers.count(403), 1, answers)
         _, listed, _, _ = self.json_request(
             "GET", "/api/worlds", cookies={SESSION_COOKIE: self.alice}
         )
@@ -271,6 +275,14 @@ class PreviewQuotaTests(HostedHarness):
             self.assertFalse(world_quota.refuse_over_quota(None, local, "owner"))
             self.assertFalse(world_quota.refuse_over_preview_quota(None, local, "owner"))
             self.assertTrue(jobs.disk_low())
+            # A local server keeps map uploads and kept versions on a full disk.
+            handler = SimpleNamespace(
+                application=SimpleNamespace(
+                    syncable=True, application=SimpleNamespace(worlds=worlds)
+                ),
+                send_json=lambda *_answer: None,
+            )
+            self.assertFalse(world_quota.refuse_on_full_disk(handler))
             with patch.object(
                 type(self.application), "syncable", new_callable=PropertyMock, return_value=True
             ):
@@ -278,17 +290,15 @@ class PreviewQuotaTests(HostedHarness):
 
 
 class ThreadLimitTests(HostedHarness):
-    def _second_server(self, limit: int) -> tuple[server.Server, threading.Thread]:
+    def _second_server(self, limit: int) -> tuple[server.Server, Callable[[], None]]:
         with patch.object(server, "MAX_HANDLER_THREADS", limit):
             httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
-        thread = threading.Thread(
-            target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        thread.start()
-        return httpd, thread
+        return httpd, serve(httpd)
 
+    # The waiting connection keeps its thread here: test_request_limits.py covers the rest.
+    @patch.object(server, "MIN_REQUEST_WAIT_SECONDS", 60)
     def test_a_full_handler_pool_answers_503_with_retry_after(self) -> None:
-        httpd, thread = self._second_server(1)
+        httpd, stop_server = self._second_server(1)
         port = httpd.server_address[1]
         holder = socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT)
         try:
@@ -303,12 +313,10 @@ class ThreadLimitTests(HostedHarness):
             self.assertIn(b"Retry-After: 5", reply)
         finally:
             holder.close()
-            httpd.shutdown()
-            httpd.server_close()
-            thread.join(5)
+            stop_server()
 
     def test_a_finished_connection_gives_its_slot_back(self) -> None:
-        httpd, thread = self._second_server(1)
+        httpd, stop_server = self._second_server(1)
         port = httpd.server_address[1]
         try:
             for _ in range(3):
@@ -319,9 +327,7 @@ class ThreadLimitTests(HostedHarness):
                 time.sleep(0.1)
             self.assertTrue(httpd._thread_slots.acquire(blocking=False))
         finally:
-            httpd.shutdown()
-            httpd.server_close()
-            thread.join(5)
+            stop_server()
 
     def test_relay_long_polls_cannot_use_more_than_their_own_pool(self) -> None:
         alice = self.login("alice")

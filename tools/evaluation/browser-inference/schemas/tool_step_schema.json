@@ -245,7 +245,7 @@
                           },
                           "tempId": {
                             "type": "string",
-                            "pattern": "^new:.*$"
+                            "pattern": "^new:[^\"\\\\\\x00-\\x1f]*$"
                           },
                           "element": {
                             "type": "object",
@@ -378,7 +378,7 @@
                           },
                           "tempId": {
                             "type": "string",
-                            "pattern": "^new:.*$"
+                            "pattern": "^new:[^\"\\\\\\x00-\\x1f]*$"
                           },
                           "moment": {
                             "type": "object",

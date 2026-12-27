@@ -54,6 +54,8 @@ export interface ManuscriptImportPreview {
     importedParagraphs: number;
   };
   warnings: Array<{ code: ManuscriptImportWarningCode; count: number }>;
+  /** How many tracked changes of the Word file the import accepted; absent without any. */
+  trackedChanges?: number;
 }
 
 export interface ManuscriptImportSource {

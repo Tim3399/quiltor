@@ -237,4 +237,26 @@ describe("GrammarInspectorPanel", () => {
     expect(screen.queryByText("Wird vom Betreiber eingerichtet")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "LanguageTool lokal installieren" })).toBeVisible();
   });
+
+  it("says that a check is still pending, not that there is nothing (T-286)", () => {
+    render(
+      <TestProviders>
+        <GrammarInspectorPanel
+          current={current}
+          manuscript={manuscript}
+          status={status}
+          issues={[]}
+          phase="pending"
+          selectedIssue={null}
+          onCheck={vi.fn()}
+          onInstall={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onApplyIssue={vi.fn()}
+          onGrammarMode={vi.fn()}
+        />
+      </TestProviders>,
+    );
+    expect(screen.getByText("Prüfung ausstehend")).toBeInTheDocument();
+    expect(screen.queryByText("Keine offenen Grammatikhinweise.")).toBeNull();
+  });
 });

@@ -46,7 +46,6 @@ const ANSWERS: Record<string, () => Promise<unknown>> = {
     if (!server.capabilitiesAnswers) return new Promise(() => {});
     return { ...hostedFixture, user: { serverAi: true } };
   },
-  "identity.current": async () => ({ ok: true, multiUser: true }),
   "assistant.status": async () => (server.rolesKnown ? STATUS : null),
   "assistant.usage": async () => (server.rolesKnown ? USAGE : null),
   "assistant.installStatus": async () => ({

@@ -19,6 +19,7 @@ import { type SnapshotInfo, snapshotName, type VersionDiffProjection } from "../
 import type { ChapterHistoryState } from "./useChapterHistory";
 import { useChapterTimeline } from "./useChapterTimeline";
 import "./ChapterHistoryPanel.css";
+import { wordCount } from "./wordCount";
 
 type HistoryView = "single" | "timeline";
 
@@ -28,10 +29,6 @@ const CHANGE_LABELS = {
   deleted: "chapterTimelineDeleted",
   unknown: "chapterTimelineUnknown",
 } as const satisfies Record<ChapterTimelineEntry["change"], string>;
-
-function wordCount(text: string): number {
-  return text.split(/\s+/u).filter(Boolean).length;
-}
 
 export interface ChapterHistoryPanelProps {
   /** The chapter whose versions the timeline lists. */

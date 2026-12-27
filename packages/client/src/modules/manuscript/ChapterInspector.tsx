@@ -1,5 +1,5 @@
-import { ChevronDown, ChevronUp, Download, Trash2 } from "lucide-react";
-import { Button, SidePanelBody } from "../../design";
+import { ChevronDown, ChevronUp, Download } from "lucide-react";
+import { Button, DetailPanelDeleteButton, SidePanelBody } from "../../design";
 import { useI18n } from "../../i18n";
 import { NoteEditor, noteFocusCopy } from "../notes";
 import type { TimelineMoment, TimeSystem } from "../story-world";
@@ -105,16 +105,7 @@ export function ChapterInspector({
       >
         {t("chapterMarkdown")}
       </Button>
-      <Button
-        className="chapter-inspector__wide"
-        appearance="ghost"
-        tone="danger"
-        size="compact"
-        icon={<Trash2 />}
-        onClick={actions.onDelete}
-      >
-        {t("deleteChapter")}
-      </Button>
+      <DetailPanelDeleteButton label={t("deleteChapter")} onClick={actions.onDelete} />
     </SidePanelBody>
   );
 }

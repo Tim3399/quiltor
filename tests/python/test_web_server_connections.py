@@ -462,7 +462,9 @@ class ServerConnectionTests(unittest.TestCase):
 
     @staticmethod
     def _read_to_close(client: socket.socket) -> bytes:
-        client.settimeout(REQUEST_TIMEOUT)
+        # Shorter than the server's own limit for an idle connection: one that is kept open by
+        # mistake would end there too, and look closed.
+        client.settimeout(server.REQUEST_HEADER_TIMEOUT_SECONDS - 5)
         chunks = []
         while chunk := client.recv(65536):
             chunks.append(chunk)

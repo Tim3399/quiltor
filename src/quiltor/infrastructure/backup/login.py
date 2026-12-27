@@ -236,7 +236,7 @@ class BackupLoginRuntime:
         ]:
             self._pending.pop(state, None)
 
-    def begin(self, base_url: str, redirect_uri: str) -> str:
+    def begin(self, base_url: str, redirect_uri: str, ui_locale: str | None = None) -> str:
         base = remote.canonical_endpoint(base_url)
         issuer, scope = self.issuer_for(base)
         gateway = self._gateway(issuer)
@@ -267,6 +267,8 @@ class BackupLoginRuntime:
             "code_challenge": challenge,
             "code_challenge_method": "S256",
         }
+        if ui_locale:
+            params["ui_locales"] = ui_locale
         return f"{document['authorization_endpoint']}?{urllib.parse.urlencode(params)}"
 
     def consume_pending(self, state: str) -> dict[str, Any] | None:

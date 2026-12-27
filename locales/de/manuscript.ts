@@ -73,6 +73,23 @@ export const manuscript = {
   paragraphSpacingEm: "Absatzabstand (em)",
   widows: "Hurenkinder",
   orphans: "Schusterjungen",
+  fieldHelp: "Hilfe zu {field}",
+  lineHeightHelp:
+    "Abstand zwischen den Zeilen als Vielfaches der Schriftgröße. Ein höherer Wert lockert die Seite, das Buch braucht dann mehr Seiten.",
+  textAlignmentHelp:
+    "Blocksatz zieht jede Zeile bis an beide Ränder, die Wortabstände schwanken dabei. Linksbündig hält die Abstände gleich und lässt den rechten Rand ungleich.",
+  hyphenationHelp:
+    "Trennt lange Wörter am Zeilenende. Im Blocksatz entstehen so weniger große Lücken zwischen den Wörtern.",
+  firstLineIndentHelp:
+    "Rückt die erste Zeile eines Absatzes ein. So ist ein neuer Absatz auch ohne Leerraum zu erkennen.",
+  firstLineIndentEmHelp:
+    "Wie weit die erste Zeile eingerückt wird. 1 em entspricht der Schriftgröße.",
+  paragraphSpacingEmHelp:
+    "Zusätzlicher Leerraum nach jedem Absatz. Bei 0 folgen die Absätze ohne Abstand aufeinander.",
+  widowsHelp:
+    "So viele Zeilen eines umbrochenen Absatzes stehen mindestens oben auf der neuen Seite. Ab 2 steht dort nie eine letzte Zeile allein.",
+  orphansHelp:
+    "So viele Zeilen eines umbrochenen Absatzes stehen mindestens unten auf der Seite. Ab 2 bleibt dort nie eine erste Zeile allein.",
   chapterLayout: "Kapitelanfang",
   chapterStart: "Kapitel beginnen auf",
   chapterStartNextPage: "Nächster Seite",
@@ -133,7 +150,6 @@ export const manuscript = {
   untitledFolder: "Unbenannter Ordner",
   folderName: "Ordnername",
   renameFolder: "Ordner umbenennen",
-  deleteFolder: "Ordner löschen",
   deleteFolderKeepsContents: "Ordner löschen; Inhalte bleiben erhalten",
   expandFolder: "Ordner ausklappen",
   collapseFolder: "Ordner einklappen",
@@ -263,6 +279,7 @@ export const manuscript = {
   novelLabel: "Roman",
   untitledWorld: "Unbenannte Welt",
   manuscriptVersionLabel: "Manuskriptfassung",
+  passageGone: "Die belegte Stelle steht nicht mehr im Text.",
   deleteChapterDescription: "„{title}“ wird in den Papierkorb verschoben.",
   bookPdfError: "Das Buch-PDF konnte nicht erzeugt werden.",
   bookPdfBusyError: "Gerade entstehen zu viele Buch-PDFs. Versuche es in einer Minute noch einmal.",

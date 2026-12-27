@@ -378,7 +378,14 @@ export async function mockAuditWorld(page: Page, options: AuditWorldOptions = {}
       sub: "autorin",
       email: "autorin@example.com",
       name: "Autorin",
-      multiUser: true,
+    }),
+  );
+  await page.route("**/api/capabilities", (route) =>
+    json(route, {
+      ok: true,
+      version: 1,
+      instance: { multiUser: true, signOut: true, deviceSync: true },
+      user: {},
     }),
   );
   await page.route("**/api/worlds", (route) =>

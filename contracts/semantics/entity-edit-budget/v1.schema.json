@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quiltor.app/contracts/semantics/entity-edit-budget/v1.schema.json",
+  "title": "Quiltor entity-edit-budget golden fixture v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["budget", "names"],
+  "properties": {
+    "budget": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["length", "budget"],
+        "properties": {
+          "length": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "budget": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      }
+    },
+    "names": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "name", "mention", "found"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "mention": {
+            "type": "string",
+            "minLength": 1
+          },
+          "found": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

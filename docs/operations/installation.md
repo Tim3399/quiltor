@@ -349,24 +349,28 @@ spend limits at the provider bound the overspend. Where you can, keep the curren
 
 ### Reverse proxy and limits per account (from 3.26)
 
-| Variable                              | Purpose                                                                                                    |
-| ------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `QUILTOR_TRUSTED_PROXIES`             | IP addresses of the reverse proxies in front of Quiltor, comma-separated; default: none                    |
-| `QUILTOR_MAX_WORLDS_PER_ACCOUNT`      | Worlds per account, trash included; default `50`                                                           |
-| `QUILTOR_MAX_PREVIEWS_PER_ACCOUNT`    | Unchanged example worlds open at once per account; default `5`                                             |
-| `QUILTOR_MAX_PDF_RENDERS`             | Book PDFs rendered at once, one per account; default `1`                                                   |
-| `QUILTOR_MIN_FREE_BYTES`              | Free disk below which nothing new is taken, no map or kept version either (saving goes on); default 512 MB |
-| `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT` | Storage of all worlds of one account in bytes; default 2 GiB                                               |
-| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Grammar checks per account at once; default `2`                                                            |
-| `QUILTOR_GRAMMAR_MAX_PER_MINUTE`      | Grammar checks per account and minute; default `30`                                                        |
-| `QUILTOR_MAX_HANDLER_THREADS`         | Request threads of the web server; default `128`                                                           |
-| `QUILTOR_ASSISTANT_CLIENT_JOBS`       | Assistant jobs with the in-browser AI at once; default `8`, at most `16` makes sense                       |
+| Variable                              | Purpose                                                                                                                 |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `QUILTOR_TRUSTED_PROXIES`             | IP addresses of the reverse proxies in front of Quiltor, comma-separated; default: none                                 |
+| `QUILTOR_MAX_WORLDS_PER_ACCOUNT`      | Worlds per account, trash included; default `50`                                                                        |
+| `QUILTOR_MAX_PREVIEWS_PER_ACCOUNT`    | Unchanged example worlds open at once per account; default `5` (from 3.27)                                              |
+| `QUILTOR_MAX_PDF_RENDERS`             | Book PDFs rendered at once, one per account; default `1` (from 3.27)                                                    |
+| `QUILTOR_MIN_FREE_BYTES`              | Free disk below which nothing new is taken, no map or kept version either (saving goes on); default 512 MiB (from 3.27) |
+| `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT` | Storage of all worlds of one account in bytes; default 2 GiB                                                            |
+| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Grammar checks per account at once; default `2`                                                                         |
+| `QUILTOR_GRAMMAR_MAX_PER_MINUTE`      | Grammar checks per account and minute; default `30`                                                                     |
+| `QUILTOR_MAX_HANDLER_THREADS`         | Request threads of the web server; default `128`                                                                        |
+| `QUILTOR_ASSISTANT_CLIENT_JOBS`       | Assistant jobs with the in-browser AI at once; default `8`, at most `16` makes sense                                    |
 
 - **Every deployment behind a proxy needs `QUILTOR_TRUSTED_PROXIES`.** Quiltor believes
   `X-Forwarded-For` only from these addresses. Without it every request counts as one from
   the proxy, and the limit on sign-in attempts per client address does not work. Networks and
   names are not allowed. The bundled Caddy has a changing address in the Docker network; give
   the container a fixed one or set your proxy's address.
+- **Shares of one client:** of the request threads, one account gets at most a quarter for its
+  API requests and one client address at most half. Large request bodies (over 256 KiB) may take
+  80 MiB of memory per account and 128 MiB in all. What goes beyond that gets `503` and may ask
+  again. The share per address needs `QUILTOR_TRUSTED_PROXIES`, too.
 - **`QUILTOR_ASSISTANT_CLIENT_JOBS` above 16:** the server has 16 slots for the relay of the
   in-browser AI. More jobs at once get `503` at the relay, ask again and go round in circles.
 
@@ -378,6 +382,11 @@ Quiltor refuses creating, importing, saving, "Save version", map images and rest
 allowed. Only one thing makes room: delete a world and empty the trash ("Delete permanently" in the trash). A deleted world still
 counts while it sits in the trash; emptying the trash removes it for good, and with it its
 backups, mirror folders and all of its saved versions. Single old versions cannot be removed.
+
+Also hosted only: with less free disk than `QUILTOR_MIN_FREE_BYTES`, Quiltor answers a new
+world, a new assistant job, a map image and keeping a version with `503 server.storage_low`.
+Saving goes on. Previews of the example world count towards an account's storage; they count
+as worlds once they become the account's own.
 
 ### Content Security Policy (from 3.26)
 
@@ -410,6 +419,9 @@ docker compose up -d
 If `.env` has no value for `QUILTOR_OIDC_ISSUER`, `QUILTOR_OIDC_CLIENT_ID`,
 `QUILTOR_OIDC_CLIENT_SECRET` or `QUILTOR_PUBLIC_URL`, Quiltor does not start. `docker compose up -d`
 itself then reports no error; `docker compose logs quiltor` names the missing values.
+
+When you update to Quiltor 3.27, rebuild the image: `docker compose up -d --build`. An older image
+does not check these values; without them it starts, but answers every page with status 403.
 
 To start only the backup server, without Quiltor and with only the `QUILTOR_BACKUP_*` values in
 `.env`:

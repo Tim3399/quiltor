@@ -55,6 +55,7 @@ for (const [viewportName, viewport] of Object.entries(viewports)) {
         page,
       }) => {
         await page.setViewportSize(viewport);
+        // world: reads no world content, an empty world is enough.
         const world = await createTestWorld(page, `Landmarken ${crypto.randomUUID()}`);
         await page.addInitScript(
           (selected) => localStorage.setItem("quiltor-theme", selected),

@@ -21,18 +21,17 @@ adding it is a format bump handled at read time.
 from __future__ import annotations
 
 import contextlib
-import difflib
+import errno
 import hashlib
 import json
 import os
 import re
 import sqlite3
 import stat
-import tempfile
 import threading
 import zlib
-from collections import OrderedDict
-from collections.abc import Callable, Iterable
+from collections import Counter, OrderedDict
+from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PureWindowsPath
@@ -80,10 +79,18 @@ from quiltor.application.observability import StructuredLogger
 from quiltor.application.place_maps import KeptCopyUnreadable
 from quiltor.application.server_time import wire_time
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
+from quiltor.infrastructure.backup.comparison import (
+    LineComparison,
+    TooMuchWork,
+    WordComparison,
+)
 from quiltor.infrastructure.persistence import map_image_keepers
 from quiltor.infrastructure.persistence.installing import install_world
+from quiltor.infrastructure.persistence.mirror import is_remembered
 from quiltor.infrastructure.persistence.mirror_adoption import bring_over_refused
 from quiltor.infrastructure.persistence.sqlite.map_image_references import ids_in_copy
+from quiltor.infrastructure.platform import system
+from quiltor.infrastructure.platform.ports import HeldDirectory
 from quiltor.infrastructure.platform.restore_staging import COPY_PREFIX, restore_staging
 
 FORMAT_VERSION = CURRENT_FORMAT_VERSION
@@ -136,7 +143,6 @@ def message_kind(message: str) -> SnapshotKind:
 
 # Word-diff tokens: runs of non-space, single newlines, and runs of blanks kept
 # separate so rewrapping a paragraph does not read as every word having changed.
-_TOKEN_RE = re.compile(r"\S+|\n|[^\S\n]+")
 
 # Historical extension data is read from an untrusted snapshot database. Bound a
 # single value to the maximum size of its already-validated database blob before
@@ -216,12 +222,30 @@ def _assert_no_link_or_reparse(path: Path) -> None:
             raise _unsafe_destination()
 
 
-def _make_root(ctx: HistoryContext) -> None:
-    """Create the snapshot folder; no link may stand in for it, before or after."""
+@contextlib.contextmanager
+def _held(folder: Path) -> Iterator[HeldDirectory]:
+    """Make `folder` and hold it to write in; no link may stand in for it, before or after.
 
-    _assert_no_link_or_reparse(ctx.root)
-    ctx.root.mkdir(parents=True, exist_ok=True)
-    _assert_no_link_or_reparse(ctx.root)
+    A link put in place of a component between the checks gets nothing where the system holds
+    folders by descriptor (T-642, T-651); on Windows all of it goes by path, see the adapter. The
+    last check is for what was written: a link that came meanwhile hides it from every reader.
+    """
+
+    _assert_no_link_or_reparse(folder)
+    try:
+        with system.hold_directory_no_follow(folder) as held:
+            _assert_no_link_or_reparse(folder)
+            yield held
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise _unsafe_destination() from exc
+        raise
+    _assert_no_link_or_reparse(folder)
+
+
+def _make_root(ctx: HistoryContext) -> None:
+    with _held(ctx.root):
+        pass
 
 
 _EXTENDED_DRIVE_RE = re.compile(r"\\\\\?\\([A-Za-z]:\\.*)", re.DOTALL)
@@ -321,8 +345,8 @@ def _install_world(
     _assert_safe_tree(ctx.profiles)
 
     for destination in destinations:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        _assert_no_link_or_reparse(destination.parent)
+        with _held(destination.parent):
+            pass
 
     with restore_staging("quiltor-restore-") as directory:
         staged = Path(directory) / DATABASE_NAME
@@ -389,49 +413,8 @@ def _describe_changes(changes: list[str]) -> str | None:
     return ", ".join(parts) + " edited"
 
 
-def _tokenize(text: str) -> list[str]:
-    return _TOKEN_RE.findall(text)
-
-
-def _word_diff(old: str, new: str) -> list[str]:
-    """One text with removals as [-this-] and additions as {+that+}, inline.
-    The History dialog parses exactly these markers (markWords() in
-    packages/client/src/modules/history/HistoryDialog.tsx), so the shape is a contract."""
-    old_tokens = _tokenize(old)
-    new_tokens = _tokenize(new)
-    matcher = difflib.SequenceMatcher(None, old_tokens, new_tokens, autojunk=False)
-    out: list[str] = []
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag in ("delete", "replace"):
-            out.append("[-" + "".join(old_tokens[i1:i2]) + "-]")
-        if tag in ("insert", "replace"):
-            out.append("{+" + "".join(new_tokens[j1:j2]) + "+}")
-        if tag == "equal":
-            out.append("".join(old_tokens[i1:i2]))
-    # Markers must not straddle a line break, or a single changed paragraph would
-    # swallow every following line into one unreadable block.
-    return "".join(out).replace("\n", "\n\x00").split("\x00")
-
-
-def _hunks(lines: list[str], interesting: Iterable[int], context: int) -> list[str]:
-    """Group changed lines into @@-separated hunks with `context` lines around
-    each, matching what unified diffs look like to the History dialog's parser."""
-    marked = sorted(set(interesting))
-    if not marked:
-        return []
-    keep: set[int] = set()
-    for index in marked:
-        keep.update(range(max(0, index - context), min(len(lines), index + context + 1)))
-    out: list[str] = []
-    previous = None
-    for index in sorted(keep):
-        if previous is None or index != previous + 1:
-            out.append("@@")
-        out.append(lines[index])
-        previous = index
-    return out
-
-
+#: Path, old text and new text of a file to the lines of its comparison.
+_Compare = Callable[[str, str, str], list[str]]
 _CHAPTER_STATE_CACHE_SIZE = 4096
 
 
@@ -523,30 +506,17 @@ class SnapshotStore:
         # because a correctly named path exists.
         if target.exists() and self._holds_blob(ctx, digest, payload):
             return digest
-        target.parent.mkdir(parents=True, exist_ok=True)
-        # Write-then-rename so a crash cannot leave a half-written blob that its
-        # own name claims is complete content.
-        # The prefix is what the sweep of a later start knows (T-435).
-        descriptor, raw = tempfile.mkstemp(prefix=BLOB_STAGING_PREFIX, dir=target.parent)
-        staged = Path(raw)
-        try:
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(zlib.compress(payload, 6))
-                # The index entry that names this blob is durable; what it names must be first.
-                handle.flush()
-                os.fsync(handle.fileno())
+        with _held(target.parent) as shard:
             try:
-                staged.replace(target)
+                # In one step, so a crash cannot leave a half-written blob that its own name
+                # claims is complete content, and on disk before the index entry that names it.
+                # The prefix is what the sweep of a later start knows (T-435).
+                shard.put(target.name, zlib.compress(payload, 6), prefix=BLOB_STAGING_PREFIX)
             except PermissionError:
                 # Windows refuses while another process has the blob open. Named by its content,
                 # it is stored once the target holds that content, whoever wrote it.
                 if not self._holds_blob(ctx, digest, payload):
                     raise
-                staged.unlink(missing_ok=True)
-        except BaseException:
-            with contextlib.suppress(OSError):
-                staged.unlink(missing_ok=True)
-            raise
         return digest
 
     def _holds_blob(self, ctx: HistoryContext, digest: str, payload: bytes) -> bool:
@@ -578,8 +548,8 @@ class SnapshotStore:
         """Record who named a snapshot. Written after its index entry, by the same
         caller under the same lock: an interruption in between leaves the entry
         unlabelled, and reading falls back to its stored name."""
-        path = self._labels_path(ctx)
-        with path.open("a+b") as labels:
+        _assert_contained(ctx.root, self._labels_path(ctx))
+        with _held(ctx.root) as root, root.open(LABELS_NAME, "a+b") as labels:
             labels.seek(0, os.SEEK_END)
             if labels.tell():
                 labels.seek(-1, os.SEEK_END)
@@ -692,21 +662,9 @@ class SnapshotStore:
             "format": _TRANSFER_STATUS_FORMAT,
             "transfers": records,
         }
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=ctx.root,
-            prefix=".remote-transfer-",
-            delete=False,
-        ) as handle:
-            json.dump(document, handle, ensure_ascii=False, separators=(",", ":"))
-            handle.flush()
-            os.fsync(handle.fileno())
-            staged = Path(handle.name)
-        try:
-            staged.replace(target)
-        finally:
-            staged.unlink(missing_ok=True)
+        payload = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        with _held(ctx.root) as root:
+            root.put(target.name, payload, prefix=".remote-transfer-")
 
     def entries(self, ctx: HistoryContext) -> list[dict[str, Any]]:
         path = self._index_path(ctx)
@@ -751,7 +709,7 @@ class SnapshotStore:
         """Repair an interrupted final append before durably recording another entry."""
 
         path = self._index_path(ctx)
-        with path.open("r+b" if path.exists() else "w+b") as index:
+        with _held(ctx.root) as root, root.open(path.name, "r+b") as index:
             payload = index.read()
             # `parsed` spares parsing the index again, as long as nobody wrote to it since.
             if parsed is not None and parsed[0] == payload:
@@ -795,11 +753,20 @@ class SnapshotStore:
         return WorldDamaged()
 
     def _collect(
-        self, ctx: HistoryContext, *, verify: bool = False, database: bool = True
+        self,
+        ctx: HistoryContext,
+        *,
+        verify: bool = False,
+        database: bool = True,
+        left_out: list[tuple[str, str]] | None = None,
     ) -> dict[str, bytes]:
         """The world exactly as it stands right now: the database plus the
         human-readable mirrors, read straight from where they live. There is no
-        staging copy to keep in sync."""
+        staging copy to keep in sync.
+
+        A file a version cannot take never keeps the version from being made: it stays where
+        it is, and `left_out` gets its folder and the reason (N3-F3, T-688). A mirror Quiltor
+        wrote itself that cannot be read is an error all the same."""
         files: dict[str, bytes] = {}
         if database and ctx.database.exists():
             # sqlite3's backup API, not a file copy: the database may have
@@ -829,18 +796,31 @@ class SnapshotStore:
         for directory, name in ((ctx.manuscripts, "manuscripts"), (ctx.profiles, "profiles")):
             if not directory.exists():
                 continue
-            names = [path.name for path in directory.glob("*.md")]
-            kept, left_out = version_file_paths(name, names)
-            for path, filename in kept.items():
-                files[path] = (directory / filename).read_bytes()
-            # Said once per version, not at every look at what has changed. No file name.
-            if left_out and verify and self._structured_logger is not None:
-                self._structured_logger.event(
-                    "warning",
-                    "backup.file_left_out",
-                    world_id=ctx.database.stem,
-                    reason=f"{left_out} file(s) in {name} under a name no version accepts",
-                )
+            skipped: list[str] = []
+            names = []
+            for path in directory.glob("*.md"):
+                try:
+                    if not path.is_file():
+                        skipped.append("not_a_file")
+                    elif path.stat().st_size > MAX_TEXT_FILE_BYTES:
+                        skipped.append("too_large")
+                    else:
+                        names.append(path.name)
+                except OSError:
+                    if is_remembered(directory, path.name):
+                        raise
+                    skipped.append("unreadable")
+            kept, refused = version_file_paths(name, names)
+            skipped += ["name_refused"] * refused
+            for version_path, filename in kept.items():
+                try:
+                    files[version_path] = (directory / filename).read_bytes()
+                except OSError:
+                    if is_remembered(directory, filename):
+                        raise
+                    skipped.append("unreadable")
+            if left_out is not None:
+                left_out.extend((name, reason) for reason in skipped)
         return files
 
     def _database_digests(self, ctx: HistoryContext) -> list[str]:
@@ -869,7 +849,8 @@ class SnapshotStore:
 
     def noted_images(self, ctx: HistoryContext, /) -> set[str]:
         """The map images an earlier `map_images` found in a version that is still there."""
-        return set(map_image_keepers.noted(ctx.root, set(self._database_digests(ctx))))
+        digests = set(self._database_digests(ctx))
+        return set(map_image_keepers.noted(ctx.root, digests, self._structured_logger))
 
     def map_images(
         self, ctx: HistoryContext, wanted: set[str], stopped: Callable[[], bool], /
@@ -888,7 +869,7 @@ class SnapshotStore:
         finally:
             if keepers:
                 earlier = map_image_keepers.noted(ctx.root, set(digests))
-                map_image_keepers.note(ctx.root, earlier | keepers)
+                map_image_keepers.note(ctx.root, earlier | keepers, self._structured_logger)
         return set(keepers)
 
     def _manifest_of(self, entry: dict[str, Any] | None) -> dict[str, str]:
@@ -941,10 +922,12 @@ class SnapshotStore:
         labelled "changes" or "automatic"; a written one is labelled `kind`."""
         if kind not in SNAPSHOT_KINDS:
             raise ValueError(f"Unknown snapshot kind: {kind!r}")
-        current = self._collect(ctx, verify=True)
+        left_out: list[tuple[str, str]] = []
+        current = self._collect(ctx, verify=True, left_out=left_out)
         # After the check above, so that a damaged world is left as it is.
         if self._bring_over_mirrors(ctx):
-            current = self._collect(ctx, verify=True)
+            left_out.clear()
+            current = self._collect(ctx, verify=True, left_out=left_out)
         # The index is parsed once for the whole version (F-549s4-1).
         index = self._index_path(ctx)
         payload_before = index.read_bytes() if index.exists() else b""
@@ -998,6 +981,7 @@ class SnapshotStore:
         entry["id"] = manifest_identifier(entry, FORMAT_VERSION)
         entry = validate_manifest(entry, expected_world=ctx.root.name).document
         self._append_entry(ctx, entry, (payload_before, retained_bytes))
+        self._log_left_out(ctx, left_out)
         try:
             self._append_label(ctx, entry["id"], kind)
         except OSError as error:
@@ -1023,6 +1007,20 @@ class SnapshotStore:
         if push and warning is not None:
             result["warnings"] = [warning]
         return result
+
+    def _log_left_out(self, ctx: BackupContext, left_out: list[tuple[str, str]]) -> None:
+        """One line per folder and reason; no file name, which is the author's."""
+        if self._structured_logger is None:
+            return
+        for (folder, reason), count in sorted(Counter(left_out).items()):
+            self._structured_logger.event(
+                "warning",
+                "backup.file_left_out",
+                world_id=ctx.database.stem,
+                folder=folder,
+                reason=reason,
+                count=count,
+            )
 
     def _bring_over_mirrors(self, ctx: BackupContext) -> bool:
         try:
@@ -1153,7 +1151,19 @@ class SnapshotStore:
     def render_diff(
         self, ctx: HistoryContext, inputs: DiffInputs, word_diff: bool = True
     ) -> dict[str, Any]:
-        """The comparison of `inputs`. Needs no lock: it reads blobs only."""
+        """The comparison of `inputs`. Needs no lock: it reads blobs only. Texts too long to be
+        compared by words are compared by lines, and `mode` says so (T-692)."""
+        diff = None
+        if word_diff:
+            words = WordComparison()
+            with contextlib.suppress(TooMuchWork):
+                diff = self._rendered(ctx, inputs, lambda _path, old, new: words(old, new))
+        mode = "line" if diff is None else "word"
+        if diff is None:
+            diff = self._rendered(ctx, inputs, LineComparison())
+        return {"ok": True, "diff": diff, "newFiles": [], "mode": mode}
+
+    def _rendered(self, ctx: HistoryContext, inputs: DiffInputs, compare: _Compare) -> str:
         chunks = []
         for file in inputs.files:
             old_bytes = self._read_blob(ctx, file.old) if file.old else b""
@@ -1161,41 +1171,21 @@ class SnapshotStore:
             if new_bytes is None:
                 new_bytes = self._read_blob(ctx, file.new) if file.new else b""
             if old_bytes != new_bytes:
-                chunks.append(self._render(file.path, old_bytes, new_bytes, word_diff))
-        return {
-            "ok": True,
-            "diff": "\n".join(chunk for chunk in chunks if chunk),
-            "newFiles": [],
-            "mode": "word" if word_diff else "line",
-        }
+                chunks.append(self._render(file.path, old_bytes, new_bytes, compare))
+        return "\n".join(chunk for chunk in chunks if chunk)
 
     def diff(
         self, ctx: HistoryContext, ref: str, text_only: bool = True, word_diff: bool = True
     ) -> dict[str, Any]:
         return self.render_diff(ctx, self.diff_inputs(ctx, ref, text_only), word_diff)
 
-    def _render(self, path: str, old_bytes: bytes, new_bytes: bytes, word_diff: bool) -> str:
+    def _render(self, path: str, old_bytes: bytes, new_bytes: bytes, compare: _Compare) -> str:
         header = f"diff --git a/{path} b/{path}"
         try:
             old, new = old_bytes.decode("utf-8"), new_bytes.decode("utf-8")
         except UnicodeDecodeError:
             return f"{header}\nBinary files a/{path} and b/{path} differ"
-        if word_diff:
-            lines = _word_diff(old, new)
-            marked = [i for i, line in enumerate(lines) if "[-" in line or "{+" in line]
-            body = _hunks(lines, marked, context=1)
-        else:
-            body = [
-                line.rstrip("\n")
-                for line in difflib.unified_diff(
-                    old.splitlines(),
-                    new.splitlines(),
-                    lineterm="",
-                    n=3,
-                    fromfile=f"a/{path}",
-                    tofile=f"b/{path}",
-                )
-            ]
+        body = compare(path, old, new)
         return "\n".join([header, *body]) if body else ""
 
     def gather(

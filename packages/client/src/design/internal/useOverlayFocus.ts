@@ -117,7 +117,10 @@ export function useOverlayFocus(
         return;
       }
       if (event.key !== "Tab" || !container.current) return;
-      const items = [...container.current.querySelectorAll<HTMLElement>(focusableSelector)];
+      // Neither what is inert nor what only a script can focus takes part in the loop.
+      const items = [...container.current.querySelectorAll<HTMLElement>(focusableSelector)].filter(
+        (item) => item.tabIndex >= 0 && !item.closest("[inert]"),
+      );
       if (!items.length) {
         event.preventDefault();
         container.current.focus();
@@ -126,6 +129,19 @@ export function useOverlayFocus(
       const first = items[0];
       const last = items.at(-1);
       if (!last) return;
+      const at = document.activeElement as HTMLElement | null;
+      // Inside a composite such as a menu the focus sits on an item no Tab reaches. From there
+      // the browser would skip what stands before the composite, or leave the overlay.
+      if (at && at !== container.current && container.current.contains(at) && !items.includes(at)) {
+        event.preventDefault();
+        const side = event.shiftKey
+          ? Node.DOCUMENT_POSITION_PRECEDING
+          : Node.DOCUMENT_POSITION_FOLLOWING;
+        // Exactly that side: an ancestor or a descendant of the item carries further bits.
+        const beyond = items.filter((item) => at.compareDocumentPosition(item) === side);
+        ((event.shiftKey ? beyond.at(-1) : beyond[0]) ?? (event.shiftKey ? last : first))?.focus();
+        return;
+      }
       if (
         event.shiftKey &&
         (document.activeElement === first || document.activeElement === container.current)
@@ -144,7 +160,7 @@ export function useOverlayFocus(
       const index = overlayStack.lastIndexOf(id);
       if (index >= 0) overlayStack.splice(index, 1);
       for (const element of obscuredModals) unhide(element);
-      if (returnFocus?.isConnected) returnFocus.focus();
+      if (returnFocus?.isConnected && !returnFocus.closest("[inert]")) returnFocus.focus();
     };
   }, [active, container, returnFocusRef]);
 }

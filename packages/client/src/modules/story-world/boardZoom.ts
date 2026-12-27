@@ -9,7 +9,7 @@ import { semanticZoomTier } from "./figures/relationships";
  *
  * It is only ever set from the board's onInit and onMove, never from React Flow's store: the
  * first fit of the view does not move the board, and the values have to be the ones the board
- * used before -- the zoom as React Flow reports it on init, rounded to hundredths on a move.
+ * used before -- the zoom as React Flow reports it on init, `roundedBoardZoom` on a move.
  */
 export interface BoardZoom {
   /** 1 until the board reports its first zoom, as the board's state started out. */
@@ -40,11 +40,11 @@ export function createBoardZoom(): BoardZoom {
 /**
  * The zoom of a move, as the board keeps it: rounded to hundredths, but never up into the next
  * tier. Rounded, 0.676 became 0.68 and the board showed the detail tier on a move where its
- * init showed the compact one (T-398).
+ * init showed the compact one (T-398). The places board keeps finer `steps` per unit of zoom.
  */
-export function roundedBoardZoom(zoom: number): number {
-  const rounded = Math.round(zoom * 100) / 100;
+export function roundedBoardZoom(zoom: number, steps = 100): number {
+  const rounded = Math.round(zoom * steps) / steps;
   return semanticZoomTier(rounded) === semanticZoomTier(zoom)
     ? rounded
-    : Math.floor(zoom * 100) / 100;
+    : Math.floor(zoom * steps) / steps;
 }

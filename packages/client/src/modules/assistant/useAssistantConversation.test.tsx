@@ -1,12 +1,44 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { quiltorClient } from "../../platform";
-import type { AssistantProposal } from "./model";
 import type { FigureState } from "../story-world";
+import type { AssistantProposal } from "./model";
 import { applyAssistantProposalsWithResult, scopeAssistantProposals } from "./proposals";
 import { useAssistantConversation } from "./useAssistantConversation";
 
 afterEach(() => vi.restoreAllMocks());
+
+describe("sending", () => {
+  it("goes on after a send that broke off before it went out (T-585, N10)", async () => {
+    const chat = vi
+      .spyOn(quiltorClient.application.assistant, "chat")
+      .mockResolvedValue({ ok: true, message: "Da.", proposals: [], sources: [] });
+    vi.spyOn(quiltorClient.platform.preferences, "get").mockReturnValue(null);
+    vi.spyOn(quiltorClient.platform.preferences, "set").mockImplementation(() => {});
+    const { result } = renderHook(() =>
+      useAssistantConversation({
+        worldId: "world-send",
+        forcedChapterIds: [],
+        onApply: () => ({ appliedIndices: [], skipped: [] }),
+        onBeforeSend: async () => {},
+        t: (key) => key,
+      }),
+    );
+    const broken = new Error("no ids here");
+    vi.spyOn(crypto, "randomUUID").mockImplementationOnce(() => {
+      throw broken;
+    });
+    let thrown: unknown;
+    await act(async () => {
+      thrown = await result.current.send(undefined, undefined, "Wer ist Ada?").catch((e) => e);
+    });
+    expect(thrown).toBe(broken);
+    expect(result.current.sending).toBe(false);
+    await act(async () => result.current.send(undefined, undefined, "Wer ist Ada?"));
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(result.current.entries).toHaveLength(1);
+  });
+});
 
 describe("assistant proposal acceptance", () => {
   it("can retry a relationship group after accepting its endpoints in another group", async () => {

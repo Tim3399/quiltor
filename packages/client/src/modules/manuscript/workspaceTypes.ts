@@ -43,6 +43,8 @@ export interface TextWorkspaceProps {
   targetId?: string;
   targetRequestId?: number;
   textSearch?: TextSearchTarget;
+  /** The text of a cited passage to open the chapter at (T-432). */
+  passage?: string;
   openChapterTrashToken?: number;
   chapterFilter?: ManuscriptChapterFilter;
   onChapterFilter?: (filter: ManuscriptChapterFilter) => void;

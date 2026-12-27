@@ -10,6 +10,7 @@ from quiltor.modules.assistant.batch import run_batches
 from quiltor.modules.assistant.completion import complete_request
 from quiltor.modules.assistant.config import RUNTIME_CONFIG
 from quiltor.modules.assistant.extraction_run import ExtractionRun, is_cancelled, is_expected
+from quiltor.modules.assistant.kept_parts import KeptParts
 from quiltor.modules.assistant.planner import plan
 from quiltor.modules.assistant.ports import (
     AssistantProgressStore,
@@ -112,6 +113,7 @@ class AssistantRuntime:
         should_stop: Callable[[], bool] | None = None,
         on_part: Callable[[int, int], None] | None = None,
         run: ExtractionRun | None = None,
+        kept: KeptParts | None = None,
     ) -> dict[str, Any]:
         return complete_request(
             self,
@@ -131,6 +133,7 @@ class AssistantRuntime:
             should_stop=should_stop,
             on_part=on_part,
             run=run,
+            kept=kept,
         )
 
     def _run_batches(
@@ -147,6 +150,7 @@ class AssistantRuntime:
         chapter_ids: list[str] | None = None,
         mode: str = "chat",
         should_stop: Callable[[], bool] | None = None,
+        kept: KeptParts | None = None,
     ) -> dict[str, Any]:
         return run_batches(
             question,
@@ -165,6 +169,7 @@ class AssistantRuntime:
             identity=self.url,
             count_tokens=self.inference.count_tokens,
             should_stop=should_stop,
+            kept=kept,
         )
 
     def _plan(self, question: str, context: list[Any]) -> dict[str, Any]:

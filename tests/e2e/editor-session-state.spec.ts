@@ -33,6 +33,7 @@ test.beforeEach(async ({ page }) => {
 });
 
 async function openWorld(page: Page, title: string) {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, title);
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();
@@ -375,8 +376,10 @@ test("Editor session state does not cross worlds with matching chapter IDs", asy
     testInfo.project.name !== "wide",
     "World-keyed in-memory state is viewport-independent and covered in the wide editor.",
   );
+  // world: reads no world content, an empty world is enough.
   const firstWorld = await createTestWorld(page, `Editor-Sitzung Welt A ${crypto.randomUUID()}`);
   const secondWorldTitle = `Editor-Sitzung Welt B ${crypto.randomUUID()}`;
+  // world: a second world, picked by its exact title.
   await createTestWorld(page, secondWorldTitle);
   await page.goto(`/?world=${firstWorld.id}`);
   await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();

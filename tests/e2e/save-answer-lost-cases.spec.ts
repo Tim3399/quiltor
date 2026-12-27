@@ -12,7 +12,7 @@ import {
   type,
 } from "./support/lost-answers";
 import { putVersioned } from "./support/seed";
-import { createTestWorld, expect, registerTestWorld, test } from "./support/world-fixture";
+import { expect, registerTestWorld, test } from "./support/world-fixture";
 
 test("Answer lost twice with typing in between", async ({ page }) => {
   const world = await openEditor(page);
@@ -118,9 +118,12 @@ test.describe("the other documents", () => {
   });
 
   test("Answer lost for the storyboards, then retry: no conflict", async ({ page }) => {
-    const world = await createTestWorld(page, `Antwort ${crypto.randomUUID()}`);
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();
+    const world = await seedExampleWorld(page);
+    const stored = async () => {
+      const answer = await page.request.get(`/api/storyboards?world=${world.id}`);
+      return (await answer.json()).payload.nodes.length as number;
+    };
+    const before = await stored();
     await page.getByRole("button", { name: "Storyboard", exact: true }).click();
     const tools = page.getByRole("toolbar", { name: "Storyboard-Werkzeuge" });
     const statuses = await loseAnswers(page, 1, "/api/storyboards");
@@ -128,8 +131,7 @@ test.describe("the other documents", () => {
     await expect(retryButton(page)).toBeVisible();
     await retryButton(page).click();
     await expect.poll(() => statuses).toEqual([200, 200]);
-    const answer = await page.request.get(`/api/storyboards?world=${world.id}`);
-    expect((await answer.json()).payload.nodes).toHaveLength(1);
+    expect(await stored()).toBe(before + 1);
     await expect(retryButton(page)).toHaveCount(0);
   });
 

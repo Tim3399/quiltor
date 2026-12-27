@@ -1,47 +1,14 @@
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import type { Manuscript } from "../../packages/client/src/modules/manuscript";
+import { exampleExportBook } from "./support/example-world";
 import { seedManuscriptWorld } from "./support/seed";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { expect, test } from "./support/world-fixture";
 
-const manuscript: Manuscript = {
-  chapters: [
-    {
-      id: "second",
-      title: "2. Aufbruch",
-      body: "Sie ging an Bord.\n\n⁂\n\nEin neuer Tag.",
-      note: "Private Planung",
-    },
-    {
-      id: "first",
-      title: "1. Ankunft",
-      body: "😀 Der Morgen lag still.\nEin Schiff wartete.\n\nAnna blieb.",
-      note: "",
-      marks: [
-        { from: 0, to: 13, kind: "bold" },
-        { from: 24, to: 34, kind: "italic" },
-      ],
-    },
-    {
-      id: "aside",
-      title: "Reservekapitel",
-      body: "Nicht für den Export.",
-      note: "",
-      inBook: false,
-    },
-  ],
-  structure: {
-    folders: [{ id: "part", title: "Erster Teil" }],
-    items: [
-      { id: "folder", kind: "folder", folderId: "part", position: 0 },
-      { id: "item1", kind: "chapter", chapterId: "first", parentFolderId: "part", position: 0 },
-      { id: "item2", kind: "chapter", chapterId: "second", parentFolderId: "part", position: 1 },
-      { id: "item3", kind: "chapter", chapterId: "aside", position: 1 },
-    ],
-  },
-};
+// The export book of the test world: folders in a folder, a chapter outside the book, marks.
+const { manuscript } = exampleExportBook();
+const [departure, arrival] = manuscript.chapters;
 
 function seed(page: Page) {
   return seedManuscriptWorld(page, "DOCX-Exportprüfung", manuscript);
@@ -61,7 +28,7 @@ async function openExport(page: Page, preset: "editor" | "normseite") {
   const previewResponse = await response;
   expect(previewResponse.ok(), await previewResponse.text()).toBe(true);
   const dialog = page.getByRole("dialog", { name: "DOCX-Inhalt prüfen", exact: true });
-  await expect(dialog.getByRole("heading", { name: "1. Ankunft", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: arrival.title, exact: true })).toBeVisible();
   return { dialog, preview: (await previewResponse.json()).preview };
 }
 
@@ -77,8 +44,8 @@ for (const theme of ["light", "dark"] as const) {
       const before = await (await page.request.get(`/api/manuscript?world=${world.id}`)).json();
       const { dialog, preview } = await openExport(page, preset);
       expect(preview.chapters.map((chapter: { id: string }) => chapter.id)).toEqual([
-        "first",
-        "second",
+        arrival.id,
+        departure.id,
       ]);
       expect(preview.counts).toEqual({
         manuscriptChapters: 3,
@@ -86,7 +53,7 @@ for (const theme of ["light", "dark"] as const) {
         exportedChapters: 2,
         exportedWords: 18,
       });
-      await expect(dialog.getByText("Private Planung", { exact: true })).toHaveCount(0);
+      await expect(dialog.getByText(departure.note, { exact: true })).toHaveCount(0);
       await expect(
         dialog.getByText("Nicht enthaltene Kapitelnotizen: 1", { exact: true }),
       ).toBeVisible();
@@ -115,7 +82,7 @@ for (const theme of ["light", "dark"] as const) {
       });
       expect(roundTrip.ok(), await roundTrip.text()).toBe(true);
       const imported = (await roundTrip.json()).preview;
-      const expected = [manuscript.chapters[1], manuscript.chapters[0]];
+      const expected = [arrival, departure];
       expect(
         imported.chapters.map((chapter: { title: string; body: string; marks: unknown[] }) => ({
           title: chapter.title,

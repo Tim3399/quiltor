@@ -37,6 +37,7 @@ from tests.python.fake_issuer import FakeIssuer
 from tests.python.module_loader import load_module_from_path
 from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.restore_stops import AFTER_WRITING, BEFORE_WRITING, OWNER, context_of, services
+from tests.python.serving import serve
 
 ROOT = Path(__file__).resolve().parents[2]
 REFERENCE_SERVER = ROOT / "services" / "backup-server" / "server.py"
@@ -65,13 +66,7 @@ class CrashMatrixTests(unittest.TestCase):
         reference.ALLOW_INSECURE_LOOPBACK = True
         reference.Handler.log_message = lambda *_: None
         httpd = reference.Server(("127.0.0.1", 0), reference.Handler)
-        thread = threading.Thread(
-            target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        thread.start()
-        cls.addClassCleanup(thread.join, 5)
-        cls.addClassCleanup(httpd.server_close)
-        cls.addClassCleanup(httpd.shutdown)
+        cls.addClassCleanup(serve(httpd))
         cls.endpoint = f"http://127.0.0.1:{httpd.server_address[1]}"
         cls.authorization = BackupAuthorization(cls.endpoint, TOKEN)
         cls._prepare()

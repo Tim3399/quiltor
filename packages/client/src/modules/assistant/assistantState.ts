@@ -1,0 +1,56 @@
+import type { AssistantEngineKind } from "./engines/types";
+
+/**
+ * What the assistant can do right now (T-288, D-824). Worked out here and nowhere else:
+ * `ready` answers; `checking` is still asking the browser; `working` installs or loads a model
+ * and there is nothing to do but wait; `step` has a next step here; `none` has no way here.
+ * Everything that sends is locked in all but `ready`; `working` and `step` veil.
+ */
+export type AssistantState = "ready" | "checking" | "working" | "step" | "none";
+
+export interface AssistantFacts {
+  engine: AssistantEngineKind;
+  /** The engines that can be picked. */
+  available: AssistantEngineKind[];
+  /** A browser engine that is chosen but cannot send: not checked yet, or not able to run. */
+  unsendable: boolean;
+  browserUnsupported: boolean;
+  /** The browser has not yet said whether it has a GPU. */
+  probing: boolean;
+  /** Null while the server has not answered. */
+  status: { available: boolean; installed?: boolean } | null;
+  /** The account may use the server's assistant. */
+  serverAi: boolean;
+  /** The chosen browser engine has no model on this device. */
+  modelUnready: boolean;
+  downloading: boolean;
+  installing: boolean;
+  /** Only the server's operator can give it a model. */
+  operatorInstalls: boolean;
+}
+
+export function assistantState(facts: AssistantFacts): AssistantState {
+  const { engine, available, status, serverAi, installing } = facts;
+  const serverAnswers = serverAi && status?.available !== false;
+  // Whether the server's model can still come by something she does or waits for here.
+  const serverCanCome =
+    status?.available !== false ||
+    status.installed === true ||
+    installing ||
+    !facts.operatorInstalls;
+
+  if (engine === "server") {
+    if (serverAnswers) return "ready";
+    if (facts.probing) return "checking";
+    if (available.some((kind) => kind !== "server")) return "step";
+    if (!serverAi || !serverCanCome) return "none";
+    return installing ? "working" : "step";
+  }
+  if (facts.unsendable) {
+    // Not known yet, be it the GPU or what this server offers.
+    if (facts.probing || !facts.browserUnsupported) return "checking";
+    return available.includes("server") && serverCanCome ? "step" : "none";
+  }
+  if (facts.modelUnready) return facts.downloading ? "working" : "step";
+  return "ready";
+}

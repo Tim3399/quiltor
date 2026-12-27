@@ -191,6 +191,27 @@ describe("BackupDialog", () => {
     expect(screen.queryByText(/Clipboard access/)).not.toBeInTheDocument();
   });
 
+  it("shows no paths and offers none to copy where a hosted server names none (T-693)", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({ ok: true, backups: [] });
+    vi.spyOn(quiltorClient.application.backup, "location").mockResolvedValue({
+      ok: true,
+      storage: {
+        databasePath: "",
+        backupDirectory: "",
+        lastSuccessfulBackup: null,
+        scope: "application-host",
+        canOpenFolder: false,
+      },
+    });
+    renderDialog();
+
+    fireEvent.click(await screen.findByText("Speicherort der Sicherungen"));
+    expect(screen.getByText("Letzte erfolgreiche Sicherung")).toBeVisible();
+    expect(screen.queryByText("Datenbankdatei")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sicherungsordner")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pfad kopieren" })).not.toBeInTheDocument();
+  });
+
   it("keeps the storage location closed until asked for", async () => {
     vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({ ok: true, backups: [] });
     renderDialog();
@@ -509,6 +530,45 @@ describe("BackupDialog", () => {
     const [first, second, third] = restore.mock.calls.map(([, key]) => key);
     expect(second).toBe(first);
     expect(third).not.toBe(first);
+  });
+
+  it("sends a restore through the keys of the dialog that hosts it, not through its own (F-446-7)", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+      ok: true,
+      backups: [backups[0]],
+    });
+    vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+      ok: true,
+      documents: previewDocuments("Gastgeber"),
+    });
+    vi.spyOn(quiltorClient.application.backup, "restore").mockRejectedValue(new Error("bekannt"));
+    const hostKeys = new RestoreKeys();
+    const attempt = vi.spyOn(hostKeys, "attempt");
+    render(
+      <I18nProvider>
+        <BackupDialog
+          onDocumentsReplaced={vi.fn()}
+          flush={vi.fn().mockResolvedValue(undefined)}
+          restoreKeys={hostKeys}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
+    await screen.findByText("Gastgeber");
+    fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(within(dialog).getByRole("button", { name: /gedrückt halten/i }), {
+        pointerId: 1,
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() =>
+      expect(attempt).toHaveBeenCalledWith("backup:snapshot-1", expect.any(Function)),
+    );
   });
 
   it("holds the host while a restore runs and lets it go when the restore fails", async () => {

@@ -34,6 +34,7 @@ test.describe("a trash command whose answer is lost", () => {
   });
 
   test("moving a world to the trash drops it from the list", async ({ page }) => {
+    // world: the world is found by a unique title.
     const world = await createTestWorld(page, `Verloren ${crypto.randomUUID()}`);
     await page.goto("/");
     const open = page.getByRole("button", { name: `${world.title} – Welt öffnen`, exact: true });
@@ -52,6 +53,7 @@ test.describe("a trash command whose answer is lost", () => {
   });
 
   test("restoring a world takes it out of the trash dialog", async ({ page }) => {
+    // world: the world is found by a unique title.
     const world = await createTestWorld(page, `Verloren ${crypto.randomUUID()}`);
     await page.request.post("/api/worlds/delete", { data: { id: world.id } });
     await page.goto("/");
@@ -71,6 +73,7 @@ test.describe("a trash command whose answer is lost", () => {
   });
 
   test("deleting for good takes the entry out of the trash dialog", async ({ page }) => {
+    // world: the world is found by a unique title.
     const world = await createTestWorld(page, `Verloren ${crypto.randomUUID()}`);
     await page.request.post("/api/worlds/delete", { data: { id: world.id } });
     await page.goto("/");

@@ -387,6 +387,11 @@ including the Python locks under `distribution/`):
   `generator.excludeNewerPackages.pillow`, `EXPECTED_PACKAGE_EXCEPTIONS` and the brand tools'
   pin (`distribution/brand-tools.requirements.txt` and `brandTools` in
   `distribution/toolchains.json`).
+- `GHSA-7rgv-gqhr-fxg3` (xgrammar 0.1.27, `tools/evaluation/browser-inference` only), until
+  2027-03-31. The measurement must use the version `@mlc-ai/web-llm` bundles
+  (`versions.json`), so the fix in 0.1.32 comes with a newer web-llm. The flaw is a crash on a
+  grammar with thousands of nested levels; the script compiles only the project's own schemas.
+  It is in no release.
 
 ## cargo-deny
 

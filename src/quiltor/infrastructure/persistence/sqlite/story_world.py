@@ -12,7 +12,7 @@ from quiltor.domain.story_world.entity_resolution import normalize_entity_name
 from quiltor.domain.story_world.profile import LEGACY_PROFILE_FIELDS, normalize_profile
 from quiltor.infrastructure.persistence.sqlite import temporal, time_system
 from quiltor.infrastructure.persistence.sqlite.codec import decode_extra, encode_extra
-from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.connection import connection, delete_missing_rows
 
 
 def load(db_path: Path | None = None, conn: sqlite3.Connection | None = None) -> dict[str, Any]:
@@ -150,21 +150,6 @@ def load(db_path: Path | None = None, conn: sqlite3.Connection | None = None) ->
         if presence or "presence" in temporal_collections:
             result["presence"] = presence
         return result
-
-
-def _delete_missing_rows(
-    database: sqlite3.Connection,
-    table: str,
-    id_column: str,
-    retained_ids: set[str],
-) -> None:
-    removed = [
-        (row[0],)
-        for row in database.execute(f"SELECT {id_column} FROM {table}")  # noqa: S608 - table and column are module constants
-        if row[0] not in retained_ids
-    ]
-    if removed:
-        database.executemany(f"DELETE FROM {table} WHERE {id_column}=?", removed)  # noqa: S608 - table and column are module constants
 
 
 _ROW_ORDER_STATEMENTS: dict[str, tuple[str, str, str]] = {
@@ -465,12 +450,12 @@ def _sync(state: dict[str, Any], database: sqlite3.Connection) -> None:
         place_ids,
         moment_ids,
     )
-    _delete_missing_rows(database, "presence_states", "id", set(presence_ids))
+    delete_missing_rows(database, "presence_states", set(presence_ids))
     _sync_row_order(database, "presence_states", presence_ids)
-    _delete_missing_rows(database, "connections", "id", set(ordered_connection_ids))
+    delete_missing_rows(database, "connections", set(ordered_connection_ids))
     _sync_row_order(database, "connections", ordered_connection_ids)
-    _delete_missing_rows(database, "figures", "id", ids)
-    _delete_missing_rows(database, "timeline_moments", "id", moment_ids)
+    delete_missing_rows(database, "figures", ids)
+    delete_missing_rows(database, "timeline_moments", moment_ids)
     canvas = state.get("canvasSize") or {"w": 2400, "h": 1600}
     extra_settings = {
         key: value

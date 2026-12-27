@@ -43,12 +43,15 @@ function wrapper({ children }: { children: ReactNode }) {
   return <I18nProvider>{children}</I18nProvider>;
 }
 
-function setup(initial: { selectionKey: string; current: Chapter }) {
+function setup(
+  initial: { selectionKey: string; current: Chapter },
+  withManuscript: typeof manuscript = manuscript,
+) {
   return renderHook(
     (props: { selectionKey: string; current: Chapter }) =>
       useWritingAssistance({
         ...props,
-        manuscript,
+        manuscript: withManuscript,
         figures,
         onChange: vi.fn(),
         onUpdateCurrent: vi.fn(),
@@ -141,7 +144,8 @@ describe("useWritingAssistance", () => {
         }),
       );
       await act(async () => result.current.checkGrammar());
-      expect(result.current.grammarPhase).toBe("idle");
+      // The check waits for its pause: nothing may be said about the text yet (T-286).
+      expect(result.current.grammarPhase).toBe("pending");
       expect(result.current.grammarError).toBe("");
       expect(result.current.grammarIssues).toHaveLength(1);
 
@@ -154,6 +158,7 @@ describe("useWritingAssistance", () => {
       await act(async () => vi.advanceTimersByTime(10_000));
       expect(assistance.checkGrammar).toHaveBeenCalledTimes(3);
       expect(result.current.grammarIssues).toHaveLength(0);
+      expect(result.current.grammarPhase).toBe("idle");
     } finally {
       vi.useRealTimers();
     }
@@ -213,6 +218,45 @@ describe("useWritingAssistance", () => {
       expect(result.current.grammarIssues).toHaveLength(1);
       await act(async () => vi.advanceTimersByTime(240_000));
       expect(assistance.checkGrammar).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is pending from an edit until the automatic check has answered", async () => {
+    vi.useFakeTimers();
+    try {
+      assistance.checkGrammar.mockResolvedValue({ issues: [] });
+      const automatic = { ...manuscript, grammarMode: "automatic" as const };
+      const { result, rerender } = setup({ selectionKey: "a", current: chapter("Alt") }, automatic);
+      await act(async () => {});
+      expect(result.current.grammarPhase).toBe("pending");
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(result.current.grammarPhase).toBe("idle");
+
+      rerender({ selectionKey: "a", current: chapter("Neu") });
+      expect(result.current.grammarPhase).toBe("pending");
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(result.current.grammarPhase).toBe("idle");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is pending again when the checked text comes back without its issues (F-N23s1-7)", async () => {
+    vi.useFakeTimers();
+    try {
+      const issue = { id: "i1", from: 0, to: 3, message: "m", replacements: [] };
+      assistance.checkGrammar.mockResolvedValue({ issues: [issue] });
+      const automatic = { ...manuscript, grammarMode: "automatic" as const };
+      const { result, rerender } = setup({ selectionKey: "a", current: chapter("Alt") }, automatic);
+      await act(async () => {});
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(result.current.grammarPhase).toBe("idle");
+
+      rerender({ selectionKey: "b", current: chapter("Alt") });
+      expect(result.current.grammarIssues).toHaveLength(0);
+      expect(result.current.grammarPhase).toBe("pending");
     } finally {
       vi.useRealTimers();
     }

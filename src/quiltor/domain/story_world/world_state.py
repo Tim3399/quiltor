@@ -164,28 +164,24 @@ def _project(
     }
 
 
-def state_at(figures: Mapping[str, object], moment_id: str) -> WorldState:
+def _state(figures: Mapping[str, object], moment_id: str, phase: Phase) -> WorldState:
     aggregate, timeline, moment = _moment(figures, moment_id)
     return _project(
         aggregate,
         timeline,
         moment.key,
         moment_id=moment_id,
-        phase="at",
-        inclusive=True,
+        phase=phase,
+        inclusive=phase != "before",
     )
+
+
+def state_at(figures: Mapping[str, object], moment_id: str) -> WorldState:
+    return _state(figures, moment_id, "at")
 
 
 def state_before(figures: Mapping[str, object], moment_id: str) -> WorldState:
-    aggregate, timeline, moment = _moment(figures, moment_id)
-    return _project(
-        aggregate,
-        timeline,
-        moment.key,
-        moment_id=moment_id,
-        phase="before",
-        inclusive=False,
-    )
+    return _state(figures, moment_id, "before")
 
 
 def state_after(figures: Mapping[str, object], moment_id: str) -> WorldState:
@@ -196,12 +192,4 @@ def state_after(figures: Mapping[str, object], moment_id: str) -> WorldState:
     for and leaves room for later duration semantics.
     """
 
-    aggregate, timeline, moment = _moment(figures, moment_id)
-    return _project(
-        aggregate,
-        timeline,
-        moment.key,
-        moment_id=moment_id,
-        phase="after",
-        inclusive=True,
-    )
+    return _state(figures, moment_id, "after")

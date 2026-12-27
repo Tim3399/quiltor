@@ -39,3 +39,10 @@
     opacity: 1;
   }
 }
+
+/* The sheet's heading already names the menu and the chapter. */
+@media (max-width: 719px) {
+  .binder-chapter-menu-header {
+    display: none;
+  }
+}

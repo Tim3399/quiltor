@@ -403,8 +403,7 @@ class RenderTokenTests(HostedHarness):
         self.assertNotIn(token, self.log.text())
 
     def test_a_redeemed_token_opens_only_the_read_routes_of_its_world(self) -> None:
-        """S268-6: the 90 s session made from a render token can write, delete and export,
-        although the render only reads one world."""
+        """S268-6: the token becomes a session that may read its world and no more."""
         alice = self.login("alice")
         world = self.create_world(alice)
         token = self.issue(alice, world)
@@ -688,6 +687,29 @@ class RenderTurnTests(unittest.TestCase):
             self.assertFalse(take("anna"), f"after {now[0]:.0f} s")
         self.assertTrue(take("bert"))
         self.assertGreaterEqual(WAITING_SECONDS, RENDER_TIMEOUT_SECONDS + 60)
+
+    def test_of_two_waiting_accounts_the_first_to_retry_gets_the_free_place(self) -> None:
+        slots = RenderSlots(clock=lambda: 0.0)
+
+        def take(owner: str) -> bool:
+            with slots.taking(owner, 1) as taken:
+                return taken
+
+        with slots.taking("anna", 1):
+            self.assertFalse(take("bert"))
+            self.assertFalse(take("carl"))
+        self.assertTrue(take("bert"), "neither has had a turn, so neither is ahead")
+
+    def test_one_waiting_account_leaves_the_second_place_usable(self) -> None:
+        slots = RenderSlots(clock=lambda: 0.0)
+
+        def take(owner: str) -> bool:
+            with slots.taking(owner, 2) as taken:
+                return taken
+
+        with slots.taking("anna", 2), slots.taking("carl", 2):
+            self.assertFalse(take("bert"))
+        self.assertTrue(take("anna"), "one place for bert, one for anna")
 
     def test_two_accounts_taking_turns_do_not_keep_a_waiting_one_out(self) -> None:
         now = [0.0]

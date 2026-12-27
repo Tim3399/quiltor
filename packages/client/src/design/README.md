@@ -124,7 +124,7 @@ Steuerelemente mit geerbter Schrift und kompakte Statusangaben behalten ihre opt
 
 ## Öffentlicher Katalog
 
-Der öffentliche Barrel umfasst 37 vollständig colocated APIs. Ihre Architektur ist stabil; ihre
+Der öffentliche Barrel umfasst 38 vollständig colocated APIs. Ihre Architektur ist stabil; ihre
 visuellen Zustände werden zusätzlich durch die maschinenlesbare Auditmatrix unter
 `testing/gallery/auditProfiles.ts` geratet.
 
@@ -154,6 +154,7 @@ visuellen Zustände werden zusätzlich durch die maschinenlesbare Auditmatrix un
 | `ListboxSelect`    | Tastaturbedienbare Listbox-Auswahl                         |
 | `Menu`             | Menü, Eintrag, Separator, Unter- und Kontextmenü           |
 | `PageState`        | Seitenfüllender Loading-, Error- oder Empty-State          |
+| `DetailPanel`      | Löschknopf und Fußbereich einer Inspektorfläche            |
 | `Popover`          | Nicht modales, positioniertes Overlay                      |
 | `ProgressBar`      | Bestimmter oder unbestimmter Fortschritt; `active` = läuft |
 | `SaveStatus`       | Kompakter Speicher- und Synchronisationszustand            |
@@ -212,7 +213,7 @@ Variante, wird sie zuerst als typisierte Design-API modelliert.
 Im produktiven TSX gelten absolute Nullverbote für rohe `button`-, `input`-, `select`- und
 `textarea`-Controls sowie für retired Recipe-Klassen. Produkt-CSS darf weder native Control-Typen
 selektieren noch colocated Design-Owner-Klassen überschreiben. Ein explizites Manifest schützt die
-Owner aller 37 Folder inklusive BEM-Elementen, Modifiern und Portal-/Listen-Unterowner. Diese Regeln
+Owner aller 38 Folder inklusive BEM-Elementen, Modifiern und Portal-/Listen-Unterowner. Diese Regeln
 besitzen keine produktive Ausnahme- oder Übergangsschicht.
 
 ## Menü- und Auswahlvertrag
@@ -227,6 +228,12 @@ Nicht interaktive Statusinhalte stehen über `DropdownMenu.header` außerhalb vo
 ArrowLeft kehrt zum Elternmenü zurück; das Untermenü wird an allen Viewportkanten begrenzt. Kurze
 mobile Popover-/Menüinhalte werden als inhaltshohe Bottom-Sheets dargestellt. Lange Inhalte wachsen
 bis höchstens 88 dVH und scrollen im expliziten Design-Owner.
+
+Jedes solche Sheet hat einen feststehenden Kopf mit dem Namen der Fläche und einem sichtbaren
+Ausweg: „Schließen“ rechts, in einem Untermenü „Zurück“ links, das nur das Untermenü schließt. Die
+Beschriftungen kommen aus `OverlayLabels`, das die Anwendung in ihrer Sprache bereitstellt. Die
+Fokusschleife eines Overlays umfasst nur, was Tab erreichen kann; von einem Eintrag mit
+`tabindex="-1"` führt Tab zum nächsten erreichbaren Element und bleibt im Overlay.
 
 Auswahl-APIs bleiben semantisch getrennt:
 

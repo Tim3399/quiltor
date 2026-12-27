@@ -61,6 +61,13 @@ export const assistant = {
   assistantJobErrorValidation:
     "The language model did not give a usable answer. Try again or phrase the question differently.",
   assistantErrorUnreachable: "The server cannot be reached. Check your connection and try again.",
+  assistantErrorSaveStuck:
+    "Your last changes are not saved yet, so the request was not sent. Check your connection and try again.",
+  // On the running job: what it waits for while it does not compute (T-585).
+  assistantJobQueued:
+    "Your request is waiting for other requests on this server to finish. It starts by itself. You can cancel it.",
+  assistantJobUnreachable:
+    "The server cannot be reached right now. Quiltor keeps trying and fetches the answer once the connection is back.",
   assistantJobErrorUnknown:
     "The request failed. Try again. If that does not help, reload the page.",
   pickChaptersIndividually: "Select chapters individually",
@@ -220,6 +227,13 @@ export const assistant = {
     "To catch up on what is missing, run “Update world” for this chapter once more.",
   extractionMissingAgainMany:
     "To catch up on what is missing, run “Update world” for these chapters once more.",
+  extractionResume: "Continue from part {part}",
+  extractionResumeHint:
+    "“Continue from part {part}” keeps what was read before it. If the chapters, the world, the AI or the language have changed, the AI starts from the beginning, as it does after an update or after 7 days.",
+  extractionResumeStale:
+    "While the AI was reading, something in the manuscript, the world or the storyboard was changed. The new result no longer fits, so the earlier suggestions are back.",
+  extractionResumeFewer:
+    "This run did not finish and brought fewer suggestions than the one before. That is why the earlier suggestions are back.",
   extractionReasonTimeout: "the AI took too long",
   extractionReasonValidation: "the answer could not be read",
   extractionReasonEngine: "the AI could not be reached",

@@ -199,6 +199,21 @@ class LocalLoginRouteTests(BackupRouteTestCase):
 
     # ---------- the flow ----------
 
+    def test_the_login_pages_get_the_language_of_the_interface(self):
+        """T-227. What the issuer does not offer is dropped, as at the web login."""
+        for asked, sent in (
+            ("?ui_locales=de", ["de"]),
+            ("?ui_locales=EN", ["en"]),
+            ("?ui_locales=fr", None),
+            ("?ui_locales=en%26prompt%3Dnone", None),
+            ("", None),
+        ):
+            with self.subTest(asked=asked):
+                started = self.json_of("POST", f"/api/backup/login{asked}", body={})
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(started["authorizeUrl"]).query)
+                self.assertEqual(query.get("ui_locales"), sent)
+                self.assertNotIn("prompt", query)
+
     def test_the_authorization_url_comes_back_as_data_not_as_a_redirect(self):
         """The caller is a fetch from the dialog, not a page navigation: a 302
         would be followed by the fetch and the login form would land in a

@@ -14,7 +14,7 @@ from quiltor.application.documents.ports import DocumentRepository
 from quiltor.application.errors import ApplicationConflict, InvalidApplicationInput
 from quiltor.domain.json_values import as_object
 from quiltor.domain.manuscript import flatten_tree, structure_or_flat
-from quiltor.domain.white_space import trimmed_name
+from quiltor.domain.white_space import trimmed_name, word_count
 
 PRESETS = ("editor", "normseite", "epub")
 WARNING_CODES = ("notes", "references", "folders", "excluded_chapters", "extensions")
@@ -25,10 +25,6 @@ FILE_NAMES = {
     "normseite": "Quiltor-Normseite.docx",
     "epub": "Quiltor-Manuskript.epub",
 }
-# ECMAScript whitespace, matching the author-facing manuscript word counter.
-_WORDS = re.compile(
-    r"[^\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+"
-)
 
 
 class InvalidExportRequest(InvalidApplicationInput):
@@ -53,10 +49,6 @@ class ExportPreviewMismatch(ApplicationConflict):
 
 class ExportWarningsUnacknowledged(InvalidApplicationInput):
     code = "manuscript_export.warnings_unacknowledged"
-
-
-def word_count(value: str) -> int:
-    return len(_WORDS.findall(value))
 
 
 def validate_preset(preset: object) -> str:

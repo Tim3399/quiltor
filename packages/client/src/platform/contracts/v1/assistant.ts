@@ -63,6 +63,8 @@ export interface AssistantJobWireV1 {
   engine?: string;
   /** When the usage limit that stopped a failed job resets (T-584); null or absent otherwise. */
   resetAt?: string | null;
+  /** Only on an ended extraction with kept parts and something unread (T-346). */
+  resumePart?: number;
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;

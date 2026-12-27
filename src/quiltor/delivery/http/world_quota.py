@@ -1,10 +1,11 @@
-"""The per-account limits on worlds and bytes, for every way a hosted server adds either (S268-9).
+"""What a hosted server still takes: worlds, bytes and previews per account, and free disk.
 
 `/api/worlds/create`, the example world, the manuscript import and the project import all
-add a world, so all of them ask here before they do. The routes that only grow an existing
-world (saving a document, keeping a version, putting one back, uploading a map) ask for the
-bytes alone (F-268-18). Reading, deleting and the trash never ask, so an account over its
-limit can always get back under it. The logic lives in this one place.
+add a world, so all of them ask here before they do (S268-9). The routes that only grow an
+existing world (saving a document, keeping a version, putting one back, uploading a map) ask
+for the bytes (F-268-18), and for the number of worlds too when the write makes a preview a
+world (T-551). Reading, deleting and the trash never ask, so an account over its limit can
+always get back under it. The floor of free disk is the server's, not an account's (T-553).
 """
 
 from __future__ import annotations
@@ -32,8 +33,9 @@ DEFAULT_MAX_BYTES = 2 * 1024 * 1024 * 1024
 # small limit of their own and their bytes count with the worlds (T-551).
 MAX_PREVIEWS_ENV = "QUILTOR_MAX_PREVIEWS_PER_ACCOUNT"
 DEFAULT_MAX_PREVIEWS = 5
-# Below this much free space a hosted server takes nothing new: no world, import, preview or
-# assistant job. What authors have already written can still be saved (T-553).
+# Below this much free space a hosted server takes nothing new: no world, import, preview,
+# assistant job, map or kept version. What authors have already written can still be saved
+# (T-553).
 MIN_FREE_ENV = "QUILTOR_MIN_FREE_BYTES"
 DEFAULT_MIN_FREE = 512 * 1024 * 1024
 
@@ -56,13 +58,23 @@ def positive_env_int(name: str, default: int) -> int:
     return value if value > 0 else default
 
 
-def disk_low(directory: Path) -> bool:
-    """Whether the disk holding `directory` is nearly full. One that cannot be asked is not."""
+def storage_low(syncable: bool, worlds) -> bool:
+    """Whether the disk of a hosted server is nearly full. One that cannot be asked is not.
+
+    `syncable` says that the server is a local one: one user, their own disk, no floor.
+    """
+    if syncable:
+        return False
     try:
-        free = shutil.disk_usage(directory).free
+        free = shutil.disk_usage(worlds.data_directory).free
     except OSError:
         return False
     return free < positive_env_int(MIN_FREE_ENV, DEFAULT_MIN_FREE)
+
+
+def storage_low_error() -> ServerStorageLow:
+    """The refusal of anything new on a nearly full disk, a 503 `server.storage_low`."""
+    return ServerStorageLow("The server's disk is nearly full.")
 
 
 def _tree_bytes(root: Path, leave_out: Path | None = None) -> int:
@@ -114,7 +126,7 @@ def _worlds_full(app, owner: str) -> bool:
 
 def over_quota(app, owner: str) -> bool:
     """Whether a hosted account has no room for another world. Call under `app.lock`."""
-    if app.syncable:  # not hosted (the one place that rule lives): one user, their own disk
+    if app.syncable:  # not hosted: one user, their own disk
         return False
     owned = [*app.worlds.list(owner), *app.worlds.list_trash(owner)]
     if _count_full(owned):
@@ -150,7 +162,7 @@ def refuse_over_quota(handler, app, owner: str) -> bool:
     Call under `app.lock`, before anything is created. `app` needs `worlds` and `syncable`.
     A nearly full disk refuses it too, as `server.storage_low`.
     """
-    if not app.syncable and disk_low(app.worlds.data_directory):
+    if storage_low(app.syncable, app.worlds):
         _send_storage_low(handler)
         return True
     if not over_quota(app, owner):
@@ -181,14 +193,14 @@ def refuse_on_full_disk(handler) -> bool:
     stays open.
     """
     web = getattr(handler, "application", None)
-    if web is None or web.syncable or not disk_low(web.application.worlds.data_directory):
+    if web is None or not storage_low(web.syncable, web.application.worlds):
         return False
     _send_storage_low(handler)
     return True
 
 
 def _send_storage_low(handler) -> None:
-    error = http_errors.from_exception(ServerStorageLow("The server's disk is nearly full."))
+    error = http_errors.from_exception(storage_low_error())
     handler.send_json(error.payload(), error.status)
 
 
@@ -231,7 +243,6 @@ def refuse_growth_over_quota(handler, request) -> bool:
 
 
 __all__ = [
-    "disk_low",
     "over_bytes",
     "over_quota",
     "positive_env_int",
@@ -239,4 +250,6 @@ __all__ = [
     "refuse_on_full_disk",
     "refuse_over_preview_quota",
     "refuse_over_quota",
+    "storage_low",
+    "storage_low_error",
 ]

@@ -140,13 +140,13 @@ class InstallableStatusTest(_InstallStubs):
         writing, assistant = self.statuses()
         self.assertIs(writing["installable"], False)
         self.assertIs(writing["grammar"]["installable"], False)
-        self.assertIs(assistant["installable"], False)
+        self.assertNotIn("installable", assistant)  # only /api/capabilities says so (T-188)
 
     def test_local_status_says_installable(self):
         writing, assistant = self.statuses()
         self.assertIs(writing["installable"], True)
         self.assertIs(writing["grammar"]["installable"], True)
-        self.assertIs(assistant["installable"], True)
+        self.assertNotIn("installable", assistant)
 
 
 if __name__ == "__main__":

@@ -38,6 +38,7 @@ export interface ApplicationGateway {
 export type {
   AssistantBatchRequest,
   AssistantGateway,
+  AssistantJobWait,
   AssistantProviderGateway,
   AssistantRelayGateway,
   ProviderAnswer,

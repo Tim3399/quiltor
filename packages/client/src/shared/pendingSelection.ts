@@ -90,20 +90,33 @@ export function withPendingSelection(view: EditorView, spec: TransactionSpec): T
   if (view.compositionStarted) return spec;
   // An Enter or Backspace whose DOM change has not been read yet would be dropped.
   if (view.plugin(pendingSelection)?.held) return spec;
+  const native = nativeSelection(view);
+  if (!native) return spec;
+  const current = view.state.selection.main;
+  if (current.anchor === native.anchor && current.head === native.head) return spec;
+  return { ...spec, selection: EditorSelection.single(native.anchor, native.head) };
+}
+
+/**
+ * The browser's own selection in this view, as document positions, or null when it lies
+ * outside the editor's content.
+ *
+ * This is what the author sees, read with the public `posAtDOM`: CodeMirror's own reader
+ * (`observer.readSelectionRange`) is private, and `state.selection` only holds what that
+ * reader has taken over so far.
+ */
+export function nativeSelection(view: EditorView): { anchor: number; head: number } | null {
   const root = view.root as Document | (ShadowRoot & { getSelection?: () => Selection | null });
   const native = root.getSelection ? root.getSelection() : document.getSelection();
   const { anchorNode, focusNode } = native ?? {};
-  if (!native || !anchorNode || !focusNode) return spec;
-  if (!view.contentDOM.contains(anchorNode) || !view.contentDOM.contains(focusNode)) return spec;
-  let anchor: number;
-  let head: number;
+  if (!native || !anchorNode || !focusNode) return null;
+  if (!view.contentDOM.contains(anchorNode) || !view.contentDOM.contains(focusNode)) return null;
   try {
-    anchor = view.posAtDOM(anchorNode, native.anchorOffset);
-    head = view.posAtDOM(focusNode, native.focusOffset);
+    return {
+      anchor: view.posAtDOM(anchorNode, native.anchorOffset),
+      head: view.posAtDOM(focusNode, native.focusOffset),
+    };
   } catch {
-    return spec;
+    return null;
   }
-  const current = view.state.selection.main;
-  if (current.anchor === anchor && current.head === head) return spec;
-  return { ...spec, selection: EditorSelection.single(anchor, head) };
 }

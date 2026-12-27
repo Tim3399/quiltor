@@ -302,10 +302,6 @@
     display: flex;
   }
 
-  .binder-folder-more {
-    display: none;
-  }
-
   .binder-folder-action {
     opacity: 1;
   }

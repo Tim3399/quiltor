@@ -11,11 +11,17 @@ import {
   ProgressBar,
 } from "../../design";
 import { type MessageKey, useI18n } from "../../i18n";
-import type { Workspace } from "../../shared";
+import type { AssistantJobWait } from "../../platform";
+import type { WorkspaceTarget } from "../../shared";
 import type { FigureState } from "../story-world";
 import { CREATE_NEW, candidateBlock } from "./candidateChoice";
 import type { AssistantBatchProgress, AssistantEntry } from "./conversationTypes";
-import { ExtractionMissingAnnouncement, ExtractionMissingNotice } from "./ExtractionMissingNotice";
+import {
+  ExtractionMissingAnnouncement,
+  ExtractionMissingNotice,
+  ResumeButton,
+} from "./ExtractionMissingNotice";
+import { resumeOffered } from "./extractionResume";
 import { useEngineWaiting } from "./engines/useEngineWaiting";
 import { resolveAssistantMessage } from "./formatting";
 import type {
@@ -35,11 +41,18 @@ const PROPOSAL_FAILURE_MESSAGES: Record<AssistantProposalSkipReason, MessageKey>
   invalid_relationship: "proposalApplyInvalidRelationship",
   relationship_exists: "proposalApplyRelationshipExists",
 };
+const JOB_WAIT_MESSAGES: Record<Exclude<AssistantJobWait, null>, MessageKey> = {
+  queued: "assistantJobQueued",
+  unreachable: "assistantJobUnreachable",
+};
 const EMPTY_CHAPTER_STATUSES = new Map<string, "set_aside" | "deleted">();
 
 export function AssistantConversation({
   entries,
   sending,
+  unsendable = false,
+  locked = false,
+  jobWait = null,
   batchProgress,
   batchProgressId,
   figures,
@@ -47,6 +60,7 @@ export function AssistantConversation({
   endRef,
   onDraftChange,
   onRetry,
+  onResume,
   onSendExplicit,
   onRunBatch,
   onOpenChapterPicker,
@@ -59,6 +73,12 @@ export function AssistantConversation({
 }: {
   entries: AssistantEntry[];
   sending: boolean;
+  /** Nothing can be sent here (T-585): what would send is disabled, and the panel says why. */
+  unsendable?: boolean;
+  /** No model to answer: veiled and without input until the status above is dealt with (T-288). */
+  locked?: boolean;
+  /** What the open job waits for beside its answer. */
+  jobWait?: AssistantJobWait;
   batchProgress: AssistantBatchProgress | null;
   batchProgressId: string;
   figures: FigureState;
@@ -66,10 +86,12 @@ export function AssistantConversation({
   endRef: RefObject<HTMLDivElement | null>;
   onDraftChange: (value: string) => void;
   onRetry: (entryId: string) => void;
+  /** Go on from the finished parts of the entry's extraction (T-346). */
+  onResume: (entryId: string) => void;
   onSendExplicit: (question: string) => void;
   onRunBatch: (entryId: string) => void;
   onOpenChapterPicker: () => void;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
   onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
@@ -79,7 +101,10 @@ export function AssistantConversation({
   const { t } = useI18n();
   const waiting = useEngineWaiting();
   return (
-    <div className="assistant-messages">
+    <div
+      className={locked ? "assistant-messages material-veiled" : "assistant-messages"}
+      inert={locked}
+    >
       {!entries.length && (
         <EmptyState
           className="assistant-empty"
@@ -106,7 +131,9 @@ export function AssistantConversation({
           figures={figures}
           chapterStatuses={chapterStatuses}
           sending={sending}
+          unsendable={unsendable}
           onRetry={onRetry}
+          onResume={onResume}
           onSendExplicit={onSendExplicit}
           onRunBatch={onRunBatch}
           onOpenChapterPicker={onOpenChapterPicker}
@@ -118,6 +145,11 @@ export function AssistantConversation({
           onChooseCandidate={onChooseCandidate}
         />
       ))}
+      {sending && jobWait && (
+        <Alert tone="warning" role="status">
+          {t(JOB_WAIT_MESSAGES[jobWait])}
+        </Alert>
+      )}
       {sending && batchProgress && (
         <ProgressBar
           id={batchProgressId}
@@ -163,7 +195,9 @@ function AssistantExchange({
   figures,
   chapterStatuses,
   sending,
+  unsendable,
   onRetry,
+  onResume,
   onSendExplicit,
   onRunBatch,
   onOpenChapterPicker,
@@ -178,11 +212,14 @@ function AssistantExchange({
   figures: FigureState;
   chapterStatuses: ReadonlyMap<string, "set_aside" | "deleted">;
   sending: boolean;
+  unsendable: boolean;
   onRetry: (entryId: string) => void;
+  /** Go on from the finished parts of the entry's extraction (T-346). */
+  onResume: (entryId: string) => void;
   onSendExplicit: (question: string) => void;
   onRunBatch: (entryId: string) => void;
   onOpenChapterPicker: () => void;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
   onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
@@ -191,6 +228,13 @@ function AssistantExchange({
 }) {
   const { t } = useI18n();
   const reply = entry.reply;
+  const resume = resumeOffered(entry)
+    ? {
+        part: entry.resume.part,
+        disabled: Boolean(sending || unsendable),
+        onResume: () => onResume(entry.id),
+      }
+    : undefined;
   return (
     <article className="assistant-exchange">
       <p className="assistant-question">{entry.question}</p>
@@ -206,19 +250,24 @@ function AssistantExchange({
           className="assistant-error"
           tone="danger"
           action={
-            <Button
-              appearance="ghost"
-              tone="danger"
-              size="compact"
-              disabled={sending}
-              icon={<RotateCw />}
-              onClick={() => onRetry(entry.id)}
-            >
-              {t("retry")}
-            </Button>
+            resume ? (
+              <ResumeButton {...resume} tone="danger" />
+            ) : (
+              <Button
+                appearance="ghost"
+                tone="danger"
+                size="compact"
+                disabled={sending || unsendable}
+                icon={<RotateCw />}
+                onClick={() => onRetry(entry.id)}
+              >
+                {t("retry")}
+              </Button>
+            )
           }
         >
           {entry.error}
+          {resume && ` ${t("extractionResumeHint", { part: resume.part })}`}
         </Alert>
       )}
       {reply && (
@@ -232,7 +281,10 @@ function AssistantExchange({
               {t("planningContextNotice")}
             </div>
           )}
-          <ExtractionMissingNotice reply={reply} />
+          <ExtractionMissingNotice
+            reply={reply}
+            resume={resume && { ...resume, atError: Boolean(entry.error) }}
+          />
           <p>{resolveAssistantMessage(reply, t)}</p>
           {!!reply.clarification?.candidates.length && (
             <div className="assistant-broadscope">
@@ -241,7 +293,7 @@ function AssistantExchange({
                   <Button
                     className="assistant-broadscope-action"
                     size="compact"
-                    disabled={sending}
+                    disabled={sending || unsendable}
                     key={candidate.id}
                     aria-label={candidate.name}
                     onClick={() =>
@@ -271,7 +323,7 @@ function AssistantExchange({
                   className="assistant-broadscope-action"
                   size="compact"
                   labelOverflow="wrap"
-                  disabled={sending}
+                  disabled={sending || unsendable}
                   onClick={() => onRunBatch(entry.id)}
                 >
                   {t("readAllChaptersInParts")}
@@ -326,7 +378,7 @@ function SourceList({
 }: {
   sources: AssistantSource[];
   chapterStatuses: ReadonlyMap<string, "set_aside" | "deleted">;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
 }) {
   const { t } = useI18n();
   return (
@@ -352,7 +404,7 @@ function AssistantSourceChip({
 }: {
   source: AssistantSource;
   documentStatus?: "set_aside" | "deleted";
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
 }) {
   const { t } = useI18n();
   const planning = source.contextClass === "planning";
@@ -361,7 +413,12 @@ function AssistantSourceChip({
       className={planning ? "assistant-source-chip is-planning" : "assistant-source-chip"}
       title={source.text}
       aria-label={planning ? t("openPlanningSource", { title: source.title }) : source.title}
-      onClick={() => onNavigate(source.target)}
+      // A chapter part is a place in the text; a chapter note stands beside it.
+      onClick={() =>
+        onNavigate(
+          source.kind === "chapter" ? { ...source.target, passage: source.text } : source.target,
+        )
+      }
     >
       <span className="assistant-source-chip__title">{source.title}</span>
       {planning && (
@@ -404,7 +461,7 @@ function ProposalList({
   claimStatuses: Record<number, AssistantClaimStatus>;
   candidateChoices?: Record<number, string>;
   proposalErrors: Record<number, AssistantProposalSkipReason>;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
   onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;

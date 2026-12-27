@@ -8,6 +8,11 @@ import { anchorsOf, checkMarkdownLinks, REPOSITORY_URL, slug } from "./markdown_
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const scratch = [];
+// The git calls below, the checked function's included, are about a scratch repository: with the
+// caller's GIT_DIR or GIT_WORK_TREE they would act on the caller's (D-582).
+for (const name of Object.keys(process.env)) {
+  if (/^GIT_/i.test(name)) delete process.env[name];
+}
 after(() => {
   for (const directory of scratch) rmSync(directory, { recursive: true, force: true });
 });

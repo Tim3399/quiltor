@@ -39,12 +39,14 @@ from quiltor.application.backups import BackupGatewayError, BackupServerAnswer, 
 from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
+from quiltor.infrastructure.backup import snapshots
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
+from quiltor.infrastructure.persistence import map_image_keepers
 from quiltor.infrastructure.persistence.assistant_usage import ledger_path
 from quiltor.infrastructure.persistence.sqlite import restore as restore_module
 from quiltor.infrastructure.persistence.sqlite.connection import connection
@@ -574,6 +576,20 @@ class _PrivacyServer(_LiveServer):
         ):
             self.request("POST", "/api/backup", {"worldId": self.world_id, "message": ""})
 
+    def scenario_backup_file_left_out(self):
+        # A file of the author's own that no version takes, and a renaming that fails; the
+        # names and the error carry canaries (N3-F4). The note makes sure a version is made.
+        folder = self.application.data_directory / "manuscripts" / self.world_id
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{CANARIES['prose']}\u2215.md").write_bytes(b"x")
+        (folder / "neu.md").write_bytes(os.urandom(8).hex().encode())
+        with patch.object(
+            snapshots,
+            "bring_over_refused",
+            side_effect=OSError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"]),
+        ):
+            self.request("POST", "/api/backup", {"worldId": self.world_id, "message": ""})
+
     def scenario_login_store(self):
         # A broken file of the backup logins is put aside for a new one: the composed runtime,
         # with the folder's name, the server and the token as canaries (D-639). No real DPAPI.
@@ -763,6 +779,9 @@ class _PrivacyServer(_LiveServer):
         )
         in_step = {"baseFingerprint": sync.fingerprint(context)}
         sync._state.save(world_id, "https://backup.example.test", "account", in_step)
+        context.root.mkdir(parents=True, exist_ok=True)
+        note = context.root / map_image_keepers.NOTE_NAME
+        note.write_text(CANARIES["exception"], encoding="utf-8")
         with patch.object(type(sync._state), "save", side_effect=failure):
             self.assertEqual(self.request("POST", "/api/worlds/open", {"id": world_id})[0], 200)
             sweeps.running[world_id].join(30)
@@ -885,6 +904,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_assistant_claim",
         "scenario_assistant_result_discarded",
         "scenario_backup_label",
+        "scenario_backup_file_left_out",
         "scenario_login_store",
         "scenario_login_held",
         "scenario_pdf",
@@ -943,6 +963,7 @@ class ServerLogPrivacyTests(_PrivacyServer):
             {
                 "storage.map_images_removed",
                 "storage.map_images_kept",
+                "storage.map_image_note_failed",
                 "sync.baseline_not_saved",
             },
             self.events(),

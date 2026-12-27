@@ -19,7 +19,6 @@ import type { FigureState } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
 import type { OutcomeTracking } from "../../platform";
 import type { Workspace, WorkspaceTarget } from "../../shared";
-import { useInstanceCapabilities } from "../../shared/capabilities";
 import type { Overlay, VersionsRequest } from "./useOverlayController";
 
 const AssistantDrawer = lazy(loadAssistantDrawer);
@@ -35,15 +34,12 @@ export type PendingEntityRename = {
 /**
  * Whether the opened world left a job running (T-421). The drawer is mounted closed for it then,
  * so the conversation takes the job up again without the assistant being opened. Not before the
- * account is known where one signs in (`signOut`): the history is the account's, and the drawer
- * reads it once, when it mounts.
+ * page knows whose conversations these are (null).
  */
-function useOpenAssistantJob(accountSub: string | undefined, worldId: string): boolean {
-  const instance = useInstanceCapabilities();
-  const ready = instance !== null && (!instance.signOut || accountSub !== undefined);
+function useOpenAssistantJob(accountSub: string | null | undefined, worldId: string): boolean {
   return useMemo(
-    () => ready && openJob(readAssistantHistory(accountSub, worldId)) !== undefined,
-    [ready, accountSub, worldId],
+    () => accountSub !== null && openJob(readAssistantHistory(accountSub, worldId)) !== undefined,
+    [accountSub, worldId],
   );
 }
 
@@ -84,8 +80,11 @@ export function OverlayHost({
   assistantEverOpened: boolean;
   onCloseAssistant: () => void;
   worldId: string;
-  /** The signed-in account on a shared server; binds the assistant history to it (S269-6). */
-  accountSub?: string;
+  /**
+   * The signed-in account on a shared server; binds the assistant history to it (S269-6).
+   * Undefined where there are no accounts, null while that is not known.
+   */
+  accountSub?: string | null;
   manuscript: Manuscript;
   currentChapterId: string;
   figures: FigureState;

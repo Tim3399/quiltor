@@ -3,7 +3,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
-import threading
 import time
 import unittest
 import urllib.parse
@@ -28,6 +27,7 @@ from quiltor.modules.identity.auth import (
     IdentityConfiguration,
     validate_claims,
 )
+from tests.python.serving import serve
 
 
 class _LoopbackServer(ThreadingHTTPServer):
@@ -75,16 +75,11 @@ def _loopback_server():
     server.requests = []
     host, port = server.server_address[:2]
     server.base_url = f"http://{host}:{port}"
-    thread = threading.Thread(
-        target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-    )
-    thread.start()
+    stop_server = serve(server)
     try:
         yield server
     finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(timeout=5)
+        stop_server()
 
 
 def _json_response(document: dict) -> tuple[int, dict[str, str], bytes]:

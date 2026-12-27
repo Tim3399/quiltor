@@ -304,8 +304,8 @@ class BackupUseCases:
     def login_status(self, endpoint: str) -> dict[str, Any]:
         return self._login.status(endpoint)
 
-    def begin_login(self, endpoint: str, redirect_uri: str) -> str:
-        return self._login.begin(endpoint, redirect_uri)
+    def begin_login(self, endpoint: str, redirect_uri: str, ui_locale: str | None = None) -> str:
+        return self._login.begin(endpoint, redirect_uri, ui_locale)
 
     def end_login(self, endpoint: str) -> None:
         self._login.sign_out(endpoint)

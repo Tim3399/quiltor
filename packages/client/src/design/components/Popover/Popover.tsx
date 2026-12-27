@@ -2,6 +2,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -10,7 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import { useCompactLayout } from "../../internal/useCompactLayout";
-import { Sheet } from "../Sheet";
+import { OverlayLabels, Sheet, SheetHeader } from "../Sheet";
 import "./Popover.css";
 
 export interface PopoverProps {
@@ -21,6 +22,8 @@ export interface PopoverProps {
   label: string;
   className?: string;
   compactMode?: "sheet" | "popover";
+  /** The compact sheet lies over a sheet of its parent and leads back to it. */
+  compactBack?: boolean;
   desktopRole?: "dialog" | "presentation";
   placement?: "block" | "inline-end";
   /** Optional semantic owner for overlays opened inside another modal surface. */
@@ -36,6 +39,7 @@ export function Popover({
   label,
   className = "",
   compactMode = "sheet",
+  compactBack = false,
   desktopRole = "dialog",
   placement = "block",
   portalContainerRef,
@@ -43,6 +47,7 @@ export function Popover({
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useLatest(onClose);
   const compactViewport = useCompactLayout();
+  const exitLabels = useContext(OverlayLabels);
   const compact = compactMode === "sheet" && compactViewport;
   const [position, setPosition] = useState({ left: 12, top: 12 });
 
@@ -77,6 +82,11 @@ export function Popover({
     if (panel.current) observer.observe(panel.current);
     return () => observer.disconnect();
   }, [anchorRef, compact, open, updatePosition]);
+
+  // A surface whose trigger has been made inert belongs to nothing she can use any more.
+  useEffect(() => {
+    if (open && anchorRef.current?.closest("[inert]")) closeRef.current();
+  });
 
   useEffect(() => {
     if (!open || compact) return;
@@ -113,7 +123,7 @@ export function Popover({
       trigger?.removeEventListener("keydown", key);
       window.removeEventListener("resize", resize);
       window.removeEventListener("scroll", scroll, true);
-      if (trigger?.isConnected) trigger.focus();
+      if (trigger?.isConnected && !trigger.closest("[inert]")) trigger.focus();
     };
   }, [open, compact, anchorRef, updatePosition]);
 
@@ -129,6 +139,12 @@ export function Popover({
         onClose={onClose}
         returnFocusRef={anchorRef}
       >
+        <SheetHeader
+          title={label}
+          back={compactBack}
+          closeLabel={compactBack ? exitLabels.back : exitLabels.close}
+          onClose={onClose}
+        />
         <div className="ui-popover-sheet">{children}</div>
       </Sheet>,
       portalContainer,

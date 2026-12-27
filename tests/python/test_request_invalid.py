@@ -74,12 +74,11 @@ ALLOWED = {
         "one int() of the Content-Length header and one json.loads of the body, "
         "each raised as RequestBodyRejected",
     ),
-    ("hosts/web/server.py", "_discard_unread_body"): (1, "one int() of the Content-Length header"),
+    ("hosts/web/server.py", "_content_length"): (1, "one int() of the Content-Length header"),
     ("hosts/web/server.py", "login_client_address"): (
         2,
         "ip_address() of the peer and of the proxy's forwarded entry",
     ),
-    ("hosts/web/server.py", "_log_request"): (1, "one int() of the Content-Length header"),
     ("hosts/web/server.py", "_holds"): (
         1,
         "parsedate_to_datetime() of If-Modified-Since: an unreadable date is no date, "

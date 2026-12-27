@@ -14,8 +14,8 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.delivery.http.routes import writing_assistance
-from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
-from tests.python.test_audit268_r2_c import CHECK, OK_RESULT
+from tests.python.test_audit268_identity_support import GrammarHarness
+from tests.python.test_audit268_r2_c import OK_RESULT
 
 CHECK_SECONDS = 3.0
 TAB_B_OFFSET = 2.0
@@ -85,25 +85,7 @@ class GrammarKeyTests(unittest.TestCase):
         self.assertNotEqual(key("s", "x" * 64), anonymous)
 
 
-class TabHeaderThroughTheRouteTests(HostedHarness):
-    def setUp(self) -> None:
-        super().setUp()
-        patcher = patch.object(
-            writing_assistance, "grammar_limiter", writing_assistance.GrammarLimiter()
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def _check(self, session: str, tab: str | None):
-        headers = {writing_assistance.GRAMMAR_TAB_HEADER: tab} if tab is not None else None
-        return self.json_request(
-            "POST",
-            CHECK,
-            {"language": "de-DE", "text": "Hallo Welt.", "customWords": []},
-            headers=headers,
-            cookies={SESSION_COOKIE: session},
-        )
-
+class TabHeaderThroughTheRouteTests(GrammarHarness):
     def _race(self, first_tab: str | None, second_tab: str | None):
         """The first check is held inside LanguageTool while the second one runs."""
         alice = self.login("alice")

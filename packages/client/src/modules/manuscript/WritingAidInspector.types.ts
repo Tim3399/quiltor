@@ -7,7 +7,14 @@ import type { HelperMode, WritingTool } from "./workspaceTypes";
 export type AmbiguousMention = ReturnType<typeof scanEntityMentions>["ambiguous"][number];
 export type WritingLocale = "de-DE" | "en-GB";
 export type AssistancePhase = "idle" | "loading" | "installing" | "error";
-export type GrammarPhase = "idle" | "checking" | "installing" | "unavailable" | "error";
+export type GrammarPhase =
+  | "idle"
+  /** A check of the text shown is still due: waiting for the pause after typing or a 429. */
+  | "pending"
+  | "checking"
+  | "installing"
+  | "unavailable"
+  | "error";
 
 export interface WritingAidInspectorProps {
   current: Chapter;

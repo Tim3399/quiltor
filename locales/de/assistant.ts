@@ -64,6 +64,13 @@ export const assistant = {
     "Das Sprachmodell hat keine brauchbare Antwort geliefert. Versuche es noch einmal oder formuliere die Frage anders.",
   assistantErrorUnreachable:
     "Der Server ist nicht erreichbar. Prüfe deine Verbindung und versuche es noch einmal.",
+  assistantErrorSaveStuck:
+    "Deine letzten Änderungen sind noch nicht gespeichert, deshalb wurde die Anfrage nicht gestellt. Prüfe deine Verbindung und versuche es noch einmal.",
+  // Am laufenden Auftrag: worauf er wartet, solange er nicht rechnet (T-585).
+  assistantJobQueued:
+    "Deine Anfrage wartet, bis andere Anfragen auf diesem Server fertig sind. Sie beginnt von selbst. Du kannst sie abbrechen.",
+  assistantJobUnreachable:
+    "Der Server ist gerade nicht erreichbar. Quiltor versucht es weiter und holt die Antwort, sobald die Verbindung wieder da ist.",
   assistantJobErrorUnknown:
     "Die Anfrage ist fehlgeschlagen. Versuche es noch einmal. Wenn das nicht hilft, lade die Seite neu.",
   pickChaptersIndividually: "Kapitel einzeln auswählen",
@@ -226,6 +233,14 @@ export const assistant = {
     "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal.",
   extractionMissingAgainMany:
     "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal.",
+  // Going on from the finished parts (T-346).
+  extractionResume: "Weiter ab Teil {part}",
+  extractionResumeHint:
+    "„Weiter ab Teil {part}“ behält, was davor gelesen wurde. Haben sich Kapitel, Welt, KI oder Sprache geändert, beginnt die KI von vorn, ebenso nach einem Update oder nach 7 Tagen.",
+  extractionResumeStale:
+    "Während die KI las, wurde am Manuskript, an der Welt oder am Storyboard etwas geändert. Das neue Ergebnis passt nicht mehr dazu, deshalb stehen die Vorschläge von vorher wieder da.",
+  extractionResumeFewer:
+    "Dieser Durchgang kam nicht zu Ende und brachte weniger Vorschläge als der vorige. Deshalb stehen die Vorschläge von vorher wieder da.",
   extractionReasonTimeout: "die KI hat zu lange gebraucht",
   extractionReasonValidation: "die Antwort war nicht lesbar",
   extractionReasonEngine: "die KI war nicht erreichbar",

@@ -11,6 +11,7 @@ function chapterText(page: Page) {
 }
 
 async function seededWorld(page: Page, body: string) {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, `Ladeschutz ${crypto.randomUUID()}`);
   const response = await page.request.put(`/api/manuscript?world=${world.id}`, {
     headers: { "If-Match": '"0"' },
@@ -37,6 +38,7 @@ function manuscriptPut(page: Page, status: number) {
 test("No editable chapter text exists while the manuscript is still loading (a′)", async ({
   page,
 }) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page);
   await page.route("**/api/manuscript*", async (route) => {
     if (route.request().method() === "GET") await new Promise((done) => setTimeout(done, 1500));

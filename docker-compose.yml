@@ -43,7 +43,8 @@ services:
     environment:
       # Without these four the app refuses to start, and `docker compose logs quiltor`
       # names the missing ones. Not `:?` here: compose checks that for every service,
-      # and the backup endpoint alone would not start (T-686).
+      # and the backup endpoint alone would not start (T-686). It is the image that
+      # refuses, from Quiltor 3.27 on: rebuild an older one (`docker compose up -d --build`).
       QUILTOR_OIDC_REQUIRED: "1"
       QUILTOR_OIDC_ISSUER: ${QUILTOR_OIDC_ISSUER:-}
       QUILTOR_OIDC_CLIENT_ID: ${QUILTOR_OIDC_CLIENT_ID:-}
@@ -91,10 +92,14 @@ services:
       # Worlds per account (trash included) and their bytes in all, hosted only (S268-9).
       # Empty: the defaults, 50 worlds and 2 GiB.
       QUILTOR_MAX_WORLDS_PER_ACCOUNT: ${QUILTOR_MAX_WORLDS_PER_ACCOUNT:-}
-      QUILTOR_MAX_PREVIEWS_PER_ACCOUNT: ${QUILTOR_MAX_PREVIEWS_PER_ACCOUNT:-}
-      QUILTOR_MAX_PDF_RENDERS: ${QUILTOR_MAX_PDF_RENDERS:-}
-      QUILTOR_MIN_FREE_BYTES: ${QUILTOR_MIN_FREE_BYTES:-}
       QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT: ${QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT:-}
+      # Unchanged example worlds open at once per account. Empty: 5.
+      QUILTOR_MAX_PREVIEWS_PER_ACCOUNT: ${QUILTOR_MAX_PREVIEWS_PER_ACCOUNT:-}
+      # Book PDFs rendered at once on this server, one per account. Empty: 1.
+      QUILTOR_MAX_PDF_RENDERS: ${QUILTOR_MAX_PDF_RENDERS:-}
+      # Free disk in bytes below which the server takes nothing new; saving goes on.
+      # Empty: 512 MiB.
+      QUILTOR_MIN_FREE_BYTES: ${QUILTOR_MIN_FREE_BYTES:-}
       # Grammar checks per account, at once and per minute (S268-103). Empty: 2 and 30.
       QUILTOR_GRAMMAR_MAX_CONCURRENT: ${QUILTOR_GRAMMAR_MAX_CONCURRENT:-}
       QUILTOR_GRAMMAR_MAX_PER_MINUTE: ${QUILTOR_GRAMMAR_MAX_PER_MINUTE:-}

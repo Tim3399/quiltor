@@ -11,6 +11,18 @@
   backdrop-filter: blur(var(--blur-sheet));
 }
 
+/* What cannot be used until something above it is done: it stays where it is and recedes. */
+.material-veiled {
+  filter: blur(var(--blur-veil));
+  opacity: var(--opacity-veil);
+}
+
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more), (forced-colors: active) {
+  .material-veiled {
+    filter: none;
+  }
+}
+
 @media (prefers-contrast: more) {
   .material-toolbar,
   .material-popover,
