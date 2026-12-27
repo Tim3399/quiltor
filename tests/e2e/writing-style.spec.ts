@@ -90,7 +90,10 @@ test("a style run lists its findings by category and leads to the place", async 
   await expect(chapterText(page)).not.toBeFocused();
   await page.getByRole("button", { name: "Im Text zeigen", exact: true }).click();
   await expect(chapterText(page)).toBeFocused();
-  await page.keyboard.type("nun ");
+  // Before the blank: typed against the word, "nun " would pass through "neben", which rightly
+  // drops the finding (F-N35s1-6).
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.type(" nun");
   await expect(chapterText(page)).toHaveText(body.replace("und eben", "und nun eben"));
   await expect(marks(page)).toHaveText(["eben", "wurde geöfnet", "eben"]);
   await expect(
