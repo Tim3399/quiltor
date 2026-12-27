@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
-import { openEditor } from "./support/lost-answers";
+import { chapters, openEditor } from "./support/lost-answers";
+import { seedManuscriptWorld } from "./support/seed";
 import { expect, test } from "./support/world-fixture";
 
 // T-118: the way out of a compact sheet, over the browser's own focus order: a menu, a popover
@@ -54,8 +55,18 @@ test("a listbox does, in the English interface too", async ({ page }) => {
       json: { ok: true, mode: "local", chunks: 0, available: true, installed: true, reason: "" },
     }),
   );
-  await openEditor(page);
+  // `openEditor` waits for German names.
+  const world = await seedManuscriptWorld(
+    page,
+    `Listbox ${crypto.randomUUID()}`,
+    chapters("Eins"),
+    {
+      open: false,
+    },
+  );
+  await page.goto(`/?world=${world.id}`);
+  await expect(page.getByRole("textbox", { name: "Chapter text" })).toHaveText("Eins");
   await page.getByRole("button", { name: "Open local assistant", exact: true }).click();
-  await page.getByRole("button", { name: "Manuscript scope", exact: true }).click();
+  await page.getByRole("combobox", { name: "Manuscript scope", exact: true }).click();
   await reachableBothWays(page, "Manuscript scope", "Close");
 });

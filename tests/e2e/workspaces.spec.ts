@@ -1841,14 +1841,14 @@ test("Chapter folders stay hierarchical and usable at compact width", async ({
   expect(geometry[2].nameEllipses).toBe(true);
   // With the row's delete icon gone, the menu is the way to delete a folder on touch too.
   await rootRow.getByRole("button", { name: /^Aktionen: / }).click();
+  await page
+    .getByRole("menu", { name: /^Aktionen: / })
+    .getByRole("menuitem", { name: "Ordner löschen; Inhalte bleiben erhalten" })
+    .click();
+  // The focus stays in the tree, on the row now in the place of the one that went (F-N25s1-8).
   await expect(
-    page
-      .getByRole("menu", { name: /^Aktionen: / })
-      .getByRole("menuitem", { name: "Ordner löschen; Inhalte bleiben erhalten" }),
-  ).toBeVisible();
-  // The focus stays in the tree, on a neighbour of the row that went (F-N25s1-8).
-  await expect(page.locator("[data-binder-item]:focus")).toHaveCount(1);
-  await page.getByRole("menu", { name: /^Aktionen: / }).press("Escape");
+    binder.getByRole("button", { name: /^Unterordner mit langem Titel, \d+ Kapitel:/ }),
+  ).toBeFocused();
 
   const nestedChapter = binder
     .locator(".binder-chapter-row")
