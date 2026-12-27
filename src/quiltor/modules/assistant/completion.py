@@ -874,6 +874,107 @@ def _metrics_step(
     }
 
 
+def _reply_without_model(
+    question: str,
+    manuscript: dict[str, Any],
+    figures: dict[str, Any],
+    contract: dict[str, Any],
+    chunks: list[Any],
+    trace: list[dict[str, Any]],
+    chapter_ids: list[str] | None,
+    run_batches: bool,
+) -> dict[str, Any] | None:
+    """The reply to a request the world itself settles: an audit, a name that is not clear or
+    taken already, a question over the whole book. None when the model has to be asked."""
+    if contract["audit"]:
+        audit = validate_world(figures)
+        evidence = [chunk.public() for chunk in chunks if chunk.kind == "relationship"][:12]
+        trace.append(
+            {
+                "step": "verify",
+                "complete": True,
+                "missing": [],
+                "issues": audit["issues"],
+                "inspected": audit["inspected"],
+            }
+        )
+        return {
+            **audit_reply(audit, contract),
+            "citations": [item["id"] for item in evidence],
+            "sources": evidence,
+            "proposals": [],
+            "agentTrace": trace,
+        }
+    creation_resolution = creation_target_resolution(question, figures, contract)
+    if creation_resolution is not None and creation_resolution.status == "ambiguous":
+        candidates = clarification_candidates(
+            figures, (item.element_id for item in creation_resolution.candidates)
+        )
+        if candidates:
+            trace.append(
+                {
+                    "step": "preflight",
+                    "complete": False,
+                    "reason": "ambiguous element",
+                    "candidateCount": len(candidates),
+                }
+            )
+            return _clarification_reply({"candidates": candidates}, trace)
+    duplicate = existing_creation_target(question, figures, contract)
+    if duplicate and set(contract["requiredKinds"]) == {"create_element"}:
+        source_id = f"element:{duplicate['id']}"
+        source = next((chunk.public() for chunk in chunks if chunk.id == source_id), None)
+        trace.append(
+            {
+                "step": "preflight",
+                "complete": False,
+                "reason": "existing element",
+                "elementId": duplicate["id"],
+            }
+        )
+        duplicate_name = duplicate.get("name", "Dieses Element")
+        return {
+            "message": f"„{duplicate_name}“ existiert bereits. Deshalb habe ich kein doppeltes Element vorgeschlagen. Du kannst stattdessen den vorhandenen Steckbrief oder seine Beziehungen ergänzen.",
+            "messageKey": "duplicateElementExists",
+            "messageParams": {"name": duplicate_name},
+            "citations": [source_id],
+            "sources": [source] if source else [],
+            "proposals": [],
+            "agentTrace": trace,
+        }
+    if duplicate:
+        trace.append(
+            {
+                "step": "preflight",
+                "complete": True,
+                "reason": "reuse existing element in compound task",
+                "elementId": duplicate["id"],
+            }
+        )
+    if contract["broad"] and not chapter_ids and not run_batches:
+        chapter_count = len({chapter["id"] for chapter in scoped_chapters(manuscript)})
+        trace.append(
+            {
+                "step": "preflight",
+                "complete": False,
+                "reason": "broad scope",
+                "chapterCount": chapter_count,
+            }
+        )
+        return {
+            **broad_scope_reply(chapter_count),
+            "citations": [],
+            "sources": [],
+            "proposals": [],
+            "agentTrace": trace,
+            "broadScope": {
+                "chapterCount": chapter_count,
+                "estimateSeconds": estimate_batch_seconds(chapter_count),
+            },
+        }
+    return None
+
+
 def _complete_once(
     runtime: CompletionRuntime,
     question: str,
@@ -963,92 +1064,11 @@ def _complete_once(
                 "sources": [item.id for item in forced],
             }
         )
-    if contract["audit"]:
-        audit = validate_world(figures)
-        evidence = [chunk.public() for chunk in chunks if chunk.kind == "relationship"][:12]
-        trace.append(
-            {
-                "step": "verify",
-                "complete": True,
-                "missing": [],
-                "issues": audit["issues"],
-                "inspected": audit["inspected"],
-            }
-        )
-        return {
-            **audit_reply(audit, contract),
-            "citations": [item["id"] for item in evidence],
-            "sources": evidence,
-            "proposals": [],
-            "agentTrace": trace,
-        }
-    creation_resolution = creation_target_resolution(question, figures, contract)
-    if creation_resolution is not None and creation_resolution.status == "ambiguous":
-        candidates = clarification_candidates(
-            figures, (item.element_id for item in creation_resolution.candidates)
-        )
-        if candidates:
-            trace.append(
-                {
-                    "step": "preflight",
-                    "complete": False,
-                    "reason": "ambiguous element",
-                    "candidateCount": len(candidates),
-                }
-            )
-            return _clarification_reply({"candidates": candidates}, trace)
-    duplicate = existing_creation_target(question, figures, contract)
-    if duplicate and set(contract["requiredKinds"]) == {"create_element"}:
-        source_id = f"element:{duplicate['id']}"
-        source = next((chunk.public() for chunk in chunks if chunk.id == source_id), None)
-        trace.append(
-            {
-                "step": "preflight",
-                "complete": False,
-                "reason": "existing element",
-                "elementId": duplicate["id"],
-            }
-        )
-        duplicate_name = duplicate.get("name", "Dieses Element")
-        return {
-            "message": f"„{duplicate_name}“ existiert bereits. Deshalb habe ich kein doppeltes Element vorgeschlagen. Du kannst stattdessen den vorhandenen Steckbrief oder seine Beziehungen ergänzen.",
-            "messageKey": "duplicateElementExists",
-            "messageParams": {"name": duplicate_name},
-            "citations": [source_id],
-            "sources": [source] if source else [],
-            "proposals": [],
-            "agentTrace": trace,
-        }
-    if duplicate:
-        trace.append(
-            {
-                "step": "preflight",
-                "complete": True,
-                "reason": "reuse existing element in compound task",
-                "elementId": duplicate["id"],
-            }
-        )
-    if contract["broad"] and not chapter_ids and not run_batches:
-        chapter_count = len({chapter["id"] for chapter in scoped_chapters(manuscript)})
-        trace.append(
-            {
-                "step": "preflight",
-                "complete": False,
-                "reason": "broad scope",
-                "chapterCount": chapter_count,
-            }
-        )
-        return {
-            **broad_scope_reply(chapter_count),
-            "citations": [],
-            "sources": [],
-            "proposals": [],
-            "agentTrace": trace,
-            "broadScope": {
-                "chapterCount": chapter_count,
-                "estimateSeconds": estimate_batch_seconds(chapter_count),
-            },
-        }
+    preflight = _reply_without_model(
+        question, manuscript, figures, contract, chunks, trace, chapter_ids, run_batches
+    )
+    if preflight is not None:
+        return preflight
     if reads_in_groups(run_batches, chapter_ids, mode):
         return runtime._run_batches(
             question,
