@@ -158,7 +158,8 @@ export function createDocumentTransport<TModel extends object>(
   // The saveExpected() that is out. The very same request is not sent a second time meanwhile:
   // two saves of one writer are never out at once.
   let out:
-    { body: string; selection: HttpWorldSelection; answer: ReturnType<typeof put> } | undefined;
+    | { body: string; selection: HttpWorldSelection; answer: ReturnType<typeof put> }
+    | undefined;
   // The last one whose answer was lost. Sent again word for word it is the same request, and
   // goes on under the same writer.
   let unanswered: { body: string; on: Line; selection: HttpWorldSelection } | undefined;
