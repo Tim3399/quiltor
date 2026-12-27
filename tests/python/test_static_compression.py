@@ -187,12 +187,22 @@ class StaticCompressionTests(HostedHarness):
             self.assertEqual(head.get(name), got.get(name), name)
 
     def test_a_name_the_file_system_refuses_is_not_found(self) -> None:
-        for path in (f"/{'a' * 300}.js", "/a%00.js"):
+        # Too long, a NUL, a lone surrogate: each refused by another layer.
+        for path in (f"/{'a' * 300}.js", "/a%00.js", "/%ED%A0%80.js", "/%ED%A0%80"):
             for method in ("GET", "HEAD"):
-                with self.subTest(path=path[:8], method=method):
+                with self.subTest(path=path[:12], method=method):
                     with self.assertNoLogs("quiltor", "ERROR"):
                         status, _, _ = self.get(path, method)
                     self.assertEqual(status, 404)
+
+    def test_a_date_that_is_no_date_is_ignored(self) -> None:
+        path = self._script()
+        for date in ("Mon, 99999999999 Jan 2020 00:00:00 GMT", "yesterday", "1 Jan", ""):
+            for method in ("GET", "HEAD"):
+                with self.subTest(date=date, method=method):
+                    with self.assertNoLogs("quiltor", "ERROR"):
+                        status, _, _ = self.get(path, method, If_Modified_Since=date)
+                    self.assertEqual(status, 200)
 
     def test_the_desktop_window_gets_the_file_as_it_is(self) -> None:
         with patch.object(self.application, "operation_profile", "desktop"):
