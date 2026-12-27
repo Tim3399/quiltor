@@ -204,7 +204,7 @@ describe("useWritingAssistance", () => {
 
     it("stops the running check of the old text and frees the button", async () => {
       assistance.checkGrammar.mockImplementation(
-        (_text: string, _words: string[], signal: AbortSignal) =>
+        (_text: string, _words: string[], _groupsOff: string[], signal: AbortSignal) =>
           new Promise((_, reject) =>
             signal.addEventListener("abort", () =>
               reject(new DOMException("aborted", "AbortError")),
@@ -370,6 +370,8 @@ describe("useWritingAssistance", () => {
       message: "",
       replacements: [],
     };
+    // A finding of the check is held together with the words it was made for.
+    const checked = { ...at, words: "Alt" };
     const found = { ...at, id: "style-1", category: "fillerWord", style: true };
     assistance.checkGrammar.mockResolvedValue({ issues: [at] });
     assistance.checkStyle.mockResolvedValue({ issues: [found] });
@@ -377,7 +379,7 @@ describe("useWritingAssistance", () => {
     await act(async () => {});
     await act(async () => result.current.checkGrammar());
     await act(async () => result.current.style.check());
-    expect(result.current.markedIssues).toEqual([at]);
+    expect(result.current.markedIssues).toEqual([checked]);
 
     act(() => result.current.onIssue(found));
     expect(result.current.activeMode).toBe("style");
@@ -385,10 +387,10 @@ describe("useWritingAssistance", () => {
     expect(result.current.style.selected).toEqual(found);
     expect(result.current.selectedIssue).toBeNull();
 
-    act(() => result.current.onIssue(at));
+    act(() => result.current.onIssue(checked));
     expect(result.current.activeMode).toBe("check");
-    expect(result.current.markedIssues).toEqual([at]);
-    expect(result.current.selectedIssue).toEqual(at);
+    expect(result.current.markedIssues).toEqual([checked]);
+    expect(result.current.selectedIssue).toEqual(checked);
   });
 
   it("asks without the groups switched off, and an automatic check asks again", async () => {
