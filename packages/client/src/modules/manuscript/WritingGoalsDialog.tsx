@@ -1,5 +1,7 @@
 import { Dialog } from "../../design";
 import { useI18n } from "../../i18n";
+import { DueDateField } from "./DueDateField";
+import { duePlan } from "./dueDate";
 import type { Manuscript } from "./model";
 import { WordGoal } from "./WordGoal";
 import { wordsWrittenOn } from "./writingDays";
@@ -44,6 +46,11 @@ export function WritingGoalsDialog({
           onChange={(dailyWords) => onUpdate((latest) => withWritingGoal(latest, { dailyWords }))}
         />
         <p>{t("dailyWordGoalHelp")}</p>
+        <DueDateField
+          value={manuscript.writingGoal?.dueDate}
+          plan={duePlan(manuscript, today)}
+          onChange={(dueDate) => onUpdate((latest) => withWritingGoal(latest, { dueDate }))}
+        />
       </div>
     </Dialog>
   );

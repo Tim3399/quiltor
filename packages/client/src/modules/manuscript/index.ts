@@ -24,6 +24,7 @@ export type {
 export { textSearchRanges } from "./search";
 export { WritingGoalsDialog } from "./WritingGoalsDialog";
 export { standardPages, wordCount } from "./wordCount";
+export { duePlan } from "./dueDate";
 export { wordsWrittenOn } from "./writingDays";
 export { bookWordCount } from "./writingGoals";
 export type { ManuscriptEditorSessionState } from "./workspaceTypes";

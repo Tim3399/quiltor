@@ -327,4 +327,10 @@ export const manuscript = {
     "Gezählt wird, was du heute im Text schreibst, abzüglich dessen, was du löschst. Ersetzen, Import und zurückgestellte Kapitel zählen nicht.",
   todayWords: "Heute {words} Wörter",
   todayWordsOfTarget: "Heute {words} von {target} Wörtern",
+  dueDate: "Fertig bis",
+  dueWithoutGoal: "Setze ein Wortziel des Buches, dann siehst du hier, was pro Tag nötig ist.",
+  dueReached: "Das Wortziel des Buches ist erreicht.",
+  duePast: "Der Tag ist vorbei. Bis zum Wortziel des Buches fehlen noch {words} Wörter.",
+  dueToday: "Heute ist der letzte Tag. Nötig sind heute {words} Wörter.",
+  dueOpen: "Noch {days} Tage, heute mitgezählt. Nötig sind {words} Wörter pro Tag.",
 } as const;

@@ -319,4 +319,10 @@ export const manuscript = {
     "This counts what you write in the text today, less what you delete. Replacing, importing and chapters set aside do not count.",
   todayWords: "Today {words} words",
   todayWordsOfTarget: "Today {words} of {target} words",
+  dueDate: "Finished by",
+  dueWithoutGoal: "Set a word goal for the book to see here what each day needs.",
+  dueReached: "The word goal of the book is reached.",
+  duePast: "The day is over. The word goal of the book is still {words} words away.",
+  dueToday: "Today is the last day. It needs {words} words today.",
+  dueOpen: "{days} days left, today included. That takes {words} words per day.",
 } as const;

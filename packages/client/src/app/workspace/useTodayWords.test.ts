@@ -29,6 +29,18 @@ it("shows the goal of the day before the first word", () => {
   expect(result.current).toMatchObject({ shown: true, words: 0, target: 500 });
 });
 
+it("takes the share of the due date where no goal of a day is set", () => {
+  const due = { wordTarget: 300, dueDate: "2026-03-31" };
+  expect(open(book({ writingGoal: due })).result.current).toMatchObject({
+    shown: true,
+    target: 100,
+  });
+  const own = open(book({ writingGoal: { ...due, dailyWords: 500 } }));
+  expect(own.result.current.target).toBe(500);
+  const past = open(book({ writingGoal: { ...due, dueDate: "2026-03-28" } }));
+  expect(past.result.current).toMatchObject({ shown: false, target: undefined });
+});
+
 it("stays for the day once it was shown, in this world only", () => {
   const { result, rerender } = open(book({ writingDays: { "2026-03-29": 3 } }));
   expect(result.current).toMatchObject({ shown: true, words: 3 });

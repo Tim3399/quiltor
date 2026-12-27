@@ -109,7 +109,10 @@ for (const [language, title, label] of [
       await seedManuscriptWorld(
         page,
         "Schreibziele",
-        { ...BOOK, writingGoal: { wordTarget: 10_000_000 } },
+        {
+          ...BOOK,
+          writingGoal: { wordTarget: 10_000_000, dailyWords: 100_000, dueDate: "2020-01-01" },
+        },
         { open: false },
       ).then((world) => page.goto(`/?world=${world.id}`));
       await page.getByLabel(language === "de" ? "Kapiteltext" : "Chapter text").click();
