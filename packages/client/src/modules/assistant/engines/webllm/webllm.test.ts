@@ -1774,7 +1774,8 @@ describe("webllm progress", () => {
     text.now = '{"a';
     await vi.advanceTimersByTimeAsync(LOOK);
     expect(onProgress).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(20 * LOOK);
+    // Several looks, but less than the silence that ends the call.
+    await vi.advanceTimersByTimeAsync(6 * LOOK);
     expect(onProgress).toHaveBeenCalledTimes(1);
     text.now = '{"a":1';
     await vi.advanceTimersByTimeAsync(LOOK);
