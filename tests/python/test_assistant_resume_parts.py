@@ -550,7 +550,7 @@ class BoundTests(ResumeTestCase):
             with self.subTest(way):
                 jobs: list[str] = []
                 for _ in range(12):
-                    earlier = jobs[-1] if options.get("chain") else ""
+                    earlier = jobs[-1] if options.get("chain") and jobs else ""
                     jobs.append(self.ended("alice", earlier, whole=bool(options.get("whole"))))
                     self.assertLessEqual(self.held("alice")[0], self.LIMIT)
                 left = self.held("alice")[1]
