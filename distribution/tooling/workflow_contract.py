@@ -2331,6 +2331,19 @@ APT_CACHE_SAVE_CONDITION = (
 TOOLS_STEP = (
     "      - name: Tools tests\n        if: ${{ !cancelled() }}\n        run: npm run test:tools"
 )
+REAL_PRINTS_CONDITION = "runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true'"
+REAL_PRINTS_STEP = (
+    "      - name: Concurrent WKWebView prints\n"
+    "        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true'\n"
+    "        timeout-minutes: 20\n"
+    "        shell: bash\n"
+    "        run: |\n"
+    "          set -euo pipefail\n"
+    '          log="$RUNNER_TEMP/wkwebview-prints.log"\n'
+    "          tests=tests.python.test_wkwebview_concurrent_prints.ConcurrentPrintTests\n"
+    '          python -m unittest -v "$tests" 2>&1 | tee "$log"\n'
+    '          node tools/dev/report-skips.mjs --fail-on-skip "$log" "$tests"'
+)
 TOOLS_SYSTEMS = "        os: [macos-15, windows-2025]\n"
 
 
@@ -2368,6 +2381,25 @@ def validate_tools_tests(sources: dict[Path, str]) -> None:
         )
 
 
+def validate_real_prints(sources: dict[Path, str]) -> None:
+    """
+    Core on macOS runs the real WKWebView prints, and a skip is red (T-616).
+
+    Every other run skips them for want of pyobjc. The step follows the locked desktop packages,
+    which bring it, and is held word for word.
+    """
+
+    job = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-native")
+    steps = [_without_comments(step) for step in _steps(job)]
+    if steps.count(REAL_PRINTS_STEP) != 1:
+        raise WorkflowContractError(
+            "cross-platform-native must run the real prints once, exactly:\n" + REAL_PRINTS_STEP
+        )
+    before = steps[: steps.index(REAL_PRINTS_STEP)]
+    if not any("name: Install the desktop packages\n" in step for step in before):
+        raise WorkflowContractError("the real prints must run after the desktop packages")
+
+
 def validate_required_step_conditions(sources: dict[Path, str]) -> None:
     """
     C-20: no step condition in a gated job can skip a test in full mode.
@@ -2391,6 +2423,9 @@ def validate_required_step_conditions(sources: dict[Path, str]) -> None:
                     continue
                 # Saving the apt cache is no test either; the condition keeps an empty one out.
                 if condition == APT_CACHE_SAVE_CONDITION and "actions/cache/save@" in step:
+                    continue
+                # macOS only and in the desktop group, true in full mode; validate_real_prints.
+                if condition == REAL_PRINTS_CONDITION and "name: Concurrent WKWebView" in step:
                     continue
                 # It only adds a run after a red step; validate_tools_tests holds it.
                 if _without_comments("      - " + step.rstrip()) == TOOLS_STEP:
@@ -3691,6 +3726,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_type_check_extras(sources)
         validate_desktop_bridge_tests(sources)
         validate_tools_tests(sources)
+        validate_real_prints(sources)
         validate_native_release_targets(sources)
         validate_security_events_scope(sources)
         validate_writing_data(sources)

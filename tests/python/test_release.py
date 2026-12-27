@@ -2564,6 +2564,33 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 workflow_contract.validate_repository()
         validator.assert_called_once()
 
+    def test_core_on_macos_runs_the_real_prints_and_tolerates_no_skip(self):
+        """T-616: every other CI run skips them, so this step must stay and must be able to fail."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_real_prints(sources)
+        workflow_contract.validate_required_step_conditions(sources)
+        workflow = sources[TEST_WORKFLOW]
+        step = workflow_contract.REAL_PRINTS_STEP + "\n"
+        install = workflow.index("      - name: Install the desktop packages\n")
+        for name, mutated, error in (
+            ("removed", workflow.replace(step, ""), "once, exactly"),
+            ("a skip tolerated", workflow.replace(" --fail-on-skip", ""), "once, exactly"),
+            (
+                "a red print hidden by the pipe",
+                workflow.replace(step, step.replace("set -euo pipefail", "set -eu")),
+                "once, exactly",
+            ),
+            (
+                "before the packages",
+                workflow[:install] + step + workflow[install:].replace(step, ""),
+                "after the desktop packages",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertNotEqual(mutated, workflow)
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_real_prints({**sources, TEST_WORKFLOW: mutated})
+
     def test_core_on_macos_and_windows_runs_the_tools_tests_after_a_red_step(self):
         """T-669: the only CI run of the tools tests on macos-15 and windows-2025."""
         sources = workflow_contract._workflow_sources()

@@ -420,6 +420,10 @@ cuts the suites finer:
   the book's pagination, `package-lock.json`, the bridge's test module); `dist/` alone does not
   select it. Under Windows the book PDF must come out with more than one page; under macOS it is
   reported only until a runner has printed (T-459).
+- **The real WKWebView prints run there too, on macOS** (T-616): three tests of
+  `test_wkwebview_concurrent_prints.py` that every other run skips for want of pyobjc. They use the
+  same locked packages and download nothing. A skip is red. The module's tests that can raise a
+  system alert stay a manual step.
 - **Contracts that moved with it** (C-1 and the slot checks): `slot: [1, 2, 3, 4, 5, 6]`,
   `--slots 6 --offset 6=9000`, the `-of-6` artifact names, 6 + 12 matrix expansions, the audit
   step on `matrix.slot == 6`, and `release_preflight.py`'s coverage line.

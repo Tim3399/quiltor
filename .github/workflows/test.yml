@@ -877,6 +877,20 @@ jobs:
         timeout-minutes: 15
         run: python tests/desktop/window_smoke.py
 
+      # The real WKWebView print (T-612) needs pyobjc, which only the desktop lock above brings, so
+      # the backend suite skips it. Here a skip can only mean that broke. The class is named: the
+      # module's other classes skip on purpose, two of them because they can raise a system alert.
+      - name: Concurrent WKWebView prints
+        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true'
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/wkwebview-prints.log"
+          tests=tests.python.test_wkwebview_concurrent_prints.ConcurrentPrintTests
+          python -m unittest -v "$tests" 2>&1 | tee "$log"
+          node tools/dev/report-skips.mjs --fail-on-skip "$log" "$tests"
+
       # The only CI run of the tools tests on macOS and Windows (T-669); Linux runs them inside
       # `npm run check`. `!cancelled()`: a red step before does not hide them.
       # workflow_contract.py holds this step and the setup it needs.
