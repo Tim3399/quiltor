@@ -1025,9 +1025,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """A route's refusal, as a WARNING line in the current request's context."""
         self.application.observability.logger.event("warning", event, **fields)
 
+    @property
+    def render_world(self) -> str | None:
+        return self._render_world
+
+    def refuse_foreign_render_world(self, world_id: str) -> bool:
+        """Answer 403 where a render session names another world than the one it renders."""
+        if self._render_world is None or world_id == self._render_world:
+            return False
+        self.send_api_error(403, error_code="auth.forbidden", retryable=False)
+        return True
+
     def _resolve_world_or_respond(self, session, world_id: str) -> WebWorldContext | None:
         reason: str
         self.names_world(world_id)
+        if self.refuse_foreign_render_world(world_id):
+            return None
         try:
             # Under the lock every removal of this world's files takes: opening migrates and so
             # creates a database that is missing, and a preview discarded in between came back
@@ -1110,6 +1123,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._request_body_read = False
         self._acts_on_world = False
         self._world_id = ""
+        self._render_world = None
         self._client_gone_type = ""
         requested_path = self.path.split("?", 1)[0]
         # From the registry or a fixed bucket, never from the path itself: a path is
@@ -1306,6 +1320,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         )
         session = resolve(self)
         _note_session(session)
+        # Not from the request's cookie: the request that redeems the token has none yet.
+        self._render_world = (
+            self.application.identity.render_world(session.session_id) if session else None
+        )
         redirect = getattr(self, identity.REDIRECT_ATTR, None)
         if redirect is not None:
             # A secret came in through the query string. The cookie above is
@@ -1350,6 +1368,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._discard_unread_body()
             self.log_rejection("sync.forbidden_hosted", route=path)
             return self.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
+
+        if self._render_world is not None and not api_routes.render_may(table, path, registration):
+            self._discard_unread_body()
+            return self.send_api_error(403, error_code="auth.forbidden", retryable=False)
 
         request = api_routes.Request(path=path, query=query, session=session)
         if registration.world and table is api_routes.SAVE:

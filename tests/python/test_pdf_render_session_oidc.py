@@ -103,6 +103,45 @@ class RenderSessionUnderOidcTests(HostedHarness):
         )
         self.assertNotEqual(status, 200, document)
 
+    def test_the_render_session_reads_its_world_and_nothing_else(self) -> None:
+        session = self.login("alice")
+        world = self.create_world(session, "Alices Buch")
+        other = self.create_world(session, "Alices zweites Buch")
+        self._export(session, world)
+        headers = {"Origin": f"http://127.0.0.1:{self.port}", "Cookie": self.seen[0][0]}
+
+        def ask(method: str, path: str, body: dict | None = None) -> tuple[int, dict]:
+            status, document, _, _ = self.json_request(method, path, body, headers=headers)
+            return status, document
+
+        # A save by the author during the export does not end it.
+        owner = {SESSION_COOKIE: session}
+        path = f"/api/manuscript?world={world}"
+        document = self.json_request("GET", path, cookies=owner)[1]
+        status, saved, _, _ = self.json_request(
+            "PUT", path, document, headers={"Origin": PUBLIC_URL}, cookies=owner
+        )
+        self.assertEqual(status, 200, saved)
+        for path in (f"/api/manuscript?world={world}", f"/api/state?world={world}"):
+            with self.subTest(read=path):
+                self.assertEqual(ask("GET", path)[0], 200)
+        status, listed = ask("GET", "/api/worlds")
+        self.assertEqual((status, [entry["id"] for entry in listed["worlds"]]), (200, [world]))
+        for method, path, body in (
+            ("GET", f"/api/manuscript?world={other}", None),
+            ("GET", f"/api/state?world={other}", None),
+            ("POST", "/api/worlds/open", {"id": other}),
+            ("GET", "/api/worlds/trash", None),
+            ("GET", f"/api/project-transfer/export?world={other}", None),
+            ("PUT", f"/api/state?world={world}", {"profiles": []}),
+            ("PUT", f"/api/manuscript?world={world}", {"chapters": []}),
+            ("POST", "/api/worlds/create", {"title": "Neu"}),
+            ("POST", "/api/worlds/delete", {"id": world}),
+        ):
+            with self.subTest(method=method, path=path):
+                status, document = ask(method, path, body)
+                self.assertEqual((status, document["error"]["code"]), (403, "auth.forbidden"))
+
     def test_an_ordinary_oidc_session_is_still_refused_from_the_loopback_origin(self) -> None:
         session = self.login("alice")
         world = self.create_world(session)

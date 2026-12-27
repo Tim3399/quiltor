@@ -279,7 +279,7 @@ def book_pdf(handler, request: Request, app) -> None:
 def _render_book(handler, request: Request, app, port: int, world) -> Callable[[], None]:
     """Render the book; returns what sends the answer."""
     try:
-        token = app.issue_render_token(request.session.sub)
+        token = app.issue_render_token(request.session.sub, world.id)
     except PdfRenderBusy as busy:
         # Busy, not broken: answered with its own code and no unhandled line (F-538-6).
         return partial(handler.send_exception, busy)
