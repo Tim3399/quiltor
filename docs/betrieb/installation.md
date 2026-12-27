@@ -254,18 +254,20 @@ Realm, Rollen und Sitzung:
 
 Umgebungsvariablen:
 
-| Variable                          | Zweck                                                       |
-| --------------------------------- | ----------------------------------------------------------- |
-| `QUILTOR_OIDC_ISSUER`             | Realm-Issuer, z. B. `https://kc.example.com/realms/quiltor` |
-| `QUILTOR_OIDC_CLIENT_ID`          | Client-ID                                                   |
-| `QUILTOR_OIDC_CLIENT_SECRET`      | Client-Secret                                               |
-| `QUILTOR_PUBLIC_URL`              | Öffentliche Quiltor-URL                                     |
-| `QUILTOR_COOKIE_SECURE`           | `auto` / `0` / `1`                                          |
-| `QUILTOR_HOST`                    | Bind-Adresse                                                |
-| `QUILTOR_MASTER_TOKEN`            | Nur ohne OIDC relevant                                      |
-| `QUILTOR_DATA_DIR`                | Datenverzeichnis im Container                               |
-| `QUILTOR_PREMIUM_ROLE`            | Rolle für den KI-Assistenten; Standard `premium`            |
-| `QUILTOR_ASSISTANT_MAX_OPEN_JOBS` | Offene Assistenten-Aufträge je Konto (1–100); Standard `3`  |
+| Variable                                | Zweck                                                                                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `QUILTOR_OIDC_ISSUER`                   | Realm-Issuer, z. B. `https://kc.example.com/realms/quiltor`                                                                    |
+| `QUILTOR_OIDC_CLIENT_ID`                | Client-ID                                                                                                                      |
+| `QUILTOR_OIDC_CLIENT_SECRET`            | Client-Secret                                                                                                                  |
+| `QUILTOR_OIDC_TRUSTED_ENDPOINT_ORIGINS` | Weitere Origins, durch Kommas getrennt, auf die das Discovery-Dokument des Realms zeigen darf; ohne Angabe nur die des Issuers |
+| `QUILTOR_PUBLIC_URL`                    | Öffentliche Quiltor-URL                                                                                                        |
+| `QUILTOR_COOKIE_SECURE`                 | `auto` / `0` / `1`                                                                                                             |
+| `QUILTOR_HOST`                          | Bind-Adresse                                                                                                                   |
+| `QUILTOR_MASTER_TOKEN`                  | Nur ohne OIDC relevant                                                                                                         |
+| `QUILTOR_DATA_DIR`                      | Datenverzeichnis im Container                                                                                                  |
+| `QUILTOR_PREMIUM_ROLE`                  | Rolle für den KI-Assistenten; Standard `premium`                                                                               |
+| `QUILTOR_ASSISTANT_MAX_OPEN_JOBS`       | Offene Assistenten-Aufträge je Konto (1–100); Standard `3`                                                                     |
+| `QUILTOR_AI_TIMEOUT`                    | Sekunden, die eine Anfrage an die KI dauern darf, mindestens 30; Standard `600`                                                |
 
 ### Verbrauchsgrenzen der Server-Engine (ab 3.27)
 
@@ -395,6 +397,18 @@ Start:
 cp .env.example .env
 docker compose up -d
 ```
+
+Fehlt in der `.env` ein Wert für `QUILTOR_OIDC_ISSUER`, `QUILTOR_OIDC_CLIENT_ID`,
+`QUILTOR_OIDC_CLIENT_SECRET` oder `QUILTOR_PUBLIC_URL`, startet Quiltor nicht. `docker compose up -d`
+selbst meldet dann keinen Fehler; welche Werte fehlen, steht in `docker compose logs quiltor`.
+
+Nur den Backup-Server starten, ohne Quiltor und nur mit den `QUILTOR_BACKUP_*`-Werten in der `.env`:
+
+```bash
+docker compose --profile with-backup up -d backup
+```
+
+Was ihm fehlt, steht in `docker compose logs backup`.
 
 Der Compose-Dienst bindet standardmäßig lokal; ein bestehender Reverse Proxy kann auf Quiltor zeigen. Beispiele für Caddy und nginx liegen unter [`distribution/web/self-hosted/proxy/`](../../distribution/web/self-hosted/proxy/).
 

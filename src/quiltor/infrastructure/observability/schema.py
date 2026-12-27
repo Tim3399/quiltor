@@ -181,7 +181,7 @@ EVENTS: dict[str, frozenset[str]] = {
     # routes/documents.py, when the PDF renderer fails: a category the renderer chose and
     # its exit code. Never its stderr, which can carry the render URL and its token.
     "pdf.render_failed": frozenset({"request_id", "category", "exit_code"}),
-    # apps/web/server.py, at every start with QUILTOR_PDF_SANDBOX=off.
+    # Every host, at every start with QUILTOR_PDF_SANDBOX=off.
     "pdf.sandbox_disabled": frozenset(),
     "logging.configured": frozenset({"log_level", "file"}),
     "install.forbidden_hosted": frozenset({"request_id", "route"}),

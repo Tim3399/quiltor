@@ -745,6 +745,29 @@ class WebApplication:
         return IdentityRouteServices(self.identity, self.observability, self.version, self.syncable)
 
 
+#: Set by docker-compose.yml: this deployment has no one-user mode to fall back to.
+OIDC_REQUIRED_ENV = "QUILTOR_OIDC_REQUIRED"
+_SIGN_IN_VARIABLES = (
+    "QUILTOR_OIDC_ISSUER",
+    "QUILTOR_OIDC_CLIENT_ID",
+    "QUILTOR_OIDC_CLIENT_SECRET",
+    "QUILTOR_PUBLIC_URL",
+)
+
+
+def _require_sign_in_configuration() -> None:
+    """Refuse the start where sign-in is required and not configured (T-686).
+
+    Compose cannot refuse it: it would refuse the backup endpoint alone as well. Without the
+    refusal an empty issuer would silently mean the local identity.
+    """
+    if os.environ.get(OIDC_REQUIRED_ENV, "").strip() != "1":
+        return
+    missing = [name for name in _SIGN_IN_VARIABLES if not os.environ.get(name, "").strip()]
+    if missing:
+        raise RuntimeError(f"Set {', '.join(missing)} before starting (.env, see .env.example).")
+
+
 def _validated_public_url(identity: Identity) -> str:
     public_url = os.environ.get("QUILTOR_PUBLIC_URL", "").rstrip("/")
     if not identity.multi_user:
@@ -811,6 +834,7 @@ def build_web_application(
 ) -> WebApplication:
     """Build one independent web runtime; calling this is the stateful action."""
     start_stop.checkpoint()
+    _require_sign_in_configuration()
 
     base = resources.source_root()
     capabilities = build_feature_availability()
