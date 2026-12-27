@@ -82,7 +82,7 @@ describe("what a world extraction did not read (T-416)", () => {
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent(/^Nicht alles wurde gelesen\. ?Es fehlt:/);
     expect(notice).toHaveTextContent(
-      /Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal\. Bei zu langen Kapiteln hilft das nicht. Teile sie vorher in kürzere auf\. Wo der Text zu viel für die KI war, hilft das nicht, eine andere KI vielleicht\.$/,
+      /Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal\. Bei zu langen Kapiteln hilft das nicht\. Teile sie vorher in kürzere auf\. Wo der Text zu viel für die KI war, hilft das nicht, eine andere KI vielleicht\.$/,
     );
     expect(within(notice).queryByRole("button")).toBeNull();
   });
