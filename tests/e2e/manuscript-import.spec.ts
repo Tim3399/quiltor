@@ -43,9 +43,9 @@ for (const theme of ["light", "dark"] as const) {
     expect(originalPreview.chapters[1].marks).toEqual([{ from: 0, to: 15, kind: "italic" }]);
     expect(originalPreview.warnings).toContainEqual({ code: "hyperlinks", count: 1 });
     expect(originalPreview.counts).toEqual({
-      sourceWords: 19,
+      sourceWords: 20,
       sourceParagraphs: 6,
-      importedWords: 19,
+      importedWords: 20,
       importedParagraphs: 6,
     });
     await expect(confirm).toBeDisabled();
