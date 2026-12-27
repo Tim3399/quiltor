@@ -218,12 +218,7 @@ export function scaleForPair(
   second: FigureNode,
   levelScale?: MapScale,
 ): MapScale | undefined {
-  const host = first.parentPlaceId;
-  if (host && host === second.parentPlaceId) {
-    const owner = nodes.find((node) => node.id === host);
-    if (owner?.mapExpanded && owner.mapScale) return owner.mapScale;
-  }
-  return levelScale;
+  return scaleForPoints(nodes, [], { place: first }, { place: second }, levelScale);
 }
 
 /** One end of a measured stretch: a place, or a free point on the surface. */

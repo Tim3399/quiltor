@@ -55,6 +55,15 @@ interface BookLayoutInspectorProps {
   onClose: () => void;
 }
 
+/** The named settings whose value is a `Value`. */
+type SettingOf<Value> = keyof {
+  [Key in keyof BookLayoutSettings as string extends Key
+    ? never
+    : BookLayoutSettings[Key] extends Value
+      ? Key
+      : never]: Key;
+};
+
 const pageFormats = {
   "6x9": [152.4, 228.6],
   a5: [148, 210],
@@ -71,9 +80,25 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
     if (!BOOK_PAGE_SIDES.every((side) => leavesTextArea(candidate, side))) return;
     onChange(candidate);
   };
-  /** Takes the choice of a select: its options are the values the setting knows. */
-  const choose = (key: keyof BookLayoutSettings) => (event: ChangeEvent<HTMLSelectElement>) =>
-    patch({ [key]: event.target.value });
+  // What a field needs to show one setting and to change it.
+  const number = (key: BookLayoutNumber) => ({
+    value: settings[key],
+    ...numberRange(settings, key),
+    onChange: (value: number) => patch({ [key]: value }),
+  });
+  const toggle = (key: SettingOf<boolean>) => ({
+    checked: settings[key],
+    onChange: (value: boolean) => patch({ [key]: value }),
+  });
+  const text = (key: "bookTitle" | "subtitle" | "author" | "series" | "volume") => ({
+    value: settings[key],
+    onChange: (value: string) => patch({ [key]: value }),
+  });
+  /** The options of a select are the values its setting knows. */
+  const choice = (key: SettingOf<string>) => ({
+    value: settings[key],
+    onChange: (event: ChangeEvent<HTMLSelectElement>) => patch({ [key]: event.target.value }),
+  });
   const applyPreset = (preset: BookLayoutPresetId) => {
     const metadata = Object.fromEntries(BOOK_METADATA_FIELDS.map((key) => [key, settings[key]]));
     onChange({ ...BOOK_LAYOUT_PRESETS[preset], ...metadata });
@@ -116,51 +141,14 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
         </section>
 
         <Disclosure summary={t("bookMetadata")} open>
-          <TextSetting
-            label={t("bookTitle")}
-            value={settings.bookTitle}
-            maxLength={1000}
-            onChange={(bookTitle) => patch({ bookTitle })}
-          />
-          <TextSetting
-            label={t("bookSubtitle")}
-            value={settings.subtitle}
-            maxLength={1000}
-            onChange={(subtitle) => patch({ subtitle })}
-          />
-          <TextSetting
-            label={t("bookAuthor")}
-            value={settings.author}
-            maxLength={1000}
-            onChange={(author) => patch({ author })}
-          />
-          <TextSetting
-            label={t("bookSeries")}
-            value={settings.series}
-            maxLength={1000}
-            onChange={(series) => patch({ series })}
-          />
-          <TextSetting
-            label={t("bookVolume")}
-            value={settings.volume}
-            maxLength={1000}
-            onChange={(volume) => patch({ volume })}
-          />
-          <Toggle
-            label={t("showNovelLabel")}
-            checked={settings.showNovelLabel}
-            onChange={(showNovelLabel) => patch({ showNovelLabel })}
-          />
-          <Toggle
-            label={t("showVersion")}
-            checked={settings.showVersion}
-            onChange={(showVersion) => patch({ showVersion })}
-          />
-          <Toggle
-            label={t("showDate")}
-            checked={settings.showDate}
-            onChange={(showDate) => patch({ showDate })}
-          />
+          <TextSetting label={t("bookTitle")} maxLength={1000} {...text("bookTitle")} />
+          <TextSetting label={t("bookSubtitle")} maxLength={1000} {...text("subtitle")} />
+          <TextSetting label={t("bookAuthor")} maxLength={1000} {...text("author")} />
+          <TextSetting label={t("bookSeries")} maxLength={1000} {...text("series")} />
+          <TextSetting label={t("bookVolume")} maxLength={1000} {...text("volume")} />
+          <Toggle label={t("showNovelLabel")} {...toggle("showNovelLabel")} />
+          <Toggle label={t("showVersion")} {...toggle("showVersion")} />
+          <Toggle label={t("showDate")} {...toggle("showDate")} />
         </Disclosure>
 
         <Disclosure summary={t("pageSetup")} open>
@@ -183,83 +171,38 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           </Select>
           <NumberSetting
             label={t("pageWidthMm")}
-            value={settings.pageWidthMm}
-            {...numberRange(settings, "pageWidthMm")}
+            {...number("pageWidthMm")}
             disabled={settings.pageFormat !== "custom"}
-            onChange={(pageWidthMm) => patch({ pageWidthMm })}
           />
           <NumberSetting
             label={t("pageHeightMm")}
-            value={settings.pageHeightMm}
-            {...numberRange(settings, "pageHeightMm")}
+            {...number("pageHeightMm")}
             disabled={settings.pageFormat !== "custom"}
-            onChange={(pageHeightMm) => patch({ pageHeightMm })}
           />
-          <NumberSetting
-            label={t("marginInnerMm")}
-            value={settings.marginInnerMm}
-            {...numberRange(settings, "marginInnerMm")}
-            onChange={(marginInnerMm) => patch({ marginInnerMm })}
-          />
-          <NumberSetting
-            label={t("marginOuterMm")}
-            value={settings.marginOuterMm}
-            {...numberRange(settings, "marginOuterMm")}
-            onChange={(marginOuterMm) => patch({ marginOuterMm })}
-          />
-          <NumberSetting
-            label={t("marginTopMm")}
-            value={settings.marginTopMm}
-            {...numberRange(settings, "marginTopMm")}
-            onChange={(marginTopMm) => patch({ marginTopMm })}
-          />
-          <NumberSetting
-            label={t("marginBottomMm")}
-            value={settings.marginBottomMm}
-            {...numberRange(settings, "marginBottomMm")}
-            onChange={(marginBottomMm) => patch({ marginBottomMm })}
-          />
-          <NumberSetting
-            label={t("gutterMm")}
-            value={settings.gutterMm}
-            {...numberRange(settings, "gutterMm")}
-            onChange={(gutterMm) => patch({ gutterMm })}
-          />
-          <Toggle
-            label={t("mirrorMargins")}
-            checked={settings.mirrorMargins}
-            onChange={(mirrorMargins) => patch({ mirrorMargins })}
-          />
+          <NumberSetting label={t("marginInnerMm")} {...number("marginInnerMm")} />
+          <NumberSetting label={t("marginOuterMm")} {...number("marginOuterMm")} />
+          <NumberSetting label={t("marginTopMm")} {...number("marginTopMm")} />
+          <NumberSetting label={t("marginBottomMm")} {...number("marginBottomMm")} />
+          <NumberSetting label={t("gutterMm")} {...number("gutterMm")} />
+          <Toggle label={t("mirrorMargins")} {...toggle("mirrorMargins")} />
         </Disclosure>
 
         <Disclosure summary={t("bodyTypography")} open>
-          <Select
-            label={t("fontFamily")}
-            value={settings.fontFamily}
-            onChange={choose("fontFamily")}
-          >
+          <Select label={t("fontFamily")} {...choice("fontFamily")}>
             <option value="eb-garamond">{t("fontEbGaramond")}</option>
             <option value="literata">{t("fontLiterata")}</option>
             <option value="source-serif-4">{t("fontSourceSerif4")}</option>
             <option value="crimson-pro">{t("fontCrimsonPro")}</option>
             <option value="libre-baskerville">{t("fontLibreBaskerville")}</option>
           </Select>
-          <NumberSetting
-            label={t("fontSizePt")}
-            value={settings.fontSizePt}
-            {...numberRange(settings, "fontSizePt")}
-            step={0.25}
-            onChange={(fontSizePt) => patch({ fontSizePt })}
-          />
+          <NumberSetting label={t("fontSizePt")} {...number("fontSizePt")} step={0.25} />
           <FieldHelp label={t("fieldHelp", { field: t("lineHeight") })} text={t("lineHeightHelp")}>
             {(help) => (
               <NumberSetting
                 label={t("lineHeight")}
                 actions={help}
-                value={settings.lineHeight}
-                {...numberRange(settings, "lineHeight")}
+                {...number("lineHeight")}
                 step={0.05}
-                onChange={(lineHeight) => patch({ lineHeight })}
               />
             )}
           </FieldHelp>
@@ -268,12 +211,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
             text={t("textAlignmentHelp")}
           >
             {(help) => (
-              <Select
-                label={t("textAlignment")}
-                actions={help}
-                value={settings.alignment}
-                onChange={choose("alignment")}
-              >
+              <Select label={t("textAlignment")} actions={help} {...choice("alignment")}>
                 <option value="justify">{t("alignmentJustify")}</option>
                 <option value="left">{t("alignmentLeft")}</option>
               </Select>
@@ -284,12 +222,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
             text={t("hyphenationHelp")}
           >
             {(help) => (
-              <Toggle
-                label={t("hyphenation")}
-                actions={help}
-                checked={settings.hyphenation}
-                onChange={(hyphenation) => patch({ hyphenation })}
-              />
+              <Toggle label={t("hyphenation")} actions={help} {...toggle("hyphenation")} />
             )}
           </FieldHelp>
           <FieldHelp
@@ -297,12 +230,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
             text={t("firstLineIndentHelp")}
           >
             {(help) => (
-              <Toggle
-                label={t("firstLineIndent")}
-                actions={help}
-                checked={settings.firstLineIndent}
-                onChange={(firstLineIndent) => patch({ firstLineIndent })}
-              />
+              <Toggle label={t("firstLineIndent")} actions={help} {...toggle("firstLineIndent")} />
             )}
           </FieldHelp>
           <FieldHelp
@@ -313,11 +241,9 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
               <NumberSetting
                 label={t("firstLineIndentEm")}
                 actions={help}
-                value={settings.firstLineIndentEm}
-                {...numberRange(settings, "firstLineIndentEm")}
+                {...number("firstLineIndentEm")}
                 step={0.05}
                 disabled={!settings.firstLineIndent}
-                onChange={(firstLineIndentEm) => patch({ firstLineIndentEm })}
               />
             )}
           </FieldHelp>
@@ -329,97 +255,47 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
               <NumberSetting
                 label={t("paragraphSpacingEm")}
                 actions={help}
-                value={settings.paragraphSpacingEm}
-                {...numberRange(settings, "paragraphSpacingEm")}
+                {...number("paragraphSpacingEm")}
                 step={0.05}
-                onChange={(paragraphSpacingEm) => patch({ paragraphSpacingEm })}
               />
             )}
           </FieldHelp>
           <FieldHelp label={t("fieldHelp", { field: t("widows") })} text={t("widowsHelp")}>
-            {(help) => (
-              <NumberSetting
-                label={t("widows")}
-                actions={help}
-                value={settings.widows}
-                {...numberRange(settings, "widows")}
-                onChange={(widows) => patch({ widows })}
-              />
-            )}
+            {(help) => <NumberSetting label={t("widows")} actions={help} {...number("widows")} />}
           </FieldHelp>
           <FieldHelp label={t("fieldHelp", { field: t("orphans") })} text={t("orphansHelp")}>
-            {(help) => (
-              <NumberSetting
-                label={t("orphans")}
-                actions={help}
-                value={settings.orphans}
-                {...numberRange(settings, "orphans")}
-                onChange={(orphans) => patch({ orphans })}
-              />
-            )}
+            {(help) => <NumberSetting label={t("orphans")} actions={help} {...number("orphans")} />}
           </FieldHelp>
         </Disclosure>
 
         <Disclosure summary={t("chapterLayout")}>
-          <Select
-            label={t("chapterStart")}
-            value={settings.chapterStart}
-            onChange={choose("chapterStart")}
-          >
+          <Select label={t("chapterStart")} {...choice("chapterStart")}>
             <option value="next-page">{t("chapterStartNextPage")}</option>
             <option value="right-page">{t("chapterStartRightPage")}</option>
           </Select>
-          <NumberSetting
-            label={t("chapterTopMm")}
-            value={settings.chapterTopMm}
-            {...numberRange(settings, "chapterTopMm")}
-            onChange={(chapterTopMm) => patch({ chapterTopMm })}
-          />
-          <Toggle
-            label={t("showChapterNumber")}
-            checked={settings.chapterNumber}
-            onChange={(chapterNumber) => patch({ chapterNumber })}
-          />
+          <NumberSetting label={t("chapterTopMm")} {...number("chapterTopMm")} />
+          <Toggle label={t("showChapterNumber")} {...toggle("chapterNumber")} />
           <Select
             label={t("chapterNumberStyle")}
-            value={settings.chapterNumberStyle}
             disabled={!settings.chapterNumber}
-            onChange={choose("chapterNumberStyle")}
+            {...choice("chapterNumberStyle")}
           >
             <option value="number">1</option>
             <option value="padded">01</option>
             <option value="chapter">{t("chapterWordNumber")}</option>
           </Select>
-          <Toggle
-            label={t("showChapterTitle")}
-            checked={settings.chapterTitle}
-            onChange={(chapterTitle) => patch({ chapterTitle })}
-          />
-          <Select
-            label={t("chapterAlignment")}
-            value={settings.chapterAlignment}
-            onChange={choose("chapterAlignment")}
-          >
+          <Toggle label={t("showChapterTitle")} {...toggle("chapterTitle")} />
+          <Select label={t("chapterAlignment")} {...choice("chapterAlignment")}>
             <option value="left">{t("alignmentLeft")}</option>
             <option value="center">{t("alignmentCenter")}</option>
           </Select>
           <NumberSetting
             label={t("chapterTitleSizePt")}
-            value={settings.chapterTitleSizePt}
-            {...numberRange(settings, "chapterTitleSizePt")}
+            {...number("chapterTitleSizePt")}
             step={0.25}
-            onChange={(chapterTitleSizePt) => patch({ chapterTitleSizePt })}
           />
-          <Toggle
-            label={t("dropCap")}
-            checked={settings.dropCap}
-            onChange={(dropCap) => patch({ dropCap })}
-          />
-          <Toggle
-            label={t("chapterFirstIndent")}
-            checked={settings.chapterFirstIndent}
-            onChange={(chapterFirstIndent) => patch({ chapterFirstIndent })}
-          />
+          <Toggle label={t("dropCap")} {...toggle("dropCap")} />
+          <Toggle label={t("chapterFirstIndent")} {...toggle("chapterFirstIndent")} />
         </Disclosure>
 
         <Disclosure summary={t("sceneBreaks")}>
@@ -431,51 +307,24 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
               patch({ sceneSymbol: sceneSymbol.trim() ? sceneSymbol : "" })
             }
           />
-          <NumberSetting
-            label={t("sceneSpaceBeforeMm")}
-            value={settings.sceneSpaceBeforeMm}
-            {...numberRange(settings, "sceneSpaceBeforeMm")}
-            onChange={(sceneSpaceBeforeMm) => patch({ sceneSpaceBeforeMm })}
-          />
-          <NumberSetting
-            label={t("sceneSpaceAfterMm")}
-            value={settings.sceneSpaceAfterMm}
-            {...numberRange(settings, "sceneSpaceAfterMm")}
-            onChange={(sceneSpaceAfterMm) => patch({ sceneSpaceAfterMm })}
-          />
+          <NumberSetting label={t("sceneSpaceBeforeMm")} {...number("sceneSpaceBeforeMm")} />
+          <NumberSetting label={t("sceneSpaceAfterMm")} {...number("sceneSpaceAfterMm")} />
         </Disclosure>
 
         <Disclosure summary={t("pageNumbering")}>
-          <Toggle
-            label={t("showPageNumbers")}
-            checked={settings.pageNumbers}
-            onChange={(pageNumbers) => patch({ pageNumbers })}
-          />
+          <Toggle label={t("showPageNumbers")} {...toggle("pageNumbers")} />
           <Select
             label={t("pageNumberPosition")}
-            value={settings.pageNumberPosition}
             disabled={!settings.pageNumbers}
-            onChange={choose("pageNumberPosition")}
+            {...choice("pageNumberPosition")}
           >
             <option value="bottom-center">{t("pageNumberBottomCenter")}</option>
             <option value="bottom-outside">{t("pageNumberBottomOutside")}</option>
             <option value="top-outside">{t("pageNumberTopOutside")}</option>
           </Select>
-          <Toggle
-            label={t("hideChapterPageNumbers")}
-            checked={settings.hideChapterPageNumbers}
-            onChange={(hideChapterPageNumbers) => patch({ hideChapterPageNumbers })}
-          />
-          <Toggle
-            label={t("hideTitlePageNumber")}
-            checked={settings.hideTitlePageNumber}
-            onChange={(hideTitlePageNumber) => patch({ hideTitlePageNumber })}
-          />
-          <Toggle
-            label={t("numberFromFirstChapter")}
-            checked={settings.numberFromFirstChapter}
-            onChange={(numberFromFirstChapter) => patch({ numberFromFirstChapter })}
-          />
+          <Toggle label={t("hideChapterPageNumbers")} {...toggle("hideChapterPageNumbers")} />
+          <Toggle label={t("hideTitlePageNumber")} {...toggle("hideTitlePageNumber")} />
+          <Toggle label={t("numberFromFirstChapter")} {...toggle("numberFromFirstChapter")} />
         </Disclosure>
       </SidePanelBody>
     </>
