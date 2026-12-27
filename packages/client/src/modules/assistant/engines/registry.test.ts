@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { availableEngines } from "./choice";
 import { clientEngineSlots } from "./registry";
+import { MODEL_ID } from "./webllm/webllmRuntime";
 
 // Without the premium role, where a client engine stands in for the server AI (D-205).
 function offered(testHooks: boolean | undefined) {
@@ -57,6 +58,7 @@ describe("in-browser engine registration (T-61 part 7)", () => {
     expect(clientEngineSlots({ clientAi: true }).webllm?.wire()).toEqual({
       kind: "webllm",
       grammar: true,
+      model: MODEL_ID,
     });
     expect(clientEngineSlots({ clientAi: false }).webllm).toBeUndefined();
     expect(clientEngineSlots({ clientAi: true, testHooks: true }).cloud).toBeDefined();

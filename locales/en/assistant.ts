@@ -227,6 +227,9 @@ export const assistant = {
     "To catch up on what is missing, run “Update world” for this chapter once more.",
   extractionMissingAgainMany:
     "To catch up on what is missing, run “Update world” for these chapters once more.",
+  extractionResume: "Continue from part {part}",
+  extractionResumeHint:
+    "“Continue from part {part}” keeps what was read before it. If the chapters, the world or the AI have changed since, the AI starts from the beginning.",
   extractionReasonTimeout: "the AI took too long",
   extractionReasonValidation: "the answer could not be read",
   extractionReasonEngine: "the AI could not be reached",

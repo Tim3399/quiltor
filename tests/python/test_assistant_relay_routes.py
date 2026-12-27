@@ -92,7 +92,9 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
 
     # ---------- helpers ----------
 
-    def _job(self, session: str | None = None, world: str | None = None, engine=None) -> str:
+    def _job(
+        self, session: str | None = None, world: str | None = None, engine=None, **more: Any
+    ) -> str:
         session, world = session or self.alice, world or self.world
         status, _, raw, _ = self._request(
             "POST",
@@ -101,6 +103,7 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
                 "worldId": world,
                 "question": "Wer ist Tarek?",
                 "engine": engine or {"kind": "webllm"},
+                **more,
             },
             headers={"Idempotency-Key": f"key-{time.monotonic_ns()}"},
             cookies={"quiltor_session": session},
@@ -142,6 +145,14 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
 
 
 class RelayRouteTests(RelayRouteTestCase):
+    def test_the_job_keeps_the_model_the_browser_names(self):
+        for named, kept in (("Qwen3-4B", "Qwen3-4B"), ("x" * 200, "x" * 128), (None, None)):
+            with self.subTest(named=named):
+                job = self._job(**({"engineModel": named} if named else {}))
+                self.assertEqual(self.runner.store.request_for(job).get("engineModel"), kept)
+                self.runner.cancel(job, "alice", self.world)
+                self._job_state(job)
+
     def test_the_browser_picks_up_the_call_and_its_answer_finishes_the_job(self):
         job = self._job()
         request = self._ticket(job)

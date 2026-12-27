@@ -77,6 +77,8 @@ async function createJob(
   idempotencyKey: string,
   engine: AssistantEngineWire | undefined,
 ): Promise<AssistantJobCreateResult> {
+  // Beside `engine`, not in it: an older server refuses an engine with a field it does not know.
+  const { model: engineModel, ...engineWire } = engine ?? {};
   const request = async () => {
     const wire = await requestJson<AssistantJobCreateWireV1>(JOBS_PATH, {
       method: "POST",
@@ -92,9 +94,10 @@ async function createJob(
           runBatches: batch?.runBatches,
           progressId: batch?.progressId,
           mode: batch?.mode,
+          resumeFrom: batch?.resumeFrom,
           language: currentUiLocale(),
           // Absent for the server's own model, so older servers see the request they know.
-          ...(engine ? { engine } : {}),
+          ...(engine ? { engine: engineWire, engineModel } : {}),
         }),
       ),
       signal,
@@ -138,7 +141,8 @@ async function cancelJob(state: HttpApplicationState, id: string): Promise<Assis
 }
 
 function terminalReply(job: AssistantJobState): AssistantReply {
-  if (job.status === "completed" && job.result) return job.result;
+  const resume = job.resumePart ? { resume: { jobId: job.id, part: job.resumePart } } : {};
+  if (job.status === "completed" && job.result) return { ...job.result, ...resume };
   if (job.status === "cancelled") throw abortError();
   if (job.status === "failed") {
     throw new ApplicationGatewayError(
@@ -147,16 +151,19 @@ function terminalReply(job: AssistantJobState): AssistantReply {
       // The conversation words the code itself; job.error is the server's or the browser's
       // own English detail, never meant for it (D-T-61-30, T-420).
       {
-        params: job.engineError
-          ? { engineError: { ...job.engineError } }
-          : {
-              jobError: {
-                code: job.errorType,
-                ...(job.error ? { detail: job.error } : {}),
-                // When a usage limit stopped the job: the words name the reset (T-584).
-                ...(job.resetAt ? { resetAt: job.resetAt } : {}),
-              },
-            },
+        params: {
+          ...resume,
+          ...(job.engineError
+            ? { engineError: { ...job.engineError } }
+            : {
+                jobError: {
+                  code: job.errorType,
+                  ...(job.error ? { detail: job.error } : {}),
+                  // When a usage limit stopped the job: the words name the reset (T-584).
+                  ...(job.resetAt ? { resetAt: job.resetAt } : {}),
+                },
+              }),
+        },
       },
     );
   }

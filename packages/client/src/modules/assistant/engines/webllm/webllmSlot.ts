@@ -6,7 +6,7 @@ import { createResumeExecutor } from "./resumeExecutor";
 import { createRunGuard, guardedRuntime } from "./runGuard";
 import { createWebllmPanel } from "./WebllmPanel";
 import { createWebllmExecutor } from "./webllmExecutor";
-import { createWebllmRuntime } from "./webllmRuntime";
+import { createWebllmRuntime, MODEL_ID } from "./webllmRuntime";
 import type { WebllmPackage, WebllmRuntime } from "./webllmTypes";
 
 // The package is loaded on first use: it is large, and most users never pick this engine.
@@ -38,7 +38,7 @@ const executor = createWebllmExecutor(store, { grammar: true });
 export const WEBLLM_SLOT: ClientEngineSlot = {
   executor,
   resumeExecutor: createResumeExecutor(executor, guard),
-  wire: () => ({ kind: "webllm", grammar: true }),
+  wire: () => ({ kind: "webllm", grammar: true, model: MODEL_ID }),
   Panel: createWebllmPanel(store, guard),
   waiting: {
     subscribe: (listener) => store.subscribe(listener),

@@ -13,6 +13,8 @@ export type AssistantBatchRequest = {
   runBatches: boolean;
   progressId: string;
   mode?: AssistantMode;
+  /** The ended extraction whose finished parts this one takes over (T-346). */
+  resumeFrom?: string;
 };
 
 /**

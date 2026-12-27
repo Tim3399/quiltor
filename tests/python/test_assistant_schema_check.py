@@ -413,6 +413,27 @@ class InvokeIntegrationTests(unittest.TestCase):
         self.assertEqual([item["kind"] for item in result["proposals"]], ["create_element"])
         self.assertIn("$.proposals[1].relationship.lineStyle enum", logged.output[0])
 
+    def test_dropped_fields_leave_one_line_with_their_names(self):
+        # F-414-1: the model named the moment under another kind's field.
+        first, second = SIEGEL_PART_7["proposals"][:2]
+        answer = {
+            **SIEGEL_PART_7,
+            "proposals": [{**first, "moment": "Der Morgen", "Oda bricht das Siegel": True}, second],
+        }
+        with self.assertLogs("quiltor.modules.assistant.reply_check", "WARNING") as logged:
+            result = self.runtime(answer)._invoke(extraction_payload())
+        self.assertEqual(len(result["proposals"]), 2)
+        # A name the schema does not use anywhere may be the author's text: only counted.
+        self.assertEqual(
+            [record.getMessage() for record in logged.records],
+            ["assistant: dropped extra fields: (other) x1, moment x1, tempId x1"],
+        )
+
+    def test_a_reply_without_extra_fields_leaves_no_line(self):
+        answer = {**SIEGEL_PART_7, "proposals": SIEGEL_PART_7["proposals"][:1]}
+        with self.assertNoLogs("quiltor.modules.assistant.reply_check", "WARNING"):
+            self.runtime(answer)._invoke(extraction_payload())
+
     def test_a_chat_reply_with_an_unknown_field_or_a_broken_proposal_still_fails_whole(self):
         chat = {"messages": [], "response_format": json_schema_format(reply_schema())}
         unknown = {**SIEGEL_PART_7, "proposals": SIEGEL_PART_7["proposals"][:2]}

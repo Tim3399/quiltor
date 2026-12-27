@@ -91,8 +91,8 @@ class ExtractionIncompleteError(InferenceContextTooLargeError):
 
 
 class ExtractionPartFailedError(RuntimeError):
-    """A part after the first failed (T-330). The run fails as a whole; the earlier parts are
-    not kept, and a new attempt starts again with the first part."""
+    """A read step of a part failed (T-330): the part is lost like one the engine did not answer
+    (T-416), and a later run goes on from it (T-346)."""
 
 
 @runtime_checkable
@@ -147,6 +147,12 @@ class AssistantJobStore(Protocol):
 
     def request_for(self, job_id: str) -> dict[str, Any]: ...
 
+    def kept_parts(self, job_id: str, owner_sub: str, world_id: str) -> dict[str, Any] | None: ...
+
+    def keep_parts(
+        self, job_id: str, kept: dict[str, Any], *, claimed_at: str | None = None
+    ) -> None: ...
+
     def claim_next_server(self) -> dict[str, Any] | None: ...
 
     def claim_next_client(self) -> dict[str, Any] | None: ...
@@ -166,6 +172,7 @@ class AssistantJobStore(Protocol):
         interaction_id: str,
         *,
         claimed_at: str | None = None,
+        keep_parts: bool = False,
     ) -> dict[str, Any] | None: ...
 
     def finish_failure(

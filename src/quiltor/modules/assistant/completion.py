@@ -23,6 +23,7 @@ from quiltor.modules.assistant.batch import (
     broad_scope_reply,
     estimate_batch_seconds,
     open_choice_ids,
+    reads_in_groups,
     without_open_candidates,
 )
 from quiltor.modules.assistant.budget import (
@@ -55,6 +56,7 @@ from quiltor.modules.assistant.extraction_run import (
     failures_trace,
     is_cancelled,
     is_expected,
+    may_go_on,
     may_retry,
     missing_trace,
     original_paragraphs,
@@ -64,6 +66,7 @@ from quiltor.modules.assistant.extraction_run import (
     start_positions,
     whereabouts,
 )
+from quiltor.modules.assistant.kept_parts import KeptParts, part_key
 from quiltor.modules.assistant.planner import needs_planner
 from quiltor.modules.assistant.planning_context import build_storyboard_knowledge
 from quiltor.modules.assistant.ports import (
@@ -143,6 +146,7 @@ class CompletionRuntime(Protocol):
         chapter_ids: list[str] | None = None,
         mode: str = "chat",
         should_stop: Callable[[], bool] | None = None,
+        kept: KeptParts | None = None,
     ) -> dict[str, Any]: ...
 
 
@@ -551,20 +555,31 @@ def complete_request(
     should_stop: Callable[[], bool] | None = None,
     on_part: Callable[[int, int], None] | None = None,
     run: ExtractionRun | None = None,
+    kept: KeptParts | None = None,
 ) -> dict[str, Any]:
     """Answer one request. World extraction covers its chosen chapters in full: what one call
     could not carry goes to the model in further parts, each with the proposals so far folded
     into the world, instead of being cut off (T-330). A part that fails leaves its stretch of the
     manuscript unread (T-416): ``run`` keeps what is missing for the whole job. A group called
     with the job's ``run`` returns what it managed, ``{}`` for nothing; called without one, this
-    is the whole job and reports what is missing itself."""
+    is the whole job and reports what is missing itself. A part ``kept`` from an earlier run is
+    taken as it was answered then, without a call (T-346)."""
     parts = mode == WORLD_EXTRACTION_MODE and not run_batches and bool(chapter_ids)
-    job = run if run is not None else ExtractionRun()
+    job = run if run is not None else ExtractionRun(kept=kept)
+    # How many parts the part being asked saw ahead, itself included.
+    ahead = 1
 
     def once(current: dict[str, Any], world: dict[str, Any], done: int) -> dict[str, Any]:
         runtime._extraction_context = None
         runtime._extraction_world = None
         runtime._extraction_parts_left = MAX_EXTRACTION_PARTS - done if parts else None
+
+        def report(estimate: int) -> None:
+            nonlocal ahead
+            ahead = max(1, estimate)
+            if on_part is not None:
+                on_part(done + 1, done + ahead)
+
         return _complete_once(
             runtime,
             question,
@@ -581,13 +596,10 @@ def complete_request(
             world_id=world_id,
             world_revision=world_revision,
             should_stop=should_stop,
-            on_estimate=(
-                # Before the part goes to the model: the first part says what is ahead too (T-530).
-                (lambda estimate, report=on_part: report(done + 1, done + max(1, estimate)))
-                if parts and on_part is not None
-                else None
-            ),
+            # Before the part goes to the model: the first part says what is ahead too (T-530).
+            on_estimate=report if parts and (on_part is not None or job.kept is not None) else None,
             open_choices=job.open_choices,
+            **({"kept": kept} if kept is not None else {}),
         )
 
     if not parts:
@@ -624,19 +636,28 @@ def complete_request(
             else figures
         )
         done = index - 1
-        start_part = getattr(runtime.inference, "start_part", None)
-        if callable(start_part):
-            start_part()
         failure: Exception | None = None
         result: dict[str, Any] = {}
-        try:
-            result = _run_part(
-                lambda current=current, world=world, done=done: once(current, world, done), again
-            )
-        except Exception as exc:
-            if is_cancelled(exc):
-                raise
-            failure = exc
+        key = part_key(current, ids, world, done) if job.kept is not None else ""
+        taken = job.kept.take(key, current, ids) if job.kept is not None else None
+        if taken is not None:
+            result, runtime._extraction_context, runtime._extraction_world, ahead = taken
+            if on_part is not None:
+                on_part(done + 1, done + ahead)
+        else:
+            start_part = getattr(runtime.inference, "start_part", None)
+            if callable(start_part):
+                start_part()
+            ahead = 1
+            try:
+                result = _run_part(
+                    lambda current=current, world=world, done=done: once(current, world, done),
+                    again,
+                )
+            except Exception as exc:
+                if is_cancelled(exc):
+                    raise
+                failure = exc
         sent = runtime._extraction_context
         if failure is not None:
             check_stop()
@@ -649,6 +670,8 @@ def complete_request(
             if not is_expected(failure):
                 LOGGER.error("assistant: unexpected in a part: %s", whereabouts(failure))
             group_ends = ends_group(failure) or sent is None
+            if job.kept is not None:
+                job.kept.lost(again=may_go_on(failure))
             if ends_job(failure):
                 job.stopped = True
             elif not group_ends:
@@ -677,6 +700,8 @@ def complete_request(
             break
         else:
             job.answered()
+            if job.kept is not None and taken is None:
+                job.kept.keep(key, result, sent, runtime._extraction_world, ahead)
             result = _with_original_ids(result, origin)
             result = without_open_candidates(result, open_choice_ids(results))
             results.append(_with_sent_step(runtime, result, sent, origin, index))
@@ -811,6 +836,7 @@ def _complete_once(
     should_stop: Callable[[], bool] | None = None,
     on_estimate: Callable[[int], None] | None = None,
     open_choices: Collection[str] = (),
+    kept: KeptParts | None = None,
 ) -> dict[str, Any]:
     started_at = time.monotonic()
     runtime._invocation_metrics = []
@@ -981,7 +1007,7 @@ def _complete_once(
                 "estimateSeconds": estimate_batch_seconds(chapter_count),
             },
         }
-    if run_batches and (not chapter_ids or extraction_mode):
+    if reads_in_groups(run_batches, chapter_ids, mode):
         return runtime._run_batches(
             question,
             manuscript,
@@ -994,6 +1020,7 @@ def _complete_once(
             world_revision,
             chapter_ids=chapter_ids,
             mode=mode,
+            kept=kept,
             **({"should_stop": should_stop} if should_stop is not None else {}),
         )
     planner_uses_context = (

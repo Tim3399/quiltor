@@ -6,6 +6,7 @@ import type {
   AssistantMode,
   AssistantProposal,
   AssistantReply,
+  ExtractionResume,
 } from "./model";
 
 export type AssistantEntry = {
@@ -27,6 +28,10 @@ export type AssistantEntry = {
     "assistantJobOtherSession" | "assistantJobRestartedTooOften" | "errorAssistantClientAiDisabled"
   >;
   mode?: AssistantMode;
+  /** The ended extraction this one can go on from, with the chapters it was about (T-346). */
+  resume?: ExtractionResume & { chapterIds?: string[] };
+  /** The partial reply while a run goes on from it; it comes back if that run brings none. */
+  before?: AssistantReply;
   dismissed?: number[];
   proposalEdits?: Record<number, AssistantProposal>;
   claimStatuses?: Record<number, AssistantClaimStatus>;
@@ -48,4 +53,6 @@ export type AssistantSendOptions = {
   batch?: boolean;
   mode?: AssistantMode;
   chapterIds?: string[];
+  /** Go on from the finished parts of the entry's ended extraction (T-346). */
+  resume?: boolean;
 };

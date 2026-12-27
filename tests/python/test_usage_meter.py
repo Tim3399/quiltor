@@ -703,6 +703,10 @@ class CompositionTests(_RunnerFolder):
             {ended: "abandoned", "alive-run": "open"},
         )
         self.assertFalse((folder / f"{ended}.lock").exists())
+        # The look of a running server does the same (T-464).
+        (folder / f"{'f' * 32}.lock").touch()
+        present(jobs.look_for_ended)()
+        self.assertFalse((folder / f"{'f' * 32}.lock").exists())
 
     def test_a_hosted_deployment_meters_with_the_ledger_in_its_data_folder(self):
         meter = self.hosted().assistant_jobs.usage_meter

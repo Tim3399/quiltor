@@ -17,6 +17,7 @@ from typing import Any
 
 from quiltor.domain.story_world.knowledge import chapter_parts, scoped_chapters
 from quiltor.modules.assistant.engines import ClientEngineFailure
+from quiltor.modules.assistant.kept_parts import KeptParts
 from quiltor.modules.assistant.ports import (
     ChapterTooLongError,
     ExtractionIncompleteError,
@@ -74,6 +75,11 @@ def ends_job(exc: Exception) -> bool:
 def ends_group(exc: Exception) -> bool:
     """No engine error: the text of this group cannot be taken further, the next group may."""
     return isinstance(exc, (ChapterTooLongError, ExtractionIncompleteError))
+
+
+def may_go_on(exc: Exception) -> bool:
+    """Whether a later run with the same text and model can answer this part (T-346)."""
+    return not isinstance(exc, InferenceContextTooLargeError)
 
 
 def reason_of(exc: Exception) -> str:
@@ -246,6 +252,8 @@ class ExtractionRun:
     _notes: dict[str, str] = field(default_factory=dict)
     #: The tempIds of the ambiguous creates kept so far: cards that wait for the author (T-397).
     open_choices: set[str] = field(default_factory=set)
+    #: The finished parts, for a later run to go on from (T-346); None outside a stored job.
+    kept: KeptParts | None = None
 
     def answered(self) -> None:
         self.succeeded += 1

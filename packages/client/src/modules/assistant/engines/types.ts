@@ -13,6 +13,8 @@ export type AssistantEngineWire = {
   kind: ClientEngineKind;
   provider?: string;
   grammar?: boolean;
+  /** The id of the model this browser runs; an extraction goes on only with the same one (T-346). */
+  model?: string;
 };
 
 /** The error codes the relay accepts from a browser (CLIENT_ERROR_CODES on the server). */

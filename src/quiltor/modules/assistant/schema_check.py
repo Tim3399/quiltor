@@ -108,37 +108,52 @@ def drop_repeated_strings(value: Any, schema: dict[str, Any], depth: int = 0) ->
     return value
 
 
-def drop_unknown_fields(value: Any, schema: dict[str, Any], depth: int = 0) -> Any:
+def drop_unknown_fields(
+    value: Any, schema: dict[str, Any], depth: int = 0, *, dropped: list[str] | None = None
+) -> Any:
     """``value`` without the fields an ``additionalProperties: false`` object does not name.
 
     A model in WebLLM added ``tempId`` to every create_relationship of a part (behind an earlier
     tempId its grammar held nothing, T-585), and the whole job was lost to one extra key (T-414).
     A field the schema does not know carries nothing the server reads, so it is dropped before
     the check. Branches of an ``anyOf`` are
-    only entered through their discriminator; a value that names none stays as it is.
+    only entered through their discriminator; a value that names none stays as it is. The names of
+    the fields that went are added to ``dropped``.
     """
 
     if depth > MAX_DEPTH or not isinstance(schema, dict):
         return value
     for branch in schema.get("anyOf") or []:
         if _discriminator_matches(value, branch):
-            return drop_unknown_fields(value, branch, depth + 1)
+            return drop_unknown_fields(value, branch, depth + 1, dropped=dropped)
     if isinstance(value, list):
         items = schema.get("items")
         if isinstance(items, dict):
-            return [drop_unknown_fields(item, items, depth + 1) for item in value]
+            return [drop_unknown_fields(item, items, depth + 1, dropped=dropped) for item in value]
         return value
     if isinstance(value, dict):
         properties = schema.get("properties") or {}
         closed = schema.get("additionalProperties") is False
+        if closed and dropped is not None:
+            dropped.extend(name for name in value if name not in properties)
         return {
-            name: drop_unknown_fields(item, properties[name], depth + 1)
+            name: drop_unknown_fields(item, properties[name], depth + 1, dropped=dropped)
             if name in properties
             else item
             for name, item in value.items()
             if name in properties or not closed
         }
     return value
+
+
+def field_names(schema: Any) -> set[str]:
+    """Every field name the schema itself uses, at any depth."""
+
+    if not isinstance(schema, dict):
+        return set()
+    properties = schema.get("properties") or {}
+    children = [*properties.values(), schema.get("items"), *(schema.get("anyOf") or [])]
+    return set(properties).union(*(field_names(child) for child in children))
 
 
 _PROPOSAL_PATH = re.compile(r"^\$\.proposals\[(\d+)\]")

@@ -71,6 +71,13 @@ class LocalInferenceEngine:
     def identity(self) -> str:
         return self.url
 
+    @property
+    def model_identity(self) -> str:
+        """Which model answers, also while it is still starting. Compared, never shown."""
+        if self.endpoint.external:
+            return f"{self.url} {self.endpoint.model_name}"
+        return os.environ.get("QUILTOR_AI_MODEL", "bundled")
+
     def reload(self) -> None:
         if not self.capabilities.is_available(Feature.LOCAL_INFERENCE):
             return
