@@ -576,6 +576,7 @@ class SynchronizationUseCases:
                 },
             }
             self._save_state(context, account_id, pending_state)
+            restored_context = replace(context, title=str(entry.get("title", context.title)))
             # The ledger's first run needs the state before the pull (T-438).
             with suppress(Exception):  # derived files never block a pull
                 self._worlds.adopt_mirrors(context.root.name)
@@ -598,79 +599,34 @@ class SynchronizationUseCases:
                 )
                 self._history.adopt_label(context, entry, kind)
                 self._refresh_mirrors(context)
-                restored_context = replace(context, title=str(entry.get("title", context.title)))
-                local = self.fingerprint(restored_context)
-                if local != target_fingerprint:
+                if self.fingerprint(restored_context) != target_fingerprint:
                     raise ValueError("Restored cloud content did not match staged content.")
             except Exception:
-                try:
-                    written = self._worlds.is_restored(context.root.name, restore_id)
-                except Exception as unreadable:
-                    raise SyncGatewayFailure("sync.recovery_required", status=503) from unreadable
-                if not written:
-                    # Nothing was written: the world is what it was, or what somebody changed
-                    # it to meanwhile. A way back would overwrite exactly that (T-436).
+                if self._undo_pull(
+                    context,
+                    owner_sub,
+                    restore_id,
+                    safety_entry,
+                    restored_context,
+                    target_fingerprint,
+                ):
                     with suppress(OSError):
                         self._save_state(context, account_id, saved_before)
                     raise
-                try:
-                    # The way back raises the revisions as well: what the pull wrote in
-                    # between may have been loaded, and its numbers must not come again.
-                    self._history.restore(
-                        context,
-                        safety_entry,
-                        prepare=lambda staged: self._worlds.prepare_restore(
-                            staged,
-                            owner_sub,
-                            self._documents.revision_checkpoint(context.database),
-                            uuid.uuid4().hex,
-                            context.database,
-                        ),
-                        guard=lambda database: self._worlds.check_restore_target(
-                            database, owner_sub, None
-                        ),
-                    )
-                    self._refresh_mirrors(context)
-                except Exception as rollback_error:
-                    restored_context = replace(
-                        context, title=str(entry.get("title", context.title))
-                    )
-                    try:
-                        recovered_fingerprint = self.fingerprint(restored_context)
-                    except Exception as verification_error:
-                        raise SyncGatewayFailure(
-                            "sync.recovery_required", status=503
-                        ) from verification_error
-                    if recovered_fingerprint == target_fingerprint:
-                        return self._answer(
-                            replace(
-                                compared,
-                                context=restored_context,
-                                local=recovered_fingerprint,
-                                saved=None,
-                                state="unlinked",
-                            ),
-                            reload_required=True,
-                            local_snapshot_id=safety_entry["id"],
-                            warnings=["sync.state_not_saved"],
-                        )
-                    raise SyncGatewayFailure(
-                        "sync.recovery_required", status=503
-                    ) from rollback_error
-                with suppress(OSError):
-                    self._save_state(context, account_id, saved_before)
-                raise
-        noted: SavedSync | None = self._baseline(head, local, last_synced_at=_now())
-        try:
-            with self._locked(local_lock):
-                self._save_state(context, account_id, noted)
-        except OSError:
-            noted = None
+                noted = None
+            else:
+                noted = self._baseline(head, target_fingerprint, last_synced_at=_now())
+        if noted is not None:
+            try:
+                with self._locked(local_lock):
+                    self._save_state(context, account_id, noted)
+            except OSError:
+                noted = None
         return self._answer(
             replace(
                 compared,
                 context=restored_context,
-                local=local,
+                local=target_fingerprint,
                 saved=noted,
                 state="unlinked" if noted is None else "synced",
             ),
@@ -678,6 +634,53 @@ class SynchronizationUseCases:
             local_snapshot_id=safety_entry["id"],
             warnings=["sync.state_not_saved"] if noted is None else [],
         )
+
+    def _undo_pull(
+        self,
+        context: WorldBackupContext,
+        owner_sub: str,
+        restore_id: str,
+        safety_entry: SnapshotManifest,
+        restored_context: WorldBackupContext,
+        target_fingerprint: str,
+    ) -> bool:
+        """Put back what a failed pull replaced. False when that failed too and the world holds
+        exactly what was pulled; raises when nobody can say what it holds."""
+        try:
+            written = self._worlds.is_restored(context.root.name, restore_id)
+        except Exception as unreadable:
+            raise SyncGatewayFailure("sync.recovery_required", status=503) from unreadable
+        if not written:
+            # Nothing was written: the world is what it was, or what somebody changed
+            # it to meanwhile. A way back would overwrite exactly that (T-436).
+            return True
+        try:
+            # The way back raises the revisions as well: what the pull wrote in
+            # between may have been loaded, and its numbers must not come again.
+            self._history.restore(
+                context,
+                safety_entry,
+                prepare=lambda staged: self._worlds.prepare_restore(
+                    staged,
+                    owner_sub,
+                    self._documents.revision_checkpoint(context.database),
+                    uuid.uuid4().hex,
+                    context.database,
+                ),
+                guard=lambda database: self._worlds.check_restore_target(database, owner_sub, None),
+            )
+            self._refresh_mirrors(context)
+        except Exception as rollback_error:
+            try:
+                pulled = self.fingerprint(restored_context) == target_fingerprint
+            except Exception as verification_error:
+                raise SyncGatewayFailure(
+                    "sync.recovery_required", status=503
+                ) from verification_error
+            if not pulled:
+                raise SyncGatewayFailure("sync.recovery_required", status=503) from rollback_error
+            return False
+        return True
 
     def _refresh_mirrors(self, context: WorldBackupContext) -> None:
         # Derived files; what fails here is written when the world is opened.
