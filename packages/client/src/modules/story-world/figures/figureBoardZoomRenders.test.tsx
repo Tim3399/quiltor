@@ -1,5 +1,5 @@
 import { act, fireEvent, render } from "@testing-library/react";
-import { ReactFlowProvider } from "@xyflow/react";
+import { ReactFlowProvider, useStoreApi } from "@xyflow/react";
 import { Profiler, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
@@ -152,11 +152,13 @@ function openBoard() {
     figure: null as string | null,
     chooseFigure: noop as (id: string | null) => void,
     chooseEdge: noop as (id: string | null) => void,
+    store: null as unknown as ReturnType<typeof useStoreApi>,
   };
   function Board() {
     const [figure, setFigure] = useState<string | null>(null);
     const [edge, setEdge] = useState<string | null>(null);
-    Object.assign(board, { figure, chooseFigure: setFigure, chooseEdge: setEdge });
+    const store = useStoreApi();
+    Object.assign(board, { figure, chooseFigure: setFigure, chooseEdge: setEdge, store });
     const controller = useFigureCanvas({
       state: world,
       onChange: noop,
@@ -181,7 +183,7 @@ function openBoard() {
         connecting={false}
         playing={false}
         onCancelConnecting={noop}
-        onSelectEdge={noop}
+        onSelectEdge={setEdge}
         onOpenNodeMenu={noop}
         onClearSelection={noop}
       />
@@ -354,5 +356,78 @@ describe("the keys on a card, on the real React Flow (F-393s5-2)", () => {
     );
     expect(opened.ringed()).toEqual(["n0", "n1"]);
     expect(press(opened, "n0", "Escape")).toEqual({ ring: ["n1"], inspector: "n1" });
+  });
+});
+
+describe("ring and inspector on the other ways to choose (F-393s8-1, F-393s8-2)", () => {
+  const line = (opened: ReturnType<typeof openBoard>, id: string) => {
+    const edge = opened.container.querySelector(`.react-flow__edge[data-id="${id}"]`);
+    if (!edge) throw new Error(`${id} is not on the board`);
+    return edge;
+  };
+  const both = (opened: ReturnType<typeof openBoard>) => ({
+    ring: opened.ringed(),
+    inspector: opened.board.figure,
+  });
+  const choose = (opened: ReturnType<typeof openBoard>, id: string) => {
+    fireEvent.keyDown(opened.card(id), { key: "Enter" });
+    // React Flow counts the keys held: without the release, a later Shift would be two.
+    fireEvent.keyUp(opened.card(id), { key: "Enter" });
+  };
+
+  it("keeps the ring when a relationship is chosen by its line", () => {
+    const opened = openBoard();
+    choose(opened, "n0");
+    fireEvent.click(line(opened, "e1"));
+    expect(line(opened, "e1").classList).toContain("selected");
+    expect(both(opened)).toEqual({ ring: ["n0"], inspector: "n0" });
+  });
+
+  it("has no line that takes the focus, and Enter on one changes nothing", () => {
+    const opened = openBoard();
+    choose(opened, "n0");
+    fireEvent.keyDown(line(opened, "e1"), { key: "Enter" });
+    expect(line(opened, "e1").getAttribute("tabindex")).toBeNull();
+    expect(both(opened)).toEqual({ ring: ["n0"], inspector: "n0" });
+  });
+
+  it("puts the inspector on a figure of a rectangle drawn with Shift", () => {
+    HTMLElement.prototype.setPointerCapture ??= () => {};
+    HTMLElement.prototype.releasePointerCapture ??= () => {};
+    const opened = openBoard();
+    choose(opened, "n0");
+    const pane = opened.container.querySelector(".react-flow__pane");
+    if (!pane) throw new Error("the board has no pane");
+    // jsdom has no PointerEvent: a mouse event under its name carries place and button.
+    const pointer = (type: string, x: number, y: number) => {
+      const event = new MouseEvent(type, { bubbles: true, button: 0, clientX: x, clientY: y });
+      Object.defineProperties(event, { isPrimary: { value: true }, pointerId: { value: 1 } });
+      fireEvent(pane, event);
+    };
+    fireEvent.keyDown(document.body, { key: "Shift", code: "ShiftLeft" });
+    // From between the first two cards to past the fourth: the first row without its first card.
+    const [x, y, zoom] = opened.board.store.getState().transform;
+    const screen = (worldX: number, worldY: number) =>
+      [worldX * zoom + x, worldY * zoom + y] as const;
+    pointer("pointerdown", ...screen(440, -40));
+    pointer("pointermove", ...screen(1700, 200));
+    pointer("pointerup", ...screen(1700, 200));
+    fireEvent.keyUp(document.body, { key: "Shift", code: "ShiftLeft" });
+    const { ring, inspector } = both(opened);
+    expect(ring).not.toContain("n0");
+    expect(ring).toContain(inspector);
+  });
+
+  it("chooses a card by Enter and Space with the lock closed, as a click does", () => {
+    const opened = openBoard();
+    act(() => opened.board.store.setState({ elementsSelectable: false }));
+    fireEvent.keyDown(opened.card("n1"), { key: "Enter" });
+    expect(both(opened)).toEqual({ ring: ["n1"], inspector: "n1" });
+    fireEvent.keyDown(opened.card("n2"), { key: " " });
+    expect(both(opened)).toEqual({ ring: ["n2"], inspector: "n2" });
+    // A click with Command or Ctrl chooses there too: nothing is selected to take out.
+    act(() => opened.board.store.setState({ multiSelectionActive: true }));
+    fireEvent.keyDown(opened.card("n3"), { key: "Enter" });
+    expect(both(opened)).toEqual({ ring: ["n3"], inspector: "n3" });
   });
 });

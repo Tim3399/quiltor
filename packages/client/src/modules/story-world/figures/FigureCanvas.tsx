@@ -121,7 +121,10 @@ function useSelectedEdge(edges: Edge[], selectedEdgeId: string | null): Edge[] {
 
 // Module constants, not literals in render: React Flow keeps both in its store, and every edge
 // and every minimap node renders again when one of them is new (T-372).
-const DEFAULT_EDGE_OPTIONS = { type: "smoothstep" } as const;
+// React Flow's selection holds cards only: choosing a line would take the ring off the figure the
+// inspector shows. The chosen relationship is `selectedEdgeId`, and a click still says which. A
+// line is no stop for Tab: Enter opens nothing there, the labels and the figure's list do.
+const DEFAULT_EDGE_OPTIONS = { type: "smoothstep", selectable: false, focusable: false } as const;
 function figureMinimapColor(node: Node): string {
   return minimapColorForKind((node.data as FigureCardData).figure.type);
 }
@@ -291,6 +294,7 @@ export function FigureCanvas({
           if (target.dataset.id) controller.onNodeKey(target.dataset.id, key);
         },
         onEdgeClick,
+        onSelectionEnd: () => controller.onSelectionEnd(),
         onNodeContextMenu,
         onPaneClick: onClearSelection,
         onNodesChange: controller.onNodesChange,
