@@ -293,14 +293,19 @@ class HangingRendererTests(unittest.TestCase):
 
 
 # Stands in for Playwright beside the real render script: a page that never gets ready, so
-# every wait ends at the timeout it was given, or at Playwright's own 30 s without one.
+# every wait ends at the timeout it was given, or at Playwright's own 30 s without one. It
+# either does not load, or loads and never says that the book is laid out.
 NEVER_READY_PLAYWRIGHT = """
 import { writeFileSync } from "node:fs";
-const wait = async (timeout = 30_000) => {
+const wait = async (step, { timeout = 30_000 } = {}) => {
+  if (process.env.STUCK_AT !== step) return;
   await new Promise((done) => setTimeout(done, timeout));
-  throw new Error(`page.goto: Timeout ${timeout}ms exceeded.`);
+  throw new Error(`page.${step}: Timeout ${timeout}ms exceeded.`);
 };
-const page = { goto: (_url, { timeout }) => wait(timeout) };
+const page = {
+  goto: (_url, options) => wait("goto", options),
+  waitForFunction: (_ready, _argument, options) => wait("waitForFunction", options),
+};
 export const chromium = {
   launch: async () => ({
     newPage: async () => page,
@@ -333,15 +338,17 @@ class ScriptDeadlineTests(unittest.TestCase):
                 encoding="utf-8",
             )
             (package / "index.js").write_text(NEVER_READY_PLAYWRIGHT, encoding="utf-8")
-            closed = Path(root) / "closed"
             rendered = node_chromium.renderer(script, Path(root))
-            with patch.dict(os.environ, {"CLOSED_FILE": str(closed)}):
-                with self.assertRaises(PdfRendererError) as caught:
-                    # One second for the script, the margin on top for the server.
-                    rendered(URL, timeout=node_chromium.SCRIPT_DEADLINE_MARGIN_SECONDS + 1)
-            self.assertEqual(caught.exception.category, "timeout")
-            self.assertEqual(caught.exception.exit_code, 1, "the script ended, not the server")
-            self.assertTrue(closed.is_file(), "the browser was not closed")
+            for step in ("goto", "waitForFunction"):
+                closed = Path(root) / f"closed-{step}"
+                stuck = {"CLOSED_FILE": str(closed), "STUCK_AT": step}
+                with self.subTest(step), patch.dict(os.environ, stuck):
+                    with self.assertRaises(PdfRendererError) as caught:
+                        # One second for the script, the margin on top for the server.
+                        rendered(URL, timeout=node_chromium.SCRIPT_DEADLINE_MARGIN_SECONDS + 1)
+                    self.assertEqual(caught.exception.category, "timeout")
+                    self.assertEqual(caught.exception.exit_code, 1, "the server ended the script")
+                    self.assertTrue(closed.is_file(), "the browser was not closed")
 
 
 if __name__ == "__main__":
