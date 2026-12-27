@@ -2,7 +2,6 @@ import {
   Copy,
   Grid3X3,
   Image,
-  ImageOff,
   ImagePlus,
   MapPinPlus,
   MoreHorizontal,
@@ -70,9 +69,9 @@ export function PlaceToolbar({
   onDelete: () => void;
 }) {
   const { t } = useI18n();
-  // Seven touch buttons need about 366 px here; below 381 px the measuring toggle waits in the
-  // view menu so that undo and redo stay in the row (T-258).
-  const measureInMenu = useMediaMatch("(max-width: 380px)");
+  // Seven touch buttons need about 366 px here; below 381 px "Neue Karte" waits in the menu so
+  // that undo and redo stay in the row (T-258).
+  const mapInMenu = useMediaMatch("(max-width: 380px)");
   return (
     <WorkspaceToolbar className="places-toolbar" label={t("places")}>
       <WorkspaceToolbarTitle
@@ -99,61 +98,34 @@ export function PlaceToolbar({
                 onClick={onAdd}
               />
             </WorkspaceToolbarGroup>
-            <WorkspaceToolbarGroup label={t("newMap")}>
-              <ToolbarButton label={t("newMap")} icon={<ImagePlus />} onClick={onAddMap} />
-            </WorkspaceToolbarGroup>
+            {!mapInMenu && (
+              <WorkspaceToolbarGroup label={t("newMap")}>
+                <ToolbarButton label={t("newMap")} icon={<ImagePlus />} onClick={onAddMap} />
+              </WorkspaceToolbarGroup>
+            )}
           </>
         }
         view={
           <>
-            {!measureInMenu && (
-              <WorkspaceToolbarGroup label={t("measureDistance")}>
-                <ToolbarButton
-                  label={t("measureDistance")}
-                  appearance="ghost"
-                  icon={<Ruler />}
-                  aria-pressed={measuring}
-                  onClick={onMeasuringToggle}
-                />
-              </WorkspaceToolbarGroup>
-            )}
-            <WorkspaceToolbarGroup label={t("placeViewMenu")}>
-              <DropdownMenu
-                label={t("placeViewMenu")}
-                renderTrigger={({ ref, ...triggerProps }) => (
-                  <ToolbarButton
-                    ref={ref}
-                    {...triggerProps}
-                    label={t("placeViewMenu")}
-                    icon={<Grid3X3 />}
-                  />
-                )}
-              >
-                <MenuItem
-                  icon={<Grid3X3 />}
-                  label={snapToGrid ? t("hideGrid") : t("showGrid")}
-                  onSelect={() => onSnapToGridChange(!snapToGrid)}
-                />
-                <MenuItem
-                  icon={picturesVisible ? <ImageOff /> : <Image />}
-                  label={picturesVisible ? t("hideMapPictures") : t("showMapPictures")}
-                  onSelect={() => onPicturesVisibleChange(!picturesVisible)}
-                />
-                {measureInMenu && (
-                  <MenuItem
-                    icon={<Ruler />}
-                    checked={measuring}
-                    label={t("measureDistance")}
-                    onSelect={onMeasuringToggle}
-                  />
-                )}
-                <MenuItem
-                  disabled={!hasGround}
-                  checked={boundToGround}
-                  label={t("limitViewToMap")}
-                  onSelect={() => onBoundToGroundChange(!boundToGround)}
-                />
-              </DropdownMenu>
+            <WorkspaceToolbarGroup label={t("measureDistance")}>
+              <ToolbarButton
+                label={t("measureDistance")}
+                collapseAt="medium"
+                appearance="ghost"
+                icon={<Ruler />}
+                aria-pressed={measuring}
+                onClick={onMeasuringToggle}
+              />
+            </WorkspaceToolbarGroup>
+            <WorkspaceToolbarGroup label={t("mapPicturesToggle")}>
+              <ToolbarButton
+                label={t("mapPicturesToggle")}
+                collapseAt="medium"
+                appearance="ghost"
+                icon={<Image />}
+                aria-pressed={picturesVisible}
+                onClick={() => onPicturesVisibleChange(!picturesVisible)}
+              />
             </WorkspaceToolbarGroup>
           </>
         }
@@ -171,28 +143,48 @@ export function PlaceToolbar({
           </WorkspaceToolbarGroup>
         }
         actions={
-          <WorkspaceToolbarGroup label={t("placeActions")}>
+          <WorkspaceToolbarGroup label={t("toolbarMoreActions")}>
             <DropdownMenu
-              label={t("placeActions")}
+              label={t("toolbarMoreActions")}
               renderTrigger={({ ref, ...triggerProps }) => (
                 <ToolbarButton
                   {...triggerProps}
                   ref={ref}
-                  label={t("placeActions")}
+                  label={t("toolbarMoreActions")}
                   icon={<MoreHorizontal />}
                   labelMode="hidden"
                   appearance="ghost"
                   size="regular"
-                  disabled={!selected}
                 />
               )}
             >
-              <MenuItem icon={<Copy />} label={t("duplicatePlace")} onSelect={onDuplicate} />
+              {mapInMenu && (
+                <MenuItem icon={<ImagePlus />} label={t("newMap")} onSelect={onAddMap} />
+              )}
+              <MenuItem
+                icon={<Grid3X3 />}
+                checked={snapToGrid}
+                label={t("gridToggle")}
+                onSelect={() => onSnapToGridChange(!snapToGrid)}
+              />
+              <MenuItem
+                disabled={!hasGround}
+                checked={boundToGround}
+                label={t("limitViewToMap")}
+                onSelect={() => onBoundToGroundChange(!boundToGround)}
+              />
               <MenuSeparator />
+              <MenuItem
+                icon={<Copy />}
+                label={t("duplicatePlace")}
+                disabled={!selected}
+                onSelect={onDuplicate}
+              />
               <MenuItem
                 icon={<Trash2 />}
                 label={t("deletePlace")}
                 tone="danger"
+                disabled={!selected}
                 onSelect={onDelete}
               />
             </DropdownMenu>

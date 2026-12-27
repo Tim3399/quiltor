@@ -621,7 +621,7 @@ describe("deleting places", () => {
 
   const requestDeletion = async (placeId: string) => {
     fireEvent.click(screen.getByTestId(`place-node-${placeId}`));
-    fireEvent.click(screen.getByRole("button", { name: "Ortsaktionen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Weitere Aktionen" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Ort löschen" }));
   };
 

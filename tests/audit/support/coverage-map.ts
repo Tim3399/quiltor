@@ -474,7 +474,7 @@ export const COVERAGE_MAP: CoverageMapEntry[] = [
     "places.selected/menu.ortsaktionen",
     {
       role: "menu",
-      name: "Ortsaktionen",
+      name: "Weitere Aktionen",
     },
   ),
   component(

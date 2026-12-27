@@ -864,7 +864,7 @@ async function placesScenario(s: Session): Promise<void> {
       if (await sheet.isVisible().catch(() => false)) {
         await s.tap(sheet.getByRole("button", { name: /löschen/ }).first());
       } else {
-        await s.tap(s.button("Ortsaktionen"));
+        await s.tap(s.button("Weitere Aktionen"));
         await s.tap(page.getByRole("menuitem", { name: "Ort löschen" }));
       }
     });

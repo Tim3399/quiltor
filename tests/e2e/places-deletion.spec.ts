@@ -82,7 +82,7 @@ async function requestDeletion(page: Page, placeId: string) {
     await expect(inspector).toHaveCount(0);
     return;
   }
-  await page.getByRole("button", { name: "Ortsaktionen" }).click();
+  await page.getByRole("button", { name: "Weitere Aktionen" }).click();
   await page.getByRole("menuitem", { name: "Ort löschen" }).click();
 }
 

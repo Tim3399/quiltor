@@ -45,7 +45,7 @@ describe("the view limit switch", () => {
         />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Ansicht" }));
+    fireEvent.click(screen.getByRole("button", { name: "Weitere Aktionen" }));
   }
 
   it("keeps one name and shows the state as a check", () => {
