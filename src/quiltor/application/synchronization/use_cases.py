@@ -338,7 +338,7 @@ class SynchronizationUseCases:
     def _response(
         context: WorldBackupContext,
         local: str,
-        head: SyncHead,
+        head: SyncHead | Mapping[str, object],
         saved: SavedSync | None,
         state: SyncState,
         account: RemoteAccount,

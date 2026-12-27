@@ -30,6 +30,7 @@ _PERCENT_BEFORE_TOKEN_RE = re.compile(r"(?<!%)%+(?=2e|2f|5c)", re.IGNORECASE)
 MANIFEST_FIELDS = frozenset(
     {"format", "encryption", "created", "world", "title", "message", "parent", "files", "id"}
 )
+_TEXT_FIELDS = MANIFEST_FIELDS - {"format", "encryption", "files"}
 FILE_RECORD_FIELDS = frozenset({"sha256", "size"})
 
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
@@ -87,8 +88,8 @@ class ManifestFileDescriptor(TypedDict):
 class SnapshotManifest(TypedDict):
     """A manifest `validate_manifest` accepted (contracts/backup)."""
 
-    format: int
-    encryption: str
+    format: Literal[1, 2]
+    encryption: Literal["none"]
     created: str
     world: str
     title: str
@@ -207,8 +208,35 @@ def manifest_identifier(document_without_id: Mapping[str, object], format_versio
     return hashlib.sha256(canonical_manifest_bytes(document_without_id, format_version)).hexdigest()
 
 
-def _has_manifest_fields(value: JsonObject) -> TypeGuard[SnapshotManifest]:
-    return frozenset(value) == MANIFEST_FIELDS
+def _is_manifest(value: JsonObject) -> TypeGuard[SnapshotManifest]:
+    """Whether every field holds the type `SnapshotManifest` names. What the texts, paths and
+    digests may say is up to `validate_manifest`."""
+
+    files = as_object(value.get("files"))
+    return (
+        frozenset(value) == MANIFEST_FIELDS
+        and type(value["format"]) is int
+        and value["format"] in SUPPORTED_FORMAT_VERSIONS
+        and value["encryption"] == ENCRYPTION_NONE
+        and all(type(value[name]) is str for name in _TEXT_FIELDS)
+        and files is not None
+        and (_all_digests(files) if value["format"] == 1 else _all_descriptors(files))
+    )
+
+
+def _all_digests(files: JsonObject) -> bool:
+    return all(type(value) is str for value in files.values())
+
+
+def _all_descriptors(files: JsonObject) -> bool:
+    records = [as_object(value) for value in files.values()]
+    return all(
+        record is not None
+        and frozenset(record) == FILE_RECORD_FIELDS
+        and type(record["sha256"]) is str
+        and type(record["size"]) is int
+        for record in records
+    )
 
 
 def _exact_object(value: object) -> JsonObject | None:
@@ -307,7 +335,7 @@ def validate_manifest(
     """Validate exact schema, identity, portable paths and declared sizes."""
 
     manifest = _exact_object(document)
-    if manifest is None or not _has_manifest_fields(manifest):
+    if manifest is None or frozenset(manifest) != MANIFEST_FIELDS:
         raise _invalid()
     format_version = manifest.get("format")
     if type(format_version) is not int or format_version not in SUPPORTED_FORMAT_VERSIONS:
@@ -363,6 +391,9 @@ def validate_manifest(
         raise BackupContractError(
             "backup_id_mismatch", "Backup snapshot identifier failed verification."
         )
+    if not _is_manifest(manifest):
+        # Refused above already; this says it to the type checker.
+        raise _invalid()
     return ValidatedBackupManifest(document=manifest.copy(), files=tuple(records))
 
 
