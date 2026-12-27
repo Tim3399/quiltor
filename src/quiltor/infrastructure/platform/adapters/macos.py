@@ -18,9 +18,9 @@ from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 TRAY_SUPPORTS_BACKGROUND_THREAD = False
 # os.rename onto an existing file replaces it.
 RENAME_REFUSES_EXISTING_TARGET = False
-# A folder is made through descriptors opened with O_SEARCH and O_NOFOLLOW (T-642).
+# A folder is made and written in through descriptors opened with O_SEARCH and O_NOFOLLOW (T-642, T-651).
 MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS = True
-make_directories_no_follow = DescriptorFolders("O_SEARCH")
+hold_directory_no_follow = DescriptorFolders("O_SEARCH")
 
 
 def app_directories() -> AppDirectories:

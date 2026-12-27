@@ -21,7 +21,7 @@ from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.adapters import linux, macos, windows
 from quiltor.infrastructure.platform.adapters.no_follow import (
     DescriptorFolders,
-    make_directories_by_path,
+    hold_directory_by_path,
 )
 from quiltor.infrastructure.platform.ports.system import SystemAdapter
 
@@ -37,6 +37,11 @@ OS_BRANCH_NAMES = {"platform", "machine", "mac_ver", "win32_ver", "libc_ver", "u
 #: Everything Python we ship or run. Excludes build output and virtualenvs.
 SOURCE_DIRS = ("src", "apps", "distribution", "services", "tools", "tests")
 SOURCE_FILES: tuple[str, ...] = ()
+
+
+def _make(folder: Path) -> None:
+    with system.hold_directory_no_follow(folder):
+        pass
 
 
 def _python_sources() -> list[Path]:
@@ -93,7 +98,9 @@ class ContractCompletenessTests(unittest.TestCase):
         search only is no part of the claim: without it the folder is opened for reading."""
         import os
 
-        can = {os.open, os.mkdir} <= os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
+        can = {os.open, os.mkdir, os.rename, os.unlink} <= os.supports_dir_fd and hasattr(
+            os, "O_NOFOLLOW"
+        )
         self.assertEqual(system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS, can)
         self.assertFalse(windows.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS)
         self.assertTrue(linux.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS)
@@ -109,8 +116,8 @@ class ContractCompletenessTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             # Resolved: on macOS the temporary folder lies behind a link (/var).
             root = Path(folder).resolve()
-            system.make_directories_no_follow(root / "a" / "b")
-            system.make_directories_no_follow(root / "a" / "b")
+            _make(root / "a" / "b")
+            _make(root / "a" / "b")
             self.assertTrue((root / "a" / "b").is_dir())
 
             outside, link, file = root / "outside", root / "link", root / "file"
@@ -120,7 +127,7 @@ class ContractCompletenessTests(unittest.TestCase):
             for path in (link, link / "c", link / "c" / "d", file / "c"):
                 with self.subTest(path=path.relative_to(root).as_posix()):
                     with self.assertRaises(OSError) as refused:
-                        system.make_directories_no_follow(path)
+                        _make(path)
                     self.assertIn(refused.exception.errno, (errno.ELOOP, errno.ENOTDIR))
             self.assertEqual(list(outside.iterdir()), [])
 
@@ -134,33 +141,85 @@ class ContractCompletenessTests(unittest.TestCase):
         import os
         import tempfile
 
-        search = getattr(system.make_directories_no_follow, "search", "")
+        search = getattr(system.hold_directory_no_follow, "search", "")
         if hasattr(os, search):
             self.addCleanup(setattr, os, search, getattr(os, search))
             delattr(os, search)
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
-            system.make_directories_no_follow(root / "a" / "b")
+            _make(root / "a" / "b")
             self.assertTrue((root / "a" / "b").is_dir())
             outside, link = root / "outside", root / "link"
             outside.mkdir()
             link.symlink_to(outside, target_is_directory=True)
             with self.assertRaises(OSError) as refused:
-                system.make_directories_no_follow(link / "c")
+                _make(link / "c")
             self.assertIn(refused.exception.errno, (errno.ELOOP, errno.ENOTDIR))
             self.assertEqual(list(outside.iterdir()), [])
+
+    def test_a_held_folder_is_written_in_the_same_way_by_path_and_by_descriptor(self):
+        import os
+        import tempfile
+
+        for hold in (hold_directory_by_path, system.hold_directory_no_follow):
+            with self.subTest(hold=hold), tempfile.TemporaryDirectory() as temporary:
+                folder = Path(temporary).resolve() / "a" / "b"
+                with hold(folder) as held:
+                    held.put("put", b"old", prefix=".staged-")
+                    held.put("put", b"new", prefix=".staged-")
+                    with (
+                        patch.object(os, "replace", side_effect=PermissionError(13, "held")),
+                        self.assertRaises(PermissionError),
+                    ):
+                        held.put("put", b"never", prefix=".staged-")
+                    for text in (b"one", b"two"):
+                        with held.open("changed", "r+b") as handle:
+                            handle.write(text)
+                        with held.open("grown", "a+b") as handle:
+                            handle.write(text)
+                self.assertEqual(
+                    {path.name: path.read_bytes() for path in folder.iterdir()},
+                    {"put": b"new", "changed": b"two", "grown": b"onetwo"},
+                )
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS, "folders are held by path here"
+    )
+    def test_a_held_folder_stays_the_one_that_was_looked_at(self):
+        """T-651: a link in place of the folder, of a parent or of the file gets nothing."""
+        import errno
+        import tempfile
+
+        for swapped in ("a", "a/b"):
+            with self.subTest(swapped), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary).resolve()
+                outside = root / "outside"
+                (outside / "b").mkdir(parents=True)
+                with system.hold_directory_no_follow(root / "a" / "b") as held:
+                    (root / swapped).rename(root / "moved")
+                    (root / swapped).symlink_to(outside, target_is_directory=True)
+                    held.put("put", b"text", prefix=".staged-")
+                    with held.open("grown", "a+b") as handle:
+                        handle.write(b"text")
+                    (root / "moved" / ("b" if swapped == "a" else "") / "link").symlink_to(
+                        outside / "file"
+                    )
+                    with self.assertRaises(OSError) as refused:
+                        held.open("link", "a+b")
+                    self.assertEqual(refused.exception.errno, errno.ELOOP)
+                self.assertEqual(list(outside.rglob("*")), [outside / "b"])
 
     def test_each_system_makes_folders_the_way_it_claims(self):
         """Checked on every system, so a wrong macOS wiring fails in the Linux gate too (F-642s3-3).
         A folder one may only pass is opened with O_PATH on Linux and O_SEARCH on macOS."""
-        self.assertEqual(linux.make_directories_no_follow, DescriptorFolders("O_PATH"))
-        self.assertEqual(macos.make_directories_no_follow, DescriptorFolders("O_SEARCH"))
-        self.assertIs(windows.make_directories_no_follow, make_directories_by_path)
+        self.assertEqual(linux.hold_directory_no_follow, DescriptorFolders("O_PATH"))
+        self.assertEqual(macos.hold_directory_no_follow, DescriptorFolders("O_SEARCH"))
+        self.assertIs(windows.hold_directory_no_follow, hold_directory_by_path)
         for module in (linux, macos, windows):
             with self.subTest(module=module.__name__):
                 self.assertEqual(
                     module.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS,
-                    isinstance(module.make_directories_no_follow, DescriptorFolders),
+                    isinstance(module.hold_directory_no_follow, DescriptorFolders),
                 )
 
     @unittest.skipUnless(
@@ -189,7 +248,7 @@ class ContractCompletenessTests(unittest.TestCase):
                 patch.object(no_follow.os, "mkdir", mkdir_then_swap),
                 self.assertRaises(OSError) as refused,
             ):
-                system.make_directories_no_follow(root / "a" / "b" / "c")
+                _make(root / "a" / "b" / "c")
             self.assertIn(refused.exception.errno, (errno.ELOOP, errno.ENOTDIR))
             self.assertTrue((root / "a" / "b").is_symlink(), "the link was never put in place")
             self.assertEqual(list(outside.iterdir()), [])
@@ -226,7 +285,8 @@ class ContractCompletenessTests(unittest.TestCase):
                         "    os.listdir(sys.argv[1])",
                         "except PermissionError:",
                         "    print('unreadable')",
-                        "system.make_directories_no_follow(Path(sys.argv[2]))",
+                        "with system.hold_directory_no_follow(Path(sys.argv[2])) as held:",
+                        "    held.put('file', b'text', prefix='.staged-')",
                     )
                 )
                 done = subprocess.run(
@@ -238,7 +298,7 @@ class ContractCompletenessTests(unittest.TestCase):
                 )
                 self.assertEqual(done.stdout.strip(), "unreadable", done.stderr)
                 self.assertEqual(done.returncode, 0, done.stderr)
-                self.assertTrue(target.is_dir())
+                self.assertEqual((target / "file").read_bytes(), b"text")
             finally:
                 passable.chmod(0o700)
 
