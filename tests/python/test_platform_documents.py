@@ -17,6 +17,7 @@ import json
 import os
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import unittest
@@ -223,6 +224,58 @@ class AtomicWriteTests(unittest.TestCase):
                     with self.assertRaises(PermissionError):
                         write_as_owner(chosen, b"NEW EXPORT")
                 self.assertEqual(real.read_bytes(), b"NEW EXPORT" if followed else b"previous")
+
+    @unittest.skipUnless(NAMES_OWNERS, "a folder others may rename in exists only with owners")
+    def test_without_a_descriptor_a_folder_swapped_before_the_reading_changes_nothing(self):
+        """The swap one level up: whoever may rename the link's folder exchanges it between
+        the check and the reading for one with another link."""
+        real = self._file(self.home / "real.pdf", b"previous")
+        private = self._file(self.home / "private.key", b"private", 0o600)
+        export = self._folder("Export")
+        theirs = self._folder("theirs")
+        chosen = self._link(export / "Buch.pdf", str(real))
+        self._link(theirs / "Buch.pdf", str(private))
+        read = os.readlink
+
+        def swapped(*args, **kwargs):
+            if theirs.exists():
+                os.rename(export, self.base / "aside")
+                os.rename(theirs, export)
+            return read(*args, **kwargs)
+
+        with (
+            patch.object(documents, "_O_PATH", None),
+            patch.object(documents.os, "readlink", swapped),
+        ):
+            write_as_owner(chosen, b"NEW EXPORT")
+
+        self.assertFalse(theirs.exists(), "the swap did not happen")
+        self.assertEqual(private.read_bytes(), b"private")
+        self.assertEqual(real.read_bytes(), b"NEW EXPORT")
+
+    @unittest.skipUnless(hasattr(os, "setxattr"), "this system sets no ACL through Python")
+    def test_a_file_with_an_acl_keeps_the_owners_bits_only(self):
+        # u::rw-, u:OTHER:rw-, g::---, m::rw-, o::--- : stat shows 0660.
+        nobody = 0xFFFFFFFF
+        entries = (
+            (0x01, 6, nobody),
+            (0x02, 6, OTHER),
+            (0x04, 0, nobody),
+            (0x10, 6, nobody),
+            (0x20, 0, nobody),
+        )
+        acl = struct.pack("<I", 2) + b"".join(struct.pack("<HHI", *entry) for entry in entries)
+        target = self._file(self.home / "Buch.pdf", b"previous", 0o600)
+        try:
+            getattr(os, "setxattr")(target, "system.posix_acl_access", acl)  # noqa: B009
+        except OSError as error:
+            self.skipTest(f"this file system takes no ACL: {error}")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o660, "the mask did not show")
+
+        write_as_owner(target, b"NEW EXPORT")
+
+        self.assertEqual(target.read_bytes(), b"NEW EXPORT")
+        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
 
     @unittest.skipUnless(IS_ROOT, NEEDS_ROOT)
     def test_without_a_descriptor_another_accounts_sticky_folder_is_not_trusted(self):
