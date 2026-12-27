@@ -159,14 +159,15 @@
 .storyboard-node__note:focus-within :where(.note-editor, .note-editor__field, .note-editor__body),
 .storyboard-node__note:focus-within .note-editor__control {
   display: flex;
-  flex: 1 1 0;
+  flex: 1 1 auto;
   flex-direction: column;
   height: auto;
   min-height: 0;
 }
 
-.storyboard-node__note:focus-within .note-editor__control .cm-editor {
-  flex: 1 1 0;
+.storyboard-node__note:focus-within .note-editor__control .cm-editor,
+.storyboard-node__note:focus-within .note-editor__control .cm-scroller {
+  flex: 1 1 auto;
   height: auto;
   min-height: 0;
 }

@@ -125,7 +125,8 @@
 }
 
 .timeline-moment-button {
-  max-width: 160px;
+  /* Room for the example world's longest title; a longer one ends in an ellipsis (T-373). */
+  max-width: 200px;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -139,6 +140,11 @@
 
 /* Keep the authored title and its date on separate lines so the readable title cannot
    push the date out of a compact moment button. The full title remains its accessible name. */
+.timeline-moment-button .ui-button__label {
+  min-width: 0;
+  max-width: 100%;
+}
+
 .timeline-moment-copy {
   min-width: 0;
   max-width: 100%;
