@@ -23,6 +23,7 @@ export function AssistantComposer({
   onDraftChange,
   sending,
   unavailable,
+  locked = false,
   onSend,
   onCancel,
 }: {
@@ -36,6 +37,8 @@ export function AssistantComposer({
   onDraftChange: (value: string) => void;
   sending: boolean;
   unavailable: boolean;
+  /** No model to answer: veiled and without input (T-288). */
+  locked?: boolean;
   onSend: () => void;
   onCancel: () => void;
 }) {
@@ -52,7 +55,7 @@ export function AssistantComposer({
 
   return (
     // In the compact sheet a plain footer would be the page's contentinfo (T-452).
-    <footer role="presentation">
+    <footer role="presentation" className={locked ? "material-veiled" : undefined} inert={locked}>
       {!!chapters.length && (
         <div className="assistant-chapter-picker">
           <Button

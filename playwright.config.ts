@@ -20,6 +20,8 @@ const singleViewportSpecs = [
   // world list and one bar; no viewport changes what is sent or kept. The narrow layouts of
   // the world list are covered by world-gate-responsive.spec.ts.
   "**/example-world-preview.spec.ts",
+  // Sets its own two viewports and both schemes (T-288).
+  "**/assistant-no-model.spec.ts",
   // The helper that seeds saved versions, checked by one request (T-561): no page is looked at.
   "**/example-world-history.spec.ts",
   // The cleanup of the shared world fixture (T-561): what the server still has after a test does

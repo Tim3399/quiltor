@@ -11,6 +11,7 @@ import type { AssistantReply } from "./model";
 // The product's hosted server offers the in-browser engine alone; this browser has no WebGPU
 // unless a test says so (the probe is read once per render).
 const gpu = vi.hoisted(() => ({ present: false }));
+const model = vi.hoisted(() => ({ missing: false }));
 vi.mock("./engines/registry", () => ({
   clientEngineSlots: (instance: { clientAi?: boolean } | null) =>
     instance?.clientAi === true
@@ -19,6 +20,7 @@ vi.mock("./engines/registry", () => ({
             executor: { execute: vi.fn() },
             wire: () => ({ kind: "webllm" }),
             Panel: () => <button type="button">Modell herunterladen</button>,
+            unready: { subscribe: () => () => {}, get: () => model.missing },
           },
         }
       : {},
@@ -31,7 +33,10 @@ vi.mock("./engines/webllm/gpuPage", async (original) => {
   const page = await original<typeof import("./engines/webllm/gpuPage")>();
   return { ...page, gpuOccasion: vi.fn(page.gpuOccasion) };
 });
-afterEach(() => forgetGpuPage());
+afterEach(() => {
+  forgetGpuPage();
+  model.missing = false;
+});
 
 const COMPOSER = "Figur anlegen, Beziehung ändern, Timeline prüfen …";
 const NO_WEBGPU =
@@ -53,7 +58,9 @@ function renderDrawer({
   first = multiUser ? HOSTED : { ...HOSTED, multiUser: false, assistantInstall: true },
   open = true,
   entries = [],
+  status = ONLINE,
 }: {
+  status?: typeof ONLINE;
   entries?: AssistantEntry[];
   open?: boolean;
   stored?: string;
@@ -71,7 +78,7 @@ function renderDrawer({
   vi.spyOn(preferences, "set").mockImplementation((key, value) => {
     store.set(key, value);
   });
-  vi.mocked(api.status).mockResolvedValue(ONLINE as Awaited<ReturnType<typeof api.status>>);
+  vi.mocked(api.status).mockResolvedValue(status as Awaited<ReturnType<typeof api.status>>);
   const tree = (value: InstanceCapabilities | null, shown = open) => (
     <I18nProvider>
       <CapabilitiesProvider value={value} user={{ serverAi }}>
@@ -225,5 +232,49 @@ describe("opening the assistant asks whether a missing GPU is back (T-448)", () 
     expect(gpuOccasion).not.toHaveBeenCalled();
     show();
     expect(gpuOccasion).toHaveBeenCalledTimes(1);
+  });
+});
+
+// T-288: without anything that could answer, only the next step is there to use.
+describe("assistant without a usable model", () => {
+  const veiled = () =>
+    [".assistant-world-update", ".assistant-messages", ".assistant-drawer footer"].map((selector) =>
+      document.querySelector(selector)?.hasAttribute("inert"),
+    );
+  const nextStep = () => screen.findByRole("group", { name: "Nächster Schritt" });
+
+  it("veils the conversation while the browser model is not on this device", async () => {
+    model.missing = true;
+    renderDrawer({ stored: "webllm", webgpu: true });
+    const note = await nextStep();
+    await waitFor(() => expect(note).toHaveFocus());
+    expect(note).toContainElement(screen.getByRole("button", { name: "Modell herunterladen" }));
+    expect(veiled()).toEqual([true, true, true]);
+    expect(note.closest("[inert]")).toBeNull();
+  });
+
+  it("veils it while the server has no local model", async () => {
+    renderDrawer({
+      multiUser: false,
+      status: { ...ONLINE, available: false, installed: false, reason: "Kein Modell." },
+    });
+    const note = await nextStep();
+    await waitFor(() => expect(note).toHaveFocus());
+    expect(note).toHaveTextContent("Kein Modell.");
+    expect(veiled()).toEqual([true, true, true]);
+  });
+
+  it("veils it where no AI is available at all", async () => {
+    renderDrawer({ serverAi: false });
+    const note = await nextStep();
+    await waitFor(() => expect(note).toHaveTextContent(NO_WEBGPU));
+    expect(veiled()).toEqual([true, true, true]);
+  });
+
+  it("leaves everything usable with a model", async () => {
+    renderDrawer({ stored: "webllm", webgpu: true });
+    expect(await screen.findByPlaceholderText(COMPOSER)).toBeEnabled();
+    expect(screen.queryByRole("group", { name: "Nächster Schritt" })).toBeNull();
+    expect(veiled()).toEqual([false, false, false]);
   });
 });
