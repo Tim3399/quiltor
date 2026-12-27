@@ -203,6 +203,9 @@ export function AssistantDrawer({
     }
   }
 
+  // Its owner closes it: the list stands outside the veiled area and would still take a choice.
+  if (locked && chapterPickerOpen) setChapterPickerOpen(false);
+
   const openChapterPicker = () => {
     setChapterPickerOpen(true);
     chapterPickerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
