@@ -39,8 +39,11 @@ const store = createModelStore(
 );
 const executor = createWebllmExecutor(store, { grammar: true });
 
-/** The in-browser engine, registered when the server reports instance.clientAi. */
-export const WEBLLM_SLOT: ClientEngineSlot = {
+/**
+ * The in-browser engine, registered when the server reports instance.clientAi. It has a model on
+ * this device, so it must say everything a slot can (F-676s6-3).
+ */
+export const WEBLLM_SLOT: Required<ClientEngineSlot> = {
   executor,
   resumeExecutor: createResumeExecutor(executor, guard),
   wire: () => ({ kind: "webllm", grammar: true, model: MODEL_ID }),
