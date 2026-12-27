@@ -414,14 +414,20 @@ function PlacesWorkspaceInner({
       : null,
     { on: "window" },
   );
+  const toggleAdjusting = (map: FigureNode) =>
+    setAdjustingId((current) => (current === map.id ? undefined : map.id));
   const patchSelected = (patch: Partial<FigureNode>) => {
     if (selected) patchPlace(selected.id, patch);
   };
-  const patchScale = (patch: Partial<{ unitsPer100px: number; unitLabel: string }>) =>
-    changeState((current) => ({
-      ...current,
-      mapScale: { unitsPer100px: 1, unitLabel: t("unitsDefault"), ...current.mapScale, ...patch },
-    }));
+  /** A scale with a new part; one that has none yet starts at one of the default unit. */
+  const rescaled = (scale: MapScale | undefined, patch: Partial<MapScale>): MapScale => ({
+    unitsPer100px: 1,
+    unitLabel: t("unitsDefault"),
+    ...scale,
+    ...patch,
+  });
+  const patchScale = (patch: Partial<MapScale>) =>
+    changeState((current) => ({ ...current, mapScale: rescaled(current.mapScale, patch) }));
   // The unit the stretch's length is typed in: whatever the target already reads in.
   const calibrationUnit = (target: CalibrationTarget) => {
     const scale =
@@ -566,10 +572,7 @@ function PlacesWorkspaceInner({
                     (node) => isPlace(node) && node.parentPlaceId === activeMap.id,
                   ).length,
                   gridVisible: canvas.snapToGrid,
-                  onToggleAdjusting: () =>
-                    setAdjustingId((current) =>
-                      current === activeMap.id ? undefined : activeMap.id,
-                    ),
+                  onToggleAdjusting: () => toggleAdjusting(activeMap),
                   onCrop: (next) => cropMap(activeMap, next),
                   onToggleLock: () => toggleMapLock(activeMap),
                   onCollapse: () => collapseMap(activeMap),
@@ -578,13 +581,7 @@ function PlacesWorkspaceInner({
                   onCalibrate: () => startCalibration({ kind: "map", id: activeMap.id }),
                   onScale: (patch) => {
                     setRescaleHint((hint) => (hint?.id === activeMap.id ? null : hint));
-                    patchPlace(activeMap.id, {
-                      mapScale: {
-                        unitsPer100px: activeMap.mapScale?.unitsPer100px ?? 1,
-                        unitLabel: activeMap.mapScale?.unitLabel ?? t("unitsDefault"),
-                        ...patch,
-                      },
-                    });
+                    patchPlace(activeMap.id, { mapScale: rescaled(activeMap.mapScale, patch) });
                   },
                 }
               : undefined
@@ -602,11 +599,7 @@ function PlacesWorkspaceInner({
                   selectedMap.mapScale ?? levelScale,
                   locale,
                 )}
-                onToggleAdjusting={() =>
-                  setAdjustingId((current) =>
-                    current === selectedMap.id ? undefined : selectedMap.id,
-                  )
-                }
+                onToggleAdjusting={() => toggleAdjusting(selectedMap)}
                 onCrop={(next) => cropMap(selectedMap, next)}
                 onToggleLock={() => toggleMapLock(selectedMap)}
                 onCollapse={() => collapseMap(selectedMap)}
@@ -614,13 +607,7 @@ function PlacesWorkspaceInner({
                 onEnter={() => openLevel(selectedMap)}
                 scale={selectedMap.mapScale}
                 onScale={(patch) =>
-                  patchPlace(selectedMap.id, {
-                    mapScale: {
-                      unitsPer100px: selectedMap.mapScale?.unitsPer100px ?? 1,
-                      unitLabel: selectedMap.mapScale?.unitLabel ?? t("unitsDefault"),
-                      ...patch,
-                    },
-                  })
+                  patchPlace(selectedMap.id, { mapScale: rescaled(selectedMap.mapScale, patch) })
                 }
               />
             ) : null
