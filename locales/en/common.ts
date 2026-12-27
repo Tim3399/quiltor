@@ -35,6 +35,7 @@ export const common = {
   errorServerStorageLow:
     "Nothing new can be added on this server right now because it is short of storage. You can go on editing and saving your worlds. Try again later.",
   errorPdfRenderBusy: "Too many book PDFs are being made right now. Try again in a minute.",
+  errorHistoryComparisonBusy: "Other comparisons are still running. Try again in a moment.",
   errorBackupPreviewFailed: "The backup could not be opened for preview. It may be damaged.",
   errorBackupContentIntegrity:
     "This version is damaged and cannot be restored. Your current state is unchanged.",

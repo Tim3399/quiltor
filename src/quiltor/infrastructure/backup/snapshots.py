@@ -21,7 +21,6 @@ adding it is a format bump handled at read time.
 from __future__ import annotations
 
 import contextlib
-import difflib
 import hashlib
 import json
 import os
@@ -32,7 +31,7 @@ import tempfile
 import threading
 import zlib
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable
 from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PureWindowsPath
@@ -80,6 +79,11 @@ from quiltor.application.observability import StructuredLogger
 from quiltor.application.place_maps import KeptCopyUnreadable
 from quiltor.application.server_time import wire_time
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
+from quiltor.infrastructure.backup.comparison import (
+    LineComparison,
+    TooMuchWork,
+    WordComparison,
+)
 from quiltor.infrastructure.persistence import map_image_keepers
 from quiltor.infrastructure.persistence.installing import install_world
 from quiltor.infrastructure.persistence.mirror import is_remembered
@@ -137,7 +141,6 @@ def message_kind(message: str) -> SnapshotKind:
 
 # Word-diff tokens: runs of non-space, single newlines, and runs of blanks kept
 # separate so rewrapping a paragraph does not read as every word having changed.
-_TOKEN_RE = re.compile(r"\S+|\n|[^\S\n]+")
 
 # Historical extension data is read from an untrusted snapshot database. Bound a
 # single value to the maximum size of its already-validated database blob before
@@ -390,49 +393,8 @@ def _describe_changes(changes: list[str]) -> str | None:
     return ", ".join(parts) + " edited"
 
 
-def _tokenize(text: str) -> list[str]:
-    return _TOKEN_RE.findall(text)
-
-
-def _word_diff(old: str, new: str) -> list[str]:
-    """One text with removals as [-this-] and additions as {+that+}, inline.
-    The History dialog parses exactly these markers (markWords() in
-    packages/client/src/modules/history/HistoryDialog.tsx), so the shape is a contract."""
-    old_tokens = _tokenize(old)
-    new_tokens = _tokenize(new)
-    matcher = difflib.SequenceMatcher(None, old_tokens, new_tokens, autojunk=False)
-    out: list[str] = []
-    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
-        if tag in ("delete", "replace"):
-            out.append("[-" + "".join(old_tokens[i1:i2]) + "-]")
-        if tag in ("insert", "replace"):
-            out.append("{+" + "".join(new_tokens[j1:j2]) + "+}")
-        if tag == "equal":
-            out.append("".join(old_tokens[i1:i2]))
-    # Markers must not straddle a line break, or a single changed paragraph would
-    # swallow every following line into one unreadable block.
-    return "".join(out).replace("\n", "\n\x00").split("\x00")
-
-
-def _hunks(lines: list[str], interesting: Iterable[int], context: int) -> list[str]:
-    """Group changed lines into @@-separated hunks with `context` lines around
-    each, matching what unified diffs look like to the History dialog's parser."""
-    marked = sorted(set(interesting))
-    if not marked:
-        return []
-    keep: set[int] = set()
-    for index in marked:
-        keep.update(range(max(0, index - context), min(len(lines), index + context + 1)))
-    out: list[str] = []
-    previous = None
-    for index in sorted(keep):
-        if previous is None or index != previous + 1:
-            out.append("@@")
-        out.append(lines[index])
-        previous = index
-    return out
-
-
+#: Path, old text and new text of a file to the lines of its comparison.
+_Compare = Callable[[str, str, str], list[str]]
 _CHAPTER_STATE_CACHE_SIZE = 4096
 
 
@@ -1194,7 +1156,19 @@ class SnapshotStore:
     def render_diff(
         self, ctx: HistoryContext, inputs: DiffInputs, word_diff: bool = True
     ) -> dict[str, Any]:
-        """The comparison of `inputs`. Needs no lock: it reads blobs only."""
+        """The comparison of `inputs`. Needs no lock: it reads blobs only. Texts too long to be
+        compared by words are compared by lines, and `mode` says so (T-692)."""
+        diff = None
+        if word_diff:
+            words = WordComparison()
+            with contextlib.suppress(TooMuchWork):
+                diff = self._rendered(ctx, inputs, lambda _path, old, new: words(old, new))
+        mode = "line" if diff is None else "word"
+        if diff is None:
+            diff = self._rendered(ctx, inputs, LineComparison())
+        return {"ok": True, "diff": diff, "newFiles": [], "mode": mode}
+
+    def _rendered(self, ctx: HistoryContext, inputs: DiffInputs, compare: _Compare) -> str:
         chunks = []
         for file in inputs.files:
             old_bytes = self._read_blob(ctx, file.old) if file.old else b""
@@ -1202,41 +1176,21 @@ class SnapshotStore:
             if new_bytes is None:
                 new_bytes = self._read_blob(ctx, file.new) if file.new else b""
             if old_bytes != new_bytes:
-                chunks.append(self._render(file.path, old_bytes, new_bytes, word_diff))
-        return {
-            "ok": True,
-            "diff": "\n".join(chunk for chunk in chunks if chunk),
-            "newFiles": [],
-            "mode": "word" if word_diff else "line",
-        }
+                chunks.append(self._render(file.path, old_bytes, new_bytes, compare))
+        return "\n".join(chunk for chunk in chunks if chunk)
 
     def diff(
         self, ctx: HistoryContext, ref: str, text_only: bool = True, word_diff: bool = True
     ) -> dict[str, Any]:
         return self.render_diff(ctx, self.diff_inputs(ctx, ref, text_only), word_diff)
 
-    def _render(self, path: str, old_bytes: bytes, new_bytes: bytes, word_diff: bool) -> str:
+    def _render(self, path: str, old_bytes: bytes, new_bytes: bytes, compare: _Compare) -> str:
         header = f"diff --git a/{path} b/{path}"
         try:
             old, new = old_bytes.decode("utf-8"), new_bytes.decode("utf-8")
         except UnicodeDecodeError:
             return f"{header}\nBinary files a/{path} and b/{path} differ"
-        if word_diff:
-            lines = _word_diff(old, new)
-            marked = [i for i, line in enumerate(lines) if "[-" in line or "{+" in line]
-            body = _hunks(lines, marked, context=1)
-        else:
-            body = [
-                line.rstrip("\n")
-                for line in difflib.unified_diff(
-                    old.splitlines(),
-                    new.splitlines(),
-                    lineterm="",
-                    n=3,
-                    fromfile=f"a/{path}",
-                    tofile=f"b/{path}",
-                )
-            ]
+        body = compare(path, old, new)
         return "\n".join([header, *body]) if body else ""
 
     def gather(

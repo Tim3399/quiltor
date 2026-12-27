@@ -39,6 +39,8 @@ export const common = {
     "Auf diesem Server kann gerade nichts Neues angelegt werden, weil der Speicherplatz knapp ist. Deine Welten kannst du weiter bearbeiten und speichern. Versuche es später noch einmal.",
   errorPdfRenderBusy:
     "Gerade entstehen zu viele Buch-PDFs. Versuche es in einer Minute noch einmal.",
+  errorHistoryComparisonBusy:
+    "Gerade laufen noch andere Vergleiche. Versuche es gleich noch einmal.",
   errorBackupPreviewFailed:
     "Die Sicherung konnte nicht für die Vorschau geöffnet werden. Sie wurde möglicherweise beschädigt.",
   errorBackupContentIntegrity:

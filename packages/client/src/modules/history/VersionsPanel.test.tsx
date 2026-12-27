@@ -87,6 +87,19 @@ describe("VersionsPanel", () => {
     expect(log).not.toHaveBeenCalled();
     expect(loadDiff).not.toHaveBeenCalled();
   });
+  it("says so when texts too long for words come back compared by line (T-692)", async () => {
+    const { loadDiff } = renderDialog();
+    loadDiff.mockResolvedValue({ ok: true, diff: chapterDiff, newFiles: [], mode: "line" });
+    const note = /^Für einen wortweisen Vergleich sind die Texte zu lang\./;
+    expect(await screen.findByText(note)).toBeVisible();
+    expect(screen.getByText("+1 / -1 Zeilen")).toBeVisible();
+
+    // Asked for by line there is nothing to explain.
+    fireEvent.click(screen.getByRole("button", { name: "Wortweise" }));
+    expect(await screen.findByText("+1 / -1 Zeilen")).toBeVisible();
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+  });
+
   it("selects history states and keeps comparison toggles semantic", async () => {
     const { loadDiff } = renderDialog();
     const states = screen.getByRole("navigation", { name: "Stände" });
