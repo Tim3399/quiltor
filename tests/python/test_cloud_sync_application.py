@@ -826,14 +826,14 @@ class CloudSyncApplicationTest(unittest.TestCase):
         seen: list[dict[str, int]] = []
         original_append = history._append_entry
 
-        def fail_remote_append(ctx, entry):
+        def fail_remote_append(ctx, entry, parsed=None):
             if (
                 ctx.root == context_b.root
                 and entry["id"] == self.remote.sync_head(context_b, None)["snapshotId"]
             ):
                 seen.append(self.documents.revision_checkpoint(context_b.database))
                 raise OSError("append failed after the world was written")
-            original_append(ctx, entry)
+            original_append(ctx, entry, parsed)
 
         with (
             patch.object(history, "_append_entry", side_effect=fail_remote_append),
@@ -939,10 +939,10 @@ class CloudSyncApplicationTest(unittest.TestCase):
         before = self.documents.load("manuscript", context_b.database)
         original_append = history._append_entry
 
-        def fail_remote_append(ctx, entry):
+        def fail_remote_append(ctx, entry, parsed=None):
             if entry["id"] == self.remote.sync_head(context_b, None)["snapshotId"]:
                 raise OSError("append failed after active swap")
-            original_append(ctx, entry)
+            original_append(ctx, entry, parsed)
 
         with (
             patch.object(history, "_append_entry", side_effect=fail_remote_append),
@@ -978,10 +978,10 @@ class CloudSyncApplicationTest(unittest.TestCase):
         original_restore = history.restore
         active_root = context_b.root
 
-        def fail_remote_append(ctx, entry):
+        def fail_remote_append(ctx, entry, parsed=None):
             if ctx.root == active_root and entry["id"] == remote_id:
                 raise OSError("append failed after active swap")
-            original_append(ctx, entry)
+            original_append(ctx, entry, parsed)
 
         def fail_safety_rollback(ctx, entry, fetch=None, **options):
             if ctx.root == active_root and entry["id"] != remote_id:

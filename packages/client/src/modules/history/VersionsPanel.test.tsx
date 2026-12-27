@@ -176,6 +176,24 @@ describe("VersionsPanel", () => {
     expect(screen.getByRole("button", { name: /Anfang/ })).toBeVisible();
   });
 
+  it("keeps the comparison asked for last when an earlier one fails after it", async () => {
+    const { loadDiff } = renderDialog({ diff: chapterDiff });
+    await screen.findByRole("button", { name: /Anfang/ });
+
+    let fail!: (reason: Error) => void;
+    loadDiff.mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        fail = reject;
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Wortweise" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zeilenweise" }));
+    expect(await screen.findByRole("button", { name: /Anfang/ })).toBeVisible();
+
+    await act(async () => fail(new Error("zu spät")));
+    expect(screen.getByRole("button", { name: /Anfang/ })).toBeVisible();
+  });
+
   it("expands the segments of every newly loaded diff again", async () => {
     renderDialog({ diff: chapterDiff });
     const summary = await screen.findByRole("button", { name: /Anfang/ });

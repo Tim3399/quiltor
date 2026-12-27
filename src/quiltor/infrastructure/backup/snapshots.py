@@ -741,13 +741,22 @@ class SnapshotStore:
             retained_bytes += len(line)
         return found, retained_bytes
 
-    def _append_entry(self, ctx: BackupContext, entry: dict[str, Any]) -> None:
+    def _append_entry(
+        self,
+        ctx: BackupContext,
+        entry: dict[str, Any],
+        parsed: tuple[bytes, int] | None = None,
+    ) -> None:
         """Repair an interrupted final append before durably recording another entry."""
 
         path = self._index_path(ctx)
         with path.open("r+b" if path.exists() else "w+b") as index:
             payload = index.read()
-            _, retained_bytes = self._parse_index(ctx, payload)
+            # `parsed` spares parsing the index again, as long as nobody wrote to it since.
+            if parsed is not None and parsed[0] == payload:
+                retained_bytes = parsed[1]
+            else:
+                _, retained_bytes = self._parse_index(ctx, payload)
             index.seek(retained_bytes)
             index.truncate()
             if retained_bytes and payload[retained_bytes - 1 : retained_bytes] not in {
@@ -881,12 +890,17 @@ class SnapshotStore:
     # -------------------------------------------------------------- public API
 
     def status(
-        self, ctx: BackupContext, *, current: dict[str, bytes] | None = None
+        self,
+        ctx: BackupContext,
+        *,
+        known: tuple[dict[str, bytes], dict[str, Any] | None] | None = None,
     ) -> dict[str, Any]:
-        """What changed since the last version; `current` spares a second read of the world."""
-        if current is None:
-            current = self._collect(ctx)
-        previous = self._manifest_of(self._resolve(ctx, "HEAD"))
+        """What changed since the last version. `known` is the world and the last version as the
+        caller has just read them, so that neither is read twice."""
+        if known is None:
+            known = (self._collect(ctx), self._resolve(ctx, "HEAD"))
+        current, head = known
+        previous = self._manifest_of(head)
         changes = self._changes(current, previous)
         transfer = self._transfer_status(ctx)
         return {
@@ -920,7 +934,11 @@ class SnapshotStore:
         # After the check above, so that a damaged world is left as it is.
         if self._bring_over_mirrors(ctx):
             current = self._collect(ctx, verify=True)
-        previous_entry = self._resolve(ctx, "HEAD")
+        # The index is parsed once for the whole version (F-549s4-1).
+        index = self._index_path(ctx)
+        payload_before = index.read_bytes() if index.exists() else b""
+        earlier, retained_bytes = self._parse_index(ctx, payload_before)
+        previous_entry = earlier[-1] if earlier else None
         changes = self._changes(current, self._manifest_of(previous_entry))
         log: list[str] = []
         if not changes:
@@ -936,7 +954,7 @@ class SnapshotStore:
                 # history head: another tab may have moved it in between (T-167).
                 "created": False,
                 "log": log or ["Everything is already backed up."],
-                "status": self.status(ctx, current=current),
+                "status": self.status(ctx, known=(current, previous_entry)),
             }
             if warning is not None:
                 result["warnings"] = [warning]
@@ -968,7 +986,7 @@ class SnapshotStore:
         # identical content taken at different times stay distinct entries.
         entry["id"] = manifest_identifier(entry, FORMAT_VERSION)
         entry = validate_manifest(entry, expected_world=ctx.root.name).document
-        self._append_entry(ctx, entry)
+        self._append_entry(ctx, entry, (payload_before, retained_bytes))
         try:
             self._append_label(ctx, entry["id"], kind)
         except OSError as error:
@@ -989,7 +1007,7 @@ class SnapshotStore:
             "ok": True,
             "created": True,
             "log": log,
-            "status": self.status(ctx, current=current),
+            "status": self.status(ctx, known=(current, entry)),
         }
         if push and warning is not None:
             result["warnings"] = [warning]
