@@ -75,6 +75,11 @@ test("the backup dialog copies the path and keeps focus and caret", async ({ pag
   await page.getByRole("menuitem", { name: "Versionen & Sicherungen", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Versionen & Sicherungen", exact: true });
   await dialog.getByRole("tab", { name: "Automatische Sicherungen", exact: true }).click();
+  // The path and its button stand in a section that is closed at first. Opened by keyboard: a
+  // click would drop the selection this test is about.
+  const storage = dialog.locator("summary", { hasText: "Speicherort der Sicherungen" });
+  await storage.focus();
+  await page.keyboard.press("Enter");
   const button = dialog.getByRole("button", { name: "Pfad kopieren" });
   await button.focus();
   const before = await selectionInEditor(page);
