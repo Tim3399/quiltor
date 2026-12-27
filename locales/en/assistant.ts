@@ -231,9 +231,11 @@ export const assistant = {
   extractionResumeHint:
     "“Continue from part {part}” keeps what was read before it. If the chapters, the world, the AI or the language have changed, the AI starts from the beginning, as it does after an update or after 7 days.",
   extractionResumeStale:
-    "While the AI was reading, something in the manuscript, the world or the storyboard was changed. The new result no longer fits, so the earlier suggestions are back.",
-  extractionResumeFewer:
-    "This run did not finish and brought fewer suggestions than the one before. That is why the earlier suggestions are back.",
+    "While the AI was reading, something in the manuscript, the world or the storyboard was changed. The new result no longer fits, so the earlier proposals are back.",
+  extractionResumeStaleEmpty:
+    "While the AI was reading, something in the manuscript, the world or the storyboard was changed. The new result no longer fits.",
+  extractionStandsBelow:
+    "New run. The earlier proposals are above, unchanged. If one is in both lists, applying it once is enough.",
   extractionReasonTimeout: "the AI took too long",
   extractionReasonValidation: "the answer could not be read",
   extractionReasonEngine: "the AI could not be reached",
