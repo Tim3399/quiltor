@@ -15,12 +15,16 @@ export function gardenOf(manuscript: Manuscript, today: string) {
   const awake =
     manuscript.writingDays?.[today] !== undefined ||
     [...counted].some((day) => daysThrough(day, today) <= AWAKE_DAYS);
+  const minimum = minimumOn(manuscript, today);
+  const grewToday = counted.has(today);
   return {
     grown: counted.size,
     resting: counted.size > 0 && !awake,
     wordsToday: wordsWrittenOn(manuscript, today),
-    minimum: minimumOn(manuscript, today),
-    grewToday: counted.has(today),
+    minimum,
+    // What was cut today has to be written again first.
+    wordsLeft: grewToday ? 0 : minimum - (manuscript.writingDays?.[today] ?? 0),
+    grewToday,
   };
 }
 

@@ -149,6 +149,20 @@ describe("a clock that goes back", () => {
   });
 });
 
+describe("the words left today", () => {
+  const left = (manuscript: Manuscript) => gardenOf(manuscript, TODAY).wordsLeft;
+
+  it("counts what was cut today, and is nothing once the day counts", () => {
+    expect(left(book({ "2026-01-09": 500 }))).toBe(100);
+    expect(left(book({ [TODAY]: -200 }))).toBe(300);
+    expect(left(book({ [TODAY]: 99 }))).toBe(1);
+    expect(left(book({ [TODAY]: 100 }))).toBe(0);
+    expect(left(book({ [TODAY]: 40 }, { minimums: [{ from: TODAY, words: 50 }] }))).toBe(10);
+    // Has counted, though most of it was cut again.
+    expect(left(write(write(book({}), 120), -90))).toBe(0);
+  });
+});
+
 describe("rest", () => {
   it("begins on the third day after the last counted one", () => {
     const manuscript = book({ "2026-01-01": 100 });
@@ -168,6 +182,7 @@ describe("rest", () => {
       resting: false,
       wordsToday: 0,
       minimum: 100,
+      wordsLeft: 150,
       grewToday: false,
     });
   });
