@@ -26,7 +26,7 @@ from quiltor.application.worlds import WorldSummary
 from quiltor.application.worlds.errors import WorldRequestClaimed
 from quiltor.domain.manuscript.tree import flatten_tree, validate_tree
 from quiltor.domain.text_offsets import utf16_length
-from quiltor.domain.white_space import trimmed_name
+from quiltor.domain.white_space import trimmed_name, word_count
 from quiltor.infrastructure.importing.docx import parse_docx, parse_docx_units
 from quiltor.infrastructure.importing.text_formats import parse_markdown_units, parse_text_units
 from quiltor.infrastructure.persistence.sqlite import (
@@ -433,10 +433,10 @@ def _public_preview(file_name, digest, parsed, title, chapters):
     imported_words = 0
     imported_paragraphs = 0
     for chapter in chapters:
-        imported_words += _word_count(chapter["body"])
+        imported_words += word_count(chapter["body"])
         imported_paragraphs += chapter["_paragraphs"]
         if chapter["_representedHeading"]:
-            imported_words += _word_count(chapter["title"])
+            imported_words += word_count(chapter["title"])
             imported_paragraphs += 1
     return {
         "format": "docx",
@@ -589,10 +589,10 @@ def _public_preview_v2(file_name, digest, parsed, title, chapters):
     imported_words = 0
     imported_paragraphs = 0
     for chapter in chapters:
-        imported_words += _word_count(chapter["body"])
+        imported_words += word_count(chapter["body"])
         imported_paragraphs += chapter["_paragraphs"]
         if chapter["_representedHeading"]:
-            imported_words += _word_count(chapter["title"])
+            imported_words += word_count(chapter["title"])
             imported_paragraphs += 1
     return {
         "format": parsed.format,
@@ -728,12 +728,6 @@ def _canonical_marks(marks: list[dict]) -> list[dict]:
 def _fingerprint(value: dict) -> str:
     canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def _word_count(value: str) -> int:
-    import re
-
-    return len(re.findall(r"\w+", value, re.UNICODE))
 
 
 __all__ = ["SQLiteManuscriptImportRepository"]

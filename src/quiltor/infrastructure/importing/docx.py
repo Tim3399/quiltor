@@ -19,7 +19,7 @@ from quiltor.application.manuscript_import import (
     UnsupportedManuscriptContent,
 )
 from quiltor.domain.text_offsets import utf16_length
-from quiltor.domain.white_space import trimmed_name
+from quiltor.domain.white_space import trimmed_name, word_count
 from quiltor.infrastructure.importing.archive_members import safe_member
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -32,7 +32,6 @@ MAX_TEXT_CHARS = 10_000_000
 MAX_XML_NODES = 500_000
 MAX_XML_DEPTH = 128
 _FALSE = {"0", "false", "off", "no"}
-_WORD = re.compile(r"\w+", re.UNICODE)
 
 
 def parse_docx(file_name: str, payload: bytes) -> ParsedManuscript:
@@ -54,7 +53,7 @@ def parse_docx_units(file_name: str, payload: bytes) -> ParsedUnitManuscript:
         format="docx",
         title=title,
         units=units,
-        source_words=sum(_word_count(unit.text) for unit in units),
+        source_words=sum(word_count(unit.text) for unit in units),
         source_paragraphs=len(units),
         warnings=tuple(
             {"code": code, "count": count} for code, count in sorted(warnings.items()) if count
@@ -385,7 +384,7 @@ def _parse_document(
     package_title: str,
 ) -> ParsedManuscript:
     parsed, title = _paragraph_units(file_name, root, styles, warnings, package_title)
-    source_words = sum(_word_count(text) for text, _marks, _heading in parsed)
+    source_words = sum(word_count(text) for text, _marks, _heading in parsed)
     chapters: list[ImportChapter] = []
     current_title = title
     current_heading = ""
@@ -622,10 +621,6 @@ def _canonical_marks(marks: list[dict]) -> list[dict]:
             else:
                 merged.append(dict(mark))
     return sorted(merged, key=lambda mark: (mark["from"], mark["to"], mark["kind"]))
-
-
-def _word_count(value: str) -> int:
-    return len(_WORD.findall(value))
 
 
 __all__ = ["parse_docx", "parse_docx_units"]

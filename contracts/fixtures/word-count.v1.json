@@ -1,0 +1,66 @@
+{
+  "contract": "quiltor.word-count",
+  "version": 1,
+  "vectors": [
+    {
+      "name": "an empty text",
+      "text": "",
+      "words": 0
+    },
+    {
+      "name": "white space only",
+      "text": " \t\n ",
+      "words": 0
+    },
+    {
+      "name": "plain words",
+      "text": "Der Hafen lag still.",
+      "words": 4
+    },
+    {
+      "name": "a non-breaking space parts words",
+      "text": "z.\u00a0B. heute",
+      "words": 3
+    },
+    {
+      "name": "a narrow non-breaking space parts words",
+      "text": "10\u202f000 Schiffe",
+      "words": 3
+    },
+    {
+      "name": "a soft hyphen does not",
+      "text": "Hafen\u00admeister",
+      "words": 1
+    },
+    {
+      "name": "a dash between spaces counts",
+      "text": "Anna \u2013 und Ben",
+      "words": 4
+    },
+    {
+      "name": "a dash without spaces joins",
+      "text": "Anna\u2014und Ben",
+      "words": 2
+    },
+    {
+      "name": "punctuation inside a word joins",
+      "text": "geht's E-Mail 3,50",
+      "words": 3
+    },
+    {
+      "name": "line and paragraph breaks part words",
+      "text": "eins\r\nzwei\u2028drei\u2029vier",
+      "words": 4
+    },
+    {
+      "name": "the byte order mark parts words",
+      "text": "a\ufeffb",
+      "words": 2
+    },
+    {
+      "name": "U+0085 is no white space here",
+      "text": "c\u0085d",
+      "words": 1
+    }
+  ]
+}

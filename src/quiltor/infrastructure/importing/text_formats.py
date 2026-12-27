@@ -12,7 +12,7 @@ from quiltor.application.manuscript_import import (
     UnsupportedManuscriptContent,
 )
 from quiltor.domain.text_offsets import utf16_length
-from quiltor.domain.white_space import trimmed_name
+from quiltor.domain.white_space import trimmed_name, word_count
 
 MAX_PARAGRAPHS = 100_000
 MAX_TEXT_CHARS = 10_000_000
@@ -20,7 +20,6 @@ MAX_MARKDOWN_TOKENS = 300_000
 MAX_MARKDOWN_SOURCE_CHARS = 2_000_000
 MAX_MARKDOWN_DEPTH = 64
 SCENE_BREAK = "* * *"
-_WORD = re.compile(r"\w+", re.UNICODE)
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
 
@@ -192,7 +191,7 @@ def _result(format_name, file_name, units, warnings):
         format=format_name,
         title=title,
         units=units,
-        source_words=sum(len(_WORD.findall(unit.text)) for unit in units),
+        source_words=sum(word_count(unit.text) for unit in units),
         source_paragraphs=len(units),
         warnings=warnings,
     )
