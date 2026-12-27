@@ -23,7 +23,6 @@ function flowNode(id: string, x: number, extra: Partial<FigureFlowNode> = {}): F
       figure: { id, x, y: 0, name: id, type: "person" },
       deceased: false,
       guests: EMPTY,
-      zoomTier: "detail",
     },
     ...extra,
   };
@@ -135,6 +134,24 @@ describe("figure board performance", () => {
     // Not even the board renders: the zoom inside a tier is no React state (T-372).
     expect(result.current).toBe(before);
     expect(result.current.zoomTier).toBe("overview");
+  });
+
+  it("keeps the cards, their measured size and their selection when the zoom tier changes", () => {
+    const { result } = renderFigureCanvas();
+    act(() =>
+      result.current.onNodesChange([
+        { id: "a", type: "dimensions", dimensions: { width: 200, height: 96 } },
+        { id: "a", type: "select", selected: true },
+      ]),
+    );
+    const before = result.current.nodes;
+
+    act(() => result.current.onMove({ x: 0, y: 0, zoom: 0.5 }));
+
+    expect(result.current.zoomTier).toBe("compact");
+    // The same nodes: one without its size makes React Flow take down its edges (T-393).
+    expect(result.current.nodes).toBe(before);
+    expect(before[0]).toMatchObject({ measured: { width: 200, height: 96 }, selected: true });
   });
 
   it("sizes the cards by the tier they show when the view opens just under a tier boundary", () => {
