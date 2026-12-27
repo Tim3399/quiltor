@@ -14,9 +14,10 @@ import threading
 import time
 from collections.abc import Callable, Generator
 
-#: How long a refused account counts as waiting, and a finished render as "just had". Longer
-#: than the Retry-After of the refusal, so a client that follows it keeps its turn.
-WAITING_SECONDS = 60.0
+#: How long a refused account counts as waiting, and a finished render as "just had". One render
+#: at most (80 s, the renderer's limit) plus the minute the refusal's text tells the author to
+#: wait, so whoever follows it still has the turn (F-N2s2-1).
+WAITING_SECONDS = 80.0 + 60.0
 
 
 class RenderSlots:

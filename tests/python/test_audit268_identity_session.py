@@ -24,6 +24,7 @@ from quiltor.infrastructure.identity.runtime import (
     ROLE_REFRESH_PAUSE_SECONDS,
 )
 from quiltor.infrastructure.pdf import unavailable
+from quiltor.infrastructure.pdf.node_chromium import RENDER_TIMEOUT_SECONDS
 from tests.python.logged_requests import logged_requests
 from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
 
@@ -669,6 +670,38 @@ class RenderTurnTests(unittest.TestCase):
         now[0] += WAITING_SECONDS
         with slots.taking("anna", 1) as later:
             self.assertTrue(later)
+
+    def test_who_comes_back_after_the_minute_of_the_message_still_has_the_turn(self) -> None:
+        now = [0.0]
+        slots = RenderSlots(clock=lambda: now[0])
+
+        def take(owner: str) -> bool:
+            with slots.taking(owner, 1) as taken:
+                return taken
+
+        with slots.taking("anna", 1):
+            self.assertFalse(take("bert"))
+        for _ in range(15):  # anna keeps asking for 75 seconds
+            now[0] += 5
+            self.assertFalse(take("anna"), f"after {now[0]:.0f} s")
+        self.assertTrue(take("bert"))
+        self.assertGreaterEqual(WAITING_SECONDS, RENDER_TIMEOUT_SECONDS + 60)
+
+    def test_two_accounts_taking_turns_do_not_keep_a_waiting_one_out(self) -> None:
+        now = [0.0]
+        slots = RenderSlots(clock=lambda: now[0])
+
+        def take(owner: str) -> bool:
+            with slots.taking(owner, 1) as taken:
+                return taken
+
+        with slots.taking("anna", 1):
+            self.assertFalse(take("bert"))
+        self.assertTrue(take("carl"), "carl has had no turn yet")
+        for owner in ("anna", "carl", "anna", "carl"):
+            now[0] += 15
+            self.assertFalse(take(owner), f"{owner} after {now[0]:.0f} s")
+        self.assertTrue(take("bert"))
 
 
 if __name__ == "__main__":
