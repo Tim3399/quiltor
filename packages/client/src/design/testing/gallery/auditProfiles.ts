@@ -34,7 +34,12 @@ export const designAuditProfiles = {
   },
   Alert: {
     priority: "P1",
-    coverage: { default: ["Tones"], feedbackTones: ["Tones"], longContent: ["LongContent"] },
+    coverage: {
+      default: ["Tones"],
+      feedbackTones: ["Tones"],
+      longContent: ["LongContent"],
+      disabled: ["AboveVeiledArea"],
+    },
   },
   Button: {
     priority: "P0",
@@ -80,6 +85,10 @@ export const designAuditProfiles = {
       variants: ["HoldToConfirm"],
       keyboard: ["Default", "HoldToConfirm"],
     },
+  },
+  DetailPanel: {
+    priority: "P1",
+    coverage: { default: ["Delete"], disabled: ["DeleteBlocked"] },
   },
   Dialog: {
     priority: "P0",

@@ -41,6 +41,7 @@ export const writing = {
   grammarExternalOptInRequired: "An external grammar service is configured but not enabled.",
   grammarIssueCount: "{count} issues found.",
   grammarReady: "No open grammar issues.",
+  grammarPending: "Check pending",
   writingAttribution: "Sources and licenses",
   writingDataMissing: "Language data is not installed.",
   writingDataInstall: "Install language data",

@@ -35,7 +35,7 @@ export interface WebllmRuntime {
   remove(): Promise<void>;
 }
 
-type WebllmAppConfig = {
+export type WebllmAppConfig = {
   model_list: Array<{ model_id: string; model: string; model_lib: string }>;
 };
 

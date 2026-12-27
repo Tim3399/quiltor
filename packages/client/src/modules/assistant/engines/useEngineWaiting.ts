@@ -1,6 +1,6 @@
 import { useCallback, useSyncExternalStore } from "react";
 import { useInstanceCapabilities } from "../../../shared/capabilities";
-import { clientEngineSlots } from "./registry";
+import { type ClientEngineSlot, clientEngineSlots } from "./registry";
 
 /**
  * Whether a job of this page waits for the GPU (T-433). Only a browser engine working a ticket
@@ -15,4 +15,14 @@ export function useEngineWaiting(): boolean {
     [waiting],
   );
   return useSyncExternalStore(subscribe, () => waiting?.get() ?? false);
+}
+
+/** Whether the chosen engine has no model to answer with (T-288). */
+export function useEngineUnready(slot: ClientEngineSlot | null): boolean {
+  const unready = slot?.unready;
+  const subscribe = useCallback(
+    (listener: () => void) => unready?.subscribe(listener) ?? (() => {}),
+    [unready],
+  );
+  return useSyncExternalStore(subscribe, () => unready?.get() ?? false);
 }

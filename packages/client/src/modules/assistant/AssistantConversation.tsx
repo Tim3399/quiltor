@@ -51,6 +51,7 @@ export function AssistantConversation({
   entries,
   sending,
   unsendable = false,
+  locked = false,
   jobWait = null,
   batchProgress,
   batchProgressId,
@@ -74,6 +75,8 @@ export function AssistantConversation({
   sending: boolean;
   /** Nothing can be sent here (T-585): what would send is disabled, and the panel says why. */
   unsendable?: boolean;
+  /** No model to answer: veiled and without input until the status above is dealt with (T-288). */
+  locked?: boolean;
   /** What the open job waits for beside its answer. */
   jobWait?: AssistantJobWait;
   batchProgress: AssistantBatchProgress | null;
@@ -98,7 +101,10 @@ export function AssistantConversation({
   const { t } = useI18n();
   const waiting = useEngineWaiting();
   return (
-    <div className="assistant-messages">
+    <div
+      className={locked ? "assistant-messages material-veiled" : "assistant-messages"}
+      inert={locked}
+    >
       {!entries.length && (
         <EmptyState
           className="assistant-empty"

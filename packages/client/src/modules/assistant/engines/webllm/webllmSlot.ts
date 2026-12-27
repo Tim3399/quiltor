@@ -44,4 +44,9 @@ export const WEBLLM_SLOT: ClientEngineSlot = {
     subscribe: (listener) => store.subscribe(listener),
     get: () => store.getState().phase === "waiting",
   },
+  // No model on this device: not downloaded, still downloading, or the load failed.
+  unready: {
+    subscribe: (listener) => store.subscribe(listener),
+    get: () => ["absent", "downloading", "error"].includes(store.getState().phase),
+  },
 };

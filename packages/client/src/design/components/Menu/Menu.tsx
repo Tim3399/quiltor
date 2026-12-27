@@ -250,6 +250,7 @@ export function MenuSubmenu({ label, children, icon, disabled = false }: MenuSub
         label={label}
         desktopRole="presentation"
         placement="inline-end"
+        compactBack
       >
         <Menu
           id={menuId}

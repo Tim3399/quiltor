@@ -12,6 +12,7 @@ import { AssistantProposalEditor } from "./AssistantProposalEditor";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels, useEngineLabelsKnown } from "./engines/useEngineLabels";
+import { useEngineUnready } from "./engines/useEngineWaiting";
 import { gpuOccasion } from "./engines/webllm/gpuPage";
 import type { AssistantProposal } from "./model";
 import type { AssistantProposalApplyResult } from "./proposals";
@@ -100,6 +101,30 @@ export function AssistantDrawer({
     onBeforeSend,
     t,
   });
+
+  // Without anything that could answer, the area below the status is veiled and takes no
+  // input; the status above says what to do next (T-288). A running job keeps everything.
+  const unready = useEngineUnready(engineChoice.slot);
+  const locked =
+    !sending &&
+    (unready ||
+      (engineChoice.engine === "server" && (status?.available === false || !serverAi)) ||
+      // Not while the browser is still being checked: that would flash the veil.
+      (engineChoice.unsendable && engineChoice.browserUnsupported));
+  const nextStepRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open || !locked) return;
+    const frame = requestAnimationFrame(() => {
+      const active = document.activeElement;
+      // Never out of a text she is writing in: the status changes by itself.
+      const writing =
+        active instanceof HTMLElement &&
+        (active.isContentEditable || active.matches("input, textarea")) &&
+        !nextStepRef.current?.parentElement?.contains(active);
+      if (!writing) nextStepRef.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [open, locked]);
 
   // The server engine's usage; unmetered for a single local owner, who sees nothing (T-584).
   const usage = useAssistantUsage(open, sending);
@@ -201,16 +226,27 @@ export function AssistantDrawer({
           <IconButton label={t("closeAssistant")} icon={<X />} onClick={onClose} />
         </div>
       </header>
-      <AssistantStatusPanel
-        status={status}
-        choice={engineChoice}
-        installState={installState}
-        installProgressId={installProgressId}
-        onRetry={checkStatus}
-        onInstall={startInstall}
-        usage={usage}
-      />
-      <section className="assistant-world-update" aria-label={t("updateWorldFromManuscript")}>
+      <div
+        ref={nextStepRef}
+        className="assistant-status"
+        // Named and focusable only while everything below waits for it.
+        {...(locked ? { role: "group", "aria-label": t("assistantNextStep"), tabIndex: -1 } : {})}
+      >
+        <AssistantStatusPanel
+          status={status}
+          choice={engineChoice}
+          installState={installState}
+          installProgressId={installProgressId}
+          onRetry={checkStatus}
+          onInstall={startInstall}
+          usage={usage}
+        />
+      </div>
+      <section
+        className={locked ? "assistant-world-update material-veiled" : "assistant-world-update"}
+        inert={locked}
+        aria-label={t("updateWorldFromManuscript")}
+      >
         <div>
           <Button
             className="assistant-world-update-button"
@@ -251,6 +287,7 @@ export function AssistantDrawer({
         </small>
       </section>
       <AssistantConversation
+        locked={locked}
         entries={entries}
         sending={sending}
         unsendable={engineChoice.unsendable}
@@ -286,11 +323,12 @@ export function AssistantDrawer({
         />
       )}
       <AssistantComposer
+        locked={locked}
         chapters={chapters}
         forcedChapterIds={forcedChapterIds}
         onForcedChapterIdsChange={setForcedChapterIds}
         chapterPickerRef={chapterPickerRef}
-        chapterPickerOpen={chapterPickerOpen}
+        chapterPickerOpen={chapterPickerOpen && !locked}
         onChapterPickerOpenChange={setChapterPickerOpen}
         draft={draft}
         onDraftChange={setDraft}
