@@ -113,6 +113,12 @@ class SynchronizationUseCases:
             title=opened.summary.title,
         )
 
+    def _saved_state(self, context: WorldBackupContext, account_id: str) -> SavedSync | None:
+        return self._state.load(context.root.name, context.endpoint_url, account_id)
+
+    def _save_state(self, context: WorldBackupContext, account_id: str, state: SavedSync) -> None:
+        self._state.save(context.root.name, context.endpoint_url, account_id, state)
+
     @contextmanager
     def _current(
         self, context: WorldBackupContext, owner_sub: str, local_lock: LocalLock | None
@@ -245,7 +251,7 @@ class SynchronizationUseCases:
                             context.root.name, owner_sub, previous_revisions
                         )
                     completed = self._baseline(head, current_fingerprint, last_synced_at=_now())
-                    self._state.save(context.root.name, context.endpoint_url, account_id, completed)
+                    self._save_state(context, account_id, completed)
                 return completed
         pending = as_object(saved.get("pending"))
         if pending is not None and head.get("snapshotId") == pending.get("snapshotId"):
@@ -254,7 +260,7 @@ class SynchronizationUseCases:
                 with self._current(context, owner_sub, local_lock) as current:
                     self.fingerprint(current)
                     completed = self._baseline(head, fingerprint, last_synced_at=_now())
-                    self._state.save(context.root.name, context.endpoint_url, account_id, completed)
+                    self._save_state(context, account_id, completed)
                 return completed
         return saved
 
@@ -305,7 +311,7 @@ class SynchronizationUseCases:
         account, account_id, head = self._remote_context(context, authorization, owner_sub)
         with self._current(context, owner_sub, local_lock) as context:
             local = self.fingerprint(context)
-        saved = self._state.load(context.root.name, context.endpoint_url, account_id)
+        saved = self._saved_state(context, account_id)
         saved = self._acknowledge_pending(context, account_id, head, saved, owner_sub, local_lock)
         state = self._classify(local, head, saved)
         if state == "conflict":
@@ -466,7 +472,7 @@ class SynchronizationUseCases:
         except SyncGatewayFailure as exc:
             if action != "sync" or exc.code != "sync.conflict" or exc.head is None:
                 raise
-            current_saved = self._state.load(context.root.name, context.endpoint_url, account_id)
+            current_saved = self._saved_state(context, account_id)
             return self._response(
                 context,
                 local,
@@ -513,10 +519,8 @@ class SynchronizationUseCases:
         with self._current(context, owner_sub, local_lock) as current:
             if self.fingerprint(current) != local:
                 raise SyncConflict(params={"reason": "local_changed"})
-            saved = self._state.load(context.root.name, context.endpoint_url, account_id) or {}
-            self._state.save(
-                context.root.name, context.endpoint_url, account_id, {**saved, "pending": pending}
-            )
+            saved = self._saved_state(context, account_id) or {}
+            self._save_state(context, account_id, {**saved, "pending": pending})
         updated = self._remote.compare_and_set_head(
             context, expected_generation, snapshot_id, authorization
         )
@@ -527,7 +531,7 @@ class SynchronizationUseCases:
         with self._current(context, owner_sub, local_lock) as current:
             current_fingerprint = self.fingerprint(current)
             try:
-                self._state.save(context.root.name, context.endpoint_url, account_id, baseline)
+                self._save_state(context, account_id, baseline)
                 baseline_saved = True
             except OSError:
                 baseline_saved = False
@@ -606,9 +610,7 @@ class SynchronizationUseCases:
                 safety_entry = safety_entries[-1] if safety_entries else None
             if safety_entry is None:
                 raise SyncGatewayFailure("sync.safety_snapshot_failed", status=502)
-            saved_before = (
-                self._state.load(context.root.name, context.endpoint_url, account_id) or {}
-            )
+            saved_before = self._saved_state(context, account_id) or {}
             restore_id = uuid.uuid4().hex
             pending_state: SavedSync = {
                 **saved_before,
@@ -621,7 +623,7 @@ class SynchronizationUseCases:
                     "previousRevisions": previous_revisions,
                 },
             }
-            self._state.save(context.root.name, context.endpoint_url, account_id, pending_state)
+            self._save_state(context, account_id, pending_state)
             # The ledger's first run needs the state before the pull (T-438).
             with suppress(Exception):  # derived files never block a pull
                 self._worlds.adopt_mirrors(context.root.name)
@@ -657,9 +659,7 @@ class SynchronizationUseCases:
                     # Nothing was written: the world is what it was, or what somebody changed
                     # it to meanwhile. A way back would overwrite exactly that (T-436).
                     with suppress(OSError):
-                        self._state.save(
-                            context.root.name, context.endpoint_url, account_id, saved_before
-                        )
+                        self._save_state(context, account_id, saved_before)
                     raise
                 try:
                     # The way back raises the revisions as well: what the pull wrote in
@@ -706,18 +706,13 @@ class SynchronizationUseCases:
                         "sync.recovery_required", status=503
                     ) from rollback_error
                 with suppress(OSError):
-                    self._state.save(
-                        context.root.name,
-                        context.endpoint_url,
-                        account_id,
-                        saved_before,
-                    )
+                    self._save_state(context, account_id, saved_before)
                 raise
         baseline = self._baseline(head, local, last_synced_at=_now())
         warnings: list[SyncWarning] = []
         try:
             with self._locked(local_lock):
-                self._state.save(context.root.name, context.endpoint_url, account_id, baseline)
+                self._save_state(context, account_id, baseline)
             response_state: SyncState = "synced"
             response_saved: SavedSync | None = baseline
         except OSError:
