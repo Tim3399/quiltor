@@ -10,6 +10,7 @@ import { AssistantComposer } from "./AssistantComposer";
 import { AssistantConversation } from "./AssistantConversation";
 import { AssistantProposalEditor } from "./AssistantProposalEditor";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
+import { assistantState } from "./assistantState";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels, useEngineLabelsKnown } from "./engines/useEngineLabels";
 import { useEngineDownloading, useEngineUnready } from "./engines/useEngineWaiting";
@@ -71,15 +72,26 @@ export function AssistantDrawer({
   const engineChoice = useEngineChoice(status?.premium !== false);
   const engineLabels = useEngineLabels();
   const engineLabelsKnown = useEngineLabelsKnown();
-  // The server's assistant locks the composer only while a job would run there: without a
-  // runtime, or without the premium role, which the server enforces with a 403 (D-40). The
-  // effective engine falls back to the server when nothing is offered, so that case locks too.
-  // A browser engine works without either (T-61 part 6, D-T-61-8a-F2). What a browser engine
-  // holds back (F4, T-585) is the choice's to say, once for everything that sends.
   const serverAi = useUserCapabilities().serverAi ?? status?.premium !== false;
-  const serverOffline =
-    (engineChoice.engine === "server" && (status?.available === false || !serverAi)) ||
-    engineChoice.unsendable;
+  const unready = useEngineUnready(engineChoice.slot);
+  const downloading = useEngineDownloading(engineChoice.slot);
+  const instance = useInstanceCapabilities();
+  // The one reading of what the assistant can do; the veil, the locks, the texts and the focus
+  // follow it (D-824).
+  const state = assistantState({
+    engine: engineChoice.engine,
+    available: engineChoice.available,
+    unsendable: engineChoice.unsendable,
+    browserUnsupported: engineChoice.browserUnsupported,
+    probing: engineChoice.probing,
+    status,
+    serverAi,
+    modelUnready: unready,
+    downloading,
+    installing: Boolean(installState?.running),
+    operatorInstalls: instance?.assistantInstall === false,
+  });
+  const sendLocked = state !== "ready";
   const {
     entries,
     sending,
@@ -102,32 +114,9 @@ export function AssistantDrawer({
     t,
   });
 
-  // Without anything that could answer, the area below the status is veiled and takes no
+  // Without anything that could answer yet, the area below the status is veiled and takes no
   // input; the status above says what to do next (T-288). A running job keeps everything.
-  const unready = useEngineUnready(engineChoice.slot);
-  const downloading = useEngineDownloading(engineChoice.slot);
-  const instance = useInstanceCapabilities();
-  // Where no step leads to a model the conversation stays readable and only what sends is
-  // locked (D-818): no other engine to switch to, and the server's is the operator's to give.
-  const operatorOnly =
-    status?.available === false &&
-    !status.installed &&
-    !installState?.running &&
-    instance?.assistantInstall === false;
-  const noWay =
-    !engineChoice.available.some((kind) => kind !== engineChoice.engine) &&
-    (engineChoice.engine === "server"
-      ? !serverAi || operatorOnly
-      : engineChoice.unsendable && engineChoice.browserUnsupported);
-  // Nothing to do but wait: the group then does not promise a next step.
-  const waiting = engineChoice.engine === "server" ? Boolean(installState?.running) : downloading;
-  const locked =
-    !sending &&
-    !noWay &&
-    (unready ||
-      (engineChoice.engine === "server" && (status?.available === false || !serverAi)) ||
-      // Not while the browser is still being checked: that would flash the veil.
-      (engineChoice.unsendable && engineChoice.browserUnsupported));
+  const locked = !sending && (state === "working" || state === "step");
   const nextStepRef = useRef<HTMLDivElement>(null);
   // Opening it is one occasion to take the focus; the first thing she does ends it.
   const opening = useRef(false);
@@ -144,18 +133,27 @@ export function AssistantDrawer({
       document.removeEventListener("keydown", acted, true);
     };
   }, [open]);
-  // A layout effect: the element that just became inert still has the focus here.
+  const editingProposal = proposalEdit !== null;
+  const settled = state === "none" || (state === "ready" && engineChoice.engine === "server");
+  // A layout effect: what just became inert still has the focus, and its list is still open.
   useLayoutEffect(() => {
     if (!open) return;
     if (!locked) {
-      if (engineChoice.engine === "server" && status) opening.current = false;
+      // Not while checking: the answer may still bring the veil.
+      if (settled && status) opening.current = false;
       return;
     }
+    if (editingProposal) return;
     const take = () => nextStepRef.current?.focus({ preventScroll: true });
-    const active = document.activeElement;
-    if (nextStepRef.current?.parentElement?.contains(active) && active?.closest("[inert]")) {
+    const drawer = nextStepRef.current?.parentElement;
+    const stranded =
+      (drawer?.contains(document.activeElement) && document.activeElement?.closest("[inert]")) ||
+      drawer?.querySelector('[inert] [aria-expanded="true"]');
+    if (stranded) {
       take();
-      return;
+      // Again once an open list has closed: on a phone it held the drawer inert until then.
+      const again = requestAnimationFrame(take);
+      return () => cancelAnimationFrame(again);
     }
     if (!opening.current) return;
     // A frame later: an overlay claims the focus for itself when it opens.
@@ -170,7 +168,7 @@ export function AssistantDrawer({
       opening.current = false;
     });
     return () => cancelAnimationFrame(frame);
-  }, [open, locked, status, engineChoice.engine]);
+  }, [open, locked, status, settled, editingProposal]);
 
   // The server engine's usage; unmetered for a single local owner, who sees nothing (T-584).
   const usage = useAssistantUsage(open, sending);
@@ -205,9 +203,6 @@ export function AssistantDrawer({
     }
   }
 
-  // A picker the lock covers is closed for good.
-  if (locked && chapterPickerOpen) setChapterPickerOpen(false);
-
   const openChapterPicker = () => {
     setChapterPickerOpen(true);
     chapterPickerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -220,7 +215,7 @@ export function AssistantDrawer({
   const sendDraft = () => {
     const question = draft.trim();
     // What cannot be sent now stays in the field.
-    if (!question || sending || serverOffline) return;
+    if (!question || sending || sendLocked) return;
     setDraft("");
     void send(undefined, undefined, question);
   };
@@ -288,13 +283,14 @@ export function AssistantDrawer({
         {...(locked
           ? {
               role: "group",
-              "aria-label": t(waiting ? "assistantPreparing" : "assistantNextStep"),
+              "aria-label": t(state === "working" ? "assistantPreparing" : "assistantNextStep"),
               tabIndex: -1,
             }
           : {})}
       >
         <AssistantStatusPanel
           status={status}
+          state={state}
           choice={engineChoice}
           installState={installState}
           installProgressId={installProgressId}
@@ -315,7 +311,7 @@ export function AssistantDrawer({
             icon={<BookOpenCheck />}
             disabled={
               sending ||
-              serverOffline ||
+              sendLocked ||
               chapters.length === 0 ||
               (extractionScope === "current" && !currentChapterId)
             }
@@ -351,7 +347,7 @@ export function AssistantDrawer({
         locked={locked}
         entries={entries}
         sending={sending}
-        unsendable={engineChoice.unsendable}
+        unsendable={sendLocked}
         jobWait={jobWait}
         batchProgress={batchProgress}
         batchProgressId={batchProgressId}
@@ -394,7 +390,7 @@ export function AssistantDrawer({
         draft={draft}
         onDraftChange={setDraft}
         sending={sending}
-        unavailable={serverOffline}
+        unavailable={sendLocked}
         onSend={sendDraft}
         onCancel={cancel}
       />

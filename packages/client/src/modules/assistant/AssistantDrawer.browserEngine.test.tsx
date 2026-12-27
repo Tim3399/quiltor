@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { CapabilitiesProvider, type InstanceCapabilities } from "../../shared/capabilities";
@@ -405,5 +405,90 @@ describe("assistant without a usable model", () => {
     expect(await screen.findByPlaceholderText(COMPOSER)).toBeEnabled();
     expect(screen.queryByRole("group", { name: "Nächster Schritt" })).toBeNull();
     expect(veiled()).toEqual([false, false, false]);
+  });
+
+  const conversationWithSenders = [
+    { id: "failed", question: "Wer fehlt?", applied: [], error: "Keine Antwort." },
+    {
+      id: "asked",
+      question: "Wer ist sie?",
+      applied: [],
+      reply: {
+        ok: true,
+        message: "Wen meinst du?",
+        proposals: [],
+        sources: [],
+        broadScope: false,
+        clarification: { question: "Wen?", candidates: [{ id: "ada", label: "Ada Quill" }] },
+      },
+    },
+  ] as unknown as AssistantEntry[];
+
+  it.each([
+    ["without premium", { serverAi: false }, ONLINE],
+    ["without the server's model", {}, { ...ONLINE, available: false, installed: false }],
+  ])("locks what sends from a stored conversation, %s (F-N23s2-2)", async (_name, who, status) => {
+    renderDrawer({
+      ...who,
+      status,
+      first: { ...HOSTED, clientAi: false },
+      entries: conversationWithSenders,
+    });
+    await screen.findByText("Wen meinst du?");
+    for (const name of ["Erneut versuchen", "Ada Quill"]) {
+      await waitFor(() => expect(screen.getByRole("button", { name })).toBeDisabled());
+    }
+    expect(veiled()).toEqual([false, false, false]);
+  });
+
+  it("says nothing of premium while the browser is being checked (F-N23s2-3)", async () => {
+    renderDrawer({ serverAi: false, webgpu: true });
+    expect(screen.queryByText(PREMIUM, { selector: "p" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("gives the note the focus when the check ends in a veil (F-N23s2-4)", async () => {
+    model.missing = true;
+    renderDrawer({ serverAi: false, webgpu: true });
+    const note = await nextStep();
+    await waitFor(() => expect(note).toHaveFocus());
+  });
+
+  it("closes an open chapter picker with the veil and takes its focus (F-N23s2-5)", async () => {
+    renderDrawer({ stored: "webllm", webgpu: true });
+    await screen.findByPlaceholderText(COMPOSER);
+    const picker = screen.getByRole("button", { name: /^Kontext:/ });
+    fireEvent.pointerDown(picker);
+    fireEvent.click(picker);
+    screen.getAllByRole("checkbox")[0]?.focus();
+    changeModel(true);
+    await waitFor(() => expect(screen.queryByRole("checkbox")).toBeNull());
+    await waitFor(async () => expect(await nextStep()).toHaveFocus());
+    changeModel(false);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
+  it("leaves a proposal that is being edited its focus (F-N23s2-7)", async () => {
+    const reply = {
+      ok: true,
+      message: "Ich schlage eine Figur vor.",
+      proposals: [{ kind: "create_element", tempId: "new:igor", element: { name: "Igor" } }],
+      sources: [],
+      broadScope: false,
+    } as unknown as AssistantReply;
+    renderDrawer({
+      stored: "webllm",
+      webgpu: true,
+      entries: [{ id: "e1", question: "Wer fehlt?", applied: [], reply }],
+    });
+    await screen.findByPlaceholderText(COMPOSER);
+    fireEvent.click(screen.getByRole("button", { name: "Bearbeiten" }));
+    const editor = screen.getByRole("dialog");
+    const field = within(editor).getAllByRole("textbox")[0] as HTMLElement;
+    field.focus();
+    changeModel(true);
+    await nextStep();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(field).toHaveFocus();
   });
 });

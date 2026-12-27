@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
@@ -107,7 +107,11 @@ const SNAPSHOTS = join(
  * check_visual_baseline_reach.mjs reports.
  */
 function hasBaselines() {
-  return existsSync(join(SNAPSHOTS, `light-manuscript-wide-${process.platform}.png`));
+  // Any image counts: a set with one picture deleted is red at that picture, not skipped.
+  return (
+    existsSync(SNAPSHOTS) &&
+    readdirSync(SNAPSHOTS).some((name) => name.endsWith(`-${process.platform}.png`))
+  );
 }
 
 /**

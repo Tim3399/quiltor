@@ -2,9 +2,10 @@ import type { Page } from "@playwright/test";
 import { openEditor } from "./support/lost-answers";
 import { expect, test } from "./support/world-fixture";
 
-// T-288: without anything that could answer, the area below the assistant's status is veiled and
-// takes no input, and the status, which names the next step, has the focus. Three cases, each
-// photographed compact and wide, light and dark.
+// T-288: what cannot answer yet. Where a step leads to a model, the area below the assistant's
+// status is veiled and the status, which names the step, has the focus; where none does, nothing
+// is veiled and only what sends is locked (D-818). Three cases, each photographed compact and
+// wide, light and dark.
 
 const SIZES = { compact: { width: 390, height: 844 }, wide: { width: 1280, height: 800 } };
 const SCHEMES = ["light", "dark"] as const;
@@ -93,7 +94,7 @@ async function serve(page: Page, setting: Case) {
 for (const setting of CASES) {
   for (const [size, viewport] of Object.entries(SIZES)) {
     for (const scheme of SCHEMES) {
-      test(`${setting.name}, ${size}, ${scheme}: only the next step can be used`, async ({
+      test(`${setting.name}, ${size}, ${scheme}: ${setting.noWay ? "only sending is locked" : "only the next step can be used"}`, async ({
         page,
       }, testInfo) => {
         await page.setViewportSize(viewport);

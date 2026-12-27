@@ -5,6 +5,7 @@ import { useI18n } from "../../i18n";
 import { useInstanceCapabilities, useUserCapabilities } from "../../shared/capabilities";
 import { formatMoment } from "../../shared/formatMoment";
 import { type EngineChoice, useEngineChoice } from "./engines/useEngineChoice";
+import type { AssistantState } from "./assistantState";
 import { useEngineLabels } from "./engines/useEngineLabels";
 import { installPercent, installStepLabel } from "./installPhase";
 import type { AssistantUsage } from "./model";
@@ -16,6 +17,7 @@ const USAGE_NOTICE_PERCENT = 80;
 
 export function AssistantStatusPanel({
   status,
+  state = "ready",
   choice: shared,
   installState,
   installProgressId,
@@ -24,6 +26,8 @@ export function AssistantStatusPanel({
   usage = null,
 }: {
   status: AssistantAvailability | null;
+  /** What the drawer worked out; a panel on its own speaks of an assistant that answers. */
+  state?: AssistantState;
   /** The drawer's engine choice; without one the panel keeps its own. */
   choice?: EngineChoice;
   installState: AssistantInstallState | null;
@@ -44,7 +48,7 @@ export function AssistantStatusPanel({
   const choice = shared ?? own;
   const onServer = choice.engine === "server";
   // The browser is still being asked for its graphics chip: say so beside the locked field.
-  const checking = choice.unsendable && !choice.browserUnsupported;
+  const checking = state === "checking";
   const EnginePanel = choice.slot?.Panel;
   const engineLabels = useEngineLabels();
   // Without the premium role the server AI stays in the switch, greyed out, and a note says
@@ -162,6 +166,7 @@ export function AssistantStatusPanel({
       {onServer &&
         status &&
         !serverAi &&
+        !checking &&
         (!serverLocked || (!choice.available.length && !choice.browserUnsupported)) && (
           <Alert className="assistant-offline" tone="info" icon={<Bot />}>
             <p>{t("errorAssistantPremiumRequired")}</p>

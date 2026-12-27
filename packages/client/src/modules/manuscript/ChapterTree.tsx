@@ -1,5 +1,5 @@
 import { FolderPlus } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useMemo, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from "react";
 import { Button, EmptyState, ScrollArea } from "../../design";
 import { useI18n } from "../../i18n";
 import { quiltorClient } from "../../platform";
@@ -160,6 +160,20 @@ export function ChapterTree({
     items[nextIndex]?.focus();
   };
 
+  const shell = useRef<HTMLDivElement>(null);
+  // The row goes together with the menu that held the focus: it moves to the row now in its place.
+  const deleteKeepingFocus = (folderId: string, childrenId: string) => {
+    const rows = () => [
+      ...(shell.current?.querySelectorAll<HTMLElement>("[data-binder-item]") ?? []),
+    ];
+    const at = rows().findIndex((row) => row.getAttribute("aria-controls") === childrenId);
+    onStructureChange(deleteFolder(structure, folderId));
+    requestAnimationFrame(() => {
+      const left = rows();
+      (left[Math.min(at, left.length - 1)] ?? shell.current)?.focus();
+    });
+  };
+
   const renderItem = (item: ManuscriptTreeItem, depth: number): ReactNode => {
     if (item.kind === "chapter") {
       const chapter = chapterById.get(item.chapterId);
@@ -232,7 +246,7 @@ export function ChapterTree({
             setFolderTitle(folder.title);
             setSelectFolderTitle(false);
           }}
-          onDelete={() => onStructureChange(deleteFolder(structure, folder.id))}
+          onDelete={() => deleteKeepingFocus(folder.id, childrenId)}
           onCommit={() => commitFolderTitle(folder.id)}
           onCancel={() => setEditingFolderId(undefined)}
           onDropIntoFolder={() => {
@@ -286,7 +300,7 @@ export function ChapterTree({
       {manuscript.chapters.some((chapter) => !isChapterInBook(chapter)) && (
         <p className="binder-chapter-filter-help">{t("chapterSetAsideHelp")}</p>
       )}
-      <div className="binder-tree-shell">
+      <div ref={shell} className="binder-tree-shell" tabIndex={-1}>
         {structure.items.length ? (
           <ScrollArea
             as="ul"

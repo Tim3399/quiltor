@@ -158,6 +158,23 @@ describe("useOverlayFocus closing out of order (T-495)", () => {
 });
 
 describe("useOverlayFocus and inert areas (F-N23s1-2)", () => {
+  it("wraps from a focused group that stands after the last button (F-N23s2-6)", () => {
+    render(
+      <Sheet open label="Waiting" onClose={() => {}}>
+        <button type="button">only step</button>
+        <div data-testid="note" tabIndex={-1}>
+          wait
+        </div>
+      </Sheet>,
+    );
+    const only = screen.getByRole("button", { name: "only step" });
+    for (const shiftKey of [false, true]) {
+      screen.getByTestId("note").focus();
+      fireEvent.keyDown(document, { key: "Tab", shiftKey });
+      expect(document.activeElement).toBe(only);
+    }
+  });
+
   it("wraps Tab and Shift+Tab around what can still take the focus", () => {
     render(
       <Sheet open label="Veiled" onClose={() => {}}>

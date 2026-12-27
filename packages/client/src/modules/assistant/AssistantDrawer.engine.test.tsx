@@ -116,7 +116,7 @@ describe("AssistantDrawer without a local model (D-T-61-8a-F2)", () => {
     expect(screen.getByRole("button", { name: "Welt aktualisieren" })).toBeDisabled();
   });
 
-  it("hosted with no engine usable names none and says it once, at the switch", async () => {
+  it("hosted with no engine usable names none and says why in the panel too (F-N23s1-4)", async () => {
     // No premium role and no browser engine: in production a browser without WebGPU.
     renderDrawer({ status: ONLINE, serverAi: false, clientAi: false, multiUser: true });
     expect(await screen.findByText("Keine KI verfügbar")).toBeInTheDocument();
@@ -124,11 +124,12 @@ describe("AssistantDrawer without a local model (D-T-61-8a-F2)", () => {
     expect(
       screen.getByText("Die Server-KI steht nur mit Premium-Berechtigung zur Verfügung."),
     ).toBeInTheDocument();
+    // The greyed-out switch alone would leave the reason in a tooltip.
     expect(
-      screen.queryByText(
+      await screen.findByText(
         "Der KI-Assistent auf diesem Server steht nur mit Premium-Berechtigung zur Verfügung.",
       ),
-    ).not.toBeInTheDocument();
+    ).toBeInTheDocument();
     expect(screen.getByPlaceholderText(COMPOSER)).toBeDisabled();
   });
 
