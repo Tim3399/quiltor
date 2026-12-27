@@ -24,6 +24,9 @@ in full or not at all.
 
 ## Hosted sync and account policy
 
+A client may also store who named a snapshot (`PUT/GET /v1/worlds/{world}/labels/{id}`); a label is
+written once, and a client that does not know the route is unaffected.
+
 The service keeps uploaded blobs and snapshots immutable. A client publishes a
 validated snapshot as the current sync head with
 `PUT /v1/worlds/{world}/sync`; the request contains `expectedGeneration` and
