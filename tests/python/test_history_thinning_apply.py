@@ -214,7 +214,7 @@ class RoutesHoldTheHistoryTests(_World, unittest.TestCase):
         helper = Helper(self.data / LOCK_FILE_NAME, key, shared=False)
         self.addCleanup(helper.kill)
         status, answer, _ = self.server.json("POST", "/api/backup", {"worldId": self.world})
-        self.assertEqual((503, "storage.locked"), (status, answer["error"]["code"]))
+        self.assertEqual((503, "storage.locked"), (status, answer.get("error", {}).get("code")))
         helper.release()
         status, _, _ = self.server.json("POST", "/api/backup", {"worldId": self.world})
         self.assertEqual(200, status)

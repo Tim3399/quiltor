@@ -76,6 +76,9 @@ def _name(node: ast.AST) -> str | None:
 
 
 def _takes_application_lock(expression: ast.expr) -> bool:
+    # `history_lock(world)` takes the world's history and then the application lock (T-233).
+    if isinstance(expression, ast.Call):
+        return _name(expression.func) == "history_lock"
     return _name(expression) in {"lock", "_lock"}
 
 

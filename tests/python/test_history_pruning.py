@@ -105,6 +105,11 @@ class AllowanceTests(unittest.TestCase):
         self.assertEqual({"w0", "w1", "w2", "w3", "w4"}, removed["w"])
         self.assertEqual(10, used)
 
+    def test_a_level_thins_every_stretch_before_the_oldest_goes(self):
+        # One of each day stays: the pair of two days ago loses one, not the oldest day its last.
+        listed = world("w", (20, 20, 10, 10, 2, 2), 10)
+        self.assertEqual({"w0", "w2", "w4"}, fit([listed], 30, NOW)[0]["w"])
+
     def test_what_is_protected_stays_over_any_allowance(self):
         removed, used = fit([world("w", (3, 2, 1), 10, protected={"w2"})], 0, NOW)
         self.assertEqual({"w0", "w1"}, removed["w"])
