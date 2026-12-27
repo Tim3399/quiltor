@@ -11,6 +11,8 @@ import { StoryboardWorkspace } from "./StoryboardWorkspace";
 vi.mock("@xyflow/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@xyflow/react")>()),
   applyNodeChanges: (_changes: unknown, nodes: unknown) => nodes,
+  // Read by the options of a fit, which the mocked canvas never performs.
+  useStoreApi: () => ({ getState: () => ({}) }),
   Background: () => null,
   BackgroundVariant: { Lines: "lines" },
   ConnectionLineType: { SmoothStep: "smoothstep" },

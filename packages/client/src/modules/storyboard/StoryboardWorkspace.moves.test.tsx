@@ -162,8 +162,8 @@ describe("cards of the storyboard that React Flow moves and selects (T-698)", ()
         { id: "card", type: "dimensions", resizing: true, dimensions: { width: 200, height: 90 } },
       ]),
     );
-    expect(shown("card").style).not.toHaveProperty("minHeight");
-    expect(shown("card").style).not.toHaveProperty("maxHeight");
+    expect(shown("card").style?.minHeight).toBeUndefined();
+    expect(shown("card").style?.maxHeight).toBeUndefined();
   });
 
   it("stay where they are at the end of a drag that never began (F-393s5-3)", () => {
