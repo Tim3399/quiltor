@@ -147,6 +147,32 @@ def is_configured(home: Path | None = None) -> bool:
         return False
     if llamacpp.installed_binary(paths.home) is not None and list(paths.models.glob("*.gguf")):
         return True
+    return _mlx_ready(paths)
+
+
+def runtime_outdated(home: Path | None = None) -> bool:
+    """True when the llama.cpp server a start would run is of another release than the pin."""
+    if os.environ.get("QUILTOR_AI_URL") or os.environ.get("QUILTOR_AI_BINARY"):
+        return False
+    forced = os.environ.get("QUILTOR_AI_RUNTIME")
+    if forced and forced != "llamacpp":
+        return False
+    try:
+        paths = installer_paths(home)
+    except ModelsDirError:
+        return False
+    # Apple Silicon starts MLX first where it is installed (select.py).
+    if not forced and not is_store_distribution() and is_apple_silicon() and _mlx_ready(paths):
+        return False
+    binary = llamacpp.installed_binary(paths.home)
+    if binary is None:
+        return False
+    if not (os.environ.get("QUILTOR_AI_MODEL") or list(paths.models.glob("*.gguf"))):
+        return False
+    return llamacpp.other_release(binary, LLAMA_CPP_RELEASE)
+
+
+def _mlx_ready(paths: InstallerPaths) -> bool:
     if not _venv_python(paths.mlx_venv).exists() or mlx_payload.missing_packages(paths.mlx_venv):
         return False
     return bool(os.environ.get("QUILTOR_AI_MODEL") or mlx_payload.finished_models(paths.mlx_models))
@@ -358,7 +384,7 @@ def _stage_runtime(payload: list[Path], stage: Path, binary_name: str) -> None:
         binary = stage / binary_name
         binary.chmod(binary.stat().st_mode | stat.S_IEXEC)
     system.strip_quarantine(stage)
-    runtime_payload.write_note(stage, sizes)
+    runtime_payload.write_note(stage, sizes, LLAMA_CPP_RELEASE)
     missing = runtime_payload.missing_files(stage, binary_name)
     missing = missing or runtime_payload.missing_libraries(stage, binary_name)
     if missing:
@@ -375,7 +401,10 @@ def _publish_runtime(stage: Path, target: Path, aside: Path, binary_name: str) -
     kept: Path | None = None
     try:
         if target.exists():
-            if not runtime_payload.missing_files(target, binary_name):
+            if (
+                not runtime_payload.missing_files(target, binary_name)
+                and runtime_payload.installed_release(target) == LLAMA_CPP_RELEASE
+            ):
                 return None  # another installation finished first
             if runtime_payload.foreign_changes(target):
                 kept = _free_name(target.with_name(f"{target.name}.previous"))
@@ -420,10 +449,16 @@ def install_runtime(
     _sweep_workspaces(selected.runtime)
     present = runtime_payload.installed_binary(selected.runtime, binary_name)
     if present is not None:
-        print(f"runtime already present at {present}, skipping")
-        if on_progress:
-            on_progress("Runtime", 100)
-        return
+        # An edition that may not download keeps what it has, whatever its release.
+        if not (
+            llamacpp.other_release(present, LLAMA_CPP_RELEASE)
+            and capabilities.allows_code_download()
+        ):
+            print(f"runtime already present at {present}, skipping")
+            if on_progress:
+                on_progress("Runtime", 100)
+            return
+        print(f"runtime at {present} is not llama.cpp {LLAMA_CPP_RELEASE}, replacing it")
 
     # Past this point we would fetch an executable off the network and run it.
     # The check above -- "is a runtime bundled?" -- happens to prevent that for a

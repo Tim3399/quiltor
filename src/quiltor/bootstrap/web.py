@@ -889,6 +889,7 @@ def build_web_application(
             observability=observability,
             capabilities=capabilities,
             inference=inference,
+            before_start=installation.update_runtime,
             # Hosted accounts only; a single local owner has no role to lose (S268-100).
             server_job_gate=(
                 (

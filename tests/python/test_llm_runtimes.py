@@ -9,7 +9,8 @@ from unittest.mock import MagicMock, patch
 import _isolation  # noqa: F401
 
 from quiltor.infrastructure.inference import engine as engine_module
-from quiltor.infrastructure.inference import select
+from quiltor.infrastructure.inference import runtime_payload, select
+from quiltor.infrastructure.inference.install_manifest import LLAMA_CPP_RELEASE
 from quiltor.infrastructure.inference.runtimes import llamacpp, mlx
 
 
@@ -52,6 +53,7 @@ class RuntimeLaunchContractTests(unittest.TestCase):
             (base / "data").mkdir()
             binary.touch()
             model.touch()
+            runtime_payload.write_note(binary.parent, {binary.name: 0}, LLAMA_CPP_RELEASE)
             supervisor = MagicMock()
             with patch(
                 "quiltor.infrastructure.inference.runtimes.process_supervisor",

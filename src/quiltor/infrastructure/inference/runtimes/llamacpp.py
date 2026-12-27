@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from pathlib import Path
 
 from quiltor.infrastructure.inference import runtime_payload
+from quiltor.infrastructure.inference.install_manifest import LLAMA_CPP_RELEASE
 from quiltor.infrastructure.inference.model_store import model_store
 from quiltor.infrastructure.inference.runtimes import (
     bundled_runtime_dir,
@@ -41,6 +43,17 @@ def resolve_binary(base: Path) -> Path:
     return installed_binary(base) or base / "runtime" / binary_name()
 
 
+def other_release(binary: Path, release: str = LLAMA_CPP_RELEASE) -> bool:
+    """True for a downloaded llama-server that was not installed from `release`.
+
+    A bundled one ships with the app, and a link points to a build of the user's own.
+    """
+    bundled = bundled_runtime_dir()
+    if (bundled is not None and binary.parent == bundled) or binary.is_symlink():
+        return False
+    return runtime_payload.installed_release(binary.parent) != release
+
+
 def start(
     base: Path,
     data: Path,
@@ -75,13 +88,22 @@ def start(
         "-c",
         "8192",
         "--jinja",
+    ]
+    # An installed runtime of another release is still here when fetching the pin failed. It
+    # gets no switch it may not know; a binary the user names is started like the pin.
+    if not binary_override and other_release(binary):
+        print(
+            f"! The llama.cpp runtime at {binary} is not release {LLAMA_CPP_RELEASE}; "
+            "it starts without --cors-origins.",
+            file=sys.stderr,
+            flush=True,
+        )
+    else:
         # Only requests from the sidecar's own loopback origin are let through. From b12360 on
         # this also turns on llama-server's DNS-rebinding and Origin checks, which stay off
         # while the list is the default "*" (tools/server/server-http.cpp). The Python client
         # sends no Origin and Host 127.0.0.1:<port>, so it passes (T-273, D-204 F1).
-        "--cors-origins",
-        f"http://127.0.0.1:{port}",
-    ]
+        argv += ["--cors-origins", f"http://127.0.0.1:{port}"]
     # The key goes into the environment, which llama-server reads as --api-key (b12360,
     # common/arg.cpp: set_env("LLAMA_API_KEY")). Never into argv (T-58 P4).
     env = {"LLAMA_API_KEY": key} if key else None
