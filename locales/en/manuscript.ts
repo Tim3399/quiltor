@@ -148,7 +148,7 @@ export const manuscript = {
   deleteFolderKeepsContents: "Delete folder; keep its contents",
   expandFolder: "Expand folder",
   collapseFolder: "Collapse folder",
-  folderChapterCount: "{count} chapters",
+  folderChapterCount: "{count} {count|chapter|chapters}",
   emptyFolder: "This folder is empty.",
   moveToRoot: "Move to top level",
   moveUp: "Move up",
@@ -280,7 +280,7 @@ export const manuscript = {
     "The book PDF could not be generated: the server does not allow the PDF renderer its sandbox. The operator has to adjust the container profile or set QUILTOR_PDF_SANDBOX=off.",
   ambiguousMentions: "Ambiguous links",
   worldObject: "World object",
-  orphanedMentionsRemoved: "{count} orphaned links were removed.",
+  orphanedMentionsRemoved: "{count} {count|orphaned link was|orphaned links were} removed.",
   updateEntityMentions: "Update manuscript?",
   updateEntityMentionsDescription:
     "“{from}” was renamed to “{to}”. Replace all linked occurrences in the manuscript?",

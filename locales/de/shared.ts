@@ -302,11 +302,11 @@ export const shared = {
   searchTerm: "Suchbegriff",
   // Count phrases stay together in the catalog rather than being assembled by components,
   // so each language controls the wording and capitalization.
-  nWordsTotal: "{n} Wörter gesamt",
+  nWordsTotal: "{n} {n|Wort|Wörter} gesamt",
   nChapters: "{n} Kapitel",
-  nStandardPages: "{n} Normseiten",
-  nElements: "{n} Elemente",
-  nRelationships: "{n} Beziehungen",
-  nMoments: "{n} Zeitpunkte",
-  nChanges: "{n} Änderungen",
+  nStandardPages: "{n} {n|Normseite|Normseiten}",
+  nElements: "{n} {n|Element|Elemente}",
+  nRelationships: "{n} {n|Beziehung|Beziehungen}",
+  nMoments: "{n} {n|Zeitpunkt|Zeitpunkte}",
+  nChanges: "{n} {n|Änderung|Änderungen}",
 } as const;

@@ -67,7 +67,7 @@ export function GrammarInspectorPanel({
             : phase === "pending"
               ? t("grammarPending")
               : issues.length
-                ? t("grammarIssueCount").replace("{count}", String(issues.length))
+                ? t("grammarIssueCount", { count: issues.length })
                 : checked
                   ? t("grammarReady")
                   : ""

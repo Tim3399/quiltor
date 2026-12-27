@@ -5,7 +5,10 @@ import "../../packages/client/src/design/index.css";
 import { DesignGallery } from "../../packages/client/src/design/testing/gallery/DesignGallery";
 import { loadGardenScene } from "../../packages/client/src/modules/garden";
 import { loadWritingStyleScene } from "../../packages/client/src/modules/manuscript";
-import { StoryNodeFavouritesScene } from "../../packages/client/src/modules/story-world";
+import {
+  loadTimelineFormScene,
+  StoryNodeFavouritesScene,
+} from "../../packages/client/src/modules/story-world";
 import {
   configureQuiltorClient,
   createPlatformGateway,
@@ -28,10 +31,16 @@ const params = new URLSearchParams(window.location.search);
 const theme = params.get("theme") === "dark" ? "dark" : "light";
 const WritingStyleScene = lazy(loadWritingStyleScene);
 const GardenScene = lazy(loadGardenScene);
+const TimelineFormScene = lazy(loadTimelineFormScene);
 const scenes: Record<string, () => ReactNode> = {
   garden: () => (
     <Suspense>
       <GardenScene theme={theme} />
+    </Suspense>
+  ),
+  "timeline-form": () => (
+    <Suspense>
+      <TimelineFormScene theme={theme} />
     </Suspense>
   ),
   "story-node-favourites": () => <StoryNodeFavouritesScene theme={theme} />,

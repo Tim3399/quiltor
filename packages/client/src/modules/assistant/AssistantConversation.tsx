@@ -375,7 +375,7 @@ function AssistantExchange({
           {!!reply.agentTrace?.length && (
             <Disclosure
               className="assistant-trace"
-              summary={t("agentTraceSteps").replace("{n}", String(reply.agentTrace.length))}
+              summary={t("agentTraceSteps", { n: reply.agentTrace.length })}
             >
               <pre>{JSON.stringify(reply.agentTrace, null, 2)}</pre>
             </Disclosure>
@@ -534,7 +534,7 @@ function ProposalList({
     <section className="assistant-proposals">
       <header className="assistant-proposal-heading">
         <span>
-          <strong>{t("nProposals").replace("{n}", String(proposals.length))}</strong>
+          <strong>{t("nProposals", { n: proposals.length })}</strong>
         </span>
         <Lockable>
           <Button

@@ -42,7 +42,7 @@ export const writing = {
     "Die Grammatikprüfung antwortet gerade nicht. Versuche es gleich erneut.",
   grammarExternalOptInRequired:
     "Ein externer Grammatikdienst ist eingetragen, aber nicht freigegeben.",
-  grammarIssueCount: "{count} Hinweise gefunden.",
+  grammarIssueCount: "{count} {count|Hinweis|Hinweise} gefunden.",
   grammarReady: "Keine offenen Grammatikhinweise.",
   writingRules: "Regeln",
   grammarGroupSpelling: "Rechtschreibung",
@@ -70,7 +70,7 @@ export const writing = {
   styleWordsAdd: "Wort zum Melden hinzufügen",
   styleIgnoredWords: "Diese Wörter ignorieren",
   styleIgnoredWordsAdd: "Wort zum Ignorieren hinzufügen",
-  styleWordsFull: "Die Liste ist mit {count} Wörtern voll.",
+  styleWordsFull: "Die Liste ist mit {count} {count|Wort|Wörtern} voll.",
   styleIgnoreWord: "„{word}“ ignorieren",
   styleUnsupported: "Diese Ausgabe von Quiltor enthält keine Stilprüfung.",
   styleOwnWordsOnly: "Die Wörter auf deiner Liste findet Quiltor trotzdem.",

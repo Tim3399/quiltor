@@ -9,7 +9,8 @@ export const timeline = {
   timelineNext: "Nächster Zeitpunkt",
   timelineOf: "{current} von {total}",
   timelinePoint: "Zeitpunkt {number}",
-  timelineOwnChanges: "{count} eigene Änderungen. Spätere Zeitpunkte erben diesen Stand.",
+  timelineOwnChanges:
+    "{count} {count|eigene Änderung|eigene Änderungen}. Spätere Zeitpunkte erben diesen Stand.",
   timelineEarlier: "Früher",
   timelineLater: "Später",
   timelineActions: "Zeitpunktaktionen",
@@ -41,7 +42,7 @@ export const timeline = {
   timelineDeathSelected: "Klicken, um das gewählte Element zuzuordnen",
   timelineDeathHelp: "Figur hier ablegen oder zuerst auswählen",
   timelineDeleteDescription:
-    "„{title}“ und {count} eigene Änderungen werden entfernt. Spätere Zeitpunkte erben dadurch einen anderen Stand.",
+    "„{title}“ und {count} {count|eigene Änderung|eigene Änderungen} werden entfernt. Spätere Zeitpunkte erben dadurch einen anderen Stand.",
   deleteTimeMomentDescription:
     "„{title}“ wird aus der Timeline entfernt. Beziehungsänderungen an diesem Zeitpunkt fallen auf den vorherigen Stand zurück.",
   timelineCloseRelation: "Beziehungs-Inspector schließen",

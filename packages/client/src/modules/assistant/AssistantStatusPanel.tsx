@@ -130,7 +130,7 @@ export function AssistantStatusPanel({
       <div className="assistant-scope">
         <Database />
         <span>
-          <strong>{t("sourcesIndexed").replace("{n}", String(status?.chunks ?? "…"))}</strong>
+          <strong>{t("sourcesIndexed", { n: status?.chunks ?? "…" })}</strong>
           <small>{t("sourcesScopeDescription")}</small>
         </span>
       </div>

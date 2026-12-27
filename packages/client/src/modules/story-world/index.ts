@@ -27,6 +27,9 @@ export { ExamplePreviewNotice } from "./worlds/ExamplePreviewNotice";
 export { WorldDamagedNotice } from "./worlds/WorldDamagedNotice";
 export { WorldGate } from "./worlds/WorldGate";
 
+/** For `apps/design-gallery` only; loaded on demand so no part of it reaches the application. */
+export const loadTimelineFormScene = () => import("./timeline/TimelineFormScene");
+
 export const loadFigureWorkspace = () =>
   import("./figures/FigureWorkspace").then(({ FigureWorkspace }) => ({
     default: FigureWorkspace,
