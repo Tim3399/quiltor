@@ -38,6 +38,9 @@ async function writeLongNote(page: Page) {
   const before = await measure();
   await card.locator(".cm-content").click();
   await page.keyboard.press("ControlOrMeta+End");
+  await page.keyboard.insertText("!");
+  // Written in, the note holds the wheel, also after the card measured itself again (F-373s4-8).
+  await expect(card.locator(".storyboard-node__note")).toHaveClass(/nowheel/);
   await page.keyboard.insertText(`\n${LINES}`);
   await expect.poll(async () => (await measure()).hidden).toBeGreaterThan(100);
   const view = page.locator(".storyboard-flow .react-flow__viewport");
