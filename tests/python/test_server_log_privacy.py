@@ -282,7 +282,7 @@ class _PrivacyServer(_LiveServer):
         side is faked: only the callback's own logging is under test here."""
         identity = self.application.identity
         sub = "sub-0f3a"
-        session = SimpleNamespace(session_id="login-session", sub=sub, roles=())
+        session = SimpleNamespace(session_id="login-session", sub=sub, roles=(), render_world=None)
         fake = MagicMock()
         fake.consume_pending_login.return_value = {
             "verifier": "v",
@@ -321,6 +321,7 @@ class _PrivacyServer(_LiveServer):
         and everything the request carried must stay out of the one line this writes."""
         identity = self.application.identity
         fake = MagicMock()
+        fake.get_session.return_value.render_world = None
         fake.start_login.side_effect = ProviderUnavailable(
             f"https://{CANARIES['exception']}.example said no"
         )
