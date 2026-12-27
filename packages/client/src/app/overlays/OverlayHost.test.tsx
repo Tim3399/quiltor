@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { type ComponentProps, Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
@@ -20,7 +20,7 @@ const dialogs = vi.hoisted(() => {
     const loaded = new Promise<{ default: () => string }>((resolve) => {
       arrive = () => resolve({ default: () => name });
     });
-    return { name, load: () => loaded, arrive: () => arrive() };
+    return { name, load: vi.fn(() => loaded), arrive: () => arrive() };
   };
   return { palette: load("Suche"), versions: load("Versionen"), goals: load("Schreibziele") };
 });
@@ -77,6 +77,7 @@ function host({
       <CapabilitiesProvider value={instance}>
         <Suspense fallback={<p>Alles lädt</p>}>
           <p>Arbeitsbereich</p>
+          <textarea aria-label="Text" />
           <OverlayHost
             overlay={null}
             versions={{ id: 0, tab: "versions", focusNote: false }}
@@ -114,20 +115,49 @@ function host({
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
 
+it("loads the dialogs ahead, but not while the page is still being built", () => {
+  vi.useFakeTimers();
+  try {
+    render(host());
+    const calls = () => Object.values(dialogs).map(({ load }) => load.mock.calls.length);
+    expect(calls()).toEqual([0, 0, 0]);
+    vi.advanceTimersByTime(2000);
+    expect(calls()).toEqual([1, 1, 1]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 // F-204s12-1: a hidden workspace loses the focus, and the dialog has no place to give it back to.
 // A lazy component is loaded once per page, so each dialog has one test that sees it loading.
 it.each(["palette", "versions", "goals"] as const)(
-  "leaves the workspace in place while the dialog %s loads",
+  "leaves the workspace in place while the dialog %s loads, and takes the focus out of the text",
   async (overlay) => {
     const { name, arrive } = dialogs[overlay];
+    const onCloseOverlay = vi.fn();
     const view = render(host());
+    const text = screen.getByLabelText("Text");
+    text.focus();
+    view.rerender(host({ overlay, onCloseOverlay }));
+    // F-204s15-1: at once, the next letter is not for the text.
+    const waiting = screen.getByRole("dialog", { name: "Lade …" });
+    expect(waiting).toHaveFocus();
+    expect(fireEvent.keyDown(waiting, { key: "Tab" })).toBe(false);
+    expect(onCloseOverlay).not.toHaveBeenCalled();
+    fireEvent.keyDown(waiting, { key: "Escape" });
+    expect(onCloseOverlay).toHaveBeenCalledOnce();
+    view.rerender(host());
+    expect(text).toHaveFocus();
     view.rerender(host({ overlay }));
     await act(settle);
+    expect(text).not.toHaveFocus();
     expect(screen.queryByText(name)).toBeNull();
     expect(screen.queryByText("Alles lädt")).toBeNull();
     expect(screen.getByText("Arbeitsbereich")).toBeVisible();
     arrive();
     expect(await screen.findByText(name)).toBeVisible();
+    // Where the dialog finds it, and gives it back to.
+    expect(text).toHaveFocus();
     expect(screen.getByText("Arbeitsbereich")).toBeVisible();
   },
 );

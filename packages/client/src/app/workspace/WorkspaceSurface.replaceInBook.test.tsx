@@ -18,11 +18,11 @@ import { editorViewOf } from "../../test/editorViewOf";
 import { useHistoryState } from "./useHistoryState";
 import { WorkspaceSurface } from "./WorkspaceSurface";
 
-// T-204-6: the replace in the whole book on the real editor and the real history.
-
 // The whole workspace is drawn for each test: seconds on a busy machine, and nothing measures them.
 vi.setConfig({ testTimeout: 20_000, hookTimeout: 30_000 });
 configure({ asyncUtilTimeout: 10_000 });
+
+// T-204-6: the replace in the whole book on the real editor and the real history.
 
 const actions = { change: vi.fn(), undo: vi.fn(), redo: vi.fn(), canUndo: false, canRedo: false };
 const mention = (from: number) => ({

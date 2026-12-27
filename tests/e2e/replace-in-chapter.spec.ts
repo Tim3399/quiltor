@@ -132,6 +132,75 @@ test("The bar opens with the selected word, from the menu and from another view"
   await expect(bar(page)).toHaveCount(0);
 });
 
+test("From the palette the bar keeps the selected word, and the caret its place", async ({
+  page,
+}) => {
+  const world = await seedManuscriptWorld(page, "Ersetzen", BOOK);
+  await text(page).click();
+  // Behind "Herr Kern", then the word.
+  await page.keyboard.press("ControlOrMeta+Home");
+  for (let step = 0; step < 9; step += 1) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("ControlOrMeta+k");
+  await page.getByLabel("Suchbegriff").fill("ersetzen");
+  await page.keyboard.press("Enter");
+  await expect(searchField(page)).toBeFocused();
+  await expect(searchField(page)).toHaveValue("rn");
+  await searchField(page).fill("");
+  await page.keyboard.press("Escape");
+  await expect(bar(page)).toHaveCount(0);
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.type("x");
+  await expect
+    .poll(async () => (await saved(page, world.id)).body)
+    .toBe(BODY.replace("Kern", "Kernx"));
+});
+
+for (const [dialog, keys, opened] of [
+  ["SearchDialog", "ControlOrMeta+k", "Suchbegriff"],
+  ["VersionsDialog", "ControlOrMeta+Shift+s", "Versionen"],
+] as const)
+  test(`Nothing typed while ${dialog} loads goes into the text`, async ({ page }) => {
+    let arrive = () => {};
+    const held = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    let asked = false;
+    await page.route(new RegExp(`/assets/${dialog}-[^/]*\\.js`), async (route) => {
+      asked = true;
+      await held;
+      await route.continue();
+    });
+    const world = await seedManuscriptWorld(page, "Ersetzen", BOOK);
+    await text(page)
+      .getByText("Herr Lau", { exact: true })
+      .dblclick({ position: { x: 4, y: 8 } });
+    await expect(text(page)).toBeFocused();
+    await page.keyboard.press(keys);
+    await page.keyboard.type("hafen");
+    await page.keyboard.press("Backspace");
+    await page.keyboard.press("Enter");
+    expect(asked).toBe(true);
+    await expect(text(page)).not.toBeFocused();
+    await expect(text(page)).toContainText(BODY);
+    arrive();
+    await expect(
+      dialog === "SearchDialog"
+        ? page.getByLabel(opened)
+        : page.getByRole("dialog", { name: opened }).first(),
+    ).toBeVisible();
+    await expect(text(page)).toContainText(BODY);
+    // The focus goes back to the word that was selected.
+    await page.keyboard.press("Escape");
+    await expect(text(page)).toBeFocused();
+    await page.keyboard.type("Frau");
+    await expect
+      .poll(async () => (await saved(page, world.id)).body)
+      .toBe(BODY.replace("Herr Lau", "Frau Lau"));
+  });
+
 for (const [language, label] of [
   ["de", "Suchen und ersetzen"],
   ["en", "Search and replace"],

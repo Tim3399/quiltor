@@ -5,8 +5,8 @@ from __future__ import annotations
 import http.client
 import ipaddress
 import json
+import os
 import socket
-import sys
 import threading
 import time
 import tracemalloc

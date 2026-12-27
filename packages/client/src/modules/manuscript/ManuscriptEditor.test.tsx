@@ -247,6 +247,24 @@ describe("ManuscriptEditor selection", () => {
     expect(onViewSelectionChange).toHaveBeenLastCalledWith({ anchor: 4, head: 4 });
   });
 
+  it("keeps the selected word when a script gives the focus back (F-204s15-4)", () => {
+    const { editor, handle } = focusedEditorWithCaretAt(3);
+    editor.dispatch({ selection: EditorSelection.range(6, 10) });
+    editor.contentDOM.blur();
+    // As a browser does it, jsdom puts the caret at the start of the text.
+    editor.contentDOM.focus();
+    expect(document.getSelection()?.toString()).toBe("Welt");
+    expect(handle.current?.selectedText()).toBe("Welt");
+    expect(editor.state.selection.main).toMatchObject({ anchor: 6, head: 10 });
+  });
+
+  it("leaves the caret at the start when the text has the focus already", () => {
+    const { editor, handle } = focusedEditorWithCaretAt(3);
+    moveNativeCaret(editor, 0);
+    editor.contentDOM.focus();
+    expect(handle.current?.getPosition()).toEqual({ anchor: 0, head: 0, focused: true });
+  });
+
   it("leaves a native selection moved while the editor had no focus alone (T-570)", () => {
     const { editor, handle } = focusedEditorWithCaretAt(8);
     editor.contentDOM.blur();
