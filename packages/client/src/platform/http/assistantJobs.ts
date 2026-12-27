@@ -77,6 +77,8 @@ async function createJob(
   idempotencyKey: string,
   engine: AssistantEngineWire | undefined,
 ): Promise<AssistantJobCreateResult> {
+  // Beside `engine`, not in it: an older server refuses an engine with a field it does not know.
+  const { model: engineModel, ...engineWire } = engine ?? {};
   const request = async () => {
     const wire = await requestJson<AssistantJobCreateWireV1>(JOBS_PATH, {
       method: "POST",
@@ -95,7 +97,7 @@ async function createJob(
           resumeFrom: batch?.resumeFrom,
           language: currentUiLocale(),
           // Absent for the server's own model, so older servers see the request they know.
-          ...(engine ? { engine } : {}),
+          ...(engine ? { engine: engineWire, engineModel } : {}),
         }),
       ),
       signal,

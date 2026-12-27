@@ -58,6 +58,11 @@
     "language": {
       "type": "string"
     },
+    "engineModel": {
+      "description": "The id of the model a browser engine runs. An extraction goes on from kept parts only when both runs named the same one. Not read for the server's own model.",
+      "type": "string",
+      "maxLength": 128
+    },
     "engine": {
       "description": "Absent means the server's own model.",
       "type": "object",

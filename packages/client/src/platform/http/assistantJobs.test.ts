@@ -552,7 +552,7 @@ describe("the job contract (T-305)", () => {
 
   it("sends an extraction on the browser's engine as the request contract has it", async () => {
     const fetchMock = answered({ ok: true, created: true, job: completedJob() });
-    const { question, chapterIds, runBatches, progressId, resumeFrom, engine } =
+    const { question, chapterIds, runBatches, progressId, resumeFrom, engine, engineModel } =
       extractionRequestFixture;
     await application.assistant.chat(
       question,
@@ -562,7 +562,7 @@ describe("the job contract (T-305)", () => {
       { runBatches, progressId, resumeFrom, mode: "world_extraction" },
       "request-contract",
       undefined,
-      engine as AssistantEngineWire,
+      { ...engine, model: engineModel } as AssistantEngineWire,
     );
     expect(sent(fetchMock)).toEqual(extractionRequestFixture);
   });

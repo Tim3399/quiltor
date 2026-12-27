@@ -254,6 +254,10 @@ def _prepare_request(
         # Part of the request's identity: the same key with another engine is another job.
         "engine": engine.public(),
     }
+    # The model a browser runs, as it names it: only compared, by an extraction that goes on.
+    engine_model = str(payload.get("engineModel") or "")[:128]
+    if engine_model and engine.is_client:
+        intent["engineModel"] = engine_model
     # The ended extraction whose finished parts this one goes on from (T-346).
     resume_from = str(payload.get("resumeFrom") or "")[:64]
     if resume_from and mode == "world_extraction":

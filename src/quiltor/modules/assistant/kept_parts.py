@@ -16,8 +16,9 @@ from typing import Any
 
 from quiltor.domain.story_world.knowledge import KnowledgeChunk, build_knowledge, scoped_chapters
 
-#: What a run reads beside the chapters. The engine is its kind and provider.
-_READ = ("mode", "question", "language", "engine", "figures", "worldRevision")
+#: What a run reads beside the chapters. The engine is its kind and provider; a browser names its
+#: model beside it.
+_READ = ("mode", "question", "language", "engine", "engineModel", "figures", "worldRevision")
 _TEXT_KINDS = frozenset({"chapter", "chapter-note"})
 
 

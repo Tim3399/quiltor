@@ -243,6 +243,22 @@ class ChangedTests(ResumeTestCase):
         self.run_job(engine, request(resumeFrom=first["id"]))
         self.assertEqual(engine.calls, list(LETTERS))
 
+    def test_another_model_in_the_browser_starts_again(self):
+        browser = {"engine": {"kind": WEBLLM, "grammar": True}}
+        for before, after, calls in (
+            ({"engineModel": "one"}, {"engineModel": "two"}, "ABCDE"),
+            ({"engineModel": "one"}, {}, "ABCDE"),
+            ({}, {"engineModel": "one"}, "ABCDE"),
+            ({"engineModel": "one"}, {"engineModel": "one"}, "CDE"),
+        ):
+            with self.subTest(before=before, after=after):
+                first = self.run_job(Engine({"C": late}), request(**browser, **before))
+                self.assertEqual(first["resumePart"], 3)
+                engine = Engine()
+                payload = request(**browser, **after, resumeFrom=first["id"])
+                self.run_job(engine, payload)
+                self.assertEqual(engine.calls, list(calls))
+
     def test_a_chapter_that_is_not_read_changes_nothing(self):
         payload = request()
         payload["manuscript"]["chapters"].append(
