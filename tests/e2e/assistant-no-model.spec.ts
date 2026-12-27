@@ -27,6 +27,8 @@ type Case = {
   serverAi: boolean;
   status: Record<string, unknown>;
   stored?: string;
+  /** No step leads to a model. */
+  noWay?: boolean;
 };
 
 const HOSTED = { assistantInstall: false, clientAi: true, testHooks: false };
@@ -48,6 +50,7 @@ const CASES: Case[] = [
   },
   {
     name: "no-ai-available",
+    noWay: true,
     gpu: false,
     instance: HOSTED,
     serverAi: false,
@@ -98,6 +101,22 @@ for (const setting of CASES) {
         await serve(page, setting);
         await openEditor(page);
         await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
+        const picture = testInfo.outputPath(`${setting.name}-${size}-${scheme}.png`);
+        const shoot = async () => {
+          await page.locator(".assistant-drawer").screenshot({ path: picture });
+          await testInfo.attach("drawer", { path: picture, contentType: "image/png" });
+        };
+
+        if (setting.noWay) {
+          // No step leads to a model: nothing is veiled, only what sends is locked (D-818).
+          await expect(page.getByText(/braucht WebGPU/)).toBeVisible();
+          for (const selector of VEILED) {
+            await expect(page.locator(selector)).not.toHaveAttribute("inert", "");
+          }
+          await expect(page.getByRole("button", { name: "Nachricht senden" })).toBeDisabled();
+          await shoot();
+          return;
+        }
 
         const next = page.getByRole("group", { name: "Nächster Schritt" });
         await expect(next).toBeVisible();
@@ -107,13 +126,7 @@ for (const setting of CASES) {
           await expect(page.locator(selector)).toHaveCSS("filter", "blur(2px)");
         }
         await expect(next).toHaveCSS("filter", "none");
-        await page
-          .locator(".assistant-drawer")
-          .screenshot({ path: `ai/N23/pics/${setting.name}-${size}-${scheme}.png` });
-        await testInfo.attach("drawer", {
-          path: `ai/N23/pics/${setting.name}-${size}-${scheme}.png`,
-          contentType: "image/png",
-        });
+        await shoot();
       });
     }
   }

@@ -11,7 +11,11 @@ import type { AssistantReply } from "./model";
 // The product's hosted server offers the in-browser engine alone; this browser has no WebGPU
 // unless a test says so (the probe is read once per render).
 const gpu = vi.hoisted(() => ({ present: false }));
-const model = vi.hoisted(() => ({ missing: false, listeners: new Set<() => void>() }));
+const model = vi.hoisted(() => ({
+  missing: false,
+  downloading: false,
+  listeners: new Set<() => void>(),
+}));
 vi.mock("./engines/registry", () => ({
   clientEngineSlots: (instance: { clientAi?: boolean } | null) =>
     instance?.clientAi === true
@@ -26,6 +30,13 @@ vi.mock("./engines/registry", () => ({
                 return () => model.listeners.delete(listener);
               },
               get: () => model.missing,
+            },
+            downloading: {
+              subscribe: (listener: () => void) => {
+                model.listeners.add(listener);
+                return () => model.listeners.delete(listener);
+              },
+              get: () => model.downloading,
             },
           },
         }
@@ -42,6 +53,7 @@ vi.mock("./engines/webllm/gpuPage", async (original) => {
 afterEach(() => {
   forgetGpuPage();
   model.missing = false;
+  model.downloading = false;
 });
 
 const COMPOSER = "Figur anlegen, Beziehung ändern, Timeline prüfen …";
@@ -289,11 +301,74 @@ describe("assistant without a usable model", () => {
     expect(veiled()).toEqual([true, true, true]);
   });
 
-  it("veils it where no AI is available at all", async () => {
+  const changeModel = (missing: boolean) =>
+    act(() => {
+      model.missing = missing;
+      for (const listener of model.listeners) listener();
+    });
+  const PREMIUM =
+    "Der KI-Assistent auf diesem Server steht nur mit Premium-Berechtigung zur Verfügung.";
+
+  it("veils nothing where no step leads to a model, and says why (D-818)", async () => {
     renderDrawer({ serverAi: false });
-    const note = await nextStep();
-    await waitFor(() => expect(note).toHaveTextContent(NO_WEBGPU));
-    expect(veiled()).toEqual([true, true, true]);
+    expect(await screen.findByText(NO_WEBGPU)).toBeInTheDocument();
+    expect(veiled()).toEqual([false, false, false]);
+    expect(screen.queryByRole("group", { name: "Nächster Schritt" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Welt aktualisieren" })).toBeDisabled();
+  });
+
+  it("says the reason in the panel where the switch alone would hide it (F-N23s1-4)", async () => {
+    renderDrawer({ serverAi: false, first: { ...HOSTED, clientAi: false } });
+    expect(await screen.findByText(PREMIUM, { selector: "p" })).toBeInTheDocument();
+    expect(veiled()).toEqual([false, false, false]);
+  });
+
+  it("veils nothing where only the operator can install the server's model (D-818)", async () => {
+    renderDrawer({
+      first: { ...HOSTED, clientAi: false },
+      status: { ...ONLINE, available: false, installed: false, reason: "Kein Modell." },
+    });
+    expect(await screen.findByText("Kein Modell.")).toBeInTheDocument();
+    expect(veiled()).toEqual([false, false, false]);
+  });
+
+  it("says that the browser is still being checked while the field is locked", async () => {
+    renderDrawer({ serverAi: false, webgpu: true });
+    const note = "Es wird noch geprüft, ob dieser Browser die KI ausführen kann.";
+    expect(screen.getByText(note)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(note)).toBeNull());
+  });
+
+  it("names no next step while the model is only being fetched", async () => {
+    model.missing = true;
+    model.downloading = true;
+    renderDrawer({ stored: "webllm", webgpu: true });
+    expect(
+      await screen.findByRole("group", { name: "Modell wird vorbereitet" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("group", { name: "Nächster Schritt" })).toBeNull();
+  });
+
+  it("leaves the focus where it is when the lock sets in later (F-N23s1-3)", async () => {
+    renderDrawer({ stored: "webllm", webgpu: true });
+    await screen.findByPlaceholderText(COMPOSER);
+    const elsewhere = document.body.appendChild(document.createElement("button"));
+    elsewhere.focus();
+    fireEvent.keyDown(elsewhere, { key: "a" });
+    changeModel(true);
+    await nextStep();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(elsewhere).toHaveFocus();
+    elsewhere.remove();
+  });
+
+  it("takes the focus out of an area that just became inert (F-N23s1-3)", async () => {
+    renderDrawer({ stored: "webllm", webgpu: true });
+    const composer = await screen.findByPlaceholderText(COMPOSER);
+    composer.focus();
+    fireEvent.keyDown(composer, { key: "a" });
+    changeModel(true);
+    expect(await nextStep()).toHaveFocus();
   });
 
   it("gives a conversation with open proposals back unchanged once a model is there", async () => {

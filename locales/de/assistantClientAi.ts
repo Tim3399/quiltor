@@ -8,6 +8,8 @@ export const assistantClientAi = {
   assistantEngineBrowser: "Im Browser",
   // Kopf des Assistenten, wenn keine Engine nutzbar ist: gehostet, ohne Premium, ohne WebGPU (D-T-275-F1).
   assistantEngineNone: "Keine KI verfügbar",
+  assistantEngineChecking: "Es wird noch geprüft, ob dieser Browser die KI ausführen kann.",
+  assistantPreparing: "Modell wird vorbereitet",
   assistantNextStep: "Nächster Schritt",
   // Gehostet ohne WebGPU (Safari, Firefox, ältere Geräte): Die KI im Browser fehlt im Umschalter (D-T-275-F1).
   assistantEngineBrowserUnsupported:

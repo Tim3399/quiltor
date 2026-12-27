@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { Dialog } from "../components/Dialog/Dialog";
@@ -154,5 +154,26 @@ describe("useOverlayFocus closing out of order (T-495)", () => {
     rerender(view(true, false));
     rerender(view(false, false));
     expect(hiddenState(content)).toEqual({ ariaHidden: "true", inert: false });
+  });
+});
+
+describe("useOverlayFocus and inert areas (F-N23s1-2)", () => {
+  it("wraps Tab and Shift+Tab around what can still take the focus", () => {
+    render(
+      <Sheet open label="Veiled" onClose={() => {}}>
+        <button type="button">first step</button>
+        <button type="button">last step</button>
+        <div inert>
+          <button type="button">behind the veil</button>
+        </div>
+      </Sheet>,
+    );
+    const first = screen.getAllByRole("button")[0];
+    const last = screen.getByRole("button", { name: "last step" });
+    last.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
   });
 });

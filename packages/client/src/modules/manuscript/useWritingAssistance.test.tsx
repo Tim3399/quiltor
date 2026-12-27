@@ -209,4 +209,23 @@ describe("useWritingAssistance", () => {
       vi.useRealTimers();
     }
   });
+
+  it("is pending again when the checked text comes back without its issues (F-N23s1-7)", async () => {
+    vi.useFakeTimers();
+    try {
+      const issue = { id: "i1", from: 0, to: 3, message: "m", replacements: [] };
+      assistance.checkGrammar.mockResolvedValue({ issues: [issue] });
+      const automatic = { ...manuscript, grammarMode: "automatic" as const };
+      const { result, rerender } = setup({ selectionKey: "a", current: chapter("Alt") }, automatic);
+      await act(async () => {});
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(result.current.grammarPhase).toBe("idle");
+
+      rerender({ selectionKey: "b", current: chapter("Alt") });
+      expect(result.current.grammarIssues).toHaveLength(0);
+      expect(result.current.grammarPhase).toBe("pending");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
