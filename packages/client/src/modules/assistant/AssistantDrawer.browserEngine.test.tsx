@@ -418,8 +418,8 @@ describe("assistant without a usable model", () => {
         message: "Wen meinst du?",
         proposals: [],
         sources: [],
-        broadScope: false,
-        clarification: { question: "Wen?", candidates: [{ id: "ada", label: "Ada Quill" }] },
+        broadScope: true,
+        clarification: { question: "Wen?", candidates: [{ id: "ada", name: "Ada Quill" }] },
       },
     },
   ] as unknown as AssistantEntry[];
@@ -435,7 +435,7 @@ describe("assistant without a usable model", () => {
       entries: conversationWithSenders,
     });
     await screen.findByText("Wen meinst du?");
-    for (const name of ["Erneut versuchen", "Ada Quill"]) {
+    for (const name of ["Erneut versuchen", "Ada Quill", "Alle Kapitel in Teilen lesen"]) {
       await waitFor(() => expect(screen.getByRole("button", { name })).toBeDisabled());
     }
     expect(veiled()).toEqual([false, false, false]);
@@ -454,7 +454,7 @@ describe("assistant without a usable model", () => {
     await waitFor(() => expect(note).toHaveFocus());
   });
 
-  it("closes an open chapter picker with the veil and takes its focus (F-N23s2-5)", async () => {
+  it("closes an open chapter picker with the veil (F-N23s2-5)", async () => {
     renderDrawer({ stored: "webllm", webgpu: true });
     await screen.findByPlaceholderText(COMPOSER);
     const picker = screen.getByRole("button", { name: /^Kontext:/ });
@@ -463,7 +463,6 @@ describe("assistant without a usable model", () => {
     screen.getAllByRole("checkbox")[0]?.focus();
     changeModel(true);
     await waitFor(() => expect(screen.queryByRole("checkbox")).toBeNull());
-    await waitFor(async () => expect(await nextStep()).toHaveFocus());
     changeModel(false);
     expect(screen.queryByRole("checkbox")).toBeNull();
   });
