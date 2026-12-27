@@ -70,12 +70,18 @@ test.describe("by finger", () => {
     if (!box) throw new Error("no scroller");
     const board = await view.getAttribute("style");
     const client = await page.context().newCDPSession(page);
-    await client.send("Input.synthesizeScrollGesture", {
-      x: Math.round(box.x + box.width / 2),
-      y: Math.round(box.y + 10),
-      yDistance: Math.round(box.height - 20),
-      gestureSourceType: "touch",
-    });
+    const x = Math.round(box.x + box.width / 2);
+    const touch = (type: "touchStart" | "touchMove" | "touchEnd", y?: number) =>
+      client.send("Input.dispatchTouchEvent", {
+        type,
+        touchPoints: y === undefined ? [] : [{ x, y }],
+      });
+    // The finger goes down the text, which brings the lines above into view.
+    await touch("touchStart", Math.round(box.y + 10));
+    for (let step = 1; step <= 8; step += 1) {
+      await touch("touchMove", Math.round(box.y + 10 + ((box.height - 20) * step) / 8));
+    }
+    await touch("touchEnd");
     await expect.poll(async () => (await measure()).top).toBeLessThan(writing.top);
     expect(await view.getAttribute("style"), "the board stays").toBe(board);
   });
