@@ -576,6 +576,7 @@ ${markdownBody(current.body, current.marks)}
       grammarIssues={writing.grammarIssues}
       selectedIssue={writing.selectedIssue}
       grammarPhase={writing.grammarPhase}
+      grammarChecked={writing.grammarChecked}
       grammarError={writing.grammarError}
       style={writing.style}
       onRevealIssue={({ from, to }) => {

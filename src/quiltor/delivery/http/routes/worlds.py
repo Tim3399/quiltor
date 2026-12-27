@@ -168,7 +168,14 @@ def _world_command(handler, request: Request, app, command: str) -> None:
                     "world.command_held", operation=command, world_id=world_id or None
                 )
                 return handler.send_exception(exc)
-            gone = command in {"purge", "purge_damaged"} and app.worlds.is_gone(world_id)
+            try:
+                gone = command in {"purge", "purge_damaged"} and app.worlds.is_gone(world_id)
+            except OSError as exc:
+                # Not known to be gone; the question must not decide about the answer.
+                gone = False
+                handler.log_rejection(
+                    "assistant.world_jobs_kept", world_id=world_id, error_type=type(exc).__name__
+                )
         # Also when the world was gone before: an earlier call may have stopped in between.
         # Outside app.lock, which must not wait for the queue's database (T-705).
         if gone:

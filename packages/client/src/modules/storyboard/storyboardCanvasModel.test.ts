@@ -10,7 +10,7 @@ import {
   insertStoryboardNodeAtLayerFront,
   keepMeasuredFlowNodes,
   moveStoryboardNodeInLayer,
-  moveStoryboardNodeWithGroupMembers,
+  moveStoryboardNodes,
   noteNode,
   referenceDragValue,
   STORYBOARD_NODE_DRAG_MIME,
@@ -504,7 +504,7 @@ describe("storyboard canvas model", () => {
   });
 
   it("moves a group and all geometric members by one shared delta", () => {
-    const moved = moveStoryboardNodeWithGroupMembers(groupedNodes, group.id, { x: 160, y: 70 });
+    const moved = moveStoryboardNodes(groupedNodes, new Map([[group.id, { x: 160, y: 70 }]]));
     const position = (id: string) => {
       const node = moved.find((candidate) => candidate.id === id);
       return node ? { x: node.x, y: node.y } : undefined;
@@ -522,10 +522,18 @@ describe("storyboard canvas model", () => {
   });
 
   it("moves a nested group's contents when that nested group moves independently", () => {
-    const moved = moveStoryboardNodeWithGroupMembers(groupedNodes, "nested-group", {
-      x: 180,
-      y: 160,
-    });
+    const moved = moveStoryboardNodes(
+      groupedNodes,
+      new Map([
+        [
+          "nested-group",
+          {
+            x: 180,
+            y: 160,
+          },
+        ],
+      ]),
+    );
     const position = (id: string) => {
       const node = moved.find((candidate) => candidate.id === id);
       return node ? { x: node.x, y: node.y } : undefined;
@@ -535,6 +543,25 @@ describe("storyboard canvas model", () => {
     expect(position("nested-group")).toEqual({ x: 180, y: 160 });
     expect(position("nested-child")).toEqual({ x: 200, y: 180 });
     expect(position("inside")).toEqual({ x: 120, y: 130 });
+  });
+
+  it("leaves a card that was moved with its group at its own new place", () => {
+    const moved = moveStoryboardNodes(
+      groupedNodes,
+      new Map([
+        [group.id, { x: 160, y: 70 }],
+        ["inside", { x: 184, y: 96 }],
+      ]),
+    );
+    const position = (id: string) => {
+      const node = moved.find((candidate) => candidate.id === id);
+      return node ? { x: node.x, y: node.y } : undefined;
+    };
+    expect(position("inside")).toEqual({ x: 184, y: 96 });
+    expect(position("nested-child")).toEqual({ x: 220, y: 130 });
+    expect(moveStoryboardNodes(groupedNodes, new Map([[group.id, { x: 100, y: 100 }]]))).toBe(
+      groupedNodes,
+    );
   });
 
   it("moves tied cards one step forward deterministically and compacts their board", () => {

@@ -369,6 +369,8 @@ describe("TextWorkspace writing aid", () => {
     fireEvent.click(rendered.getByRole("tab", { name: "Grammatik" }));
     // Stands only once the status is there; a click before it would ask for nothing.
     await rendered.findByText(/LanguageTool 6\.6/);
+    // Nothing was checked yet, so nothing is said about the text (F-706s1-3).
+    expect(rendered.queryByText("Keine offenen Grammatikhinweise.")).toBeNull();
     fireEvent.click(rendered.getByRole("button", { name: "Text prüfen" }));
     fireEvent.click(await rendered.findByRole("button", { name: /Fahrad/ }));
     expect(rendered.getByRole("button", { name: "Fahrrad" })).toBeTruthy();
@@ -381,6 +383,7 @@ describe("TextWorkspace writing aid", () => {
     );
     expect(rendered.queryByRole("button", { name: "Fahrrad" })).toBeNull();
     expect(rendered.queryByText("Möglicher Fehler")).toBeNull();
+    expect(rendered.queryByText("Keine offenen Grammatikhinweise.")).toBeNull();
     expect(props.onChange).not.toHaveBeenCalled();
   });
 

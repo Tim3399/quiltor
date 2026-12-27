@@ -39,6 +39,32 @@ const status: WritingAssistanceStatus = {
 
 describe("GrammarInspectorPanel", () => {
   afterEach(cleanup);
+  it.each([
+    ["the text was checked", true, "Keine offenen Grammatikhinweise."],
+    ["it was not", false, ""],
+  ])("says that nothing is open only when it knows: %s (F-706s1-3)", (_, checked, words) => {
+    render(
+      <TestProviders>
+        <GrammarInspectorPanel
+          current={current}
+          manuscript={manuscript}
+          status={status}
+          issues={[]}
+          checked={checked}
+          selectedIssue={null}
+          phase="idle"
+          onCheck={vi.fn()}
+          onInstall={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onApplyIssue={vi.fn()}
+          onGrammarMode={vi.fn()}
+          onGroupsOff={vi.fn()}
+        />
+      </TestProviders>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(words || /^$/);
+  });
+
   it("separates issue selection from applying a replacement", () => {
     const onSelectIssue = vi.fn();
     const onApplyIssue = vi.fn();
@@ -47,6 +73,7 @@ describe("GrammarInspectorPanel", () => {
       manuscript,
       status,
       issues: [issue],
+      checked: true,
       phase: "idle" as const,
       onCheck: vi.fn(),
       onInstall: vi.fn(),
@@ -90,6 +117,7 @@ describe("GrammarInspectorPanel", () => {
           manuscript={manuscript}
           status={missing}
           issues={[]}
+          checked
           selectedIssue={null}
           phase="idle"
           onCheck={vi.fn()}
@@ -117,6 +145,7 @@ describe("GrammarInspectorPanel", () => {
             grammar: { ...status.grammar!, available: false, installed: false },
           }}
           issues={[]}
+          checked
           selectedIssue={null}
           phase="idle"
           onCheck={vi.fn()}
@@ -149,6 +178,7 @@ describe("GrammarInspectorPanel", () => {
             },
           }}
           issues={[]}
+          checked
           selectedIssue={null}
           phase="idle"
           onCheck={vi.fn()}
@@ -173,6 +203,7 @@ describe("GrammarInspectorPanel", () => {
           manuscript={manuscript}
           status={status}
           issues={[]}
+          checked
           selectedIssue={null}
           phase="checking"
           onCheck={vi.fn()}
@@ -215,6 +246,7 @@ describe("GrammarInspectorPanel", () => {
               },
             }}
             issues={[]}
+            checked
             selectedIssue={null}
             phase="idle"
             onCheck={vi.fn()}
@@ -252,6 +284,7 @@ describe("GrammarInspectorPanel", () => {
           manuscript={manuscript}
           status={status}
           issues={[]}
+          checked={false}
           phase="pending"
           selectedIssue={null}
           onCheck={vi.fn()}
@@ -279,6 +312,7 @@ describe("GrammarInspectorPanel", () => {
             grammar: status.grammar && { ...status.grammar, available: over.available ?? true },
           }}
           issues={[]}
+          checked
           selectedIssue={null}
           phase="idle"
           onCheck={vi.fn()}

@@ -59,6 +59,8 @@ export function useWritingAssistance({
   const editor = useRef<ManuscriptEditorHandle | null>(null);
   const lookupRequest = useRef<AbortController | null>(null);
   const grammarRequest = useRef<AbortController | null>(null);
+  // Until when the server asked for quiet; the automatic check of a new text waits for it too.
+  const quietUntil = useRef(0);
   // Read only, by the grammar request's callback, which resolves after later renders.
   const currentRef = useLatest(current);
   const [symbolPicker, setSymbolPicker] = useState(false);
@@ -90,14 +92,16 @@ export function useWritingAssistance({
   >("idle");
   const [grammarError, setGrammarError] = useState("");
   // The pause a `429 writing_assistance.rate_limited` asked for, after which the text is
-  // checked once more. A newer check, an edit or a switched item drops it, so one pause never
-  // yields two retries. A fresh object per 429, so a second pause restarts the timer.
-  const [requestedPause, setGrammarPause] = useState<({ ms: number } & CheckedText) | null>(null);
+  // checked once more. A newer check, an edit or a switched item drops it for good, so one pause
+  // never yields two retries. A fresh object per 429, so a second pause restarts the timer.
+  const [grammarPause, setGrammarPause] = useState<({ ms: number } & CheckedText) | null>(null);
   const ofThisText = <Checked extends CheckedText>(checked: Checked | null) =>
     checked && checked.chapterId === current?.id && checked.body === current.body ? checked : null;
-  const grammarIssues = ofThisText(grammarFound)?.issues ?? NO_ISSUES;
+  const foundHere = ofThisText(grammarFound);
+  const grammarIssues = foundHere?.issues ?? NO_ISSUES;
   const selectedIssue = grammarIssues.find((issue) => issue.id === chosenIssue?.id) ?? null;
-  const grammarPause = ofThisText(requestedPause);
+  // Dropped, not only hidden: a text that comes back must not start a check by itself.
+  if (grammarPause && !ofThisText(grammarPause)) setGrammarPause(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the vocabulary only reads `manuscript.words`; depending on the whole manuscript would rebuild it on every keystroke
   const vocabulary = useMemo(
     () => writingVocabulary(manuscript, figures),
@@ -313,17 +317,15 @@ export function useWritingAssistance({
     void quiltorClient.application.writingAssistance
       .checkGrammar(revision, projectWords(), manuscript.grammarGroupsOff ?? [], request.signal)
       .then((result) => {
-        if (
-          grammarRequest.current === request &&
-          currentRef.current?.id === chapterId &&
-          currentRef.current.body === revision
-        ) {
+        if (grammarRequest.current !== request) return;
+        // Also when its text is gone: without this the button waits for good.
+        setGrammarPhase("idle");
+        if (currentRef.current?.id === chapterId && currentRef.current.body === revision) {
           const issues = result.issues.map((issue) => ({
             ...issue,
             words: revision.slice(issue.from, issue.to),
           }));
           setGrammarFound({ chapterId, body: revision, issues });
-          setGrammarPhase("idle");
         }
       })
       .catch((error) => {
@@ -342,7 +344,9 @@ export function useWritingAssistance({
           // issues stay, and the newest text is checked once the pause is over.
           if (grammarRequest.current !== request) return;
           setGrammarPhase("idle");
-          setGrammarPause({ ms: retryAfterMs(error), chapterId, body: revision });
+          const ms = retryAfterMs(error);
+          quietUntil.current = Date.now() + ms;
+          setGrammarPause({ ms, chapterId, body: revision });
           return;
         }
         setGrammarError(grammarErrorMessage(error));
@@ -389,7 +393,8 @@ export function useWritingAssistance({
     if (new URLSearchParams(window.location.search).get("bookRender") === "1") return;
     if (manuscript.grammarMode !== "automatic" || !current?.body || !status?.grammar?.available)
       return;
-    const timeout = window.setTimeout(checkGrammar, 900);
+    const quiet = quietUntil.current - Date.now();
+    const timeout = window.setTimeout(checkGrammar, Math.max(900, quiet));
     return () => {
       window.clearTimeout(timeout);
       grammarRequest.current?.abort();
@@ -443,7 +448,7 @@ export function useWritingAssistance({
     (manuscript.grammarMode === "automatic" &&
       !!current?.body &&
       !!status?.grammar?.available &&
-      ofThisText(grammarFound) === null);
+      foundHere === null);
 
   return {
     editor,
@@ -476,6 +481,7 @@ export function useWritingAssistance({
     // One set of marks at a time, that of the open section: a mark is never both.
     markedIssues: activeMode === "style" ? style.issues : grammarIssues,
     style,
+    grammarChecked: foundHere !== null,
     selectedIssue,
     setSelectedIssue,
     grammarPhase: grammarPhase === "idle" && grammarDue ? ("pending" as const) : grammarPhase,

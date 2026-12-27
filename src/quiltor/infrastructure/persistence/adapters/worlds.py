@@ -256,9 +256,11 @@ class SQLiteWorldRepository:
         """Read a world's entry again after it went to the trash, came back, or went for good."""
 
         self._last_read.pop(world_id, None)
-        world_catalog.list_worlds(
-            paths=self.paths, only=frozenset({world_id}), seen=self._last_read
-        )
+        # Listing makes a missing folder, and `is_gone` would take the empty one for an answer.
+        if self.paths.worlds.is_dir():
+            world_catalog.list_worlds(
+                paths=self.paths, only=frozenset({world_id}), seen=self._last_read
+            )
 
     def bring_back(self, world_id: str) -> bool:
         """Put the sound file of a world back that a stop left put aside; whether the world is
