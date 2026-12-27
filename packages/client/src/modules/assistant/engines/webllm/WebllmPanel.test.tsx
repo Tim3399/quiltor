@@ -2,7 +2,14 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider, translateUiMessage } from "../../../../i18n";
 import { createGpuWatch } from "./gpuReturn";
-import { createModelStore, type ModelState, type ModelStore } from "./modelStore";
+import {
+  createModelStore,
+  DOWNLOAD_SILENT,
+  LOAD_SILENT,
+  type ModelState,
+  type ModelStore,
+  REMOVE_SILENT,
+} from "./modelStore";
 import { createWebllmPanel } from "./WebllmPanel";
 import type { WebllmEngine } from "./webllmTypes";
 
@@ -36,6 +43,55 @@ describe("WebLLM panel (T-61 part 7)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Modell herunterladen" }));
     expect(store.download).toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Modell entfernen" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [{ phase: "absent" }, 1],
+    [{ phase: "cached" }, 0],
+  ] as const)("asks the cache again on focus from %o (T-288)", (state, times) => {
+    const store = storeIn(state);
+    const view = renderPanel(store);
+    vi.mocked(store.refresh).mockClear();
+    fireEvent(window, new Event("focus"));
+    expect(store.refresh).toHaveBeenCalledTimes(times);
+    view.unmount();
+  });
+
+  it.each([
+    ["load that stopped answering (F-576s6-1)", LOAD_SILENT, "webllmLoadSilent"],
+    ["download that stands still (T-676)", DOWNLOAD_SILENT, "webllmDownloadSilent"],
+    ["removal that did not end (T-676)", REMOVE_SILENT, "webllmRemoveSilent"],
+  ] as const)("words a %s, and offers the download again", (_, message, words) => {
+    const store = storeIn({ phase: "error", message });
+    renderPanel(store);
+    expect(screen.getByText(translateUiMessage("de", words))).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(message))).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Modell herunterladen" }));
+    expect(store.download).toHaveBeenCalledTimes(1);
+  });
+
+  it("says that the page ended at work and loads only on a click (T-585)", () => {
+    const guard = {
+      check: vi.fn(async () => true),
+      interrupted: () => true,
+      subscribe: () => () => {},
+    };
+    const text = translateUiMessage("de", "webllmInterrupted");
+    const cached = storeIn({ phase: "cached" });
+    const absent = storeIn({ phase: "absent" });
+    for (const [store, name] of [
+      [cached, "Erneut versuchen"],
+      [absent, "Modell herunterladen"],
+    ] as const) {
+      const Panel = createWebllmPanel(store, guard);
+      render(<Panel />, { wrapper: I18nProvider });
+      expect(screen.getByText(text)).toBeInTheDocument();
+      expect(guard.check).toHaveBeenCalled();
+      expect(store.download).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(store.download).toHaveBeenCalledTimes(1);
+      cleanup();
+    }
   });
 
   it("shows the download's progress", () => {

@@ -1,5 +1,13 @@
+import { sleep } from "../../../../shared/sleep";
+import { within } from "../../boundedWait";
 import { gpuSeen } from "./gpuPage";
-import { currentGpuState, GPU_RETURN_LIMIT_MS, type GpuState, QUICK_MS } from "./webgpu";
+import {
+  ASK_LIMIT_MS,
+  currentGpuState,
+  GPU_RETURN_LIMIT_MS,
+  type GpuState,
+  QUICK_MS,
+} from "./webgpu";
 
 // After a driver reset Chromium may refuse this host a GPU for two minutes: requestAdapter gives
 // null, and nothing tells that from a device without one -- except that this page had an adapter
@@ -8,8 +16,6 @@ import { currentGpuState, GPU_RETURN_LIMIT_MS, type GpuState, QUICK_MS } from ".
 // PLACEHOLDERS, derived from Chromium's source and not measured: phase 2 sets these two and the
 // two in webgpu.ts.
 
-/** What the server grants an answer when a ticket does not say (ANSWER_SECONDS). */
-const DEFAULT_ANSWER_SECONDS = 300;
 /**
  * What a load and the whole part need of a ticket's time: no load begins later. A ticket that
  * cannot make it is answered at once instead: the server gives the part one more ticket with 300 s
@@ -19,38 +25,46 @@ const DEFAULT_ANSWER_SECONDS = 300;
 const LOAD_AND_PART_MS = 150_000;
 /** The `detail` of an answer given up for the GPU; the conversation has words for it. */
 export const GPU_NOT_BACK = "the GPU has not come back yet";
+/** The `detail` of an answer given up because the browser did not answer about its GPU (T-576). */
+export const GPU_NO_ANSWER = "the browser did not answer about the GPU";
+/** The `detail` of a generation the GPU gave no answer to within its limit (D-576F-4). */
+export const GPU_SILENT = "the GPU did not answer the generation";
 
-/** Until when, on the clock of performance.now(), a ticket granted this long may start a load. */
-export function latestLoad(answerBySeconds: number = DEFAULT_ANSWER_SECONDS): number {
-  return performance.now() + answerBySeconds * 1000 - LOAD_AND_PART_MS;
+// A question that is never answered would hold the wait, and with it the ticket and the relay loop
+// behind it, without end (T-576). A round whose question is over ASK_LIMIT_MS goes on as without a
+// GPU; the question stays open and the next round asks anew, so a late answer counts (F-576-3) and
+// a lost one blocks nothing (F-576-4). A wait whose last question went unanswered ends with that
+// reason, at the latest GPU_RETURN_LIMIT_MS plus two questions (the GPU's state and, on a page that
+// never saw one, the earlier adapter) after it began.
+
+/**
+ * How many unanswered questions about the GPU's state one wait keeps in its race (F-576-4). A
+ * round over ASK_LIMIT_MS adds one, so a wait of GPU_RETURN_LIMIT_MS would hold up to nine; the
+ * oldest beyond this is dropped from the race, its answer no longer read. Questions answered
+ * after one in the race was are dropped too.
+ */
+export const OPEN_QUESTIONS = 3;
+
+/** Until when a ticket that the server ends at `endsAt` may start a load (performance.now()). */
+export function latestLoad(endsAt: number): number {
+  return endsAt - LOAD_AND_PART_MS;
 }
 
 const QUICK_POLL_MS = 3_000;
 const POLL_MS = 5_000;
 
-export function pause(ms: number, signal: AbortSignal): Promise<void> {
-  // An abort that is already past fires no event any more (T-411).
-  if (signal.aborted) return Promise.reject(signal.reason);
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", stop);
-      resolve();
-    }, ms);
-    const stop = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", stop, { once: true });
-  });
+export async function pause(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) throw signal.reason;
+  if (ms > 0 && !(await sleep(ms, signal))) throw signal.reason;
 }
 
 /**
  * `ready`: load now. `returned`: the same, after a wait. `gone`: there was a GPU and it did not
- * come back in time, or only a software one did. `never`: this page never had one, so the load
- * itself reports what is missing.
+ * come back in time, or only a software one did. `silent`: the same, but the browser's last
+ * question about the GPU was never answered. `never`: this page never had one, so the load itself
+ * reports what is missing.
  */
-type GpuReturn = "ready" | "returned" | "gone" | "never";
+type GpuReturn = "ready" | "returned" | "gone" | "silent" | "never";
 
 export type GpuWatch = {
   /** An engine runs here: the GPU was seen, and an earlier absence is over. */
@@ -65,8 +79,8 @@ export function createGpuWatch({
   onWaiting = () => {},
 }: {
   state?: () => Promise<GpuState>;
-  /** Whether this page ever found a hardware adapter, on loading or since (T-448). */
-  hadAdapter?: () => Promise<boolean>;
+  /** Whether this page ever found a hardware adapter (T-448); null while nobody knows. */
+  hadAdapter?: () => Promise<boolean | null>;
   /**
    * Called with true when the first ticket begins to wait and false when the last one ends.
    * `again`: this absence was told before, by an earlier ticket; at the end, it is not over.
@@ -100,9 +114,27 @@ export function createGpuWatch({
       }
 
       async function poll(): Promise<GpuReturn> {
+        // Whether the last question went unanswered: the reason the wait ends with.
+        let silent = false;
+        // The questions about the GPU's state without an answer yet, newest first. Each round asks
+        // anew and takes the first answer of any of them: a late one counts (F-576-3), and a lost
+        // one does not hold the answers of the questions after it (F-576-4).
+        let open: Promise<GpuState>[] = [];
+        const ask = async (): Promise<GpuState> => {
+          const question = state();
+          open = [question, ...open].slice(0, OPEN_QUESTIONS);
+          const race = Promise.race(open);
+          const found = await within<GpuState | null>(() => race, ASK_LIMIT_MS, null, signal);
+          if (found !== null) open = [];
+          silent = found === null;
+          return found ?? "missing";
+        };
+        const away = (): GpuReturn => (silent ? "silent" : "gone");
         for (;;) {
           signal.throwIfAborted();
-          const found = await state();
+          // The absence counts from the question, so an unanswered one adds no time to the bound.
+          const asked = performance.now();
+          const found = await ask();
           signal.throwIfAborted();
           if (found === "ready") {
             seen = true;
@@ -112,14 +144,21 @@ export function createGpuWatch({
             // time for a load is over (F-433-1). The next one loads at once.
             return performance.now() > latest ? "gone" : "returned";
           }
-          if (!seen && !(await hadAdapter())) return "never";
+          // An unanswered question counts as a page that had a GPU: the wait, which is bounded,
+          // decides, not a load that could only fail. It is the last question then, and its
+          // silence the reason.
+          if (!seen) {
+            const had = await within<boolean | null>(hadAdapter, ASK_LIMIT_MS, null, signal);
+            if (had === false) return "never";
+            if (had === null) silent = true;
+          }
           if (found !== "missing") return found === "software" ? "gone" : "never";
           const now = performance.now();
-          goneSince ??= now;
-          const away = now - goneSince;
-          const wait = away < QUICK_MS ? QUICK_POLL_MS : POLL_MS;
-          if (away + wait > GPU_RETURN_LIMIT_MS) return "gone";
-          if (now + wait > latest) return "gone";
+          goneSince ??= asked;
+          const since = now - goneSince;
+          const wait = since < QUICK_MS ? QUICK_POLL_MS : POLL_MS;
+          if (since + wait > GPU_RETURN_LIMIT_MS) return away();
+          if (now + wait > latest) return away();
           if (!waited) {
             waited = true;
             waiters += 1;

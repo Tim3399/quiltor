@@ -116,6 +116,13 @@
   grid-template-rows: auto 1fr;
 }
 
+.design-story-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--space-32);
+}
+
 .design-story-header {
   min-height: var(--toolbar-compact);
   display: flex;

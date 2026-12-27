@@ -23,6 +23,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_audit268_backupserver_storage import make_directory_link
 from tests.python.test_audit268_backupserver_support import (
     PUBLIC_URL,
@@ -156,7 +157,7 @@ class SweepTests(unittest.TestCase):
         link = self.root / "account-a" / "world-linked"
         make_directory_link(self, link, self.outside / "world-1")
         with patch.object(self.server, "_is_linked", return_value=False):
-            self.assertEqual(self.sweep(), (0, 3))
+            self.assertEqual(self.sweep(), (0, 4))  # one per staging directory
         self.assertTrue(target.exists())
 
     def test_a_file_symlink_stays_and_so_does_its_target(self):
@@ -291,7 +292,7 @@ class RealProcessTests(unittest.TestCase):
         self.fail("the server did not start: " + log.read_text(errors="replace"))
 
     def put(self, port: int, payload: bytes) -> int:
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=REQUEST_TIMEOUT)
         try:
             digest = hashlib.sha256(payload).hexdigest()
             headers = {"Authorization": "Bearer token-a"}
@@ -304,7 +305,7 @@ class RealProcessTests(unittest.TestCase):
         return list(self.root.rglob(".quiltor-upload-*"))
 
     def begin_upload(self, port: int) -> socket.socket:
-        client = socket.create_connection(("127.0.0.1", port), timeout=20)
+        client = socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT)
         self.addCleanup(client.close)
         head = (
             f"PUT /v1/worlds/world-1/blobs/{'0' * 64} HTTP/1.1\r\nHost: x\r\n"
@@ -367,7 +368,7 @@ class RealProcessTests(unittest.TestCase):
         self.assertEqual(process.wait(timeout=20), 0)
 
         # The cut-off upload was never confirmed, and nothing of it is left.
-        client.settimeout(20)
+        client.settimeout(REQUEST_TIMEOUT)
         answer = b""
         with contextlib.suppress(OSError):
             answer = client.recv(200)

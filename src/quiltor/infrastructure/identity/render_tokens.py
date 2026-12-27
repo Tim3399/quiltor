@@ -26,30 +26,35 @@ class InMemoryRenderTokenStore:
         self._clock = clock
         self._token_factory = token_factory
         self._lock = threading.Lock()
-        self._tokens: dict[str, tuple[str, float]] = {}
+        self._tokens: dict[str, tuple[str, str, float]] = {}
 
     @property
     def ttl_seconds(self) -> int:
         return self._ttl_seconds
 
-    def issue(self, subject: str) -> str:
+    def issue(self, subject: str, world_id: str = "") -> str:
         if not subject or len(subject) > 255:
             raise ValueError("Invalid render-token subject.")
         token = self._token_factory(24)
         now = self._clock()
         with self._lock:
-            for key in [key for key, (_, expires) in self._tokens.items() if expires < now]:
+            for key in [key for key, (_, _, expires) in self._tokens.items() if expires < now]:
                 self._tokens.pop(key, None)
             if len(self._tokens) >= self._capacity:
                 raise PdfRenderBusy("Render-token capacity has been reached.")
-            self._tokens[token] = (subject, now + self._ttl_seconds)
+            self._tokens[token] = (subject, world_id, now + self._ttl_seconds)
         return token
 
     def redeem(self, token: str) -> str | None:
+        grant = self.redeem_grant(token)
+        return grant[0] if grant else None
+
+    def redeem_grant(self, token: str) -> tuple[str, str] | None:
+        """Spend the token: the account and the one world its render may read."""
         with self._lock:
             entry = self._tokens.pop(token, None)
-        if entry and entry[1] > self._clock():
-            return entry[0]
+        if entry and entry[2] > self._clock():
+            return entry[0], entry[1]
         return None
 
     def clear(self) -> None:
@@ -61,7 +66,7 @@ class InMemoryRenderTokenStore:
         with self._lock:
             entry = self._tokens.get(token)
             if entry is not None:
-                self._tokens[token] = (entry[0], self._clock() - 1)
+                self._tokens[token] = (entry[0], entry[1], self._clock() - 1)
 
 
 __all__ = ["MAX_RENDER_TOKENS", "InMemoryRenderTokenStore"]

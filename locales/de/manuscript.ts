@@ -10,7 +10,6 @@ export const manuscript = {
   chapterTitle: "Kapiteltitel",
   previousChapter: "Vorheriges Kapitel",
   nextChapter: "Nächstes Kapitel",
-  chapterTurnTarget: "Kapitel {number} · {title}",
   chapterTurnHint: "Weiter scrollen oder auswählen",
   words: "Wörter",
   characters: "Zeichen",
@@ -44,6 +43,7 @@ export const manuscript = {
   pageSetup: "Seite und Ränder",
   pageFormat: "Seitenformat",
   pageFormatA5: "A5",
+  pageFormatDigest: "5,5 × 8,5″",
   customPageFormat: "Eigenes Format",
   pageWidthMm: "Seitenbreite (mm)",
   pageHeightMm: "Seitenhöhe (mm)",
@@ -72,6 +72,23 @@ export const manuscript = {
   paragraphSpacingEm: "Absatzabstand (em)",
   widows: "Hurenkinder",
   orphans: "Schusterjungen",
+  fieldHelp: "Hilfe zu {field}",
+  lineHeightHelp:
+    "Abstand zwischen den Zeilen als Vielfaches der Schriftgröße. Ein höherer Wert lockert die Seite, das Buch braucht dann mehr Seiten.",
+  textAlignmentHelp:
+    "Blocksatz zieht die Zeilen bis an beide Ränder, nur die letzte eines Absatzes nicht; die Wortabstände schwanken dabei. Linksbündig hält die Abstände gleich und lässt den rechten Rand ungleich.",
+  hyphenationHelp:
+    "Trennt lange Wörter am Zeilenende. Im Blocksatz entstehen so weniger große Lücken zwischen den Wörtern.",
+  firstLineIndentHelp:
+    "Rückt die erste Zeile eines Absatzes ein, so ist er auch ohne Leerraum zu erkennen. Für den ersten Absatz eines Kapitels gilt „Ersten Absatz einrücken“ unter „Kapitelanfang“.",
+  firstLineIndentEmHelp:
+    "Wie weit die erste Zeile eingerückt wird. 1 em entspricht der Schriftgröße.",
+  paragraphSpacingEmHelp:
+    "Zusätzlicher Leerraum nach jedem Absatz. Bei 0 folgen die Absätze ohne Abstand aufeinander.",
+  widowsHelp:
+    "So viele Zeilen eines umbrochenen Absatzes stehen mindestens oben auf der neuen Seite. Ab 2 steht dort nie eine letzte Zeile allein.",
+  orphansHelp:
+    "So viele Zeilen eines umbrochenen Absatzes stehen mindestens unten auf der Seite. Ab 2 bleibt dort nie eine erste Zeile allein.",
   chapterLayout: "Kapitelanfang",
   chapterStart: "Kapitel beginnen auf",
   chapterStartNextPage: "Nächster Seite",
@@ -132,7 +149,6 @@ export const manuscript = {
   untitledFolder: "Unbenannter Ordner",
   folderName: "Ordnername",
   renameFolder: "Ordner umbenennen",
-  deleteFolder: "Ordner löschen",
   deleteFolderKeepsContents: "Ordner löschen; Inhalte bleiben erhalten",
   expandFolder: "Ordner ausklappen",
   collapseFolder: "Ordner einklappen",
@@ -247,7 +263,6 @@ export const manuscript = {
   writingAid: "Schreibhilfe",
   writingAidPanelLabel: "Schreibhilfe im Fokusmodus",
   leaveFocus: "Fokusmodus verlassen",
-  newChapterTitle: "Kapitel {n}",
   startWritingPlaceholder: "Schreib los …",
   versionLoadError: "Die Version konnte nicht geladen werden.",
   chapterNotYetExisting: "Dieses Kapitel existierte in dieser Version noch nicht.",
@@ -262,6 +277,7 @@ export const manuscript = {
   novelLabel: "Roman",
   untitledWorld: "Unbenannte Welt",
   manuscriptVersionLabel: "Manuskriptfassung",
+  passageGone: "Die belegte Stelle steht nicht mehr im Text.",
   deleteChapterDescription: "„{title}“ wird in den Papierkorb verschoben.",
   bookPdfError: "Das Buch-PDF konnte nicht erzeugt werden.",
   bookPdfBusyError: "Gerade entstehen zu viele Buch-PDFs. Versuche es in einer Minute noch einmal.",
@@ -278,4 +294,15 @@ export const manuscript = {
   updateMentions: "Vorkommen ersetzen",
   openEntity: "{name} öffnen",
   chapterLoading: "Kapitel lädt …",
+  writingGoals: "Schreibziele",
+  openWritingGoals: "Schreibziele für das Buch",
+  writingGoalsHelp:
+    "Gezählt werden die Wörter aller Kapitel im Buch. Zurückgestellte Kapitel zählen nicht mit.",
+  bookWordGoal: "Wortziel des Buches",
+  bookProgress: "Fortschritt des Buches",
+  chapterWordGoal: "Wortziel des Kapitels",
+  chapterProgress: "Fortschritt des Kapitels",
+  wordGoalRange: "Bitte gib eine ganze Zahl von 1 bis {max} ein. Ein leeres Feld heißt: kein Ziel.",
+  wordGoalProgress: "{words} von {target} Wörtern ({percent} %)",
+  wordsOfTarget: "{words} von {target} Wörtern",
 } as const;

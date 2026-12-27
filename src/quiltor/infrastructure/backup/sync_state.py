@@ -57,6 +57,33 @@ class JsonSyncStateStore:
         state = document.get("state")
         return state if isinstance(state, dict) else None
 
+    def of_world(self, world_id: str) -> list[tuple[str, str, dict[str, Any]]]:
+        """Every state of one world, whatever endpoint and account it was synchronized with.
+
+        A folder that cannot be listed raises: it is not the same as no state (T-631).
+        """
+        root = self.root
+        try:
+            names = os.listdir(root)
+        except FileNotFoundError:
+            return []
+        found: list[tuple[str, str, dict[str, Any]]] = []
+        for name in sorted(names):
+            if not name.endswith(".json"):
+                continue
+            try:
+                document = json.loads((root / name).read_bytes())
+            except ValueError:
+                continue
+            if not isinstance(document, dict) or document.get("worldId") != world_id:
+                continue
+            endpoint, account_id = document.get("endpoint"), document.get("accountId")
+            if isinstance(endpoint, str) and isinstance(account_id, str):
+                state = self.load(world_id, endpoint, account_id)
+                if state is not None:
+                    found.append((endpoint, account_id, state))
+        return found
+
     def save(self, world_id: str, endpoint: str, account_id: str, state: dict[str, Any]) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         target = self._path(world_id, endpoint, account_id)

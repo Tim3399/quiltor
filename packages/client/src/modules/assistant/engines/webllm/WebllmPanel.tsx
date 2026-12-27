@@ -1,27 +1,63 @@
-import { Cpu, Download, Ellipsis, Trash2 } from "lucide-react";
+import { Cpu, Download, Ellipsis, RotateCw, Trash2 } from "lucide-react";
 import { type ComponentType, useEffect, useId, useSyncExternalStore } from "react";
 import { Alert, Button, DropdownMenu, IconButton, MenuItem, ProgressBar } from "../../../../design";
 import { useI18n } from "../../../../i18n";
-import type { ModelStore } from "./modelStore";
+import { DOWNLOAD_SILENT, LOAD_SILENT, type ModelStore, REMOVE_SILENT } from "./modelStore";
+import type { RunGuard } from "./runGuard";
 import "./WebllmPanel.css";
+
+type PanelGuard = Pick<RunGuard, "check" | "interrupted" | "subscribe">;
+const NO_GUARD: PanelGuard = {
+  check: async () => false,
+  interrupted: () => false,
+  subscribe: () => () => {},
+};
+
+/** The messages of the store that have words of their own. */
+const ERROR_WORDS = {
+  [LOAD_SILENT]: "webllmLoadSilent",
+  [DOWNLOAD_SILENT]: "webllmDownloadSilent",
+  [REMOVE_SILENT]: "webllmRemoveSilent",
+} as const;
+
+function errorWords(message: string): (typeof ERROR_WORDS)[keyof typeof ERROR_WORDS] | undefined {
+  return Object.hasOwn(ERROR_WORDS, message)
+    ? ERROR_WORDS[message as keyof typeof ERROR_WORDS]
+    : undefined;
+}
 
 /**
  * The panel of the in-browser engine in the assistant's status view (T-61 part 7): whether the
  * model is on this device, its download with progress, and the button that removes it again.
  * A loaded model asks nothing of the author, so it is only a quiet status line with its removal
  * in an overflow menu (T-275-F6); only states that need action keep the alert.
+ *
+ * `guard` knows whether an earlier page ended while the model loaded or answered (T-585): the
+ * panel then says so and offers the load, which does not start by itself.
  */
-export function createWebllmPanel(store: ModelStore): ComponentType {
+export function createWebllmPanel(store: ModelStore, guard: PanelGuard = NO_GUARD): ComponentType {
   return function WebllmPanel() {
     const { t } = useI18n();
     const progressId = useId();
     const state = useSyncExternalStore(store.subscribe, store.getState);
+    const interrupted = useSyncExternalStore(guard.subscribe, guard.interrupted);
     useEffect(() => {
       void store.refresh();
+      void guard.check();
+    }, []);
+    // Another tab may have downloaded the model while this one was away (T-288).
+    useEffect(() => {
+      const again = () => {
+        const { phase } = store.getState();
+        if (phase === "absent" || phase === "error") void store.refresh();
+      };
+      window.addEventListener("focus", again);
+      return () => window.removeEventListener("focus", again);
     }, []);
     const loaded = state.phase === "downloading" ? Math.round(state.progress * 100) : 0;
     const percent = loaded > 0 && loaded < 100 ? loaded : undefined;
     const download = () => void store.download().catch(() => {});
+    const failed = state.phase === "error" ? errorWords(state.message) : undefined;
     const remove = () => void store.remove();
     const removeButton = (
       <Button size="compact" appearance="secondary" icon={<Trash2 />} onClick={remove}>
@@ -74,6 +110,7 @@ export function createWebllmPanel(store: ModelStore): ComponentType {
         {state.phase === "unknown" && <p>{t("webllmChecking")}</p>}
         {state.phase === "absent" && (
           <>
+            {interrupted && <p>{t("webllmInterrupted")}</p>}
             <p>{t("webllmAbsent")}</p>
             <div className="webllm-panel-actions">
               <Button size="compact" icon={<Download />} onClick={download}>
@@ -95,13 +132,20 @@ export function createWebllmPanel(store: ModelStore): ComponentType {
         )}
         {state.phase === "cached" && (
           <>
-            <p>{t("webllmCached")}</p>
-            <div className="webllm-panel-actions">{removeButton}</div>
+            <p>{t(interrupted ? "webllmInterrupted" : "webllmCached")}</p>
+            <div className="webllm-panel-actions">
+              {interrupted && (
+                <Button size="compact" icon={<RotateCw />} onClick={download}>
+                  {t("retry")}
+                </Button>
+              )}
+              {removeButton}
+            </div>
           </>
         )}
         {state.phase === "error" && (
           <>
-            <p>{t("webllmError", { error: state.message })}</p>
+            <p>{failed ? t(failed) : t("webllmError", { error: state.message })}</p>
             <div className="webllm-panel-actions">
               <Button size="compact" icon={<Download />} onClick={download}>
                 {t("webllmDownload")}

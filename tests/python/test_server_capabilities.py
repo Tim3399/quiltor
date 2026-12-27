@@ -1,7 +1,7 @@
 """GET /api/capabilities: the flags the client branches on (T-102, D-58, D-59).
 
 Each operation profile answers exactly its contract fixture, and every install
-flag comes from the same function as the `installable` its status route reports.
+flag of the writing aids comes from the same function as the `installable` its status route reports.
 """
 
 import json
@@ -97,22 +97,18 @@ class SingleUserCapabilitiesTest(_InstallStubs):
         self.assertIs(instance["writingDataInstall"], False)
         self.assertIs(instance["grammarInstall"], False)
 
-    def test_each_install_flag_equals_the_installable_of_its_status_route(self):
+    def test_the_install_flags_of_the_writing_aids_equal_their_status_route(self):
         for profile in ("local", "desktop", "hosted"):
             self.application.operation_profile = profile
             with self.subTest(profile=profile):
                 _, _, body = self.capabilities()
                 _, _, writing = self.request("GET", "/api/writing-assistance/status")
-                _, _, assistant = self.request(
-                    "GET", f"/api/assistant/status?world={self.world_id}"
-                )
-                writing, assistant = json.loads(writing), json.loads(assistant)
-                instance = body["instance"]
-                self.assertIs(instance["assistantInstall"], assistant["installable"])
+                writing, instance = json.loads(writing), body["instance"]
+                self.assertIs(instance["assistantInstall"], profile != "hosted")
                 self.assertIs(instance["writingDataInstall"], writing["installable"])
                 self.assertIs(instance["grammarInstall"], writing["grammar"]["installable"])
 
-    def test_a_blocked_axis_turns_off_the_assistant_install_in_both_answers(self):
+    def test_a_blocked_axis_turns_off_the_assistant_install(self):
         # T-102 D2: without either axis the install route starts nothing (A-5 2.1).
         for blocked in (Feature.LOCAL_INFERENCE, Feature.CODE_DOWNLOAD):
             with (
@@ -124,13 +120,21 @@ class SingleUserCapabilitiesTest(_InstallStubs):
                 ),
             ):
                 _, _, body = self.capabilities()
-                _, _, assistant = self.request(
-                    "GET", f"/api/assistant/status?world={self.world_id}"
-                )
                 self.assertIs(body["instance"]["assistantInstall"], False)
-                self.assertIs(json.loads(assistant)["installable"], False)
                 # The other installs do not hang on the assistant's axes.
                 self.assertIs(body["instance"]["writingDataInstall"], True)
+
+    def test_without_the_grammar_feature_neither_answer_offers_to_install_it(self):
+        with patch.object(
+            self.application.capabilities,
+            "is_available",
+            side_effect=lambda feature: feature is not Feature.WRITING_ASSISTANCE_GRAMMAR,
+        ):
+            _, _, body = self.capabilities()
+            _, _, writing = self.request("GET", "/api/writing-assistance/status")
+
+        self.assertIs(body["instance"]["grammarInstall"], False)
+        self.assertIs(json.loads(writing)["grammar"]["installable"], False)
 
     def test_locally_the_server_ai_is_always_allowed(self):
         _, _, body = self.capabilities()

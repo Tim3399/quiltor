@@ -34,7 +34,12 @@ export const designAuditProfiles = {
   },
   Alert: {
     priority: "P1",
-    coverage: { default: ["Tones"], feedbackTones: ["Tones"], longContent: ["LongContent"] },
+    coverage: {
+      default: ["Tones"],
+      feedbackTones: ["Tones"],
+      longContent: ["LongContent"],
+      disabled: ["AboveVeiledArea"],
+    },
   },
   Button: {
     priority: "P0",
@@ -81,6 +86,10 @@ export const designAuditProfiles = {
       keyboard: ["Default", "HoldToConfirm"],
     },
   },
+  DetailPanel: {
+    priority: "P1",
+    coverage: { default: ["Delete"], disabled: ["DeleteBlocked"] },
+  },
   Dialog: {
     priority: "P0",
     coverage: {
@@ -126,6 +135,10 @@ export const designAuditProfiles = {
       error: ["ErrorState"],
       longContent: ["LongContent"],
     },
+  },
+  FieldHelp: {
+    priority: "P2",
+    coverage: { default: ["Closed"], variants: ["BesideACheckbox"], longContent: ["Open"] },
   },
   IconButton: {
     priority: "P0",
@@ -224,6 +237,7 @@ export const designAuditProfiles = {
     coverage: {
       default: ["Open"],
       variants: ["Closed"],
+      disabled: ["Locked"],
       longContent: ["LongContent"],
     },
   },

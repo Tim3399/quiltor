@@ -75,13 +75,26 @@ export interface HistoryGateway {
     ref?: string,
     word?: boolean,
     all?: boolean,
-  ): Promise<{ ok: boolean; diff: string; newFiles: string[]; mode: "word" | "line" }>;
+    signal?: AbortSignal,
+  ): Promise<{
+    ok: boolean;
+    diff: string;
+    newFiles: string[];
+    /** How it was compared: by line also where words were asked for and the texts are too long. */
+    mode: "word" | "line";
+    /** Lines that did not change may stand there as changed: finding them took too long. */
+    rough?: boolean;
+  }>;
   textVersion(
     ref: string,
     chapter: number,
     title: string,
   ): Promise<{ ok: boolean; isNew: boolean; text: string }>;
-  chapterComparison(ref: string, chapterId: string): Promise<ChapterComparisonResult>;
+  chapterComparison(
+    ref: string,
+    chapterId: string,
+    signal?: AbortSignal,
+  ): Promise<ChapterComparisonResult>;
   chapterTimeline(
     chapterId: string,
     request?: ChapterTimelineRequest,

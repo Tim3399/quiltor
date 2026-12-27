@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { WritingAssistanceStatus } from "../../platform";
+import { quiltorClient, type WritingAssistanceStatus } from "../../platform";
 import { CapabilitiesProvider } from "../../shared/capabilities";
 import { TestProviders } from "./TextWorkspace.testSupport";
 import { WritingLookupPanel } from "./WritingLookupPanel";
@@ -404,4 +404,62 @@ describe("WritingLookupPanel", () => {
       expect(screen.queryByText(hidden)).not.toBeInTheDocument();
     },
   );
+
+  it("says so when a word cannot be copied, until a copy works, or the tool or results change (T-685)", async () => {
+    const writeText = vi
+      .spyOn(quiltorClient.platform.clipboard, "writeText")
+      .mockRejectedValue(new Error("refused"));
+    const house = {
+      lemma: "Haus",
+      partOfSpeech: "noun",
+      meaning: "Gebäude",
+      values: [],
+      source: "wiktionary",
+    };
+    const panel = (results: (typeof house)[], tool: "lookup" | "synonyms" = "lookup") => (
+      <TestProviders>
+        <WritingLookupPanel
+          selectionTool={tool}
+          writingLocale="de-DE"
+          writingQuery="Haus"
+          status={{
+            ok: true,
+            installed: true,
+            stale: false,
+            version: "test",
+            installedSources: [],
+          }}
+          results={results}
+          phase="idle"
+          replaceTarget={false}
+          onWritingQuery={vi.fn()}
+          onRunLookup={vi.fn()}
+          onChooseTool={vi.fn()}
+          onLocale={vi.fn()}
+          onInstallData={vi.fn()}
+          onApplyValue={vi.fn()}
+        />
+      </TestProviders>
+    );
+    const message = "Kopieren war nicht möglich.";
+    const results = [house];
+    const { rerender } = render(panel(results));
+    const copy = () => fireEvent.click(screen.getByRole("button", { name: "„Haus“ kopieren" }));
+
+    copy();
+    expect(await screen.findByText(message)).toBeVisible();
+    writeText.mockResolvedValueOnce(undefined);
+    copy();
+    await waitFor(() => expect(screen.queryByText(message)).not.toBeInTheDocument());
+
+    copy();
+    expect(await screen.findByText(message)).toBeVisible();
+    rerender(panel(results, "synonyms"));
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    rerender(panel(results));
+    expect(screen.getByText(message)).toBeVisible();
+    rerender(panel([house]));
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    writeText.mockRestore();
+  });
 });

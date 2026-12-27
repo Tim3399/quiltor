@@ -27,6 +27,7 @@ async function refusedMessage(available: AssistantEngineKind[]): Promise<string 
   const { result } = renderHook(() =>
     useAssistantConversation({
       worldId: `usage-${available.join("-")}`,
+      figures: { nodes: [], edges: [] },
       forcedChapterIds: [],
       onApply: () => ({ appliedIndices: [], skipped: [] }),
       onBeforeSend: async () => {},

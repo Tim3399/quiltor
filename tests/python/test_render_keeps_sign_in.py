@@ -120,12 +120,15 @@ class RenderKeepsTheWindowSignedInTests(_DesktopServer):
 
     def test_a_render_session_is_never_given_the_owners_cookie(self):
         world = self.open_window()
-        token = self.application.issue_render_token(self.identity.master_sub)
+        token = self.application.issue_render_token(self.identity.master_sub, world)
         render_jar = _Jar()
         self.ask("GET", f"/?world={world}&renderToken={token}", render_jar)
         self.assertEqual(render_jar.ages, [self.identity.render_tokens.ttl_seconds])
         self.render_with(lambda _url: b"%PDF-1.7 stand-in")
-        status, _, _ = self.ask("POST", "/api/book.pdf", render_jar, {"worldId": world})
+        status, _, content = self.ask("POST", "/api/book.pdf", render_jar, {"worldId": world})
+        self.assertEqual((status, json.loads(content)["error"]["code"]), (403, "auth.forbidden"))
+        # Nor on the one POST it may make.
+        status, _, _ = self.ask("POST", "/api/worlds/open", render_jar, {"id": world})
         self.assertEqual(status, 200)
         self.assertEqual(render_jar.ages, [self.identity.render_tokens.ttl_seconds])
 

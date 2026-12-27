@@ -10,8 +10,8 @@ import {
   Tabs,
 } from "../../../design";
 import { useI18n } from "../../../i18n";
+import { shortcut } from "../../../shared";
 import type { FigureEdge, FigureNode, FigureState } from "../model";
-import { storyShortcutLabel } from "../shortcutLabels";
 import { FigureCardPanel } from "./FigureCardPanel";
 import { FigureProfilePanel } from "./FigureProfilePanel";
 import { FigureRelationshipsPanel } from "./FigureRelationshipsPanel";
@@ -26,6 +26,8 @@ export type FigureInspectorProps = {
   onState: (state: FigureState) => void;
   onDelete: () => void;
   onSelectMoment: (id: string | null) => void;
+  /** Opens a relationship on the board, asked for by this entry of the list. */
+  onOpenEdge: (id: string, entry: HTMLElement) => void;
 };
 
 type InspectorTab = "card" | "profile" | "links";
@@ -38,6 +40,7 @@ export function FigureInspector({
   onState,
   onDelete,
   onSelectMoment,
+  onOpenEdge,
 }: FigureInspectorProps) {
   const { locale, t } = useI18n();
   const [tab, setTab] = useState<InspectorTab>("card");
@@ -76,6 +79,7 @@ export function FigureInspector({
               activeMomentId={activeMomentId}
               onState={onState}
               onRequestDelete={(edge, name) => setDeleteEdge({ edge, name })}
+              onOpenEdge={onOpenEdge}
             />
           </TabPanel>
           <Button
@@ -92,7 +96,7 @@ export function FigureInspector({
         <ConfirmDialog
           title={t("deleteConnection")}
           description={t("deleteConnectionDescription", { name: deleteEdge.name })}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("deleteConnection")}

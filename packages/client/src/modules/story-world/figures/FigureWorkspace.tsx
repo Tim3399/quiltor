@@ -11,13 +11,13 @@ import {
   Toast,
 } from "../../../design";
 import { useI18n } from "../../../i18n";
+import { shortcut } from "../../../shared";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { uid } from "../../../shared/id";
 import { GraphEdgeInspector, graphEdgeLineStyle, graphRelationshipKind } from "../../graph";
 import type { Manuscript } from "../../manuscript";
 import type { FigureEdge, FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
-import { storyShortcutLabel } from "../shortcutLabels";
 import { timelineMomentUsageText } from "../timeline/MomentHeader";
 import { insertTimelineMoment, removeTimelineMoment } from "../timeline/order";
 import { chaptersUsingTimelineMoment } from "../timeline/TimelineWorkspace";
@@ -29,6 +29,7 @@ import { prunePresence } from "./presence";
 import {
   patchRelationship,
   relationshipConflicts,
+  relationshipInspectorLabels,
   relationshipLabelEditor,
   resolveRelationship,
 } from "./relationships";
@@ -77,6 +78,10 @@ function FigureWorkspaceInner({
   const { locale, t } = useI18n();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  // The entry of the figure's list that opened a relationship: the relationship's panel takes the
+  // focus and hands it back there. A new object per opening, so the same entry works twice.
+  const [openedFrom, setOpenedFrom] = useState<{ entry: HTMLElement } | null>(null);
+  const edgePanelRef = useRef<HTMLElement>(null);
   const [connecting, setConnecting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [relationshipsVisible, setRelationshipsVisible] = useState(true);
@@ -110,6 +115,16 @@ function FigureWorkspaceInner({
     setSelectedId(id);
     setSelectedEdgeId(null);
   }, []);
+  const edgePanelOpen = Boolean(visibleSelectedEdge);
+  if (openedFrom && !edgePanelOpen) setOpenedFrom(null);
+  useEffect(() => {
+    if (!openedFrom) return;
+    edgePanelRef.current?.focus();
+    return () => {
+      // The focus went with the panel. Anywhere else it was put there on purpose and stays.
+      if (document.activeElement === document.body) openedFrom.entry.focus();
+    };
+  }, [openedFrom]);
   const closeNodeMenu = useCallback(() => setNodeMenu(null), []);
   // Stable, because the board places every edge label again when it changes: an inline
   // handler did that on every zoom step and handed React Flow all edges anew (T-372).
@@ -127,6 +142,7 @@ function FigureWorkspaceInner({
     relationshipsVisible,
     selectedEdgeId,
     onSelectNode: selectNode,
+    onDeselectNode: () => setSelectedId(null),
     onSelectEdge: setSelectedEdgeId,
     onStopConnecting: () => setConnecting(false),
     onEnsureRelationshipsVisible: () => setRelationshipsVisible(true),
@@ -318,7 +334,6 @@ function FigureWorkspaceInner({
             connecting={connecting}
             playing={playing}
             onCancelConnecting={() => setConnecting(false)}
-            onSelectNode={selectNode}
             onSelectEdge={selectEdge}
             onOpenNodeMenu={(node, x, y, trigger) => {
               selectNode(node.id);
@@ -333,6 +348,7 @@ function FigureWorkspaceInner({
               selectedEdge && visibleSelectedEdge && selectedEdgeLabel ? (
                 <Panel position="top-right" className="graph-edge-inspector-panel">
                   <GraphEdgeInspector
+                    panelRef={edgePanelRef}
                     sourceLabel={
                       state.nodes.find((node) => node.id === visibleSelectedEdge.from)?.name ??
                       t("unknown")
@@ -362,27 +378,10 @@ function FigureWorkspaceInner({
                       />
                     }
                     labels={{
-                      title: t("relationship"),
+                      ...relationshipInspectorLabels(t),
                       label: t("nameRelationship"),
                       labelPlaceholder: t("nameRelationship"),
-                      directed: t("directed"),
                       reverse: t("reverseDirection"),
-                      conflict: t("relationConflict"),
-                      lineStyle: t("edgeLineStyle"),
-                      lineStyleOptions: {
-                        solid: t("edgeLineSolid"),
-                        dashed: t("edgeLineDashed"),
-                        dotted: t("edgeLineDotted"),
-                      },
-                      color: t("edgeColor"),
-                      colorOptions: {
-                        auto: t("edgeColorAuto"),
-                        ink: t("edgeColorInk"),
-                        gold: t("edgeColorGold"),
-                        rose: t("edgeColorRose"),
-                        moss: t("edgeColorMoss"),
-                        blue: t("edgeColorBlue"),
-                      },
                     }}
                     labelPlaceholder={selectedEdgeLabel.inherited || t("nameRelationship")}
                     toggleConflict={toggleEdgeConflict}
@@ -409,7 +408,9 @@ function FigureWorkspaceInner({
         </div>
         {inspectorOpen && (
           <SidePanel
-            className={`figure-inspector ${selected ? "has-selection" : ""}`}
+            className={`figure-inspector ${selected ? "has-selection" : ""}${
+              openedFrom && edgePanelOpen ? " is-behind-relationship" : ""
+            }`}
             label={t("figureInspectorLabel")}
             width="fill"
           >
@@ -442,6 +443,11 @@ function FigureWorkspaceInner({
                 onPatch={(patch) => patchNode(selected.id, patch)}
                 onState={onChange}
                 onDelete={() => setConfirmDelete(true)}
+                onOpenEdge={(id, entry) => {
+                  setRelationshipsVisible(true);
+                  setSelectedEdgeId(id);
+                  setOpenedFrom({ entry });
+                }}
                 onSelectMoment={(id) => {
                   setPlaying(false);
                   setActiveMomentId(id);
@@ -483,8 +489,8 @@ function FigureWorkspaceInner({
       {selected && confirmDelete && (
         <ConfirmDialog
           title={t("deleteElement")}
-          description={t("deleteElementDescription").replace("{name}", selected.name)}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", locale) })}
+          description={t("deleteElementDescription", { name: selected.name })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("deleteElement")}
@@ -495,8 +501,8 @@ function FigureWorkspaceInner({
       {deleteMoment && (
         <ConfirmDialog
           title={t("deleteMoment")}
-          description={t("deleteTimeMomentDescription").replace("{title}", deleteMoment.title)}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", locale) })}
+          description={t("deleteTimeMomentDescription", { title: deleteMoment.title })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("deleteMoment")}

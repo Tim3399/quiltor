@@ -76,7 +76,7 @@ class AssistantProgressStoreTests(unittest.TestCase):
         self.assertEqual(present(self.store.read("alice", "world-a", "progress"))["done"], 0)
 
     def test_the_product_keeps_the_entry_as_long_as_one_part_may_take(self) -> None:
-        longest_part = RELAY_DEADLINE_LIMITS["QUILTOR_ASSISTANT_RELAY_JOB_MINUTES"][2] * 60
+        longest_part = RELAY_DEADLINE_LIMITS["QUILTOR_ASSISTANT_RELAY_JOB_MINUTES"][1] * 60
         store = SQLiteAssistantProgressStore(
             self.path, clock=lambda: self.now, ttl_seconds=ASSISTANT_PROGRESS_SECONDS
         )

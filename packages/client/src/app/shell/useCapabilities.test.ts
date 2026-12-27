@@ -8,15 +8,11 @@ import { useCapabilities } from "./useCapabilities";
 
 afterEach(() => vi.restoreAllMocks());
 
-type Current = typeof quiltorClient.application.identity.current;
-
-function render(capabilities: () => Promise<unknown>, whoami: () => Promise<unknown>) {
+function render(capabilities: () => Promise<unknown>) {
   vi.spyOn(quiltorClient.application.capabilities, "current").mockImplementation(
     capabilities as typeof quiltorClient.application.capabilities.current,
   );
-  const identity = vi
-    .spyOn(quiltorClient.application.identity, "current")
-    .mockImplementation(whoami as Current);
+  const identity = vi.spyOn(quiltorClient.application.identity, "current");
   return { ...renderHook(() => useCapabilities()), identity };
 }
 
@@ -25,50 +21,40 @@ const notFound = () => Promise.reject(new ApplicationGatewayError("Not found", "
 describe("useCapabilities", () => {
   it("is null until the server answers, then reports its flags", async () => {
     let answer!: (value: unknown) => void;
-    const { result, identity } = render(
-      () => new Promise((resolve) => (answer = resolve)),
-      () => Promise.reject(new Error("unused")),
-    );
+    const { result, identity } = render(() => new Promise((resolve) => (answer = resolve)));
     expect(result.current.instance).toBeNull();
+    expect(result.current.known).toBe(false);
     answer({ instance: hostedFixture.instance, user: {} });
     await waitFor(() => expect(result.current.instance).toEqual(hostedFixture.instance));
+    expect(result.current.known).toBe(true);
     expect(identity).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["a 404 from an older server", notFound],
+    ["a 404", notFound],
     ["no network", () => Promise.reject(new TypeError("Failed to fetch"))],
     ["an answer that is not v1", () => Promise.resolve(null)],
-  ])("falls back to whoami on %s", async (_, capabilities) => {
-    const { result } = render(capabilities, () =>
-      Promise.resolve({ ok: true, multiUser: true, syncAvailable: false }),
-    );
-    await waitFor(() =>
-      expect(result.current.instance).toEqual({
-        multiUser: true,
-        signOut: true,
-        deviceSync: false,
-      }),
-    );
-  });
+  ])(
+    "offers neither sync nor signing out and asks nobody else on %s (T-188)",
+    async (_, answer) => {
+      const { result, identity } = render(answer);
+      await waitFor(() =>
+        expect(result.current.instance).toEqual({
+          multiUser: false,
+          signOut: false,
+          deviceSync: false,
+        }),
+      );
+      expect(result.current.known).toBe(false);
+      expect(identity).not.toHaveBeenCalled();
+    },
+  );
 
-  it("keeps sync and hides signing out when whoami cannot say either", async () => {
-    const quiet = render(notFound, () => Promise.resolve({ ok: true }));
-    await waitFor(() =>
-      expect(quiet.result.current.instance).toEqual({
-        multiUser: false,
-        signOut: false,
-        deviceSync: true,
-      }),
-    );
-    const failing = render(notFound, () => Promise.reject(new Error("offline")));
-    await waitFor(() =>
-      expect(failing.result.current.instance).toEqual({
-        multiUser: false,
-        signOut: false,
-        deviceSync: true,
-      }),
-    );
+  it("takes an answer that does not say whether there are accounts as not known (F-N21s1-3)", async () => {
+    const { multiUser: _, ...rest } = hostedFixture.instance;
+    const { result } = render(() => Promise.resolve({ instance: rest, user: { serverAi: true } }));
+    await waitFor(() => expect(result.current.user).toEqual({ serverAi: true }));
+    expect(result.current.known).toBe(false);
   });
 });
 

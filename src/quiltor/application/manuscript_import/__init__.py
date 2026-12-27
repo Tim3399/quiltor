@@ -6,6 +6,7 @@ from quiltor.application.manuscript_import.errors import (
     ManuscriptPreviewMismatch,
     ManuscriptPublicationFailed,
     ManuscriptWarningsUnacknowledged,
+    TrackedChangesManuscriptContent,
     TrackedMoveManuscriptContent,
     UnsupportedManuscriptContent,
 )
@@ -38,6 +39,7 @@ __all__ = [
     "ManuscriptWarningsUnacknowledged",
     "ParsedManuscript",
     "ParsedUnitManuscript",
+    "TrackedChangesManuscriptContent",
     "TrackedMoveManuscriptContent",
     "UnsupportedManuscriptContent",
 ]

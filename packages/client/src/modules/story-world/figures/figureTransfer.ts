@@ -5,15 +5,12 @@ import {
   saveTextFile,
   validateNoteMarks,
 } from "../../../platform";
+import { isRecord } from "../../../shared/isRecord";
 import { noteMarkdown } from "../../notes";
 import type { FigureState } from "../model";
 import { normalizeProfile, normalizeProfileFields } from "../profile";
 import { authoredFigureLabel } from "./figureLabel";
 import { PROFILE_FIELD_TEMPLATES } from "./profileFields";
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
 
 function canonicalizeImportedNoteMarks(
   owner: Record<string, unknown>,
@@ -130,7 +127,7 @@ export function serializeFigureProfiles(state: FigureState, t: Translate): strin
 export function saveFigureState(state: FigureState, t: Translate): Promise<void> {
   return saveTextFile(
     quiltorClient.platform,
-    `quiltor-figuren-${new Date().toISOString().slice(0, 10)}.json`,
+    `${t("fileFigures")}-${new Date().toISOString().slice(0, 10)}.json`,
     serializeFigureState(state),
     t("exportFailed"),
     "application/json",
@@ -140,7 +137,7 @@ export function saveFigureState(state: FigureState, t: Translate): Promise<void>
 export function saveFigureProfiles(state: FigureState, t: Translate): Promise<void> {
   return saveTextFile(
     quiltorClient.platform,
-    `Quiltor-Steckbriefe-${new Date().toISOString().slice(0, 10)}.md`,
+    `${t("fileProfiles")}-${new Date().toISOString().slice(0, 10)}.md`,
     serializeFigureProfiles(state, t),
     t("exportFailed"),
   );

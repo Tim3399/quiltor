@@ -23,7 +23,7 @@ The pictures need nothing at runtime: every letter is a path, no web font is ref
 Rendering is done here, with Pillow and numpy, so the PNGs do not depend on a browser or a
 system font. Running it twice writes the same bytes.
 
-Needs fontTools 4.55.8 (`py -3.12 -m pip install --user fonttools==4.55.8`), Pillow and numpy.
+Needs fontTools, Pillow and numpy at the versions of distribution/toolchains.json (`brandTools`).
 
     py -3.12 distribution/tooling/make_brand.py
     py -3.12 distribution/tooling/make_brand.py --check   # checked-in files are current

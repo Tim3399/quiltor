@@ -16,7 +16,12 @@ import { createPortal } from "react-dom";
 import { EchoGuard, REPORT_AGAIN_MS } from "../../shared/echoGuard";
 import { editorNavigationKeymap } from "../../shared/editorNavigationKeymap";
 import { useLatest } from "../../shared/hooks/useLatest";
-import { pendingSelection, withPendingSelection } from "../../shared/pendingSelection";
+import { randomId } from "../../shared/id";
+import {
+  nativeSelection,
+  pendingSelection,
+  withPendingSelection,
+} from "../../shared/pendingSelection";
 import type { VersionDiffProjection } from "../history";
 import type { FigureNode } from "../story-world";
 import { EntityMentionCard, type EntityMentionDescription } from "./EntityMentionCard";
@@ -55,6 +60,10 @@ export const NO_SEARCH_MATCHES: Array<{ from: number; to: number }> = [];
 // transaction carries a native selection the view has not read yet (T-161).
 function decorate(instance: EditorView | null, effects: StateEffect<unknown>) {
   instance?.dispatch(withPendingSelection(instance, { effects }));
+}
+
+function sameRange(a: { anchor: number; head: number }, b: { anchor: number; head: number }) {
+  return a.anchor === b.anchor && a.head === b.head;
 }
 
 export type EditorTextSelection = {
@@ -96,6 +105,7 @@ export type EditorViewSelection = {
 
 export type ManuscriptEditorHandle = {
   focus: () => void;
+  /** The caret the author sees; a native one CodeMirror has not read yet is taken over first. */
   getPosition: () => ManuscriptEditorPosition;
   restorePosition: (position: ManuscriptEditorPosition) => void;
   /** Run after CodeMirror has completed its pending geometry measurement and scroll anchoring. */
@@ -440,7 +450,7 @@ export function ManuscriptEditor({
                 if (!next) return false;
                 const mention = next.entity
                   ? {
-                      id: crypto.randomUUID(),
+                      id: randomId(),
                       elementId: next.entity.id,
                       from: next.start,
                       to: next.start + next.word.length,
@@ -505,7 +515,9 @@ export function ManuscriptEditor({
             },
           }),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged || update.selectionSet) reportViewSelection(update.view);
+            if (update.docChanged || update.selectionSet) {
+              reportViewSelection(update.view);
+            }
             if (update.docChanged) {
               const range = update.state.selection.main;
               setCompletion(
@@ -572,13 +584,31 @@ export function ManuscriptEditor({
       }),
     });
     view.current = instance;
+    // An arrow key moves the browser's caret at once; CodeMirror takes it over on a later
+    // selectionchange, key or measure, and drops a selectionchange that arrives after focus
+    // has left the editor (T-570). The native selection is the author's only while the editor
+    // has focus, and at the moment it loses it: without focus, a redraw (a writing hint) moves
+    // that selection and CodeMirror does not write it back.
+    const takeUnreadSelection = () => {
+      const native = nativeSelection(instance);
+      if (!native || sameRange(native, instance.state.selection.main)) return;
+      // A composition or a held Android key is still CodeMirror's to finish.
+      if (instance.compositionStarted || instance.plugin(pendingSelection)?.held) return;
+      instance.dispatch({
+        selection: EditorSelection.single(native.anchor, native.head),
+        userEvent: "select",
+      });
+    };
+    // Leaving the editor is the last such moment: the click that opens another view or a menu
+    // takes focus first, and the session saved from the state is what the return restores.
+    instance.contentDOM.addEventListener("blur", takeUnreadSelection);
     editorRef.current = {
       focus: () => instance.focus(),
-      getPosition: () => ({
-        anchor: instance.state.selection.main.anchor,
-        head: instance.state.selection.main.head,
-        focused: instance.hasFocus,
-      }),
+      getPosition: () => {
+        if (instance.hasFocus) takeUnreadSelection();
+        const { anchor, head } = instance.state.selection.main;
+        return { anchor, head, focused: instance.hasFocus };
+      },
       restorePosition: ({ anchor, head, focused }) => {
         const length = instance.state.doc.length;
         const safeAnchor = Math.max(0, Math.min(anchor, length));
@@ -640,7 +670,7 @@ export function ManuscriptEditor({
         if (readOnlyRef.current) return;
         const range = instance.state.selection.main;
         const mention = {
-          id: crypto.randomUUID(),
+          id: randomId(),
           elementId: entity.id,
           from: range.from,
           to: range.from + entity.name.length,
@@ -701,6 +731,8 @@ export function ManuscriptEditor({
       selectionRef.current(null);
       editorRef.current = null;
       view.current = null;
+      // destroy() blurs a focused view; nothing is left then to report to.
+      instance.contentDOM.removeEventListener("blur", takeUnreadSelection);
       instance.destroy();
     };
   }, [editorRef, label, placeholder]);

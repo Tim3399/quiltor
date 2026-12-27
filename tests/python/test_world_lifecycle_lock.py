@@ -36,6 +36,7 @@ from quiltor.infrastructure.persistence.assistant_interactions import (
 )
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.test_example_world_preview import _Server
 
 ROUTES = Path(api_routes.__file__).parent
@@ -98,10 +99,23 @@ def _under(tree: ast.AST, takes) -> list[ast.AST]:
     return found
 
 
+# Helpers that call an argument while they hold the application's lock, by the argument's position.
+CALLED_UNDER_THE_APPLICATION_LOCK = {"_read_then_render": 3}
+
+
+def _handed_under_the_lock(tree: ast.AST) -> list[ast.AST]:
+    return [
+        node
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call) and _name(call.func) in CALLED_UNDER_THE_APPLICATION_LOCK
+        for node in ast.walk(call.args[CALLED_UNDER_THE_APPLICATION_LOCK[_name(call.func) or ""]])
+    ]
+
+
 def _reversed_orders(tree: ast.AST) -> list[str]:
     return [
         f"{getattr(node, 'lineno', '?')} {_name(node)}"
-        for node in _under(tree, _takes_application_lock)
+        for node in (*_under(tree, _takes_application_lock), *_handed_under_the_lock(tree))
         if _name(node) in LOOKUPS
     ]
 
@@ -248,6 +262,10 @@ class LockOrderTests(unittest.TestCase):
             ("with app.lock, app.world_lifecycle.holding(w):\n    pass", True),
             ("with app.lock:\n    with app.world_lifecycle.holding(w):\n        pass", True),
             ("with app.world_lifecycle.holding(w), app.lock:\n    pass", False),
+            (
+                "_read_then_render(h, r, app, lambda: app.world_lifecycle.holding(w), render)",
+                True,
+            ),
         ):
             with self.subTest(source=source):
                 self.assertEqual(bool(_reversed_orders(ast.parse(source))), reversed_order)
@@ -919,8 +937,7 @@ class _RealServer(_Server):
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
 
 class ProductWiringTests(unittest.TestCase):

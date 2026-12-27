@@ -116,8 +116,6 @@ def validate_proposals(
         kind = proposal["kind"]
         if required and kind not in required:
             continue
-        if required_proposal_kinds(question) == {"arrange_elements"} and kind != "arrange_elements":
-            continue
         if kind == "arrange_elements":
             proposal = {
                 "kind": "arrange_elements",

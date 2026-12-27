@@ -19,17 +19,21 @@ import { isSameDocumentV1 } from "../contracts/v1/documentCheck";
 import { decodeManuscriptV1, encodeManuscriptV1 } from "../contracts/v1/manuscript";
 import { decodeStoryboardsV1, encodeStoryboardsV1 } from "../contracts/v1/storyboards";
 import { decodeStoryWorldV1, encodeStoryWorldV1 } from "../contracts/v1/storyWorld";
-import { saveBlob } from "../fileSave";
+import { FileSaveError, saveBlob, saveFailureMessage } from "../fileSave";
 import type { PlatformGateway } from "../PlatformGateway";
+import { whileExporting } from "./askAgain";
 import { createDocumentTransport } from "./documentTransport";
 import { currentMessages } from "./locale";
 import {
+  BOOK_PDF_PATH,
   fetchOrFail,
   type HttpApplicationState,
   httpResponseError,
+  invalidResponse,
   readBlob,
   readJson,
   requestJson,
+  safeCount,
   withWorldBody,
   withWorldQuery,
 } from "./request";
@@ -63,22 +67,11 @@ function unicodeLength(value: string): number {
   return [...value].length;
 }
 
-function invalidDocumentResponse(): never {
-  throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response", {
-    category: "invalid_response",
-  });
-}
-
-function safeCount(value: unknown): number {
-  if (!Number.isSafeInteger(value) || Number(value) < 0) invalidDocumentResponse();
-  return Number(value);
-}
-
 function decodeManuscriptExportPreview(
   value: unknown,
   expectedPreset: ManuscriptExportPreset,
 ): ManuscriptExportPreview {
-  if (!value || typeof value !== "object" || Array.isArray(value)) invalidDocumentResponse();
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalidResponse();
   const record = value as Record<string, unknown>;
   const expectedFileName =
     expectedPreset === "editor"
@@ -105,11 +98,11 @@ function decodeManuscriptExportPreview(
     !Array.isArray(record.warnings) ||
     record.warnings.length > EXPORT_WARNING_CODES.size
   ) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   const chapterIds = new Set<string>();
   const chapters = record.chapters.map((value) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) invalidDocumentResponse();
+    if (!value || typeof value !== "object" || Array.isArray(value)) invalidResponse();
     const chapter = value as Record<string, unknown>;
     if (
       !hasExactKeys(chapter, ["id", "title", "words", "excerpt"]) ||
@@ -121,9 +114,9 @@ function decodeManuscriptExportPreview(
       typeof chapter.excerpt !== "string" ||
       unicodeLength(chapter.excerpt) > 280
     ) {
-      invalidDocumentResponse();
+      invalidResponse();
     }
-    if (chapterIds.has(chapter.id)) invalidDocumentResponse();
+    if (chapterIds.has(chapter.id)) invalidResponse();
     chapterIds.add(chapter.id);
     return {
       id: chapter.id,
@@ -141,7 +134,7 @@ function decodeManuscriptExportPreview(
       "exportedWords",
     ])
   ) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   const counts = {
     manuscriptChapters: safeCount(countsRecord.manuscriptChapters),
@@ -151,7 +144,7 @@ function decodeManuscriptExportPreview(
   };
   let exportedWords = 0;
   for (const chapter of chapters) {
-    if (exportedWords > Number.MAX_SAFE_INTEGER - chapter.words) invalidDocumentResponse();
+    if (exportedWords > Number.MAX_SAFE_INTEGER - chapter.words) invalidResponse();
     exportedWords += chapter.words;
   }
   if (
@@ -160,20 +153,19 @@ function decodeManuscriptExportPreview(
     counts.manuscriptChapters < counts.exportedChapters ||
     counts.manuscriptWords < counts.exportedWords
   ) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   const seenWarnings = new Set<ManuscriptExportWarningCode>();
   const warnings = record.warnings.map((value) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) invalidDocumentResponse();
+    if (!value || typeof value !== "object" || Array.isArray(value)) invalidResponse();
     const warning = value as Record<string, unknown>;
-    if (!hasExactKeys(warning, ["code", "count"])) invalidDocumentResponse();
-    if (!EXPORT_WARNING_CODES.has(warning.code as ManuscriptExportWarningCode))
-      invalidDocumentResponse();
+    if (!hasExactKeys(warning, ["code", "count"])) invalidResponse();
+    if (!EXPORT_WARNING_CODES.has(warning.code as ManuscriptExportWarningCode)) invalidResponse();
     const code = warning.code as ManuscriptExportWarningCode;
-    if (seenWarnings.has(code)) invalidDocumentResponse();
+    if (seenWarnings.has(code)) invalidResponse();
     seenWarnings.add(code);
     const count = safeCount(warning.count);
-    if (count < 1) invalidDocumentResponse();
+    if (count < 1) invalidResponse();
     return { code, count };
   });
   const base = {
@@ -187,7 +179,7 @@ function decodeManuscriptExportPreview(
   };
   if (expectedPreset !== "epub") return base as ManuscriptDocxPreview;
   if (!record.metadata || typeof record.metadata !== "object" || Array.isArray(record.metadata)) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   const metadata = record.metadata as Record<string, unknown>;
   if (
@@ -203,7 +195,7 @@ function decodeManuscriptExportPreview(
     unicodeLength(metadata.language) > 64 ||
     !EPUB_LANGUAGE.test(metadata.language)
   ) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   return {
     ...base,
@@ -215,6 +207,19 @@ function decodeManuscriptExportPreview(
       language: metadata.language as string,
     },
   };
+}
+
+/** The server names the file in its contract; the author gets it in the interface language. */
+function exportFileName(name: ManuscriptExportPreview["fileName"]): string {
+  const messages = currentMessages();
+  switch (name) {
+    case "Quiltor-Manuskript.docx":
+      return `${messages.fileManuscript}.docx`;
+    case "Quiltor-Normseite.docx":
+      return `${messages.fileStandardPage}.docx`;
+    case "Quiltor-Manuskript.epub":
+      return `${messages.fileManuscript}.epub`;
+  }
 }
 
 /**
@@ -273,12 +278,14 @@ export function createDocumentsHttpGateway(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), BOOK_PDF_TIMEOUT_MS);
     try {
-      const response = await fetchOrFail("/api/book.pdf", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(withWorldBody(state, {})),
-        signal: controller.signal,
-      });
+      const response = await whileExporting(() =>
+        fetchOrFail(BOOK_PDF_PATH, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(withWorldBody(state, {})),
+          signal: controller.signal,
+        }),
+      );
       if (!response.ok) throw httpResponseError(response, await readJson(response));
       return await readBlob(response);
     } catch (error) {
@@ -301,7 +308,7 @@ export function createDocumentsHttpGateway(
   const saveBookPdf = (blob: Blob): Promise<void> =>
     saveBlob(
       platform,
-      `Quiltor-Buchfassung-${new Date().toISOString().slice(0, 10)}.pdf`,
+      `${currentMessages().fileBook}-${new Date().toISOString().slice(0, 10)}.pdf`,
       blob,
       currentMessages().exportFailed,
     );
@@ -315,9 +322,9 @@ export function createDocumentsHttpGateway(
     });
     const data = await readJson(response);
     if (!response.ok) throw httpResponseError(response, data);
-    if (!data || typeof data !== "object" || Array.isArray(data)) invalidDocumentResponse();
+    if (!data || typeof data !== "object" || Array.isArray(data)) invalidResponse();
     const record = data as Record<string, unknown>;
-    if (!hasExactKeys(record, ["ok", "preview"]) || record.ok !== true) invalidDocumentResponse();
+    if (!hasExactKeys(record, ["ok", "preview"]) || record.ok !== true) invalidResponse();
     return { ok: true as const, preview: decodeManuscriptExportPreview(record.preview, preset) };
   };
 
@@ -343,10 +350,10 @@ export function createDocumentsHttpGateway(
     );
     if (!response.ok) throw httpResponseError(response, await readJson(response));
     if (response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== mediaType) {
-      invalidDocumentResponse();
+      invalidResponse();
     }
     const blob = await readBlob(response);
-    if (!blob.size) invalidDocumentResponse();
+    if (!blob.size) invalidResponse();
     return blob;
   };
 
@@ -354,9 +361,9 @@ export function createDocumentsHttpGateway(
     blob: Blob,
     fileName: ManuscriptExportPreview["fileName"],
   ): Promise<"saved" | "cancelled"> => {
-    const result = await platform.files.save(fileName, blob);
+    const result = await platform.files.save(exportFileName(fileName), blob);
     if (result.status === "saved" || result.status === "cancelled") return result.status;
-    throw new Error(result.error || currentMessages().exportFailed);
+    throw new FileSaveError(saveFailureMessage(result, currentMessages().exportFailed));
   };
 
   const previewManuscriptDocx = async (preset: ManuscriptDocxPreset) => {
@@ -375,7 +382,7 @@ export function createDocumentsHttpGateway(
       withWorldQuery(state, "/api/revisions"),
     );
     const { manuscript, figures, storyboards } = (data?.revisions ?? {}) as Record<string, unknown>;
-    if (data?.ok !== true) invalidDocumentResponse();
+    if (data?.ok !== true) invalidResponse();
     return {
       manuscript: safeCount(manuscript),
       figures: safeCount(figures),

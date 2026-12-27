@@ -79,3 +79,8 @@ export function decodeGrammarCheckV1(wire: GrammarCheckWireV1) {
   const { language, ...rest } = wire;
   return { ...rest, locale: language, issues: wire.issues.map((issue) => ({ ...issue })) };
 }
+
+export function decodeStyleCheckV1(wire: GrammarCheckWireV1) {
+  const decoded = decodeGrammarCheckV1(wire);
+  return { ...decoded, issues: decoded.issues.map((issue) => ({ ...issue, style: true })) };
+}

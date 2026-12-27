@@ -1,0 +1,19 @@
+{
+  "ok": true,
+  "created": true,
+  "job": {
+    "id": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+    "status": "queued",
+    "progressId": null,
+    "result": null,
+    "error": "",
+    "errorType": "",
+    "httpStatus": null,
+    "interactionId": null,
+    "cancelRequested": false,
+    "engine": "server",
+    "createdAt": "2026-12-27T01:00:00.000000+00:00",
+    "startedAt": null,
+    "finishedAt": null
+  }
+}

@@ -116,6 +116,44 @@ class DocumentSaveLoggingTests(_LiveServer):
         self.assertEqual(line["reason"], "if_match_invalid")
         self.assert_no_canary()
 
+    def stored(self, kind: str) -> dict:
+        status, _, raw = self.request("GET", f"/api/{kind}?world={self.world_id}")
+        self.assertEqual(status, 200)
+        return json.loads(raw)
+
+    def test_a_save_that_names_no_revision_is_refused_and_writes_nothing(self):
+        """T-556, on all three documents, by either method."""
+        for kind, document in (
+            ("manuscript", "manuscript"),
+            ("state", "figures"),
+            ("storyboards", "storyboards"),
+        ):
+            before = self.stored(kind)
+            unnamed = {key: value for key, value in before.items() if key != "revision"}
+            for method in ("PUT", "POST"):
+                for headers in ({}, {"If-Match": '""'}):
+                    with self.subTest(kind=kind, method=method, headers=headers):
+                        self.fresh()
+                        status, _, raw = self.request(
+                            method, f"/api/{kind}?world={self.world_id}", unnamed, headers
+                        )
+                        self.assertEqual(status, 428)
+                        self.assert_error_body(raw, 428, "document.revision_required")
+                        line = self.only("document.save_rejected")
+                        self.assertEqual(
+                            (line["document"], line["code"], line["reason"]),
+                            (document, "document.revision_required", "revision_missing"),
+                        )
+                        self.assertEqual(self.stored(kind), before)
+
+    def test_a_revision_named_in_one_place_is_enough(self):
+        unnamed = {key: value for key, value in self.envelope.items() if key != "revision"}
+        revision = self.envelope["revision"]
+        status, _, raw = self.put(unnamed, {"If-Match": f'"{revision}"'})
+        self.assertEqual(status, 200)
+        status, _, _ = self.put({**unnamed, "revision": json.loads(raw)["revision"]})
+        self.assertEqual(status, 200)
+
     def test_a_revision_mismatch_names_both_revisions(self):
         revision = self.envelope["revision"]
         status, _, raw = self.put(self.envelope, {"If-Match": f'"{revision + 3}"'})

@@ -4,10 +4,12 @@ import { useI18n } from "../../i18n";
 import {
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
+  FileSaveError,
   type ManuscriptExportPreset,
   quiltorClient,
   saveTextFile,
 } from "../../platform";
+import { currentViewportMode, shortcut } from "../../shared";
 import { uid } from "../../shared/id";
 import { BookDocument } from "./BookDocument";
 import { BookLayoutInspector } from "./BookLayoutInspector";
@@ -35,11 +37,11 @@ import { markdownBody } from "./marks";
 import type { Chapter, Manuscript, ManuscriptStructure } from "./model";
 import { PrintPreviewWorkspace } from "./PrintPreviewWorkspace";
 import { SelectionActions } from "./SelectionActions";
-import { manuscriptShortcut } from "./shortcuts";
 import { TermsSheet } from "./TermsSheet";
 import { moveChapterToTrash, restoreTrashedChapter } from "./trash";
 import { useChapterHistory } from "./useChapterHistory";
 import { useManuscriptSearch } from "./useManuscriptSearch";
+import { usePassageTarget } from "./usePassageTarget";
 import { useWorkspaceSizing } from "./useWorkspaceSizing";
 import { useWritingAssistance } from "./useWritingAssistance";
 import { WorkspaceLayout } from "./WorkspaceLayout";
@@ -74,6 +76,7 @@ export function TextWorkspace({
   targetId,
   targetRequestId,
   textSearch,
+  passage,
   openChapterTrashToken = 0,
   chapterFilter: controlledChapterFilter,
   onChapterFilter,
@@ -82,11 +85,8 @@ export function TextWorkspace({
   canUndo = false,
   canRedo = false,
   onSave,
-  viewportMode = window.innerWidth < 720
-    ? "compact"
-    : window.innerWidth < 1100
-      ? "regular"
-      : "wide",
+  onOpenWritingGoals,
+  viewportMode = currentViewportMode(),
   binderOpen: controlledBinderOpen,
   onBinderOpen,
   inspectorOpen: controlledInspectorOpen,
@@ -110,14 +110,17 @@ export function TextWorkspace({
   const [initialSessionState] = useState(() =>
     targetId || textSearch ? null : (sessionState ?? null),
   );
+  const [titleFocusChapterId, setTitleFocusChapterId] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [lastDeletedId, setLastDeletedId] = useState("");
   const [localChapterFilter, setLocalChapterFilter] = useState<"all" | "in-book" | "set-aside">(
     "all",
   );
-  const [localBinderOpen, setLocalBinderOpen] = useState(() => window.innerWidth >= 720);
-  const [localInspectorOpen, setLocalInspectorOpen] = useState(() => window.innerWidth >= 1100);
+  const [localBinderOpen, setLocalBinderOpen] = useState(() => currentViewportMode() !== "compact");
+  const [localInspectorOpen, setLocalInspectorOpen] = useState(
+    () => currentViewportMode() === "wide",
+  );
   const [pdfState, setPdfState] = useState<"idle" | "loading" | "error">("idle");
   const [pdfFailure, setPdfFailure] = useState<
     "bookPdfError" | "bookPdfSandboxError" | "bookPdfTimeoutError" | "bookPdfBusyError"
@@ -235,6 +238,14 @@ export function TextWorkspace({
     editor: writing.editor,
     onCurrentId: setCurrentId,
   });
+  const { passageMissing, dismissPassageMissing } = usePassageTarget({
+    passage,
+    targetId,
+    targetRequestId,
+    targetExists: chapters.some((chapter) => chapter.id === targetId),
+    current,
+    editor: writing.editor,
+  });
   const { layoutRef, editorBalance } = useWorkspaceSizing({
     viewportMode,
     focus,
@@ -294,12 +305,13 @@ export function TextWorkspace({
   const addChapter = () => {
     const chapter = {
       id: uid("c"),
-      title: t("newChapterTitle").replace("{n}", String(chapters.length + 1)),
+      title: "",
       body: "",
       note: "",
     };
     commitStructure(addChapterItem(structure, chapter.id, uid("tree")), [chapter]);
     setCurrentId(chapter.id);
+    setTitleFocusChapterId(chapter.id);
   };
   const removeChapter = () => {
     if (!current) return;
@@ -325,7 +337,7 @@ export function TextWorkspace({
     runExport(
       saveTextFile(
         quiltorClient.platform,
-        `Quiltor-Manuskript-${new Date().toISOString().slice(0, 10)}.md`,
+        `${t("fileManuscript")}-${new Date().toISOString().slice(0, 10)}.md`,
         bookChapters
           .map(
             (chapter) =>
@@ -337,16 +349,23 @@ export function TextWorkspace({
     );
   const printBook = async () => {
     setPdfState("loading");
+    setExportError("");
     try {
       await onSave?.();
       await quiltorClient.application.documents.bookPdf();
       setPdfState("idle");
     } catch (error) {
+      // The PDF was made and only its file failed: that reason is already worded.
+      if (error instanceof FileSaveError) {
+        setExportError(error.message);
+        setPdfState("idle");
+        return;
+      }
       const code = (error as { code?: unknown } | null)?.code;
       setPdfFailure(
         code === "pdf.sandbox_unavailable"
           ? "bookPdfSandboxError"
-          : // Every one-shot render token is taken: a minute later some have expired (D-667).
+          : // Another PDF is being rendered (T-550) or every one-shot token is taken (D-667).
             code === "pdf.render_busy"
             ? "bookPdfBusyError"
             : code === BOOK_PDF_TIMEOUT_CODE ||
@@ -444,6 +463,13 @@ ${markdownBody(current.body, current.marks)}
       selectedIssue={writing.selectedIssue}
       grammarPhase={writing.grammarPhase}
       grammarError={writing.grammarError}
+      style={writing.style}
+      onRevealIssue={({ from, to }) => {
+        // On a small screen the control column lies over the text.
+        if (viewportMode === "compact") setInspectorOpen(false);
+        requestAnimationFrame(() => writing.editor.current?.reveal(from, to));
+      }}
+      onStyleSettings={(patch) => update((latest) => ({ ...latest, ...patch }))}
       ambiguousMentions={writing.ambiguousMentions}
       symbolPicker={writing.symbolPicker}
       onSymbolPicker={writing.setSymbolPicker}
@@ -458,6 +484,9 @@ ${markdownBody(current.body, current.marks)}
       onApplyIssue={writing.applyIssue}
       onGrammarMode={(grammarMode) =>
         update((latest) => ({ ...latest, language: "de-DE", grammarMode }))
+      }
+      onGrammarGroupsOff={(grammarGroupsOff) =>
+        update((latest) => ({ ...latest, grammarGroupsOff }))
       }
       onInsertEntity={writing.insertEntity}
       onResolveAmbiguous={writing.resolveAmbiguous}
@@ -493,6 +522,7 @@ ${markdownBody(current.body, current.marks)}
           timeSystem={figures.timeSystem}
           actions={chapterActions}
           onUpdateCurrent={patchCurrent}
+          onOpenWritingGoals={onOpenWritingGoals}
         />
       }
       writingAid={writingAid}
@@ -525,6 +555,7 @@ ${markdownBody(current.body, current.marks)}
         onPrint={() => void printBook()}
         onPreview={setPrintPreview}
         onInsertSceneBreak={() => writing.insert("\n\n⁂\n\n")}
+        onOpenWritingGoals={onOpenWritingGoals}
       />
       <WorkspaceLayout
         layoutRef={layoutRef}
@@ -557,7 +588,7 @@ ${markdownBody(current.body, current.marks)}
                 editorRef={writing.editor}
                 figures={figures}
                 vocabulary={writing.vocabulary}
-                grammarIssues={writing.grammarIssues}
+                issues={writing.markedIssues}
                 held={
                   writing.heldSelection
                     ? { from: writing.heldSelection.from, to: writing.heldSelection.to }
@@ -579,11 +610,11 @@ ${markdownBody(current.body, current.marks)}
                 historyProjection={history.projection}
                 historySnapshotReady={history.snapshotReady}
                 historyState={history.state}
+                onHistoryRetry={history.retry}
                 previousChapter={
                   previousChapter
                     ? {
                         id: previousChapter.id,
-                        number: currentPosition,
                         title: previousChapter.title,
                       }
                     : undefined
@@ -592,11 +623,12 @@ ${markdownBody(current.body, current.marks)}
                   nextChapter
                     ? {
                         id: nextChapter.id,
-                        number: currentPosition + 2,
                         title: nextChapter.title,
                       }
                     : undefined
                 }
+                titleFocusChapterId={titleFocusChapterId}
+                onTitleFocused={() => setTitleFocusChapterId("")}
                 onCreateChapter={addChapter}
                 onNavigateChapter={setCurrentId}
                 onUpdateTitle={(title) => updateCurrent({ title })}
@@ -662,12 +694,9 @@ ${markdownBody(current.body, current.marks)}
       {deleteOpen && current && (
         <ConfirmDialog
           title={t("deleteChapter")}
-          description={t("deleteChapterDescription").replace(
-            "{title}",
-            current.title || t("untitled"),
-          )}
+          description={t("deleteChapterDescription", { title: current.title || t("untitled") })}
           confirmLabel={t("deleteChapter")}
-          supportingText={t("undoHint", { shortcut: manuscriptShortcut("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           onConfirm={removeChapter}
@@ -690,7 +719,7 @@ ${markdownBody(current.body, current.marks)}
           onClose={() => setExportPreset(null)}
         />
       )}
-      {(pdfState === "error" || exportError || lastDeletedId) && (
+      {(pdfState === "error" || exportError || lastDeletedId || passageMissing) && (
         <ToastRegion label={t("manuscript")}>
           {!!lastDeletedId && (
             <Toast
@@ -728,6 +757,11 @@ ${markdownBody(current.body, current.marks)}
               dismissLabel={t("closeMessage")}
             >
               {t(pdfFailure)}
+            </Toast>
+          )}
+          {passageMissing && (
+            <Toast onDismiss={dismissPassageMissing} dismissLabel={t("closeMessage")}>
+              {t("passageGone")}
             </Toast>
           )}
           {!!exportError && (

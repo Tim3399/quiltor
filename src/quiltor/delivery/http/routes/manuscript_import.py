@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+from collections.abc import Callable
 
 from quiltor.application.errors import RequestInvalid
 from quiltor.application.manuscript_import import (
@@ -12,67 +13,38 @@ from quiltor.application.manuscript_import import (
 )
 from quiltor.delivery.http.routes import Request, save
 from quiltor.delivery.http.world_quota import refuse_over_quota
+from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
 
 
 @save("/api/manuscript-import/preview")
 def preview_manuscript(handler, request: Request, app) -> None:
-    payload = _payload(handler, {"fileName", "dataBase64"}, {"selection"})
-    content = _content(payload)
-    with app.lock:
-        preview = app.manuscript_import.preview(
-            payload["fileName"], content, payload.get("selection")
-        )
-    handler.send_json({"ok": True, "preview": preview})
+    _preview(handler, app, app.manuscript_import.preview)
 
 
 @save("/api/manuscript-import/import")
 def import_manuscript(handler, request: Request, app) -> None:
-    payload = _payload(
-        handler,
-        {
-            "fileName",
-            "dataBase64",
-            "sourceSha256",
-            "title",
-            "chapters",
-            "acknowledgedWarnings",
-            "requestId",
-        },
-    )
-    content = _content(payload)
-    with app.lock:
-        # A repeat whose first answer was lost finds its world; only the world it would make is
-        # held against the quota. publish still compares the data and answers or refuses.
-        if not app.manuscript_import.exists(
-            payload["requestId"], request.session.sub
-        ) and refuse_over_quota(handler, app, request.session.sub):
-            return
-        world = app.manuscript_import.publish(
-            payload["fileName"],
-            content,
-            payload["sourceSha256"],
-            payload["title"],
-            payload["chapters"],
-            payload["acknowledgedWarnings"],
-            payload["requestId"],
-            request.session.sub,
-        )
-    handler.send_json({"ok": True, "world": world}, 201)
+    _import(handler, request, app, app.manuscript_import.publish)
 
 
 @save("/api/manuscript-import/v2/preview")
 def preview_manuscript_v2(handler, request: Request, app) -> None:
-    payload = _payload(handler, {"fileName", "dataBase64"}, {"selection"})
-    content = _content(payload)
-    with app.lock:
-        preview = app.manuscript_import.preview_v2(
-            payload["fileName"], content, payload.get("selection")
-        )
-    handler.send_json({"ok": True, "preview": preview})
+    _preview(handler, app, app.manuscript_import.preview_v2)
 
 
 @save("/api/manuscript-import/v2/import")
 def import_manuscript_v2(handler, request: Request, app) -> None:
+    _import(handler, request, app, app.manuscript_import.publish_v2)
+
+
+def _preview(handler, app, parse: Callable[..., dict]) -> None:
+    payload = _payload(handler, {"fileName", "dataBase64"}, {"selection"})
+    content = _content(payload)
+    with app.lock:
+        preview = parse(payload["fileName"], content, payload.get("selection"))
+    handler.send_json({"ok": True, "preview": preview})
+
+
+def _import(handler, request: Request, app, publish: Callable[..., dict]) -> None:
     payload = _payload(
         handler,
         {
@@ -93,7 +65,7 @@ def import_manuscript_v2(handler, request: Request, app) -> None:
             payload["requestId"], request.session.sub
         ) and refuse_over_quota(handler, app, request.session.sub):
             return
-        world = app.manuscript_import.publish_v2(
+        world = publish(
             payload["fileName"],
             content,
             payload["sourceSha256"],
@@ -118,7 +90,11 @@ def _payload(handler, required: set[str], optional: set[str] | None = None) -> d
     ):
         raise InvalidManuscriptSelection("The import request fields are invalid.")
     file_name = payload.get("fileName")
-    if not isinstance(file_name, str) or not file_name.strip() or len(file_name) > 1000:
+    if (
+        not isinstance(file_name, str)
+        or not file_name.strip(ECMASCRIPT_WHITESPACE)
+        or len(file_name) > 1000
+    ):
         raise InvalidManuscriptFile("The source filename is invalid.")
     return payload
 

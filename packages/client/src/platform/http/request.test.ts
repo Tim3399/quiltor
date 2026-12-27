@@ -205,6 +205,19 @@ describe("HTTP application errors", () => {
     },
   );
 
+  it.each([
+    [404, false],
+    [409, false],
+    [500, true],
+    [503, true],
+  ])(
+    "offers a retry of an answer without an error of its own, here %i, only if the server failed: %s",
+    async (status, retryable) => {
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status })));
+      await expect(requestJson("/api/test")).rejects.toMatchObject({ retryable });
+    },
+  );
+
   it("carries the server request id from the error body", async () => {
     await expect(
       failing(
@@ -279,6 +292,9 @@ describe("HTTP application errors", () => {
     ["world.quota", "Lösche eine Welt und leere den Papierkorb"],
     ["server.busy", "Der Server ist gerade ausgelastet. Versuche es gleich erneut."],
     ["pdf.render_busy", "Gerade entstehen zu viele Buch-PDFs."],
+    ["history.comparison_busy", "Gerade laufen noch andere Vergleiche."],
+    ["world.preview_quota", "Es sind schon zu viele unveränderte Beispielwelten offen."],
+    ["server.storage_low", "Auf diesem Server kann gerade nichts Neues angelegt werden"],
   ])("gives %s a concrete recovery message", async (code, messageStart) => {
     vi.stubGlobal(
       "fetch",
@@ -294,6 +310,26 @@ describe("HTTP application errors", () => {
       code,
       category: "unavailable",
       message: expect.stringContaining(messageStart),
+    });
+  });
+
+  it("tells the author how to keep the text of a save the server cannot place (T-556)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(
+            JSON.stringify({ error: { code: "document.revision_required", retryable: false } }),
+            { status: 428, headers: { "Content-Type": "application/json" } },
+          ),
+        ),
+    );
+
+    await expect(requestJson("/api/manuscript")).rejects.toMatchObject({
+      code: "document.revision_required",
+      category: "invalid_request",
+      message: expect.stringMatching(/nicht gespeichert.*„Entwurf retten“/),
     });
   });
 

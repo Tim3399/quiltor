@@ -31,11 +31,19 @@ export interface ExampleWorldHistory {
   versions: ExampleWorldHistoryVersion[];
 }
 
+/** The small book of the export specs (T-223): its title page, and a manuscript payload. */
+export interface ExampleExportBook {
+  title: string;
+  author: string;
+  manuscript: { chapters: ExampleWorldChapter[]; [key: string]: unknown };
+}
+
 export interface ExampleWorldPayloads {
   manuscript: { chapters: ExampleWorldChapter[]; [key: string]: unknown };
   figures: unknown;
   storyboards: unknown;
   history?: ExampleWorldHistory;
+  exportBook?: ExampleExportBook;
 }
 
 export declare const LANGUAGES: readonly WorldLanguage[];

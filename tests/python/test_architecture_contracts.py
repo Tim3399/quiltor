@@ -3,7 +3,10 @@ from __future__ import annotations
 import ast
 import csv
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from collections.abc import Iterator
@@ -92,6 +95,36 @@ def _is_mutable_runtime_value(value: ast.AST | None) -> bool:
 
 
 class ArchitectureContractTests(unittest.TestCase):
+    def test_every_package_can_be_imported_first(self) -> None:
+        """A cycle between two modules shows only when the one that breaks is imported first."""
+        source = ROOT / "src"
+        names = sorted(
+            ".".join(path.parent.relative_to(source).parts)
+            for path in (source / "quiltor").rglob("__init__.py")
+        )
+        self.assertIn("quiltor.application.synchronization", names)
+        program = (
+            "import importlib, sys\n"
+            "failed = []\n"
+            "for name in sys.argv[1:]:\n"
+            "    for loaded in [m for m in sys.modules if m.partition('.')[0] == 'quiltor']:\n"
+            "        del sys.modules[loaded]\n"
+            "    try:\n"
+            "        importlib.import_module(name)\n"
+            "    except Exception as error:\n"
+            "        failed.append(f'{name}: {error!r}')\n"
+            "print('\\n'.join(failed))\n"
+        )
+        found = subprocess.run(
+            [sys.executable, "-c", program, *names],
+            env={**os.environ, "PYTHONPATH": str(source)},
+            capture_output=True,
+            text=True,
+            timeout=120,
+            check=True,
+        )
+        self.assertEqual(found.stdout.strip(), "")
+
     def test_application_use_cases_are_owned_by_bounded_contexts(self) -> None:
         application_root = ROOT / "src" / "quiltor" / "application"
         retired = [

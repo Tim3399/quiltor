@@ -223,7 +223,12 @@ export interface WorldInfo {
 /** What a damaged world can be restored from; read without opening it (T-439-2). */
 export interface DamagedWorldSources {
   title: string;
-  versions: Array<{ id: string; created: string; message: string }>;
+  versions: Array<{
+    id: string;
+    created: string;
+    message: string;
+    kind: "automatic" | "manual";
+  }>;
   /** False: the history could not be read, so `versions` is empty without meaning "none". */
   historyAvailable: boolean;
   local: Array<{ name: string; created: string; size: number }>;

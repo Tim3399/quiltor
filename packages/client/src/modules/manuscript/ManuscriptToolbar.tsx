@@ -3,14 +3,15 @@ import {
   BookOpen,
   Download,
   Ellipsis,
-  Redo2,
-  Undo2,
   FilePlus2,
   Focus,
   History as HistoryIcon,
   PanelLeft,
   PanelRight,
   Printer,
+  Redo2,
+  Target,
+  Undo2,
 } from "lucide-react";
 import {
   DropdownMenu,
@@ -57,6 +58,7 @@ interface ManuscriptToolbarProps {
   onPrint: () => void;
   onPreview: (preview: boolean) => void;
   onInsertSceneBreak: () => void;
+  onOpenWritingGoals?: () => void;
 }
 
 export function ManuscriptToolbar({
@@ -83,6 +85,7 @@ export function ManuscriptToolbar({
   onPrint,
   onPreview,
   onInsertSceneBreak,
+  onOpenWritingGoals,
 }: ManuscriptToolbarProps) {
   const { t } = useI18n();
   // Seven touch buttons fit down to 360 px; below that undo and redo move into the menu.
@@ -224,6 +227,9 @@ export function ManuscriptToolbar({
               disabled={!current || preview}
               onSelect={onInsertSceneBreak}
             />
+            {onOpenWritingGoals && (
+              <MenuItem icon={<Target />} label={t("writingGoals")} onSelect={onOpenWritingGoals} />
+            )}
             <MenuSeparator />
             <MenuItem
               icon={<Download />}

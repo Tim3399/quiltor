@@ -12,7 +12,12 @@ import { PageState, StatusBarItem } from "../design";
 import { useI18n } from "../i18n";
 import { GettingStartedDialog } from "../modules/getting-started";
 import { loginUrl } from "../modules/identity";
-import { chaptersInBook, type Manuscript, wordCount } from "../modules/manuscript";
+import {
+  bookWordCount,
+  chaptersInBook,
+  type Manuscript,
+  standardPages,
+} from "../modules/manuscript";
 import {
   type ElementNoteTarget,
   NoteReferenceProvider,
@@ -285,13 +290,19 @@ export function App() {
     documentsLoad?.state === "loaded" && documentsLoad.worldId === session.world?.id;
   const workspace = useWorkspaceController();
   const overlays = useOverlayController();
-  const shell = useShellStatus();
   // What this server lets the client offer (T-102); null until known, so nothing
   // sync-only or sign-out flashes up before the answer. The user flags are read again only
   // on an action of the author, such as opening the assistant drawer (D-722).
-  const { instance: capabilities, user: userCapabilities } = useCapabilities(
-    overlays.assistantOpen,
-  );
+  const serverCapabilities = useCapabilities(overlays.assistantOpen);
+  const { instance: capabilities, user: userCapabilities } = serverCapabilities;
+  const shell = useShellStatus(serverCapabilities);
+  // Whose the conversations with the assistant are; null while that is not known.
+  const conversationSub = !shell.holder
+    ? null
+    : shell.holder.kind === "user"
+      ? shell.holder.sub
+      : undefined;
+  const signOutOffered = serverCapabilities.known ? capabilities?.signOut : shell.account !== null;
   // Whether a newer version of a family waits for the author's decision (rule 2).
   const isHeld = useCallback(
     (family: DocumentFamily) => pendingLoadsRef.current.includes(family),
@@ -338,9 +349,10 @@ export function App() {
             manuscript,
             figures,
             storyboards,
+            untitled: t("untitled"),
           })
         : new Map(),
-    [figures, manuscript, storyboards],
+    [figures, manuscript, storyboards, t],
   );
   const openNoteReference = useCallback(
     (target: Parameters<typeof workspaceTargetForReference>[0]) => {
@@ -860,16 +872,24 @@ export function App() {
   const summary = useMemo(() => {
     if (workspace.workspace === "text") {
       const bookChapters = manuscript ? chaptersInBook(manuscript) : [];
-      const words = bookChapters.reduce((sum, chapter) => sum + wordCount(chapter.body), 0);
+      const words = manuscript ? bookWordCount(manuscript) : 0;
+      const target = manuscript?.writingGoal?.wordTarget;
       return (
         <>
           <StatusBarItem>{t("nChapters", { n: bookChapters.length })}</StatusBarItem>
           <StatusBarItem>
             {t("nStandardPages", {
-              n: (words / 250).toFixed(1).replace(".", ","),
+              n: standardPages(words, locale),
             })}
           </StatusBarItem>
-          <StatusBarItem>{t("nWordsTotal", { n: words.toLocaleString() })}</StatusBarItem>
+          <StatusBarItem>
+            {target
+              ? t("wordsOfTarget", {
+                  words: words.toLocaleString(locale),
+                  target: target.toLocaleString(locale),
+                })
+              : t("nWordsTotal", { n: words.toLocaleString(locale) })}
+          </StatusBarItem>
         </>
       );
     }
@@ -888,7 +908,7 @@ export function App() {
         <StatusBarItem>{t("nRelationships", { n: figures?.edges.length ?? 0 })}</StatusBarItem>
       </>
     );
-  }, [workspace.workspace, manuscript, figures, storyboards, t]);
+  }, [workspace.workspace, manuscript, figures, storyboards, t, locale]);
   const flushAll = useCallback(async () => {
     do {
       await Promise.all([manuscriptSave.flush(), figureSave.flush(), storyboardSave.flush()]);
@@ -1156,6 +1176,7 @@ export function App() {
     (command: string) => {
       overlays.close();
       if (workspace.execute(command)) return;
+      if (command === "writing-goals") return overlays.open("goals");
       // The palette ids stay what they were; each now names a way into the versions dialog.
       const versions = versionsOptionsForCommand(command);
       if (versions) overlays.open("versions", versions);
@@ -1255,7 +1276,7 @@ export function App() {
                       // The code was not accepted: the page below is the way left.
                     }
                   }
-                  quiltorClient.platform.externalNavigation.open(loginUrl(locale));
+                  void quiltorClient.platform.externalNavigation.open(loginUrl(locale));
                 })();
               }}
               onRecover={() => setRecoveryFamily(activeSaveFamily)}
@@ -1270,7 +1291,7 @@ export function App() {
               onAssistant={overlays.toggleAssistant}
               onExitWorld={returnToWorldSelection}
               whoami={shell.account}
-              onLogout={capabilities?.signOut ? logout : undefined}
+              onLogout={signOutOffered ? logout : undefined}
               version={shell.version}
               summary={summary}
               notice={
@@ -1351,6 +1372,7 @@ export function App() {
                   focus={workspace.focus}
                   onFocus={workspace.setFocus}
                   onSave={flushAll}
+                  onOpenWritingGoals={() => overlays.open("goals")}
                   currentChapterId={currentChapterId}
                   onCurrentChapterId={setCurrentChapterId}
                   openChapterTrashToken={openChapterTrashToken}
@@ -1447,7 +1469,7 @@ export function App() {
               onCloseOverlay={overlays.close}
               assistantOpen={overlays.assistantOpen}
               assistantEverOpened={overlays.assistantEverOpened}
-              accountSub={shell.account?.sub}
+              accountSub={conversationSub}
               onCloseAssistant={overlays.closeAssistant}
               worldId={session.world.id}
               manuscript={manuscript}
@@ -1467,6 +1489,7 @@ export function App() {
               versionsAvailable={versionsAvailable}
               pendingRename={pendingRename}
               onManuscriptReplace={replaceManuscriptText}
+              onManuscriptUpdate={manuscriptHistory.update}
               onCloseRename={() => setPendingRename(null)}
               onShowSetAside={() => {
                 overlays.close();

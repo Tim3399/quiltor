@@ -24,7 +24,6 @@ import json
 import os
 import socket
 import tempfile
-import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
@@ -59,6 +58,8 @@ from quiltor.modules.assistant.ports import (
     InferenceValidationError,
 )
 from quiltor.modules.assistant.runtime import AssistantRuntime
+from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 
 SCHEMA = {
     "type": "object",
@@ -261,7 +262,7 @@ class BridgeOnlyTests(BridgeFixture, unittest.TestCase):
     def raw_request(self, head: str, body: bytes = b"") -> bytes:
         """A request line and headers sent as they are, for what a client library would not send."""
         host, port = self.server.base_url.removeprefix("http://").split(":")
-        with socket.create_connection((host, int(port)), timeout=5) as connection:
+        with socket.create_connection((host, int(port)), timeout=REQUEST_TIMEOUT) as connection:
             connection.sendall(head.encode() + b"\r\n\r\n" + body)
             chunks = []
             try:
@@ -534,9 +535,7 @@ class ClientCheckerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.mock = type("Mock", (_Mock,), {"calls": [], "queue": []})
         server = ThreadingHTTPServer(("127.0.0.1", 0), self.mock)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        self.addCleanup(serve(server))
         self.url = f"http://127.0.0.1:{server.server_address[1]}"
 
     def answer(self, status: int, body: Any) -> None:

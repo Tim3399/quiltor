@@ -3,6 +3,7 @@ import {
   graphConnectionHandles,
   graphConnectionKey,
   graphConnectionKind,
+  graphEdgeAppearanceLabels,
   graphEdgeLineStyle,
   graphRelationshipKind,
 } from "../../graph";
@@ -31,11 +32,27 @@ export function kindLabel(kind: FigureKind | undefined, t: (key: MessageKey) => 
   return t("figure");
 }
 
+/** The labels the two relationship inspectors of the figure board share. */
+export function relationshipInspectorLabels(t: (key: MessageKey) => string) {
+  return {
+    title: t("relationship"),
+    directed: t("directed"),
+    conflict: t("relationConflict"),
+    ...graphEdgeAppearanceLabels(t),
+  };
+}
+
+/** The zoom at which each tier begins. */
+const TIER_BEGINS = { overview: 0, compact: 0.34, detail: 0.68 } as const;
+
 export function semanticZoomTier(zoom: number): SemanticZoomTier {
-  if (zoom < 0.34) return "overview";
-  if (zoom < 0.68) return "compact";
+  if (zoom < TIER_BEGINS.compact) return "overview";
+  if (zoom < TIER_BEGINS.detail) return "compact";
   return "detail";
 }
+
+/** The same zooms in order, for a fit that has to know the cards of every tier. */
+export const SEMANTIC_ZOOM_TIER_STARTS = Object.values(TIER_BEGINS);
 
 /*
  * A card is 200x96 (see .story-node). Two cards clear each other once they are a card plus

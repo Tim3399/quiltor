@@ -232,7 +232,7 @@ def main() -> None:
         os.environ.setdefault("QUILTOR_LOG_FILE", str(app_dirs.logs / "quiltor-server.log"))
 
     from quiltor.hosts.web import server
-    from quiltor.infrastructure.pdf import desktop_renderer
+    from quiltor.infrastructure.pdf import desktop_renderer, warn_if_sandbox_disabled
 
     # An installed Chrome/Edge where the edition permits launching one, and
     # WKWebView's own print operation in a sandboxed Mac App Store build.
@@ -242,10 +242,12 @@ def main() -> None:
             render_pdf=desktop_renderer(), app_directories=app_dirs
         ),
     )
+    warn_if_sandbox_disabled(web_application.observability.logger)
 
     import webview  # pyright: ignore[reportMissingImports] -- desktop extra
 
     from quiltor.hosts.desktop.bridge import NativeBridge
+    from quiltor.hosts.desktop.bridge.page import create_bridged_window
     from quiltor.hosts.desktop.window_storage import window_storage
 
     keep_pywebview_downloads_off(webview)
@@ -265,15 +267,17 @@ def main() -> None:
     # A one-time open code in the first URL (S269-4, F-269-11): the server answers with
     # its cookie and a redirect to the same path without the code. Nothing else on this
     # machine knows it, so the loopback port alone no longer opens the worlds.
-    window = webview.create_window(
+    # The page reaches the bridge by the contract's function names only, never by an
+    # attribute path through it (T-644, F-278s2-1).
+    window = create_bridged_window(
+        webview.create_window,
+        native_bridge,
         APP_NAME,
         owner_url(port, web_application.identity),
         width=1280,
         height=860,
         min_size=(960, 640),
-        js_api=native_bridge,
     )
-    native_bridge.attach(window)
 
     from quiltor.hosts.desktop.tray import start_tray_icon
 

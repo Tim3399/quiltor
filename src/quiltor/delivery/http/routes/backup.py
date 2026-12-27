@@ -28,10 +28,11 @@ from quiltor.application.backups import (
 from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES
 from quiltor.application.errors import RequestInvalid, is_drive_gone
 from quiltor.delivery.http import errors as http_errors
+from quiltor.delivery.http.login_language import login_ui_locale
 from quiltor.delivery.http.request_bodies import BodyNotAnObject, json_object
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
-from quiltor.delivery.http.world_quota import refuse_growth_over_quota
+from quiltor.delivery.http.world_quota import refuse_growth_over_quota, refuse_on_full_disk
 
 # Every route registered `world=True` has its world resolved by the dispatch, so
 # `request.world` is never None below and its snapshot context is the only
@@ -74,9 +75,12 @@ def local_backups(handler, request: Request, app) -> None:
 @get("/api/backups/location", world=True)
 def storage_location(handler, request: Request, app) -> None:
     with app.lock:
-        handler.send_json(
-            {"ok": True, "storage": app.backups.storage_location(request.world.document_location)}
-        )
+        storage = app.backups.storage_location(request.world.document_location)
+    if app.hosted:
+        # The server's own folders are its operator's business (S268-10). Empty rather than
+        # absent: the client of an earlier version refuses an answer without the fields.
+        storage = {**storage, "databasePath": "", "backupDirectory": ""}
+    handler.send_json({"ok": True, "storage": storage})
 
 
 @get("/api/backups/preview", world=True)
@@ -176,6 +180,8 @@ def snapshot(handler, request: Request, app) -> None:
         )
     except (PermissionError, RuntimeError) as exc:
         return _send_unauthorized(handler, exc, "upload")
+    if refuse_on_full_disk(handler):
+        return
     try:
         with app.lock:
             # The blobs of a version are the bulk of what an account stores (F-268-18).
@@ -208,6 +214,7 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
         authorization = app.backup_authorization(endpoint, request.session, retry_now=True)
     except (PermissionError, RuntimeError) as exc:
         return _send_unauthorized(handler, exc, "restore_remote")
+    restored = []
     try:
         with app.lock:
             result = app.backups.restore_remote(
@@ -217,7 +224,10 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
                 endpoint,
                 authorization,
                 parse_request_key(handler.headers.get("Idempotency-Key")),
+                restored=restored,
             )
+        for context, entry in restored:
+            app.backups.adopt_remote_label(context, entry, authorization, app.lock)
         app.forget_world_damage(world_id)
         handler.send_json(result)
     except BackupServerRefusedSignIn:
@@ -539,13 +549,16 @@ def login_begin(handler, request: Request, app) -> None:
     a page navigation, so a redirect would be followed by the fetch itself and
     the issuer's login form would arrive as a response body nobody ever sees.
     The dialog opens the returned URL in a real browser window, which is the
-    only place a login form belongs.
+    only place a login form belongs. `ui_locales` is the interface language, for
+    the issuer's pages and the mails of an account registered there (T-227).
     """
     endpoint = _endpoint_for(request, app)
     if not endpoint:
         return handler.send_exception(BackupEndpointNotConfigured())
     try:
-        authorize_url = app.backups.begin_login(endpoint, _redirect_uri(handler))
+        authorize_url = app.backups.begin_login(
+            endpoint, _redirect_uri(handler), login_ui_locale(request.param("ui_locales"))
+        )
     except Exception as exc:
         # An unreachable endpoint, or one that publishes no issuer: both are the
         # user's to fix, and both read better as one sentence than as a 500.

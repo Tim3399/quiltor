@@ -20,6 +20,20 @@ describe("PlatformGateway", () => {
     expect(platform.preferences.get("theme")).toBeNull();
   });
 
+  it.each([
+    ["de", "NUL-Datei.md"],
+    ["en", "NUL-File.md"],
+  ])("renames a Windows device name in the page's language %s (T-299)", async (lang, name) => {
+    const save = vi.fn().mockResolvedValue({ status: "saved" });
+    document.documentElement.lang = lang;
+    try {
+      await createPlatformGateway({ files: { save } }).files.save("NUL.md", new Blob(["Text"]));
+      expect(save).toHaveBeenCalledWith(name, expect.any(Blob));
+    } finally {
+      document.documentElement.lang = "";
+    }
+  });
+
   it("composes a host-selected application transport with platform capabilities", () => {
     const platform = createPlatformGateway();
     const application = createApplicationGatewayStub({
@@ -32,6 +46,93 @@ describe("PlatformGateway", () => {
     expect(client.application).toBe(application);
   });
 
+  describe("without navigator.clipboard, as over plain http (T-685)", () => {
+    function withoutClipboard(execCommand: () => boolean) {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: undefined });
+      Object.defineProperty(document, "execCommand", { configurable: true, value: execCommand });
+    }
+
+    function pageWithSelection() {
+      const button = document.createElement("button");
+      const paragraph = document.createElement("p");
+      paragraph.textContent = "Ein markierter Satz.";
+      document.body.append(button, paragraph);
+      button.focus();
+      document.getSelection()?.selectAllChildren(paragraph);
+      return { button, paragraph };
+    }
+
+    afterEach(() => {
+      document.body.replaceChildren();
+    });
+
+    it("copies through a selection and gives focus and selection back", async () => {
+      let copied = "";
+      const execCommand = vi.fn(() => {
+        const field = document.activeElement as HTMLTextAreaElement;
+        copied = field.value.slice(field.selectionStart, field.selectionEnd);
+        return true;
+      });
+      withoutClipboard(execCommand);
+      const { button } = pageWithSelection();
+
+      await createPlatformGateway().clipboard.writeText("Quiltor");
+
+      expect(execCommand).toHaveBeenCalledWith("copy");
+      expect(copied).toBe("Quiltor");
+      expect(document.activeElement).toBe(button);
+      expect(String(document.getSelection())).toBe("Ein markierter Satz.");
+      expect(document.querySelector("textarea")).toBeNull();
+    });
+
+    it("throws when the fallback is refused, and still gives focus and selection back", async () => {
+      const execCommand = vi.fn(() => false);
+      withoutClipboard(execCommand);
+      const { button } = pageWithSelection();
+
+      await expect(createPlatformGateway().clipboard.writeText("Quiltor")).rejects.toThrow();
+
+      expect(execCommand).toHaveBeenCalledWith("copy");
+      expect(document.activeElement).toBe(button);
+      expect(String(document.getSelection())).toBe("Ein markierter Satz.");
+      expect(document.querySelector("textarea")).toBeNull();
+    });
+
+    it("leaves the focus on the button when setting the selection pulls it away", async () => {
+      withoutClipboard(() => true);
+      const { button, paragraph } = pageWithSelection();
+      const editor = document.createElement("div");
+      editor.tabIndex = 0;
+      document.body.append(editor);
+      const selection = document.getSelection()!;
+      const set = selection.setBaseAndExtent.bind(selection);
+      // What Chromium and Safari do for a selection inside editable text.
+      const spy = vi.spyOn(selection, "setBaseAndExtent").mockImplementation((...args) => {
+        set(...args);
+        editor.focus();
+      });
+
+      await createPlatformGateway().clipboard.writeText("Quiltor");
+
+      expect(spy).toHaveBeenCalledWith(paragraph, 0, paragraph, 1);
+      expect(document.activeElement).toBe(button);
+    });
+
+    it("leaves the selection inside a text field as it was", async () => {
+      withoutClipboard(() => true);
+      const input = document.createElement("input");
+      input.value = "Der Hafen";
+      document.body.append(input);
+      input.focus();
+      input.setSelectionRange(4, 9);
+
+      await createPlatformGateway().clipboard.writeText("Quiltor");
+
+      expect(document.activeElement).toBe(input);
+      expect([input.selectionStart, input.selectionEnd]).toEqual([4, 9]);
+    });
+  });
+
   it("routes clipboard and external navigation through browser capabilities", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", {
@@ -42,7 +143,9 @@ describe("PlatformGateway", () => {
     const platform = createPlatformGateway();
 
     await platform.clipboard.writeText("Quiltor");
-    platform.externalNavigation.open("https://example.com/sign-in");
+    await expect(platform.externalNavigation.open("https://example.com/sign-in")).resolves.toBe(
+      true,
+    );
 
     expect(writeText).toHaveBeenCalledWith("Quiltor");
     expect(open).toHaveBeenCalledWith(

@@ -10,8 +10,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 from quiltor.domain.manuscript import StoryTimeAnchorIssue, story_time_anchor_issue
-from quiltor.infrastructure.persistence.sqlite import config, manuscript, story_world, storyboards
+from quiltor.infrastructure.persistence.sqlite import (
+    config,
+    manuscript,
+    place_map_images,
+    story_world,
+    storyboards,
+)
 from quiltor.infrastructure.persistence.sqlite.connection import connect, connection
+from quiltor.infrastructure.persistence.sqlite.map_image_references import document_ids
 
 
 class ConflictError(RuntimeError):
@@ -144,7 +151,7 @@ def save_document(
     world in the same transaction: a write that fails or conflicts leaves it a preview. Only
     the server filling a fresh preview passes False.
     """
-    with connection(db_path) as database:
+    with connection(db_path, must_exist=True) as database:
         database.execute("BEGIN IMMEDIATE")
         current = revision(kind, database)
         outcome: Literal["stored", "continued", "repeated"] = "stored"
@@ -168,6 +175,7 @@ def save_document(
             )
             if issue is not None:
                 raise StoryTimeConflictError(kind, issue)
+        images_before = document_ids(database)
         if kind == "manuscript":
             manuscript.save(state, database)
         elif kind == "figures":
@@ -176,6 +184,10 @@ def save_document(
             storyboards.save(state, database)
         else:
             raise ValueError("Unknown document type")
+        dropped = images_before - document_ids(database) if images_before else set()
+        if dropped:
+            # Never removed in a save; their grace period starts here (D-781).
+            place_map_images.note_dropped(database, dropped)
         updated = current + 1
         database.execute(
             "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
@@ -203,15 +215,21 @@ def advance_restore_revisions(
     previous_revisions: dict[str, int],
     *,
     db_path: Path | None = None,
+    older_state: bool = True,
 ) -> dict[str, int]:
-    """Invalidate every ETag that could have existed before or in a backup."""
+    """Invalidate every ETag that could have existed before or in a backup.
+
+    An older state that comes back starts the 30 days of its unused map images anew. The newer
+    state of another device (`older_state=False`) keeps the times it carries (D-803).
+    """
 
     updated: dict[str, int] = {}
     with connection(db_path) as destination:
-        destination.execute(
-            "INSERT OR REPLACE INTO meta(key,value) VALUES('last_restore_at',?)",
-            (datetime.now(UTC).isoformat(),),
-        )
+        if older_state:
+            destination.execute(
+                "INSERT OR REPLACE INTO meta(key,value) VALUES('last_restore_at',?)",
+                (datetime.now(UTC).isoformat(),),
+            )
         for kind in DOCUMENT_KINDS:
             # A receipt in the restored file belongs to a save before the restore.
             destination.execute("DELETE FROM meta WHERE key=?", (_receipt_key(kind),))

@@ -20,8 +20,11 @@ from quiltor.modules.assistant.budget import EXTRACTION_PART_PROPOSALS
 from quiltor.modules.assistant.ports import (
     ExtractionPartFailedError,
     IncompleteInferenceResponse,
+    InferenceTimeoutError,
+    InferenceUnavailableError,
     InferenceValidationError,
 )
+from quiltor.modules.assistant.proposal_resolution import resolve_proposals
 
 
 def _helper() -> parts.ExtractionPartsTests:
@@ -132,6 +135,25 @@ def _brandt(temp_id: str, name: str) -> dict:
     }
 
 
+def with_people(*names: str) -> dict:
+    """The example world, which has Oda Brandt, with these people as well."""
+    figures = copy.deepcopy(FIGURES)
+    figures["nodes"].extend(
+        {"id": "x-" + name.split()[0].casefold(), "type": "person", "name": name} for name in names
+    )
+    return figures
+
+
+def _relation(source: str, target: str) -> dict:
+    return {
+        "kind": "create_relationship",
+        "relationship": {
+            "from": source, "to": target, "label": "kennt", "directed": True,
+            "lineStyle": "solid", "relationshipKind": "general", "color": "auto",
+        },
+    }  # fmt: skip
+
+
 class AmbiguousCreateTests(unittest.TestCase):
     def test_an_open_choice_of_one_part_is_no_candidate_in_the_next(self):
         # Probe of F-344-10: a world with Oda Brandt and Karl Brandt.
@@ -162,17 +184,10 @@ class AmbiguousCreateTests(unittest.TestCase):
         figures["nodes"].append({"id": "x-karl", "type": "person", "name": "Karl Brandt"})
 
         def part(other):
-            relation = {
-                "kind": "create_relationship",
-                "relationship": {
-                    "from": "new:b", "to": other, "label": "kennt", "directed": True,
-                    "lineStyle": "solid", "relationshipKind": "general", "color": "auto",
-                },
-            }  # fmt: skip
             return {
                 "message": "ok",
                 "citations": [],
-                "proposals": [_brandt("new:b", "Herr Brandt"), relation],
+                "proposals": [_brandt("new:b", "Herr Brandt"), _relation("new:b", other)],
             }
 
         manuscript, chapter_id, _ = marked_chapter(2000)
@@ -190,6 +205,280 @@ class AmbiguousCreateTests(unittest.TestCase):
         ]
         self.assertEqual(
             sorted((r["from"], r["to"]) for r in relations), [("new:b", "iven"), ("new:b", "oda")]
+        )
+
+    def extract_two(self, first, second, figures=FIGURES):
+        """An extraction whose first two parts answer with these proposals."""
+        replies = [
+            {"message": "ok", "citations": [], "proposals": part} for part in (first, second)
+        ]
+        manuscript, chapter_id, _ = marked_chapter(2000)
+        runtime, inference = _helper().runtime(
+            *replies, *[parts.REPLY] * 20, tokens_per_char=0.9 * 1.1 / 3
+        )
+        result = runtime.complete(
+            EXTRACTION, manuscript, figures, chapter_ids=[chapter_id], mode="world_extraction"
+        )
+        self.assertGreaterEqual(len(inference.calls), 2)
+        return result
+
+    def two_parts(self, first, second, figures=FIGURES):
+        return self.extract_two(first, second, figures)["proposals"]
+
+    def cards_and_ends(self, proposals):
+        """The creates, tempId and name, and the ends of the relationships."""
+        cards = [
+            (p["tempId"], p["element"]["name"]) for p in proposals if p["kind"] == "create_element"
+        ]
+        relations = [p["relationship"] for p in proposals if p["kind"] == "create_relationship"]
+        return cards, [(r["from"], r["to"]) for r in relations]
+
+    def test_a_tempid_used_again_for_someone_else_becomes_one_of_its_own(self):
+        # T-382 (F-330-7): each part numbers its proposals anew.
+        def part(name):
+            return [_brandt("new:p", name), _relation("new:p", "oda")]
+
+        proposals = self.two_parts(part("Alma Berg"), part("Bruno Kahl"))
+        creates = {
+            p["tempId"]: p["element"]["name"] for p in proposals if p["kind"] == "create_element"
+        }
+        self.assertEqual(creates, {"new:p": "Alma Berg", "new:p-2": "Bruno Kahl"})
+        ends = [
+            (p["relationship"]["from"], p["relationship"]["to"])
+            for p in proposals
+            if p["kind"] == "create_relationship"
+        ]
+        self.assertEqual(ends, [("new:p", "oda"), ("new:p-2", "oda")])
+
+    def test_a_moments_tempid_used_again_becomes_one_of_its_own(self):
+        def part(title):
+            moment = {"title": title, "date": "", "note": ""}
+            return [{"kind": "create_timeline_moment", "tempId": "new:m", "moment": moment}]
+
+        proposals = self.two_parts(part("Brand der Mühle"), part("Fund des Siegels"))
+        self.assertEqual(
+            [(p["tempId"], p["moment"]["title"]) for p in proposals],
+            [("new:m", "Brand der Mühle"), ("new:m-2", "Fund des Siegels")],
+        )
+
+    def test_a_new_number_is_free_in_the_part_and_before_it(self):
+        first = [_brandt("new:p", "Alma Berg"), _brandt("new:p-2", "Bruno Kahl")]
+        second = [_brandt("new:p", "Cilly Dorn"), _brandt("new:p-3", "Detlef Ruh")]
+        proposals = self.two_parts(first, second)
+        self.assertEqual(
+            [(p["tempId"], p["element"]["name"]) for p in proposals],
+            [
+                ("new:p", "Alma Berg"),
+                ("new:p-2", "Bruno Kahl"),
+                ("new:p-4", "Cilly Dorn"),
+                ("new:p-3", "Detlef Ruh"),
+            ],
+        )
+
+    def test_another_form_of_an_open_name_under_its_tempid_is_one_card(self):
+        # T-397 (F-344-14): "Herr Brandt", then "Brandt", both as new:b.
+        result = self.extract_two(
+            [_brandt("new:b", "Herr Brandt")],
+            [_brandt("new:b", "Brandt"), _relation("new:b", "iven")],
+            with_people("Karl Brandt"),
+        )
+        self.assertEqual(
+            self.cards_and_ends(result["proposals"]),
+            ([("new:b", "Herr Brandt")], [("new:b", "iven")]),
+        )
+        # The second create leaves its decision and is counted (F-N1s1-4).
+        mentions = [
+            step["proof"]["mention"]
+            for step in result["agentTrace"]
+            if step["step"] == "resolve_before_create" and step["operation"] == "element"
+        ]
+        self.assertEqual(mentions, ["Herr Brandt", "Brandt"])
+        metrics = [step for step in result["agentTrace"] if step["step"] == "metrics"]
+        self.assertEqual(metrics[-1]["discardedProposals"], 1)
+
+    def test_a_reused_tempid_merges_no_two_people(self):
+        # F-N1s1-1, F-N1s3-1, F-N1s2-2: only an open card takes another form of its own name.
+        for label, people, first, second in (
+            ("a plain create is no open card", [], "Karl Brandt", "Herr Brandt"),
+            ("another form of address", ["Karl Brandt"], "Herr Brandt", "Frau Brandt"),
+            ("a form of address more", ["Karl Brandt"], "Brandt", "Frau Brandt"),
+            (
+                "another name",
+                ["Karl Brandt", "Anna Lenz", "Peter Lenz"],
+                "Herr Brandt",
+                "Herr Lenz",
+            ),
+        ):
+            with self.subTest(label):
+                proposals = self.two_parts(
+                    [_brandt("new:b", first)],
+                    [_brandt("new:b", second), _relation("new:b", "iven")],
+                    with_people(*people),
+                )
+                self.assertEqual(
+                    self.cards_and_ends(proposals),
+                    ([("new:b", first), ("new:b-2", second)], [("new:b-2", "iven")]),
+                )
+
+    def test_a_name_that_others_go_by_is_a_choice_of_its_own(self):
+        # F-N1s6-3: "Brandt" is an alias of two figures. That says whom it names, so the open
+        # "Herr Brandt" is no candidate and does not take it, although the form is a shorter one.
+        figures = with_people("Karl Brandt")
+        for node in figures["nodes"]:
+            if node["id"] in {"oda", "x-karl"}:
+                node["aliases"] = [{"alias": "Brandt", "source": "manual"}]
+        proposals = self.two_parts(
+            [_brandt("new:b", "Herr Brandt")],
+            [_brandt("new:b", "Brandt"), _relation("new:b", "iven")],
+            figures,
+        )
+        self.assertEqual(
+            self.cards_and_ends(proposals),
+            ([("new:b", "Herr Brandt"), ("new:b-2", "Brandt")], [("new:b-2", "iven")]),
+        )
+
+    def test_a_card_that_waits_for_no_choice_takes_no_other_form(self):
+        # "Herr Falk" was the only Falk when he was proposed; by the second part there are two.
+        proposals = self.two_parts(
+            [_brandt("new:b", "Herr Falk"), _brandt("new:c", "Peter Falk")],
+            [_brandt("new:b", "Falk"), _relation("new:b", "iven")],
+        )
+        self.assertEqual(
+            self.cards_and_ends(proposals),
+            (
+                [("new:b", "Herr Falk"), ("new:c", "Peter Falk"), ("new:b-2", "Falk")],
+                [("new:b-2", "iven")],
+            ),
+        )
+
+    def test_a_relation_before_its_create_goes_to_the_new_person(self):
+        # F-N1s1-3, F-N1s3-2: it went to Alma Berg of the first part.
+        proposals = self.two_parts(
+            [_brandt("new:p", "Alma Berg")],
+            [_relation("new:p", "iven"), _brandt("new:p", "Bruno Kahl")],
+        )
+        self.assertEqual(
+            self.cards_and_ends(proposals),
+            ([("new:p", "Alma Berg"), ("new:p-2", "Bruno Kahl")], [("new:p-2", "iven")]),
+        )
+
+    def test_a_presence_and_a_death_before_their_create_go_to_the_new_person(self):
+        world = {
+            "nodes": [
+                {"id": "new:p", "type": "person", "name": "Alma Berg"},
+                {"id": "port", "type": "ort", "name": "Hafen"},
+            ],
+            "edges": [],
+            "timeline": [{"id": "new:m", "title": "Fund", "date": "", "note": ""}],
+            "presence": [],
+        }
+        moment = {"title": "Brand", "date": "", "note": ""}
+        hanging = [
+            {"kind": "set_presence", "elementId": "new:p", "placeId": "port", "momentId": "new:m"},
+            {"kind": "mark_deceased", "elementId": "new:p", "momentId": "new:m"},
+        ]
+        creates = [
+            _brandt("new:p", "Bruno Kahl"),
+            {"kind": "create_timeline_moment", "tempId": "new:m", "moment": moment},
+        ]
+        result = resolve_proposals([*hanging, *creates], world, keep_ambiguous=True)
+        self.assertEqual(
+            [
+                (p["kind"], p["elementId"], p["momentId"])
+                for p in result.proposals
+                if p["kind"] in {"set_presence", "mark_deceased"}
+            ],
+            [("set_presence", "new:p-2", "new:m-2"), ("mark_deceased", "new:p-2", "new:m-2")],
+        )
+
+    def test_what_hangs_on_a_refused_create_does_not_fall_to_the_earlier_person(self):
+        world = copy.deepcopy(FIGURES)
+        world["nodes"].append({"id": "new:p", "type": "person", "name": "Alma Berg"})
+        result = resolve_proposals(
+            [_brandt("new:p", " "), _relation("new:p", "iven")], world, keep_ambiguous=True
+        )
+        self.assertEqual((result.proposals, result.discarded), ([], 2))
+
+    def test_what_hangs_on_a_refused_moment_does_not_fall_to_the_earlier_one(self):
+        world = {
+            "nodes": [
+                {"id": "alma", "type": "person", "name": "Alma Berg"},
+                {"id": "port", "type": "ort", "name": "Hafen"},
+            ],
+            "edges": [],
+            "timeline": [{"id": "new:m", "title": "Fund", "date": "", "note": ""}],
+            "presence": [],
+        }
+        refused = {
+            "kind": "create_timeline_moment",
+            "tempId": "new:m",
+            "moment": {"title": " ", "date": "", "note": ""},
+        }
+        hanging = [
+            {"kind": "set_presence", "elementId": "alma", "placeId": "port", "momentId": "new:m"},
+            {"kind": "mark_deceased", "elementId": "alma", "momentId": "new:m"},
+        ]
+        result = resolve_proposals([refused, *hanging], world, keep_ambiguous=True)
+        self.assertEqual((result.proposals, result.discarded), ([], 3))
+
+    def test_a_tempid_of_the_other_kind_still_names_what_an_earlier_part_made(self):
+        # F-N1s5-1: one counter for everything, so an element takes the number of a moment.
+        moment = {"title": "Fund des Siegels", "date": "", "note": ""}
+        world = {
+            "nodes": [{"id": "port", "type": "ort", "name": "Hafen"}],
+            "edges": [],
+            "timeline": [{"id": "new:1", **moment}],
+            "presence": [],
+        }
+        reply = [
+            _brandt("new:1", "Bruno Kahl"),
+            {"kind": "set_presence", "elementId": "new:1", "placeId": "port", "momentId": "new:1"},
+            {"kind": "mark_deceased", "elementId": "new:1", "momentId": "new:1"},
+        ]
+        result = resolve_proposals(reply, world, keep_ambiguous=True)
+        self.assertEqual(
+            [(p["kind"], p["elementId"], p["momentId"]) for p in result.proposals[1:]],
+            [("set_presence", "new:1-2", "new:1"), ("mark_deceased", "new:1-2", "new:1")],
+        )
+
+        figures = copy.deepcopy(FIGURES)
+        figures["nodes"].append({"id": "new:1", "type": "person", "name": "Alma Berg"})
+        create = {"kind": "create_timeline_moment", "tempId": "new:1", "moment": moment}
+        result = resolve_proposals(
+            [create, _relation("new:1", "iven")], figures, keep_ambiguous=True
+        )
+        self.assertEqual([p.get("tempId") for p in result.proposals], ["new:1-2", None])
+        self.assertEqual(self.cards_and_ends(result.proposals), ([], [("new:1", "iven")]))
+
+    def test_each_proposal_shows_its_own_outcome(self):
+        # Oda is in the world already, so her create leaves a decision and no proposal. The next
+        # create showed that decision: "existing", resolved to Oda.
+        proposals = [
+            _brandt("new:o", "Oda Brandt"),
+            _brandt("new:a", "Alma Berg"),
+            _relation("new:a", "oda"),
+        ]
+        manuscript, chapter_id, _ = marked_chapter(300)
+        runtime, _ = _helper().runtime(
+            {"message": "ok", "citations": [], "proposals": proposals}, *[parts.REPLY] * 5
+        )
+        result = runtime.complete(
+            EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
+        )
+        self.assertEqual(
+            [
+                (
+                    envelope["proposal"]["kind"],
+                    envelope["resolution"]["operation"],
+                    envelope["resolution"]["outcome"],
+                    envelope["resolution"]["resolvedId"],
+                )
+                for envelope in result["proposalEnvelopes"]
+            ],
+            [
+                ("create_element", "element", "create", None),
+                ("create_relationship", "relationship", "create", None),
+            ],
         )
 
     def test_an_open_choice_of_one_group_is_no_candidate_in_the_next(self):
@@ -302,7 +591,8 @@ class CutAtLimitTests(unittest.TestCase):
         result = runtime.complete(
             EXTRACTION, manuscript, FIGURES, chapter_ids=[chapter_id], mode="world_extraction"
         )
-        # Every part was cut, one call each, no growth and no repair (seven or more in a row).
+        # Every part was cut with a full list, one call each, no growth and no repair (seven or
+        # more in a row).
         self.assertGreaterEqual(len(inference.calls), 7)
         self.assertEqual(len({call["max_tokens"] for call in inference.calls}), 1)
         names = {p["element"]["name"] for p in result["proposals"]}
@@ -325,12 +615,69 @@ class CutAtLimitTests(unittest.TestCase):
             "max_tokens": 900,
             "response_format": json_schema_format(reply_schema()),
         }
-        with self.assertRaises(IncompleteInferenceResponse):
-            runtime._invoke(chat)
+        with self.assertRaises(InferenceValidationError):
+            runtime._invoke_with_growth(chat, 8000)
         extraction = json_schema_format(reply_schema(proposals_first=True))
         extraction.trim_proposals = EXTRACTION_PART_PROPOSALS
-        kept = runtime._invoke({**chat, "response_format": extraction})
+        kept = runtime._invoke_with_growth({**chat, "response_format": extraction}, 8000)
         self.assertEqual([p["element"]["name"] for p in kept["proposals"]], NAMES[:3])
+
+    def grow(self, second, prompt_tokens=1000, first=None):
+        """The names kept and the output limits asked for, when the first answer is cut (after
+        two proposals) and ``second`` answers the call with more room."""
+        from quiltor.modules.assistant.schemas import json_schema_format, reply_schema
+
+        runtime, inference = _helper().relay(0.9)
+        first = first or _cut_reply(NAMES[:2])
+        answers = iter([IncompleteInferenceResponse(first, "length"), second])
+
+        def answer(payload):
+            inference.calls.append(payload)
+            reply = next(answers)
+            if isinstance(reply, Exception):
+                raise reply
+            return reply
+
+        inference.invoke = answer
+        extraction = json_schema_format(reply_schema(proposals_first=True))
+        extraction.trim_proposals = EXTRACTION_PART_PROPOSALS
+        payload = {"messages": [], "max_tokens": 900, "response_format": extraction}
+        kept = runtime._invoke_with_growth(payload, prompt_tokens)
+        names = [p["element"]["name"] for p in kept["proposals"]]
+        return names, [call["max_tokens"] for call in inference.calls]
+
+    def test_a_cut_part_with_a_short_list_is_asked_again_with_more_room(self):
+        # T-395 (F-369-5): it kept its two proposals although the room for the rest was there.
+        proposals = [_brandt(f"new:{index}", name) for index, name in enumerate(NAMES[:4])]
+        whole = {"proposals": proposals, "citations": [], "message": "ok"}
+        self.assertEqual(self.grow(whole), (NAMES[:4], [900, 1800]))
+
+    def test_a_longer_answer_that_is_no_better_costs_nothing(self):
+        cut = IncompleteInferenceResponse
+        for label, second, names in (
+            ("cut later", cut(_cut_reply(NAMES[:3]), "length"), NAMES[:3]),
+            ("cut earlier", cut(_cut_reply(NAMES[:1]), "length"), NAMES[:2]),
+            ("late", InferenceTimeoutError(30), NAMES[:2]),
+            ("gone", InferenceUnavailableError("no engine"), NAMES[:2]),
+            ("unreadable", InferenceValidationError("schema"), NAMES[:2]),
+        ):
+            with self.subTest(label):
+                self.assertEqual(self.grow(second), (names, [900, 1800]))
+
+    def test_a_cut_part_without_more_room_is_not_asked_again(self):
+        self.assertEqual(self.grow(None, prompt_tokens=8000), (NAMES[:2], [900]))
+
+    def test_a_cancelled_longer_answer_keeps_nothing(self):
+        with self.assertRaises(InferenceUnavailableError):
+            self.grow(InferenceUnavailableError("cancelled"))
+
+    def test_a_failed_longer_answer_is_told_when_nothing_was_kept(self):
+        with self.assertRaises(InferenceTimeoutError):
+            self.grow(InferenceTimeoutError(30), first='{"proposals": [{"kind": "create_el')
+
+    def test_a_bug_in_the_longer_answer_is_no_reason_to_keep_the_first(self):
+        with self.assertRaisesRegex(RuntimeError, "^a bug$"):
+            self.grow(RuntimeError("a bug"))
 
     def test_a_cut_chat_reply_is_not_read(self):
         from quiltor.modules.assistant.schema_check import leading_proposals

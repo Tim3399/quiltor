@@ -32,6 +32,26 @@ describe("ChapterTree", () => {
   beforeEach(() => localStorage.clear());
   afterEach(cleanup);
 
+  it("names the goal of a chapter beside its words", () => {
+    render(
+      <TestProviders>
+        <ChapterTree
+          manuscript={{
+            ...manuscript,
+            chapters: [{ ...manuscript.chapters[0], wordTarget: 2000 }, manuscript.chapters[1]],
+          }}
+          structure={structure}
+          viewportMode="wide"
+          onClose={vi.fn()}
+          onSelect={vi.fn()}
+          onStructureChange={vi.fn()}
+        />
+      </TestProviders>,
+    );
+    expect(screen.getByRole("button", { name: /Opening 2 von 2\.000 Wörtern/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Arrival 1 Wörter/ })).toBeVisible();
+  });
+
   it("owns folder disclosure and row selection independently from the binder shell", () => {
     const onSelect = vi.fn();
     render(

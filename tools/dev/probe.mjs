@@ -55,7 +55,13 @@ if (!expression) {
 
 const run = spawnSync(
   process.platform === "win32" ? "npx.cmd" : "npx",
-  ["playwright", "test", "tests/e2e/probe.spec.ts", `--project=${project}`, "--reporter=line"],
+  [
+    "playwright",
+    "test",
+    "--config=tools/dev/probe/playwright.config.ts",
+    `--project=${project}`,
+    "--reporter=line",
+  ],
   {
     cwd: ROOT,
     encoding: "utf8",

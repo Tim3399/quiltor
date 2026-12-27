@@ -22,6 +22,7 @@ from unittest import mock
 import _isolation  # noqa: F401
 
 from quiltor.domain.story_world.knowledge import KnowledgeChunk, chapter_parts
+from quiltor.infrastructure.inference.shared.contract import count_tokens, invoke_chat
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.modules.assistant import AssistantRuntime, completion
@@ -65,6 +66,7 @@ from tests.python.test_assistant_jobs import (
 from tests.python.test_assistant_relay_engine import PATIENCE, _output
 from tests.python.test_assistant_relay_resume import ResumeTestCase
 from tests.python.test_assistant_runtime import _Progress, _ReadTools
+from tests.python.test_contract import PEG_FORMAT_500, http_error
 from tools.evaluation.assistant import run_t307
 
 Failure = Exception | None
@@ -139,7 +141,9 @@ def runtime_for(engine: Any) -> AssistantRuntime:
     )
 
 
-def extract(engine: Engine, letters: str, **options: Any) -> dict[str, Any]:
+def extract(
+    engine: Engine, letters: str, figures: dict[str, Any] | None = None, **options: Any
+) -> dict[str, Any]:
     """One group per letter, each of one part, over the route the product takes."""
     engine.heavy = {body(letter) for letter in letters}
     chapters = [
@@ -149,7 +153,7 @@ def extract(engine: Engine, letters: str, **options: Any) -> dict[str, Any]:
     return runtime_for(engine).complete(
         EXTRACTION,
         {"chapters": chapters},
-        {"nodes": [], "edges": [], "timeline": []},
+        figures or {"nodes": [], "edges": [], "timeline": []},
         chapter_ids=[str(chapter["id"]) for chapter in chapters],
         mode="world_extraction",
         run_batches=True,
@@ -187,6 +191,37 @@ class PerJobTests(unittest.TestCase):
         result = extract(Engine({"A": late}), "AB")
         self.assertEqual(names(result), [NAMES["B"]])
         self.assertEqual(missing(result), [("c-A", "chapter", "timeout")])
+
+    def test_an_open_card_of_one_group_takes_a_shorter_form_in_the_next(self):
+        # F-N1s6-1 (T-397): which cards are open is known across the chapter groups of the job.
+        def brandt(name: str) -> dict[str, Any]:
+            return {**person(name), "tempId": "new:b"}
+
+        knows_iven = {
+            "kind": "create_relationship",
+            "relationship": {
+                "from": "new:b", "to": "iven", "label": "kennt", "directed": True,
+                "lineStyle": "solid", "relationshipKind": "general", "color": "auto",
+            },
+        }  # fmt: skip
+        proposals = {"A": [brandt("Herr Brandt")], "B": [brandt("Brandt"), knows_iven]}
+        engine = Engine()
+        engine.reply = lambda letter: {**REPLY, "proposals": proposals[letter]}
+        karl = {"id": "x-karl", "type": "person", "name": "Karl Brandt"}
+        result = extract(engine, "AB", {**FIGURES, "nodes": [*FIGURES["nodes"], karl]})
+        self.assertEqual(engine.calls, ["A", "B"])
+        self.assertEqual(result["extraction"]["groupCount"], 2)
+        cards = [item for item in result["proposals"] if item["kind"] == "create_element"]
+        self.assertEqual(
+            [(item["tempId"], item["element"]["name"]) for item in cards],
+            [("new:b", "Herr Brandt")],
+        )
+        ends = [
+            (item["relationship"]["from"], item["relationship"]["to"])
+            for item in result["proposals"]
+            if item["kind"] == "create_relationship"
+        ]
+        self.assertEqual(ends, [("new:b", "iven")])
 
     def test_a_job_without_one_answered_part_fails_with_its_first_error(self):
         engine = Engine({"A": late, "B": lambda: ClientEngineFailure("provider_error", "401")})
@@ -277,11 +312,26 @@ class PerFailureTests(unittest.TestCase):
         self.assertEqual("C" in engine.calls, not stops)
         self.assertEqual(result["extraction"]["missing"][0]["chapterTitle"], "Kapitel B")
 
+    def raised_for(self, status: int, body: Any) -> Exception:
+        """What the adapter raises when its server answers with this."""
+        with (
+            mock.patch(
+                "quiltor.infrastructure.inference.shared.contract.urllib.request.urlopen",
+                side_effect=http_error(status, body),
+            ),
+            self.assertRaises(RuntimeError) as raised,
+        ):
+            invoke_chat("http://mock", {"messages": []})
+        return raised.exception
+
     def test_what_is_tried_once_more_and_then_missing(self):
+        busy = self.raised_for(503, {"error": {"message": "Loading model"}})
         cases: list[tuple[str, Callable[[], Exception], int]] = [
             ("timeout", late, 2),
             ("validation", lambda: InferenceValidationError("schema: $"), 2 * PART_CALLS),
             ("engine", lambda: ClientEngineFailure("provider_error", "401"), 2),
+            # As the adapter raises it: a busy server is not a gone one (T-245).
+            ("engine", lambda: busy, 2),
             ("other", lambda: ClientEngineFailure("gpu_on_fire"), 2),
             ("other", lambda: RuntimeError("unexpected"), 2),
         ]
@@ -289,9 +339,44 @@ class PerFailureTests(unittest.TestCase):
             with self.subTest(reason=reason, failure=repr(failure())):
                 self.check(failure, calls, reason, stops=False)
 
+    def test_a_busy_tokenizer_is_asked_once_more_before_the_part_is_missing(self):
+        # As the adapter raises it, before anything of the part went to the model.
+        loading = {"error": {"message": "Loading model"}}
+
+        class BusyBeforeB(Engine):
+            busy = 0
+
+            def count_tokens(self, text: str) -> int:
+                if not self.busy or self.calls != ["A"] or "TASK CONTRACT:" not in text:
+                    return super().count_tokens(text)
+                self.busy -= 1
+                with mock.patch(
+                    "quiltor.infrastructure.inference.shared.contract.urllib.request.urlopen",
+                    side_effect=http_error(503, loading),
+                ):
+                    return count_tokens("http://mock", text)
+
+        for busy, calls, lost in (
+            (1, ["A", "B", "C"], []),
+            (2, ["A", "C"], [("c-B", "chapter", "engine")]),
+        ):
+            with self.subTest(busy=busy):
+                engine = BusyBeforeB()
+                engine.busy = busy
+                result = extract(engine, "ABC")
+                self.assertEqual(engine.busy, 0)
+                self.assertEqual(engine.calls, calls)
+                self.assertEqual(missing(result), lost)
+
+    def test_an_answer_its_server_cannot_parse_costs_its_part_after_six_calls(self):
+        # T-403: llama-server's 500 for an unparsable answer, as the adapter raises it. All six
+        # calls are meant (D-267): asking again is better than losing the part.
+        failure = self.raised_for(500, PEG_FORMAT_500)
+        self.check(lambda: failure, 6, "validation", stops=False)
+
     def test_what_is_not_tried_again_and_missing(self):
         cases: list[tuple[str, Callable[[], Exception]]] = [
-            ("too_long", lambda: InferenceContextTooLargeError("window")),
+            ("context_too_large", lambda: InferenceContextTooLargeError("window")),
             ("timeout", lambda: InferenceDeadlineError(1200)),
         ]
         for reason, failure in cases:

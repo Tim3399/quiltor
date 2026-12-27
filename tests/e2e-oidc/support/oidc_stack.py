@@ -24,7 +24,8 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-sys.path.insert(0, str(ROOT / "tests" / "python"))
+# The issuer imports its helpers as tests.python.…, so the root belongs on the path too.
+sys.path[:0] = [str(ROOT), str(ROOT / "tests" / "python")]
 
 from fake_issuer import FakeIssuer  # noqa: E402 -- the fake lives with the Python tests
 

@@ -1,6 +1,6 @@
 import type { EdgeMarker } from "@xyflow/react";
 import type { CSSProperties } from "react";
-import type { GraphEdgeColor } from "./edgeColor";
+import type { GraphEdgeColor } from "../../shared";
 import type { GraphEdgeLineStyle } from "./edgeLineStyle";
 import "./edgePresentation.css";
 

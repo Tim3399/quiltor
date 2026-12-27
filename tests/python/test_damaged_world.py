@@ -1067,7 +1067,10 @@ class CopyHealthTests(unittest.TestCase):
         self.assertEqual(health.check_copy(self.path), CopyCheck("ok"))
 
     def test_the_check_leaves_nothing_beside_the_copy(self) -> None:
-        _health(self._world())
+        world = self._world()
+        for suffix in ("-wal", "-shm"):  # Apple's SQLite leaves them after a close (T-604)
+            Path(f"{world}{suffix}").unlink(missing_ok=True)
+        _health(world)
         self.assertEqual([p.name for p in self.path.parent.iterdir()], [self.path.name])
 
     def test_no_world_of_the_test_world_is_taken_for_damaged(self) -> None:

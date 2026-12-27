@@ -48,6 +48,9 @@ TOKENIZER_FILES = {
 # Padded vocabulary of Qwen3-4B (config.json `vocab_size`), what WebLLM passes as `fullVocabSize`.
 VOCAB_SIZE = 151936
 END_OF_TURN = "<|im_end|>"
+# A copy of schema_check.TEMP_ID_PATTERN (this script runs without the project); a test keeps
+# the two equal.
+TEMP_ID_PATTERN = r'^new:[^"\\\x00-\x1f]*$'
 
 Json = Any
 
@@ -72,12 +75,10 @@ def fetch_tokenizer(directory: Path) -> Path:
 
 
 def minimal(schema: Json) -> Json:
-    """Smallest instance of a schema, following the first branch of every `oneOf`."""
+    """Smallest instance of a schema, following the first branch of every `anyOf`."""
 
-    if "oneOf" in schema:
-        return minimal(schema["oneOf"][0])
-    if "const" in schema:
-        return schema["const"]
+    if "anyOf" in schema:
+        return minimal(schema["anyOf"][0])
     if "enum" in schema:
         return schema["enum"][0]
     kind = schema.get("type")
@@ -87,7 +88,7 @@ def minimal(schema: Json) -> Json:
     if kind == "array":
         return [minimal(schema["items"]) for _ in range(schema.get("minItems", 0))]
     if kind == "string":
-        if schema.get("pattern") == "^new:.*$":
+        if schema.get("pattern") == TEMP_ID_PATTERN:
             return "new:a"
         return "a" * schema.get("minLength", 0)
     if kind == "integer":
@@ -119,8 +120,8 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
 
     # ---- reply_schema -------------------------------------------------------------------
     reply = schemas["reply_schema"]
-    proposal_branches = reply["properties"]["proposals"]["items"]["oneOf"]
-    kinds = [b["properties"]["kind"]["const"] for b in proposal_branches]
+    proposal_branches = reply["properties"]["proposals"]["items"]["anyOf"]
+    kinds = [b["properties"]["kind"]["enum"][0] for b in proposal_branches]
     base = minimal(reply)
 
     def with_proposal(proposal: Json) -> Json:
@@ -204,7 +205,7 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
     bad = copy.deepcopy(base)
     del bad["citations"]
     add("reply_schema", "required", "reply without citations", bad)
-    add("reply_schema", "oneOf", "proposal matching no branch", with_proposal({"foo": "bar"}))
+    add("reply_schema", "anyOf", "proposal matching no branch", with_proposal({"foo": "bar"}))
     add("reply_schema", "type", "message is a number", {**base, "message": 3})
 
     # ---- reply_schema_no_proposals ------------------------------------------------------
@@ -283,29 +284,31 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
     add("planner_schema", "additionalProperties", "unknown key", {**base, "x": 1})
 
     # ---- tool_step_schema ---------------------------------------------------------------
-    step = schemas["tool_step_schema"]
-    call_branches = step["oneOf"][0]["properties"]["toolCalls"]["items"]["oneOf"]
-    names = [b["properties"]["name"]["const"] for b in call_branches]
-    final = minimal(step["oneOf"][1])
-    calls = minimal(step["oneOf"][0])
+    # The two alternatives sit under `step` (lac-schema-v1 wants an object at the root).
+    step_branches = schemas["tool_step_schema"]["properties"]["step"]["anyOf"]
+    call_branches = step_branches[0]["properties"]["toolCalls"]["items"]["anyOf"]
+    names = [b["properties"]["name"]["enum"][0] for b in call_branches]
+    final = minimal(step_branches[1])
+    calls = minimal(step_branches[0])
+
+    def add_step(feature: str, title: str, instance: Json) -> None:
+        add("tool_step_schema", feature, title, {"step": instance})
+
     calls_min = {"action": "tool_calls", "toolCalls": [minimal(call_branches[1])]}
-    add("tool_step_schema", "valid", "minimal toolCalls (first branch)", calls)
-    add("tool_step_schema", "valid", "minimal final", final)
+    add_step("valid", "minimal toolCalls (first branch)", calls)
+    add_step("valid", "minimal final", final)
     for branch, name in zip(call_branches, names, strict=True):
-        add(
-            "tool_step_schema",
+        add_step(
             "valid",
             f"minimal call {name}",
             {"action": "tool_calls", "toolCalls": [minimal(branch)]},
         )
-    add(
-        "tool_step_schema",
+    add_step(
         "valid",
         "six calls (maxItems)",
         {"action": "tool_calls", "toolCalls": [minimal(call_branches[1])] * 6},
     )
-    add(
-        "tool_step_schema",
+    add_step(
         "valid",
         "final with a create_element proposal",
         {
@@ -317,8 +320,7 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
             },
         },
     )
-    add(
-        "tool_step_schema",
+    add_step(
         "valid",
         "get_relationships with limit 12",
         {
@@ -328,44 +330,36 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
             ],
         },
     )
-    add(
-        "tool_step_schema", "minItems", "empty toolCalls", {"action": "tool_calls", "toolCalls": []}
-    )
-    add(
-        "tool_step_schema",
+    add_step("minItems", "empty toolCalls", {"action": "tool_calls", "toolCalls": []})
+    add_step(
         "maxItems",
         "seven calls",
         {"action": "tool_calls", "toolCalls": [minimal(call_branches[1])] * 7},
     )
-    add(
-        "tool_step_schema",
-        "oneOf",
+    add_step(
+        "anyOf",
         "tool name outside every branch",
         {"action": "tool_calls", "toolCalls": [{"name": "delete_world", "arguments": {}}]},
     )
-    add(
-        "tool_step_schema",
-        "oneOf",
+    add_step(
+        "anyOf",
         "known name, arguments of another tool",
         {
             "action": "tool_calls",
             "toolCalls": [{"name": "get_entity", "arguments": {"query": "x"}}],
         },
     )
-    add(
-        "tool_step_schema",
+    add_step(
         "const",
         "action is neither tool_calls nor final",
         {**calls_min, "action": "stop"},
     )
-    add(
-        "tool_step_schema",
-        "oneOf",
+    add_step(
+        "anyOf",
         "toolCalls together with final",
         {**calls_min, "final": final["final"]},
     )
-    add(
-        "tool_step_schema",
+    add_step(
         "maximum",
         "limit 13 (maximum 12)",
         {
@@ -375,8 +369,7 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
             ],
         },
     )
-    add(
-        "tool_step_schema",
+    add_step(
         "minimum",
         "limit 0 (minimum 1)",
         {
@@ -386,8 +379,7 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
             ],
         },
     )
-    add(
-        "tool_step_schema",
+    add_step(
         "type",
         "limit 1.5 (integer)",
         {
@@ -397,14 +389,12 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
             ],
         },
     )
-    add(
-        "tool_step_schema",
+    add_step(
         "required",
         "get_entity without elementId",
         {"action": "tool_calls", "toolCalls": [{"name": "get_entity", "arguments": {}}]},
     )
-    add(
-        "tool_step_schema",
+    add_step(
         "maxLength",
         "elementId with 201 characters",
         {
@@ -412,8 +402,7 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
             "toolCalls": [{"name": "get_entity", "arguments": {"elementId": "e" * 201}}],
         },
     )
-    add(
-        "tool_step_schema",
+    add_step(
         "minLength",
         "empty elementId",
         {
@@ -421,8 +410,7 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
             "toolCalls": [{"name": "get_entity", "arguments": {"elementId": ""}}],
         },
     )
-    add(
-        "tool_step_schema",
+    add_step(
         "additionalProperties",
         "unknown argument",
         {
@@ -430,8 +418,7 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
             "toolCalls": [{"name": "get_entity", "arguments": {"elementId": "e1", "x": 1}}],
         },
     )
-    add(
-        "tool_step_schema",
+    add_step(
         "valid",
         "resolve_entity with distinct contextIds",
         {
@@ -444,8 +431,7 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
             ],
         },
     )
-    add(
-        "tool_step_schema",
+    add_step(
         "uniqueItems",
         "duplicate contextIds",
         {
@@ -462,10 +448,12 @@ def build_cases(schemas: dict[str, Json]) -> list[Case]:
     bad["final"]["proposals"] = [
         {"kind": "create_element", "tempId": "x", "element": {"name": "n"}}
     ]
-    add("tool_step_schema", "pattern", "final with tempId lacking new:", bad)
+    add_step("pattern", "final with tempId lacking new:", bad)
     bad = copy.deepcopy(final)
     bad["final"]["proposals"] = [minimal(proposal_branches[0])] * 21
-    add("tool_step_schema", "maxItems", "final with 21 proposals", bad)
+    add_step("maxItems", "final with 21 proposals", bad)
+
+    add("tool_step_schema", "required", "a step without its envelope", final)
 
     # ---- probes: where does maxItems stop being enforced? ----------------------------------
     for name in PROBES:
@@ -481,11 +469,11 @@ def probe_schemas(schemas: dict[str, Json]) -> dict[str, Json]:
 
     branch_a = {
         "type": "object",
-        "properties": {"kind": {"const": "a"}},
+        "properties": {"kind": {"type": "string", "enum": ["a"]}},
         "required": ["kind"],
         "additionalProperties": False,
     }
-    branch_b = {**branch_a, "properties": {"kind": {"const": "b"}}}
+    branch_b = {**branch_a, "properties": {"kind": {"type": "string", "enum": ["b"]}}}
     proposals = schemas["reply_schema"]["properties"]["proposals"]["items"]
     return {
         "probe_strings_20": {"type": "array", "maxItems": 20, "items": {"type": "string"}},
@@ -493,12 +481,12 @@ def probe_schemas(schemas: dict[str, Json]) -> dict[str, Json]:
         "probe_oneof_small_5": {
             "type": "array",
             "maxItems": 5,
-            "items": {"oneOf": [branch_a, branch_b]},
+            "items": {"anyOf": [branch_a, branch_b]},
         },
         "probe_oneof_small_20": {
             "type": "array",
             "maxItems": 20,
-            "items": {"oneOf": [branch_a, branch_b]},
+            "items": {"anyOf": [branch_a, branch_b]},
         },
         "probe_oneof_real_5": {"type": "array", "maxItems": 5, "items": proposals},
         "probe_oneof_real_20": {"type": "array", "maxItems": 20, "items": proposals},
@@ -539,7 +527,7 @@ def _branch_score(branch: Json, instance: Json) -> int:
     for key, value in instance.items():
         if key in props:
             score += 1
-            if "const" in props[key] and props[key]["const"] == value:
+            if props[key].get("enum") == [value]:
                 score += 10
     return score
 
@@ -552,8 +540,8 @@ def in_schema_order(instance: Json, schema: Json) -> Json:
     the key-order behaviour itself has its own case.
     """
 
-    if "oneOf" in schema:
-        branch = max(schema["oneOf"], key=lambda b: _branch_score(b, instance))
+    if "anyOf" in schema:
+        branch = max(schema["anyOf"], key=lambda b: _branch_score(b, instance))
         return in_schema_order(instance, branch)
     if isinstance(instance, dict):
         props = schema.get("properties", {})

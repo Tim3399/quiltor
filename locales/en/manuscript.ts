@@ -9,7 +9,6 @@ export const manuscript = {
   chapterTitle: "Chapter title",
   previousChapter: "Previous chapter",
   nextChapter: "Next chapter",
-  chapterTurnTarget: "Chapter {number} · {title}",
   chapterTurnHint: "Keep scrolling or select",
   words: "Words",
   characters: "Characters",
@@ -43,6 +42,7 @@ export const manuscript = {
   pageSetup: "Page and margins",
   pageFormat: "Page format",
   pageFormatA5: "A5",
+  pageFormatDigest: "5.5 × 8.5″",
   customPageFormat: "Custom format",
   pageWidthMm: "Page width (mm)",
   pageHeightMm: "Page height (mm)",
@@ -71,6 +71,22 @@ export const manuscript = {
   paragraphSpacingEm: "Paragraph spacing (em)",
   widows: "Widows",
   orphans: "Orphans",
+  fieldHelp: "Help for {field}",
+  lineHeightHelp:
+    "The distance between lines as a multiple of the font size. A higher value opens up the page, and the book needs more pages.",
+  textAlignmentHelp:
+    "Justified stretches the lines to both margins, except the last one of a paragraph, and the gaps between words vary. Left aligned keeps the gaps even and leaves the right edge ragged.",
+  hyphenationHelp:
+    "Breaks long words at the end of a line. Justified text then has fewer wide gaps between words.",
+  firstLineIndentHelp:
+    "Indents the first line of a paragraph, so that a new one shows without extra space. The first paragraph of a chapter follows “Indent first paragraph” under “Chapter opening”.",
+  firstLineIndentEmHelp: "How far the first line is indented. 1 em equals the font size.",
+  paragraphSpacingEmHelp:
+    "Extra space after each paragraph. At 0 paragraphs follow each other without a gap.",
+  widowsHelp:
+    "At least this many lines of a split paragraph stand at the top of the new page. From 2 on, a last line never stands there alone.",
+  orphansHelp:
+    "At least this many lines of a split paragraph stand at the foot of the page. From 2 on, a first line is never left there alone.",
   chapterLayout: "Chapter opening",
   chapterStart: "Start chapters on",
   chapterStartNextPage: "Next page",
@@ -129,7 +145,6 @@ export const manuscript = {
   untitledFolder: "Untitled folder",
   folderName: "Folder name",
   renameFolder: "Rename folder",
-  deleteFolder: "Delete folder",
   deleteFolderKeepsContents: "Delete folder; keep its contents",
   expandFolder: "Expand folder",
   collapseFolder: "Collapse folder",
@@ -241,7 +256,6 @@ export const manuscript = {
   writingAid: "Writing aid",
   writingAidPanelLabel: "Writing aid (focus mode)",
   leaveFocus: "Leave focus mode",
-  newChapterTitle: "Chapter {n}",
   startWritingPlaceholder: "Start writing …",
   versionLoadError: "The version could not be loaded.",
   chapterNotYetExisting: "This chapter did not exist yet in this version.",
@@ -256,6 +270,7 @@ export const manuscript = {
   novelLabel: "Novel",
   untitledWorld: "Untitled world",
   manuscriptVersionLabel: "Manuscript version",
+  passageGone: "The cited passage is no longer in the text.",
   deleteChapterDescription: "“{title}” will be moved to trash.",
   bookPdfError: "The book PDF could not be generated.",
   bookPdfBusyError: "Too many book PDFs are being made right now. Try again in a minute.",
@@ -272,4 +287,15 @@ export const manuscript = {
   updateMentions: "Replace occurrences",
   openEntity: "Open {name}",
   chapterLoading: "Loading chapter …",
+  writingGoals: "Writing goals",
+  openWritingGoals: "Writing goals for the book",
+  writingGoalsHelp:
+    "Counts the words of every chapter in the book. Chapters set aside are not counted.",
+  bookWordGoal: "Word goal of the book",
+  bookProgress: "Progress of the book",
+  chapterWordGoal: "Word goal of the chapter",
+  chapterProgress: "Progress of the chapter",
+  wordGoalRange: "Please enter a whole number from 1 to {max}. An empty field means no goal.",
+  wordGoalProgress: "{words} of {target} words ({percent}%)",
+  wordsOfTarget: "{words} of {target} words",
 } as const;

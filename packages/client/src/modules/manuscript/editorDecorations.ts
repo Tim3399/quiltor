@@ -1,4 +1,4 @@
-import { StateEffect, StateField } from "@codemirror/state";
+import { type Range, StateEffect, type StateEffectType, StateField } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import type { VersionDiffProjection } from "../history";
 import { normalizeMarks } from "./marks";
@@ -27,119 +27,72 @@ export const setVersionDiffDecorations = StateEffect.define<{
 // range the writing aid is working on visible for as long as it is held.
 export const setHeldSelection = StateEffect.define<{ from: number; to: number } | null>();
 
-const mentionDecorations = StateField.define({
-  create: () => Decoration.none,
-  update(value, transaction) {
-    value = value.map(transaction.changes);
-    for (const effect of transaction.effects)
-      if (effect.is(setMentionDecorations))
-        value = Decoration.set(
-          effect.value.map((mention) =>
-            Decoration.mark({
-              class: "entity-mention",
-              attributes: { "data-mention-id": mention.id },
-            }).range(mention.from, mention.to),
-          ),
-          true,
-        );
-    return value;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
+/** Ranges drawn from the last `effect`, and carried along with every edit until the next one. */
+function decorationField<T>(
+  effect: StateEffectType<T>,
+  draw: (value: T, length: number) => Range<Decoration>[],
+) {
+  return StateField.define({
+    create: () => Decoration.none,
+    update(value, transaction) {
+      value = value.map(transaction.changes);
+      for (const each of transaction.effects)
+        if (each.is(effect))
+          value = Decoration.set(draw(each.value, transaction.newDoc.length), true);
+      return value;
+    },
+    provide: (field) => EditorView.decorations.from(field),
+  });
+}
+
+const mentionDecorations = decorationField(setMentionDecorations, (mentions) =>
+  mentions.map((mention) =>
+    Decoration.mark({
+      class: "entity-mention",
+      attributes: { "data-mention-id": mention.id },
+    }).range(mention.from, mention.to),
+  ),
+);
 
 // Bold and italic are ranges over the body, never characters in it, so they are drawn the
 // same way a mention is -- and, like a mention, they are mapped through every edit so that
 // typing in front of a marked passage moves the mark along instead of leaving it behind.
-const markDecorations = StateField.define({
-  create: () => Decoration.none,
-  update(value, transaction) {
-    value = value.map(transaction.changes);
-    for (const effect of transaction.effects)
-      if (effect.is(setMarkDecorations))
-        value = Decoration.set(
-          normalizeMarks(effect.value, transaction.newDoc.length).map((mark) =>
-            Decoration.mark({ class: `text-${mark.kind}` }).range(mark.from, mark.to),
-          ),
-          true,
-        );
-    return value;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
+const markDecorations = decorationField(setMarkDecorations, (marks, length) =>
+  normalizeMarks(marks, length).map((mark) =>
+    Decoration.mark({ class: `text-${mark.kind}` }).range(mark.from, mark.to),
+  ),
+);
 
-const issueDecorations = StateField.define({
-  create: () => Decoration.none,
-  update(value, transaction) {
-    value = value.map(transaction.changes);
-    for (const effect of transaction.effects)
-      if (effect.is(setIssueDecorations))
-        value = Decoration.set(
-          effect.value
-            // Found in a longer, older text: a range behind the end throws with the next key.
-            .filter((issue) => issue.to <= transaction.newDoc.length)
-            .map((issue) =>
-              Decoration.mark({
-                class: "writing-issue",
-                attributes: { "data-writing-issue": issue.id },
-              }).range(issue.from, issue.to),
-            ),
-          true,
-        );
-    return value;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
+const issueDecorations = decorationField(setIssueDecorations, (issues, length) =>
+  issues
+    // Found in a longer, older text: a range behind the end throws with the next key.
+    .filter((issue) => issue.to <= length)
+    .map((issue) =>
+      Decoration.mark({
+        class: issue.style ? "writing-issue is-style" : "writing-issue",
+        attributes: { "data-writing-issue": issue.id },
+      }).range(issue.from, issue.to),
+    ),
+);
 
-const heldSelectionDecoration = StateField.define({
-  create: () => Decoration.none,
-  update(value, transaction) {
-    value = value.map(transaction.changes);
-    for (const effect of transaction.effects) {
-      if (!effect.is(setHeldSelection)) continue;
-      value =
-        effect.value &&
-        effect.value.to > effect.value.from &&
-        effect.value.to <= transaction.newDoc.length
-          ? Decoration.set([
-              Decoration.mark({ class: "held-selection" }).range(
-                effect.value.from,
-                effect.value.to,
-              ),
-            ])
-          : Decoration.none;
-    }
-    return value;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
+const heldSelectionDecoration = decorationField(setHeldSelection, (held, length) =>
+  held && held.to > held.from && held.to <= length
+    ? [Decoration.mark({ class: "held-selection" }).range(held.from, held.to)]
+    : [],
+);
 
-const searchDecorations = StateField.define({
-  create: () => Decoration.none,
-  update(value, transaction) {
-    value = value.map(transaction.changes);
-    for (const effect of transaction.effects) {
-      if (!effect.is(setSearchDecorations)) continue;
-      value = Decoration.set(
-        effect.value.matches
-          .filter(
-            (match) =>
-              match.from >= 0 && match.to > match.from && match.to <= transaction.newDoc.length,
-          )
-          .map((match) =>
-            Decoration.mark({
-              class:
-                effect.value.active?.from === match.from && effect.value.active.to === match.to
-                  ? "text-search-match is-active"
-                  : "text-search-match",
-            }).range(match.from, match.to),
-          ),
-        true,
-      );
-    }
-    return value;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
+const searchDecorations = decorationField(setSearchDecorations, ({ matches, active }, length) =>
+  matches
+    .filter((match) => match.from >= 0 && match.to > match.from && match.to <= length)
+    .map((match) =>
+      Decoration.mark({
+        class:
+          active?.from === match.from && active.to === match.to
+            ? "text-search-match is-active"
+            : "text-search-match",
+      }).range(match.from, match.to),
+    ),
+);
 
 class RemovedTextWidget extends WidgetType {
   constructor(
@@ -190,66 +143,50 @@ class AddedLineBreakWidget extends WidgetType {
   }
 }
 
-const versionDiffDecorations = StateField.define({
-  create: () => Decoration.none,
-  update(value, transaction) {
-    for (const effect of transaction.effects) {
-      if (!effect.is(setVersionDiffDecorations)) continue;
-      const { projection } = effect.value;
-      if (!projection) return Decoration.none;
-      const decorations = [
-        ...projection.changes.flatMap((change) => {
-          if (change.kind === "removed") {
-            return Decoration.widget({
-              widget: new RemovedTextWidget(change.text, effect.value.removedLabel),
-              side: -1,
-            }).range(change.at);
-          }
-          const additions = [
-            Decoration.mark({
-              class: "version-diff-added",
-              attributes: { "aria-label": effect.value.addedLabel },
-            }).range(change.from, change.to),
-          ];
-          for (
-            let index = change.text.indexOf("\n");
-            index >= 0;
-            index = change.text.indexOf("\n", index + 1)
-          ) {
-            additions.push(
-              Decoration.widget({
-                widget: new AddedLineBreakWidget(effect.value.addedLineBreakLabel),
-                side: -1,
-              }).range(change.from + index),
-            );
-          }
-          return additions;
-        }),
-        ...projection.formattingChanges.map((change) =>
-          Decoration.mark({
-            class:
-              change.kind === "format-added"
-                ? "version-diff-format-added"
-                : "version-diff-format-removed",
-            attributes: {
-              "aria-label":
-                change.kind === "format-added"
-                  ? effect.value.formattingAddedLabels[change.markKind]
-                  : effect.value.formattingRemovedLabels[change.markKind],
-              title:
-                change.kind === "format-added"
-                  ? effect.value.formattingAddedLabels[change.markKind]
-                  : effect.value.formattingRemovedLabels[change.markKind],
-            },
-          }).range(change.from, change.to),
-        ),
+const versionDiffDecorations = decorationField(
+  setVersionDiffDecorations,
+  ({ projection, ...labels }) => {
+    if (!projection) return [];
+    const changes = projection.changes.flatMap((change) => {
+      if (change.kind === "removed") {
+        return Decoration.widget({
+          widget: new RemovedTextWidget(change.text, labels.removedLabel),
+          side: -1,
+        }).range(change.at);
+      }
+      const additions = [
+        Decoration.mark({
+          class: "version-diff-added",
+          attributes: { "aria-label": labels.addedLabel },
+        }).range(change.from, change.to),
       ];
-      return Decoration.set(decorations, true);
-    }
-    return value.map(transaction.changes);
+      for (
+        let index = change.text.indexOf("\n");
+        index >= 0;
+        index = change.text.indexOf("\n", index + 1)
+      ) {
+        additions.push(
+          Decoration.widget({
+            widget: new AddedLineBreakWidget(labels.addedLineBreakLabel),
+            side: -1,
+          }).range(change.from + index),
+        );
+      }
+      return additions;
+    });
+    const formatting = projection.formattingChanges.map((change) => {
+      const added = change.kind === "format-added";
+      const label = (added ? labels.formattingAddedLabels : labels.formattingRemovedLabels)[
+        change.markKind
+      ];
+      return Decoration.mark({
+        class: added ? "version-diff-format-added" : "version-diff-format-removed",
+        attributes: { "aria-label": label, title: label },
+      }).range(change.from, change.to);
+    });
+    return [...changes, ...formatting];
   },
-  provide: (field) => EditorView.decorations.from(field),
-});
+);
 
 export const editorDecorationExtensions = [
   mentionDecorations,

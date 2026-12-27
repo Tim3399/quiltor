@@ -15,12 +15,12 @@ const NOT_INSTALLED = {
   chunks: 0,
 };
 
-function renderPanel(capabilities: InstanceCapabilities | null, installable?: boolean) {
+function renderPanel(capabilities: InstanceCapabilities | null) {
   render(
     <I18nProvider>
       <CapabilitiesProvider value={capabilities}>
         <AssistantStatusPanel
-          status={{ ...NOT_INSTALLED, installable }}
+          status={NOT_INSTALLED}
           installState={null}
           installProgressId="progress"
           onRetry={vi.fn()}
@@ -40,20 +40,22 @@ const caps = (assistantInstall?: boolean): InstanceCapabilities => ({
 
 describe("assistant install on the server's capabilities (T-102)", () => {
   it.each([
-    [false, true, "Wird vom Betreiber eingerichtet", "Jetzt einrichten"],
-    [true, false, "Jetzt einrichten", "Wird vom Betreiber eingerichtet"],
-  ])(
-    "with assistantInstall %s and status installable %s shows %s",
-    (flag, installable, shown, hidden) => {
-      renderPanel(caps(flag), installable);
-      expect(screen.getByText(shown)).toBeInTheDocument();
-      expect(screen.queryByText(hidden)).not.toBeInTheDocument();
-    },
-  );
+    [false, "Wird vom Betreiber eingerichtet", "Jetzt einrichten"],
+    [true, "Jetzt einrichten", "Wird vom Betreiber eingerichtet"],
+  ])("with assistantInstall %s shows %s", (flag, shown, hidden) => {
+    renderPanel(caps(flag));
+    expect(screen.getByText(shown)).toBeInTheDocument();
+    expect(screen.queryByText(hidden)).not.toBeInTheDocument();
+  });
 
-  it("falls back to the status field while the server has not said", () => {
-    renderPanel(caps(undefined), false);
-    expect(screen.getByText("Wird vom Betreiber eingerichtet")).toBeInTheDocument();
+  it.each([
+    ["has not answered yet", null],
+    ["could not say", caps(undefined)],
+  ])("offers and promises nothing while the server %s (T-188)", (_name, capabilities) => {
+    renderPanel(capabilities);
+    expect(screen.getByText(NOT_INSTALLED.reason)).toBeInTheDocument();
+    expect(screen.queryByText("Jetzt einrichten")).not.toBeInTheDocument();
+    expect(screen.queryByText("Wird vom Betreiber eingerichtet")).not.toBeInTheDocument();
   });
 });
 

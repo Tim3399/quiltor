@@ -9,7 +9,7 @@ easy to lose again:
   - the page has to paginate while nobody sees it, which the client takes care
     of (framesWhileHidden.ts); a hidden WebView2 gets no animation frames.
 `QUILTOR_PDF_RENDERER=system_browser` still switches back to an installed Edge
-without a new build. Linux (webkitgtk.py) has never run and stays a known limit.
+without a new build.
 
 Unlike the macOS renderer this does not build its own web view. A WebView2
 needs an initialised environment and a window handle to attach to, and pywebview

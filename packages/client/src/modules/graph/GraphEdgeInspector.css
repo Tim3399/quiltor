@@ -42,6 +42,11 @@
   white-space: nowrap;
 }
 
+.graph-edge-inspector__open {
+  max-width: 100%;
+  justify-self: start;
+}
+
 .graph-edge-inspector__label-field,
 .graph-edge-inspector__directed {
   min-width: 0;

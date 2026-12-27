@@ -1,0 +1,50 @@
+{
+  "ok": true,
+  "job": {
+    "id": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+    "status": "completed",
+    "progressId": "progress-1",
+    "result": {
+      "ok": true,
+      "interactionId": "interaction-7",
+      "message": "1 Vorschläge vorbereitet, aber nicht alles wurde gelesen.",
+      "proposals": [
+        {
+          "kind": "create_element",
+          "tempId": "new:ada",
+          "element": {
+            "type": "person",
+            "name": "Ada"
+          }
+        }
+      ],
+      "sources": [],
+      "mode": "world_extraction",
+      "extraction": {
+        "chapterIds": ["c1", "c2"],
+        "chapterCount": 2,
+        "groupCount": 2,
+        "complete": false,
+        "missing": [
+          {
+            "chapterId": "c2",
+            "chapterTitle": "Der Hafen",
+            "scope": "from",
+            "startsWith": "Am Abend kam",
+            "reason": "timeout"
+          }
+        ]
+      }
+    },
+    "error": "",
+    "errorType": "",
+    "httpStatus": null,
+    "resumePart": 3,
+    "interactionId": "interaction-7",
+    "cancelRequested": false,
+    "engine": "server",
+    "createdAt": "2026-12-27T01:00:00.000000+00:00",
+    "startedAt": "2026-12-27T01:00:01.000000+00:00",
+    "finishedAt": "2026-12-27T01:04:30.000000+00:00"
+  }
+}

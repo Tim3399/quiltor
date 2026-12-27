@@ -37,9 +37,14 @@ KEYWORDS = frozenset(
     }
 )
 
+# A temporary id. A grammar engine turns the pattern into the whole content of the JSON string,
+# so it must not match a quote, a backslash or a control character: with ``.*`` the string never
+# had to end, and everything behind the first tempId was generated unconstrained (T-585).
+TEMP_ID_PATTERN = r'^new:[^"\\\x00-\x1f]*$'
+
 # The only patterns the assistant schemas contain. A new one must be added here on purpose,
 # so that nobody hands an untrusted or catastrophic expression to `re` by accident.
-PATTERNS: dict[str, re.Pattern[str]] = {source: re.compile(source) for source in ("^new:.*$",)}
+PATTERNS: dict[str, re.Pattern[str]] = {TEMP_ID_PATTERN: re.compile(TEMP_ID_PATTERN)}
 
 MAX_DEPTH = 64
 
@@ -103,36 +108,52 @@ def drop_repeated_strings(value: Any, schema: dict[str, Any], depth: int = 0) ->
     return value
 
 
-def drop_unknown_fields(value: Any, schema: dict[str, Any], depth: int = 0) -> Any:
+def drop_unknown_fields(
+    value: Any, schema: dict[str, Any], depth: int = 0, *, dropped: list[str] | None = None
+) -> Any:
     """``value`` without the fields an ``additionalProperties: false`` object does not name.
 
-    WebLLM's grammar let a model add ``tempId`` to every create_relationship of a part, and the
-    whole job was lost to one extra key (T-414). A field the schema does not know carries
-    nothing the server reads, so it is dropped before the check. Branches of an ``anyOf`` are
-    only entered through their discriminator; a value that names none stays as it is.
+    A model in WebLLM added ``tempId`` to every create_relationship of a part (behind an earlier
+    tempId its grammar held nothing, T-585), and the whole job was lost to one extra key (T-414).
+    A field the schema does not know carries nothing the server reads, so it is dropped before
+    the check. Branches of an ``anyOf`` are
+    only entered through their discriminator; a value that names none stays as it is. The names of
+    the fields that went are added to ``dropped``.
     """
 
     if depth > MAX_DEPTH or not isinstance(schema, dict):
         return value
     for branch in schema.get("anyOf") or []:
         if _discriminator_matches(value, branch):
-            return drop_unknown_fields(value, branch, depth + 1)
+            return drop_unknown_fields(value, branch, depth + 1, dropped=dropped)
     if isinstance(value, list):
         items = schema.get("items")
         if isinstance(items, dict):
-            return [drop_unknown_fields(item, items, depth + 1) for item in value]
+            return [drop_unknown_fields(item, items, depth + 1, dropped=dropped) for item in value]
         return value
     if isinstance(value, dict):
         properties = schema.get("properties") or {}
         closed = schema.get("additionalProperties") is False
+        if closed and dropped is not None:
+            dropped.extend(name for name in value if name not in properties)
         return {
-            name: drop_unknown_fields(item, properties[name], depth + 1)
+            name: drop_unknown_fields(item, properties[name], depth + 1, dropped=dropped)
             if name in properties
             else item
             for name, item in value.items()
             if name in properties or not closed
         }
     return value
+
+
+def field_names(schema: Any) -> set[str]:
+    """Every field name the schema itself uses, at any depth."""
+
+    if not isinstance(schema, dict):
+        return set()
+    properties = schema.get("properties") or {}
+    children = [*properties.values(), schema.get("items"), *(schema.get("anyOf") or [])]
+    return set(properties).union(*(field_names(child) for child in children))
 
 
 _PROPOSAL_PATH = re.compile(r"^\$\.proposals\[(\d+)\]")
@@ -295,7 +316,7 @@ def _check_string(value: str, schema: dict[str, Any], path: str, out: list[Viola
         out.append(Violation(path, "minLength"))
     if "maxLength" in schema and len(value) > schema["maxLength"]:
         out.append(Violation(path, "maxLength"))
-    if "pattern" in schema and PATTERNS[schema["pattern"]].search(value) is None:
+    if "pattern" in schema and PATTERNS[schema["pattern"]].fullmatch(value) is None:
         out.append(Violation(path, "pattern"))
 
 
@@ -335,9 +356,10 @@ _PROPOSALS_OPEN = re.compile(r'^\s*\{\s*"proposals"\s*:\s*\[')
 def leading_proposals(text: str) -> list[dict[str, Any]]:
     """The complete proposal objects at the start of a reply cut off by its output limit.
 
-    An extraction reply writes ``proposals`` first (T-369). When an engine's grammar does not
-    hold ``maxItems`` the list runs on until the limit (WebLLM); the items before the cut are
-    whole and are read here, the cut one and everything after it are not (F-369-1).
+    An extraction reply writes ``proposals`` first (T-369). When an engine does not hold
+    ``maxItems`` the list runs on until the limit (WebLLM did, through the open tempId string of
+    T-585); the items before the cut are whole and are read here, the cut one and everything
+    after it are not (F-369-1).
     """
 
     opened = _PROPOSALS_OPEN.match(text)

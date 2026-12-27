@@ -33,6 +33,7 @@ export async function seedManuscriptWorld(
   manuscript: Manuscript,
   options: { open?: boolean; timeout?: number } = {},
 ): Promise<TestWorld> {
+  // world: this helper is how a spec gets a world with its own chapters.
   const world = await createTestWorld(page, title);
   await putVersioned(
     page,

@@ -10,7 +10,7 @@ import { OverlayHost } from "./OverlayHost";
 // conversation takes the job up again without the assistant being opened.
 
 const drawer = vi.hoisted(() => ({
-  mounted: vi.fn<(props: { open: boolean; accountSub?: string }) => void>(),
+  mounted: vi.fn<(props: { open: boolean; accountSub?: string | null }) => void>(),
   load: vi.fn<() => Promise<unknown>>(),
 }));
 
@@ -31,7 +31,7 @@ let stored: Map<string, string>;
 beforeEach(() => {
   drawer.mounted.mockReset();
   drawer.load.mockReset().mockResolvedValue({
-    default: (props: { open: boolean; accountSub?: string }) => {
+    default: (props: { open: boolean; accountSub?: string | null }) => {
       drawer.mounted(props);
       return null;
     },
@@ -79,6 +79,7 @@ function host({
             onDocumentsReplaced={none}
             pendingRename={null}
             onManuscriptReplace={none}
+            onManuscriptUpdate={none}
             onCloseRename={none}
             onShowSetAside={none}
             onOpenChapterTrash={none}
@@ -125,13 +126,13 @@ describe("the assistant drawer of a world with a running job", () => {
     expect(drawer.mounted).not.toHaveBeenCalled();
   });
 
-  it("waits for the capabilities and the account on a shared server", async () => {
+  it("waits until it is known whose conversations these are", async () => {
     const shared = { ...INSTANCE, multiUser: true, signOut: true };
     stored.set("quiltor-assistant.v2:ada:welt", JSON.stringify(running));
     // A key from before histories belonged to accounts: nobody's, and not a reason to mount.
     stored.set("quiltor-assistant:welt", JSON.stringify(running));
-    const view = render(host({ instance: null }));
-    view.rerender(host({ instance: shared }));
+    const view = render(host({ instance: null, accountSub: null }));
+    view.rerender(host({ instance: shared, accountSub: null }));
     await settle();
     expect(drawer.mounted).not.toHaveBeenCalled();
     view.rerender(host({ instance: shared, accountSub: "ada" }));

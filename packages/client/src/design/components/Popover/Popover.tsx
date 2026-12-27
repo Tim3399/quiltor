@@ -2,6 +2,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -10,7 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import { useCompactLayout } from "../../internal/useCompactLayout";
-import { Sheet } from "../Sheet";
+import { OverlayLabels, Sheet, SheetHeader } from "../Sheet";
 import "./Popover.css";
 
 export interface PopoverProps {
@@ -21,10 +22,24 @@ export interface PopoverProps {
   label: string;
   className?: string;
   compactMode?: "sheet" | "popover";
+  /** The compact sheet lies over a sheet of its parent and leads back to it. */
+  compactBack?: boolean;
   desktopRole?: "dialog" | "presentation";
   placement?: "block" | "inline-end";
   /** Optional semantic owner for overlays opened inside another modal surface. */
   portalContainerRef?: RefObject<HTMLElement | null>;
+}
+
+/** Escape ends here, handled below already or not: an owning modal must not close with it. */
+function closeOnEscape(
+  event: Pick<KeyboardEvent, "key" | "defaultPrevented" | "stopPropagation" | "preventDefault">,
+  close: () => void,
+) {
+  if (event.key !== "Escape") return;
+  event.stopPropagation();
+  if (event.defaultPrevented) return;
+  event.preventDefault();
+  close();
 }
 
 /** An anchored desktop popover which can adapt to a modal compact sheet. */
@@ -36,6 +51,7 @@ export function Popover({
   label,
   className = "",
   compactMode = "sheet",
+  compactBack = false,
   desktopRole = "dialog",
   placement = "block",
   portalContainerRef,
@@ -43,6 +59,7 @@ export function Popover({
   const panel = useRef<HTMLDivElement>(null);
   const closeRef = useLatest(onClose);
   const compactViewport = useCompactLayout();
+  const exitLabels = useContext(OverlayLabels);
   const compact = compactMode === "sheet" && compactViewport;
   const [position, setPosition] = useState({ left: 12, top: 12 });
 
@@ -89,13 +106,7 @@ export function Popover({
         closeRef.current();
       }
     };
-    const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      if (event.defaultPrevented) return;
-      event.preventDefault();
-      closeRef.current();
-    };
+    const key = (event: KeyboardEvent) => closeOnEscape(event, closeRef.current);
     const resize = () => updatePosition();
     const scroll = (event: Event) => {
       const target = event.target;
@@ -113,7 +124,7 @@ export function Popover({
       trigger?.removeEventListener("keydown", key);
       window.removeEventListener("resize", resize);
       window.removeEventListener("scroll", scroll, true);
-      if (trigger?.isConnected) trigger.focus();
+      if (trigger?.isConnected && !trigger.closest("[inert]")) trigger.focus();
     };
   }, [open, compact, anchorRef, updatePosition]);
 
@@ -129,6 +140,12 @@ export function Popover({
         onClose={onClose}
         returnFocusRef={anchorRef}
       >
+        <SheetHeader
+          title={label}
+          back={compactBack}
+          closeLabel={compactBack ? exitLabels.back : exitLabels.close}
+          onClose={onClose}
+        />
         <div className="ui-popover-sheet">{children}</div>
       </Sheet>,
       portalContainer,
@@ -145,13 +162,7 @@ export function Popover({
       ref={panel}
       className={`ui-popover material-popover ${className}`.trim()}
       style={position}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        if (event.defaultPrevented) return;
-        event.preventDefault();
-        closeRef.current();
-      }}
+      onKeyDown={(event) => closeOnEscape(event, closeRef.current)}
     >
       {children}
     </div>,

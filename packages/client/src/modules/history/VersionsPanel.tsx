@@ -6,11 +6,13 @@ import type { Translate } from "../../i18n";
 import { useI18n } from "../../i18n";
 import {
   applicationErrorMessage,
+  isComparisonBusy,
   type OutcomeTracking,
   quiltorClient,
   type RestoreKeys,
 } from "../../platform";
 import { useFlushedEffect } from "../../shared/hooks/useFlushedEffect";
+import { wordCount } from "../manuscript";
 import type { SnapshotInfo } from "./model";
 import { describePath, type PathKind } from "./pathNames";
 import { snapshotName } from "./snapshotName";
@@ -20,21 +22,14 @@ interface DiffSegment {
   path: string;
   kind: PathKind;
   title: string;
-  binary: boolean;
+  /** Why no lines are shown, where the file has none to show. */
+  note: "binaryChange" | "tooLargeToCompare" | null;
   lines: string[];
   added: number;
   removed: number;
 }
 
-// Diff plumbing lines (blob hashes, file-mode markers, hunk headers) -- an author cares
-// which chapter changed and how, not this bookkeeping.
-const NOISE_RE =
-  /^(index |--- |\+\+\+ |old mode|new mode|deleted file mode|new file mode|similarity index|rename from|rename to|copy from|copy to)/;
 const GAP_MARK = "⋯";
-
-function wordsIn(text: string) {
-  return text.trim() ? text.trim().split(/\s+/).length : 0;
-}
 
 function segmentStats(lines: string[], word: boolean) {
   let added = 0,
@@ -45,17 +40,15 @@ function segmentStats(lines: string[], word: boolean) {
       else if (line.startsWith("-")) removed++;
       continue;
     }
-    for (const match of line.matchAll(/\{\+(.*?)\+\}/g)) added += wordsIn(match[1]);
-    for (const match of line.matchAll(/\[-(.*?)-\]/g)) removed += wordsIn(match[1]);
-    if (line.startsWith("+")) added += wordsIn(line.slice(1));
-    else if (line.startsWith("-")) removed += wordsIn(line.slice(1));
+    for (const match of line.matchAll(/\{\+(.*?)\+\}/g)) added += wordCount(match[1] ?? "");
+    for (const match of line.matchAll(/\[-(.*?)-\]/g)) removed += wordCount(match[1] ?? "");
   }
   return { added, removed };
 }
 
 function parseDiff(text: string, word: boolean): DiffSegment[] {
   const segments: DiffSegment[] = [];
-  let current: { path: string; lines: string[]; hunks: number } | null = null;
+  let current: { path: string; header: string[]; lines: string[]; hunks: number } | null = null;
   const finish = () => {
     if (current) segments.push(buildSegment(current, word));
   };
@@ -63,7 +56,7 @@ function parseDiff(text: string, word: boolean): DiffSegment[] {
     const header = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
     if (header) {
       finish();
-      current = { path: header[2], lines: [], hunks: 0 };
+      current = { path: header[2], header: [], lines: [], hunks: 0 };
       continue;
     }
     if (!current) continue;
@@ -72,19 +65,25 @@ function parseDiff(text: string, word: boolean): DiffSegment[] {
       if (current.hunks > 1) current.lines.push(GAP_MARK);
       continue;
     }
-    if (NOISE_RE.test(line)) continue;
-    current.lines.push(line);
+    // What stands before the first hunk is about the file (names, hashes, modes), whatever it
+    // begins with; what stands after it is text of the author, "-- " and "++ " included.
+    (current.hunks ? current.lines : current.header).push(line);
   }
   finish();
   return segments;
 }
 
-function buildSegment(raw: { path: string; lines: string[] }, word: boolean): DiffSegment {
+function buildSegment(
+  raw: { path: string; header: string[]; lines: string[] },
+  word: boolean,
+): DiffSegment {
   const { kind, title } = describePath(raw.path);
-  const binary = raw.lines.some((line) => line.startsWith("Binary files"));
-  const lines = binary ? [] : raw.lines;
-  const { added, removed } = binary ? { added: 0, removed: 0 } : segmentStats(lines, word);
-  return { path: raw.path, kind, title, binary, lines, added, removed };
+  const note = raw.header.some((line) => line.startsWith("Binary files "))
+    ? "binaryChange"
+    : raw.header.some((line) => line.endsWith(" are too large to compare"))
+      ? "tooLargeToCompare"
+      : null;
+  return { path: raw.path, kind, title, note, lines: raw.lines, ...segmentStats(raw.lines, word) };
 }
 
 function kindLabel(kind: PathKind, t: Translate): string | null {
@@ -119,7 +118,14 @@ export function VersionsPanel({
     [selected, setSelected] = useState("WORK"),
     [word, setWord] = useState(true),
     [all, setAll] = useState(false);
-  const [result, setResult] = useState<{ diff: string; empty: string } | null>(null);
+  const [result, setResult] = useState<{
+    diff: string;
+    empty: string;
+    byWord?: boolean;
+    rough?: boolean;
+    busy?: boolean;
+  } | null>(null);
+  const [asked, setAsked] = useState(0);
   const [open, setOpen] = useState<Set<string>>(new Set());
   const [ready, setReady] = useState(false);
   const [note, setNote] = useState("");
@@ -174,27 +180,46 @@ export function VersionsPanel({
     setComparison({ selected, word, all, commits });
     setResult(null);
   }
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `commits` reruns the comparison after a save or a restore changed what a ref points at.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `commits` reruns the comparison after a save or a restore changed what a ref points at, `asked` after a try found no place.
   useEffect(() => {
     if (!ready) return;
+    // A quick comparison can overtake a slow one: only the one asked for last is shown.
+    let superseded = false;
+    const controller = new AbortController();
     void quiltorClient.application.history
-      .diff(selected, word, all)
-      .then((value) =>
+      .diff(selected, word, all, controller.signal)
+      .then((value) => {
+        if (superseded) return;
         setResult({
           diff: value.diff,
+          byWord: word && value.mode !== "line",
+          rough: value.rough,
           empty: value.diff
             ? ""
             : value.newFiles.length
               ? `${t("newFiles")}:\n${value.newFiles.join("\n")}`
               : t("noChanges"),
-        }),
-      )
-      .catch((error) => setResult({ diff: "", empty: applicationErrorMessage(error) }));
-  }, [selected, word, all, t, ready, commits]);
+        });
+      })
+      .catch((error) => {
+        if (superseded) return;
+        setResult({
+          diff: "",
+          empty: applicationErrorMessage(error),
+          busy: isComparisonBusy(error),
+        });
+      });
+    return () => {
+      superseded = true;
+      controller.abort();
+    };
+  }, [selected, word, all, t, ready, commits, asked]);
 
+  // Very long texts come back compared by line although words were asked for (T-692).
+  const byWord = result?.byWord ?? word;
   const segments = useMemo(
-    () => (result?.diff ? parseDiff(result.diff, word) : []),
-    [result, word],
+    () => (result?.diff ? parseDiff(result.diff, byWord) : []),
+    [result, byWord],
   );
   // Every newly parsed diff starts with its first segments expanded.
   const [openFor, setOpenFor] = useState(segments);
@@ -398,10 +423,38 @@ export function VersionsPanel({
         <div className="diff-view">
           {!result ? (
             <EmptyState headingLevel={3} role="status" size="compact" title={t("loading")} />
+          ) : result.busy ? (
+            <Alert
+              tone="info"
+              role="status"
+              action={
+                <Button
+                  size="compact"
+                  onClick={() => {
+                    setResult(null);
+                    setAsked(asked + 1);
+                  }}
+                >
+                  {t("compareAgain")}
+                </Button>
+              }
+            >
+              {result.empty}
+            </Alert>
           ) : segments.length === 0 ? (
             <EmptyState headingLevel={3} size="compact" title={result.empty || t("noChanges")} />
           ) : (
             <>
+              {word && !byWord && (
+                <p className="diff-note" role="status">
+                  {t("tooLongForWords")}
+                </p>
+              )}
+              {result.rough && (
+                <p className="diff-note" role="status">
+                  {t("roughComparison")}
+                </p>
+              )}
               <ul className="diff-summary">
                 {segments.map((segment) => (
                   <li key={segment.path}>
@@ -417,9 +470,9 @@ export function VersionsPanel({
                           <span className="diff-kind">{kindLabel(segment.kind, t)}</span>
                         )}
                         <span className="diff-summary-title">{segment.title}</span>
-                        {!segment.binary && (
+                        {!segment.note && (
                           <span className="diff-stat">
-                            {t(word ? "statWords" : "statLines", {
+                            {t(byWord ? "statWords" : "statLines", {
                               added: segment.added,
                               removed: segment.removed,
                             })}
@@ -439,8 +492,8 @@ export function VersionsPanel({
                         ? `${kindLabel(segment.kind, t)} · ${segment.title}`
                         : segment.title}
                     </h3>
-                    {segment.binary ? (
-                      <p className="diff-note">{t("binaryChange")}</p>
+                    {segment.note ? (
+                      <p className="diff-note">{t(segment.note)}</p>
                     ) : (
                       <div className="diff-content">
                         {withOccurrenceKeys(segment.lines).map(({ key, value: line }) =>
@@ -452,14 +505,17 @@ export function VersionsPanel({
                             <div
                               key={key}
                               className={
-                                line.startsWith("+")
-                                  ? "diff-add"
-                                  : line.startsWith("-")
-                                    ? "diff-del"
-                                    : ""
+                                // By words a line has no sign of its own: "- Ja?" is a dialogue.
+                                byWord
+                                  ? ""
+                                  : line.startsWith("+")
+                                    ? "diff-add"
+                                    : line.startsWith("-")
+                                      ? "diff-del"
+                                      : ""
                               }
                             >
-                              {word ? markWords(line) : line}
+                              {byWord ? markWords(line) : line}
                             </div>
                           ),
                         )}

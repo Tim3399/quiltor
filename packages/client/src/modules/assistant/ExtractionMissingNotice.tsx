@@ -1,5 +1,6 @@
+import { StepForward } from "lucide-react";
 import { useState } from "react";
-import { Alert, Disclosure } from "../../design";
+import { Alert, Button, Disclosure } from "../../design";
 import { type MessageKey, type Translate, useI18n } from "../../i18n";
 import type { AssistantReply, ExtractionMissing } from "./model";
 import "./ExtractionMissingNotice.css";
@@ -10,6 +11,7 @@ const REASONS: Record<ExtractionMissing["reason"], MessageKey> = {
   engine: "extractionReasonEngine",
   not_picked_up: "extractionReasonNotPickedUp",
   too_long: "extractionReasonTooLong",
+  context_too_large: "extractionReasonContextTooLarge",
   stopped: "extractionReasonStopped",
   other: "extractionReasonOther",
 };
@@ -47,14 +49,27 @@ function line(item: ExtractionMissing, t: Translate): string {
 }
 
 /** What the author can do about it. */
-function advice(missing: ExtractionMissing[], t: Translate): string {
-  if (!missing.length) return t("extractionMissingUnknown");
-  // The same start ends the same way: the limit is the text's own (F-416-11).
-  const tooLong = missing.filter((item) => item.reason === "too_long");
-  if (tooLong.length === missing.length) return t("extractionMissingNoRestart");
+function advice(missing: ExtractionMissing[], t: Translate, part: number | undefined): string {
+  if (!missing.length)
+    return part ? t("extractionResumeHint", { part }) : t("extractionMissingUnknown");
+  // The same start ends the same way (F-416-11): a chapter over the part limit has to be split,
+  // a call over the window of the AI needs another AI (T-456).
+  const tooLong = missing.some((item) => item.reason === "too_long");
+  const tooMuch = missing.some((item) => item.reason === "context_too_large");
+  const others = missing.some(
+    (item) => item.reason !== "too_long" && item.reason !== "context_too_large",
+  );
   const chapters = new Set(missing.map((item) => item.chapterId));
-  const again = t(chapters.size === 1 ? "extractionMissingAgainOne" : "extractionMissingAgainMany");
-  return tooLong.length ? `${again} ${t("extractionMissingSomeNoRestart")}` : again;
+  const sentences: MessageKey[] = [];
+  if (others && !part)
+    sentences.push(
+      chapters.size === 1 ? "extractionMissingAgainOne" : "extractionMissingAgainMany",
+    );
+  if (tooLong) sentences.push(others ? "extractionMissingSomeNoRestart" : "extractionMissingSplit");
+  if (tooMuch)
+    sentences.push(others || tooLong ? "extractionMissingSomeTooMuch" : "extractionMissingOtherAi");
+  const goOn = others && part ? [t("extractionResumeHint", { part })] : [];
+  return [...goOn, ...sentences.map((key) => t(key))].join(" ");
 }
 
 /**
@@ -71,14 +86,55 @@ export function ExtractionMissingAnnouncement({ reply }: { reply: AssistantReply
   );
 }
 
+/** Goes on from the finished parts instead of starting anew (T-346). */
+export function ResumeButton({
+  part,
+  disabled,
+  tone,
+  onResume,
+}: {
+  part: number;
+  disabled: boolean;
+  tone?: "danger";
+  onResume: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <Button
+      appearance="ghost"
+      tone={tone}
+      size="compact"
+      labelOverflow="wrap"
+      disabled={disabled}
+      icon={<StepForward />}
+      onClick={onResume}
+    >
+      {t("extractionResume", { part })}
+    </Button>
+  );
+}
+
 /**
  * What a world extraction did not read, above its proposals (T-416). It cannot be dismissed: the
  * proposals below are only as complete as it says, also after a reload.
  */
-export function ExtractionMissingNotice({ reply }: { reply: AssistantReply }) {
+export function ExtractionMissingNotice({
+  reply,
+  resume,
+  followed = false,
+}: {
+  reply: AssistantReply;
+  /** It was asked again: what to do about the rest is said in the entry below. */
+  followed?: boolean;
+  /** `atError`: the button stands at the error above, and the words here still name it. */
+  resume?: { part: number; disabled: boolean; atError?: boolean; onResume: () => void };
+}) {
   const { t } = useI18n();
   if (reply.extraction?.complete !== false) return null;
   const missing = reply.extraction.missing ?? [];
+  const button = resume && !resume.atError && (
+    <ResumeButton part={resume.part} disabled={resume.disabled} onResume={resume.onResume} />
+  );
   const list = (items: ExtractionMissing[]) => (
     <ul>
       {items.map((item, index) => (
@@ -96,6 +152,7 @@ export function ExtractionMissingNotice({ reply }: { reply: AssistantReply }) {
       role="status"
       aria-live="off"
       title={t("extractionMissingTitle")}
+      action={button}
     >
       {missing.length > 0 && (
         <>
@@ -111,10 +168,12 @@ export function ExtractionMissingNotice({ reply }: { reply: AssistantReply }) {
           )}
         </>
       )}
-      <p>
-        {reply.proposals.length > 0 && `${t("extractionMissingRest")} `}
-        {advice(missing, t)}
-      </p>
+      {(reply.proposals.length > 0 || !followed) && (
+        <p>
+          {reply.proposals.length > 0 && `${t("extractionMissingRest")} `}
+          {!followed && advice(missing, t, resume?.part)}
+        </p>
+      )}
     </Alert>
   );
 }

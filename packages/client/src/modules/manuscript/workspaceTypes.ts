@@ -43,6 +43,8 @@ export interface TextWorkspaceProps {
   targetId?: string;
   targetRequestId?: number;
   textSearch?: TextSearchTarget;
+  /** The text of a cited passage to open the chapter at (T-432). */
+  passage?: string;
   openChapterTrashToken?: number;
   chapterFilter?: ManuscriptChapterFilter;
   onChapterFilter?: (filter: ManuscriptChapterFilter) => void;
@@ -51,6 +53,8 @@ export interface TextWorkspaceProps {
   canUndo?: boolean;
   canRedo?: boolean;
   onSave?: () => Promise<void>;
+  /** Opens the goals of the book, a dialog of the application: the palette opens it too. */
+  onOpenWritingGoals?: () => void;
   viewportMode?: ViewportMode;
   binderOpen?: boolean;
   onBinderOpen?: (open: boolean) => void;
@@ -64,6 +68,6 @@ export interface TextWorkspaceProps {
   onInspectorWidth?: (width: number) => void;
 }
 
-export type HelperMode = "lookup" | "check" | "insert";
+export type HelperMode = "lookup" | "check" | "style" | "insert";
 export type WritingTool = "lookup" | "synonyms" | "translate";
 export type WorkspaceSelection = EditorTextSelection & { chapterId: string; revision: string };

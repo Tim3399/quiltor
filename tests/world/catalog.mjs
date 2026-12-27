@@ -29,11 +29,12 @@ export function partOfIds() {
 }
 
 /** Every id the world gives out that a catalog row can stand for. */
-function everyId({ manuscript, figures, storyboards }) {
+function everyId({ manuscript, figures, storyboards, exportBook }) {
   return [
     ...figures.nodes.map((node) => node.id),
     ...manuscript.chapters.map((chapter) => chapter.id),
     ...manuscript.trash.map((entry) => entry.chapter.id),
+    ...(exportBook?.manuscript.chapters.map((chapter) => chapter.id) ?? []),
     ...storyboards.boards.map((board) => board.id),
     ...storyboards.nodes.map((card) => card.id),
   ];
@@ -48,7 +49,7 @@ export async function renderCatalog() {
     `| ${head.map(() => "---").join(" | ")} |`,
     ...rows.map((row) => `| ${row.map(cell).join(" | ")} |`),
   ];
-  const { manuscript, figures, storyboards } = world;
+  const { manuscript, figures, storyboards, exportBook } = world;
   const lines = [
     "# Test world catalog",
     "",
@@ -92,6 +93,19 @@ export async function renderCatalog() {
           purpose(entry.chapter.id),
         ]),
       ],
+    ),
+    "",
+    "## Export book",
+    "",
+    "A book of its own beside the manuscript, for the export specs (`exportBook`).",
+    "",
+    ...table(
+      ["Id", "Title", "Purpose"],
+      exportBook.manuscript.chapters.map((chapter) => [
+        `\`${chapter.id}\``,
+        chapter.title,
+        purpose(chapter.id),
+      ]),
     ),
     "",
     "## Moments",

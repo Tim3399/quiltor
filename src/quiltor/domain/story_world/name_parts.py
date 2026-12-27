@@ -70,12 +70,27 @@ def name_parts(name: str) -> list[str]:
     ]
 
 
+def _split_address(mention: str) -> tuple[list[str], list[str]]:
+    """The forms of address in front of ``mention``, and the words after them."""
+    words = mention.split()
+    count = 0
+    while count < len(words) - 1 and words[count].casefold() in HONORIFICS:
+        count += 1
+    return words[:count], words[count:]
+
+
 def without_address(mention: str) -> str:
     """``mention`` without forms of address in front ("Frau Brandt" → "Brandt")."""
-    words = mention.split()
-    while len(words) > 1 and words[0].casefold() in HONORIFICS:
-        words = words[1:]
-    return " ".join(words)
+    return " ".join(_split_address(mention)[1])
+
+
+def is_shorter_form(mention: str, name: str) -> bool:
+    """Whether ``mention`` is ``name`` with the same or fewer forms of address ("Brandt" for
+    "Herr Brandt"). A form of address that ``name`` lacks may be another figure's: "Frau Brandt"
+    is no form of "Herr Brandt", nor of "Brandt"."""
+    address, rest = _split_address(mention.casefold())
+    of_name, rest_of_name = _split_address(name.casefold())
+    return rest == rest_of_name and set(address) <= set(of_name)
 
 
 def _surfaces(node: Mapping[str, Any]) -> Iterable[str]:
@@ -119,6 +134,7 @@ __all__ = [
     "HONORIFICS",
     "NAME_PART_STOPWORDS",
     "NAME_PART_TYPES",
+    "is_shorter_form",
     "name_part_owners",
     "name_parts",
     "without_address",

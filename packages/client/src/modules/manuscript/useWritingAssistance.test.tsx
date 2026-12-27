@@ -9,6 +9,7 @@ import type { WorkspaceSelection } from "./workspaceTypes";
 const assistance = vi.hoisted(() => ({
   status: vi.fn(),
   checkGrammar: vi.fn(),
+  checkStyle: vi.fn(),
 }));
 
 vi.mock("../../platform", async (importOriginal) => {
@@ -43,12 +44,15 @@ function wrapper({ children }: { children: ReactNode }) {
   return <I18nProvider>{children}</I18nProvider>;
 }
 
-function setup(initial: { selectionKey: string; current: Chapter }) {
+function setup(
+  initial: { selectionKey: string; current: Chapter },
+  withManuscript: typeof manuscript = manuscript,
+) {
   return renderHook(
     (props: { selectionKey: string; current: Chapter }) =>
       useWritingAssistance({
         ...props,
-        manuscript,
+        manuscript: withManuscript,
         figures,
         onChange: vi.fn(),
         onUpdateCurrent: vi.fn(),
@@ -98,7 +102,7 @@ describe("useWritingAssistance", () => {
     const { result, rerender } = setup({ selectionKey: "a", current: chapter("Alt") });
     await act(async () => {});
     act(() => result.current.checkGrammar());
-    const signal = assistance.checkGrammar.mock.calls[0][2] as AbortSignal;
+    const signal = assistance.checkGrammar.mock.calls[0][3] as AbortSignal;
     expect(signal.aborted).toBe(false);
 
     rerender({ selectionKey: "b", current: chapter("Alt") });
@@ -141,7 +145,8 @@ describe("useWritingAssistance", () => {
         }),
       );
       await act(async () => result.current.checkGrammar());
-      expect(result.current.grammarPhase).toBe("idle");
+      // The check waits for its pause: nothing may be said about the text yet (T-286).
+      expect(result.current.grammarPhase).toBe("pending");
       expect(result.current.grammarError).toBe("");
       expect(result.current.grammarIssues).toHaveLength(1);
 
@@ -154,7 +159,46 @@ describe("useWritingAssistance", () => {
       await act(async () => vi.advanceTimersByTime(10_000));
       expect(assistance.checkGrammar).toHaveBeenCalledTimes(3);
       expect(result.current.grammarIssues).toHaveLength(0);
+      expect(result.current.grammarPhase).toBe("idle");
     } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks by itself in the app, not on the print page of an export", async () => {
+    vi.useFakeTimers();
+    assistance.checkGrammar.mockResolvedValue({ issues: [] });
+    try {
+      for (const [search, calls] of [
+        ["?bookRender=1", 0],
+        ["", 1],
+      ] as const) {
+        vi.clearAllMocks();
+        window.history.replaceState(null, "", `/${search}`);
+        const { unmount } = renderHook(
+          () =>
+            useWritingAssistance({
+              selectionKey: "a",
+              current: chapter("Alt"),
+              manuscript: { ...manuscript, grammarMode: "automatic" },
+              figures,
+              onChange: vi.fn(),
+              onUpdateCurrent: vi.fn(),
+              onInspectorOpen: vi.fn(),
+              onShowWritingAid: vi.fn(),
+              onError: vi.fn(),
+            }),
+          { wrapper },
+        );
+        // The status has to be there before the pause can start: React runs the effect that
+        // waits only when `act` ends.
+        await act(async () => {});
+        await act(async () => vi.advanceTimersByTimeAsync(1000));
+        expect(assistance.checkGrammar).toHaveBeenCalledTimes(calls);
+        unmount();
+      }
+    } finally {
+      window.history.replaceState(null, "", "/");
       vi.useRealTimers();
     }
   });
@@ -179,6 +223,111 @@ describe("useWritingAssistance", () => {
       expect(result.current.grammarError).toBe("");
       expect(result.current.grammarIssues).toHaveLength(1);
       await act(async () => vi.advanceTimersByTime(240_000));
+      expect(assistance.checkGrammar).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is pending from an edit until the automatic check has answered", async () => {
+    vi.useFakeTimers();
+    try {
+      assistance.checkGrammar.mockResolvedValue({ issues: [] });
+      const automatic = { ...manuscript, grammarMode: "automatic" as const };
+      const { result, rerender } = setup({ selectionKey: "a", current: chapter("Alt") }, automatic);
+      await act(async () => {});
+      expect(result.current.grammarPhase).toBe("pending");
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(result.current.grammarPhase).toBe("idle");
+
+      rerender({ selectionKey: "a", current: chapter("Neu") });
+      expect(result.current.grammarPhase).toBe("pending");
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(result.current.grammarPhase).toBe("idle");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is pending again when the checked text comes back without its issues (F-N23s1-7)", async () => {
+    vi.useFakeTimers();
+    try {
+      const issue = { id: "i1", from: 0, to: 3, message: "m", replacements: [] };
+      assistance.checkGrammar.mockResolvedValue({ issues: [issue] });
+      const automatic = { ...manuscript, grammarMode: "automatic" as const };
+      const { result, rerender } = setup({ selectionKey: "a", current: chapter("Alt") }, automatic);
+      await act(async () => {});
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(result.current.grammarPhase).toBe("idle");
+
+      rerender({ selectionKey: "b", current: chapter("Alt") });
+      expect(result.current.grammarIssues).toHaveLength(0);
+      expect(result.current.grammarPhase).toBe("pending");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("marks the findings of the open section only, and a mark opens its own section", async () => {
+    const at = {
+      id: "i1",
+      from: 0,
+      to: 3,
+      ruleId: "R",
+      category: "",
+      message: "",
+      replacements: [],
+    };
+    const found = { ...at, id: "style-1", category: "fillerWord", style: true };
+    assistance.checkGrammar.mockResolvedValue({ issues: [at] });
+    assistance.checkStyle.mockResolvedValue({ issues: [found] });
+    const { result } = setup({ selectionKey: "a", current: chapter("Alt") });
+    await act(async () => {});
+    await act(async () => result.current.checkGrammar());
+    await act(async () => result.current.style.check());
+    expect(result.current.markedIssues).toEqual([at]);
+
+    act(() => result.current.onIssue(found));
+    expect(result.current.activeMode).toBe("style");
+    expect(result.current.markedIssues).toEqual([found]);
+    expect(result.current.style.selected).toEqual(found);
+    expect(result.current.selectedIssue).toBeNull();
+
+    act(() => result.current.onIssue(at));
+    expect(result.current.activeMode).toBe("check");
+    expect(result.current.markedIssues).toEqual([at]);
+    expect(result.current.selectedIssue).toEqual(at);
+  });
+
+  it("asks without the groups switched off, and an automatic check asks again", async () => {
+    vi.useFakeTimers();
+    try {
+      assistance.checkGrammar.mockResolvedValue({ issues: [] });
+      const current = chapter("Alt");
+      const { rerender } = renderHook(
+        ({ off }: { off?: string[] }) =>
+          useWritingAssistance({
+            selectionKey: "a",
+            current,
+            manuscript: { chapters: [], grammarMode: "automatic", grammarGroupsOff: off },
+            figures,
+            onChange: vi.fn(),
+            onUpdateCurrent: vi.fn(),
+            onInspectorOpen: vi.fn(),
+            onShowWritingAid: vi.fn(),
+            onError: vi.fn(),
+          }),
+        { wrapper, initialProps: {} },
+      );
+      await act(async () => {});
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(assistance.checkGrammar.mock.lastCall?.[2]).toEqual([]);
+      rerender({ off: ["spelling"] });
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(assistance.checkGrammar.mock.lastCall?.[2]).toEqual(["spelling"]);
+      // The same list again is no new question.
+      rerender({ off: ["spelling"] });
+      await act(async () => vi.advanceTimersByTime(5000));
       expect(assistance.checkGrammar).toHaveBeenCalledTimes(2);
     } finally {
       vi.useRealTimers();

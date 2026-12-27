@@ -342,14 +342,41 @@ class CompletionBudgetTests(unittest.TestCase):
         content = inference.calls[0]["messages"][-1]["content"]
         self.assertTrue(content.startswith("STRUCTURED WORLD STATE (shortened to fit;"))
 
+    def test_a_world_over_its_target_takes_the_room_from_the_excerpts(self):
+        # T-317: the markers of a shortened state are not in its target. Here it overruns it by
+        # far and leaves 200 of the free tokens; the excerpts get those and no more.
+        from quiltor.modules.assistant import completion
+        from quiltor.modules.assistant.contract import FittedWorld
+
+        world = generated_world(200)
+        reply = {"message": "ok", "citations": [], "proposals": []}
+        runtime, _ = self.runtime(reply)
+        first = self.budget_step(runtime.complete(Q1, MANUSCRIPT, world))
+        self.assertGreater(first["ragTokens"], 200)
+
+        def over(_figures, _contract, *, count, **_options):
+            state = {"elements": [], "padding": "x" * (4 * (first["free"] - 200) - 40)}
+            tokens = count(dump(state))
+            self.assertGreater(tokens, first["cap"])
+            return FittedWorld(state, tokens, False)
+
+        runtime, inference = self.runtime(reply)
+        with mock.patch.object(completion, "fit_world_state", over):
+            step = self.budget_step(runtime.complete(Q1, MANUSCRIPT, world))
+        self.assertLessEqual(step["worldTokens"] + step["ragTokens"], step["free"])
+        self.assertEqual(inference.calls[0]["max_tokens"], step["answer"])
+
     def test_below_the_floor_the_model_is_never_called(self):
         from quiltor.modules.assistant.ports import InferenceContextTooLargeError
 
         world = generated_world(20, relevant=20)
         question = "Was wissen wir über " + ", ".join(node["name"] for node in world["nodes"]) + "?"
         runtime, inference = self.runtime(tokens_per_char=4.0)
-        with self.assertRaises(InferenceContextTooLargeError):
+        with self.assertRaises(InferenceContextTooLargeError) as raised:
             runtime.complete(question, {"chapters": []}, world)
+        # No chapter was in it, so choosing fewer of them is no advice (T-317).
+        self.assertNotIn("chapters", str(raised.exception))
+        self.assertIn("fewer elements", str(raised.exception))
         self.assertEqual(inference.calls, [])
 
 

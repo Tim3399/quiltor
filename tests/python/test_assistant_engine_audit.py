@@ -114,6 +114,11 @@ class EngineInTheAuditTests(unittest.TestCase):
         self.assertEqual(self.logger.records[-1]["engine"], WEBLLM)
         self.assertEqual(self.logger.records[-1]["error"], "model gone")
 
+    def test_a_failed_job_keeps_the_id_of_its_interaction(self):
+        failed = self._run(SERVER, fail=True)
+        self.assertEqual(failed["status"], "failed")
+        self.assertEqual(failed["interactionId"], "interaction-1")
+
 
 class InteractionEngineColumnTests(unittest.TestCase):
     def test_a_recorded_interaction_reads_back_its_engine(self):
@@ -161,7 +166,9 @@ class RelayDeadlineTests(unittest.TestCase):
     def test_unset_means_the_defaults(self):
         deadlines = relay_deadlines({})
         self.assertEqual(deadlines.answer_seconds, {"webllm": 300.0, "cloud": 120.0})
-        self.assertEqual(deadlines.job_seconds, 20 * 60.0)
+        # Each engine then keeps its own (JOB_SECONDS).
+        self.assertIsNone(deadlines.job_seconds)
+        self.assertIsNone(relay_deadlines({"QUILTOR_ASSISTANT_RELAY_JOB_MINUTES": " "}).job_seconds)
 
     def test_values_inside_the_bounds_are_taken(self):
         deadlines = relay_deadlines(

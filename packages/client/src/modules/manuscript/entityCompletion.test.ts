@@ -78,7 +78,7 @@ describe("name completion, deterministic first", () => {
   });
 });
 
-describe("name completion, one edit per five characters", () => {
+describe("name completion, one edit per five characters and two at most", () => {
   it("recognizes one typo in an unfinished literal prefix before phonetic folding", () => {
     // `Serapgi` differs from the unfinished prefix `Seraphi` in one of seven typed letters.
     // Comparing only the `ph` -> `f` folded forms would incorrectly turn that into several edits.
@@ -128,14 +128,17 @@ describe("name completion, one edit per five characters", () => {
     expect(suggest("Winterhalter", ["Wintarhaltar"])).toBe("Wintarhaltar");
     expect(suggest("Wintarhaltar", ["Winterhelter"])).toBeNull();
     expect(suggest("Kastalen", ["Kastellan"])).toBeNull(); // eight characters, two edits
+  });
 
-    const typed = "Abcdefghijklmno";
-    const name = Array.from(typed);
-    name[4] = "x";
-    name[9] = "y";
-    name[14] = "z";
-    const threeEdits = name.join("");
-    expect(suggest(typed, [threeEdits])).toBe(threeEdits);
+  it.each([14, 15, 20])("allows two edits and not three at %i characters", (length) => {
+    const typed = "Abcdefghijklmnopqrst".slice(0, length);
+    const misspelt = (...positions: number[]) => {
+      const name = Array.from(typed);
+      for (const position of positions) name[position] = "z";
+      return name.join("");
+    };
+    expect(suggest(typed, [misspelt(4, 9)])).toBe(misspelt(4, 9));
+    expect(suggest(typed, [misspelt(4, 9, 12)])).toBeNull();
   });
 });
 
@@ -168,7 +171,7 @@ describe("name completion, silence is the cheaper answer", () => {
     expect(suggest("Serapgi", ["Seraphine", "Seraglio"])).toBe("Seraphine");
   });
 
-  it("repairs the first letter when the name still meets the 80 percent threshold", () => {
+  it("repairs the first letter when the name stays within the edit budget", () => {
     expect(suggest("Darek", ["Tarek"])).toBe("Tarek");
   });
 

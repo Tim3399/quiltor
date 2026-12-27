@@ -395,6 +395,36 @@ describe("document HTTP v1 boundary", () => {
     ).rejects.toMatchObject({ code: "invalid_response" });
   });
 
+  it.each([
+    [
+      "de",
+      ["Quiltor-Manuskript.docx", "Quiltor-Normseite.docx", "Quiltor-Manuskript.epub"],
+      "Quiltor-Buchfassung-",
+    ],
+    [
+      "en",
+      ["Quiltor-Manuscript.docx", "Quiltor-Standard-Page.docx", "Quiltor-Manuscript.epub"],
+      "Quiltor-Book-",
+    ],
+  ])("names the saved files in the interface language %s (T-299)", async (locale, names, book) => {
+    localStorage.setItem("quiltor-interface-language", locale);
+    try {
+      const save = vi.fn().mockResolvedValue({ status: "saved" });
+      application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+      const { documents } = application;
+      const blob = new Blob(["file"]);
+      await documents.saveManuscriptDocx(blob, "Quiltor-Manuskript.docx");
+      await documents.saveManuscriptDocx(blob, "Quiltor-Normseite.docx");
+      await documents.saveManuscriptExport(blob, "Quiltor-Manuskript.epub");
+      await documents.saveBookPdf(blob);
+      const saved = save.mock.calls.map(([name]) => name);
+      expect(saved.slice(0, 3)).toEqual(names);
+      expect(saved[3]).toMatch(new RegExp(`^${book}[0-9-]{10}\\.pdf$`));
+    } finally {
+      localStorage.removeItem("quiltor-interface-language");
+    }
+  });
+
   it("renders and saves a book PDF as separate operations", async () => {
     const fetchMock = vi
       .fn()
@@ -445,6 +475,48 @@ describe("document HTTP v1 boundary", () => {
     });
     const rendered = await application.documents.renderBookPdf();
     await expect(application.documents.saveBookPdf(rendered)).rejects.toThrow("disk full");
+  });
+
+  it("names a desktop save failure by its code", async () => {
+    const save = vi.fn().mockResolvedValue({ status: "failed", code: "file.dialog_failed" });
+    application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+    application.worlds.select(WORLD_ID);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response("pdf", { status: 200, headers: { "Content-Type": "application/pdf" } }),
+        ),
+    );
+    const rendered = await application.documents.renderBookPdf();
+    await expect(application.documents.saveBookPdf(rendered)).rejects.toThrow(
+      "Der Speichern-Dialog ließ sich nicht öffnen.",
+    );
+  });
+
+  it("keeps the export sentence for a book PDF save code it has no words for", async () => {
+    const save = vi.fn().mockResolvedValue({ status: "failed", code: "file.decode_failed" });
+    application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+    await expect(application.documents.saveBookPdf(new Blob(["pdf"]))).rejects.toThrow(
+      "Der Export konnte nicht gespeichert werden.",
+    );
+  });
+
+  it("names a failed manuscript export save by its code", async () => {
+    const save = vi.fn().mockResolvedValue({ status: "failed", code: "native_bridge.not_ready" });
+    application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+    await expect(
+      application.documents.saveManuscriptExport(new Blob(["docx"]), "Quiltor-Manuskript.docx"),
+    ).rejects.toThrow("Die Desktop-App ist noch nicht bereit.");
+  });
+
+  it("keeps the export sentence for a manuscript save code it has no words for", async () => {
+    const save = vi.fn().mockResolvedValue({ status: "failed", code: "file.decode_failed" });
+    application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+    await expect(
+      application.documents.saveManuscriptExport(new Blob(["docx"]), "Quiltor-Manuskript.docx"),
+    ).rejects.toThrow("Der Export konnte nicht gespeichert werden.");
   });
 
   it("keeps bookPdf as a render-then-save compatibility wrapper", async () => {
@@ -656,7 +728,7 @@ describe("document HTTP v1 boundary", () => {
     },
   );
 
-  it.each(['"7-deflate"', '"7-"', '"abc"', "7", '"7"x'])(
+  it.each(['"7-deflate"', '"7-"', '"abc"', "7", '"7"x', 'x"7"'])(
     "still refuses the tag %s",
     async (etag) => {
       vi.stubGlobal(
@@ -736,6 +808,15 @@ describe("document HTTP v1 boundary", () => {
     await expect(application.manuscript.load()).rejects.toMatchObject({
       code: "invalid_response",
     });
+  });
+
+  it("takes the revision from the ETag when the envelope carries none", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response(envelopeWithoutRevision(), 200, { ETag: '"7"' })),
+    );
+
+    await expect(application.manuscript.peek()).resolves.toMatchObject({ revision: 7 });
   });
 
   it("rejects a save response whose ETag disagrees with its revision", async () => {

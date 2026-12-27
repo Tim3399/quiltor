@@ -29,9 +29,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+from tests.python.request_timeout import REQUEST_TIMEOUT
+
 LLAMA_URL_VARIABLE = "QUILTOR_CONFORMANCE_LLAMA_URL"
 ARTIFACT_VARIABLE = "QUILTOR_CONFORMANCE_ARTIFACT"
-REQUEST_TIMEOUT_SECONDS = 60
 
 BRIDGE_PATH = (
     Path(__file__).resolve().parents[2] / "src/quiltor/resources/sidecars/inference/mlx/bridge.py"
@@ -81,7 +82,7 @@ class ServerUnderTest:
         for name, value in (headers or {}).items():
             request.add_header(name, value)
         try:
-            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
                 return Answer(
                     response.status, response.read().decode(), dict(response.headers.items())
                 )

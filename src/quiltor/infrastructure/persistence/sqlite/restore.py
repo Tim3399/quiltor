@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +28,11 @@ from quiltor.infrastructure.persistence.sqlite.connection import (
 )
 from quiltor.infrastructure.persistence.sqlite.copying import copy_database
 from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
-from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION, initialize
+from quiltor.infrastructure.persistence.sqlite.schema import (
+    SCHEMA_VERSION,
+    holds_world,
+    initialize,
+)
 from quiltor.infrastructure.platform.restore_staging import restore_staging
 
 MAX_BACKUPS = 40
@@ -161,7 +166,7 @@ def keep_damaged_world(db_path: Path, backups_dir: Path) -> None:
 
 def _copy(db_path: Path | None, target: Path) -> None:
     with (
-        closing(connect(db_path)) as source,
+        closing(connect(db_path, must_exist=True)) as source,
         closing(sqlite3.connect(target)) as destination,
         source,
         destination,
@@ -247,6 +252,18 @@ def list_backups(backups_dir: Path | None = None) -> list[dict[str, Any]]:
         }
         for path in sorted(source_dir.glob("backup-*.sqlite3"), reverse=True)
     ]
+
+
+def backup_names(backups_dir: Path) -> list[str]:
+    """The backups in the rotation, or the error that keeps the folder from being listed.
+
+    `Path.glob` answers such an error with an empty list, as if there were no backup (T-631).
+    """
+    try:
+        names = os.listdir(backups_dir)
+    except FileNotFoundError:
+        return []
+    return sorted(name for name in names if fnmatchcase(name, "backup-*.sqlite3"))
 
 
 # What the disk says about itself, not about the chosen file (F-538-10, F-538-13): these rise
@@ -365,12 +382,7 @@ def _check_chosen_file(name: str, source_dir: Path, staged: Path) -> dict[str, d
             raise SchemaNewerThanSupported(int(version[0]), SCHEMA_VERSION)
         # Legacy snapshots may contain only one document family, but metadata
         # alone must not be turned into a newly initialized, empty world.
-        if (
-            source.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('chapters','figures')"
-            ).fetchone()
-            is None
-        ):
+        if not holds_world(source):
             raise BackupFileUnusable("Backup database contains no world document tables.")
         source.backup(destination)
 
@@ -448,6 +460,7 @@ def restore_backup(
 __all__ = [
     "StagedBackup",
     "backup_if_due",
+    "backup_names",
     "keep_damaged_world",
     "list_backups",
     "restore_backup",

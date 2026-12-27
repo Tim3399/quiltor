@@ -38,6 +38,7 @@ export interface ApplicationGateway {
 export type {
   AssistantBatchRequest,
   AssistantGateway,
+  AssistantJobWait,
   AssistantProviderGateway,
   AssistantRelayGateway,
   ProviderAnswer,
@@ -63,6 +64,7 @@ export {
   ApplicationGatewayError,
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
+  isComparisonBusy,
   NetworkFailure,
   SAVE_TIMEOUT_CODE,
 } from "./errors";

@@ -1,4 +1,10 @@
-import type { CSSProperties, HTMLAttributes, ReactNode } from "react";
+import {
+  type CSSProperties,
+  createContext,
+  type HTMLAttributes,
+  type ReactNode,
+  useContext,
+} from "react";
 import { type CardKind, cardKindClassName } from "../graph";
 import type { SemanticZoomTier } from "./figures/relationships";
 
@@ -38,8 +44,17 @@ export function storyNodeZoomStyle(
   } as CSSProperties;
 }
 
+/**
+ * The zoom tier of the canvas a card lies on, set by `StoryGraphCanvas`. A card reads it here and
+ * not from its flow node: a tier in the node made every node a new one when the tier changed,
+ * without the size React Flow had measured, and React Flow then took down every edge, measured
+ * every card again and drew all edges anew (T-393).
+ */
+export const StoryNodeZoomTier = createContext<SemanticZoomTier>("detail");
+
 export interface StoryNodeCardProps extends HTMLAttributes<HTMLDivElement> {
-  zoomTier: SemanticZoomTier;
+  /** Left out when the canvas around the card sets its tier. */
+  zoomTier?: SemanticZoomTier;
   /** Left out when the canvas sets the zoom variables on its surface. */
   viewportZoom?: number;
   kind?: CardKind;
@@ -51,7 +66,7 @@ export interface StoryNodeCardProps extends HTMLAttributes<HTMLDivElement> {
 
 /** Shared visual surface and state contract for graph node renderers. */
 export function StoryNodeCard({
-  zoomTier,
+  zoomTier: ownZoomTier,
   viewportZoom,
   kind = "person",
   important = false,
@@ -62,6 +77,8 @@ export function StoryNodeCard({
   style,
   ...props
 }: StoryNodeCardProps) {
+  const canvasZoomTier = useContext(StoryNodeZoomTier);
+  const zoomTier = ownZoomTier ?? canvasZoomTier;
   const lodStyle = viewportZoom === undefined ? {} : storyNodeZoomStyle(zoomTier, viewportZoom);
 
   return (

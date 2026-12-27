@@ -8,6 +8,7 @@ from quiltor.application.errors import RequestInvalid
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.routes.assistant_relay import session_key
+from quiltor.delivery.http.world_quota import storage_low_error
 from quiltor.modules.assistant import (
     ASSISTANT_REPLY_LANGUAGES,
     DEFAULT_ASSISTANT_LANGUAGE,
@@ -68,8 +69,6 @@ def status(handler, request: Request, app) -> None:
             # QUILTOR_ASSISTANT_CLIENT_AI is off (T-61 part 9).
             "clientEngines": sorted(CLIENT_ENGINE_KINDS) if app.client_ai else [],
             "installed": app.assistant_installation.is_configured(),
-            # False on a hosted server: the operator installs, the client shows no button.
-            "installable": app.installable,
             "chunks": app.story_world.knowledge_chunk_count(manuscript, figures)
             + len(build_storyboard_knowledge(storyboards)),
         }
@@ -254,6 +253,14 @@ def _prepare_request(
         # Part of the request's identity: the same key with another engine is another job.
         "engine": engine.public(),
     }
+    # The model a browser runs, as it names it: only compared, by an extraction that goes on.
+    engine_model = str(payload.get("engineModel") or "")[:128]
+    if engine_model and engine.is_client:
+        intent["engineModel"] = engine_model
+    # The ended extraction whose finished parts this one goes on from (T-346).
+    resume_from = str(payload.get("resumeFrom") or "")[:64]
+    if resume_from and mode == "world_extraction":
+        intent["resumeFrom"] = resume_from
     execution = {
         **intent,
         "worldId": world.id,
@@ -273,10 +280,6 @@ def _prepare_request(
     return world, intent, execution, engine
 
 
-def _send_direct_error(handler, exc: Exception) -> None:
-    handler.send_exception(exc)
-
-
 @save("/api/assistant/jobs")
 def create_job(handler, request: Request, app) -> None:
     """Create an idempotent assistant job and return without waiting for the model."""
@@ -292,6 +295,13 @@ def create_job(handler, request: Request, app) -> None:
 
         meter = None if engine.is_client else _usage_meter(app)
         sub = request.session.sub
+
+        def admit() -> Exception | None:
+            if app.disk_low():
+                return storage_low_error()
+            # A client engine is the user's own and has no meter; the disk refuses it all the same.
+            return None if meter is None else meter.check_admission(sub)
+
         job, created = app.assistant_jobs.submit(
             owner_sub=sub,
             world_id=world.id,
@@ -301,9 +311,8 @@ def create_job(handler, request: Request, app) -> None:
             progress_id=execution.get("progressId"),
             max_open=app.max_open_jobs,
             engine_kind=engine.kind,
-            # After the key lookup: a retry gets its job, not a 429 (T-584). Client engines
-            # are the user's own and never limited.
-            admit=None if meter is None else (lambda: meter.check_admission(sub)),
+            # After the key lookup: a retry gets its job, not a 429 or 503 (T-584).
+            admit=admit,
         )
         if engine.is_client and created:
             # The session that submitted the job is the one browser that computes it; a
@@ -346,7 +355,7 @@ def create_job(handler, request: Request, app) -> None:
             retryable=False,
         )
     except Exception as exc:
-        _send_direct_error(handler, exc)
+        handler.send_exception(exc)
 
 
 @get("/api/assistant/job", world=True)
@@ -378,4 +387,4 @@ def cancel_job(handler, request: Request, app) -> None:
             return handler.send_api_error(404, error_code="assistant.job_not_found")
         handler.send_json({"ok": True, "job": job})
     except Exception as exc:
-        _send_direct_error(handler, exc)
+        handler.send_exception(exc)

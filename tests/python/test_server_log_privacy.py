@@ -26,6 +26,7 @@ import subprocess
 import sys
 import tempfile
 from copy import deepcopy
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -38,14 +39,17 @@ from quiltor.application.backups import BackupGatewayError, BackupServerAnswer, 
 from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
+from quiltor.infrastructure.backup import snapshots
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
+from quiltor.infrastructure.persistence import map_image_keepers
 from quiltor.infrastructure.persistence.assistant_usage import ledger_path
 from quiltor.infrastructure.persistence.sqlite import restore as restore_module
+from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.adapters.credentials import (
     RestrictedFileCredentialVault,
@@ -54,6 +58,10 @@ from quiltor.infrastructure.platform.adapters.credentials import (
 from quiltor.infrastructure.platform.ports import ProcessLockTimeout
 from quiltor.infrastructure.platform.process_presence import ALONE, start_lock
 from tests.python.test_server_logging import _LiveServer
+
+MAP_IMAGE = (
+    Path(__file__).resolve().parents[2] / "distribution/assets/icons/icon.iconset/icon_128x128.png"
+)
 
 # One canary per category of plan 3.1, plus the request-borne values the brief names.
 # Letters and digits only, so no field rule can turn them into "<invalid>" and hide them.
@@ -274,7 +282,7 @@ class _PrivacyServer(_LiveServer):
         side is faked: only the callback's own logging is under test here."""
         identity = self.application.identity
         sub = "sub-0f3a"
-        session = SimpleNamespace(session_id="login-session", sub=sub, roles=())
+        session = SimpleNamespace(session_id="login-session", sub=sub, roles=(), render_world=None)
         fake = MagicMock()
         fake.consume_pending_login.return_value = {
             "verifier": "v",
@@ -313,6 +321,7 @@ class _PrivacyServer(_LiveServer):
         and everything the request carried must stay out of the one line this writes."""
         identity = self.application.identity
         fake = MagicMock()
+        fake.get_session.return_value.render_world = None
         fake.start_login.side_effect = ProviderUnavailable(
             f"https://{CANARIES['exception']}.example said no"
         )
@@ -568,6 +577,20 @@ class _PrivacyServer(_LiveServer):
         ):
             self.request("POST", "/api/backup", {"worldId": self.world_id, "message": ""})
 
+    def scenario_backup_file_left_out(self):
+        # A file of the author's own that no version takes, and a renaming that fails; the
+        # names and the error carry canaries (N3-F4). The note makes sure a version is made.
+        folder = self.application.data_directory / "manuscripts" / self.world_id
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f"{CANARIES['prose']}\u2215.md").write_bytes(b"x")
+        (folder / "neu.md").write_bytes(os.urandom(8).hex().encode())
+        with patch.object(
+            snapshots,
+            "bring_over_refused",
+            side_effect=OSError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"]),
+        ):
+            self.request("POST", "/api/backup", {"worldId": self.world_id, "message": ""})
+
     def scenario_login_store(self):
         # A broken file of the backup logins is put aside for a new one: the composed runtime,
         # with the folder's name, the server and the token as canaries (D-639). No real DPAPI.
@@ -699,6 +722,22 @@ class _PrivacyServer(_LiveServer):
         ledger_path(Path(folder.name)).write_text(f"{CANARIES['prose']} " * 100, encoding="utf-8")
         build_usage_meter(Path(folder.name), MagicMock(), self.application.observability)
 
+    def scenario_assistant_world_jobs_kept(self):
+        # The queue fails while a world goes for good (T-705): the line names the world's id and
+        # the exception's type, never its text.
+        from quiltor.modules.assistant import jobs as assistant_jobs
+
+        failure = sqlite3.OperationalError(f"{CANARIES['exception']} {CANARIES['file_path']}.db")
+        runner = assistant_jobs.AssistantJobRunner(
+            MagicMock(),
+            store_factory=MagicMock(side_effect=failure),
+            interaction_logger=MagicMock(),
+            world_access=MagicMock(),
+            structured_logger=self.application.observability.logger,
+            metrics=MagicMock(),
+        )
+        runner.forget_world("someone", "a" * 32)
+
     def scenario_pdf(self):
         # A failed PDF render whose stderr quotes the render URL with its token and the
         # author's text, and the start-up warning of QUILTOR_PDF_SANDBOX=off. Only the
@@ -728,6 +767,43 @@ class _PrivacyServer(_LiveServer):
             object.__setattr__(self.application, "render_pdf", original)
         with patch.dict(os.environ, {"QUILTOR_PDF_SANDBOX": "off"}):
             pdf_package.warn_if_sandbox_disabled(self.application.observability.logger)
+
+    def scenario_map_images(self) -> None:
+        """A sweep that removes an image but cannot save the sync state, then one that fails,
+        both with the author's text in the error (T-631)."""
+        app = self.application
+        status, _, raw = self.request(
+            "POST", "/api/worlds/create", {"title": CANARIES["world_name"], "backupUrl": ""}
+        )
+        self.assertEqual(status, 200)
+        world_id = json.loads(raw)["world"]["id"]
+        location = app.application.worlds.paths_for(world_id).documents
+        database = location.database
+        app.application.place_maps.store(MAP_IMAGE.read_bytes(), database)
+        long_ago = (datetime.now() - timedelta(days=40)).isoformat()
+        with connection(database) as opened:
+            opened.execute("UPDATE place_map_images SET created_at=?", (long_ago,))
+            opened.execute(
+                "INSERT OR REPLACE INTO meta(key,value) VALUES('map_images_watched_since',?)",
+                (long_ago,),
+            )
+        sweeps = app.map_image_sweeps
+        assert sweeps is not None
+        failure = OSError(errno.EACCES, CANARIES["exception"], CANARIES["file_path"])
+        sync = app.application.synchronization
+        context = app.application.backups.context(
+            world_id, "", location, title=CANARIES["world_name"]
+        )
+        in_step = {"baseFingerprint": sync.fingerprint(context)}
+        sync._state.save(world_id, "https://backup.example.test", "account", in_step)
+        context.root.mkdir(parents=True, exist_ok=True)
+        note = context.root / map_image_keepers.NOTE_NAME
+        note.write_text(CANARIES["exception"], encoding="utf-8")
+        with patch.object(type(sync._state), "save", side_effect=failure):
+            self.assertEqual(self.request("POST", "/api/worlds/open", {"id": world_id})[0], 200)
+            sweeps.running[world_id].join(30)
+        with patch.object(type(sweeps.sweep), "candidates", side_effect=failure):
+            self.assertEqual(self.request("POST", "/api/worlds/open", {"id": world_id})[0], 200)
 
     def scenario_damaged_copy(self):
         # A copy that is damaged and one that cannot be checked, each with the author's text
@@ -843,8 +919,10 @@ class _PrivacyServer(_LiveServer):
         "scenario_backup",
         "scenario_backup_remote",
         "scenario_assistant_claim",
+        "scenario_assistant_world_jobs_kept",
         "scenario_assistant_result_discarded",
         "scenario_backup_label",
+        "scenario_backup_file_left_out",
         "scenario_login_store",
         "scenario_login_held",
         "scenario_pdf",
@@ -852,6 +930,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_backup_rotation",
         "scenario_start_lock",
         "scenario_staging_sweep",
+        "scenario_map_images",
         "scenario_process_locks",
         "scenario_assistant_limits",
         "scenario_assistant_usage_fold",
@@ -894,6 +973,19 @@ class ServerLogPrivacyTests(_PrivacyServer):
     def test_an_old_backup_that_stays_is_logged_without_its_name(self):
         self.scenario_backup_rotation()
         self.assertIn("backup.rotation_failed", self.events())
+        self.assert_clean()
+
+    def test_the_sweep_of_map_images_logs_numbers_and_types_only(self):
+        self.scenario_map_images()
+        self.assertLessEqual(
+            {
+                "storage.map_images_removed",
+                "storage.map_images_kept",
+                "storage.map_image_note_failed",
+                "sync.baseline_not_saved",
+            },
+            self.events(),
+        )
         self.assert_clean()
 
     def test_a_world_held_by_another_process_is_logged_without_a_traceback(self):

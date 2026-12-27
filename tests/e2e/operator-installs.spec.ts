@@ -8,6 +8,7 @@ test("A server that is not installable offers no grammar install, only the opera
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "The writing aid sits beside the text when wide.");
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, `Betreiber ${crypto.randomUUID()}`);
   const seeded = await page.request.put(`/api/manuscript?world=${world.id}`, {
     headers: { "If-Match": '"0"' },
@@ -62,7 +63,7 @@ test("A server that is not installable offers no grammar install, only the opera
 
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("radio", { name: "Schreibhilfe", exact: true }).click();
-  await page.getByRole("tab", { name: "Prüfen", exact: true }).click();
+  await page.getByRole("tab", { name: "Grammatik", exact: true }).click();
 
   await expect(page.getByText("Wird vom Betreiber eingerichtet")).toBeVisible();
   await expect(page.getByRole("button", { name: "LanguageTool lokal installieren" })).toHaveCount(

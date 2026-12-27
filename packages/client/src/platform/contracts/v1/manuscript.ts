@@ -1,5 +1,11 @@
 import type { Manuscript } from "../../../modules/manuscript";
-import { type BookLayoutWireV1, cloneBookLayoutV1, validateBookLayoutV1 } from "./bookLayout";
+import { isUtf16Boundary } from "../../../shared/utf16";
+import {
+  type BookLayoutWireV1,
+  cloneBookLayoutV1,
+  encodeBookLayoutV1,
+  validateBookLayoutV1,
+} from "./bookLayout";
 import {
   type DecodedDocumentV1,
   type DocumentEnvelopeWireV1,
@@ -17,6 +23,7 @@ import {
   WireContractError,
   wireArray,
   wireBoolean,
+  wireCalendarDate,
   wireEnum,
   wireInteger,
   wireNumber,
@@ -58,6 +65,7 @@ interface ChapterWireV1 {
   storyTime?: ChapterStoryTimeWireV1;
   mentions?: EntityMentionWireV1[];
   marks?: TextMarkWireV1[];
+  wordTarget?: number;
   [key: string]: unknown;
 }
 
@@ -139,10 +147,35 @@ interface ManuscriptPayloadWireV1 {
    * setting was made should show up, not have to be unlocked first.
    */
   hiddenElements?: string[];
+  /** Rule groups of the grammar check the author switched off. */
+  grammarGroupsOff?: string[];
+  /** Rule groups of the style run the author switched off. */
+  styleGroupsOff?: string[];
+  /** The author's thresholds of the style run, by rule group. */
+  styleThresholds?: Record<string, number>;
+  /** Words the author wants the style tab to report, and words it leaves alone. */
+  styleWords?: string[];
+  styleIgnoredWords?: string[];
+  writingGoal?: {
+    wordTarget?: number;
+    dailyWords?: number;
+    dueDate?: string;
+    [key: string]: unknown;
+  };
+  writingDays?: Record<string, number>;
   [key: string]: unknown;
 }
 
 export type ManuscriptWireV1 = DocumentEnvelopeWireV1<ManuscriptPayloadWireV1>;
+
+/** The most entries and the most characters of one, for the lists the author sets for the checks.
+ * A name from a later version is kept, so an older one can hold the world. */
+const writingLists = {
+  grammarGroupsOff: { most: 50, longest: 100 },
+  styleGroupsOff: { most: 50, longest: 100 },
+  styleWords: { most: 500, longest: 100 },
+  styleIgnoredWords: { most: 500, longest: 100 },
+};
 
 const importWarningCodes = [
   "images",
@@ -240,14 +273,34 @@ function cloneImportSource(
     : undefined;
 }
 
-/** V1 editor offsets are UTF-16 code units and may not split a surrogate pair. */
-function isUtf16Boundary(text: string, offset: number): boolean {
-  if (offset <= 0 || offset >= text.length) return true;
-  const before = text.charCodeAt(offset - 1);
-  const after = text.charCodeAt(offset);
-  return !(before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff);
+// As in domain/story_world/validation.py.
+const MAX_WRITING_DAYS = 4_000;
+const MAX_DAY_WORDS = 10_000_000;
+
+const wordsUpTo = (max: number) => (value: unknown, path: string) =>
+  wireInteger(value, path, { min: 1, max });
+
+/** The goals of the book and the words written per day (T-204). */
+function validateWritingGoals(payload: Record<string, unknown>, path: string): void {
+  if (payload.writingGoal !== undefined) {
+    const goalPath = `${path}.writingGoal`;
+    const goal = wireRecord(payload.writingGoal, goalPath);
+    optional(goal, "wordTarget", wordsUpTo(10_000_000), goalPath);
+    optional(goal, "dailyWords", wordsUpTo(100_000), goalPath);
+    optional(goal, "dueDate", wireCalendarDate, goalPath);
+  }
+  if (payload.writingDays !== undefined) {
+    const daysPath = `${path}.writingDays`;
+    const days = Object.entries(wireRecord(payload.writingDays, daysPath));
+    if (days.length > MAX_WRITING_DAYS) throw new WireContractError(daysPath);
+    for (const [day, words] of days) {
+      wireCalendarDate(day, daysPath);
+      wireInteger(words, daysPath, { min: -MAX_DAY_WORDS, max: MAX_DAY_WORDS });
+    }
+  }
 }
 
+/** V1 editor offsets are UTF-16 code units and may not split a surrogate pair. */
 function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV1 {
   const payload = wireRecord(value, path);
   const canonicalImportSource =
@@ -264,6 +317,7 @@ function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV
     if (chapterIds.has(id)) throw new WireContractError(`${chapterPath}.id`);
     chapterIds.add(id);
     optional(chapter, "inBook", wireBoolean, chapterPath);
+    optional(chapter, "wordTarget", wordsUpTo(1_000_000), chapterPath);
     optional(
       chapter,
       "title",
@@ -572,6 +626,7 @@ function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV
     path,
   );
   optional(payload, "bookLayout", validateBookLayoutV1, path);
+  validateWritingGoals(payload, path);
   optional(
     payload,
     "grammarMode",
@@ -591,6 +646,22 @@ function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV
     if (payload[field] === undefined) continue;
     for (const [index, entry] of wireArray(payload[field], `${path}.${field}`).entries()) {
       wireString(entry, `${path}.${field}[${index}]`);
+    }
+  }
+  for (const [field, { most, longest }] of Object.entries(writingLists)) {
+    if (payload[field] === undefined) continue;
+    const entries = wireArray(payload[field], `${path}.${field}`);
+    if (entries.length > most) throw new WireContractError(`${path}.${field}`);
+    for (const [index, entry] of entries.entries()) {
+      wireString(entry, `${path}.${field}[${index}]`, { min: 1, max: longest });
+    }
+  }
+  if (payload.styleThresholds !== undefined) {
+    const itemPath = `${path}.styleThresholds`;
+    const thresholds = Object.entries(wireRecord(payload.styleThresholds, itemPath));
+    if (thresholds.length > 50) throw new WireContractError(itemPath);
+    for (const [key, value] of thresholds) {
+      wireInteger(value, `${itemPath}.${key}`, { min: 0, max: 1000 });
     }
   }
   return {
@@ -683,7 +754,7 @@ export function encodeManuscriptV1(model: Manuscript, revision?: number): Manusc
   const payload = {
     ...model,
     importSource: cloneImportSource(model.importSource),
-    bookLayout: cloneBookLayoutV1(model.bookLayout),
+    bookLayout: encodeBookLayoutV1(model.bookLayout),
     chapters: model.chapters.map(encodeChapter),
     ...(model.trash === undefined
       ? {}

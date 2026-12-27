@@ -166,7 +166,7 @@ export function AppShell({
   const now = useMinuteTick(showSavedAgo);
   const savedAgo = showSavedAgo && savedAt ? relativeTime(locale, savedAt, now) : null;
   const saveLabel = savedAgo ? t("savedAgo", { ago: savedAgo }) : t(SAVE_STATUS_LABEL_KEYS[phase]);
-  // An ended session's sign-in button takes recovery's label: recovery is then an icon.
+  // An ended session's sign-in button takes the room of recovery's label below 1400 px.
   const signInShown = phase === "error" && signInRequired && Boolean(onSignIn);
   return (
     <div className="app-frame" data-workspace={workspace} data-notice={notice ? "" : undefined}>

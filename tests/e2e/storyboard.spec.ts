@@ -1,4 +1,5 @@
 import type { Locator, Page, Response } from "@playwright/test";
+import { WORLD } from "../world/ids.generated";
 import { encodeStoryWorldDocument } from "./support/application-api";
 import { revisionFromEtag } from "./support/etag";
 import { seedExampleWorld } from "./support/example-world";
@@ -131,6 +132,7 @@ test("storyboard boards and notes survive a reload", async ({ page }, testInfo) 
     "The persistence path is viewport-independent and only needs one run.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard E2E ${crypto.randomUUID()}`);
   const boardTitle = `Akt Zwei ${crypto.randomUUID()}`;
   const noteText = `Mara findet den Nordhafen ${crypto.randomUUID()}`;
@@ -183,6 +185,7 @@ test("uncritical storyboard cards can be deleted and restored from the keyboard"
     "Keyboard deletion, undo, and persistence are viewport-independent and only need one run.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Delete Keys ${crypto.randomUUID()}`);
   const editorText = `Schutztext ${crypto.randomUUID()}`;
   await openStoryboard(page, world.id);
@@ -286,6 +289,7 @@ test("no key deletes or undoes on the storyboard behind a modal dialog (T-462)",
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "Keyboard handling is viewport-independent.");
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Behind Dialog ${crypto.randomUUID()}`);
   await openStoryboard(page, world.id);
   const toolbar = page.getByRole("toolbar", { name: "Storyboard-Werkzeuge" });
@@ -340,6 +344,7 @@ test("a world reference can be dragged onto the empty storyboard centre", async 
     "Native drag and drop only needs one run in a stable desktop viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Drag E2E ${crypto.randomUUID()}`);
   const referenceNote = `Wendepunkt am Hafen ${crypto.randomUUID()}`;
 
@@ -398,6 +403,7 @@ test("an empty note can be placed freely on the storyboard from the library", as
     "Native palette dragging only needs one run in a stable desktop viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Note Drag E2E ${crypto.randomUUID()}`);
   await openStoryboard(page, world.id);
 
@@ -503,6 +509,7 @@ test("the compact element library places a note from the keyboard", async ({ pag
     "The keyboard fallback is checked in the compact 390px viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Note Keyboard ${crypto.randomUUID()}`);
   await openStoryboard(page, world.id);
   const library = await openStoryboardLibrary(page);
@@ -570,6 +577,7 @@ test("the element library stays fully usable in the compact landscape viewport",
   );
   await page.setViewportSize({ width: 740, height: 390 });
 
+  // world: twelve figures of its own, more than the library can show at this height.
   const world = await createTestWorld(page, `Storyboard Library Landscape ${crypto.randomUUID()}`);
   const worldId = encodeURIComponent(world.id);
   const storyWorldResponse = await page.request.get(`/api/state?world=${worldId}`);
@@ -634,6 +642,14 @@ test("the element library stays fully usable in the compact landscape viewport",
     element.scrollTop = element.scrollHeight;
   });
   await expect.poll(() => results.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+
+  // While a search holds the groups open, their headings promise no folding (T-197).
+  const heading = results.getByRole("button", { name: /^Figur/ });
+  const chevron = heading.locator(".collapsible-group__chevron");
+  await expect(chevron).toHaveCSS("visibility", "visible");
+  await search.fill("Landscape");
+  await expect(heading).toHaveAttribute("aria-disabled", "true");
+  await expect(chevron).toHaveCSS("visibility", "hidden");
 });
 
 test("the focused world search stays usable with the on-screen keyboard showing", async ({
@@ -645,6 +661,7 @@ test("the focused world search stays usable with the on-screen keyboard showing"
   );
   await page.setViewportSize({ width: 390, height: 390 });
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Search Keyboard ${crypto.randomUUID()}`);
   const worldId = encodeURIComponent(world.id);
   const storyWorldResponse = await page.request.get(`/api/state?world=${worldId}`);
@@ -675,6 +692,13 @@ test("the focused world search stays usable with the on-screen keyboard showing"
   });
   const search = library.getByRole("searchbox", { name: "Welt durchsuchen" });
   const results = library.locator(".storyboard-search-results");
+  // Before the search has the focus as well, the list scrolls in itself and not with its field.
+  const unfocused = await results.evaluate((element) => ({
+    clientHeight: element.clientHeight,
+    scrollHeight: element.scrollHeight,
+  }));
+  expect(unfocused.clientHeight).toBeGreaterThanOrEqual(44);
+  expect(unfocused.scrollHeight).toBeGreaterThan(unfocused.clientHeight);
   await search.focus();
   await expect(search).toBeFocused();
   await expect(noteSource).toBeHidden();
@@ -780,6 +804,7 @@ test("storyboard cards are dragged by the head; the note content stays a working
     "Pointer dragging only needs one run in a stable desktop viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Card Drag E2E ${crypto.randomUUID()}`);
   await openStoryboard(page, world.id);
 
@@ -872,6 +897,7 @@ test("the mouse wheel scrolls a storyboard card's content instead of zooming", a
     "Mouse wheel interaction only needs one run in a stable desktop viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Wheel Scroll E2E ${crypto.randomUUID()}`);
   await openStoryboard(page, world.id);
 
@@ -1048,6 +1074,7 @@ test("the layer controls stay reachable in the compact storyboard", async ({ pag
     "This contract checks the compact 390px viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Layers Compact ${crypto.randomUUID()}`);
   await openStoryboard(page, world.id);
 
@@ -1083,6 +1110,7 @@ test("storyboard edges can be labelled, directed, reversed and reloaded", async 
     "Native edge interaction only needs one run in a stable desktop viewport.",
   );
 
+  // world: an empty board: exact note and card counts, geometry of the empty canvas.
   const world = await createTestWorld(page, `Storyboard Edge E2E ${crypto.randomUUID()}`);
   const edgeLabel = `führt zu ${crypto.randomUUID()}`;
   await openStoryboard(page, world.id);
@@ -1172,4 +1200,95 @@ test("storyboard edges can be labelled, directed, reversed and reloaded", async 
   await expect(page.locator(".react-flow__edge-path")).toHaveAttribute("marker-end", /url\(['"]?#/);
   const persisted = await loadedStoryboard(page, world.id);
   expect(persisted.payload.edges[0]).toMatchObject(reversedEdge);
+});
+
+test("a dragged group takes its cards along, on the way and in what is saved (T-192)", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "The whole group is in view on the wide canvas.");
+  const { cards } = WORLD;
+  const inside: string[] = [
+    cards.noteArrival,
+    cards.referenceMara,
+    cards.noteRumour,
+    cards.referenceArchive,
+  ];
+  const ids: string[] = [cards.groupActOne, ...inside, cards.noteTurn];
+  type Places = Record<string, { x: number; y: number }>;
+
+  const world = await seedExampleWorld(page);
+  await openStoryboard(page, world.id);
+  const card = (id: string) => page.locator(`.storyboard-flow .react-flow__node[data-id="${id}"]`);
+  await expect(card(cards.groupActOne)).toBeVisible();
+  const stored = async (): Promise<Places> => {
+    const answer = await page.request.get(`/api/storyboards?world=${world.id}`);
+    const { nodes } = ((await answer.json()) as StoryboardWireEnvelope).payload;
+    return Object.fromEntries(
+      nodes.filter(({ id }) => ids.includes(id)).map(({ id, x, y }) => [id, { x, y }]),
+    );
+  };
+  /** Where the board draws the cards, in its own coordinates. */
+  const shown = async (): Promise<Places> =>
+    Object.fromEntries(
+      await Promise.all(
+        ids.map(async (id) => [
+          id,
+          await card(id).evaluate((element) => {
+            const { e, f } = new DOMMatrixReadOnly(element.style.transform);
+            return { x: e, y: f };
+          }),
+        ]),
+      ),
+    );
+  const before = await stored();
+  expect(Object.keys(before).sort()).toEqual([...ids].sort());
+  expect(await shown()).toEqual(before);
+  /** The group at `group`, its cards as far from it as before, and the other group's card at rest. */
+  const together = (group: { x: number; y: number }): Places => {
+    const from = before[cards.groupActOne];
+    const moved = [cards.groupActOne, ...inside].map((id) => [
+      id,
+      { x: before[id].x + group.x - from.x, y: before[id].y + group.y - from.y },
+    ]);
+    return { ...before, ...Object.fromEntries(moved) };
+  };
+
+  // The board fits itself for 350 ms once it is open: two readings further apart than that.
+  const viewport = page.locator(".storyboard-flow .react-flow__viewport");
+  let seen: string | null = null;
+  await expect
+    .poll(
+      async () => {
+        const previous = seen;
+        seen = await viewport.getAttribute("style");
+        return seen === previous;
+      },
+      { intervals: [500] },
+    )
+    .toBe(true);
+  // By its head: the note below fills the rest of the group and keeps the pointer for itself.
+  const head = card(cards.groupActOne).locator(".storyboard-node__kind");
+  await head.hover();
+  const box = await head.boundingBox();
+  if (!box) throw new Error("the group's head has no box");
+  const grab = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  await page.mouse.down();
+  await page.mouse.move(grab.x + 60, grab.y + 40, { steps: 6 });
+  await expect
+    .poll(async () => (await shown())[cards.groupActOne].x)
+    .toBeGreaterThan(before[cards.groupActOne].x + 20);
+  const onTheWay = await shown();
+  expect(onTheWay).toEqual(together(onTheWay[cards.groupActOne]));
+  expect(await stored()).toEqual(before);
+
+  await page.mouse.up();
+  await expect.poll(stored).not.toEqual(before);
+  const after = await stored();
+  expect(after[cards.groupActOne].x).toBeGreaterThan(before[cards.groupActOne].x + 20);
+  expect(after[cards.groupActOne].y).toBeGreaterThan(before[cards.groupActOne].y);
+  expect(after).toEqual(together(after[cards.groupActOne]));
+
+  await openStoryboard(page, world.id);
+  await expect(card(cards.groupActOne)).toBeVisible();
+  expect(await shown()).toEqual(after);
 });

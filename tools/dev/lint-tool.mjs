@@ -173,9 +173,11 @@ function trackedFiles(...patterns) {
 }
 
 /*
- * Every lockfile a release depends on. The Python locks come from the lock contract, so a
- * lock added there is scanned without touching this list. Their names end in .lock, which
- * osv-scanner does not recognise on its own, hence the explicit requirements.txt parser.
+ * Every lockfile a release depends on, the pins of the CI steps for the schema check, the
+ * brand tools and the lint tools, and those of the browser measurement. test_release.py finds a
+ * tracked file of exact Python pins that is missing here. The Python locks come from the lock contract, so a lock added there is
+ * scanned without touching this list. Their names end in .lock, which osv-scanner does not
+ * recognise on its own, hence the explicit requirements.txt parser.
  */
 function osvLockfiles() {
   const { locks } = JSON.parse(
@@ -186,7 +188,13 @@ function osvLockfiles() {
     "Cargo.lock",
     // The optional MLX runtime pins its own packages, outside the hash-locked release locks.
     "requirements.txt:src/quiltor/resources/sidecars/inference/mlx/requirements.lock",
-    ...locks.map((lock) => `requirements.txt:${lock.path}`),
+    ...[
+      ...locks.map((lock) => lock.path),
+      "distribution/schema-check-tests.requirements.txt",
+      "distribution/brand-tools.requirements.txt",
+      "distribution/lint-tools.requirements.txt",
+      "tools/evaluation/browser-inference/requirements-fidelity.txt",
+    ].map((path) => `requirements.txt:${path}`),
   ];
 }
 

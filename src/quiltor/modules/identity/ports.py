@@ -18,9 +18,11 @@ class RenderTokenStore(Protocol):
     @property
     def ttl_seconds(self) -> int: ...
 
-    def issue(self, subject: str) -> str: ...
+    def issue(self, subject: str, world_id: str = "") -> str: ...
 
     def redeem(self, token: str) -> str | None: ...
+
+    def redeem_grant(self, token: str) -> tuple[str, str] | None: ...
 
 
 @runtime_checkable
@@ -86,10 +88,21 @@ class IdentityGateway(Protocol):
     ) -> dict[str, Any]: ...
 
     def create_session(
-        self, sub: str, email: str, name: str, *, ttl: float | None = None
+        self,
+        sub: str,
+        email: str,
+        name: str,
+        *,
+        ttl: float | None = None,
+        render_world: str | None = None,
     ) -> str: ...
 
     def get_session(self, session_id: str | None) -> SessionData | None: ...
+
+    def check_token_answer(self, tokens: dict[str, Any]) -> None:
+        """Raise ValueError or OverflowError for a token answer `store_session_tokens`
+        would refuse. Needs no session and changes none."""
+        ...
 
     def store_session_tokens(
         self,

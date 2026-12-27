@@ -1,6 +1,14 @@
 import { ArrowLeftRight, ChevronDown, ChevronRight, Skull, Undo2, X } from "lucide-react";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { Button, IconButton, SegmentedControl, Select, Sheet, TextField } from "../../../design";
+import { type ReactNode, useMemo, useState } from "react";
+import {
+  Button,
+  IconButton,
+  SegmentedControl,
+  Select,
+  Sheet,
+  TextField,
+  useCompactLayout,
+} from "../../../design";
 import type { Translate } from "../../../i18n";
 import { patchPresence } from "../figures/presence";
 import {
@@ -32,9 +40,7 @@ export function MomentStateWorkspace({
   const [mode, setMode] = useState<BoardMode>("changes");
   const [openSections, setOpenSections] = useState(() => new Set(["relationships"]));
   const [selectedLifeId, setSelectedLifeId] = useState<string | null>(null);
-  const [compact, setCompact] = useState(
-    () => typeof matchMedia === "function" && matchMedia("(max-width: 719px)").matches,
-  );
+  const compact = useCompactLayout();
   // Changing the active moment closes its relationship inspector. Adjusted during render, so
   // the old moment's inspector is never painted next to the new moment.
   const [inspectedMomentId, setInspectedMomentId] = useState(moment.id);
@@ -42,14 +48,6 @@ export function MomentStateWorkspace({
     setInspectedMomentId(moment.id);
     setSelectedEdgeId(null);
   }
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const media = matchMedia("(max-width: 719px)"),
-      update = () => setCompact(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
 
   const lifeNodes = useMemo(
     () => state.nodes.filter((node) => node.type === "person" || node.type === "tier"),

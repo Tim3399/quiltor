@@ -105,6 +105,25 @@ class HttpRemoteBackupGateway:
         self._require_remote_backup()
         self._request("push", lambda: remote.push(context, entry, read_blob, authorization))
 
+    def put_label(
+        self,
+        context: WorldBackupContext,
+        snapshot_id: str,
+        kind: str,
+        authorization: BackupAuthorization,
+    ) -> None:
+        self._require_remote_backup()
+        self._request("label", lambda: remote.put_label(context, snapshot_id, kind, authorization))
+
+    def label(
+        self,
+        context: WorldBackupContext,
+        snapshot_id: str,
+        authorization: BackupAuthorization,
+    ) -> str:
+        self._require_remote_backup()
+        return self._request("label", lambda: remote.label(context, snapshot_id, authorization))
+
     def worlds(self, endpoint: str, authorization: BackupAuthorization) -> list[dict[str, Any]]:
         self._require_remote_backup()
         return self._request("worlds", lambda: remote.worlds(endpoint, authorization))
@@ -159,8 +178,8 @@ class OidcBackupLoginGateway:
     def status(self, endpoint: str) -> dict[str, Any]:
         return self._runtime.status(endpoint)
 
-    def begin(self, endpoint: str, redirect_uri: str) -> str:
-        return self._runtime.begin(endpoint, redirect_uri)
+    def begin(self, endpoint: str, redirect_uri: str, ui_locale: str | None = None) -> str:
+        return self._runtime.begin(endpoint, redirect_uri, ui_locale)
 
     def sign_out(self, endpoint: str) -> None:
         try:

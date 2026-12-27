@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Page } from "@playwright/test";
@@ -12,7 +12,7 @@ import {
   openExpandedMapWorld,
   selectMapChild,
 } from "./support/expanded-map-fixture";
-import { waitForPlacesCanvasToStandStill } from "./support/places-canvas";
+import { rasterAfresh, waitForPlacesCanvasToStandStill } from "./support/places-canvas";
 import { expect, test } from "./support/transient-network";
 
 const manuscript = {
@@ -107,7 +107,11 @@ const SNAPSHOTS = join(
  * check_visual_baseline_reach.mjs reports.
  */
 function hasBaselines() {
-  return existsSync(join(SNAPSHOTS, `light-manuscript-wide-${process.platform}.png`));
+  // Any image counts: a set with one picture deleted is red at that picture, not skipped.
+  return (
+    existsSync(SNAPSHOTS) &&
+    readdirSync(SNAPSHOTS).some((name) => name.endsWith(`-${process.platform}.png`))
+  );
 }
 
 /**
@@ -157,12 +161,8 @@ async function waitForCanvasToSettle(page: Page) {
 /*
  * Fit the canvas until the fit no longer moves it.
  *
- * On a compact screen a story card keeps a touch-sized height that depends on the zoom
- * (StoryNodeCard: storyNodeCompactLayoutHeight). One fit measures the cards at the old zoom,
- * sets a new one, and the cards then shrink by a fraction of a pixel. Whether React Flow had
- * measured that before the fit decided where the viewport ended up: 0.3 px apart in y, which
- * moved every grid line and card edge and failed the figures baseline about one run in ten.
- * Fitting again with the settled sizes reaches the same transform every time.
+ * A card's drawn size depends on the zoom, and one fit works from the sizes of the zoom before
+ * it. Fitting again with the settled sizes reaches the same transform every time.
  */
 async function fitUntilSettled(page: Page) {
   const viewport = page.locator(".flow-area .react-flow__viewport").first();
@@ -307,6 +307,13 @@ for (const theme of ["light", "dark"] as const) {
         element.getAnimations().map((animation) => animation.finished.catch(() => undefined)),
       ),
     );
+    // The assistant's status arrives after the header's engine and disables the composer.
+    await expect(assistant.getByRole("textbox")).toBeDisabled();
+    // Chromium drew the rounded corners of the drawer's controls in two ways, depending on the
+    // repaints before the capture: 19 to 22 pixels, 2 of 255 apart, on the left corners of the
+    // two-line message field at regular width on windows, and up to three images from eight
+    // loads on linux (T-653). Drawn afresh, every capture of the page is the same.
+    await rasterAfresh(page, [".assistant-drawer"]);
     await screenshotExpectation.toHaveScreenshot(`${theme}-assistant.png`, {
       animations: "disabled",
     });

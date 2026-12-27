@@ -25,14 +25,17 @@ import hashlib
 import http.server
 import json
 import secrets
-import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
+
+from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 
 
 def _b64(payload: dict) -> str:
@@ -78,7 +81,7 @@ class FakeIssuer:
         #: Sign-outs without a hint but naming the client: the provider asks the person first.
         self.asked_sign_outs = 0
         self._httpd: http.server.HTTPServer | None = None
-        self._thread: threading.Thread | None = None
+        self._stop: Callable[[], None] | None = None
 
     # ---------------------------------------------------------------- tokens
 
@@ -113,7 +116,7 @@ class FakeIssuer:
 
         opener = urllib.request.build_opener(_NoRedirect)
         try:
-            with opener.open(authorize_url, timeout=10) as response:
+            with opener.open(authorize_url, timeout=REQUEST_TIMEOUT) as response:
                 location = response.headers["Location"]
         except urllib.error.HTTPError as exc:
             if exc.code >= 400:
@@ -334,15 +337,9 @@ class FakeIssuer:
                 pass
 
         self._httpd = http.server.HTTPServer(("127.0.0.1", port), Handler)
-        self._thread = threading.Thread(
-            target=self._httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self._thread.start()
+        self._stop = serve(self._httpd)
         return self
 
     def stop(self) -> None:
-        if self._httpd is not None:
-            self._httpd.shutdown()
-            self._httpd.server_close()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
+        if self._stop is not None:
+            self._stop()

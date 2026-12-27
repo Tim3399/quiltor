@@ -18,6 +18,7 @@
     "playwright.design.config.ts",
     "playwright.oidc.config.ts",
     "tests/playwright/**/*.ts",
+    "tools/dev/probe/**/*.ts",
     "tests/e2e/**/*.ts",
     "tests/world/**/*.ts",
     "tests/world/*.d.mts",

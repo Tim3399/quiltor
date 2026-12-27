@@ -6,8 +6,8 @@ import json
 import os
 import secrets
 import sys
-import threading
 from collections.abc import Callable, Mapping
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NoReturn, cast
@@ -21,6 +21,7 @@ from quiltor.application.documents import DocumentUseCases
 from quiltor.application.history import HistoryUseCases
 from quiltor.application.manuscript_export import ManuscriptExportUseCases
 from quiltor.application.manuscript_import import ManuscriptImportUseCases
+from quiltor.application.place_map_sweep import MapImageSweep
 from quiltor.application.place_maps import PlaceMapUseCases
 from quiltor.application.project_transfer import ProjectTransferUseCases
 from quiltor.application.story_world import StoryWorldReadTools, StoryWorldUseCases
@@ -48,7 +49,7 @@ from quiltor.infrastructure.identity import (
 from quiltor.infrastructure.inference.engine import LocalInferenceEngine
 from quiltor.infrastructure.inference.installation import LocalAssistantInstallation
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
-from quiltor.infrastructure.inference.relay.tickets import JOB_TOTAL_SECONDS
+from quiltor.infrastructure.inference.relay.tickets import ANSWER_SECONDS, JOB_TOTAL_SECONDS
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.infrastructure.observability import (
     InMemoryMetrics,
@@ -140,6 +141,7 @@ class ApplicationServices:
     synchronization: SynchronizationUseCases
     # The worlds' locks across processes on this data folder (T-536).
     world_locks: WorldFileLocks
+    map_image_sweep: MapImageSweep
 
 
 @dataclass(frozen=True, slots=True)
@@ -277,6 +279,7 @@ def build_application_services(
         assistant=AssistantAuditUseCases(worlds, documents),
         story_world=StoryWorldUseCases(),
         synchronization=synchronization,
+        map_image_sweep=MapImageSweep(place_map_use_cases, history, local_backups, synchronization),
     )
 
 
@@ -448,18 +451,25 @@ def build_assistant_installation(
     return LocalAssistantInstallation(capabilities, home=selected_home)
 
 
-def assistant_client_job_slots(configured: str) -> int:
-    """QUILTOR_ASSISTANT_CLIENT_JOBS: how many client-engine jobs run at once (T-61)."""
+def configured_whole_number(name: str, configured: str, lowest: int, highest: int) -> int | None:
+    """The whole number the variable `name` holds, None when it is unset or empty; anything
+    else, or a number out of bounds, stops the start."""
     configured = configured.strip()
     if not configured:
-        return DEFAULT_CLIENT_JOB_SLOTS
+        return None
     if not (configured.isascii() and configured.isdigit()) or not (
-        1 <= int(configured) <= MAX_CLIENT_JOB_SLOTS
+        lowest <= int(configured) <= highest
     ):
-        raise RuntimeError(
-            f"QUILTOR_ASSISTANT_CLIENT_JOBS must be a whole number from 1 to {MAX_CLIENT_JOB_SLOTS}."
-        )
+        raise RuntimeError(f"{name} must be a whole number from {lowest} to {highest}.")
     return int(configured)
+
+
+def assistant_client_job_slots(configured: str) -> int:
+    """QUILTOR_ASSISTANT_CLIENT_JOBS: how many client-engine jobs run at once (T-61)."""
+    slots = configured_whole_number(
+        "QUILTOR_ASSISTANT_CLIENT_JOBS", configured, 1, MAX_CLIENT_JOB_SLOTS
+    )
+    return DEFAULT_CLIENT_JOB_SLOTS if slots is None else slots
 
 
 @dataclass(frozen=True, slots=True)
@@ -467,7 +477,8 @@ class RelayDeadlines:
     """How long a browser may take, per answer and per job (T-61 part 9)."""
 
     answer_seconds: dict[str, float]
-    job_seconds: float
+    #: None leaves each engine its own default (JOB_SECONDS).
+    job_seconds: float | None
 
 
 #: How long the progress of a job stays readable after its last report. One part reports once,
@@ -475,36 +486,29 @@ class RelayDeadlines:
 #: expire under it, or the bar stands still for the rest of the job (T-530).
 ASSISTANT_PROGRESS_SECONDS = 3 * 60 * 60
 
-#: name, default, lower and upper bound, unit factor to seconds.
+#: name, lower and upper bound, unit factor to seconds. The defaults are the engines' own
+#: (ANSWER_SECONDS, JOB_SECONDS).
 RELAY_DEADLINE_LIMITS = {
-    "QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM": (300, 30, 3600, 1.0),
-    "QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD": (120, 10, 600, 1.0),
-    "QUILTOR_ASSISTANT_RELAY_JOB_MINUTES": (20, 1, 120, 60.0),
+    "QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM": (30, 3600, 1.0),
+    "QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD": (10, 600, 1.0),
+    "QUILTOR_ASSISTANT_RELAY_JOB_MINUTES": (1, 120, 60.0),
 }
-
-
-def _relay_deadline(name: str, configured: str) -> float:
-    default, lowest, highest, factor = RELAY_DEADLINE_LIMITS[name]
-    configured = configured.strip()
-    if not configured:
-        return default * factor
-    if not (configured.isascii() and configured.isdigit()) or not (
-        lowest <= int(configured) <= highest
-    ):
-        raise RuntimeError(f"{name} must be a whole number from {lowest} to {highest}.")
-    return int(configured) * factor
 
 
 def relay_deadlines(environment: Mapping[str, str]) -> RelayDeadlines:
     """The relay deadlines from the environment; a value out of bounds stops the start."""
 
-    def read(name: str) -> float:
-        return _relay_deadline(name, environment.get(name, ""))
+    def read(name: str) -> float | None:
+        lowest, highest, factor = RELAY_DEADLINE_LIMITS[name]
+        value = configured_whole_number(name, environment.get(name, ""), lowest, highest)
+        return None if value is None else value * factor
 
     return RelayDeadlines(
         answer_seconds={
-            "webllm": read("QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM"),
-            "cloud": read("QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD"),
+            "webllm": read("QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_WEBLLM")
+            or ANSWER_SECONDS["webllm"],
+            "cloud": read("QUILTOR_ASSISTANT_RELAY_ANSWER_SECONDS_CLOUD")
+            or ANSWER_SECONDS["cloud"],
         },
         job_seconds=read("QUILTOR_ASSISTANT_RELAY_JOB_MINUTES"),
     )
@@ -566,7 +570,7 @@ def build_assistant_services(
     base: Path,
     data: Path,
     assistant: AssistantAuditUseCases,
-    lock: threading.Lock,
+    lock: AbstractContextManager[bool],
     observability: ObservabilityServices,
     capabilities: FeatureAvailability,
     inference: InferenceEngine | None = None,
@@ -589,6 +593,7 @@ def build_assistant_services(
         debug_enabled=debug_enabled,
     )
     tickets = RelayTicketStore()
+    version_file = resources.version_file()
     lifecycle = lifecycle if lifecycle is not None else WorldLifecycleLocks()
     interactions = LockedAssistantInteractionLogger(assistant, lock, lifecycle)
     jobs = AssistantJobRunner(
@@ -614,6 +619,7 @@ def build_assistant_services(
             os.environ.get("QUILTOR_ASSISTANT_CLIENT_JOBS", "")
         ),
         server_job_gate=server_job_gate,
+        release=version_file.read_text(encoding="utf-8").strip() if version_file.exists() else "",
     )
     return AssistantServices(runtime, jobs, tickets)
 

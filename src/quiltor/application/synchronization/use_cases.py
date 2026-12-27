@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import threading
 import uuid
+from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -21,13 +20,14 @@ from quiltor.application.backups import (
     SnapshotHistory,
     WorldBackupContext,
 )
-from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES
+from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES, remote_kind
 from quiltor.application.document_wire_v1 import (
     DocumentKind,
     InvalidDocumentWireV1,
     encode_document_v1,
 )
 from quiltor.application.documents import DocumentRepository
+from quiltor.application.place_maps import RemovedImages
 from quiltor.application.synchronization.errors import (
     SyncConflict,
     SyncGatewayFailure,
@@ -35,6 +35,7 @@ from quiltor.application.synchronization.errors import (
 )
 from quiltor.application.synchronization.ports import SyncStateStore
 from quiltor.application.worlds import WorldRepository
+from quiltor.domain.canonical_json import canonical_digest
 from quiltor.domain.json_values import as_object
 
 # The caller's lock around the active world, such as the HTTP host's `threading.RLock`.
@@ -119,18 +120,58 @@ class SynchronizationUseCases:
         )
 
     def fingerprint(self, context: WorldBackupContext) -> str:
-        material = {
-            "title": context.title,
-            "manuscript": self._documents.load("manuscript", context.database),
-            "figures": self._documents.load("figures", context.database),
-            "storyboards": self._documents.load("storyboards", context.database),
-            # Image ids are SHA-256 digests of their complete bytes.
-            "images": self._documents.image_digests(context.database),
-        }
-        encoded = json.dumps(
-            material, ensure_ascii=False, separators=(",", ":"), sort_keys=True
-        ).encode("utf-8")
-        return hashlib.sha256(encoded).hexdigest()
+        return canonical_digest(
+            {
+                "title": context.title,
+                "manuscript": self._documents.load("manuscript", context.database),
+                "figures": self._documents.load("figures", context.database),
+                "storyboards": self._documents.load("storyboards", context.database),
+                # Image ids are SHA-256 digests of their complete bytes.
+                "images": self._documents.image_digests(context.database),
+            }
+        )
+
+    def removing_images(
+        self, context: WorldBackupContext, remove: Callable[[], int]
+    ) -> RemovedImages:
+        """Run `remove`, which deletes unused images of the world, without it counting as a
+        change of the author's: a world that was in step with the server stays so (D-781).
+
+        The images are part of the fingerprint, so a sweep would otherwise turn another
+        device's change into a conflict. Nothing is removed while a transfer is unfinished or a
+        synchronization is running, which compares fingerprints across its requests; the next
+        opening tries again. The caller holds the local lock, so this never waits.
+        """
+
+        lock = self._sync_lock(context.root.name)
+        if not lock.acquire(blocking=False):
+            return RemovedImages(0)
+        try:
+            return self._removing_images(context, remove)
+        finally:
+            lock.release()
+
+    def _removing_images(
+        self, context: WorldBackupContext, remove: Callable[[], int]
+    ) -> RemovedImages:
+        world_id = context.root.name
+        states = self._state.of_world(world_id)
+        if any(state.get("pending") or state.get("pendingPull") for _, _, state in states):
+            return RemovedImages(0)
+        before = self.fingerprint(context) if states else None
+        removed = remove()
+        if not removed or before is None:
+            return RemovedImages(removed)
+        try:
+            after = self.fingerprint(context)
+            for endpoint, account_id, state in states:
+                if state.get("baseFingerprint") == before:
+                    self._state.save(
+                        world_id, endpoint, account_id, {**state, "baseFingerprint": after}
+                    )
+        except Exception as error:  # noqa: BLE001 -- the images are gone; the caller says both
+            return RemovedImages(removed, error)
+        return RemovedImages(removed)
 
     @staticmethod
     def _account_id(account: dict[str, Any], owner_sub: str) -> str:
@@ -381,6 +422,7 @@ class SynchronizationUseCases:
                     head,
                     local,
                     local_lock,
+                    clean=True,
                 )
             publish_generation = int(head["generation"])
         elif action == "use-remote":
@@ -519,7 +561,10 @@ class SynchronizationUseCases:
         head: dict[str, Any],
         expected_local: str,
         local_lock: LocalLock | None,
+        *,
+        clean: bool = False,
     ) -> dict[str, Any]:
+        """`clean`: this device had no change of its own, so nothing older comes back."""
         snapshot_id = head.get("snapshotId")
         if not isinstance(snapshot_id, str):
             raise SyncConflict(params={"head": head, "reason": "remote_empty"})
@@ -530,6 +575,7 @@ class SynchronizationUseCases:
         _documents, cached_blobs, target_fingerprint = self._validated_remote_documents(
             context, entry, authorization
         )
+        kind = remote_kind(self._remote, self._history, context, entry, authorization)
         # Recheck before any local mutation. A newer remote head must be surfaced,
         # while the selected immutable snapshot remains available for preview.
         current_head = self._remote.sync_head(context, authorization)
@@ -580,12 +626,18 @@ class SynchronizationUseCases:
                     entry,
                     fetch=lambda digest: cached_blobs[digest],
                     prepare=lambda staged: self._worlds.prepare_restore(
-                        staged, owner_sub, previous_revisions, restore_id, context.database
+                        staged,
+                        owner_sub,
+                        previous_revisions,
+                        restore_id,
+                        context.database,
+                        older_state=not clean,
                     ),
                     guard=lambda database: self._worlds.check_restore_target(
                         database, owner_sub, previous_revisions
                     ),
                 )
+                self._history.adopt_label(context, entry, kind)
                 self._refresh_mirrors(context)
                 restored_context = replace(context, title=str(entry.get("title", context.title)))
                 local = self.fingerprint(restored_context)

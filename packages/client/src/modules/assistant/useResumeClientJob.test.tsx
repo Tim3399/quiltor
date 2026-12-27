@@ -1,8 +1,8 @@
-import { de } from "../../../../../locales/de";
-import en from "../../../../../locales/en";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { de } from "../../../../../locales/de";
+import en from "../../../../../locales/en";
 import { ApplicationGatewayError, quiltorClient, type RelayNext } from "../../platform";
 import { CapabilitiesProvider, type InstanceCapabilities } from "../../shared/capabilities";
 import type { AssistantEntry } from "./conversationTypes";
@@ -17,6 +17,7 @@ const engines = vi.hoisted(() => ({
   webllm: vi.fn<(payload: unknown, signal: AbortSignal) => Promise<ClientEngineResult>>(),
   cloud: vi.fn<(payload: unknown, signal: AbortSignal) => Promise<ClientEngineResult>>(),
   available: ["webllm", "cloud"] as ("webllm" | "cloud")[],
+  resumeWebllm: null as null | (() => Promise<ClientEngineResult>),
 }));
 
 vi.mock("./engines/registry", () => ({
@@ -24,7 +25,13 @@ vi.mock("./engines/registry", () => ({
     Object.fromEntries(
       engines.available.map((kind) => [
         kind,
-        { executor: { execute: engines[kind] }, wire: () => ({ kind }) },
+        {
+          executor: { execute: engines[kind] },
+          ...(kind === "webllm" && engines.resumeWebllm
+            ? { resumeExecutor: { execute: engines.resumeWebllm } }
+            : {}),
+          wire: () => ({ kind }),
+        },
       ]),
     ),
 }));
@@ -54,6 +61,7 @@ beforeEach(() => {
   count += 1;
   jobId = `job-${count}`;
   engines.available = ["webllm", "cloud"];
+  engines.resumeWebllm = null;
   engines.webllm.mockReset().mockResolvedValue({ content: "webllm", finishReason: "stop" });
   engines.cloud.mockReset().mockResolvedValue({ content: "cloud", finishReason: "stop" });
   // The stored choice is the cloud; the job under test runs on webllm.
@@ -122,6 +130,7 @@ function mount(initial: InstanceCapabilities | null = KNOWN) {
     () =>
       useAssistantConversation({
         worldId: "welt",
+        figures: { nodes: [], edges: [] },
         forcedChapterIds: [],
         onApply: () => ({ appliedIndices: [], skipped: [] }),
         onBeforeSend: async () => {},
@@ -163,6 +172,20 @@ describe("taking up an open client job", () => {
     expect(
       vi.mocked(assistant.relayNext).mock.calls.every((call) => call[1] === runners()[0]),
     ).toBe(true);
+  });
+
+  it("leaves the job to the engine's own executor for taken-up jobs, if it has one (T-585)", async () => {
+    engines.resumeWebllm = async () => ({
+      error: { code: "engine_unavailable", detail: "page ended at work" },
+    });
+    polls = [request];
+    mount();
+    await waitFor(() => expect(assistant.relayAnswer).toHaveBeenCalled());
+    expect(vi.mocked(assistant.relayAnswer).mock.calls[0][0]).toMatchObject({
+      ticket: "t1",
+      error: { code: "engine_unavailable", detail: "page ended at work" },
+    });
+    expect(engines.webllm).not.toHaveBeenCalled();
   });
 
   it("asks the server nothing while another tab holds the job, then takes it up once", async () => {
@@ -257,7 +280,7 @@ describe("taking up an open client job", () => {
   it("does nothing until the capabilities are known", async () => {
     const view = mount(null);
     await settle();
-    // The whoami fallback stands in for them and says nothing about browser engines.
+    // What stands in for them says nothing about browser engines.
     view.setInstance({ ...KNOWN, clientAi: undefined });
     await settle();
     expect(locks.asked).toEqual([]);
@@ -604,7 +627,13 @@ describe("leaving the world during a fresh send (T-503-2)", () => {
     expect(history()[0].error).toBeUndefined();
 
     mount();
-    await waitFor(() => expect(assistant.wait).toHaveBeenCalledWith("job-sent", expect.anything()));
+    await waitFor(() =>
+      expect(assistant.wait).toHaveBeenCalledWith(
+        "job-sent",
+        expect.anything(),
+        expect.any(Function),
+      ),
+    );
   });
 
   it("keeps the request key of a send left before its job was named, and says so", async () => {

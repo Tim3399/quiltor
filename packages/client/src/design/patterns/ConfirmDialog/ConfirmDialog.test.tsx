@@ -101,6 +101,27 @@ describe("ConfirmDialog", () => {
     expect(button.querySelector("[data-shown]")).toHaveTextContent(labels.idle);
   });
 
+  // T-512: the captured pointer never leaves the button, so the distance ends the hold.
+  it("ends a pointer hold that is pulled away, but not one that trembles at the edge", async () => {
+    vi.useFakeTimers();
+    const { button, onConfirm } = renderHoldDialog(200);
+    button.getBoundingClientRect = () =>
+      ({ left: 100, right: 200, top: 100, bottom: 140 }) as DOMRect;
+    // jsdom has no PointerEvent: a MouseEvent of the same name carries the position.
+    const move = (clientX: number, clientY: number) =>
+      fireEvent(button, new MouseEvent("pointermove", { bubbles: true, clientX, clientY }));
+    fireEvent.pointerDown(button, { pointerId: 1 });
+    move(208, 92);
+    await vi.advanceTimersByTimeAsync(80);
+    expect(button.querySelector("[data-shown]")).toHaveTextContent(labels.active);
+    move(150, 160);
+    expect(button.querySelector("[data-shown]")).toHaveTextContent(labels.idle);
+    // Coming back does not resume it.
+    move(150, 120);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
   it("never starts a destructive hold from a non-primary pointer button", async () => {
     vi.useFakeTimers();
     const { button, onConfirm } = renderHoldDialog();

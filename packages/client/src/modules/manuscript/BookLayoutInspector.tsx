@@ -1,9 +1,10 @@
 import { RotateCcw, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 import {
   Button,
   Checkbox,
   Disclosure,
+  FieldHelp,
   IconButton,
   Select,
   SidePanelBody,
@@ -12,29 +13,47 @@ import {
 } from "../../design";
 import { useI18n } from "../../i18n";
 import {
+  BOOK_LAYOUT_LIMITS,
+  BOOK_PAGE_SIDES,
+  type BookLayoutNumber,
+  leavesTextArea,
+} from "../../shared";
+import {
   BOOK_LAYOUT_PRESETS,
+  BOOK_METADATA_FIELDS,
   type BookLayoutPresetId,
   type BookLayoutSettings,
   bookLayoutMatchesPreset,
 } from "./bookLayout";
+import { NumberSetting } from "./NumberSetting";
 import "./BookLayoutInspector.css";
+
+/**
+ * What a field accepts: the contract's limits, and on a page only what leaves room for the text.
+ * Whole tenths there, and never less than the value that stands.
+ */
+function numberRange(settings: BookLayoutSettings, key: BookLayoutNumber) {
+  const limit = BOOK_LAYOUT_LIMITS[key];
+  let { min, max }: { min: number; max: number } = limit;
+  for (const side of BOOK_PAGE_SIDES) {
+    const fits = (value: number) => leavesTextArea({ ...settings, [key]: value }, side);
+    const tenths = { min: Math.ceil(min * 10), max: Math.floor(max * 10) };
+    if (key === side.page) {
+      while (tenths.min < tenths.max && !fits(tenths.min / 10)) tenths.min += 1;
+      min = Math.min(tenths.min / 10, settings[key]);
+    } else if ((side.taken as readonly string[]).includes(key)) {
+      while (tenths.max > tenths.min && !fits(tenths.max / 10)) tenths.max -= 1;
+      max = Math.max(tenths.max / 10, settings[key]);
+    }
+  }
+  return { min, max, ...("whole" in limit ? { step: 1 } : {}) };
+}
 
 interface BookLayoutInspectorProps {
   settings: BookLayoutSettings;
   onChange: (settings: BookLayoutSettings) => void;
   onClose: () => void;
 }
-
-const metadataFields = [
-  "bookTitle",
-  "subtitle",
-  "author",
-  "series",
-  "volume",
-  "showNovelLabel",
-  "showVersion",
-  "showDate",
-] as const;
 
 const pageFormats = {
   "6x9": [152.4, 228.6],
@@ -49,19 +68,14 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
   );
   const patch = (next: Partial<BookLayoutSettings>) => {
     const candidate = { ...settings, ...next };
-    if (
-      candidate.pageWidthMm -
-        candidate.marginInnerMm -
-        candidate.marginOuterMm -
-        candidate.gutterMm <
-        30 ||
-      candidate.pageHeightMm - candidate.marginTopMm - candidate.marginBottomMm < 30
-    )
-      return;
+    if (!BOOK_PAGE_SIDES.every((side) => leavesTextArea(candidate, side))) return;
     onChange(candidate);
   };
+  /** Takes the choice of a select: its options are the values the setting knows. */
+  const choose = (key: keyof BookLayoutSettings) => (event: ChangeEvent<HTMLSelectElement>) =>
+    patch({ [key]: event.target.value });
   const applyPreset = (preset: BookLayoutPresetId) => {
-    const metadata = Object.fromEntries(metadataFields.map((key) => [key, settings[key]]));
+    const metadata = Object.fromEntries(BOOK_METADATA_FIELDS.map((key) => [key, settings[key]]));
     onChange({ ...BOOK_LAYOUT_PRESETS[preset], ...metadata });
   };
 
@@ -163,59 +177,52 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
             }}
           >
             <option value="6x9">6 × 9″</option>
-            <option value="5.5x8.5">5,5 × 8,5″</option>
+            <option value="5.5x8.5">{t("pageFormatDigest")}</option>
             <option value="a5">{t("pageFormatA5")}</option>
             <option value="custom">{t("customPageFormat")}</option>
           </Select>
           <NumberSetting
             label={t("pageWidthMm")}
             value={settings.pageWidthMm}
-            min={settings.marginInnerMm + settings.marginOuterMm + settings.gutterMm + 30}
-            max={400}
+            {...numberRange(settings, "pageWidthMm")}
             disabled={settings.pageFormat !== "custom"}
             onChange={(pageWidthMm) => patch({ pageWidthMm })}
           />
           <NumberSetting
             label={t("pageHeightMm")}
             value={settings.pageHeightMm}
-            min={settings.marginTopMm + settings.marginBottomMm + 30}
-            max={500}
+            {...numberRange(settings, "pageHeightMm")}
             disabled={settings.pageFormat !== "custom"}
             onChange={(pageHeightMm) => patch({ pageHeightMm })}
           />
           <NumberSetting
             label={t("marginInnerMm")}
             value={settings.marginInnerMm}
-            min={0}
-            max={settings.pageWidthMm - settings.marginOuterMm - settings.gutterMm - 30}
+            {...numberRange(settings, "marginInnerMm")}
             onChange={(marginInnerMm) => patch({ marginInnerMm })}
           />
           <NumberSetting
             label={t("marginOuterMm")}
             value={settings.marginOuterMm}
-            min={0}
-            max={settings.pageWidthMm - settings.marginInnerMm - settings.gutterMm - 30}
+            {...numberRange(settings, "marginOuterMm")}
             onChange={(marginOuterMm) => patch({ marginOuterMm })}
           />
           <NumberSetting
             label={t("marginTopMm")}
             value={settings.marginTopMm}
-            min={0}
-            max={settings.pageHeightMm - settings.marginBottomMm - 30}
+            {...numberRange(settings, "marginTopMm")}
             onChange={(marginTopMm) => patch({ marginTopMm })}
           />
           <NumberSetting
             label={t("marginBottomMm")}
             value={settings.marginBottomMm}
-            min={0}
-            max={settings.pageHeightMm - settings.marginTopMm - 30}
+            {...numberRange(settings, "marginBottomMm")}
             onChange={(marginBottomMm) => patch({ marginBottomMm })}
           />
           <NumberSetting
             label={t("gutterMm")}
             value={settings.gutterMm}
-            min={0}
-            max={settings.pageWidthMm - settings.marginInnerMm - settings.marginOuterMm - 30}
+            {...numberRange(settings, "gutterMm")}
             onChange={(gutterMm) => patch({ gutterMm })}
           />
           <Toggle
@@ -229,9 +236,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <Select
             label={t("fontFamily")}
             value={settings.fontFamily}
-            onChange={(event) =>
-              patch({ fontFamily: event.target.value as BookLayoutSettings["fontFamily"] })
-            }
+            onChange={choose("fontFamily")}
           >
             <option value="eb-garamond">{t("fontEbGaramond")}</option>
             <option value="literata">{t("fontLiterata")}</option>
@@ -242,81 +247,124 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <NumberSetting
             label={t("fontSizePt")}
             value={settings.fontSizePt}
-            min={6}
-            max={30}
+            {...numberRange(settings, "fontSizePt")}
             step={0.25}
             onChange={(fontSizePt) => patch({ fontSizePt })}
           />
-          <NumberSetting
-            label={t("lineHeight")}
-            value={settings.lineHeight}
-            min={1}
-            max={3}
-            step={0.05}
-            onChange={(lineHeight) => patch({ lineHeight })}
-          />
-          <Select
-            label={t("textAlignment")}
-            value={settings.alignment}
-            onChange={(event) =>
-              patch({ alignment: event.target.value as BookLayoutSettings["alignment"] })
-            }
+          <FieldHelp label={t("fieldHelp", { field: t("lineHeight") })} text={t("lineHeightHelp")}>
+            {(help) => (
+              <NumberSetting
+                label={t("lineHeight")}
+                actions={help}
+                value={settings.lineHeight}
+                {...numberRange(settings, "lineHeight")}
+                step={0.05}
+                onChange={(lineHeight) => patch({ lineHeight })}
+              />
+            )}
+          </FieldHelp>
+          <FieldHelp
+            label={t("fieldHelp", { field: t("textAlignment") })}
+            text={t("textAlignmentHelp")}
           >
-            <option value="justify">{t("alignmentJustify")}</option>
-            <option value="left">{t("alignmentLeft")}</option>
-          </Select>
-          <Toggle
-            label={t("hyphenation")}
-            checked={settings.hyphenation}
-            onChange={(hyphenation) => patch({ hyphenation })}
-          />
-          <Toggle
-            label={t("firstLineIndent")}
-            checked={settings.firstLineIndent}
-            onChange={(firstLineIndent) => patch({ firstLineIndent })}
-          />
-          <NumberSetting
-            label={t("firstLineIndentEm")}
-            value={settings.firstLineIndentEm}
-            min={0}
-            max={5}
-            step={0.05}
-            disabled={!settings.firstLineIndent}
-            onChange={(firstLineIndentEm) => patch({ firstLineIndentEm })}
-          />
-          <NumberSetting
-            label={t("paragraphSpacingEm")}
-            value={settings.paragraphSpacingEm}
-            min={0}
-            max={5}
-            step={0.05}
-            onChange={(paragraphSpacingEm) => patch({ paragraphSpacingEm })}
-          />
-          <NumberSetting
-            label={t("widows")}
-            value={settings.widows}
-            min={1}
-            max={10}
-            step={1}
-            onChange={(widows) => patch({ widows })}
-          />
-          <NumberSetting
-            label={t("orphans")}
-            value={settings.orphans}
-            min={1}
-            max={10}
-            step={1}
-            onChange={(orphans) => patch({ orphans })}
-          />
+            {(help) => (
+              <Select
+                label={t("textAlignment")}
+                actions={help}
+                value={settings.alignment}
+                onChange={choose("alignment")}
+              >
+                <option value="justify">{t("alignmentJustify")}</option>
+                <option value="left">{t("alignmentLeft")}</option>
+              </Select>
+            )}
+          </FieldHelp>
+          <FieldHelp
+            label={t("fieldHelp", { field: t("hyphenation") })}
+            text={t("hyphenationHelp")}
+          >
+            {(help) => (
+              <Toggle
+                label={t("hyphenation")}
+                actions={help}
+                checked={settings.hyphenation}
+                onChange={(hyphenation) => patch({ hyphenation })}
+              />
+            )}
+          </FieldHelp>
+          <FieldHelp
+            label={t("fieldHelp", { field: t("firstLineIndent") })}
+            text={t("firstLineIndentHelp")}
+          >
+            {(help) => (
+              <Toggle
+                label={t("firstLineIndent")}
+                actions={help}
+                checked={settings.firstLineIndent}
+                onChange={(firstLineIndent) => patch({ firstLineIndent })}
+              />
+            )}
+          </FieldHelp>
+          <FieldHelp
+            label={t("fieldHelp", { field: t("firstLineIndentEm") })}
+            text={t("firstLineIndentEmHelp")}
+          >
+            {(help) => (
+              <NumberSetting
+                label={t("firstLineIndentEm")}
+                actions={help}
+                value={settings.firstLineIndentEm}
+                {...numberRange(settings, "firstLineIndentEm")}
+                step={0.05}
+                disabled={!settings.firstLineIndent}
+                onChange={(firstLineIndentEm) => patch({ firstLineIndentEm })}
+              />
+            )}
+          </FieldHelp>
+          <FieldHelp
+            label={t("fieldHelp", { field: t("paragraphSpacingEm") })}
+            text={t("paragraphSpacingEmHelp")}
+          >
+            {(help) => (
+              <NumberSetting
+                label={t("paragraphSpacingEm")}
+                actions={help}
+                value={settings.paragraphSpacingEm}
+                {...numberRange(settings, "paragraphSpacingEm")}
+                step={0.05}
+                onChange={(paragraphSpacingEm) => patch({ paragraphSpacingEm })}
+              />
+            )}
+          </FieldHelp>
+          <FieldHelp label={t("fieldHelp", { field: t("widows") })} text={t("widowsHelp")}>
+            {(help) => (
+              <NumberSetting
+                label={t("widows")}
+                actions={help}
+                value={settings.widows}
+                {...numberRange(settings, "widows")}
+                onChange={(widows) => patch({ widows })}
+              />
+            )}
+          </FieldHelp>
+          <FieldHelp label={t("fieldHelp", { field: t("orphans") })} text={t("orphansHelp")}>
+            {(help) => (
+              <NumberSetting
+                label={t("orphans")}
+                actions={help}
+                value={settings.orphans}
+                {...numberRange(settings, "orphans")}
+                onChange={(orphans) => patch({ orphans })}
+              />
+            )}
+          </FieldHelp>
         </Disclosure>
 
         <Disclosure summary={t("chapterLayout")}>
           <Select
             label={t("chapterStart")}
             value={settings.chapterStart}
-            onChange={(event) =>
-              patch({ chapterStart: event.target.value as BookLayoutSettings["chapterStart"] })
-            }
+            onChange={choose("chapterStart")}
           >
             <option value="next-page">{t("chapterStartNextPage")}</option>
             <option value="right-page">{t("chapterStartRightPage")}</option>
@@ -324,8 +372,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <NumberSetting
             label={t("chapterTopMm")}
             value={settings.chapterTopMm}
-            min={0}
-            max={100}
+            {...numberRange(settings, "chapterTopMm")}
             onChange={(chapterTopMm) => patch({ chapterTopMm })}
           />
           <Toggle
@@ -337,11 +384,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
             label={t("chapterNumberStyle")}
             value={settings.chapterNumberStyle}
             disabled={!settings.chapterNumber}
-            onChange={(event) =>
-              patch({
-                chapterNumberStyle: event.target.value as BookLayoutSettings["chapterNumberStyle"],
-              })
-            }
+            onChange={choose("chapterNumberStyle")}
           >
             <option value="number">1</option>
             <option value="padded">01</option>
@@ -355,11 +398,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <Select
             label={t("chapterAlignment")}
             value={settings.chapterAlignment}
-            onChange={(event) =>
-              patch({
-                chapterAlignment: event.target.value as BookLayoutSettings["chapterAlignment"],
-              })
-            }
+            onChange={choose("chapterAlignment")}
           >
             <option value="left">{t("alignmentLeft")}</option>
             <option value="center">{t("alignmentCenter")}</option>
@@ -367,8 +406,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <NumberSetting
             label={t("chapterTitleSizePt")}
             value={settings.chapterTitleSizePt}
-            min={8}
-            max={48}
+            {...numberRange(settings, "chapterTitleSizePt")}
             step={0.25}
             onChange={(chapterTitleSizePt) => patch({ chapterTitleSizePt })}
           />
@@ -396,15 +434,13 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
           <NumberSetting
             label={t("sceneSpaceBeforeMm")}
             value={settings.sceneSpaceBeforeMm}
-            min={0}
-            max={80}
+            {...numberRange(settings, "sceneSpaceBeforeMm")}
             onChange={(sceneSpaceBeforeMm) => patch({ sceneSpaceBeforeMm })}
           />
           <NumberSetting
             label={t("sceneSpaceAfterMm")}
             value={settings.sceneSpaceAfterMm}
-            min={0}
-            max={80}
+            {...numberRange(settings, "sceneSpaceAfterMm")}
             onChange={(sceneSpaceAfterMm) => patch({ sceneSpaceAfterMm })}
           />
         </Disclosure>
@@ -419,11 +455,7 @@ export function BookLayoutInspector({ settings, onChange, onClose }: BookLayoutI
             label={t("pageNumberPosition")}
             value={settings.pageNumberPosition}
             disabled={!settings.pageNumbers}
-            onChange={(event) =>
-              patch({
-                pageNumberPosition: event.target.value as BookLayoutSettings["pageNumberPosition"],
-              })
-            }
+            onChange={choose("pageNumberPosition")}
           >
             <option value="bottom-center">{t("pageNumberBottomCenter")}</option>
             <option value="bottom-outside">{t("pageNumberBottomOutside")}</option>
@@ -473,10 +505,12 @@ function TextSetting({
 
 function Toggle({
   label,
+  actions,
   checked,
   onChange,
 }: {
   label: string;
+  actions?: ReactNode;
   checked: boolean;
   onChange: (value: boolean) => void;
 }) {
@@ -484,72 +518,9 @@ function Toggle({
     <Checkbox
       containerClassName="book-layout-inspector__toggle"
       label={label}
+      actions={actions}
       checked={checked}
       onChange={(event) => onChange(event.target.checked)}
     />
   );
-}
-
-function NumberSetting({
-  label,
-  value,
-  onChange,
-  min,
-  max,
-  step = 0.1,
-  disabled = false,
-}: {
-  label: string;
-  value: number;
-  onChange: (value: number) => void;
-  min: number;
-  max: number;
-  step?: number;
-  disabled?: boolean;
-}) {
-  const [draft, setDraft] = useState(String(value));
-  const previousValue = useRef(value);
-  useEffect(() => {
-    if (previousValue.current === value) return;
-    previousValue.current = value;
-    setDraft(String(value));
-  }, [value]);
-  return (
-    <TextField
-      label={label}
-      type="number"
-      inputMode="decimal"
-      value={draft}
-      min={min}
-      max={max}
-      step={step}
-      disabled={disabled}
-      error={
-        draft !== "" &&
-        (!Number.isFinite(Number(draft)) ||
-          Number(draft) < min ||
-          Number(draft) > max ||
-          (step === 1 && !Number.isInteger(Number(draft))))
-          ? tNumberRange(min, max)
-          : undefined
-      }
-      onChange={(event) => {
-        const nextDraft = event.target.value;
-        setDraft(nextDraft);
-        const next = Number(nextDraft);
-        if (
-          nextDraft !== "" &&
-          Number.isFinite(next) &&
-          next >= min &&
-          next <= max &&
-          (step !== 1 || Number.isInteger(next))
-        )
-          onChange(next);
-      }}
-    />
-  );
-}
-
-function tNumberRange(min: number, max: number) {
-  return `${min}–${max}`;
 }

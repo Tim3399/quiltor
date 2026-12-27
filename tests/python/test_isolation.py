@@ -18,6 +18,20 @@ from quiltor.infrastructure.platform.adapters.credentials import default_credent
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parents[1]
 
+# A test run that kills a process in the middle of a restore, as the crash tests do.
+KILLED_RESTORE = """
+import os, subprocess, sys
+sys.path.insert(0, os.path.join("tests", "python"))
+import _isolation
+
+child = (
+    "import os\\n"
+    "from quiltor.infrastructure.platform.restore_staging import restore_staging\\n"
+    "with restore_staging('quiltor-restore-'): os._exit(9)"
+)
+sys.exit(subprocess.run([sys.executable, "-c", child]).returncode)
+"""
+
 
 class WritingWhereTheProductWouldTests(unittest.TestCase):
     """Writes for real. ForeignFoldersStayEmptyTests runs this with a stranger's folders set."""
@@ -114,6 +128,20 @@ class ForeignFoldersStayEmptyTests(unittest.TestCase):
 
     def discover(self, pattern: str, *more: str) -> None:
         self.run_tests("discover", "-s", "tests/python", "-t", "tests/python", "-p", pattern, *more)
+
+    def test_a_restore_ended_hard_leaves_nothing_in_the_system_temp(self):
+        result = subprocess.run(
+            [sys.executable, "-c", KILLED_RESTORE],
+            cwd=ROOT,
+            env=self.environment(),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=300,
+        )
+        self.assertEqual(result.returncode, 9, result.stderr[-3000:])
+        self.assertEqual([path.name for path in self.scratch.iterdir()], [], "left in the temp")
 
     def test_by_discovery(self):
         self.discover("test_isolation.py", "-k", "WritingWhereTheProductWouldTests")

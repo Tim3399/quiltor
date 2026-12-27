@@ -57,6 +57,7 @@ export const WORLD = {
     xKrieger6: "x-krieger-6",
     xKrieger7: "x-krieger-7",
     xKrieger8: "x-krieger-8",
+    xHafenGedraengt: "x-hafen-gedraengt",
   },
   relationships: {
     e1: "e1",
@@ -119,12 +120,19 @@ export const WORLD = {
     xKettenwache: "x-kettenwache",
     xSiegel: "x-siegel",
     xLongTitle: "x-long-title",
+    xKai: "x-kai",
+    xAside: "x-aside",
     cPrologue: "c-prologue",
     xTrashOrphan: "x-trash-orphan",
   },
   folders: {
     actOne: "act-one",
     actTwo: "act-two",
+  },
+  exportBook: {
+    xExportDeparture: "x-export-departure",
+    xExportArrival: "x-export-arrival",
+    xExportAside: "x-export-aside",
   },
   boards: {
     mainStoryboard: "main-storyboard",

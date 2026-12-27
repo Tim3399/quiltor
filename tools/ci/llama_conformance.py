@@ -47,7 +47,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 PINS_PATH = Path(__file__).resolve().with_name("llama-conformance-pins.json")
-sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tests" / "python")]
+sys.path[:0] = [str(ROOT), str(ROOT / "src"), str(ROOT / "tests" / "python")]
 
 CONFORMANT = "conformant"
 KNOWN_DEVIATIONS = "conformant-with-known-deviations"

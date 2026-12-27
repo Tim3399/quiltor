@@ -10,6 +10,7 @@ import contextlib
 import importlib.util
 import io
 import unittest
+import zlib
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -84,19 +85,29 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
             code = smoke.run(0)
         return code, output.getvalue()
 
-    def test_linux_without_a_pdf_skips_the_two_session_checks_and_stays_green(self):
-        code, text = self._run("linux", FAILED)
-        self.assertEqual(code, 0, text)
-        self.assertIn("skipped  E:", text)
-        self.assertNotIn("FAIL", text)
-        self.assertNotIn("long after the PDF\n", text.replace("skipped", ""))
+    def test_linux_without_a_pdf_fails_even_when_the_session_is_kept(self):
+        """The renderer prints there since T-619, so 500 and no pages are no longer accepted."""
+        code, text = self._run("linux", {**FAILED, "saveAfter": 200, "whoamiAfter": 200})
+        self.assertEqual(code, 1, text)
+        self.assertIn("FAIL  E: the book comes out as a PDF of several pages", text)
+        self.assertIn("ok    E: saving works long after the PDF", text)
+
+    def test_pages_are_counted_in_the_open_and_in_compressed_objects(self):
+        page = b"<< /Type /Page /Parent 1 0 R >>"
+        packed = b"<< /Type /ObjStm >> stream\n" + zlib.compress(page * 2) + b"\nendstream"
+        for data, expected in (
+            (b"%PDF-1.4 << /Type /Pages >> " + page, 1),
+            (b"%PDF-1.7 " + packed, 2),
+            (b"%PDF-1.7 stream\nnot compressed\nendstream", 0),
+        ):
+            with self.subTest(expected=expected):
+                self.assertEqual(self.smoke.pdf_pages(data), expected)
 
     def test_macos_without_a_pdf_still_fails_when_the_session_is_gone(self):
         code, text = self._run("macos", FAILED)
         self.assertEqual(code, 1, text)
         self.assertIn("FAIL  E: saving works long after the PDF", text)
         self.assertIn("FAIL  E: still signed in long after the PDF", text)
-        self.assertNotIn("skipped", text)
 
     def test_macos_without_a_pdf_and_with_the_session_kept_is_green(self):
         code, text = self._run("macos", {**FAILED, "saveAfter": 200, "whoamiAfter": 200})
@@ -115,7 +126,6 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
         code, text = self._run("linux", made)
         self.assertEqual(code, 1, text)
         self.assertIn("FAIL  E: saving works long after the PDF", text)
-        self.assertNotIn("skipped", text)
 
 
 if __name__ == "__main__":

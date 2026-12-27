@@ -166,6 +166,80 @@ class ProjectTransferTests(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     destination_worlds.open(imported.id, "alice")
 
+    def test_an_archive_keeps_the_settings_and_word_lists_of_the_writing_checks(self):
+        fields = (
+            "grammarGroupsOff",
+            "styleGroupsOff",
+            "styleThresholds",
+            "styleWords",
+            "styleIgnoredWords",
+        )
+        _title, archive = self.transfer.export(self.created.id, "alice")
+        imported = self.transfer.import_archive(archive, "alice")
+
+        opened = self.worlds.open(imported.id, "alice")
+        loaded = manuscript.load(opened.paths.documents.database)
+        for field in fields:
+            with self.subTest(field):
+                # The fixture of the contract carries each of them.
+                self.assertTrue(self.manuscript[field])
+                self.assertEqual(loaded[field], self.manuscript[field])
+
+    def test_an_archive_keeps_a_note_reference_id_an_earlier_release_accepted(self):
+        stored_id = "\ufeffgroup-note-ref-opening"
+        self.storyboards["nodes"][3]["noteReferences"][0]["id"] = stored_id
+        storyboards.save(self.storyboards, db_path=self.database)
+
+        _title, archive = self.transfer.export(self.created.id, "alice")
+        imported = self.transfer.import_archive(archive, "alice")
+
+        opened = self.worlds.open(imported.id, "alice")
+        loaded = storyboards.load(opened.paths.documents.database)
+        self.assertEqual(loaded["nodes"][3]["noteReferences"][0]["id"], stored_id)
+
+    def test_a_world_with_manuscript_values_an_earlier_release_accepted_stays_usable(self):
+        start, end = "\ufeffarrival", "departure\ufeff"
+        renamed = {"arrival": start, "departure": end}
+        for moment in self.figures["timeline"]:
+            moment["id"] = renamed.get(moment["id"], moment["id"])
+        chapter = self.manuscript["chapters"][0]
+        chapter["storyTime"] = {"startMomentId": start, "endMomentId": end}
+        self.manuscript["trash"][0]["chapter"]["storyTime"] = {"startMomentId": start}
+        self.manuscript["bookLayout"]["sceneSymbol"] = "\ufeff"
+        self.manuscript["importSource"] = {
+            "version": 2,
+            "fileName": "\ufeff",
+            "format": "docx",
+            "sourceSha256": "a" * 64,
+            "importedAt": "2026-01-01T00:00:00Z",
+            "counts": {
+                "sourceWords": 1,
+                "sourceParagraphs": 1,
+                "importedWords": 1,
+                "importedParagraphs": 1,
+            },
+            "warnings": [],
+        }
+        manuscript.save(
+            {key: value for key, value in self.manuscript.items() if key != "trash"}
+            | {"chapters": [{k: v for k, v in chapter.items() if k != "storyTime"}]},
+            db_path=self.database,
+        )
+        story_world.save(self.figures, db_path=self.database)
+        manuscript.save(self.manuscript, db_path=self.database)
+
+        # Saving the other document checks the anchors against the stored manuscript.
+        revisions.save_document("figures", story_world.load(self.database), None, self.database)
+        _title, archive = self.transfer.export(self.created.id, "alice")
+        imported = self.transfer.import_archive(archive, "alice")
+
+        opened = self.worlds.open(imported.id, "alice")
+        loaded = manuscript.load(opened.paths.documents.database)
+        self.assertEqual(loaded["chapters"][0]["storyTime"], chapter["storyTime"])
+        self.assertEqual(loaded["trash"][0]["chapter"]["storyTime"], {"startMomentId": start})
+        self.assertEqual(loaded["bookLayout"]["sceneSymbol"], "\ufeff")
+        self.assertEqual(loaded["importSource"]["fileName"], "\ufeff")
+
     def test_an_archive_from_325_moves_reference_card_text_onto_the_element_note(self):
         _title, archive = self.transfer.export(self.created.id, "alice")
         to_archive = {

@@ -51,18 +51,59 @@ export const browserPreferences: PreferenceStore = {
   },
 };
 
+// At a plain http address other than localhost the browser offers no navigator.clipboard
+// (T-685). The older copy command still works there, from a selection made for it.
+function copyThroughSelection(text: string) {
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  // Selecting the field below drops the page's selection; a text control keeps its own.
+  const selection = document.getSelection();
+  const {
+    anchorNode = null,
+    anchorOffset = 0,
+    focusNode = null,
+    focusOffset = 0,
+  } = selection ?? {};
+  const inControl = focused?.matches("input, textarea") === true;
+  const field = document.createElement("textarea");
+  field.value = text;
+  field.readOnly = true;
+  field.style.position = "fixed";
+  field.style.opacity = "0";
+  // The body takes the focus under every overlay of the app: none of them makes it inert.
+  document.body.append(field);
+  try {
+    field.focus({ preventScroll: true });
+    field.select();
+    if (!document.execCommand?.("copy")) {
+      throw new Error("Clipboard access is unavailable in this host.");
+    }
+  } finally {
+    field.remove();
+    focused?.focus({ preventScroll: true });
+    if (!inControl && anchorNode && focusNode) {
+      // Base and extent, so that a selection made backwards stays backwards.
+      selection?.setBaseAndExtent(anchorNode, anchorOffset, focusNode, focusOffset);
+      // A selection set inside editable text takes the focus there in Chromium and Safari.
+      if (document.activeElement !== focused) focused?.focus({ preventScroll: true });
+    }
+  }
+}
+
 export const browserClipboard: ClipboardGateway = {
   async writeText(text) {
     if (!globalThis.navigator.clipboard?.writeText) {
-      throw new Error("Clipboard access is unavailable in this host.");
+      copyThroughSelection(text);
+      return;
     }
     await globalThis.navigator.clipboard.writeText(text);
   },
 };
 
 export const browserExternalNavigation: ExternalNavigationGateway = {
-  open(url) {
+  async open(url) {
+    // With "noopener" window.open answers null either way, so there is no failure to report.
     globalThis.window.open(url, "_blank", "noopener,noreferrer");
+    return true;
   },
 };
 

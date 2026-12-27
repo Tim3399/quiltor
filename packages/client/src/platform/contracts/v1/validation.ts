@@ -1,3 +1,5 @@
+import { isRecord } from "../../../shared/isRecord";
+
 export type WireRecord = Record<string, unknown>;
 
 export class WireContractError extends Error {
@@ -8,10 +10,8 @@ export class WireContractError extends Error {
 }
 
 export function wireRecord(value: unknown, path: string): WireRecord {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new WireContractError(path);
-  }
-  return value as WireRecord;
+  if (!isRecord(value)) throw new WireContractError(path);
+  return value;
 }
 
 export function wireArray(value: unknown, path: string): unknown[] {
@@ -60,6 +60,22 @@ export function wireInteger(
   const number = wireNumber(value, path, options);
   if (!Number.isSafeInteger(number)) throw new WireContractError(path);
   return number;
+}
+
+/** A day that exists, written YYYY-MM-DD. */
+export function wireCalendarDate(value: unknown, path: string): string {
+  const date = wireString(value, path, { min: 10, max: 10 });
+  const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date) ?? [];
+  const instant = new Date(0);
+  instant.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  if (
+    Number(year) < 1 ||
+    instant.getUTCMonth() !== Number(month) - 1 ||
+    instant.getUTCDate() !== Number(day)
+  ) {
+    throw new WireContractError(path);
+  }
+  return date;
 }
 
 export function wireBoolean(value: unknown, path: string): boolean {

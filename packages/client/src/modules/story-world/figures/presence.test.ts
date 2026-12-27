@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { type MessageKey, translateUiMessage } from "../../../i18n";
 import type { FigureNode, PresenceEntry, TimelineMoment, TimeSystem } from "../model";
 import {
   figureJourney,
@@ -12,6 +13,11 @@ import {
   resolvePresence,
   stopDateDiff,
 } from "./presence";
+
+const t = (key: MessageKey, params?: Record<string, string | number>) =>
+  translateUiMessage("de", key, params);
+const tEnglish = (key: MessageKey, params?: Record<string, string | number>) =>
+  translateUiMessage("en", key, params);
 
 const timeline: TimelineMoment[] = [
   { id: "before", title: "Vorher" },
@@ -252,6 +258,7 @@ describe("duration", () => {
       { placeId: "arcene", momentId: "betrayal", index: 1 },
       { placeId: "hafen", momentId: "after", index: 2 },
       datedTimeline,
+      t,
     );
     expect(diff).toEqual({ days: 3, label: "3 Tage" });
   });
@@ -262,6 +269,7 @@ describe("duration", () => {
         { placeId: "arcene", momentId: "before", index: 0 },
         { placeId: "hafen", momentId: "after", index: 2 },
         datedTimeline,
+        t,
       ).label,
     ).toBe("Dauer unbekannt");
     expect(
@@ -269,6 +277,7 @@ describe("duration", () => {
         { placeId: "arcene", index: -1 },
         { placeId: "hafen", momentId: "betrayal", index: 1 },
         datedTimeline,
+        t,
       ).label,
     ).toBe("Dauer unbekannt");
   });
@@ -278,6 +287,7 @@ describe("duration", () => {
       { placeId: "arcene", momentId: "after", index: 2 },
       { placeId: "hafen", momentId: "betrayal", index: 1 },
       datedTimeline,
+      t,
     );
     expect(diff).toEqual({ days: -3, label: "Datumsfolge unstimmig" });
   });
@@ -289,9 +299,41 @@ describe("duration", () => {
     ];
     const from = { placeId: "arcene", momentId: "from", index: 0 };
     const to = { placeId: "hafen", momentId: "to", index: 1 };
-    expect(stopDateDiff(from, to, canonical, timeSystem)).toEqual({ days: 6, label: "6 Tage" });
-    expect(stopDateDiff(from, to, canonical, { ...timeSystem, unit: "abstract" }).label).toBe(
+    expect(stopDateDiff(from, to, canonical, t, timeSystem)).toEqual({ days: 6, label: "6 Tage" });
+    expect(stopDateDiff(from, to, canonical, t, { ...timeSystem, unit: "abstract" }).label).toBe(
       "Dauer unbekannt",
     );
+  });
+
+  it("flags canonical times that run backwards", () => {
+    const canonical = [
+      { id: "from", title: "Von", time: 2 },
+      { id: "to", title: "Nach", time: -4 },
+    ];
+    const from = { placeId: "arcene", momentId: "from", index: 0 };
+    const to = { placeId: "hafen", momentId: "to", index: 1 };
+    expect(stopDateDiff(from, to, canonical, t, timeSystem)).toEqual({
+      days: -6,
+      label: "Zeitfolge unstimmig",
+    });
+    expect(stopDateDiff(from, to, canonical, tEnglish, timeSystem).label).toBe(
+      "Times out of order",
+    );
+  });
+
+  it("names every missing or backward duration in the interface language", () => {
+    const start = { placeId: "arcene", index: -1 };
+    const betrayal = { placeId: "hafen", momentId: "betrayal", index: 1 };
+    const after = { placeId: "arcene", momentId: "after", index: 2 };
+    // The first stop is the base state and has no moment: unknown without a time system and with
+    // one. The third call has two moments, but neither has a time.
+    expect(stopDateDiff(start, betrayal, datedTimeline, tEnglish).label).toBe("Duration unknown");
+    expect(stopDateDiff(start, betrayal, datedTimeline, tEnglish, timeSystem).label).toBe(
+      "Duration unknown",
+    );
+    expect(stopDateDiff(betrayal, after, datedTimeline, tEnglish, timeSystem).label).toBe(
+      "Duration unknown",
+    );
+    expect(stopDateDiff(after, betrayal, datedTimeline, tEnglish).label).toBe("Dates out of order");
   });
 });

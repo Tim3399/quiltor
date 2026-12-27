@@ -9,6 +9,7 @@ a self-hoster actually has to reimplement.
 import errno
 import hashlib
 import http.server
+import io
 import json
 import os
 import socket
@@ -18,7 +19,9 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from email.message import Message
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
@@ -29,6 +32,7 @@ from quiltor.infrastructure.backup import SnapshotStore, remote
 from quiltor.infrastructure.backup.adapters import HttpRemoteBackupGateway
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.module_loader import load_module_from_path
+from tests.python.request_timeout import REQUEST_TIMEOUT
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"
 
@@ -142,6 +146,119 @@ class BackupProtocolTest(unittest.TestCase):
             {record["sha256"] for record in entry["files"].values()},
         )
         self.assertEqual(self._stored(kind="snapshots"), [f"{entry['id']}.json"])
+
+    def _pushed(self) -> tuple:
+        ctx = self._world()
+        (ctx.manuscripts / "01 - Kapitel.md").write_text("Text.\n", encoding="utf-8")
+        self.store.commit(ctx, "Stand", push=True, authorization=self._authorization(ctx))
+        return ctx, self.store.entries(ctx)[-1]["id"]
+
+    def test_the_label_of_a_pushed_version_is_kept_and_written_once(self):
+        ctx, snapshot_id = self._pushed()
+        authorization = self._authorization(ctx)
+        # "Stand" says itself that a person typed it, so the push sent nothing (D-814).
+        self.assertEqual([], self._stored(kind="labels"))
+        remote.put_label(ctx, snapshot_id, "manual", authorization)
+        remote.put_label(ctx, snapshot_id, "automatic", authorization)
+        self.assertEqual("manual", remote.label(ctx, snapshot_id, authorization))
+        self.assertEqual([f"{snapshot_id}.json"], self._stored(kind="labels"))
+        self.assertEqual([f"{snapshot_id}.json"], self._stored(kind="snapshots"))
+
+    def test_a_pushed_name_that_reads_generated_takes_its_label_along(self):
+        ctx = self._world()
+        (ctx.manuscripts / "01 - Kapitel.md").write_text("Text.\n", encoding="utf-8")
+        authorization = self._authorization(ctx)
+        self.store.commit(ctx, "Cloud sync", push=True, authorization=authorization)
+        snapshot_id = self.store.entries(ctx)[-1]["id"]
+        self.assertEqual("manual", remote.label(ctx, snapshot_id, authorization))
+
+    def test_a_label_needs_its_snapshot_and_a_plain_word(self):
+        ctx, snapshot_id = self._pushed()
+        authorization = self._authorization(ctx)
+        for name, kind, code in (
+            ("0" * 64, "manual", "sync.label_unknown_version"),
+            (snapshot_id, "Not A Word", "sync.label_refused"),
+            (snapshot_id, "", "sync.label_refused"),
+        ):
+            with self.subTest(name=name[:4], kind=kind):
+                with self.assertRaises(SyncGatewayFailure) as refused:
+                    remote.put_label(ctx, name, kind, authorization)
+                self.assertEqual(code, refused.exception.code)
+        self.assertEqual("", remote.label(ctx, "0" * 64, authorization))
+        self.assertEqual([], self._stored(kind="labels"))
+
+    def _raw_label(self, ctx, method, name, body=None):
+        request = urllib.request.Request(
+            f"{ctx.endpoint_url}/v1/worlds/{ctx.root.name}/labels{name}",
+            data=body,
+            method=method,
+            headers={"Authorization": f"Bearer {self._authorization(ctx).bearer_token}"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as answer:
+                return answer.status
+        except urllib.error.HTTPError as refused:
+            refused.close()
+            return refused.code
+
+    def test_a_label_of_another_shape_is_refused(self):
+        ctx, snapshot_id = self._pushed()
+        kept = self._stored(kind="labels")
+        for reason, body in (
+            ("another id", {"id": "0" * 64, "kind": "manual"}),
+            ("a further field", {"id": snapshot_id, "kind": "manual", "note": "x"}),
+            ("over 1 KiB", {"id": snapshot_id, "kind": "manual"}),
+        ):
+            with self.subTest(reason=reason):
+                padding = b" " * 1100 if reason == "over 1 KiB" else b""
+                raw = json.dumps(body).encode() + padding
+                status = self._raw_label(ctx, "PUT", f"/{snapshot_id}", raw)
+                self.assertIn(status, (400, 413))
+        self.assertEqual(kept, self._stored(kind="labels"))
+        self.assertEqual(404, self._raw_label(ctx, "GET", ""))
+
+    def test_a_damaged_stored_label_is_answered_not_crashed_on(self):
+        ctx, snapshot_id = self._pushed()
+        authorization = self._authorization(ctx)
+        remote.put_label(ctx, snapshot_id, "manual", authorization)
+        stored = self.served / ACCOUNT / ctx.root.name / "labels" / f"{snapshot_id}.json"
+        stored.write_text("[]", encoding="utf-8")
+        body = json.dumps({"id": snapshot_id, "kind": "manual"}).encode()
+        self.assertEqual(500, self._raw_label(ctx, "PUT", f"/{snapshot_id}", body))
+        self.assertEqual(500, self._raw_label(ctx, "GET", f"/{snapshot_id}"))
+        stored.write_text('{"id', encoding="utf-8")
+        self.assertEqual(500, self._raw_label(ctx, "PUT", f"/{snapshot_id}", body))
+        self.assertEqual(500, self._raw_label(ctx, "GET", f"/{snapshot_id}"))
+
+    def test_an_answer_about_another_version_is_not_taken(self):
+        ctx, snapshot_id = self._pushed()
+        other = json.dumps({"id": "0" * 64, "kind": "manual"}).encode()
+        with (
+            patch.object(remote, "_request", return_value=other),
+            self.assertRaises(RuntimeError),
+        ):
+            remote.label(ctx, snapshot_id, self._authorization(ctx))
+
+    def test_an_endpoint_from_before_labels_takes_the_version_all_the_same(self):
+        route = self.reference.Handler._route
+
+        def without_labels(handler):
+            found = route(handler)
+            return None if found and found[1] == "labels" else found
+
+        with patch.object(self.reference.Handler, "_route", without_labels):
+            # A name that reads generated, typed by a person: the push sends its label.
+            ctx = self._world()
+            (ctx.manuscripts / "01 - Kapitel.md").write_text("Text.\n", encoding="utf-8")
+            authorization = self._authorization(ctx)
+            self.store.commit(ctx, "Cloud sync", push=True, authorization=authorization)
+            snapshot_id = self.store.entries(ctx)[-1]["id"]
+            self.assertEqual("", remote.label(ctx, snapshot_id, authorization))
+            self.assertEqual(
+                [snapshot_id], [e["id"] for e in remote.snapshots(ctx, self._authorization(ctx))]
+            )
+        self.assertEqual([], self._stored(kind="labels"))
+        self.assertEqual(snapshot_id, self.store.status(ctx)["transferredSnapshotId"])
 
     def test_uploaded_snapshots_are_readable_back(self):
         ctx = self._world()
@@ -386,7 +503,7 @@ class BackupProtocolTest(unittest.TestCase):
         if body is not None:
             request.add_header("Content-Type", "application/octet-stream")
         try:
-            with urllib.request.urlopen(request, timeout=10) as response:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as response:
                 return response.status, dict(response.headers), response.read()
         except urllib.error.HTTPError as error:
             return error.code, dict(error.headers), error.read()
@@ -492,6 +609,67 @@ class BackupProtocolTest(unittest.TestCase):
             self.assertRaisesRegex(ValueError, "trusted OIDC origin"),
         ):
             self.reference.discover()
+
+
+class RefusalBodyTests(unittest.TestCase):
+    """What a refusal of the server becomes, by the body it carries."""
+
+    ENDPOINT = "https://backup.example.test"
+    HEAD: ClassVar[dict[str, object]] = {"generation": 3, "snapshotId": "a" * 64}
+
+    def failure(self, call, status, body):
+        refusal = urllib.error.HTTPError(self.ENDPOINT, status, "no", Message(), io.BytesIO(body))
+        opener = MagicMock()
+        opener.open.side_effect = refusal
+        authorization = BackupAuthorization(endpoint=self.ENDPOINT, bearer_token=TOKEN)
+        with (
+            patch.object(remote.urllib.request, "build_opener", return_value=opener),
+            self.assertRaises((SyncGatewayFailure, remote.BackupServerAnswer)) as caught,
+        ):
+            call(authorization)
+        error = caught.exception
+        if isinstance(error, SyncGatewayFailure):
+            return error.code, error.status, error.head
+        return type(error).__name__
+
+    def test_a_refusal_keeps_its_code_and_head_or_falls_back(self):
+        empty = b'{"code":"sync.conflict","pad":""}'
+        # Valid JSON, one byte over the limit: only the size rule refuses it.
+        too_large = empty[:-2] + b"x" * (remote.MAX_METADATA_BYTES + 1 - len(empty)) + empty[-2:]
+        named = json.dumps({"code": "sync.conflict", "head": self.HEAD}).encode()
+        nested = json.dumps(
+            {"error": {"code": "sync.conflict", "params": {"head": self.HEAD}}}
+        ).encode()
+        conflict = ("sync.conflict", 409, self.HEAD)
+        unavailable = ("sync.unavailable", 409, None)
+        for label, status, body, blob, document in (
+            ("code", 409, named, conflict, conflict),
+            ("nested code", 409, nested, "BackupServerAnswer", conflict),
+            ("no JSON", 409, b"<html>", "BackupServerAnswer", unavailable),
+            ("a list", 409, b"[]", "BackupServerAnswer", unavailable),
+            ("too large", 409, too_large, "BackupServerAnswer", unavailable),
+            (
+                "no sign-in",
+                401,
+                b"",
+                "BackupServerRefusedSignIn",
+                ("auth.unauthenticated", 401, None),
+            ),
+        ):
+            with self.subTest(body=label, request="blob"):
+                answer = self.failure(
+                    lambda login: remote._request("GET", self.ENDPOINT, "/x", None, "", 5, login),
+                    status,
+                    body,
+                )
+                self.assertEqual(answer, blob)
+            with self.subTest(body=label, request="document"):
+                answer = self.failure(
+                    lambda login: remote._sync_json_request("GET", self.ENDPOINT, "/x", login),
+                    status,
+                    body,
+                )
+                self.assertEqual(answer, document)
 
 
 class ResponseIntegerLimitTests(unittest.TestCase):

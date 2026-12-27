@@ -12,10 +12,6 @@ import {
 import { useI18n } from "../../../i18n";
 import type { DamagedWorldSource, DamagedWorldSources, WorldInfo } from "../model";
 
-/** The name the server stores for an automatic version: its time is the server's wall clock,
- * so the dialog names it from `created`, which carries the offset (F-R2-2-1). */
-const AUTOMATIC_MESSAGE = /^Writing backup \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/;
-
 /** The way back to a world whose file cannot be read (T-439-2); the session supplies it. */
 export interface DamagedWorldActions {
   sources(id: string): Promise<DamagedWorldSources>;
@@ -98,7 +94,7 @@ export function DamagedWorldEntry({
       {purgeOpen && (
         <ConfirmDialog
           title={t("purgeWorldTitle")}
-          description={t("damagedWorldPurgeDescription").replace("{title}", title)}
+          description={t("damagedWorldPurgeDescription", { title })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("purgeWorld")}
@@ -180,9 +176,12 @@ function DamagedWorldRestoreDialog({
           choices: sources.versions.map((entry) => ({
             source: "version",
             ref: entry.id,
-            label: AUTOMATIC_MESSAGE.test(entry.message)
-              ? t("automaticBackupName", { date: date(entry.created) })
-              : entry.message || date(entry.created),
+            // An automatic version's stored name carries the server's wall clock, so the
+            // dialog names it from `created`, which carries the offset (F-R2-2-1).
+            label:
+              entry.kind === "automatic"
+                ? t("automaticBackupName", { date: date(entry.created) })
+                : entry.message || date(entry.created),
             detail: date(entry.created),
           })),
         },
@@ -215,7 +214,7 @@ function DamagedWorldRestoreDialog({
     sources?.historyAvailable !== false && groups.every((group) => group.choices.length === 0);
   return (
     <Dialog
-      title={t("damagedWorldRestoreTitle").replace("{title}", title)}
+      title={t("damagedWorldRestoreTitle", { title })}
       closeLabel={t("closeDialog")}
       closeDisabled={running}
       onClose={onClose}
@@ -235,6 +234,9 @@ function DamagedWorldRestoreDialog({
         </Alert>
       )}
       {sources && nothing && <p role="status">{t("damagedWorldNothing")}</p>}
+      {sources?.historyAvailable === false && (
+        <p role="status">{t("damagedWorldVersionsUnreadable")}</p>
+      )}
       {groups.map(
         (group) =>
           group.choices.length > 0 && (

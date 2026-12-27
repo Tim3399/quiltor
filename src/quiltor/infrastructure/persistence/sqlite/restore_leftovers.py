@@ -36,6 +36,10 @@ from pathlib import Path
 
 from quiltor.application.backup_manifest import DATABASE_NAME, validate_manifest
 from quiltor.infrastructure.persistence.sqlite import config
+from quiltor.infrastructure.persistence.sqlite.connection import (
+    has_database_header,
+    image_connection,
+)
 from quiltor.infrastructure.persistence.staging_sweep import is_link
 
 _log = logging.getLogger(__name__)
@@ -47,7 +51,6 @@ LEFTOVER_NAME = re.compile(r"\.quiltor-restore-(?:stage|backup)-[A-Za-z0-9_]{8}"
 SYSTEM_FILES = frozenset({".DS_Store", "Thumbs.db", "desktop.ini"})
 _WORLD = re.compile(r"[0-9a-f]{32}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
-_SQLITE_HEADER = b"SQLite format 3\x00"
 
 # What a leftover held, by (path, size, mtime): it is hashed once per process, not once per
 # permanent removal of every world (F-441-5). A blob is named by its content, so what it holds
@@ -120,11 +123,8 @@ def _candidates(paths: config.SQLitePaths) -> Iterator[_Leftover]:
 def _content_digest(path: Path, info: os.stat_result) -> str:
     key = _key(path, info)
     if key not in _content_digests:
-        digest = hashlib.sha256()
         with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(chunk)
-        _content_digests[key] = digest.hexdigest()
+            _content_digests[key] = hashlib.file_digest(handle, "sha256").hexdigest()
     return _content_digests[key]
 
 
@@ -147,9 +147,8 @@ def _worlds_with_blob(paths: config.SQLitePaths, digest: str) -> set[str]:
 def _row_digest_of(database: Path) -> str | None:
     """A fingerprint of every row and every schema statement, in SQLite's own dump order."""
     try:
-        with database.open("rb") as handle:
-            if handle.read(16) != _SQLITE_HEADER:
-                return None
+        if not has_database_header(database):
+            return None
         uri = f"{database.resolve().as_uri()}?mode=ro&immutable=1"
         with contextlib.closing(sqlite3.connect(uri, uri=True)) as connection:
             return _dump_digest(connection)
@@ -166,19 +165,9 @@ def _dump_digest(connection: sqlite3.Connection) -> str:
 
 
 def _payload_row_digest(payload: bytes) -> str | None:
-    """The row fingerprint of a database image held in memory; it never touches a disk.
-
-    A database in WAL mode carries 2 in header bytes 18 and 19, and SQLite will not open such
-    an image from memory, so both are set to 1 (rollback journal) first. The rows stay the
-    same; only the journal mode of the copy changes.
-    """
-    if len(payload) < 100 or payload[:16] != _SQLITE_HEADER:
-        return None
-    image = bytearray(payload)
-    image[18] = image[19] = 1
+    """The row fingerprint of a database image held in memory; it never touches a disk."""
     try:
-        with contextlib.closing(sqlite3.connect(":memory:")) as connection:
-            connection.deserialize(bytes(image))
+        with image_connection(payload) as connection:
             return _dump_digest(connection)
     except (sqlite3.Error, ValueError, OverflowError):
         return None

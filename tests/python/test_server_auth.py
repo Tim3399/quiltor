@@ -1,10 +1,10 @@
 import dataclasses
 import http.client
+import io
 import json
 import os
 import re
 import tempfile
-import threading
 import time
 import unittest
 import urllib.parse
@@ -19,10 +19,12 @@ from quiltor.bootstrap.application import AssistantServices
 from quiltor.hosts.web import server
 from quiltor.infrastructure.identity.render_tokens import InMemoryRenderTokenStore
 from quiltor.infrastructure.identity.runtime import (
+    MAX_SESSIONS_PER_SUB,
     ProviderUnavailable,
     StdlibIdentityGateway,
     TokenEndpointRejected,
 )
+from quiltor.infrastructure.observability.stdlib import StdlibStructuredLogger
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.infrastructure.persistence.assistant_progress import SQLiteAssistantProgressStore
 from quiltor.infrastructure.persistence.sqlite import config
@@ -33,6 +35,7 @@ from quiltor.modules.identity.service import DEFAULT_PREMIUM_ROLE, LocalIdentity
 from tests.python import late_body
 from tests.python.narrowing import present
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.test_assistant_jobs import (
     FakeInteractionLogger,
     FakeWorldAccess,
@@ -132,10 +135,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
 
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_serving = serve(self.httpd)
 
     def close_before_teardown(self, close) -> None:
         """Run `close` at the start of tearDown, ahead of the temp directory's removal.
@@ -147,9 +147,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
     def tearDown(self):
         while self._close_first:
             self._close_first.pop()()
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_serving()
         self.discover_patch.stop()
         self.auth.clear()
         self.application.close()
@@ -194,14 +192,6 @@ class _LiveAuthServerTestCase(unittest.TestCase):
         """Log in through the callback. `roles=None` sends an ID token that
         carries no `roles` claim at all; any tuple goes into `roles`.
         `extra_claims` are merged into the ID-token claims as they are."""
-        status, headers, _, set_cookies = self._request("GET", "/login")
-        self.assertEqual(status, 302)
-        login_state_cookie = next(c for c in set_cookies if c.startswith("quiltor_login_state="))
-        _, state_cookie_value = _cookie_name_value(login_state_cookie)
-        location = headers["Location"]
-        state = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)["state"][0]
-        self.assertEqual(state, state_cookie_value)
-
         claims = {
             "sub": sub,
             "email": email,
@@ -213,6 +203,25 @@ class _LiveAuthServerTestCase(unittest.TestCase):
         if roles is not None:
             claims["roles"] = list(roles)
         claims.update(extra_claims or {})
+        status, _, set_cookies = self._callback(claims, {"access_token": "at"})
+        self.assertEqual(status, 302)
+        session_cookie = next(c for c in set_cookies if c.startswith("quiltor_session="))
+        _, session_value = _cookie_name_value(session_cookie)
+        return session_value
+
+    def _callback(
+        self, claims: dict[str, Any], token_answer: dict[str, Any]
+    ) -> tuple[int, dict, list[str]]:
+        """Start a login and send its callback; the token endpoint answers `token_answer`
+        next to the ID token."""
+        status, headers, _, set_cookies = self._request("GET", "/login")
+        self.assertEqual(status, 302)
+        login_state_cookie = next(c for c in set_cookies if c.startswith("quiltor_login_state="))
+        _, state_cookie_value = _cookie_name_value(login_state_cookie)
+        location = headers["Location"]
+        state = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)["state"][0]
+        self.assertEqual(state, state_cookie_value)
+
         # Cryptographic verification is covered with real signed JWTs in
         # test_auth.py and fake_issuer.py. This HTTP-route test replaces the
         # verifier at its injected boundary, so use an explicitly opaque marker
@@ -222,7 +231,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
             patch.object(
                 self.auth,
                 "exchange_code",
-                return_value={"id_token": id_token, "access_token": "at"},
+                return_value={"id_token": id_token, **token_answer},
             ),
             patch.object(self.auth, "verify_id_token", return_value=claims),
         ):
@@ -231,10 +240,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
                 f"/auth/callback?code=abc&state={state}",
                 cookies={"quiltor_login_state": state_cookie_value},
             )
-        self.assertEqual(status, 302)
-        session_cookie = next(c for c in set_cookies if c.startswith("quiltor_session="))
-        _, session_value = _cookie_name_value(session_cookie)
-        return session_value
+        return status, headers, set_cookies
 
 
 class ServerAuthRouteTests(_LiveAuthServerTestCase):
@@ -335,6 +341,98 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
         status, headers, _, _ = self._request("GET", "/auth/callback?error=access_denied")
         self.assertEqual(status, 302)
         self.assertEqual(headers["Location"], "/?authError=provider")
+
+    def _claims(self, sub: str) -> dict[str, Any]:
+        return {
+            "sub": sub,
+            "iss": self.auth.issuer,
+            "aud": self.auth.client_id,
+            "exp": time.time() + 300,
+        }
+
+    def _log_lines(self) -> io.StringIO:
+        buffer = io.StringIO()
+        StdlibStructuredLogger(stream=buffer)
+        return buffer
+
+    def _assert_signed_in(self, *sessions: str) -> None:
+        self.assertEqual(self.auth.session_count, len(sessions))
+        for number, session in enumerate(sessions):
+            status, _, _, _ = self._request(
+                "GET", "/api/whoami", cookies={"quiltor_session": session}
+            )
+            self.assertEqual(status, 200, f"session {number}")
+
+    def test_a_refused_token_answer_redirects_and_ends_no_session(self):
+        held = [self._login("user-bob"), self._login("user-alice")]
+        answers: dict[str, tuple[dict[str, Any], str]] = {
+            "access_token is null": ({"access_token": None}, "ValueError"),
+            "access_token is a number": ({"access_token": 7}, "ValueError"),
+            "access_token is 70 KiB": ({"access_token": "a" * (70 * 1024)}, "ValueError"),
+            "refresh_token is a number": ({"refresh_token": 7}, "ValueError"),
+            # float() raises OverflowError for this, which is no ValueError.
+            "expires_in is beyond a float": ({"expires_in": 10**400}, "OverflowError"),
+        }
+        for case, (answer, error_type) in answers.items():
+            with self.subTest(case):
+                log = self._log_lines()
+                status, headers, set_cookies = self._callback(self._claims("user-alice"), answer)
+                self.assertEqual(status, 302)
+                self.assertEqual(headers["Location"], "/?authError=exchange")
+                self.assertFalse([c for c in set_cookies if c.startswith("quiltor_session=")])
+                lines = [json.loads(line) for line in log.getvalue().splitlines()]
+                refusals = [
+                    line for line in lines if line["event"] == "identity.token_exchange_failed"
+                ]
+                self.assertEqual(len(refusals), 1, lines)
+                self.assertEqual(
+                    set(refusals[0]),
+                    {"timestamp", "level", "event", "error_type", "request_id"},
+                )
+                self.assertEqual(refusals[0]["error_type"], error_type)
+                self._assert_signed_in(*held)
+
+    def test_a_refused_login_of_an_account_at_its_session_limit_ends_no_session(self):
+        held = [self._login("user-alice") for _ in range(MAX_SESSIONS_PER_SUB)]
+        status, headers, _ = self._callback(self._claims("user-alice"), {"access_token": None})
+        self.assertEqual(status, 302)
+        self.assertEqual(headers["Location"], "/?authError=exchange")
+        self._assert_signed_in(*held)
+
+    def test_a_defect_in_the_session_store_is_unhandled_and_leaves_no_session(self):
+        for method in ("check_token_answer", "store_session_tokens"):
+            with self.subTest(method):
+                log = self._log_lines()
+                with patch.object(self.auth, method, side_effect=AttributeError("defect")):
+                    status, _, set_cookies = self._callback(
+                        self._claims("user-alice"), {"access_token": "at"}
+                    )
+                self.assertEqual(status, 500)
+                self.assertFalse([c for c in set_cookies if c.startswith("quiltor_session=")])
+                events = [json.loads(line)["event"] for line in log.getvalue().splitlines()]
+                self.assertIn("http.unhandled", events)
+                self.assertNotIn("identity.token_exchange_failed", events)
+                self.assertEqual(self.auth.session_count, 0)
+
+    def test_a_callback_state_that_is_not_ascii_is_refused_without_an_error_line(self):
+        cases = {
+            "the state": ("%C3%A4", "x"),
+            # A quoted octal escape is how a cookie header carries such a character.
+            "the cookie": ("x", '"\\344"'),
+            "both, equal": ("%C3%A4", '"\\344"'),
+        }
+        for case, (state, cookie) in cases.items():
+            with self.subTest(case):
+                log = self._log_lines()
+                status, headers, _, _ = self._request(
+                    "GET",
+                    f"/auth/callback?code=abc&state={state}",
+                    cookies={"quiltor_login_state": cookie},
+                )
+                self.assertEqual(status, 302)
+                self.assertEqual(headers["Location"], "/?authError=state")
+                levels = [json.loads(line)["level"] for line in log.getvalue().splitlines()]
+                self.assertNotIn("error", levels)
 
     def test_login_then_whoami_returns_the_session_identity(self):
         session_value = self._login("user-alice", email="alice@example.com", name="Alice")
@@ -946,15 +1044,10 @@ class LocalIdentityServerTest(unittest.TestCase):
 
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_serving = serve(self.httpd)
 
     def tearDown(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_serving()
         _sessions(self.application).clear()
         self.application.close()
         self.environment_patch.stop()
@@ -1004,11 +1097,12 @@ class LocalIdentityServerTest(unittest.TestCase):
     def test_icons_are_served_as_images(self):
         _assert_icons_served(self, self.port)
 
-    def test_whoami_answers_and_says_there_is_only_one_user(self):
+    def test_whoami_names_the_one_user_and_nothing_about_the_server(self):
         status, body = self._get("/api/whoami")
         self.assertEqual(status, 200)
         self.assertTrue(body["ok"])
-        self.assertFalse(body["multiUser"])
+        # Whether there are accounts at all is a capability, with one source (T-188).
+        self.assertEqual(set(body), {"ok", "sub", "email", "name"})
         self.assertEqual(body["sub"], config.LOCAL_OWNER)
 
     def test_https_public_url_forces_secure_cookie_without_trusting_forwarded_headers(self):
@@ -1291,6 +1385,57 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
         self.assertEqual(body["error"]["code"], "assistant.too_many_jobs")
         self.assertEqual(body["error"]["params"], {"limit": 3})
         self.assertTrue(body["error"]["retryable"])
+
+    def test_a_nearly_full_disk_takes_no_new_job_or_world_but_saves_go_on(self):
+        session = self._login("user-paid")
+        world_id = self._create_world(session)
+        status, body = self._job(session, world_id, "accepted")
+        self.assertEqual(status, 202, body)
+        cookies = {"quiltor_session": session}
+        path = f"/api/manuscript?world={world_id}"
+        status, headers, document, _ = self._request("GET", path, cookies=cookies)
+        self.assertEqual(status, 200)
+
+        logger = self.application.observability.logger
+        with (
+            patch.dict("os.environ", {"QUILTOR_MIN_FREE_BYTES": str(10**18)}),
+            patch.object(logger, "event", wraps=logger.event) as logged,
+        ):
+            status, body = self._job(session, world_id, "new")
+            self.assertEqual((status, body["error"]["code"]), (503, "server.storage_low"))
+            # A refusal of its own, not a disk error the system never raised (F-N2s1-14).
+            self.assertNotIn("storage.failed", [call.args[1] for call in logged.call_args_list])
+            status, body = self._job(session, world_id, "accepted")
+            self.assertEqual(status, 200, body)
+            status, _, refused, _ = self._request(
+                "POST",
+                "/api/worlds/create",
+                body={"title": "Neu", "backupUrl": ""},
+                cookies=cookies,
+            )
+            self.assertEqual(
+                (status, json.loads(refused)["error"]["code"]), (503, "server.storage_low")
+            )
+            for route, body in (
+                (f"/api/place-maps?world={world_id}", {"data": "aGFsbG8="}),
+                (f"/api/backup?world={world_id}", {"worldId": world_id, "message": "Stand"}),
+            ):
+                status, _, refused, _ = self._request("POST", route, body=body, cookies=cookies)
+                self.assertEqual(
+                    (status, json.loads(refused)["error"]["code"]),
+                    (503, "server.storage_low"),
+                    route,
+                )
+            _, _, worlds_now, _ = self._request("GET", "/api/worlds", cookies=cookies)
+            self.assertEqual(len(json.loads(worlds_now)["worlds"]), 1)
+            status, _, saved, _ = self._request(
+                "POST",
+                path,
+                body=json.loads(document),
+                headers={"If-Match": headers.get("ETag") or headers["etag"]},
+                cookies=cookies,
+            )
+            self.assertEqual(status, 200, saved)
 
     def test_a_retry_of_an_accepted_job_is_no_429_at_the_limit(self):
         session = self._login("user-paid")

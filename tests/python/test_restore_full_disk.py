@@ -24,6 +24,8 @@ from typing import Any
 
 import _isolation  # noqa: F401
 
+from tests.python.request_timeout import REQUEST_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[2]
 SMALL_DISK = "QUILTOR_TEST_SMALL_DISK"
 SIZE_MB = 24
@@ -63,7 +65,7 @@ def scenario(disk: Path, *, fill: bool = True) -> dict[str, Any]:
             method=method,
         )
         try:
-            with urllib.request.urlopen(request, timeout=60) as answer:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as answer:
                 return answer.status, json.loads(answer.read() or b"{}"), answer.headers.get("ETag")
         except urllib.error.HTTPError as error:
             return error.code, json.loads(error.read() or b"{}"), None
@@ -119,6 +121,13 @@ def scenario(disk: Path, *, fill: bool = True) -> dict[str, Any]:
         shutil.rmtree(scratch, ignore_errors=True)
 
 
+def script_environment() -> dict[str, str]:
+    """For running this file as a script, which has only the file's own folder on the path."""
+
+    paths = [str(ROOT), *filter(None, [os.environ.get("PYTHONPATH")])]
+    return {**os.environ, "PYTHONPATH": os.pathsep.join(paths)}
+
+
 class RestoreOnAFullDiskTests(unittest.TestCase):
     def test_the_old_state_survives_and_the_restore_works_once_there_is_room(self):
         if not os.environ.get(SMALL_DISK) and not Path("/proc/self/ns/user").exists():
@@ -137,6 +146,7 @@ class RestoreOnAFullDiskTests(unittest.TestCase):
                 inner = f'mount -t tmpfs -o size={SIZE_MB}m none "$1" && exec "$2" "$3" "$1"'
                 done = subprocess.run(
                     [unshare, "-rm", "sh", "-c", inner, "sh", folder, sys.executable, __file__],
+                    env=script_environment(),
                     capture_output=True,
                     text=True,
                     timeout=300,

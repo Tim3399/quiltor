@@ -46,6 +46,7 @@ async function shoot(drawer: Locator, testInfo: TestInfo, name: string) {
 }
 
 async function openAssistant(page: Page, name: string) {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, name);
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();

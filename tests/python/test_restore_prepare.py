@@ -15,6 +15,7 @@ import _isolation  # noqa: F401
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.errors import RestoreTargetChanged
 from quiltor.infrastructure.backup import SnapshotStore
+from quiltor.infrastructure.backup.snapshots import BLOB_STAGING_PREFIX
 from quiltor.infrastructure.persistence import mirror
 from quiltor.infrastructure.persistence.adapters import worlds as adapter
 from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocumentRepository
@@ -99,6 +100,31 @@ class PreparedWorldTests(RestoreCase):
         self.assertTrue(self.worlds.is_restored(self.world, "restore-1"))
         for kind, value in before.items():
             self.assertGreater(self.revisions()[kind], value)
+
+    def test_only_an_older_state_starts_the_time_of_unused_map_images_anew(self):
+        """A clean pull takes over the newer state of another device, with its times (D-803)."""
+        self.write("alt")
+        self.set_meta("last_restore_at", "2026-01-01T00:00:00+00:00")
+        entry = self.version()
+        for older_state in (False, True):
+            with self.subTest(older_state=older_state):
+                before = self.revisions()
+                self.history.restore(
+                    self.context,
+                    entry,
+                    prepare=lambda staged, before=before, older=older_state: (
+                        self.worlds.prepare_restore(
+                            staged,
+                            "alice",
+                            before,
+                            "r",
+                            self.location.database,
+                            older_state=older,
+                        )
+                    ),
+                )
+                kept = self.meta("last_restore_at") == "2026-01-01T00:00:00+00:00"
+                self.assertIs(kept, not older_state)
 
     def test_a_writer_does_not_go_on_from_a_save_before_the_restore(self):
         """The receipt of a save (T-428) travels in a version; the restored world has none."""
@@ -298,18 +324,18 @@ class BlobTests(RestoreCase):
         self.write("alt")
         order: list[str] = []
         real_fsync = os.fsync
-        real_replace = Path.replace
+        real_replace = os.replace
 
         def fsync(descriptor):
             order.append("fsync")
             return real_fsync(descriptor)
 
-        def replace(path, target):
-            if "blobs" in Path(target).parts:
+        def replace(path, target, **folders):
+            if Path(path).name.startswith(BLOB_STAGING_PREFIX):
                 order.append("name")
-            return real_replace(path, target)
+            return real_replace(path, target, **folders)
 
-        with patch("os.fsync", fsync), patch.object(Path, "replace", replace):
+        with patch("os.fsync", fsync), patch.object(os, "replace", replace):
             self.version()
         names = [i for i, what in enumerate(order) if what == "name"]
         self.assertTrue(names)

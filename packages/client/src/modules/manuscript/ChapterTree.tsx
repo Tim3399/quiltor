@@ -1,5 +1,5 @@
 import { FolderPlus } from "lucide-react";
-import { type KeyboardEvent, type ReactNode, useMemo, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useMemo, useRef, useState } from "react";
 import { Button, EmptyState, ScrollArea } from "../../design";
 import { useI18n } from "../../i18n";
 import { quiltorClient } from "../../platform";
@@ -24,6 +24,12 @@ import { wordCount } from "./wordCount";
 import type { ManuscriptChapterFilter } from "./workspaceTypes";
 import "./ChapterBinder.css";
 import "./ChapterFolderTree.css";
+
+const CHAPTER_FILTERS = [
+  ["all", "chapterFilterAll"],
+  ["in-book", "chapterFilterInBook"],
+  ["set-aside", "chapterFilterSetAside"],
+] as const;
 
 const collapsedKey = (folderId: string) => `quiltor:binder:collapsed:${folderId}`;
 
@@ -56,7 +62,7 @@ export function ChapterTree({
   chapterFilter = "all",
   onChapterFilter,
 }: ChapterTreeProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const chapterById = useMemo(
     () => new Map(manuscript.chapters.map((chapter) => [chapter.id, chapter])),
     [manuscript.chapters],
@@ -154,6 +160,20 @@ export function ChapterTree({
     items[nextIndex]?.focus();
   };
 
+  const shell = useRef<HTMLDivElement>(null);
+  // The row goes together with the menu that held the focus: it moves to the row now in its place.
+  const deleteKeepingFocus = (folderId: string, childrenId: string) => {
+    const rows = () => [
+      ...(shell.current?.querySelectorAll<HTMLElement>("[data-binder-item]") ?? []),
+    ];
+    const at = rows().findIndex((row) => row.getAttribute("aria-controls") === childrenId);
+    onStructureChange(deleteFolder(structure, folderId));
+    requestAnimationFrame(() => {
+      const left = rows();
+      (left[Math.min(at, left.length - 1)] ?? shell.current)?.focus();
+    });
+  };
+
   const renderItem = (item: ManuscriptTreeItem, depth: number): ReactNode => {
     if (item.kind === "chapter") {
       const chapter = chapterById.get(item.chapterId);
@@ -163,7 +183,13 @@ export function ChapterTree({
         return null;
       const position = numberById.get(chapter.id) ?? 0;
       const title = chapter.title || t("untitled");
-      const words = `${wordCount(chapter.body)} ${t("words")}`;
+      const count = wordCount(chapter.body);
+      const words = chapter.wordTarget
+        ? t("wordsOfTarget", {
+            words: count.toLocaleString(locale),
+            target: chapter.wordTarget.toLocaleString(locale),
+          })
+        : `${count} ${t("words")}`;
       const storyTime = chapter.storyTime?.startMomentId
         ? chapterStoryTimeLabel(chapter, timeline, timeSystem, t)
         : undefined;
@@ -226,7 +252,7 @@ export function ChapterTree({
             setFolderTitle(folder.title);
             setSelectFolderTitle(false);
           }}
-          onDelete={() => onStructureChange(deleteFolder(structure, folder.id))}
+          onDelete={() => deleteKeepingFocus(folder.id, childrenId)}
           onCommit={() => commitFolderTitle(folder.id)}
           onCancel={() => setEditingFolderId(undefined)}
           onDropIntoFolder={() => {
@@ -263,7 +289,7 @@ export function ChapterTree({
         </Button>
         {onChapterFilter && (
           <div className="binder-chapter-filter">
-            {(["all", "in-book", "set-aside"] as const).map((filter) => (
+            {CHAPTER_FILTERS.map(([filter, label]) => (
               <Button
                 key={filter}
                 appearance={chapterFilter === filter ? "primary" : "ghost"}
@@ -271,13 +297,7 @@ export function ChapterTree({
                 aria-pressed={chapterFilter === filter}
                 onClick={() => onChapterFilter(filter)}
               >
-                {t(
-                  filter === "all"
-                    ? "chapterFilterAll"
-                    : filter === "in-book"
-                      ? "chapterFilterInBook"
-                      : "chapterFilterSetAside",
-                )}
+                {t(label)}
               </Button>
             ))}
           </div>
@@ -286,7 +306,7 @@ export function ChapterTree({
       {manuscript.chapters.some((chapter) => !isChapterInBook(chapter)) && (
         <p className="binder-chapter-filter-help">{t("chapterSetAsideHelp")}</p>
       )}
-      <div className="binder-tree-shell">
+      <div ref={shell} className="binder-tree-shell" tabIndex={-1}>
         {structure.items.length ? (
           <ScrollArea
             as="ul"

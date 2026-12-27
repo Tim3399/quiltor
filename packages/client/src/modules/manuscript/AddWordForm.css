@@ -1,0 +1,22 @@
+.add-term {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-6);
+}
+
+.add-term__field {
+  min-width: 0;
+  margin: 0;
+}
+
+.add-term__input {
+  width: 100%;
+  min-width: 0;
+}
+
+.add-term__button {
+  flex: none;
+}

@@ -30,7 +30,7 @@
       ],
       "properties": {
         "multiUser": {
-          "description": "More than one identity signs in here (OIDC). For diagnostics and wording only; branch on the flags below.",
+          "description": "More than one identity signs in here (OIDC). Whether there are accounts here. The client goes by it to tell whose work a page holds; for what it offers it branches on the flags below.",
           "type": "boolean"
         },
         "signOut": {

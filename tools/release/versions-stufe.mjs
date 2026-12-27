@@ -10,11 +10,14 @@
 //   4. times PDF, DOCX, EPUB and Markdown for both worlds (stage-exports.mjs),
 //   5. runs a selection of the product specs against the proxy (PLAYWRIGHT_BASE_URL),
 //   6. walks the route and takes one picture per station (stage-rundgang.mjs),
-// and writes protocol.md and protocol.json into the output directory.
+// and writes protocol.log and protocol.json into the output directory, beside the log of every
+// app and proxy container, kept before the container is removed.
 //
 // Nothing is pulled and nothing is pushed. Containers, network and volume carry the prefix
-// `t364-` and are removed at the end, also after a failure. The image `quiltor:t364-vorlauf`
-// stays until --remove-image says otherwise, so a repeat run can use --skip-build.
+// `t364-` and are removed at the end, also after a failure. A second run beside another one
+// takes its own --prefix (`t364-` and more, for example `t364-b-`) and --port-base; its image
+// carries that prefix too. The image `quiltor:<prefix>vorlauf` stays until --remove-image says
+// otherwise, so a repeat run can use --skip-build.
 //
 // The hosted mode here has a local identity: no OIDC issuer, which the product allows. What
 // the stage proves is the hosted transport -- public URL, origin check, proxy compression,
@@ -28,14 +31,10 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { resolveKbRoot } from "../../team/hooks/kb-root.mjs";
+import { stageNames } from "./stage-names.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, "..", "..");
-const KB = resolveKbRoot({
-  projectDir: root,
-  config: JSON.parse(readFileSync(join(root, "team", "team.config.json"), "utf8")),
-}).path;
-
 const { values } = parseArgs({
   options: {
     sha: { type: "string", default: "HEAD" },
@@ -47,21 +46,24 @@ const { values } = parseArgs({
     "skip-rundgang": { type: "boolean", default: false },
     "skip-exports": { type: "boolean", default: false },
     "remove-image": { type: "boolean", default: false },
+    prefix: { type: "string", default: "t364-" },
     "port-base": { type: "string", default: "18480" },
-    image: { type: "string", default: "quiltor:t364-vorlauf" },
+    image: { type: "string" },
     "rundgang-dir": { type: "string" },
   },
 });
 
-const IMAGE = values.image;
+// First of all, so that a wrong prefix stops the run before anything is made or removed.
+const names = stageNames(values.prefix);
+const { app: APP, proxy: PROXY, network: NETWORK, volume: VOLUME } = names;
+const IMAGE = values.image ?? names.image;
+const KB = resolveKbRoot({
+  projectDir: root,
+  config: JSON.parse(readFileSync(join(root, "team", "team.config.json"), "utf8")),
+}).path;
 // The local identity of the hosted container: a 64-character hex token, new for every run and
 // never written to the protocol. The scripts send it as a bearer token.
 const STAGE_TOKEN = randomBytes(32).toString("hex");
-const PREFIX = "t364-";
-const NETWORK = `${PREFIX}net`;
-const VOLUME = `${PREFIX}data`;
-const APP = `${PREFIX}app`;
-const PROXY = `${PREFIX}proxy`;
 const SPECS = [
   "editor-session-state",
   "save-error-id",
@@ -224,8 +226,32 @@ function cleanup() {
   docker("volume", "rm", "-f", VOLUME);
 }
 
-async function hostBehind(proxyName, proxyPort, body) {
+/** The logs of both containers, kept in the output directory; the entry names their files. */
+function keepLogs(proxyName, entry) {
+  entry.logs = {};
+  for (const [part, container] of [
+    ["app", APP],
+    ["proxy", PROXY],
+  ]) {
+    const file = `${proxyName}-${part}.log`;
+    const { stdout, stderr } = docker("logs", container);
+    writeFileSync(join(outDir, file), stdout + stderr);
+    entry.logs[part] = file;
+  }
+}
+
+/** Host the image behind one proxy for `body`. Whatever fails on the way, the logs are kept. */
+async function hostBehind(proxyName, proxyPort, entry, body) {
   cleanup();
+  try {
+    await body(await startBehind(proxyName, proxyPort));
+  } finally {
+    keepLogs(proxyName, entry);
+    cleanup();
+  }
+}
+
+async function startBehind(proxyName, proxyPort) {
   const publicUrl = `http://127.0.0.1:${proxyPort}`;
   const checks = [
     docker("network", "create", NETWORK),
@@ -237,6 +263,10 @@ async function hostBehind(proxyName, proxyPort, body) {
       APP,
       "--network",
       NETWORK,
+      // The proxy configurations in tests/proxy name the app by this alias. It counts inside
+      // the run's own network only, so it needs no prefix.
+      "--network-alias",
+      "app",
       "--security-opt",
       `seccomp=${join(root, "distribution/containers/seccomp-chromium.json")}`,
       "-e",
@@ -276,25 +306,13 @@ async function hostBehind(proxyName, proxyPort, body) {
     ...proxyArgs,
   );
   if (proxy.status !== 0) throw new Error(`proxy start failed: ${proxy.stderr}`);
-  try {
-    await waitUntil(
-      "Quiltor behind the proxy",
-      async () => (await fetch(`${publicUrl}/api/version`)).ok,
-      90,
-    );
-    log(`${proxyName}: Quiltor reachable at ${publicUrl}`);
-    return await body(publicUrl);
-  } finally {
-    writeFileSync(
-      join(outDir, `${proxyName}-app.log`),
-      docker("logs", APP).stdout + docker("logs", APP).stderr,
-    );
-    writeFileSync(
-      join(outDir, `${proxyName}-proxy.log`),
-      docker("logs", PROXY).stdout + docker("logs", PROXY).stderr,
-    );
-    cleanup();
-  }
+  await waitUntil(
+    "Quiltor behind the proxy",
+    async () => (await fetch(`${publicUrl}/api/version`)).ok,
+    90,
+  );
+  log(`${proxyName}: Quiltor reachable at ${publicUrl}`);
+  return publicUrl;
 }
 
 function runNode(label, args, env = {}, logFile) {
@@ -337,7 +355,7 @@ try {
     const proxyPort = port + 1 + index;
     const entry = {};
     protocol.proxies[proxyName] = entry;
-    await hostBehind(proxyName, proxyPort, async (publicUrl) => {
+    await hostBehind(proxyName, proxyPort, entry, async (publicUrl) => {
       if (!values["skip-exports"]) {
         const result = await runNode(
           "exports",
