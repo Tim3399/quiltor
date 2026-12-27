@@ -993,10 +993,11 @@ class SnapshotStore:
         self._log_left_out(ctx, left_out)
         try:
             self._append_label(ctx, entry["id"], kind)
-        except OSError as error:
+        except (BackupContractError, OSError) as error:
             # The snapshot exists once its index line is written. A missing label only
             # words the display, which then falls back to the stored name; a 500 here
             # would make a retry say "already backed up" and skip the upload (T-165).
+            # A link in place of the label file is refused and counts the same (T-651).
             if self._structured_logger is not None:
                 self._structured_logger.event(
                     "warning", "backup.label_failed", error_type=type(error).__name__
