@@ -16,6 +16,22 @@ _FORMAT = 1
 _MAX_BYTES = 64 * 1024
 
 
+class UnreadableSyncState(Exception):
+    """A synchronization state, named by its file, that cannot be read."""
+
+
+def _named_versions(state: dict[str, object]) -> set[str]:
+    named = [state.get("baseSnapshotId")]
+    for key, fields in (
+        ("pending", ("snapshotId",)),
+        ("pendingPull", ("snapshotId", "safetySnapshotId")),
+    ):
+        record = state.get(key)
+        if isinstance(record, dict):
+            named += [record.get(field) for field in fields]
+    return {value for value in named if isinstance(value, str) and value}
+
+
 class JsonSyncStateStore:
     def __init__(self, root: Path | Callable[[], Path]) -> None:
         self._root = root
@@ -86,6 +102,31 @@ class JsonSyncStateStore:
                     found.append((endpoint, account_id, state))
         return found
 
+    def referenced_versions(self, world_id: str) -> set[str]:
+        """The versions any synchronization state of the world still needs (T-233 R5), of
+        whatever format. A state that cannot be read does not say whose it is, so it raises
+        `UnreadableSyncState` for every world."""
+        root = self.root
+        try:
+            names = os.listdir(root)
+        except FileNotFoundError:
+            return set()
+        except OSError as error:
+            raise UnreadableSyncState(root.name) from error
+        found: set[str] = set()
+        for name in sorted(names):
+            if not name.endswith(".json"):
+                continue
+            try:
+                document = json.loads((root / name).read_bytes())
+                if not isinstance(document, dict) or not isinstance(document["state"], dict):
+                    raise UnreadableSyncState(name)
+                if document["worldId"] == world_id:
+                    found.update(_named_versions(document["state"]))
+            except (OSError, ValueError, KeyError, RecursionError) as error:
+                raise UnreadableSyncState(name) from error
+        return found
+
     def save(self, world_id: str, endpoint: str, account_id: str, state: SavedSync) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         target = self._path(world_id, endpoint, account_id)
@@ -123,4 +164,4 @@ class JsonSyncStateStore:
             staged.unlink(missing_ok=True)
 
 
-__all__ = ["JsonSyncStateStore"]
+__all__ = ["JsonSyncStateStore", "UnreadableSyncState"]

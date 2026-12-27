@@ -663,11 +663,15 @@ class SnapshotStore:
 
     def _labels(self, ctx: HistoryContext) -> dict[str, SnapshotKind]:
         """Kinds by snapshot id. The file only words the display, so a line that is
-        torn, unknown or oversized is skipped rather than failing the history."""
+        torn, unknown or oversized is skipped rather than failing the history.
+
+        "periodic" permits thinning out, so it is the answer only where no line says anything
+        else: a kind this build does not know keeps the version (T-233 R2)."""
         path = self._labels_path(ctx)
         if not path.exists():
             return {}
         found: dict[str, SnapshotKind] = {}
+        kept: set[str] = set()
         for line in path.read_bytes().splitlines():
             if not line.strip() or len(line) > _MAX_LABEL_LINE_BYTES:
                 continue
@@ -678,8 +682,14 @@ class SnapshotStore:
             if not isinstance(parsed, dict):
                 continue
             snapshot_id, kind = parsed.get("id"), parsed.get("kind")
-            if isinstance(snapshot_id, str) and isinstance(kind, str) and kind in SNAPSHOT_KINDS:
-                found[snapshot_id] = cast(SnapshotKind, kind)
+            if isinstance(snapshot_id, str) and isinstance(kind, str):
+                if kind != "periodic":
+                    kept.add(snapshot_id)
+                if kind in SNAPSHOT_KINDS:
+                    found[snapshot_id] = cast(SnapshotKind, kind)
+        for snapshot_id in kept:
+            if found.get(snapshot_id) == "periodic":
+                del found[snapshot_id]
         return found
 
     def _transfer_status_path(self, ctx: BackupContext) -> Path:
@@ -692,11 +702,22 @@ class SnapshotStore:
         return hashlib.sha256(endpoint.encode("utf-8")).hexdigest()
 
     def _transfer_records(self, ctx: BackupContext) -> dict[str, dict[str, str]]:
+        """What was sent where; nothing where the record is missing or cannot be read."""
         try:
-            path = self._transfer_status_path(ctx)
+            return self._read_transfer_records(ctx) or {}
+        except (BackupContractError, OSError, UnicodeError, ValueError):
+            return {}
+
+    def _read_transfer_records(self, ctx: BackupContext) -> dict[str, dict[str, str]] | None:
+        """{} without a record, None for one that is not as written; raises where it cannot
+        be read."""
+        path = self._transfer_status_path(ctx)
+        try:
+            if not path.exists():
+                return {}
             payload = path.read_bytes()
             if len(payload) > _MAX_TRANSFER_STATUS_BYTES:
-                return {}
+                return None
             value = strict_json_loads(payload, maximum_bytes=_MAX_TRANSFER_STATUS_BYTES)
             if (
                 not isinstance(value, dict)
@@ -706,7 +727,7 @@ class SnapshotStore:
                 or not isinstance(value["transfers"], dict)
                 or len(value["transfers"]) > _MAX_TRANSFER_ENDPOINTS
             ):
-                return {}
+                return None
             records: dict[str, dict[str, str]] = {}
             for endpoint_hash, record in value["transfers"].items():
                 if (
@@ -715,7 +736,7 @@ class SnapshotStore:
                     or not isinstance(record, dict)
                     or set(record) != {"lastSuccessfulTransfer", "transferredSnapshotId"}
                 ):
-                    return {}
+                    return None
                 transferred_at = record["lastSuccessfulTransfer"]
                 snapshot_id = record["transferredSnapshotId"]
                 if (
@@ -725,14 +746,14 @@ class SnapshotStore:
                     or not isinstance(snapshot_id, str)
                     or DIGEST_RE.fullmatch(snapshot_id) is None
                 ):
-                    return {}
+                    return None
                 parsed = datetime.fromisoformat(transferred_at.removesuffix("Z") + "+00:00")
                 if parsed.tzinfo is None:
-                    return {}
+                    return None
                 records[endpoint_hash] = record
             return records
-        except (BackupContractError, OSError, UnicodeError, ValueError):
-            return {}
+        except (BackupContractError, UnicodeError, ValueError):
+            return None
 
     def _transfer_status(self, ctx: BackupContext) -> dict[str, str] | None:
         if not isinstance(ctx.endpoint_url, str) or not ctx.endpoint_url:
@@ -876,6 +897,25 @@ class SnapshotStore:
             os.fsync(index.fileno())
 
     # ----------------------------------------------------------------- thinning
+
+    def automatic_versions(
+        self, ctx: BackupContext
+    ) -> tuple[list[SnapshotManifest], frozenset[str]] | None:
+        """The versions that may be thinned out, oldest first, and those of them that must stay
+        for this world's own sake (T-233 R5); the sync states name more. None where the labels
+        or the record of transfers cannot be read: then nothing here is thinned out."""
+        try:
+            labels = self._labels(ctx)
+            transfers = self._read_transfer_records(ctx)
+        except (OSError, BackupContractError):
+            return None
+        if transfers is None:
+            return None
+        entries = self.entries(ctx)
+        protected = {record["transferredSnapshotId"] for record in transfers.values()}
+        protected.update(entry["id"] for entry in entries[-1:])
+        periodic = [entry for entry in entries if labels.get(entry["id"]) == "periodic"]
+        return periodic, frozenset(protected)
 
     def history_stamp(self, ctx: HistoryContext) -> str:
         """Changes when the index or the labels do: what a plan to thin out was made of."""
@@ -1154,7 +1194,16 @@ class SnapshotStore:
         previous_entry = earlier[-1] if earlier else None
         changes = self._changes(current, self._manifest_of(previous_entry))
         log: list[str] = []
-        if not changes:
+        # A protecting write that finds only an automatic version keeps that one, or, with a
+        # typed name, writes the same content again under it (T-233 R7).
+        again = False
+        unchanged = not changes and previous_entry is not None and kind != "periodic"
+        if unchanged and self._is_periodic(ctx, previous_entry["id"]):
+            again = kind == "manual" and bool(message)
+            if not again:
+                keeps: SnapshotKind = "automatic" if kind == "manual" else kind
+                self._append_label(ctx, previous_entry["id"], keeps)
+        if not changes and not again:
             warning = None
             if push:
                 if previous_entry is None:
@@ -1227,6 +1276,12 @@ class SnapshotStore:
         if push and warning is not None:
             result["warnings"] = [warning]
         return result
+
+    def _is_periodic(self, ctx: BackupContext, snapshot_id: str) -> bool:
+        try:
+            return self._labels(ctx).get(snapshot_id) == "periodic"
+        except OSError:
+            return False  # nothing is thinned out while the labels cannot be read
 
     def _log_left_out(self, ctx: BackupContext, left_out: list[tuple[str, str]]) -> None:
         """One line per folder and reason; no file name, which is the author's."""
