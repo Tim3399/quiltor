@@ -52,21 +52,27 @@ export type AssistantProposal =
         profile?: Profile;
         aliases?: FigureNode["aliases"];
       };
-      /** Not from the server: the author adds it to this element instead (D-838). `read` is what
-       * the AI had written, so what differs from it is the author's. */
-      into?: { id: string; read: Partial<Pick<FigureNode, "label" | "sub">> };
+      /** Not from the server: the author adds it to this element instead (D-838). */
+      into?: { id: string };
+      /** Not from the server: the texts of the author's the author chose to replace. */
+      replace?: string[];
+      /** Only in the editor's draft: the other names as typed. */
+      aliasText?: string;
     }
   | {
       kind: "update_element";
       elementId: string;
       patch: Partial<Pick<FigureNode, "name" | "label" | "sub" | "profile" | "aliases">>;
+      replace?: string[];
+      aliasText?: string;
     }
   | {
       kind: "create_timeline_moment";
       tempId: string;
       moment: Partial<Pick<TimelineMoment, "title" | "date" | "note">>;
       /** As for an element. */
-      into?: { id: string; read: Partial<Pick<TimelineMoment, "date" | "note">> };
+      into?: { id: string };
+      replace?: string[];
     }
   | {
       kind: "create_relationship";
@@ -96,6 +102,7 @@ export type AssistantProposal =
         /** @deprecated Accepted only for v1 assistant responses. */
         style?: FigureEdge["style"];
       };
+      replace?: string[];
     }
   | { kind: "mark_deceased"; elementId: string; momentId: string }
   | { kind: "set_presence"; elementId: string; placeId: string; momentId?: string }
