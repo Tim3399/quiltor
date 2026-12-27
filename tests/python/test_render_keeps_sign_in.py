@@ -126,7 +126,9 @@ class RenderKeepsTheWindowSignedInTests(_DesktopServer):
         self.assertEqual(render_jar.ages, [self.identity.render_tokens.ttl_seconds])
         self.render_with(lambda _url: b"%PDF-1.7 stand-in")
         status, _, content = self.ask("POST", "/api/book.pdf", render_jar, {"worldId": world})
-        self.assertEqual((status, json.loads(content)["error"]["code"]), (403, "auth.forbidden"))
+        self.assertEqual(
+            (status, json.loads(content)["error"]["code"]), (403, "auth.render_session")
+        )
         # Nor on the one POST it may make.
         status, _, _ = self.ask("POST", "/api/worlds/open", render_jar, {"id": world})
         self.assertEqual(status, 200)

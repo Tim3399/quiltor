@@ -1,4 +1,5 @@
-import { within } from "./boundedWait";
+import { limitWaiting } from "../../platform";
+import { untilAborted } from "./boundedWait";
 
 /**
  * How long a request waits for the last changes to be saved (T-585, N11). Under the 60 s after which
@@ -14,10 +15,20 @@ export class SaveStuck extends Error {
   }
 }
 
-const STUCK = Symbol("stuck");
-
-/** Waits for `save`, but neither beyond SAVE_LIMIT_MS nor beyond an abort. */
+/**
+ * Waits for `save`, but neither beyond SAVE_LIMIT_MS nor beyond an abort. The limit stands still
+ * while this window makes a PDF: the save is waiting for the export then (T-555).
+ */
 export async function onceSaved(save: () => Promise<void>, signal: AbortSignal): Promise<void> {
-  const saved = await within<unknown>(save, SAVE_LIMIT_MS, STUCK, signal);
-  if (saved === STUCK) throw new SaveStuck();
+  if (signal.aborted) throw signal.reason;
+  const given = new AbortController();
+  const leave = () => given.abort(signal.reason);
+  signal.addEventListener("abort", leave, { once: true });
+  const stop = limitWaiting(SAVE_LIMIT_MS, () => given.abort(new SaveStuck()));
+  try {
+    await untilAborted(save, given.signal);
+  } finally {
+    stop();
+    signal.removeEventListener("abort", leave);
+  }
 }

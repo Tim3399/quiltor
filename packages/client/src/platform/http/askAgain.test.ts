@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
+import { limitWaiting, whileExporting } from "../exportClock";
 import { fetchOrFail } from "./request";
 
 type Gateway = ReturnType<typeof createHttpApplicationGateway>;
@@ -18,7 +19,7 @@ function answer(status: number, body: unknown): Response {
   });
 }
 
-const forbidden = () => answer(403, { error: { code: "auth.forbidden" } });
+const forbidden = () => answer(403, { error: { code: "auth.render_session" } });
 
 /** An export that runs until `end` is called, and every other path answered by `other`. */
 function serve(other: () => Response | Promise<Response>) {
@@ -100,13 +101,17 @@ describe("a call refused while this window makes a PDF", () => {
     await expect(result).resolves.toMatchObject({ kind });
   });
 
-  it("is not asked again for a sync, whose refusal may be the backup server's", async () => {
-    const { end, fetched, gateway } = serve(forbidden);
+  it("asks a sync again that the print page's session refused", async () => {
+    let refused = true;
+    const { end, gateway } = serve(() => (refused ? forbidden() : answer(200, { ok: true })));
     const book = gateway.documents.renderBookPdf();
-    expect((await fetchOrFail("/api/sync", { method: "POST" })).status).toBe(403);
-    expect(fetched).toHaveBeenCalledTimes(2);
+    const sync = fetchOrFail("/api/sync", { method: "POST" });
+    await vi.advanceTimersByTimeAsync(3000);
+    refused = false;
     end();
     await book;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect((await sync).status).toBe(200);
   });
 
   it("is asked again until the export has its answer", async () => {
@@ -142,9 +147,9 @@ describe("a call refused while this window makes a PDF", () => {
     expect(fetched).toHaveBeenCalledTimes(1);
   });
 
-  it("is not asked again for another refusal, nor is the export itself", async () => {
+  it("is not asked again for another refusal, such as one a backup server passed on", async () => {
     const { end, fetched, gateway } = serve(() =>
-      answer(403, { error: { code: "request.forbidden" } }),
+      answer(403, { error: { code: "auth.forbidden" } }),
     );
     const book = gateway.documents.renderBookPdf();
     expect((await fetchOrFail("/api/state")).status).toBe(403);
@@ -181,5 +186,26 @@ describe("a call refused while this window makes a PDF", () => {
     await vi.advanceTimersByTimeAsync(2000);
     await expect(reply).resolves.toMatchObject({ message: "Fertig." });
     expect(waits).not.toContain("unreachable");
+  });
+});
+
+describe("a limit on the time waited for the server", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("that runs when an export begins goes on with the rest once it has ended", async () => {
+    const expire = vi.fn();
+    const stop = limitWaiting(60_000, expire);
+    await vi.advanceTimersByTimeAsync(40_000);
+    let end = () => {};
+    const exported = whileExporting(() => new Promise<void>((resolve) => (end = resolve)));
+    await vi.advanceTimersByTimeAsync(30_000);
+    end();
+    await exported;
+    await vi.advanceTimersByTimeAsync(19_999);
+    expect(expire).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(expire).toHaveBeenCalled();
+    stop();
   });
 });

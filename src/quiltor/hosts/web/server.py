@@ -1155,7 +1155,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """Answer 403 where a render session names another world than the one it renders."""
         if self._render_world is None or world_id == self._render_world:
             return False
-        self.send_api_error(403, error_code="auth.forbidden", retryable=False)
+        self.send_api_error(403, error_code="auth.render_session", retryable=False)
         return True
 
     def _resolve_world_or_respond(self, session, world_id: str) -> WebWorldContext | None:
@@ -1651,7 +1651,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         if self._render_world is not None and not api_routes.render_may(table, path):
             self._discard_unread_body()
-            return self.send_api_error(403, error_code="auth.forbidden", retryable=False)
+            return self.send_api_error(403, error_code="auth.render_session", retryable=False)
 
         httpd = cast(Server, self.server)
         saving = table is api_routes.SAVE

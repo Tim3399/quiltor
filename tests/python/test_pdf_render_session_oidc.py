@@ -158,7 +158,7 @@ class RenderSessionUnderOidcTests(HostedHarness):
         ):
             with self.subTest(method=method, path=path):
                 status, document = ask(method, path, body)
-                self.assertEqual((status, document["error"]["code"]), (403, "auth.forbidden"))
+                self.assertEqual((status, document["error"]["code"]), (403, "auth.render_session"))
         listed = self.json_request("GET", "/api/worlds", cookies=owner)[1]["worlds"]
         self.assertEqual({entry["id"] for entry in listed}, {world, other})
         trash = self.json_request("GET", "/api/worlds/trash", cookies=owner)[1]
