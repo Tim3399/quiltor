@@ -1,4 +1,5 @@
 import type { WorldInfo } from "../../modules/story-world";
+import { newRandomId } from "../../shared/pageLocks";
 import type { SaveMark, VersionedDocument, VersionedDocumentGateway } from "../application";
 import { ApplicationGatewayError, SAVE_TIMEOUT_CODE } from "../application";
 import { type DecodedDocumentV1, DOCUMENT_MEDIA_TYPE_V1 } from "../contracts/v1/documentEnvelope";
