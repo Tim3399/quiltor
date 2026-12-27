@@ -178,7 +178,7 @@ describe("FigureInspector panels", () => {
             activeMomentId={null}
             onState={vi.fn()}
             onRequestDelete={vi.fn()}
-          onOpenEdge={onOpenEdge}
+            onOpenEdge={onOpenEdge}
           />
         </I18nProvider>,
       );
