@@ -1,6 +1,6 @@
 import { ArrowLeftRight, Link2 } from "lucide-react";
 import type { ReactNode, Ref } from "react";
-import { Button, Checkbox, ScrollArea, TextField } from "../../design";
+import { Button, Checkbox, ScrollArea, TextField, Tooltip } from "../../design";
 import type { GraphEdgeColor } from "./edgeColor";
 import type { GraphEdgeLineStyle } from "./edgeLineStyle";
 import { GraphEdgeColorSelect } from "./GraphEdgeColorSelect";
@@ -43,6 +43,7 @@ export type GraphEdgeInspectorProps = {
    * button that leads to the edge. It hands over itself, so that the focus can come back.
    */
   onOpen?: (entry: HTMLButtonElement) => void;
+  /** What the button does: its hint, and the second half of its name. */
   openLabel?: string;
   /** Set where the editor is the edge's own panel: the panel can then take the focus. */
   panelRef?: Ref<HTMLElement>;
@@ -89,16 +90,23 @@ export function GraphEdgeInspector({
       <header className="graph-edge-inspector__heading">
         <strong>{labels.title}</strong>
         {onOpen ? (
-          <Button
-            className="graph-edge-inspector__open"
-            size="compact"
-            icon={<Link2 />}
-            title={openLabel}
-            disabled={disabled}
-            onClick={(event) => onOpen(event.currentTarget)}
-          >
-            {endpoints}
-          </Button>
+          <Tooltip content={openLabel}>
+            {(trigger) => (
+              <Button
+                {...trigger}
+                // The name says it already; as a description it would be read twice.
+                aria-describedby={undefined}
+                aria-label={openLabel ? `${endpoints}, ${openLabel}` : undefined}
+                className="graph-edge-inspector__open"
+                size="compact"
+                icon={<Link2 />}
+                disabled={disabled}
+                onClick={(event) => onOpen(event.currentTarget)}
+              >
+                {endpoints}
+              </Button>
+            )}
+          </Tooltip>
         ) : (
           <span className="graph-edge-inspector__endpoints">{endpoints}</span>
         )}
