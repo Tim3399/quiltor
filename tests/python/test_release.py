@@ -2101,6 +2101,24 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "missing shard evidence",
             ),
             (
+                "the design suite left out whatever the plan says",
+                'if [ "$DESIGN_ON_EVERY_SYSTEM" = false ]; then',
+                "if true; then",
+                "missing shard evidence",
+            ),
+            (
+                "the design suite left out without a word",
+                '              echo "- $left_out" >> "$GITHUB_STEP_SUMMARY"\n',
+                "",
+                "missing shard evidence",
+            ),
+            (
+                "a second way to a zero without a run",
+                "          design_status=1\n",
+                "          design_status=1\n          design_status=0\n",
+                "leave the design suite out only where the plan says so",
+            ),
+            (
                 "discarded design status",
                 "design_status=$?\n",
                 "design_status=0\n",
@@ -2207,6 +2225,28 @@ class WorkflowBoundaryTests(unittest.TestCase):
         # The reason for format(): GitHub coerces a missing input to equal false.
         self.assertTrue(evaluate_github_expression("inputs.full_matrix == false", {}))
 
+    def test_the_design_suite_runs_on_every_system_unless_a_manual_run_leaves_it_out(self):
+        """T-559: evaluated as GitHub does, with the defaults each trigger declares."""
+        plan = workflow_contract._job_body(TEST_WORKFLOW.read_text(encoding="utf-8"), "plan")
+        decision = re.search(r"DESIGN_ON_EVERY_SYSTEM: \$\{\{ (.+) \}\}", plan)
+        assert decision is not None, "the plan job has no DESIGN_ON_EVERY_SYSTEM expression"
+        for name, event, ref, asked, expected in (
+            ("a manual run, default", "workflow_dispatch", "refs/heads/x", False, False),
+            ("a manual run that asks", "workflow_dispatch", "refs/heads/x", True, True),
+            ("the release's push to main", "push", "refs/heads/main", True, True),
+            ("a push to main never leaves it out", "push", "refs/heads/main", False, True),
+            ("a release dry run", "workflow_dispatch", "refs/heads/x", True, True),
+            ("the input is missing", "workflow_dispatch", "refs/heads/x", None, True),
+        ):
+            with self.subTest(name=name):
+                context = {
+                    "github.event_name": event,
+                    "github.ref": ref,
+                    "inputs.design_on_every_system": asked,
+                }
+                value = evaluate_github_expression(decision.group(1), context)
+                self.assertIs(_github_truthy(value), expected)
+
     def test_push_to_main_always_runs_the_full_matrix(self):
         sources = workflow_contract._workflow_sources()
         workflow_contract.validate_full_matrix_switch(sources)
@@ -2234,6 +2274,24 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "a missing input counts as false",
                 "format('{0}', inputs.full_matrix) != 'false'",
                 "inputs.full_matrix != false",
+                "plan job is missing its matrix decision",
+            ),
+            (
+                "a manual run with the design suite everywhere by default",
+                'as a release does"\n        type: boolean\n        default: false',
+                'as a release does"\n        type: boolean\n        default: true',
+                "workflow_dispatch must declare the boolean input design_on_every_system",
+            ),
+            (
+                "a caller without the design suite by default",
+                'leave it out only on purpose"\n        type: boolean\n        default: true',
+                'leave it out only on purpose"\n        type: boolean\n        default: false',
+                "workflow_call must declare the boolean input design_on_every_system",
+            ),
+            (
+                "a missing design input counts as false",
+                "format('{0}', inputs.design_on_every_system) != 'false'",
+                "inputs.design_on_every_system != false",
                 "plan job is missing its matrix decision",
             ),
             (
@@ -4091,7 +4149,11 @@ def run_gate_script(workflow, values):
 def gate_values(full_matrix, selected=None, results=None):
     """Gate inputs: every job green and selected as the given mode selects it, with overrides."""
 
-    values = {"PLAN_RESULT": "success", "FULL_MATRIX": full_matrix}
+    values = {
+        "PLAN_RESULT": "success",
+        "FULL_MATRIX": full_matrix,
+        "DESIGN_ON_EVERY_SYSTEM": "true",
+    }
     # Full mode selects everything but the smoke test; reduced mode swaps the full
     # cross-platform matrix for it.
     if full_matrix == "true":
@@ -4273,15 +4335,23 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
             ),
             (
                 "full-success without the full-mode test",
-                '          if [ "$FULL_MATRIX" = "true" ]; then\n            verdict=full-success\n',
+                '          if [ "$FULL_MATRIX" = "true" ] && [ "$DESIGN_ON_EVERY_SYSTEM" = "true" ]; '
+                "then\n            verdict=full-success\n",
                 "          if true; then\n            verdict=full-success\n",
+                "must end with the verdict",
+            ),
+            (
+                "full-success without the design suite on every system",
+                '          if [ "$FULL_MATRIX" = "true" ] && [ "$DESIGN_ON_EVERY_SYSTEM" = "true" ]; '
+                "then\n",
+                '          if [ "$FULL_MATRIX" = "true" ]; then\n',
                 "must end with the verdict",
             ),
             (
                 "the verdict written before the status test",
                 '          if [ "$status" -ne 0 ]; then\n            exit 1\n          fi\n'
-                '          if [ "$FULL_MATRIX" = "true" ]; then\n',
-                '          if [ "$FULL_MATRIX" = "true" ]; then\n',
+                '          if [ "$FULL_MATRIX" = "true" ] &&',
+                '          if [ "$FULL_MATRIX" = "true" ] &&',
                 "must end with the verdict",
             ),
             (
@@ -4311,6 +4381,13 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         code, output, written = run_gate_script(self.workflow, gate_values("true"))
         self.assertEqual(code, 0, output)
         self.assertEqual(written, "verdict=full-success\n")
+
+        # Without the design suite on every system a full matrix is no release evidence (T-559).
+        for chosen in ("false", ""):
+            values = {**gate_values("true"), "DESIGN_ON_EVERY_SYSTEM": chosen}
+            code, output, written = run_gate_script(self.workflow, values)
+            self.assertEqual(code, 0, output)
+            self.assertEqual(written, "verdict=full-matrix-design-on-linux-only\n")
 
         values = gate_values("true", selected={"cross-platform-native": "false"}, results={})
         code, output, written = run_gate_script(self.workflow, values)
@@ -4659,6 +4736,14 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "full_matrix: true",
             ),
             (
+                "a release without the design suite on every system",
+                w.validate_release_calls_full_matrix,
+                BUILD_WORKFLOW,
+                "      design_on_every_system: true\n",
+                "",
+                "design_on_every_system: true",
+            ),
+            (
                 "tests hang on release-context",
                 w.validate_release_calls_full_matrix,
                 BUILD_WORKFLOW,
@@ -4688,16 +4773,16 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "secrets handed to the tests",
                 w.validate_tests_call_permissions,
                 BUILD_WORKFLOW,
-                "      full_matrix: true\n    permissions:\n",
-                "      full_matrix: true\n    secrets: inherit\n    permissions:\n",
+                "      design_on_every_system: true\n    permissions:\n",
+                "      design_on_every_system: true\n    secrets: inherit\n    permissions:\n",
                 "no secrets",
             ),
             (
                 "tests with write permission",
                 w.validate_tests_call_permissions,
                 BUILD_WORKFLOW,
-                "      full_matrix: true\n    permissions:\n      contents: read\n",
-                "      full_matrix: true\n    permissions:\n      contents: write\n",
+                "      design_on_every_system: true\n    permissions:\n      contents: read\n",
+                "      design_on_every_system: true\n    permissions:\n      contents: write\n",
                 "exactly permissions: contents: read",
             ),
             # C-6

@@ -258,6 +258,23 @@ types to numbers, so a missing input (`null`) _equals_ `false`, and the plain
 `inputs.full_matrix != false` would reduce the matrix exactly when the input has gone missing.
 `format('{0}', null)` is `''`, which is not `'false'`.
 
+**The design suite on Windows and macOS** is a second switch, `design_on_every_system` (T-559,
+the user's decision of 2026-12-16: Linux only, except on a merge into main and a release). On Linux the
+suite always runs.
+
+| Run                                       | Design suite on Windows and macOS |
+| ----------------------------------------- | --------------------------------- |
+| push to main, `release.yml` (dry run too) | runs; the call passes `true`      |
+| manual run of Test                        | left out, unless the input is set |
+| pull request                              | no Windows or macOS matrix at all |
+
+Left out, each slot says so in its log and in the run's summary, and the verdict is
+`full-matrix-design-on-linux-only`, never `full-success`: such a run is no release evidence. The
+planner assigns the product suite first and the design suite onto what is left, so the slots stay
+even without it: `test-shards.mjs plan` on the suites of v3.27.0 gives 3.1 minutes of product and
+unit tests on every Windows slot and 7.6 on every macOS slot, with 1.2 and 3.4 minutes of design
+tests on top when they run.
+
 No job but `plan` reads `github.event_name`. `workflow_contract.py` checks both inputs (boolean,
 default true), the expression and that rule. `test_release.py` evaluates the expression from
 test.yml with GitHub's comparison rules for these cases:
@@ -700,9 +717,9 @@ red when any filtered job does, not only a browser slot.
 
 `browser-e2e` also carries the workflow's verdict. In full mode it additionally requires every
 filtered job to be selected except the reduced-only smoke test (`REDUCED_ONLY`), and writes
-`verdict=full-success` only after that; `workflow_call.outputs.verdict` points at it, with
+`verdict=full-success` only after that and only with the design suite on every system; `workflow_call.outputs.verdict` points at it, with
 `permissions: {}`. A push to main no longer starts this workflow: `release.yml` calls it with
-`full_matrix: true`, so the check is reported as `Full test matrix / browser-e2e` there and as
+`full_matrix: true` and `design_on_every_system: true`, so the check is reported as `Full test matrix / browser-e2e` there and as
 `browser-e2e` on a pull request. Only pull requests cancel superseded runs; every other run has a
 group of its own (before, 13 of the last 60 main pushes were cancelled by a newer push). The
 release now runs the full matrix once, beside its own gate, instead of twice at the same time.
@@ -824,7 +841,8 @@ Steps, per value and system (needs the user's approval for every push):
 
 1. On a throw-away branch, change the one setting in the `env:` block of `test.yml`. Change one
    system at a time, so a red run points at it.
-2. Push and start `Test` (`workflow_dispatch` with `full_matrix: true` for Windows and macOS).
+2. Push and start `Test` (`workflow_dispatch` with `full_matrix: true` for Windows and macOS, and
+   with `design_on_every_system: true`, or the design suite is not measured there).
 3. Repeat to at least **three runs** per value. One green run says nothing about a flake that
    shows once in ten.
 4. Per run, read the slowest slot's "Run product and design shards" step and its whole job from

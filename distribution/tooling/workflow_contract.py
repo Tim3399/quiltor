@@ -583,7 +583,11 @@ def validate_browser_e2e_sharding(sources: dict[Path, str]) -> None:
     # holds that group true in full mode. Any other condition, and any mention of the matrix
     # plan, stays red.
     conditions = re.findall(r"^    if:[^\n]*", shards, re.MULTILINE)
-    if conditions != [LINUX_BROWSER_GUARD] or "full_matrix" in shards:
+    if (
+        conditions != [LINUX_BROWSER_GUARD]
+        or "full_matrix" in shards
+        or "design_on_every_system" in shards.lower()
+    ):
         raise WorkflowContractError(
             "the Linux browser slots may only drop out through the path filter's browser group: "
             + LINUX_BROWSER_GUARD.strip()
@@ -679,6 +683,20 @@ def validate_product_server_log(sources: dict[Path, str]) -> None:
         raise WorkflowContractError("test.yml starts no product server on 8010")
 
 
+# The one way to a design status of zero without a run (T-559): said in the log and the summary.
+DESIGN_LEFT_OUT = (
+    '            if [ "$DESIGN_ON_EVERY_SYSTEM" = false ]; then\n'
+    "              # The only way to a zero without a run (T-559); the verdict is not full-success"
+    " then.\n"
+    '              left_out="Design suite not run in slot $SLOT on $SYSTEM: this run asked for it'
+    ' on Linux only (design_on_every_system)."\n'
+    '              echo "$left_out"\n'
+    '              echo "- $left_out" >> "$GITHUB_STEP_SUMMARY"\n'
+    "              design_status=0\n"
+    "            else\n"
+)
+
+
 def validate_cross_platform_browser_sharding(sources: dict[Path, str]) -> None:
     """Keep the full Windows and macOS matrix complete, balanced and fail-closed."""
 
@@ -742,6 +760,8 @@ def validate_cross_platform_browser_sharding(sources: dict[Path, str]) -> None:
         *SLOT_RUN_EVIDENCE,
         "PLAYWRIGHT_FULLY_PARALLEL=1 PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/product.json",
         "PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/design.json",
+        DESIGN_LEFT_OUT,
+        "          DESIGN_ON_EVERY_SYSTEM: ${{ needs.plan.outputs.design_on_every_system }}\n",
         "name: cross-platform-browser-${{ matrix.diagnostics }}-diagnostics",
         "name: browser-durations-${{ matrix.diagnostics }}",
         "test-results/**",
@@ -754,6 +774,10 @@ def validate_cross_platform_browser_sharding(sources: dict[Path, str]) -> None:
             )
     if "continue-on-error" in browser:
         raise WorkflowContractError("cross-platform browser shards must fail closed")
+    if browser.count("design_status=0") != 1 or browser.count("DESIGN_ON_EVERY_SYSTEM") != 2:
+        raise WorkflowContractError(
+            "a slot may leave the design suite out only where the plan says so, and must say it"
+        )
 
 
 PLAYWRIGHT_LINUX = "tools/dev/playwright-linux.sh"
@@ -1151,6 +1175,11 @@ FULL_MATRIX_DECISION = (
     "|| (github.event_name == 'push' && github.ref == 'refs/heads/main') "
     "|| (github.event_name != 'pull_request' && format('{0}', inputs.full_matrix) != 'false') }}"
 )
+DESIGN_DECISION = (
+    "DESIGN_ON_EVERY_SYSTEM: ${{ "
+    "(github.event_name == 'push' && github.ref == 'refs/heads/main') "
+    "|| format('{0}', inputs.design_on_every_system) != 'false' }}"
+)
 
 
 def validate_full_matrix_switch(sources: dict[Path, str]) -> None:
@@ -1163,19 +1192,16 @@ def validate_full_matrix_switch(sources: dict[Path, str]) -> None:
     """
 
     workflow = sources[WORKFLOW_ROOT / "test.yml"]
-    triggers = workflow.partition("\njobs:")[0]
-    for trigger in ("workflow_dispatch", "workflow_call"):
-        block = re.search(
-            rf"^  {trigger}:\n((?:    .*\n|\n)*)",
-            triggers + "\n",
-            re.MULTILINE,
-        )
-        body = block.group(1) if block else ""
-        field = re.search(r"^      full_matrix:\n((?:        .*\n)*)", body, re.MULTILINE)
-        fields = field.group(1) if field else ""
-        if "        type: boolean\n" not in fields or "        default: true\n" not in fields:
+    # A manual run leaves the design suite to Linux, a caller does not (T-559).
+    for trigger, name, default in (
+        ("workflow_dispatch", "full_matrix", "true"),
+        ("workflow_call", "full_matrix", "true"),
+        ("workflow_dispatch", "design_on_every_system", "false"),
+        ("workflow_call", "design_on_every_system", "true"),
+    ):
+        if not _is_boolean_input(_trigger_inputs(workflow, trigger), name, default):
             raise WorkflowContractError(
-                f"test.yml {trigger} must declare the boolean input full_matrix, default true"
+                f"test.yml {trigger} must declare the boolean input {name}, default {default}"
             )
 
     plan = _job_body(workflow, "plan")
@@ -1183,6 +1209,9 @@ def validate_full_matrix_switch(sources: dict[Path, str]) -> None:
         "full_matrix: ${{ steps.decide.outputs.full_matrix }}",
         FULL_MATRIX_DECISION,
         'echo "full_matrix=$FULL_MATRIX" >> "$GITHUB_OUTPUT"',
+        "design_on_every_system: ${{ steps.decide.outputs.design_on_every_system }}",
+        DESIGN_DECISION,
+        'echo "design_on_every_system=$DESIGN_ON_EVERY_SYSTEM" >> "$GITHUB_OUTPUT"',
     ):
         if evidence not in plan:
             raise WorkflowContractError(f"the plan job is missing its matrix decision: {evidence}")
@@ -1644,6 +1673,12 @@ def _trigger_inputs(workflow: str, trigger: str) -> str:
     return block.group(1) if block else ""
 
 
+def _is_boolean_input(inputs: str, name: str, default: str) -> bool:
+    field = re.search(rf"^      {re.escape(name)}:\n((?:        .*\n)*)", inputs, re.MULTILINE)
+    fields = field.group(1) if field else ""
+    return "        type: boolean\n" in fields and f"        default: {default}\n" in fields
+
+
 def validate_optional_jobs(workflow: str, jobs: dict[str, str]) -> None:
     """An optional job runs only on a dispatch that asks for it, and no gate waits for it."""
 
@@ -1657,9 +1692,7 @@ def validate_optional_jobs(workflow: str, jobs: dict[str, str]) -> None:
             raise WorkflowContractError(
                 f"test.yml:{name} must be exactly an on-request call:\n{spec['body']}"
             )
-        field = re.search(rf"^      {spec['input']}:\n((?:        .*\n)*)", dispatch, re.MULTILINE)
-        fields = field.group(1) if field else ""
-        if "        type: boolean\n" not in fields or "        default: false\n" not in fields:
+        if not _is_boolean_input(dispatch, spec["input"], "false"):
             raise WorkflowContractError(
                 f"test.yml workflow_dispatch must declare the boolean input {spec['input']}, "
                 "default false"
@@ -1822,13 +1855,16 @@ FULL_MODE_CHECK = (
     "          }\n"
 )
 # The end of the gate script: no verdict unless every check passed, full-success only in full
-# mode. A red gate leaves the output empty, and an empty verdict builds nothing.
+# mode with the design suite on every system (T-559). A red gate leaves the output empty, and an
+# empty verdict builds nothing.
 GATE_TAIL = (
     '          if [ "$status" -ne 0 ]; then\n'
     "            exit 1\n"
     "          fi\n"
-    '          if [ "$FULL_MATRIX" = "true" ]; then\n'
+    '          if [ "$FULL_MATRIX" = "true" ] && [ "$DESIGN_ON_EVERY_SYSTEM" = "true" ]; then\n'
     "            verdict=full-success\n"
+    '          elif [ "$FULL_MATRIX" = "true" ]; then\n'
+    "            verdict=full-matrix-design-on-linux-only\n"
     "          else\n"
     "            verdict=reduced-success\n"
     "          fi\n"
@@ -1921,6 +1957,7 @@ def validate_full_matrix_verdict(sources: dict[Path, str]) -> None:
         "    outputs:\n      verdict: ${{ steps.gate.outputs.verdict }}\n",
         "        id: gate\n",
         "          FULL_MATRIX: ${{ needs.plan.outputs.full_matrix }}\n",
+        "          DESIGN_ON_EVERY_SYSTEM: ${{ needs.plan.outputs.design_on_every_system }}\n",
         FULL_MODE_CHECK,
     ):
         if evidence not in aggregator:
@@ -2799,7 +2836,7 @@ TEST_CALL = re.compile(
 
 
 def validate_release_calls_full_matrix(sources: dict[Path, str]) -> None:
-    """C-4: release.yml calls test.yml once, in tests, with a literal full_matrix: true."""
+    """C-4: release.yml calls test.yml once, in tests, with both switches literally true."""
 
     calls = [
         (path.name, name)
@@ -2814,9 +2851,12 @@ def validate_release_calls_full_matrix(sources: dict[Path, str]) -> None:
         )
     tests = _job_body(sources[WORKFLOW_ROOT / "release.yml"], "tests")
     inputs = re.search(r"^    with:\n((?:      .*\n)*)", tests, re.MULTILINE)
-    if inputs is None or inputs.group(1) != "      full_matrix: true\n":
+    if inputs is None or inputs.group(1) != (
+        "      full_matrix: true\n      design_on_every_system: true\n"
+    ):
         raise WorkflowContractError(
-            "release.yml:tests must pass exactly with: full_matrix: true, as a literal"
+            "release.yml:tests must pass exactly with: full_matrix: true and "
+            "design_on_every_system: true, as literals"
         )
     if re.search(r"^    (?:needs|if):", tests, re.MULTILINE):
         raise WorkflowContractError(
