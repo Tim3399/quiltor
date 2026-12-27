@@ -137,8 +137,8 @@
       "task": "future: focus-mode panels as one shared overlay (T-282)"
     },
     {
-      "file": "packages/client/src/modules/notes/ReferenceTextEditor.tsx",
-      "symbol": "ReferenceTextEditor",
+      "file": "packages/client/src/modules/notes/ReferenceEditorParts.tsx",
+      "symbol": "NoteReferenceOptions",
       "kind": "role",
       "pattern": "role=\"listbox\"",
       "count": 1,
@@ -147,8 +147,8 @@
       "task": "future: shared Combobox/Listbox in design/ (T-282)"
     },
     {
-      "file": "packages/client/src/modules/notes/ReferenceTextEditor.tsx",
-      "symbol": "ReferenceTextEditor",
+      "file": "packages/client/src/modules/notes/ReferenceEditorParts.tsx",
+      "symbol": "NoteReferenceOptions",
       "kind": "role",
       "pattern": "role=\"option\"",
       "count": 1,
