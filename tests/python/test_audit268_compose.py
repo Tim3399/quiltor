@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -42,6 +43,14 @@ REQUIRED_BACKUP_VARIABLES = (
     "QUILTOR_BACKUP_OIDC_CLIENT_ID",
     "QUILTOR_BACKUP_OIDC_CLIENT_SECRET",
     "QUILTOR_BACKUP_PUBLIC_URL",
+)
+
+# Without one of these the app refuses to start in this deployment.
+REQUIRED_APP_VARIABLES = (
+    "QUILTOR_OIDC_ISSUER",
+    "QUILTOR_OIDC_CLIENT_ID",
+    "QUILTOR_OIDC_CLIENT_SECRET",
+    "QUILTOR_PUBLIC_URL",
 )
 
 # What an operator reads. Contributor, desktop release and design documents are left out.
@@ -98,6 +107,7 @@ NOT_FOR_OPERATORS = {
     "QUILTOR_CREDENTIAL_BACKEND",
     # Set by the build, a host or for a process of its own.
     "QUILTOR_BUILD_PROFILE",
+    "QUILTOR_OIDC_REQUIRED",
     "QUILTOR_RENDER_DEADLINE_MS",
     "QUILTOR_RENDER_URL",
     "QUILTOR_RUNTIME_HOST",
@@ -232,13 +242,65 @@ class DocumentedVariables(unittest.TestCase):
         self.assertEqual(sorted(NOT_FOR_COMPOSE - documented_variables()), [])
 
 
-class TheAppStartsWithoutTheBackupVariables(unittest.TestCase):
-    """T-617: compose fills in `${NAME:?...}` for every service, whatever its profile."""
+class EachServiceStartsWithoutTheVariablesOfTheOther(unittest.TestCase):
+    """T-617, T-686: compose checks `${NAME:?...}` for every service, whatever its profile and
+    whatever is started. So it checks nothing, and each server names what it misses."""
 
-    def test_no_backup_variable_is_required_by_compose(self):
-        required = re.findall(r"\$\{(\w+):?\?", COMPOSE.read_text(encoding="utf-8"))
-        self.assertIn("QUILTOR_OIDC_ISSUER", required)
-        self.assertEqual([name for name in required if name.startswith("QUILTOR_BACKUP_")], [])
+    def test_compose_requires_no_variable(self):
+        # Without the comments: they name the form that is not used.
+        text = re.sub(r"^\s*#.*$", "", COMPOSE.read_text(encoding="utf-8"), flags=re.M)
+        self.assertEqual(re.findall(r"\$\{(\w+):?\?", text), [])
+
+    def start_the_app(self, environment: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        """As the image starts it; the build of the application itself is cut off."""
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        kept = {k: v for k, v in os.environ.items() if not k.startswith("QUILTOR_")}
+        return subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from quiltor.bootstrap import web\n"
+                "web.build_feature_availability = lambda: exit('the start went on')\n"
+                "web.build_web_application()",
+            ],
+            env={
+                **kept,
+                "PYTHONPATH": str(REPO_ROOT / "src"),
+                "QUILTOR_HOME": folder.name,
+                "QUILTOR_DATA_DIR": folder.name,
+                **environment,
+            },
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+
+    def test_the_app_names_each_missing_variable_and_does_not_start(self):
+        """With the variables empty, as compose passes them."""
+        passed = environment("quiltor")
+        self.assertEqual(passed["QUILTOR_OIDC_REQUIRED"], '"1"')
+        for variable in REQUIRED_APP_VARIABLES:
+            self.assertEqual(passed[variable], f"${{{variable}:-}}")
+        empty = {"QUILTOR_OIDC_REQUIRED": "1", **dict.fromkeys(REQUIRED_APP_VARIABLES, "")}
+        result = self.start_the_app(empty)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("the start went on", result.stderr)
+        for variable in REQUIRED_APP_VARIABLES:
+            with self.subTest(variable=variable):
+                self.assertIn(variable, result.stderr)
+        one = {**dict.fromkeys(empty, "1"), "QUILTOR_OIDC_CLIENT_SECRET": " "}
+        said = self.start_the_app(one).stderr.splitlines()[-1]
+        self.assertEqual(
+            [name for name in REQUIRED_APP_VARIABLES if name in said],
+            ["QUILTOR_OIDC_CLIENT_SECRET"],
+        )
+
+    def test_the_app_starts_with_all_of_them_and_elsewhere_without_any(self):
+        complete = {name: "1" for name in ("QUILTOR_OIDC_REQUIRED", *REQUIRED_APP_VARIABLES)}
+        for given in (complete, {}):
+            with self.subTest(given=given):
+                self.assertIn("the start went on", self.start_the_app(given).stderr)
 
     def test_the_backup_server_names_each_missing_variable_and_does_not_start(self):
         """With the profile on and the variables empty, as compose now passes them."""

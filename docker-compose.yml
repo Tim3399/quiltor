@@ -19,6 +19,8 @@
 ##
 ## The backup endpoint is a separate, optional service:
 ##        docker compose --profile with-backup up -d
+## or, without the app and with only the backup variables in .env:
+##        docker compose --profile with-backup up -d backup
 ## It is deliberately not part of the default set. It is useful without the app
 ## container too -- a desktop Quiltor on someone's laptop backs up to it over
 ## the internet -- and self-hosters often want it on a different machine than
@@ -39,10 +41,14 @@ services:
       # rules for it, nothing else.
       - seccomp=./distribution/containers/seccomp-chromium.json
     environment:
-      QUILTOR_OIDC_ISSUER: ${QUILTOR_OIDC_ISSUER:?Set QUILTOR_OIDC_ISSUER in .env — see .env.example}
-      QUILTOR_OIDC_CLIENT_ID: ${QUILTOR_OIDC_CLIENT_ID:?Set QUILTOR_OIDC_CLIENT_ID in .env}
-      QUILTOR_OIDC_CLIENT_SECRET: ${QUILTOR_OIDC_CLIENT_SECRET:?Set QUILTOR_OIDC_CLIENT_SECRET in .env}
-      QUILTOR_PUBLIC_URL: ${QUILTOR_PUBLIC_URL:?Set QUILTOR_PUBLIC_URL in .env, e.g. https://quiltor.example.com}
+      # Without these four the app refuses to start, and `docker compose logs quiltor`
+      # names the missing ones. Not `:?` here: compose checks that for every service,
+      # and the backup endpoint alone would not start (T-686).
+      QUILTOR_OIDC_REQUIRED: "1"
+      QUILTOR_OIDC_ISSUER: ${QUILTOR_OIDC_ISSUER:-}
+      QUILTOR_OIDC_CLIENT_ID: ${QUILTOR_OIDC_CLIENT_ID:-}
+      QUILTOR_OIDC_CLIENT_SECRET: ${QUILTOR_OIDC_CLIENT_SECRET:-}
+      QUILTOR_PUBLIC_URL: ${QUILTOR_PUBLIC_URL:-}
       # Origins besides the issuer's own that its discovery document may name, comma-separated.
       QUILTOR_OIDC_TRUSTED_ENDPOINT_ORIGINS: ${QUILTOR_OIDC_TRUSTED_ENDPOINT_ORIGINS:-}
       QUILTOR_COOKIE_SECURE: ${QUILTOR_COOKIE_SECURE:-auto}
@@ -205,7 +211,8 @@ services:
     depends_on:
       - quiltor
     environment:
-      QUILTOR_PUBLIC_URL: ${QUILTOR_PUBLIC_URL:?Set QUILTOR_PUBLIC_URL in .env, e.g. https://quiltor.example.com}
+      # Empty: Caddy refuses its file, and the app's log names the variable.
+      QUILTOR_PUBLIC_URL: ${QUILTOR_PUBLIC_URL:-}
     ports:
       - "80:80"
       - "443:443"

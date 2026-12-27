@@ -404,6 +404,19 @@ cp .env.example .env
 docker compose up -d
 ```
 
+If `.env` has no value for `QUILTOR_OIDC_ISSUER`, `QUILTOR_OIDC_CLIENT_ID`,
+`QUILTOR_OIDC_CLIENT_SECRET` or `QUILTOR_PUBLIC_URL`, Quiltor does not start. `docker compose up -d`
+itself then reports no error; `docker compose logs quiltor` names the missing values.
+
+To start only the backup server, without Quiltor and with only the `QUILTOR_BACKUP_*` values in
+`.env`:
+
+```bash
+docker compose --profile with-backup up -d backup
+```
+
+`docker compose logs backup` names what it is missing.
+
 The Compose service is normally bound locally; point your existing reverse proxy at Quiltor. Example Caddy and nginx configurations live under [`distribution/web/self-hosted/proxy/`](../../distribution/web/self-hosted/proxy/).
 
 Optionally let the stack run Caddy itself:

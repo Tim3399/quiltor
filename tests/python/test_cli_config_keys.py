@@ -24,6 +24,8 @@ NOT_PERSISTED = {
     # Set by the host or the build, not by the user.
     "QUILTOR_RUNTIME_HOST",
     "QUILTOR_BUILD_PROFILE",
+    # Set by docker-compose.yml: no start without sign-in there (T-686).
+    "QUILTOR_OIDC_REQUIRED",
     # Test-only switch.
     "QUILTOR_TEST_HOOKS",
     # A way out for one start of the desktop window whose folder is damaged. The desktop app
