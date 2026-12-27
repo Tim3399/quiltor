@@ -1,5 +1,5 @@
-import { ArrowLeftRight } from "lucide-react";
-import type { ReactNode } from "react";
+import { ArrowLeftRight, Link2 } from "lucide-react";
+import type { ReactNode, Ref } from "react";
 import { Button, Checkbox, ScrollArea, TextField } from "../../design";
 import type { GraphEdgeColor } from "./edgeColor";
 import type { GraphEdgeLineStyle } from "./edgeLineStyle";
@@ -38,6 +38,14 @@ export type GraphEdgeInspectorProps = {
   onLineStyleChange: (lineStyle: GraphEdgeLineStyle) => void;
   onColorChange: (color: GraphEdgeColor) => void;
   onReverse?: () => void;
+  /**
+   * Set where the editor stands in a list beside the board: the line of the two ends is then a
+   * button that leads to the edge. It hands over itself, so that the focus can come back.
+   */
+  onOpen?: (entry: HTMLButtonElement) => void;
+  openLabel?: string;
+  /** Set where the editor is the edge's own panel: the panel can then take the focus. */
+  panelRef?: Ref<HTMLElement>;
 };
 
 /**
@@ -65,18 +73,35 @@ export function GraphEdgeInspector({
   onLineStyleChange,
   onColorChange,
   onReverse,
+  onOpen,
+  openLabel,
+  panelRef,
 }: GraphEdgeInspectorProps) {
+  const endpoints = `${sourceLabel} ${directed ? "→" : "↔"} ${targetLabel}`;
   return (
     <ScrollArea
       as="section"
+      ref={panelRef}
+      tabIndex={panelRef ? -1 : undefined}
       className="graph-edge-inspector nodrag nopan nowheel"
       aria-label={labels.title}
     >
       <header className="graph-edge-inspector__heading">
         <strong>{labels.title}</strong>
-        <span className="graph-edge-inspector__endpoints">
-          {sourceLabel} {directed ? "→" : "↔"} {targetLabel}
-        </span>
+        {onOpen ? (
+          <Button
+            className="graph-edge-inspector__open"
+            size="compact"
+            icon={<Link2 />}
+            title={openLabel}
+            disabled={disabled}
+            onClick={(event) => onOpen(event.currentTarget)}
+          >
+            {endpoints}
+          </Button>
+        ) : (
+          <span className="graph-edge-inspector__endpoints">{endpoints}</span>
+        )}
       </header>
       <TextField
         fieldClassName="graph-edge-inspector__label-field"

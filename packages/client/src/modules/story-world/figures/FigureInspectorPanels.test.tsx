@@ -425,6 +425,7 @@ describe("FigureInspector panels", () => {
           activeMomentId={null}
           onState={onState}
           onRequestDelete={onRequestDelete}
+          onOpenEdge={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -457,6 +458,7 @@ describe("FigureInspector panels", () => {
           activeMomentId={null}
           onState={vi.fn()}
           onRequestDelete={vi.fn()}
+          onOpenEdge={vi.fn()}
         />
       </I18nProvider>,
     );

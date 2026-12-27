@@ -16,12 +16,14 @@ export function FigureRelationshipsPanel({
   activeMomentId,
   onState,
   onRequestDelete,
+  onOpenEdge,
 }: {
   figure: FigureNode;
   state: FigureState;
   activeMomentId: string | null;
   onState: (state: FigureState) => void;
   onRequestDelete: (edge: FigureEdge, name: string) => void;
+  onOpenEdge: (id: string, entry: HTMLElement) => void;
 }) {
   const { t } = useI18n();
   const linked = state.edges.filter((edge) => edge.from === figure.id || edge.to === figure.id);
@@ -109,6 +111,8 @@ export function FigureRelationshipsPanel({
                 onLineStyleChange={(lineStyle) => patchEdge({ lineStyle })}
                 onColorChange={(color) => patchEdge({ color })}
                 onReverse={() => patchEdge({ from: resolved.to, to: resolved.from })}
+                openLabel={t("openRelationship")}
+                onOpen={(entry) => onOpenEdge(edge.id, entry)}
                 semanticControls={
                   <>
                     <Checkbox

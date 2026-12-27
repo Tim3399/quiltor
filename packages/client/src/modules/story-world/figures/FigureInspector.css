@@ -365,7 +365,9 @@
     box-shadow: var(--shadow-drawer-left);
   }
 
-  .figure-inspector:not(.has-selection) {
+  /* Here the panel lies over the canvas: it steps aside for a relationship opened from it. */
+  .figure-inspector:not(.has-selection),
+  .figure-inspector.is-behind-relationship {
     display: none;
   }
 }

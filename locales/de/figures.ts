@@ -86,6 +86,7 @@ export const figures = {
   notActiveHere: "Hier nicht aktiv",
   relationToName: "Beziehung zu {name}",
   nameRelationship: "Beziehung benennen",
+  openRelationship: "Beziehung im Board öffnen",
   aliases: "Weitere Namen",
   aliasesHint: "Aliase helfen Quiltor, dieselbe Figur oder denselben Ort sicher wiederzuerkennen.",
   addAlias: "Alias hinzufügen",
