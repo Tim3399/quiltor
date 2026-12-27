@@ -139,9 +139,6 @@ def message_kind(message: str) -> SnapshotKind:
     return "manual"
 
 
-# Word-diff tokens: runs of non-space, single newlines, and runs of blanks kept
-# separate so rewrapping a paragraph does not read as every word having changed.
-
 # Historical extension data is read from an untrusted snapshot database. Bound a
 # single value to the maximum size of its already-validated database blob before
 # asking SQLite to materialize it. A tighter limit would reject valid v1 extension
@@ -1157,16 +1154,17 @@ class SnapshotStore:
         self, ctx: HistoryContext, inputs: DiffInputs, word_diff: bool = True
     ) -> dict[str, Any]:
         """The comparison of `inputs`. Needs no lock: it reads blobs only. Texts too long to be
-        compared by words are compared by lines, and `mode` says so (T-692)."""
+        compared by words are compared by lines, and `mode` says so (T-692). `rough` says that
+        lines that did not change may stand there as changed: finding them took too long."""
         diff = None
         if word_diff:
-            words = WordComparison()
             with contextlib.suppress(TooMuchWork):
-                diff = self._rendered(ctx, inputs, lambda _path, old, new: words(old, new))
+                diff = self._rendered(ctx, inputs, WordComparison())
         mode = "line" if diff is None else "word"
+        lines = LineComparison()
         if diff is None:
-            diff = self._rendered(ctx, inputs, LineComparison())
-        return {"ok": True, "diff": diff, "newFiles": [], "mode": mode}
+            diff = self._rendered(ctx, inputs, lines)
+        return {"ok": True, "diff": diff, "newFiles": [], "mode": mode, "rough": lines.rough}
 
     def _rendered(self, ctx: HistoryContext, inputs: DiffInputs, compare: _Compare) -> str:
         chunks = []

@@ -86,6 +86,10 @@ export const tools = {
   byLine: "Zeilenweise",
   tooLongForWords:
     "Für einen wortweisen Vergleich sind die Texte zu lang. Du siehst die Änderungen zeilenweise.",
+  roughComparison:
+    "Die Texte unterscheiden sich an zu vielen Stellen für einen genauen Vergleich. Auch unveränderte Zeilen können als geändert erscheinen.",
+  tooLargeToCompare: "Geändert. Diese Version ist zu groß für einen Vergleich.",
+  compareAgain: "Erneut versuchen",
   allFiles: "Alle Dateien",
   textOnly: "Nur Text",
   states: "Stände",
