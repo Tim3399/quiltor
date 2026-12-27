@@ -49,6 +49,21 @@ function markLeft(entries: AssistantEntry[], t: Translate): AssistantEntry[] {
   );
 }
 
+/** Another target starts without ticks: the proposal's own, and those of what hangs on it. */
+function withoutTicks(entry: AssistantEntry, index: number) {
+  const made = entry.reply?.proposals[index];
+  const tempId = made && "tempId" in made ? made.tempId : undefined;
+  return Object.fromEntries(
+    Object.entries(entry.proposalEdits || {}).map(([at, proposal]) => {
+      const hangs =
+        Number(at) === index || (!!tempId && JSON.stringify(proposal).includes(`"${tempId}"`));
+      if (!hangs || !("replace" in proposal)) return [at, proposal];
+      const { replace: _, ...rest } = proposal;
+      return [at, rest as AssistantProposal];
+    }),
+  );
+}
+
 export function useAssistantConversation({
   worldId,
   accountSub,
@@ -562,6 +577,7 @@ export function useAssistantConversation({
             ? {
                 ...entry,
                 candidateChoices: { ...(entry.candidateChoices || {}), [index]: choice },
+                proposalEdits: withoutTicks(entry, index),
               }
             : entry,
         ),

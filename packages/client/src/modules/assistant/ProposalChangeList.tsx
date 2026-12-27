@@ -19,7 +19,7 @@ export function ProposalChangeList({
   if (!changes.length) return null;
   return (
     <dl className="assistant-proposal-changes">
-      {changes.map(({ key, field, before, after, choose }) => {
+      {changes.map(({ key, field, before, after, choose, cut }) => {
         const name = typeof field === "string" ? t(field) : field.name;
         return (
           <div key={key}>
@@ -33,6 +33,11 @@ export function ProposalChangeList({
               {before !== undefined && <span>{t("proposalSuggested")} </span>}
               {after}
             </dd>
+            {cut && (
+              <dd>
+                <span>{t("proposalCut", { limit: cut })}</span>
+              </dd>
+            )}
             {choose && (
               <dd>
                 <Checkbox

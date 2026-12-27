@@ -164,7 +164,8 @@ export function OverlayHost({
             onApply={(proposals) => {
               const result = applyAssistantProposalsWithResult(figures, proposals, t);
               if (result.appliedIndices.length) {
-                onAssistantFiguresChange(result.state);
+                // Nothing changed is no step to undo, and it would drop what can be redone.
+                if (result.changed) onAssistantFiguresChange(result.state);
                 onShowFigures();
               }
               return result;

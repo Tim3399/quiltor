@@ -1,4 +1,4 @@
-import type { MessageKey, Translate } from "../../i18n";
+import { availableLocales, type MessageKey, messageCatalog, type Translate } from "../../i18n";
 import { normalizeEntityAliasV1 } from "../../shared/entityAliasNormalizationV1";
 import { uid } from "../../shared/id";
 import type {
@@ -14,8 +14,11 @@ import {
   LEGACY_PROFILE_FIELD_KEYS,
   normalizeProfile,
   normalizeProfileFields,
+  PROFILE_FIELD_TEMPLATES,
 } from "../story-world";
 import type { AssistantProposal } from "./model";
+
+type ResolveId = (value: string, prefix?: "n" | "t") => string;
 
 const GRID_X = 288,
   GRID_Y = 192;
@@ -34,8 +37,64 @@ export type AssistantProposalApplyResult = {
 };
 
 /** The first `limit` characters. A cut by code units could halve one, and that text cannot be saved. */
-function cut(value: unknown, limit: number): string {
+export function cut(value: unknown, limit: number): string {
   return Array.from(String(value)).slice(0, limit).join("");
+}
+
+/** As `cut` counts. */
+export const characters = (value: string) => Array.from(value).length;
+
+export const LIMITS = {
+  name: 160,
+  label: 160,
+  title: 160,
+  sub: 1000,
+  note: 1000,
+  date: 20,
+} as const;
+
+const FIELD_NAMES = {
+  name: "proposalName",
+  label: "proposalLabel",
+  title: "proposalTitle",
+  sub: "proposalDescription",
+  note: "proposalNote",
+  date: "proposalDate",
+} as const;
+
+type Text = { key: string; field: MessageKey; limit: number; value: string };
+
+/** The texts of a proposal that have a limit. */
+function limitedTexts(proposal: AssistantProposal): Text[] {
+  const source: Record<string, unknown> =
+    proposal.kind === "create_element"
+      ? proposal.element
+      : proposal.kind === "update_element" || proposal.kind === "set_relationship_at_moment"
+        ? proposal.patch
+        : proposal.kind === "create_timeline_moment"
+          ? proposal.moment
+          : proposal.kind === "create_relationship"
+            ? proposal.relationship
+            : {};
+  const texts: Text[] = [];
+  for (const key of Object.keys(LIMITS) as (keyof typeof LIMITS)[]) {
+    const value = source[key];
+    if (typeof value === "string")
+      texts.push({ key, field: FIELD_NAMES[key], limit: LIMITS[key], value });
+  }
+  for (const item of (source.aliases as FigureNode["aliases"]) || [])
+    texts.push({ key: "aliases", field: "proposalAliases", limit: LIMITS.name, value: item.alias });
+  return texts;
+}
+
+/** The texts over their limit: the author's, which are never cut and have to be shortened, and the
+ * AI's, which accepting cuts. `original` is the proposal as the AI made it. */
+export function overLimit(original: AssistantProposal, proposal: AssistantProposal = original) {
+  const made = limitedTexts(original);
+  const over = limitedTexts(proposal).filter((text) => characters(text.value) > text.limit);
+  const ai = (text: Text) =>
+    made.some((there) => there.key === text.key && there.value === text.value);
+  return { authors: over.filter((text) => !ai(text)), ai: over.filter(ai) };
 }
 
 function gridPosition(index: number): { x: number; y: number } {
@@ -54,13 +113,18 @@ export function applyAssistantProposalsWithResult(
   state: FigureState,
   proposals: AssistantProposal[],
   t: (key: MessageKey) => string,
-): AssistantProposalApplyResult & { state: FigureState } {
+  /** For the cards: sees the world as each proposal meets it. */
+  observe?: (index: number, state: FigureState, resolve: ResolveId) => void,
+  /** Whether proposal `index` is applied, or only observed. */
+  accepts: (index: number) => boolean = () => true,
+): AssistantProposalApplyResult & { state: FigureState; changed: boolean } {
   const next: FigureState = structuredClone(state);
   const appliedIndices: number[] = [];
   const skipped: AssistantProposalApplyResult["skipped"] = [];
   next.timeline ||= [];
+  const before = JSON.stringify(next);
   const references = new Map<string, string>();
-  const resolve = (value: string, prefix: "n" | "t" = "n") =>
+  const resolve: ResolveId = (value, prefix = "n") =>
     references.get(value) || (value.startsWith("new:") ? proposalId(value, prefix) : value);
   // Only reorder proposals the author selected. Unselected dependencies must remain
   // suggestions; accepting a relationship never implicitly creates its endpoints.
@@ -70,6 +134,8 @@ export function applyAssistantProposalsWithResult(
     .map((proposal, index) => ({ proposal, index }))
     .sort((left, right) => creationRank(left.proposal) - creationRank(right.proposal));
   for (const { proposal, index } of ordered) {
+    observe?.(index, next, resolve);
+    if (!accepts(index)) continue;
     const missing = missingProposalDependency(next, proposal, resolve);
     if (missing) {
       skipped.push({ index, reason: missing });
@@ -79,7 +145,7 @@ export function applyAssistantProposalsWithResult(
       const { into, element } = proposal;
       references.set(proposal.tempId, into.id);
       next.nodes = next.nodes.map((node) =>
-        node.id === into.id ? mergeElement(node, element, proposal.replace).after : node,
+        node.id === into.id ? mergeElement(node, element, t, proposal.replace).after : node,
       );
     } else if (proposal.kind === "create_element") {
       const id = proposalId(proposal.tempId, "n");
@@ -91,13 +157,13 @@ export function applyAssistantProposalsWithResult(
       const node: FigureNode = {
         id,
         ...gridPosition(next.nodes.length),
-        ...newElement(proposal.element, id, t("defaultElementName")),
+        ...newElement(proposal.element, id, t),
       };
       next.nodes.push(node);
     } else if (proposal.kind === "update_element") {
       const id = resolve(proposal.elementId);
       next.nodes = next.nodes.map((node) =>
-        node.id === id ? mergeElement(node, proposal.patch, proposal.replace).after : node,
+        node.id === id ? mergeElement(node, proposal.patch, t, proposal.replace).after : node,
       );
     } else if (proposal.kind === "create_timeline_moment" && proposal.into) {
       const { into, moment } = proposal;
@@ -185,6 +251,7 @@ export function applyAssistantProposalsWithResult(
   }
   return {
     state: next,
+    changed: JSON.stringify(next) !== before,
     appliedIndices: appliedIndices.sort((left, right) => left - right),
     skipped,
   };
@@ -258,12 +325,9 @@ export function isSame(left: Named, right: Named): boolean {
   return (left.id !== undefined && left.id === right.id) || (!!left.key && left.key === right.key);
 }
 
-/** Whether two other names are one: by `nameKey`, or as the contract compares them. */
+/** Whether two other names are one, as the contract compares them. */
 function sameAlias(left: string, right: string): boolean {
-  return (
-    nameKey(left) === nameKey(right) ||
-    normalizeEntityAliasV1(left) === normalizeEntityAliasV1(right)
-  );
+  return normalizeEntityAliasV1(left) === normalizeEntityAliasV1(right);
 }
 
 function filledAliases(current: FigureNode["aliases"] = [], proposed: FigureNode["aliases"]) {
@@ -282,6 +346,8 @@ export type ProposalChange = {
   after: string;
   /** A written text of the author's: replaced only on the author's tick (D-838, D-850). */
   choose?: boolean;
+  /** The limit the AI's text is cut to. */
+  cut?: number;
 };
 
 type Merged<T> = { after: T; changes: ProposalChange[] };
@@ -309,10 +375,20 @@ type ProposedElement = Partial<Pick<FigureNode, "name" | "label" | "sub" | "alia
   profile?: Record<string, unknown>;
 };
 
+/** A recommended profile field is one, whatever language its name was given in. */
+function fieldKey(name: string): string {
+  const key = nameKey(name);
+  const template = PROFILE_FIELD_TEMPLATES.find(({ label }) =>
+    availableLocales.some(({ locale }) => nameKey(messageCatalog(locale)[label]) === key),
+  );
+  return template ? `recommended:${template.legacyKey}` : key;
+}
+
 /** An element after a proposal was added to it, and what that changes. What is there stays. */
 export function mergeElement(
   node: FigureNode,
   proposed: ProposedElement,
+  t: (key: MessageKey) => string,
   replace: readonly string[] = [],
 ): Merged<FigureNode> {
   const changes: ProposalChange[] = [];
@@ -326,14 +402,19 @@ export function mergeElement(
     const value = text(changes, key, field, node[key], cut(proposed[key] || "", limit), replace);
     if (value !== node[key]) after[key] = value as string;
   }
-  const patch = sanitizeProfilePatch(proposed.profile, node.id);
+  const patch = sanitizeProfilePatch(proposed.profile, node.id, t);
   if (patch.fields?.length || patch.notes) {
     const current = normalizeProfile(node.profile || {}, node.id);
     const fields = [...(current.fields || [])];
-    const named = ({ id, key }: ProfileField) => ({ id, key: nameKey(key) });
+    const named = ({ id, key }: ProfileField) => ({ id, key: fieldKey(key) });
     const before = changes.length;
+    // What the AI names by a recommended field carries that in its id, in any language.
+    const proposedName = ({ id, key }: ProfileField) => {
+      const legacy = /:legacy:([a-z]+)$/.exec(id)?.[1];
+      return { id, key: legacy ? `recommended:${legacy}` : fieldKey(key) };
+    };
     for (const field of patch.fields || []) {
-      const at = fields.findIndex((there) => isSame(named(there), named(field)));
+      const at = fields.findIndex((there) => isSame(named(there), proposedName(field)));
       const there = fields[at];
       const value = text(
         changes,
@@ -397,14 +478,14 @@ export function mergeMoment(
 export function newElement(
   element: Extract<AssistantProposal, { kind: "create_element" }>["element"],
   id: string,
-  unnamed: string,
+  t: (key: MessageKey) => string,
 ): Pick<FigureNode, "type" | "name" | "label" | "sub" | "profile" | "aliases"> {
   return {
     type: elementType(element.type),
-    name: cut(element.name || unnamed, 160),
-    label: cut(element.label || "", 160),
-    sub: cut(element.sub || "", 1000),
-    profile: sanitizeProfile(element.profile, id),
+    name: cut(element.name || t("defaultElementName"), LIMITS.name),
+    label: cut(element.label || "", LIMITS.label),
+    sub: cut(element.sub || "", LIMITS.sub),
+    profile: sanitizeProfile(element.profile, id, t),
     aliases: sanitizeAliases(element.aliases),
   };
 }
@@ -507,14 +588,19 @@ export function scopeAssistantProposals(
   });
 }
 
-function sanitizeProfile(profile: Record<string, unknown> | undefined, ownerId: string): Profile {
-  const patch = sanitizeProfilePatch(profile, ownerId);
+function sanitizeProfile(
+  profile: Record<string, unknown> | undefined,
+  ownerId: string,
+  t: (key: MessageKey) => string,
+): Profile {
+  const patch = sanitizeProfilePatch(profile, ownerId, t);
   return { ...patch, fields: patch.fields || [] };
 }
 
 function sanitizeProfilePatch(
   profile: Record<string, unknown> | undefined,
   ownerId: string,
+  t: (key: MessageKey) => string,
 ): Pick<Profile, "notes" | "fields"> {
   if (!profile) return {};
   const result: Pick<Profile, "notes" | "fields"> = {};
@@ -548,7 +634,10 @@ function sanitizeProfilePatch(
   for (const key of LEGACY_PROFILE_FIELD_KEYS) {
     if (typeof profile[key] === "string") legacy[key] = cut(profile[key], 4000);
   }
-  const fields = normalizeProfileFields(legacy, ownerId);
+  const fields = normalizeProfileFields(legacy, ownerId, (key) => {
+    const template = PROFILE_FIELD_TEMPLATES.find((item) => item.legacyKey === key);
+    return template ? t(template.label) : key;
+  });
   if (fields.length) result.fields = fields;
   return result;
 }
@@ -602,7 +691,7 @@ function applyRelationshipAppearance(
   return next;
 }
 
-function relationshipAppearance(
+export function relationshipAppearance(
   source: Partial<RelationshipAppearanceSource>,
 ): RelationshipAppearance {
   return applyRelationshipAppearance(DEFAULT_RELATIONSHIP_APPEARANCE, source);
@@ -706,9 +795,38 @@ function arrangeNodes(nodes: FigureNode[], edges: FigureEdge[], strategy: "thema
   });
 }
 
-export function proposalLabel(proposal: AssistantProposal, state: FigureState, t: Translate) {
-  const nodeName = (id: string) =>
-    state.nodes.find((node) => node.id === id)?.name || id.replace("new:", `${t("newPrefix")}: `);
+/** The names of what an answer makes, by tempId. */
+export function proposedNames(proposals: AssistantProposal[]): Map<string, string> {
+  return new Map(
+    proposals.flatMap((proposal) => {
+      const [id, name] =
+        proposal.kind === "create_element"
+          ? [proposal.tempId, proposal.element.name]
+          : proposal.kind === "create_timeline_moment"
+            ? [proposal.tempId, proposal.moment.title]
+            : [];
+      return id && name ? [[id, name] as const] : [];
+    }),
+  );
+}
+
+export function proposalLabel(
+  proposal: AssistantProposal,
+  state: FigureState,
+  t: Translate,
+  names = new Map<string, string>(),
+) {
+  const nodeName = (id: string) => {
+    const made = names.get(id);
+    return (
+      state.nodes.find((node) => node.id === id)?.name ||
+      (made
+        ? `${t("newPrefix")}: ${made}`
+        : id.startsWith("new:")
+          ? id.replace("new:", `${t("newPrefix")}: `)
+          : id)
+    );
+  };
   if (proposal.kind === "create_element")
     return t("createElementLabel", { name: proposal.element.name || t("withoutName") });
   if (proposal.kind === "update_element")

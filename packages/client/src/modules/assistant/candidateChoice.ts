@@ -10,14 +10,14 @@
 import type { FigureState } from "../story-world";
 import type { AssistantEntry } from "./conversationTypes";
 import type { AssistantProposal } from "./model";
-import { elementType, isSame, nameKey, proposalId } from "./proposals";
+import { elementType, isSame, nameKey, overLimit, proposalId } from "./proposals";
 import { shortened } from "./shortened";
 
 /** What the author chose: a candidate's id, or a new element. */
 export const CREATE_NEW = "new";
 
 /** Why a proposal cannot be applied yet, if it cannot. */
-export type CandidateBlock = "choose" | "dependent";
+export type CandidateBlock = "choose" | "dependent" | "tooLong";
 
 export type Candidate = {
   id: string;
@@ -190,6 +190,8 @@ export function proposalChoices(entry: Answered, world: FigureState) {
     },
     /** Whether proposal ``index`` must wait for a choice, and why. */
     block(index: number): CandidateBlock | null {
+      const edit = proposalEdits[index];
+      if (edit && overLimit(proposals[index], edit).authors.length) return "tooLong";
       if (offers.has(index) && !chosen(index)) return "choose";
       return referred(index).some((value) => open.has(value)) ? "dependent" : null;
     },

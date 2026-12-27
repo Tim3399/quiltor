@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, Checkbox, Dialog, ListboxSelect, TextArea, TextField } from "../../design";
 import { useI18n } from "../../i18n";
 import { FIGURE_KINDS, type FigureNode, type FigureState } from "../story-world";
 import type { AssistantProposal } from "./model";
+import { characters, LIMITS } from "./proposals";
 
 // The draft is owned by AssistantDrawer. Switching between the compact sheet and the
 // regular side panel remounts the drawer's content and this editor with it, so a draft
@@ -24,6 +26,8 @@ export function AssistantProposalEditor({
   onClose: () => void;
 }) {
   const { t } = useI18n();
+  // What the editor was opened with: a tick holds for the target it was set for.
+  const [opened] = useState(draft);
   const nodes = figures.nodes.map((node) => ({ value: node.id, label: node.name || node.id }));
   const places = figures.nodes
     .filter((node) => node.type === "ort")
@@ -44,9 +48,12 @@ export function AssistantProposalEditor({
     value: string | undefined,
     onChange: (value: string) => void,
     multiline = false,
-    limit = multiline ? 1000 : 160,
+    limit: number = multiline ? LIMITS.sub : LIMITS.name,
+    parts = [value || ""],
   ) => {
-    const error = (value || "").length > limit ? t("proposalTooLong", { limit }) : undefined;
+    const error = parts.some((part) => characters(part) > limit)
+      ? t("proposalTooLong", { limit })
+      : undefined;
     tooLong ||= !!error;
     return multiline ? (
       <TextArea
@@ -71,12 +78,18 @@ export function AssistantProposalEditor({
 
   // The text stays as typed and is split when saving: splitting at every key swallowed the space
   // and the comma just typed.
-  const aliasField = (aliases: FigureNode["aliases"], typed: string | undefined) =>
-    textField(
+  const aliasField = (aliases: FigureNode["aliases"], typed: string | undefined) => {
+    const value = typed ?? (aliases || []).map((item) => item.alias).join(", ");
+    // The limit is one name's, not the list's.
+    return textField(
       t("proposalAliases"),
-      typed ?? (aliases || []).map((item) => item.alias).join(", "),
+      value,
       (aliasText) => setDraft({ ...draft, aliasText } as AssistantProposal),
+      false,
+      LIMITS.name,
+      value.split(",").map((alias) => alias.trim()),
     );
+  };
 
   const elementField = (value: string, onChange: (elementId: string) => void) => (
     <SelectionField
@@ -153,7 +166,7 @@ export function AssistantProposalEditor({
               draft.moment.date,
               (date) => setDraft({ ...draft, moment: { ...draft.moment, date } }),
               false,
-              20,
+              LIMITS.date,
             )}
             {textField(
               t("proposalNote"),
@@ -243,7 +256,7 @@ export function AssistantProposalEditor({
             appearance="primary"
             disabled={tooLong}
             onClick={() => {
-              onSave(withTypedNames(draft));
+              onSave(withoutMovedTicks(opened, withTypedNames(draft)));
               onClose();
             }}
           >
@@ -254,6 +267,17 @@ export function AssistantProposalEditor({
     </Dialog>
   );
   return insideSheet ? createPortal(editor, document.body) : editor;
+}
+
+function withoutMovedTicks(opened: AssistantProposal, draft: AssistantProposal): AssistantProposal {
+  if (
+    opened.kind !== "set_relationship_at_moment" ||
+    draft.kind !== "set_relationship_at_moment" ||
+    (opened.relationshipId === draft.relationshipId && opened.momentId === draft.momentId)
+  )
+    return draft;
+  const { replace: _, ...proposal } = draft;
+  return proposal;
 }
 
 /** The names as typed, split at the commas. */

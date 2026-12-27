@@ -6,8 +6,8 @@ import { I18nProvider } from "../../i18n";
 import type { FigureState } from "../story-world";
 import { AssistantProposalEditor } from "./AssistantProposalEditor";
 import type { AssistantProposal } from "./model";
-import { proposalChanges } from "./proposalChanges";
-import { applyAssistantProposalsWithResult } from "./proposals";
+import { cardChanges, proposalChanges } from "./proposalChanges";
+import { applyAssistantProposalsWithResult, overLimit, proposedNames } from "./proposals";
 
 afterEach(cleanup);
 Element.prototype.scrollIntoView = vi.fn();
@@ -184,6 +184,17 @@ describe("the proposal editor", () => {
     expect(saved.mock.calls[0][0]).not.toHaveProperty("aliasText");
   });
 
+  it("measures every other name on its own (F-707s1-5)", () => {
+    const names = Array.from({ length: 16 }, (_, at) => ({
+      alias: `Nebenname ${at}`,
+      source: "assistant" as const,
+    }));
+    edit({ kind: "create_element", tempId: "new:1", element: { name: "Bo", aliases: names } });
+    expect(save()).toBeEnabled();
+    type(/Aliass|Alias/, `, ${"x".repeat(161)}`);
+    expect(save()).toBeDisabled();
+  });
+
   it("refuses a text over its limit at the field instead of cutting it (F-N20s11-5)", () => {
     edit({ kind: "create_timeline_moment", tempId: "new:2", moment: {} });
     type(/^(Datum|Date)$/, "im Spätsommer des dr");
@@ -199,4 +210,134 @@ describe("the proposal editor", () => {
       /ohne Zeitpunkt|no moment/,
     );
   });
+});
+
+describe("several proposals of one answer (T-707 F1)", () => {
+  const empty: FigureState = {
+    nodes: [{ id: "ada", x: 0, y: 0, name: "Ada", type: "person", sub: "" }],
+    edges: [],
+  };
+  const sub = (text: string): AssistantProposal => ({
+    kind: "update_element",
+    elementId: "ada",
+    patch: { sub: text },
+  });
+  /** As the conversation does it: each card meets the world the ones before it leave. */
+  const cards = (world: FigureState, proposals: AssistantProposal[]) => {
+    const names = proposedNames(proposals);
+    const listed: ReturnType<typeof proposalChanges>[] = [];
+    const result = applyAssistantProposalsWithResult(world, proposals, t, (at, state, resolve) => {
+      listed[at] = proposalChanges(state, proposals[at] as AssistantProposal, t, {
+        resolve,
+        names,
+      });
+    });
+    return { ...result, listed };
+  };
+
+  it("shows the choice on the second of two for one empty field", () => {
+    const { state, listed } = cards(empty, [sub("Archivarin"), sub("Leitet das Archiv")]);
+    expect(listed[1]).toMatchObject([
+      { before: "Archivarin", after: "Leitet das Archiv", choose: true },
+    ]);
+    expect(state.nodes[0]?.sub).toBe("Archivarin");
+  });
+
+  it("names the fields of an update of what the same answer creates", () => {
+    const { state, listed } = cards(empty, [
+      { kind: "create_element", tempId: "new:oda", element: { name: "Oda", sub: "Wirtin" } },
+      {
+        kind: "update_element",
+        elementId: "new:oda",
+        patch: { label: "Köchin", sub: "Führt das Gasthaus" },
+      },
+    ]);
+    expect(listed[1]?.map(({ key, before, choose }) => [key, before, choose])).toEqual([
+      ["label", undefined, undefined],
+      ["sub", "Wirtin", true],
+    ]);
+    expect(state.nodes[1]).toMatchObject({ label: "Köchin", sub: "Wirtin" });
+  });
+
+  it("names a new moment and place instead of their ids", () => {
+    const proposals: AssistantProposal[] = [
+      { kind: "create_timeline_moment", tempId: "new:moment:p", moment: { title: "Der Prozess" } },
+      { kind: "create_element", tempId: "new:h", element: { name: "Hafen", type: "ort" } },
+      { kind: "set_presence", elementId: "ada", placeId: "new:h", momentId: "new:moment:p" },
+      { kind: "mark_deceased", elementId: "ada", momentId: "new:moment:p" },
+    ];
+    const names = proposedNames(proposals);
+    // Also where the card is not after the ones that make them.
+    for (const listed of [
+      cards(empty, proposals).listed,
+      [2, 3].map((at) => proposalChanges(empty, proposals[at] as AssistantProposal, t, { names })),
+    ]) {
+      const shown = JSON.stringify(listed.slice(-2));
+      expect(shown).toContain("Der Prozess");
+      expect(shown).toContain("Hafen");
+      expect(shown).not.toContain("new:");
+    }
+  });
+
+  it("changes nothing, and says so, where only different texts are left unticked", () => {
+    const world = { ...empty, nodes: [{ ...(empty.nodes[0] as object), sub: "x" }] } as FigureState;
+    expect(applyAssistantProposalsWithResult(world, [sub("y")], t).changed).toBe(false);
+    expect(applyAssistantProposalsWithResult(world, [sub("y")], t).state.nodes[0]?.sub).toBe("x");
+    expect(applyAssistantProposalsWithResult(empty, [sub("y")], t).changed).toBe(true);
+  });
+});
+
+it("finds the author's recommended field in either language (F-707s1-6)", () => {
+  const world: FigureState = {
+    nodes: [
+      {
+        id: "ada",
+        x: 0,
+        y: 0,
+        name: "Ada",
+        profile: { fields: [{ id: "pf1", key: "Age", value: "39" }] },
+      },
+    ],
+    edges: [],
+  };
+  const [node] = applied(
+    { kind: "update_element", elementId: "ada", patch: { profile: { alter: "40" } } },
+    world,
+  ).nodes;
+  expect(node?.profile?.fields).toEqual([{ id: "pf1", key: "Age", value: "39" }]);
+});
+
+it("tells the AI's text over a limit from the author's (F-707s1-3)", () => {
+  const long = "x".repeat(21);
+  const made: AssistantProposal = {
+    kind: "create_timeline_moment",
+    tempId: "new:m",
+    moment: { date: long },
+  };
+  expect(overLimit(made)).toMatchObject({ authors: [], ai: [{ key: "date" }] });
+  const edited = { ...made, moment: { date: `${long}y` } };
+  expect(overLimit(made, edited)).toMatchObject({ authors: [{ key: "date" }], ai: [] });
+  // Counted as it is cut: twenty signs outside the basic plane fit.
+  expect(overLimit({ ...made, moment: { date: "😀".repeat(20) } }).ai).toEqual([]);
+  expect(cardChanges(changes(made), [], overLimit(made).ai)).toMatchObject([
+    { key: "date", after: "x".repeat(20), cut: 20 },
+  ]);
+});
+
+it("names what a change at a moment does to existence, direction and line", () => {
+  expect(
+    changes({
+      kind: "set_relationship_at_moment",
+      relationshipId: "e",
+      momentId: "fair",
+      patch: { active: false, directed: true, lineStyle: "dashed", color: "gold" },
+    }).map((change) => change.key),
+  ).toEqual(["active", "directed", "lineStyle", "color"]);
+  // The old `style` of a stored proposal is shown as what it stores.
+  expect(
+    changes({
+      kind: "create_relationship",
+      relationship: { from: "oda", to: "inn", style: "gold" },
+    }).map((change) => change.key),
+  ).toContain("color");
 });
