@@ -122,7 +122,7 @@ test("gate maps Windows and POSIX paths under the checkout into /repo", () => {
 test("gate reads the limits file and refuses nonsense", () => {
   assert.deepEqual(
     readLimits(readFileSync(new URL("./gates.limits.json", import.meta.url), "utf8")),
-    { cpus: 2, memory: "4g", maxRuns: 2, maxMinutes: 45 },
+    { cpus: 2, memory: "4g", maxRuns: 3, maxMinutes: 45 },
   );
   assert.throws(() => readLimits('{"cpus":0,"memory":"4g","maxRuns":2}'), /cpus/);
   assert.throws(() => readLimits('{"cpus":2,"memory":"lots","maxRuns":2}'), /memory/);
