@@ -1062,23 +1062,15 @@ def _complete_once(
     )
     planner_context_classes = _context_classes(context) if planner_uses_context else []
     plan = (
-        {
-            "goal": question,
-            "steps": contract["expected"],
-            "searchQueries": [],
-            "requiredKinds": [],
-            "planner": "deterministic_extraction",
-        }
-        if extraction_mode
+        runtime._plan(question, context)
+        if planner_uses_context
         else {
             "goal": question,
             "steps": contract["expected"],
             "searchQueries": [],
             "requiredKinds": contract["requiredKinds"],
-            "planner": "deterministic",
+            "planner": "deterministic_extraction" if extraction_mode else "deterministic",
         }
-        if contract["requiredKinds"] or not needs_planner(question)
-        else runtime._plan(question, context)
     )
     plan.setdefault("planner", "model")
     trace.append({"step": "plan", **plan})
