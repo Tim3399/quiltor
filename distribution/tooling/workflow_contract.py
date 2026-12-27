@@ -1248,6 +1248,30 @@ def validate_full_matrix_switch(sources: dict[Path, str]) -> None:
         raise WorkflowContractError("the cross-platform smoke test must run on the reduced matrix")
 
 
+def validate_smoke_run(sources: dict[Path, str]) -> None:
+    """The smoke specs run in two processes; the step is red when either of them is (T-696)."""
+    job = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-smoke")
+    _, _, rest = job.partition("\n      - name: Product smoke specs\n")
+    script = rest.partition("\n      - name: ")[0].partition("        run: |\n")[2]
+    lines = [line.strip() for line in script.replace("\\\n", " ").splitlines() if line.strip()]
+    commands = lines[1:5:2]
+    if (
+        "continue-on-error" in job
+        or lines[:1] != ["set +e"]
+        or not all(command.startswith("npx playwright test ") for command in commands)
+        or any(mark in command for command in commands for mark in "|;&")
+        or lines[2:3] + lines[4:]
+        != [
+            "first_status=$?",
+            "second_status=$?",
+            '[ "$first_status" -eq 0 ] && [ "$second_status" -eq 0 ]',
+        ]
+    ):
+        raise WorkflowContractError(
+            "test.yml:cross-platform-smoke must fail when either of its two processes fails"
+        )
+
+
 PATH_FILTER_CONDITION = (
     "steps.decide.outputs.full_matrix != 'true' && github.event_name == 'pull_request'"
 )
@@ -3692,6 +3716,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_windows_port_range(sources)
         validate_windows_playwright_install(sources)
         validate_full_matrix_switch(sources)
+        validate_smoke_run(sources)
         validate_path_filter(sources)
         validate_on_request_workflows(sources)
         validate_frontend_gates_once(sources)

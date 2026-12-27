@@ -337,8 +337,8 @@ Why this cut:
   documented limit is 20 (5 macOS; the full matrix uses 4 since T-38's third macOS browser slot,
   which adds one job to each peak). The peak stays under it, as it already
   did -- see "Runner queue" for why that does not remove the occasional 20-minute wait.
-  **That no longer holds since the slots grew:** with 6 Linux, 18 Windows and 4 macOS slots plus Core
-  on two systems, the full matrix asks for about 30 jobs at once, so about ten of them wait for a runner.
+  **That no longer holds since the slots grew:** every job but the aggregator needs only `plan`, so
+  all others of the full matrix (table above) start together. Those over the limit wait for a runner.
 
 ### Tools tests on macOS and Windows
 
@@ -398,9 +398,10 @@ Run 41799087265 took 13 minutes. No job waited longer than 24 s for a runner, so
 not the limit; the longest jobs were: macOS browser slots 9 to 10.7 minutes, Linux E2E slots 9.6
 to 10 (target: about 10 minutes per full run). The free plan allows more concurrent jobs than the
 matrix used, so the slots grew and the same duration table (`tests/playwright/durations.json`)
-cuts the suites finer:
+cuts the suites finer. The table shows that step; the slots of today stand in the matrices of
+test.yml:
 
-| System  | Slots before | Slots now  | Expected tests per slot (`plan`) | Concurrent jobs of that system in full mode |
+| System  | Slots before | Slots then | Expected tests per slot (`plan`) | Concurrent jobs of that system in full mode |
 | ------- | ------------ | ---------- | -------------------------------- | ------------------------------------------- |
 | Linux   | 4            | 6          | 6.3 min (audit rules in slot 6)  | 6 + aggregator                              |
 | macOS   | 3            | 4          | 6.2 min (unit tests in slot 1)   | 4 + Core on macos-15 = **5**, the limit     |
@@ -425,7 +426,7 @@ cuts the suites finer:
   same locked packages and download nothing. A skip is red. The module's tests that can raise a
   system alert stay a manual step.
 - **Contracts that moved with it** (C-1 and the slot checks): `slot: [1, 2, 3, 4, 5, 6]`,
-  `--slots 6 --offset 6=9000`, the `-of-6` artifact names, 6 + 12 matrix expansions, the audit
+  `--slots 6 --offset 6=9000`, the `-of-6` artifact names, the number of matrix expansions, the audit
   step on `matrix.slot == 6`, and `release_preflight.py`'s coverage line.
 - **Every test exactly once** still holds per system: `test-shards.mjs plan` refuses an
   assignment that loses or repeats one, and `select` has Playwright confirm each slot's lists.
@@ -585,8 +586,8 @@ Every check that ran for a commit on main still runs for it, in the same or a me
 | Unit tests on macOS, Windows                     | 9 Product jobs, each               | Browser slot 1 per system (main); Smoke (PR)                                     | main: all; PR: smoke |
 | Product suite on macOS                           | Product on macos-15 (whole)        | Browser on macos-15 slots 1–4                                                    | main                 |
 | Design suite on macOS                            | Design on macos-15                 | Browser on macos-15 slots 1–4                                                    | main                 |
-| Product suite on Windows                         | Product on windows-2025 shards 1–8 | Browser on windows-2025 slots 1–14                                               | main                 |
-| Design suite on Windows                          | Design on windows-2025             | Browser on windows-2025 slots 1–14                                               | main                 |
+| Product suite on Windows                         | Product on windows-2025 shards 1–8 | Browser on windows-2025 slots 1–18                                               | main                 |
+| Design suite on Windows                          | Design on windows-2025             | Browser on windows-2025 slots 1–18                                               | main                 |
 | Product and design suites on macOS, Windows      | the same jobs as on main           | Smoke: visual baseline, world gate, chapter navigation, manuscript import/export | PR                   |
 
 On pull requests the product and design suites on macOS and Windows shrink to the smoke specs.

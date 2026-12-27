@@ -2141,6 +2141,38 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
                     workflow_contract.validate_cross_platform_browser_sharding(mutated)
 
+    def test_the_smoke_step_fails_when_either_process_fails(self):
+        sources = {TEST_WORKFLOW: TEST_WORKFLOW.read_text(encoding="utf-8")}
+        workflow_contract.validate_smoke_run(sources)
+        head, marker, job = sources[TEST_WORKFLOW].partition("\n  cross-platform-smoke:")
+        last = '[ "$first_status" -eq 0 ] && [ "$second_status" -eq 0 ]'
+        mutations = (
+            ("second process does not count", last, '[ "$first_status" -eq 0 ]'),
+            ("first process does not count", last, '[ "$second_status" -eq 0 ]'),
+            ("one of them is enough", last, last.replace("&&", "||")),
+            ("something runs after the check", last, f"{last}\n          echo done"),
+            ("discarded first status", "first_status=$?", "first_status=0"),
+            ("discarded second status", "second_status=$?", "second_status=0"),
+            (
+                "failure swallowed",
+                "product-2 --reporter=line",
+                "product-2 --reporter=line || true",
+            ),
+            (
+                "red step let through",
+                "      - name: Product smoke specs\n",
+                "      - name: Product smoke specs\n        continue-on-error: true\n",
+            ),
+        )
+        for name, original, replacement in mutations:
+            with self.subTest(name=name):
+                self.assertEqual(1, job.count(original))
+                mutated = {TEST_WORKFLOW: head + marker + job.replace(original, replacement)}
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "either of its two processes"
+                ):
+                    workflow_contract.validate_smoke_run(mutated)
+
     def test_worker_counts_come_from_one_setting_per_system(self):
         sources = {TEST_WORKFLOW: TEST_WORKFLOW.read_text(encoding="utf-8")}
         workflow_contract.validate_playwright_worker_settings(sources)
