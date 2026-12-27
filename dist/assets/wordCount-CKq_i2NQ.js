@@ -1,0 +1,1 @@
+var e=(e=``)=>e.trim()?e.trim().split(/\s+/).length:0,t=(e,t)=>(e/250).toLocaleString(t,{minimumFractionDigits:1,maximumFractionDigits:1,useGrouping:!1});export{e as n,t};
