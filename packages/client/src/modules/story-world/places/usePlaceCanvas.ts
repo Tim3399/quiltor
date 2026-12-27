@@ -530,6 +530,7 @@ export function usePlaceCanvas({
     [fitTargets, ground, boundToGround, minimapReserve, store],
   );
   const latestFitOptionsRef = useLatest(fitViewOptions);
+
   // Keyed on what the flow actually renders rather than on what was derived for
   // it: the derived list changes a commit earlier, and fitting then would frame
   // the level just left. The short wait on top gives React Flow time to measure

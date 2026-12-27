@@ -210,7 +210,10 @@ test.describe("The map-edge hint on an upright phone", () => {
     const city = world.text("el.nordhafen.name");
     // On a phone a selected place opens its sheet, and the sheet offers to open it.
     await page.locator('.react-flow__node[data-id="nordhafen"]').click();
-    await page.getByRole("button", { name: `${city} öffnen`, exact: true }).last().click();
+    await page
+      .getByRole("button", { name: `${city} öffnen`, exact: true })
+      .last()
+      .click();
     await expect(page.locator(".place-level-trail")).toContainText(city);
     await page.waitForTimeout(500);
     const hint = page.locator(".place-map-edge-hint");

@@ -232,8 +232,10 @@
 .storyboard-node--reference .storyboard-note-format,
 .storyboard-node--storyboard .storyboard-note-format {
   inset-block-start: calc(
-    var(--spacing-regular-tight) + var(--font-size-body-emphasis) * 1.3 +
-      var(--spacing-compact-tight)
+    var(--spacing-regular-tight) +
+    var(--font-size-body-emphasis) *
+    1.3 +
+    var(--spacing-compact-tight)
   );
 }
 
