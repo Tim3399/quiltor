@@ -432,24 +432,16 @@ class StdlibIdentityGateway:
         client_id: str | None = None,
         client_secret: str | None = None,
     ) -> dict[str, Any]:
-        document = self.discover(issuer)
-        selected_client = client_id if client_id is not None else self.client_id
-        selected_secret = (
-            client_secret if client_secret is not None else self.configuration.client_secret
-        )
-        fields = {
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": redirect_uri,
-            "client_id": selected_client,
-            "code_verifier": code_verifier,
-        }
-        if selected_secret:
-            fields["client_secret"] = selected_secret
-        return self._transport.request(
-            document["token_endpoint"],
-            data=urllib.parse.urlencode(fields).encode("ascii"),
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        return self._token_request(
+            {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": redirect_uri,
+                "client_id": client_id if client_id is not None else self.client_id,
+                "code_verifier": code_verifier,
+            },
+            issuer,
+            client_secret,
         )
 
     def refresh_tokens(
@@ -460,18 +452,23 @@ class StdlibIdentityGateway:
         client_id: str | None = None,
         client_secret: str | None = None,
     ) -> dict[str, Any]:
-        document = self.discover(issuer)
-        selected_client = client_id if client_id is not None else self.client_id
-        selected_secret = (
-            client_secret if client_secret is not None else self.configuration.client_secret
+        return self._token_request(
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "client_id": client_id if client_id is not None else self.client_id,
+            },
+            issuer,
+            client_secret,
         )
-        fields = {
-            "grant_type": "refresh_token",
-            "refresh_token": refresh_token,
-            "client_id": selected_client,
-        }
-        if selected_secret:
-            fields["client_secret"] = selected_secret
+
+    def _token_request(
+        self, fields: dict[str, str], issuer: str | None, client_secret: str | None
+    ) -> dict[str, Any]:
+        document = self.discover(issuer)
+        secret = client_secret if client_secret is not None else self.configuration.client_secret
+        if secret:
+            fields["client_secret"] = secret
         return self._transport.request(
             document["token_endpoint"],
             data=urllib.parse.urlencode(fields).encode("ascii"),
