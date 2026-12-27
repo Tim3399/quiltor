@@ -1,12 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { normalizeEntityAliasV1 } from "../../shared";
 import type { FigureNode } from "../story-world";
-import {
-  editBudget,
-  entityCompletion,
-  foldCompletionName,
-  nameDistance,
-} from "./entityCompletion";
+import { editBudget, entityCompletion, foldCompletionName, nameDistance } from "./entityCompletion";
 
 const figure = (name: string, id = name.toLowerCase()): FigureNode => ({
   id,
