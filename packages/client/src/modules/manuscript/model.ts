@@ -126,8 +126,9 @@ export type WritingIssue = {
   replacements: string[];
 };
 
-/** What the author wants to reach with the whole book (T-204). */
-interface WritingGoal {
+/** What the author wants to reach with the whole book (T-204).
+ * @public Named by declaration emit for exported return types (TS4058). */
+export interface WritingGoal {
   wordTarget?: number;
   dailyWords?: number;
   /** A day of the calendar, YYYY-MM-DD, without a time zone. */
