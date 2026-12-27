@@ -4,7 +4,7 @@ import { translateUiMessage } from "../../i18n";
 import { ApplicationGatewayError, NetworkFailure } from "../../platform";
 import { assistantCallErrorMessage, assistantErrorMessage } from "./engineErrors";
 import { GPU_NO_ANSWER, GPU_NOT_BACK, GPU_SILENT } from "./engines/webllm/gpuReturn";
-import { LOAD_SILENT } from "./engines/webllm/modelStore";
+import { DOWNLOAD_SILENT, LOAD_SILENT } from "./engines/webllm/modelStore";
 import { RUN_INTERRUPTED, TOO_LITTLE_MEMORY } from "./engines/webllm/resumeExecutor";
 import { ANSWER_NOT_DONE, LOAD_NOT_DONE } from "./engines/webllm/webllmExecutor";
 import { SaveStuck } from "./onceSaved";
@@ -35,6 +35,7 @@ describe("what the browser engine could not do", () => {
     [LOAD_NOT_DONE, "assistantEngineErrorLoadNotDone"],
     [ANSWER_NOT_DONE, "assistantEngineErrorAnswerNotDone"],
     [LOAD_SILENT, "assistantEngineErrorLoadSilent"],
+    [DOWNLOAD_SILENT, "assistantEngineErrorDownloadSilent"],
     [GPU_NOT_BACK, "assistantEngineErrorGpuNotBack"],
     [GPU_SILENT, "assistantEngineErrorGpuSilent"],
     [GPU_NO_ANSWER, "assistantEngineErrorGpuNoAnswer"],

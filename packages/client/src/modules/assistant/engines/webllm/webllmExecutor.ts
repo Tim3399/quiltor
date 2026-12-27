@@ -380,7 +380,7 @@ export function createWebllmExecutor(
   function giveUp(engine: WebllmEngine) {
     dead.add(engine);
     console.warn("webllm: generation got no answer from the GPU");
-    // An unload on that GPU may never return either, so nobody waits for it.
+    // This ticket has its answer and does not wait for the unload; the next load does.
     void drop(engine);
   }
 
