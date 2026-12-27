@@ -109,45 +109,46 @@ def _with_engine_step(result: dict[str, Any], engine: str) -> dict[str, Any]:
     return {**result, "agentTrace": [{"step": "engine", "engine": engine}, *steps]}
 
 
-def _stale_world_result(
-    result: dict[str, Any], *, expected_revision: int, current_revision: int, language: str
+def _outdated(
+    result: dict[str, Any], step: str, key: str, seen: dict[str, Any], message: str
 ) -> dict[str, Any]:
-    """Make a snapshot-based answer explicitly non-applicable after the world changed."""
+    """An answer nobody can apply any more: its trace stays, its proofs and proposals do not
+    count. `seen` says what was expected and what was found, under `key` and as the last step."""
 
     trace = []
     for raw_step in result.get("agentTrace") or []:
         if not isinstance(raw_step, dict):
             continue
-        step = dict(raw_step)
-        if isinstance(step.get("proof"), dict):
-            step["proof"] = {**step["proof"], "stale": True, "applicable": False}
-        trace.append(step)
-    trace.append(
-        {
-            "step": "stale_world",
-            "expectedRevision": expected_revision,
-            "currentRevision": current_revision,
-            "applicable": False,
-        }
-    )
-    message = (
-        "The world changed while the assistant was working. The result is no longer "
-        "applicable; please run the request again."
-        if language == "en"
-        else "Die Welt wurde geändert, während die Schreibhilfe gearbeitet hat. Das "
-        "Ergebnis ist nicht mehr anwendbar; bitte starte die Anfrage erneut."
-    )
+        kept = dict(raw_step)
+        if isinstance(kept.get("proof"), dict):
+            kept["proof"] = {**kept["proof"], "stale": True, "applicable": False}
+        trace.append(kept)
     return {
         "message": message,
         "citations": [],
         "sources": [],
         "proposals": [],
-        "agentTrace": trace,
-        "staleWorld": {
-            "expectedRevision": expected_revision,
-            "currentRevision": current_revision,
-        },
+        "agentTrace": [*trace, {"step": step, **seen, "applicable": False}],
+        key: seen,
     }
+
+
+def _stale_world_result(
+    result: dict[str, Any], *, expected_revision: int, current_revision: int, language: str
+) -> dict[str, Any]:
+    """Make a snapshot-based answer explicitly non-applicable after the world changed."""
+
+    return _outdated(
+        result,
+        "stale_world",
+        "staleWorld",
+        {"expectedRevision": expected_revision, "currentRevision": current_revision},
+        "The world changed while the assistant was working. The result is no longer "
+        "applicable; please run the request again."
+        if language == "en"
+        else "Die Welt wurde geändert, während die Schreibhilfe gearbeitet hat. Das "
+        "Ergebnis ist nicht mehr anwendbar; bitte starte die Anfrage erneut.",
+    )
 
 
 def _stale_context_result(
@@ -164,42 +165,21 @@ def _stale_context_result(
         for key, expected in expected_revisions.items()
         if current_revisions.get(key) != expected
     )
-    trace = []
-    for raw_step in result.get("agentTrace") or []:
-        if not isinstance(raw_step, dict):
-            continue
-        step = dict(raw_step)
-        if isinstance(step.get("proof"), dict):
-            step["proof"] = {**step["proof"], "stale": True, "applicable": False}
-        trace.append(step)
-    trace.append(
+    return _outdated(
+        result,
+        "stale_context",
+        "staleContext",
         {
-            "step": "stale_context",
-            "changedDocuments": changed,
-            "expectedRevisions": expected_revisions,
-            "currentRevisions": current_revisions,
-            "applicable": False,
-        }
-    )
-    message = (
-        "The manuscript, Story World, or Storyboard changed while the assistant was "
-        "working. The answer is outdated; please run the request again."
-        if language == "en"
-        else "Manuskript, Welt oder Storyboard wurden geändert, während die Schreibhilfe "
-        "gearbeitet hat. Die Antwort ist veraltet; bitte starte die Anfrage erneut."
-    )
-    return {
-        "message": message,
-        "citations": [],
-        "sources": [],
-        "proposals": [],
-        "agentTrace": trace,
-        "staleContext": {
             "changedDocuments": changed,
             "expectedRevisions": expected_revisions,
             "currentRevisions": current_revisions,
         },
-    }
+        "The manuscript, Story World, or Storyboard changed while the assistant was "
+        "working. The answer is outdated; please run the request again."
+        if language == "en"
+        else "Manuskript, Welt oder Storyboard wurden geändert, während die Schreibhilfe "
+        "gearbeitet hat. Die Antwort ist veraltet; bitte starte die Anfrage erneut.",
+    )
 
 
 def classify_assistant_error(exc: Exception) -> str:
