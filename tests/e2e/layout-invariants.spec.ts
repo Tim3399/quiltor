@@ -581,7 +581,7 @@ test("Timeline: the time system select gives way between 641 and 820px, whatever
     if (gap < 0) messages.push(`${width}px: the settings button lies ${-gap}px on undo`);
     test.info().annotations.push({
       type: "timeline toolbar",
-      description: `${width}px: select ${Math.round(selectWidth)}px, settings to undo ${Math.round(gap)}px`,
+      description: `${width}px: select ${Math.round(selectWidth)}px, ${cut}px of the name cut, settings to undo ${Math.round(gap)}px`,
     });
   }
   expect(messages).toEqual([]);
