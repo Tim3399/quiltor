@@ -59,10 +59,7 @@ export interface StoryboardGroupNode extends StoryboardNodeBase {
 }
 
 export type StoryboardNode =
-  | StoryboardNoteNode
-  | StoryboardReferenceNode
-  | StoryboardBoardNode
-  | StoryboardGroupNode;
+  StoryboardNoteNode | StoryboardReferenceNode | StoryboardBoardNode | StoryboardGroupNode;
 
 export interface StoryboardEdge {
   id: string;

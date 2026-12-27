@@ -1,6 +1,6 @@
 import { Handle, type NodeProps, NodeResizer, Position } from "@xyflow/react";
 import { ExternalLink, Frame, LayoutDashboard, Scaling, StickyNote } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { IconButton, ScrollArea, TextField } from "../../design";
 import { useI18n } from "../../i18n";
 import { cardKindClassName, GRAPH_CONNECTION_HANDLES } from "../graph";
@@ -10,6 +10,7 @@ import {
   STORYBOARD_NODE_SIZES,
   type StoryboardFlowNode,
   type StoryboardFlowNodeData,
+  isGrowingCard,
 } from "./storyboardCanvasModel";
 import "./StoryboardNode.css";
 
@@ -139,14 +140,24 @@ function StoryboardConnectionHandles() {
   );
 }
 
-function ResizeControls({ data, selected }: { data: StoryboardFlowNodeData; selected: boolean }) {
+function ResizeControls({
+  data,
+  selected,
+  drawnHeight,
+}: {
+  data: StoryboardFlowNodeData;
+  selected: boolean;
+  /** What React Flow measured: a card grown with its note is higher than stored. */
+  drawnHeight?: number;
+}) {
   const { t } = useI18n();
   const { item } = data;
   const fallback = STORYBOARD_NODE_SIZES[item.kind];
-  const renderedHeight =
-    item.kind === "reference" || item.kind === "storyboard"
-      ? Math.max(item.height ?? fallback.height, fallback.height)
-      : (item.height ?? fallback.height);
+  const growing = isGrowingCard(item);
+  const renderedHeight = growing
+    ? Math.max(drawnHeight ?? 0, item.height ?? fallback.height, fallback.height)
+    : (item.height ?? fallback.height);
+  const heightAtStart = useRef<number | undefined>(undefined);
   return (
     <>
       <NodeResizer
@@ -161,14 +172,23 @@ function ResizeControls({ data, selected }: { data: StoryboardFlowNodeData; sele
         }
         handleClassName="storyboard-node__resize-handle"
         lineClassName="storyboard-node__resize-line"
-        onResizeEnd={(_, size) =>
+        onResizeStart={(_, size) => {
+          heightAtStart.current = size.height;
+        }}
+        onResizeEnd={(_, size) => {
+          // A grown card dragged only wider or narrower keeps its floor: storing the drawn
+          // height would stop it from shrinking with its note again (T-373).
+          const kept =
+            growing &&
+            heightAtStart.current !== undefined &&
+            Math.abs(size.height - heightAtStart.current) < 1;
           data.onPatch(item.id, {
             x: size.x,
             y: size.y,
             width: size.width,
-            height: size.height,
-          })
-        }
+            height: kept ? (item.height ?? fallback.height) : size.height,
+          });
+        }}
       />
       {selected && (
         <IconButton
@@ -312,7 +332,9 @@ function StoryboardNodeTitle({ data }: { data: StoryboardFlowNodeData }) {
   );
 }
 
-function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>) {
+const keepFocus = (event: MouseEvent) => event.preventDefault();
+
+function StoryboardCanvasNode({ data, selected, height }: NodeProps<StoryboardFlowNode>) {
   const { t } = useI18n();
   const { item } = data;
   const className = [
@@ -327,7 +349,7 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
   if (item.kind === "note") {
     return (
       <article className={className} data-storyboard-node-kind="note">
-        <ResizeControls data={data} selected={selected} />
+        <ResizeControls data={data} selected={selected} drawnHeight={height} />
         <StoryboardConnectionHandles />
         <header className="storyboard-node__header">
           <span className="storyboard-node__kind">
@@ -345,7 +367,7 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
   if (item.kind === "reference") {
     return (
       <article className={className} data-storyboard-node-kind="reference">
-        <ResizeControls data={data} selected={selected} />
+        <ResizeControls data={data} selected={selected} drawnHeight={height} />
         <StoryboardConnectionHandles />
         <header className="storyboard-node__header storyboard-node__header--titled">
           <StoryboardNodeTitle data={data} />
@@ -361,6 +383,9 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
             size="touch"
             label={t("storyboardOpenReference")}
             title={t("storyboardOpenReference")}
+            // The note closes its title lines when it loses the focus, and the card shrinks:
+            // a press must not move the button from under the pointer (T-373).
+            onMouseDown={keepFocus}
             icon={<ExternalLink />}
             onClick={() => data.onOpenReference(item as StoryboardReferenceNode)}
           />
@@ -372,7 +397,7 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
   if (item.kind === "storyboard") {
     return (
       <article className={className} data-storyboard-node-kind="storyboard">
-        <ResizeControls data={data} selected={selected} />
+        <ResizeControls data={data} selected={selected} drawnHeight={height} />
         <StoryboardConnectionHandles />
         <header className="storyboard-node__header storyboard-node__header--titled">
           <StoryboardNodeTitle data={data} />
@@ -388,6 +413,9 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
             size="touch"
             label={t("storyboardOpenBoard")}
             title={t("storyboardOpenBoard")}
+            // The note closes its title lines when it loses the focus, and the card shrinks:
+            // a press must not move the button from under the pointer (T-373).
+            onMouseDown={keepFocus}
             icon={<LayoutDashboard />}
             onClick={() => data.onOpenBoard(item as StoryboardBoardNode)}
           />
@@ -398,7 +426,7 @@ function StoryboardCanvasNode({ data, selected }: NodeProps<StoryboardFlowNode>)
 
   return (
     <article className={className} data-storyboard-node-kind="group">
-      <ResizeControls data={data} selected={selected} />
+      <ResizeControls data={data} selected={selected} drawnHeight={height} />
       <StoryboardConnectionHandles />
       <header className="storyboard-node__header">
         <span className="storyboard-node__kind">
