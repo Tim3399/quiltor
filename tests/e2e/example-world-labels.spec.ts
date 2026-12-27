@@ -1,6 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Page, TestInfo } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { mockExampleWorld, seedExampleWorld } from "./support/example-world";
 import { labelFindings } from "./support/label-legibility";
 import { waitForSettledLayout } from "./support/layout-settled";
@@ -82,7 +82,7 @@ async function zoomTo(page: Page, zoom: Zoom): Promise<boolean> {
   return true;
 }
 
-async function check(page: Page, testInfo: TestInfo, id: string, zoom: Zoom = "standard") {
+async function check(page: Page, id: string, zoom: Zoom = "standard") {
   await waitForSettledLayout(page);
   const found = await labelFindings(page, { panelsCover: zoom === "standard" });
   const target = process.env.LABEL_INVENTORY;
@@ -102,7 +102,7 @@ const VIEWS: { workspace: Workspace; menu?: boolean }[] = [
 
 for (const { workspace, menu } of VIEWS) {
   const view = `${workspace}${menu ? " menu" : ""}`;
-  test(`${view}: every label can be read in full at every size`, async ({ page }, testInfo) => {
+  test(`${view}: every label can be read in full at every size`, async ({ page }) => {
     test.setTimeout(180_000);
     for (const language of ["de", "en"] as const) {
       for (const size of language === "de" ? SIZES : ENGLISH_SIZES) {
@@ -127,7 +127,7 @@ for (const { workspace, menu } of VIEWS) {
             await page.getByRole("button", { name: NAMES[language].more }).click();
             await expect(page.getByRole("menu")).toBeVisible();
           }
-          await check(page, testInfo, id, zoom);
+          await check(page, id, zoom);
         }
       }
     }
@@ -181,7 +181,7 @@ const DIALOGS: { name: string; open: (page: Page) => Promise<void> }[] = [
   },
 ];
 
-test("Dialogs: every label can be read in full", async ({ page }, testInfo) => {
+test("Dialogs: every label can be read in full", async ({ page }) => {
   test.setTimeout(180_000);
   await page.addInitScript(() => {
     localStorage.setItem("quiltor-theme", "light");
@@ -194,7 +194,7 @@ test("Dialogs: every label can be read in full", async ({ page }, testInfo) => {
       await page.goto(`/?world=${world.id}`);
       await expect(page.getByRole("contentinfo", { name: "Arbeitsstand" })).toBeVisible();
       await dialog.open(page);
-      await check(page, testInfo, `Dialog ${dialog.name} ${size.width}x${size.height}`);
+      await check(page, `Dialog ${dialog.name} ${size.width}x${size.height}`);
       await page.keyboard.press("Escape");
     }
   }
