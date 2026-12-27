@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
-from quiltor.application.backup_manifest import SnapshotManifest
+from quiltor.application.backup_manifest import SnapshotManifest, SyncHead
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.document_wire_v1 import DocumentKind
 from quiltor.application.synchronization import SynchronizationUseCases
@@ -128,7 +128,7 @@ class ReferenceNotePullTests(unittest.TestCase):
             "owner",
             self.authorization,
             "use-remote",
-            expected_generation=unlinked["remote"]["generation"],
+            expected_generation=cast(SyncHead, unlinked["remote"])["generation"],
             expected_local_fingerprint=unlinked["localFingerprint"],
         )
 
