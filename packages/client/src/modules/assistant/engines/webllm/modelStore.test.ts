@@ -285,6 +285,16 @@ describe("lacksModel (T-288)", () => {
     expect(lacksModel(store.getState())).toBe(false);
   });
 
+  it("is not from the start of a second try for a model on this device", async () => {
+    const store = createModelStore(
+      { ...runtime(true), load: vi.fn(() => new Promise<never>(() => {})) },
+      undefined,
+    );
+    await store.refresh();
+    void store.download();
+    expect(lacksModel(store.getState())).toBe(false);
+  });
+
   it("is not where a load failed before the cache had answered", async () => {
     let answer: (there: boolean) => void = () => {};
     const store = createModelStore(
