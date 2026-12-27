@@ -317,6 +317,51 @@ describe("manuscript wire v1", () => {
     expect(() => decodeManuscriptV1(overlapping)).toThrow();
   });
 
+  it("refuses a marked name over another, and a mark over one of its own kind", () => {
+    const wire = copy(fixture);
+    const [chapter] = wire.payload.chapters;
+    const named = (id: string, from: number, to: number) => ({
+      ...chapter.mentions[0],
+      id,
+      from,
+      to,
+      surface: chapter.body.slice(from, to),
+    });
+    chapter.mentions = [named("second", 4, 11), named("first", 0, 4)];
+    chapter.marks = [
+      { from: 5, to: 12, kind: "italic" },
+      { from: 0, to: 5, kind: "italic" },
+      { from: 0, to: 12, kind: "bold" },
+    ];
+    expect(() => decodeManuscriptV1(wire)).not.toThrow();
+
+    const names = copy(wire);
+    names.payload.chapters[0].mentions = [named("second", 3, 11), named("first", 0, 4)];
+    expect(() => decodeManuscriptV1(names)).toThrow("mentions");
+
+    const marks = copy(wire);
+    marks.payload.chapters[0].marks[1].to = 6;
+    expect(() => decodeManuscriptV1(marks)).toThrow("marks");
+  });
+
+  it("refuses folders that lie in each other", () => {
+    const wire = copy(fixture);
+    const { folders, items } = wire.payload.structure;
+    folders.push({ id: "part-two", title: "Teil II" });
+    const second = {
+      id: "tree-part-two",
+      kind: "folder",
+      folderId: "part-two",
+      parentFolderId: "part-one",
+      position: 1,
+    };
+    wire.payload.structure.items = [...items, second] as typeof items;
+    expect(() => decodeManuscriptV1(wire)).not.toThrow();
+
+    (items[0] as { parentFolderId?: string }).parentFolderId = "part-two";
+    expect(() => decodeManuscriptV1(wire)).toThrow("structure.items");
+  });
+
   it("round-trips detached note formatting and rejects malformed heading ranges", () => {
     const source = copy(fixture);
     const decoded = decodeManuscriptV1(source);

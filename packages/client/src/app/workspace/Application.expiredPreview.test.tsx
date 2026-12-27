@@ -124,6 +124,20 @@ describe("leaving an expired preview for a fresh one", () => {
   });
 });
 
+describe("a save into a preview", () => {
+  it.each([
+    ["is gone, and the page says so", refuse("world.not_found", "not_found"), 1],
+    ["cannot be reached, which says nothing about it", refuse("x", "unavailable"), 0],
+  ])("that %s", async (_, reason, times) => {
+    const save = vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValue(reason);
+    renderApp();
+    fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
+    await waitFor(() => expect(save).toHaveBeenCalledOnce(), { timeout: 3000 });
+    await act(async () => undefined);
+    expect(session.markPreviewExpired).toHaveBeenCalledTimes(times);
+  });
+});
+
 describe("an answer to a conflict that the server refuses", () => {
   /** The author keeps the own version, and the server answers with `reason`. */
   async function decideAgainst(reason: Error) {
