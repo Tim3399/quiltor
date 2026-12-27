@@ -46,6 +46,7 @@ import errno
 import hmac
 import http.cookies
 import http.server
+import io
 import ipaddress
 import json
 import os
@@ -60,6 +61,8 @@ import traceback
 import webbrowser
 from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
+from email.utils import parsedate_to_datetime
+from pathlib import Path
 from typing import Any, Literal, cast
 from urllib.parse import parse_qs, quote, unquote, urlparse
 
@@ -74,7 +77,7 @@ from quiltor.application.errors import is_drive_gone
 from quiltor.bootstrap import LOOPBACK_HOSTS, WebApplication, WebWorldContext, build_web_application
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
-from quiltor.hosts.web import stop_signals
+from quiltor.hosts.web import static_compression, stop_signals
 from quiltor.infrastructure.identity.runtime import ProviderAnswerInvalid, ProviderUnavailable
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.platform.ports import ProcessLockTimeout
@@ -321,6 +324,11 @@ def static_cache_control(path: str) -> str:
     immutable.
     """
     return CACHE_IMMUTABLE if HASHED_ASSET.match(path) else CACHE_REVALIDATE
+
+
+# One per process: dist/ does not change under a running server, and a rebuilt file is
+# noticed by its time and size.
+COMPRESSED = static_compression.CompressedFiles()
 
 
 def is_html(content_type: str) -> bool:
@@ -1103,6 +1111,47 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # (including a render token or a `?token=` redeeming into one), then the
     # gate for requests that resolved to nobody, then -- only for routes that
     # asked for it -- resolving the caller's world.
+
+    def send_head(self):
+        """A text file of the built client, gzipped where the client takes it (T-332).
+
+        GET and HEAD both come through here; everything else is left to the base class.
+        """
+        target = Path(self.translate_path(self.path))
+        if (
+            target.suffix.lower() not in static_compression.COMPRESSIBLE
+            or self.path.split("?", 1)[0].endswith("/")
+            or not target.is_file()
+        ):
+            return super().send_head()
+        # A range counts bytes of the file as it is.
+        accept = "" if "Range" in self.headers else self.headers.get("Accept-Encoding", "")
+        try:
+            answer = COMPRESSED.representation(target, accept)
+        except OSError:
+            return super().send_head()
+        unchanged = self._not_modified(answer)
+        self.send_response(304 if unchanged else 200)
+        if not unchanged:
+            self.send_header("Content-Type", self.guess_type(str(target)))
+            self.send_header("Content-Length", str(len(answer.body)))
+            if answer.encoding:
+                self.send_header("Content-Encoding", answer.encoding)
+        self.send_header("Vary", "Accept-Encoding")
+        self.send_header("ETag", answer.etag)
+        self.send_header("Last-Modified", self.date_time_string(int(answer.modified)))
+        self.end_headers()
+        return None if unchanged else io.BytesIO(answer.body)
+
+    def _not_modified(self, answer: static_compression.Representation) -> bool:
+        tags = self.headers.get("If-None-Match")
+        if tags is not None:
+            return static_compression.matches(tags, answer.etag)
+        try:
+            since = parsedate_to_datetime(self.headers.get("If-Modified-Since", ""))
+        except (TypeError, ValueError):
+            return False
+        return since.tzinfo is not None and int(answer.modified) <= since.timestamp()
 
     def serve_client(self) -> None:
         """Hand the request to SimpleHTTPRequestHandler, which serves the built
