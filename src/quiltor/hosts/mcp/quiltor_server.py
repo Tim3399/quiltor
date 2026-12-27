@@ -51,246 +51,26 @@ def _mcp_read_input_schema(schema: dict[str, Any]) -> dict[str, Any]:
 
 _SHARED_READ_TOOL_CATALOG = read_tool_catalog()
 _SHARED_READ_TOOL_NAMES = frozenset(READ_TOOL_NAMES)
-_SHARED_READ_TOOL_DOCUMENTATION = [
-    {
-        "name": spec["name"],
-        "description": spec["description"],
-        "inputSchema": _mcp_read_input_schema(spec["inputSchema"]),
-    }
-    for spec in _SHARED_READ_TOOL_CATALOG
-]
-
-
-_TOOL_DOCUMENTATION = [
-    {
-        "name": "list_worlds",
-        "description": "List local Quiltor worlds. This never changes data.",
-        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
-    },
-    {
-        "name": "search_world",
-        "description": "Retrieve cited manuscript, note, element, relationship, and timeline context from one world.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId", "query"],
-            "properties": {
-                "worldId": {"type": "string"},
-                "query": {"type": "string"},
-                "limit": {"type": "integer", "minimum": 1, "maximum": 30},
-            },
-            "additionalProperties": False,
-        },
-    },
-    *_SHARED_READ_TOOL_DOCUMENTATION,
-    {
-        "name": "get_world_structure",
-        "description": "Read all elements, relationships, and timeline moments without manuscript prose.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId"],
-            "properties": {"worldId": {"type": "string"}},
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "list_elements",
-        "description": "Read every world element. Use this instead of RAG when completeness matters.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId"],
-            "properties": {"worldId": {"type": "string"}},
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "list_relationships",
-        "description": "Read every relationship including all timeline versions.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId"],
-            "properties": {"worldId": {"type": "string"}},
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "get_relationship_history",
-        "description": "Read one relationship and all of its timeline versions.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId", "relationshipId"],
-            "properties": {"worldId": {"type": "string"}, "relationshipId": {"type": "string"}},
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "list_timeline_moments",
-        "description": "Read every timeline moment in stored order.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId"],
-            "properties": {"worldId": {"type": "string"}},
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "get_board_layout",
-        "description": "Read element positions, dimensions and importance markers on the board.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId"],
-            "properties": {"worldId": {"type": "string"}},
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "validate_world",
-        "description": "Deterministically validate all endpoints, relationship duplicates and timeline references.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId"],
-            "properties": {"worldId": {"type": "string"}},
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "propose_create_element",
-        "description": "Create a non-destructive proposal for a character, animal, place, organization, object, or concept. The proposal must still be confirmed in Quiltor.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId", "name"],
-            "properties": {
-                "worldId": {"type": "string"},
-                "name": {"type": "string"},
-                "type": {"enum": ["person", "tier", "ort", "organisation", "objekt", "konzept"]},
-                "label": {"type": "string"},
-                "sub": {"type": "string"},
-                "profile": {"type": "object"},
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "propose_update_element",
-        "description": "Create a non-destructive proposal to update an existing element profile or summary.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId", "elementId"],
-            "properties": {
-                "worldId": {"type": "string"},
-                "elementId": {"type": "string"},
-                "name": {"type": "string"},
-                "label": {"type": "string"},
-                "sub": {"type": "string"},
-                "profile": {"type": "object"},
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "propose_create_relationship",
-        "description": "Create a non-destructive relationship proposal between existing element IDs.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId", "from", "to", "label"],
-            "properties": {
-                "worldId": {"type": "string"},
-                "from": {"type": "string"},
-                "to": {"type": "string"},
-                "label": {"type": "string"},
-                "directed": {"type": "boolean"},
-                "lineStyle": {"enum": ["solid", "dashed", "dotted"]},
-                "relationshipKind": {"enum": ["general", "kinship"]},
-                "color": {"enum": ["auto", "ink", "gold", "rose", "moss", "blue"]},
-                "style": {
-                    "enum": ["solid", "dashed", "blood", "gold"],
-                    "deprecated": True,
-                },
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "propose_timeline_moment",
-        "description": "Create a non-destructive timeline moment proposal.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId", "title"],
-            "properties": {
-                "worldId": {"type": "string"},
-                "title": {"type": "string"},
-                "date": {"type": "string"},
-                "note": {"type": "string"},
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "propose_relationship_state",
-        "description": "Propose a relationship label or active state at an existing timeline moment.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId", "relationshipId", "momentId"],
-            "properties": {
-                "worldId": {"type": "string"},
-                "relationshipId": {"type": "string"},
-                "momentId": {"type": "string"},
-                "label": {"type": "string"},
-                "active": {"type": "boolean"},
-                "directed": {"type": "boolean"},
-                "lineStyle": {"enum": ["solid", "dashed", "dotted"]},
-                "relationshipKind": {"enum": ["general", "kinship"]},
-                "color": {"enum": ["auto", "ink", "gold", "rose", "moss", "blue"]},
-                "style": {
-                    "enum": ["solid", "dashed", "blood", "gold"],
-                    "deprecated": True,
-                },
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "propose_death_marker",
-        "description": "Propose marking an existing character deceased at an existing timeline moment.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId", "elementId", "momentId"],
-            "properties": {
-                "worldId": {"type": "string"},
-                "elementId": {"type": "string"},
-                "momentId": {"type": "string"},
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "propose_set_presence",
-        "description": "Propose placing an existing element at an existing place, optionally from a timeline moment onward.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId", "elementId", "placeId"],
-            "properties": {
-                "worldId": {"type": "string"},
-                "elementId": {"type": "string"},
-                "placeId": {"type": "string"},
-                "momentId": {"type": "string"},
-            },
-            "additionalProperties": False,
-        },
-    },
-    {
-        "name": "propose_arrange_elements",
-        "description": "Propose arranging the figure board as a grid or by connected thematic groups.",
-        "inputSchema": {
-            "type": "object",
-            "required": ["worldId", "strategy"],
-            "properties": {
-                "worldId": {"type": "string"},
-                "strategy": {"enum": ["thematic", "grid"]},
-            },
-            "additionalProperties": False,
-        },
-    },
-]
+_TOOL_DESCRIPTIONS = {
+    "list_worlds": "List local Quiltor worlds. This never changes data.",
+    "search_world": "Retrieve cited manuscript, note, element, relationship, and timeline context from one world.",
+    **{spec["name"]: spec["description"] for spec in _SHARED_READ_TOOL_CATALOG},
+    "get_world_structure": "Read all elements, relationships, and timeline moments without manuscript prose.",
+    "list_elements": "Read every world element. Use this instead of RAG when completeness matters.",
+    "list_relationships": "Read every relationship including all timeline versions.",
+    "get_relationship_history": "Read one relationship and all of its timeline versions.",
+    "list_timeline_moments": "Read every timeline moment in stored order.",
+    "get_board_layout": "Read element positions, dimensions and importance markers on the board.",
+    "validate_world": "Deterministically validate all endpoints, relationship duplicates and timeline references.",
+    "propose_create_element": "Create a non-destructive proposal for a character, animal, place, organization, object, or concept. The proposal must still be confirmed in Quiltor.",
+    "propose_update_element": "Create a non-destructive proposal to update an existing element profile or summary.",
+    "propose_create_relationship": "Create a non-destructive relationship proposal between existing element IDs.",
+    "propose_timeline_moment": "Create a non-destructive timeline moment proposal.",
+    "propose_relationship_state": "Propose a relationship label or active state at an existing timeline moment.",
+    "propose_death_marker": "Propose marking an existing character deceased at an existing timeline moment.",
+    "propose_set_presence": "Propose placing an existing element at an existing place, optionally from a timeline moment onward.",
+    "propose_arrange_elements": "Propose arranging the figure board as a grid or by connected thematic groups.",
+}
 
 
 def _contract_tools() -> list[dict[str, Any]]:
@@ -299,11 +79,10 @@ def _contract_tools() -> list[dict[str, Any]]:
     Human-facing descriptions stay beside this host. Names and input schemas,
     which clients execute against, have exactly one source of truth.
     """
-    descriptions = {tool["name"]: tool["description"] for tool in _TOOL_DOCUMENTATION}
     fixture = resources.mcp_tools_contract()
     document = json.loads(fixture.read_text(encoding="utf-8"))
     names = [tool.get("name") for tool in document.get("tools", [])]
-    if set(names) != set(descriptions) or len(names) != len(set(names)):
+    if set(names) != set(_TOOL_DESCRIPTIONS) or len(names) != len(set(names)):
         raise RuntimeError("MCP tool documentation and contract catalogue have drifted.")
     fixture_by_name = {tool["name"]: tool for tool in document["tools"]}
     for spec in _SHARED_READ_TOOL_CATALOG:
@@ -317,7 +96,7 @@ def _contract_tools() -> list[dict[str, Any]]:
     return [
         {
             "name": tool["name"],
-            "description": descriptions[tool["name"]],
+            "description": _TOOL_DESCRIPTIONS[tool["name"]],
             "inputSchema": tool["inputSchema"],
             "annotations": {
                 "readOnlyHint": tool["effect"] == "read",
