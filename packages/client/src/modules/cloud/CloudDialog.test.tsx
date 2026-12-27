@@ -564,6 +564,21 @@ describe("CloudDialog", () => {
     );
   });
 
+  it("lists a chapter without a title by that name, also in the trash", async () => {
+    const [chapter] = localManuscript.chapters;
+    const [trashed] = localManuscript.trash ?? [];
+    renderDialog({
+      manuscript: {
+        chapters: [{ ...chapter, title: "" }],
+        trash: [{ ...trashed, chapter: { ...trashed.chapter, title: "" } }],
+      },
+    });
+    await inspectConflict();
+
+    expect(screen.getByText("Ohne Titel")).toBeInTheDocument();
+    expect(screen.getByText("Ohne Titel · Im Papierkorb")).toBeInTheDocument();
+  });
+
   it("invalidates a loaded preview when status is refreshed", async () => {
     renderDialog();
     await inspectConflict();

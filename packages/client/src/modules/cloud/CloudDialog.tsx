@@ -225,13 +225,13 @@ export function CloudDialog({
       {document.chapters.map((chapter) => (
         <Disclosure
           key={chapter.id}
-          summary={`${chapter.title}${chapter.inBook === false ? ` · ${t("cloudSetAside")}` : ""}`}
+          summary={`${chapter.title || t("untitled")}${chapter.inBook === false ? ` · ${t("cloudSetAside")}` : ""}`}
         >
           <p className="cloud-sync__text">{chapter.body || t("backupEmptyChapter")}</p>
         </Disclosure>
       ))}
       {(document.trash ?? []).map(({ chapter }) => (
-        <Disclosure key={`trash-${chapter.id}`} summary={`${chapter.title} · ${t("cloudInTrash")}`}>
+        <Disclosure key={`trash-${chapter.id}`} summary={`${chapter.title || t("untitled")} · ${t("cloudInTrash")}`}>
           <p className="cloud-sync__text">{chapter.body || t("backupEmptyChapter")}</p>
         </Disclosure>
       ))}

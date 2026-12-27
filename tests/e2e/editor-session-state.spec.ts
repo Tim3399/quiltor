@@ -171,7 +171,7 @@ async function closeModalChapterDetails(page: Page) {
 async function expectReturnToTextRestoresSession(page: Page, scrollRatio: number) {
   await openWorld(page, "Editor-Sitzung Cursor");
   const nextChapter = page.getByRole("button", {
-    name: /^Nächstes Kapitel: Kapitel 2 · Zweites Kapitel/,
+    name: /^Nächstes Kapitel: Zweites Kapitel/,
   });
   await nextChapter.focus();
   await page.keyboard.press("Enter");

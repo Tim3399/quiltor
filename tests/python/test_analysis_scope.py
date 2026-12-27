@@ -120,6 +120,36 @@ class AnalysisScopeTest(unittest.TestCase):
         self.assertEqual(explicit["extraction"]["chapterIds"], ["aside"])
         self.assertIn("Zinnoberdrache", " ".join(text for _, text in calls))
 
+    def test_batch_notes_name_a_group_by_its_titles_not_by_a_count(self):
+        manuscript = {
+            "chapters": [
+                {"id": "one", "title": "Prolog", "body": "Eins"},
+                {"id": "two", "title": "Kapitel 1 Achtsamkeit", "body": "Zwei"},
+            ]
+        }
+
+        def complete(_question, _manuscript, _figures, _history, *, chapter_ids, **_options):
+            result = {"message": "ok", "proposals": [], "sources": []}
+            if chapter_ids == ["two"]:
+                result["clarification"] = {"candidates": []}
+            return result
+
+        answer = run_batches(
+            mode="world_extraction",
+            question="Prüfe den Text",
+            manuscript=manuscript,
+            figures=self.figures,
+            history=None,
+            progress_id=None,
+            complete=complete,
+            progress=_Progress(),
+            identity="test",
+            count_tokens=lambda _text: 10**9,
+        )
+        self.assertIn("Prolog: ok", answer["message"])
+        self.assertIn("Kapitel 1 Achtsamkeit: ok", answer["message"])
+        self.assertNotRegex(answer["message"], r"Kapitel 2\b|Kapitel \d/\d")
+
 
 if __name__ == "__main__":
     unittest.main()
