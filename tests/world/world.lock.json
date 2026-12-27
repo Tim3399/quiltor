@@ -1182,6 +1182,8 @@
       "accent": "ink",
       "id": "x-hafen-gedraengt",
       "label": "⟦el.x-hafen-gedraengt.label⟧",
+      "mapX": 1420,
+      "mapY": 1440,
       "name": "⟦el.x-hafen-gedraengt.name⟧",
       "profile": {
         "fields": [],

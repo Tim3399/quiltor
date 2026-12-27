@@ -16,9 +16,9 @@ export type FigureCardData = {
 export type FigureFlowNode = Node<FigureCardData>;
 
 /**
- * A card renders from its data and its selection alone; its zoom tier comes from the canvas. React Flow also hands it the
- * position and the drag state, which change on every pointer move of a drag and would
- * render the whole card again for nothing.
+ * A card renders from its data and its selection alone; its zoom tier comes from the canvas.
+ * React Flow also hands it the position and the drag state, which change on every pointer move
+ * of a drag and would render the whole card again for nothing.
  */
 export function storyNodePropsEqual(
   previous: NodeProps<FigureFlowNode>,

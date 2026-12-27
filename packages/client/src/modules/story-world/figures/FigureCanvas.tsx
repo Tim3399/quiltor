@@ -23,7 +23,6 @@ export type FigureCanvasProps = {
   connecting: boolean;
   playing: boolean;
   onCancelConnecting: () => void;
-  onSelectNode: (id: string) => void;
   onSelectEdge: (id: string) => void;
   onOpenNodeMenu: (
     node: FigureFlowNode,
@@ -106,7 +105,6 @@ export function FigureCanvas({
   connecting,
   playing,
   onCancelConnecting,
-  onSelectNode,
   onSelectEdge,
   onOpenNodeMenu,
   onClearSelection,
@@ -238,7 +236,7 @@ export function FigureCanvas({
         fitViewOptions: controller.fitViewOptions,
         onInit: controller.onInit,
         onMove: (_, viewport) => controller.onMove(viewport),
-        onNodeClick: (_, node: FigureFlowNode) => onSelectNode(node.id),
+        onNodeClick: (_, node) => controller.onNodeClick(node),
         onEdgeClick,
         onNodeContextMenu: (event, node) => {
           event.preventDefault();
@@ -253,7 +251,7 @@ export function FigureCanvas({
         },
         onPaneClick: onClearSelection,
         onNodesChange: controller.onNodesChange,
-        onNodeDragStop: (_, node) => controller.onNodeDragStop(node),
+        onNodeDragStop: (_, node, dragged) => controller.onNodeDragStop(node, dragged),
         onConnect: controller.onConnect,
         // Direct handle drags should work without first entering the assisted
         // connection mode. The mode still reveals every handle and its guidance.

@@ -71,7 +71,7 @@ test("Each press or held key is one step of undo", async ({ page }) => {
   await page.keyboard.press("ArrowDown");
   await expect.poll(async () => (await stored()).y).toBeGreaterThan(held.y);
 
-  const undo = page.getByRole("button", { name: "Rückgängig", exact: true });
+  const undo = page.getByRole("button", { name: "Figurenboard rückgängig", exact: true });
   await undo.click();
   await expect.poll(stored).toEqual(held);
   await undo.click();

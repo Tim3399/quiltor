@@ -14,9 +14,13 @@ async function openLayout(page: Page) {
   await page.goto("/?world=example-world");
   await openToolbarOverflow(page, "Manuskript", "Druckansicht");
   const size = page.getByLabel("Schriftgröße (pt)");
-  const details = page.getByRole("button", { name: "Details öffnen", exact: true });
-  await expect(size.or(details).filter({ visible: true }).first()).toBeVisible();
-  if (!(await size.isVisible())) await details.click();
+  // In a wide window the panel stands open beside the pages; in a narrow one the toolbar opens it.
+  if ((page.viewportSize()?.width ?? 0) < 720) {
+    await page
+      .getByRole("toolbar", { name: "Manuskript" })
+      .getByRole("button", { name: "Details", exact: true })
+      .click();
+  }
   await size.scrollIntoViewIfNeeded();
   return size;
 }
@@ -64,3 +68,31 @@ for (const [name, width, height] of [
     await expect(size).toBeVisible();
   });
 }
+
+test("In the narrowest panel the help stays beside a long label (F-106s9-2)", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "The panel is dragged narrow beside the pages.");
+  await page.addInitScript(() => localStorage.setItem("quiltor-interface-language", "en"));
+  await mockExampleWorld(page, { lang: "en" });
+  await page.goto("/?world=example-world");
+  const toolbar = page.getByRole("toolbar", { name: "Manuscript" });
+  await toolbar.getByRole("button", { name: "More actions", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Print preview", exact: true }).click();
+  const control = page.getByLabel("Paragraph spacing (em)", { exact: true });
+  await expect(control).toBeVisible();
+  const edge = page.getByRole("separator", { name: "Make the details wider or narrower" });
+  await edge.focus();
+  for (let press = 0; press < 15; press += 1) await page.keyboard.press("ArrowRight");
+  await expect(edge).toHaveAttribute("aria-valuenow", "240");
+  await control.scrollIntoViewIfNeeded();
+
+  const field = await boxOf(control);
+  const help = await boxOf(page.getByRole("button", { name: "Help for Paragraph spacing (em)" }));
+  const label = await boxOf(page.getByText("Paragraph spacing (em)", { exact: true }));
+  expect(Math.abs(help.x + help.width - field.x - field.width), "at the end").toBeLessThan(2);
+  expect(help.x, "beside the label").toBeGreaterThanOrEqual(label.x + label.width);
+  const middle = help.y + help.height / 2;
+  expect(middle, "in its row").toBeGreaterThan(label.y);
+  expect(middle, "in its row").toBeLessThan(label.y + label.height);
+});

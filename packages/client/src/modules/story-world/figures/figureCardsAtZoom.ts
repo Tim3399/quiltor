@@ -17,6 +17,7 @@ export function cardsAtZoom(touch: boolean, pillWidth: (card: FitCard) => number
   const marker = touch ? MARKER.touch : MARKER.mouse;
   return {
     tiers: SEMANTIC_ZOOM_TIER_STARTS,
+    labelled: (zoom) => semanticZoomTier(zoom) !== "overview",
     box(card, zoom) {
       const { x, y } = card;
       const important = !!(card.data as Partial<FigureCardData> | undefined)?.figure?.important;
