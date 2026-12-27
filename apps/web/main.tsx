@@ -5,11 +5,11 @@ import "../../packages/client/src/design/index.css";
 import { App } from "../../packages/client/src/app/Application";
 import { I18nProvider } from "../../packages/client/src/i18n";
 import { createPlatformGateway } from "../../packages/client/src/platform/createPlatformGateway";
+import { createHttpApplicationGateway } from "../../packages/client/src/platform/http";
 import {
   configureQuiltorClient,
   createQuiltorClient,
 } from "../../packages/client/src/platform/QuiltorClient";
-import { createHttpApplicationGateway } from "../../packages/client/src/platform/http";
 
 const platform = createPlatformGateway();
 configureQuiltorClient(createQuiltorClient(platform, createHttpApplicationGateway(platform)));

@@ -5,12 +5,12 @@ import "../../packages/client/src/design/index.css";
 import { DesignGallery } from "../../packages/client/src/design/testing/gallery/DesignGallery";
 import { loadWritingStyleScene } from "../../packages/client/src/modules/manuscript";
 import { StoryNodeFavouritesScene } from "../../packages/client/src/modules/story-world";
-import { createPlatformGateway } from "../../packages/client/src/platform/createPlatformGateway";
-import { createHttpApplicationGateway } from "../../packages/client/src/platform/http";
 import {
   configureQuiltorClient,
+  createPlatformGateway,
   createQuiltorClient,
-} from "../../packages/client/src/platform/QuiltorClient";
+} from "../../packages/client/src/platform";
+import { createApplicationGatewayStub } from "../../packages/client/src/platform/testing/createApplicationGatewayStub";
 
 const container = document.getElementById("root");
 if (!container) throw new Error("Design gallery root is missing");
@@ -19,8 +19,9 @@ if (!container) throw new Error("Design gallery root is missing");
 // is closed over the public design folders). It lives beside the gallery instead and is opened
 // by name: `/?scene=story-node-favourites&theme=dark`.
 // A scene with the product's texts reads the language from the host; it asks no server anything.
-const platform = createPlatformGateway();
-configureQuiltorClient(createQuiltorClient(platform, createHttpApplicationGateway(platform)));
+configureQuiltorClient(
+  createQuiltorClient(createPlatformGateway(), createApplicationGatewayStub()),
+);
 
 const params = new URLSearchParams(window.location.search);
 const theme = params.get("theme") === "dark" ? "dark" : "light";

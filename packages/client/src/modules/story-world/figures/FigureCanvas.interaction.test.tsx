@@ -114,6 +114,7 @@ function controller(edges: Edge[] = []): FigureCanvasController {
     onNodeClick: vi.fn(),
     onNodeKey: vi.fn(),
     onNodeDragStop: vi.fn(),
+    onSelectionEnd: vi.fn(),
   };
 }
 
