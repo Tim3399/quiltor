@@ -488,8 +488,11 @@ export function usePlaceCanvas({
     // the strip there only slid the sheet up and showed its lower edge (T-572).
     () => {
       const reserve = ground && boundToGround ? 0 : minimapReserve;
+      // On a phone the dock stands as a tower at the left edge; the places keep clear of it (T-373).
+      const phone = typeof matchMedia === "function" && matchMedia("(max-width: 719px)").matches;
+      const around = phone ? ({ x: 0.12, y: 0.12, left: "72px" } as const) : 0.12;
       return {
-        padding: reserve ? { x: 0.12, top: 0.12, bottom: `${reserve}px` as const } : 0.12,
+        padding: reserve ? { x: 0.12, top: 0.12, bottom: `${reserve}px` as const } : around,
         maxZoom: 1,
         ...(fitTargets.length ? { nodes: fitTargets } : {}),
       };

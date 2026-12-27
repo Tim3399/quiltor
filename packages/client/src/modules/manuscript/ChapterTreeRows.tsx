@@ -107,7 +107,6 @@ export interface ChapterTreeChapterRowProps {
   /** What a screen reader says -- the row itself shows old-style figures and columns. */
   spokenLabel: string;
   words: ReactNode;
-  /** The count is then the short form with the goal, and the first to give way. */
   storyTime: ReactNode;
   inBook?: boolean;
   actions?: ReactNode;

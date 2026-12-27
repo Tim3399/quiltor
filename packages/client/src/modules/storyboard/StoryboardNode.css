@@ -153,6 +153,25 @@
   mask-image: linear-gradient(to bottom, var(--ink) calc(100% - 2lh), var(--transparent));
 }
 
+/* While somebody writes, each wrapper of the editor takes what the card has left, so that the
+   text scrolls inside it: a card grown to its cap has no height a percentage could use (T-373). */
+.storyboard-node__note:focus-within,
+.storyboard-node__note:focus-within :where(.note-editor, .note-editor__field, .note-editor__body),
+.storyboard-node__note:focus-within .note-editor__control {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: auto;
+  min-height: 0;
+}
+
+.storyboard-node__note:focus-within .note-editor__control .cm-editor,
+.storyboard-node__note:focus-within .note-editor__control .cm-scroller {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
 /* A note that opens with its card's own title as a heading leaves that line out while nobody
    writes (T-185): the title stands in the card's head already. Display only -- the line is in
    the editor, so focusing it shows the line again and nothing can be lost by editing. The
@@ -208,10 +227,8 @@
 .storyboard-node--reference .storyboard-note-format,
 .storyboard-node--storyboard .storyboard-note-format {
   inset-block-start: calc(
-    var(--spacing-regular-tight) +
-    var(--font-size-body-emphasis) *
-    1.3 +
-    var(--spacing-compact-tight)
+    var(--spacing-regular-tight) + var(--font-size-body-emphasis) * 1.3 +
+      var(--spacing-compact-tight)
   );
 }
 
@@ -224,6 +241,12 @@
 @media (pointer: coarse) {
   .storyboard-note-format {
     opacity: 1;
+  }
+
+  /* The bar is always there on touch: the kind's row is as high as its buttons, so that the
+     note's first line begins below them (T-373). */
+  .storyboard-node__kind {
+    min-height: var(--control-touch);
   }
 }
 

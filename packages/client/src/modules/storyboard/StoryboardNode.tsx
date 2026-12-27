@@ -232,6 +232,7 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   const { item } = data;
   const isNoteCard = item.kind === "note";
   const { ref: noteRef, overflowing } = useOverflowing();
+  const [writing, setWriting] = useState(false);
   // A reference or storyboard card is called what its title line says (T-662).
   const name =
     item.kind === "reference" || item.kind === "storyboard"
@@ -270,9 +271,15 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   const hiddenLines = element ? titleHeadingLines(note, name) : 0;
 
   return (
+    // biome-ignore lint/a11y/noStaticElementInteractions: no control of its own -- it notes that the editor inside has the focus
     <div
       ref={isNoteCard ? undefined : noteRef}
-      className={className}
+      // While the note is written in, the wheel scrolls its text and not the board.
+      className={writing ? `${className} nowheel` : className}
+      onFocus={() => setWriting(true)}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) setWriting(false);
+      }}
       data-title-heading-lines={hiddenLines || undefined}
       data-overflowing={(!isNoteCard && overflowing) || undefined}
       title={!isNoteCard && overflowing ? note.text : undefined}

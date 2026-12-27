@@ -27,6 +27,16 @@ const cases: [string, string, RegExp][] = [
     /^covered: "Nordhafen" in span by div$/,
   ],
   [
+    "a label covered at its end only",
+    `<span style="${box}">Nordhafen am Meer</span><div style="position:absolute;left:100px;top:0;width:200px;height:40px;background:#000"></div>`,
+    /^covered: "Nordhafen am Meer" in span by div$/,
+  ],
+  [
+    "a covered label that lets the pointer through",
+    `<span style="${box};pointer-events:none">Nordhafen</span><div style="position:absolute;inset:0;background:#000"></div>`,
+    /^covered: "Nordhafen" in span by div$/,
+  ],
+  [
     "two labels on each other",
     `<span style="${box}">Nordhafen</span><span style="${box};left:12px">Salzmarkt</span>`,
     /^overlap: /,
@@ -61,4 +71,14 @@ test("the label check passes what can be read", async ({ page }) => {
     </div>
   `);
   expect(await labelFindings(page)).toEqual([]);
+});
+
+test("the label check lets a toolbar select be cut on a phone only", async ({ page }) => {
+  const select = `<div class="storyboard-board-select"><span class="ui-select-option__label"
+    title="Der Weg durch den Nebel" style="${box};width:60px;overflow:hidden;text-overflow:ellipsis">Der Weg durch den Nebel</span></div>`;
+  await page.setViewportSize({ width: 719, height: 800 });
+  await page.setContent(select);
+  expect(await labelFindings(page)).toEqual([]);
+  await page.setViewportSize({ width: 720, height: 800 });
+  expect((await labelFindings(page)).some((line) => line.startsWith("truncated: "))).toBe(true);
 });
