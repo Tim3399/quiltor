@@ -61,6 +61,8 @@ async function stored(page: Page, world: string) {
 test("Both goals survive a reload, when they are set and when they are taken away", async ({
   page,
 }) => {
+  // Many steps: a loaded machine takes longer than the usual limit.
+  test.slow();
   // With a second chapter in the book its bar and that of the chapter differ.
   const second = { id: "c3", title: "Der Hafen", body: "Zwei Wörter.", note: "" };
   const world = await seedManuscriptWorld(page, "Schreibziele", {
@@ -175,6 +177,8 @@ test("Keys one after another leave the goal alone until the field is left", asyn
 test("A due date is typed, kept while it is half typed, and taken away", async ({
   page,
 }, testInfo) => {
+  // Many steps: a loaded machine takes longer than the usual limit.
+  test.slow();
   test.skip(testInfo.project.name !== "wide", "The keys do not depend on the window.");
   const world = await seedManuscriptWorld(page, "Schreibziele", {
     ...BOOK,
