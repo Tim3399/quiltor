@@ -3,12 +3,15 @@ the rule groups an author switches off in the grammar check (T-201)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
+from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
@@ -36,6 +39,8 @@ class StubLanguageTool:
         self.rules: list[str] | None = style_rules([])
         self.matches: list[dict] = []
         self.broken = False
+        # What a check waits for before it is answered, by what it was asked.
+        self.before: Callable[[dict[str, str]], object] = lambda asked: None
         self.checks: list[dict[str, str]] = []
         self.rule_questions: list[str] = []
         stub = self
@@ -60,19 +65,22 @@ class StubLanguageTool:
             def do_POST(self) -> None:
                 length = int(self.headers["Content-Length"])
                 body = self.rfile.read(length).decode()
-                stub.checks.append(dict(urllib.parse.parse_qsl(body)))
-                self._answer(500 if stub.broken else 200, {"matches": stub.wanted()})
+                asked = dict(urllib.parse.parse_qsl(body, keep_blank_values=True))
+                stub.checks.append(asked)
+                status = stub.before(asked) or (500 if stub.broken else 200)
+                with contextlib.suppress(OSError):  # The other side may have given up.
+                    self._answer(int(str(status)), {"matches": stub.wanted(asked)})
 
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self._server.server_port}"
         self._thread = threading.Thread(target=self._server.serve_forever)
         self._thread.start()
 
-    def wanted(self) -> list[dict]:
+    def wanted(self, asked: dict[str, str]) -> list[dict]:
         """The matches of the rules asked for. One no rule stands for comes with the words."""
-        if "enabledRules" not in self.checks[-1]:
+        if "enabledRules" not in asked:
             return self.matches
-        rules = self.checks[-1]["enabledRules"].split(",")
+        rules = asked["enabledRules"].split(",")
         known = set(style_rules([]))
         return [
             found
@@ -163,6 +171,9 @@ class GrammarGroupTests(StubbedTests):
 
 
 class StyleRunTests(StubbedTests):
+    # Switched off, these leave one request for each section.
+    ONE_REQUEST = ("longSentence", "simpleText", "shortSentences")
+
     def style(self, text: str = "Es war eben so.", off=(), thresholds=None) -> dict:
         return self.manager.check_style("de-DE", text, list(off), thresholds or {})
 
@@ -175,17 +186,26 @@ class StyleRunTests(StubbedTests):
     def test_a_rule_that_marks_a_whole_sentence_is_asked_for_alone(self) -> None:
         # LanguageTool drops one of two finds that overlap: a repeated word hid the long sentence.
         self.style()
-        alone = [asked["enabledRules"] for asked in self.stub.checks[:-1]]
-        self.assertEqual(alone, ["TOO_LONG_SENTENCE_DE", "READABILITY_RULE_SIMPLE_DE"])
+        asked = [asked["enabledRules"] for asked in self.stub.checks]
+        self.assertEqual(len(asked), 4)
+        alone = {
+            "TOO_LONG_SENTENCE_DE",
+            "READABILITY_RULE_SIMPLE_DE",
+            "STYLE_REPEATED_SHORT_SENTENCES",
+        }
+        self.assertLess(alone, set(asked))
         self.stub.checks.clear()
         self.stub.matches = [
             match(0, 15, "TOO_LONG_SENTENCE_DE"),
             match(3, 3, "STYLE_REPEATED_WORD_RULE_DE"),
         ]
-        issues = self.style(off=["simpleText"], thresholds={"longSentence": 25})["issues"]
+        off = ["simpleText", "shortSentences"]
+        issues = self.style(off=off, thresholds={"longSentence": 25})["issues"]
         self.assertEqual([issue["category"] for issue in issues], ["longSentence", "repeatedWord"])
         self.assertEqual(len(self.stub.checks), 2)
-        self.assertEqual(self.stub.checks[0]["ruleValues"], "TOO_LONG_SENTENCE_DE:25")
+        self.assertIn(
+            "TOO_LONG_SENTENCE_DE:25", [asked["ruleValues"] for asked in self.stub.checks]
+        )
 
     def test_the_rule_for_long_sentences_gets_the_level_it_needs(self) -> None:
         # Measured with LanguageTool 6.6: without this level it finds no sentence of any length.
@@ -202,7 +222,7 @@ class StyleRunTests(StubbedTests):
             ("overusedWord", None),
             ("repeatedBeginning", None),
             ("simpleText", None),
-            ("other", None),
+            ("shortSentences", None),
         ):
             with self.subTest(category):
                 self.style(off=[name for name in STYLE_RULES if name != category])
@@ -253,7 +273,7 @@ class StyleRunTests(StubbedTests):
                 "later": 1,
             },
         )
-        self.assertEqual(
+        self.assertCountEqual(
             [asked["ruleValues"] for asked in self.stub.checks],
             ["TOO_LONG_SENTENCE_DE:30", "FILLER_WORDS_DE:100,PASSIVE_SENTENCE_DE:0"],
         )
@@ -285,7 +305,8 @@ class StyleRunTests(StubbedTests):
             self.style()
         self.assertEqual(len(result["issues"]), 1)
         self.assertCountEqual(self.stub.asked(), known * 2)
-        self.assertNotIn("PASSIVE", self.stub.checks[-1]["ruleValues"])
+        for asked in self.stub.checks:
+            self.assertNotIn("PASSIVE", asked.get("ruleValues", ""))
         self.assertEqual(len(log.output), 1)
         self.assertIn("PASSIVE_SENTENCE_DE", log.output[0])
         self.assertNotIn("eben", log.output[0])
@@ -302,10 +323,118 @@ class StyleRunTests(StubbedTests):
     def test_a_long_text_goes_in_sections_with_places_in_the_whole(self) -> None:
         first = "😀 " + "a" * (GRAMMAR_SECTION_LIMIT - 10) + ".\n\n"
         self.stub.matches = [match(0, 4, "FILLER_WORDS_DE")]
-        issues = self.style(first + "Eben war es so.", off=["longSentence", "simpleText"])["issues"]
+        issues = self.style(first + "Eben war es so.", off=self.ONE_REQUEST)["issues"]
         self.assertEqual(len(self.stub.checks), 2)
         # The emoji counts twice: places are UTF-16 code units, as the client counts.
         self.assertEqual([issue["from"] for issue in issues], [0, len(first) + 1])
+
+    def pieces(self, *numbers: int) -> str:
+        """Sections of the length of a request, each a paragraph that begins with its number."""
+        return "\n\n".join(f"{n} " + "a" * (GRAMMAR_SECTION_LIMIT - 10) + "." for n in numbers)
+
+    def test_the_requests_run_side_by_side_and_never_more_than_two(self) -> None:
+        together, most, now = threading.Barrier(2, timeout=10), 0, 0
+        lock = threading.Lock()
+
+        def before(asked: dict[str, str]) -> None:
+            nonlocal most, now
+            with lock:
+                now += 1
+                most = max(most, now)
+            together.wait()  # breaks when a request is alone on its way
+            time.sleep(0.05)
+            with lock:
+                now -= 1
+
+        self.stub.before = before
+        self.stub.matches = [match(0, 1, "STYLE_REPEATED_WORD_RULE_DE")]
+        result = self.style(self.pieces(0, 1), off=["simpleText", "shortSentences"])
+        self.assertEqual((len(self.stub.checks), most), (4, 2))
+        self.assertEqual(result["paragraphs"], {"checked": 2, "total": 2})
+        places = [issue["from"] for issue in result["issues"]]
+        self.assertEqual(places, sorted(places))
+
+    def test_a_run_ends_at_its_limit_and_says_how_far_it_came(self) -> None:
+        held = threading.Event()
+        self.addCleanup(held.set)
+        self.stub.matches = [match(0, 1, "FILLER_WORDS_DE")]
+        text = "Kurz.\n\n" + self.pieces(1, 2, 3, 4, 5)
+        self.stub.before = lambda asked: (
+            None if asked["text"][0] in "K1" else held.wait(20) and None
+        )
+        started = time.monotonic()
+        with patch(f"{_LOG}.STYLE_RUN_LIMIT", 1.0):
+            result = self.style(text, off=self.ONE_REQUEST)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(result["paragraphs"], {"checked": 2, "total": 6})
+        self.assertEqual(len(result["issues"]), 2)
+        # Two were on their way, the others are never sent.
+        held.set()
+        time.sleep(0.3)
+        self.assertEqual(len(self.stub.checks), 4)
+
+    def test_the_limit_holds_also_when_a_request_outlasts_its_own(self) -> None:
+        # A time-out counts from one piece of an answer to the next; a server can send slowly.
+        held = threading.Event()
+        self.addCleanup(held.set)
+
+        def slow(_url, _language, text, _parameters, _seconds):
+            if text[0] != "1":
+                held.wait(20)
+            return [match(0, 1, "FILLER_WORDS_DE")]
+
+        started = time.monotonic()
+        with (
+            patch(f"{_LOG}.STYLE_RUN_LIMIT", 1.0),
+            patch.object(self.manager, "_check_section", slow),
+        ):
+            result = self.style(self.pieces(1, 2, 3), off=self.ONE_REQUEST)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(result["paragraphs"], {"checked": 1, "total": 3})
+
+    def test_a_request_that_fails_costs_only_its_own_part(self) -> None:
+        self.stub.before = lambda asked: 500 if asked["text"][0] == "1" else None
+        self.stub.matches = [match(0, 1, "FILLER_WORDS_DE")]
+        result = self.style(self.pieces(1, 2, 3), off=self.ONE_REQUEST)
+        self.assertEqual(result["paragraphs"], {"checked": 2, "total": 3})
+        self.assertEqual(len(result["issues"]), 2)
+        # Half a look at a paragraph keeps its finds and does not count as checked.
+        self.stub.before = lambda asked: 500 if "TOO_LONG" in asked["enabledRules"] else None
+        result = self.style("Es war.", off=["simpleText"])
+        self.assertEqual(result["paragraphs"], {"checked": 0, "total": 1})
+        self.assertEqual(len(result["issues"]), 1)
+
+    def test_a_paragraph_longer_than_a_request_counts_once_and_only_as_a_whole(self) -> None:
+        text = "1 " + "a" * GRAMMAR_SECTION_LIMIT + "\n\n\n\nKurz.\n\n  \n\n"
+        self.assertEqual(self.style(text)["paragraphs"], {"checked": 2, "total": 2})
+        self.stub.before = lambda asked: 500 if asked["text"][0] == "1" else None
+        result = self.style("Kurz.\n\n" + text, off=self.ONE_REQUEST)
+        self.assertEqual(result["paragraphs"], {"checked": 2, "total": 3})
+
+    def test_a_run_without_any_answer_by_its_limit_is_unavailable(self) -> None:
+        held = threading.Event()
+        self.addCleanup(held.set)
+        self.stub.before = lambda asked: held.wait(20) and None
+        with (
+            patch(f"{_LOG}.STYLE_RUN_LIMIT", 0.5),
+            self.assertRaises(GrammarUnavailable),
+        ):
+            self.style()
+
+    def test_a_defect_in_a_request_is_not_taken_for_a_silent_server(self) -> None:
+        with (
+            patch.object(self.manager, "_check_section", side_effect=RuntimeError("a defect")),
+            self.assertRaisesRegex(RuntimeError, "a defect"),
+        ):
+            self.style()
+
+    def test_a_replaced_run_sends_nothing_more(self) -> None:
+        replaced = threading.Event()
+        self.stub.before = lambda asked: replaced.set()
+        self.manager.check_style(
+            "de-DE", self.pieces(1, 2, 3, 4, 5), list(self.ONE_REQUEST), {}, replaced.is_set
+        )
+        self.assertLessEqual(len(self.stub.checks), 2)
 
     def test_a_failing_server_is_unavailable(self) -> None:
         self.stub.broken = True

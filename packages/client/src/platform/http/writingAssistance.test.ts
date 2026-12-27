@@ -338,6 +338,8 @@ describe("writing-assistance HTTP port", () => {
     const gateway = createWritingAssistanceHttpGateway();
     const style = await gateway.checkStyle("Nun ja.", { groupsOff: [], thresholds: {} });
     expect(style.issues).toEqual([{ ...issue, style: true }]);
+    // An older server does not say how far it came.
+    expect(style.paragraphs).toBeUndefined();
     expect((await gateway.checkGrammar("Nun ja.", [], [])).issues).toEqual([issue]);
   });
 

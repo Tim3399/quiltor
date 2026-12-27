@@ -49,6 +49,13 @@ const test = base.extend<object, { tool: LanguageToolStub; ownServer: TestHooksS
 });
 
 const chapterText = (page: Page) => page.getByRole("textbox", { name: "Kapiteltext", exact: true });
+/** The requests of the last style run by their rules; they run side by side, in no fixed order. */
+const lastRun = (tool: LanguageToolStub) => {
+  const [first, second] = tool.checks.slice(-2);
+  return first?.enabledRules === "TOO_LONG_SENTENCE_DE"
+    ? { alone: first, asked: second }
+    : { alone: second, asked: first };
+};
 const marks = (page: Page) => chapterText(page).locator(".writing-issue");
 
 async function openStyle(page: Page) {
@@ -75,7 +82,7 @@ test("a style run lists its findings by category and leads to the place", async 
   await expect(marks(page)).toHaveText(["eben", "wurde geöfnet", "eben"]);
   await expect(page.getByRole("button", { name: /^Füllwörter\s*2$/ })).toBeVisible();
   await expect(page.getByRole("button", { name: /^Passiv\s*1$/ })).toBeVisible();
-  const [alone, asked] = tool.checks.slice(-2);
+  const { alone, asked } = lastRun(tool);
   expect(asked?.enabledOnly).toBe("true");
   expect(asked?.level).toBe("picky");
   // The rules this LanguageTool does not know are left out.
@@ -149,11 +156,10 @@ test("rules and thresholds stay stored with the world and reach LanguageTool", a
   await expect(page.getByLabel("Höchstens so viele Wörter je Satz")).toHaveValue("25");
   await page.getByRole("button", { name: "Stil prüfen", exact: true }).click();
   await expect(marks(page)).toHaveText(["eben", "eben"]);
-  expect(tool.checks.slice(-2).map(({ ruleValues }) => ruleValues)).toEqual([
-    "TOO_LONG_SENTENCE_DE:25",
-    "FILLER_WORDS_DE:0",
-  ]);
-  expect(tool.checks.at(-1)?.enabledRules).not.toContain("PASSIVE");
+  const { alone, asked } = lastRun(tool);
+  expect(alone?.ruleValues).toBe("TOO_LONG_SENTENCE_DE:25");
+  expect(asked?.ruleValues).toBe("FILLER_WORDS_DE:0");
+  expect(asked?.enabledRules).toBe("FILLER_WORDS_DE");
 });
 
 test("a rule group switched off stays off, also after a reload", async ({ page, tool }) => {

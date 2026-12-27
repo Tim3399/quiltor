@@ -6,6 +6,7 @@ import io
 import json
 import logging
 import os
+import queue
 import re
 import shutil
 import socket
@@ -15,7 +16,8 @@ import time
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Collection, Iterator, Mapping
+from collections import deque
+from collections.abc import Callable, Collection, Iterator, Mapping
 from pathlib import Path
 from typing import cast
 
@@ -56,6 +58,12 @@ _log = logging.getLogger(__name__)
 GRAMMAR_SECTION_LIMIT = 20_000
 # Seconds to wait for one section's reply.
 GRAMMAR_SECTION_TIMEOUT = 20
+# Seconds for a whole style run, which asks about each section more than once. A proxy in front of
+# a server gives up after 60 s by default; what is found by then has to be on its way.
+STYLE_RUN_LIMIT = 50
+# Two, unlike the grammar check (`_issues`): the author waits for this run, and it is asked for
+# once and not after every pause in typing.
+STYLE_REQUESTS_AT_ONCE = 2
 
 _SENTENCE_END = re.compile(r"[.!?…][\"'»«“”)]*\s")
 
@@ -84,6 +92,22 @@ def _sections(text: str, limit: int) -> list[str]:
         rest = rest[cut:]
     sections.append(rest)
     return sections
+
+
+def _paragraphs_checked(sections: list[str], checked: list[bool]) -> dict[str, int]:
+    """Of the paragraphs with text, how many lie in checked sections from beginning to end."""
+    total = whole = 0
+    begun, complete = False, True
+    for section, is_checked in zip(sections, checked, strict=True):
+        for number, piece in enumerate(section.split("\n\n")):
+            if number:
+                total += begun
+                whole += begun and complete
+                begun, complete = False, True
+            if piece.strip():
+                begun = True
+                complete = complete and is_checked
+    return {"checked": whole + (begun and complete), "total": total + begun}
 
 
 def _java_version(java: str | None) -> int | None:
@@ -281,12 +305,13 @@ class LanguageToolManager:
         text: str,
         groups_off: Collection[object],
         thresholds: Mapping[str, object],
+        stopped: Callable[[], bool] = lambda: False,
     ) -> dict:
+        until = time.monotonic() + STYLE_RUN_LIMIT
         url = self._check_url(language, text)
-        rules = self._known(url, language, style_rules(groups_off))
-        issues = []
+        requests = []
         # Without a rule to look for, LanguageTool refuses the request; nothing is to be found.
-        for together in style_requests(rules):
+        for together in style_requests(self._known(url, language, style_rules(groups_off))):
             parameters = {
                 "enabledRules": ",".join(together),
                 "enabledOnly": "true",
@@ -295,12 +320,76 @@ class LanguageToolManager:
             values = style_values(together, thresholds)
             if values:
                 parameters["ruleValues"] = ",".join(values)
-            issues += [
-                # Its own ids: both runs can find the same place.
-                {**issue, "id": f"style-{issue['id']}", "category": style_category(issue["ruleId"])}
-                for issue, _, _ in self._issues(url, language, text, parameters)
-            ]
-        return {"ok": True, "language": language, "issues": issues}
+            requests.append(parameters)
+        sections = _sections(text, GRAMMAR_SECTION_LIMIT)
+        # Section by section: a run that ends early has the beginning of the text behind it.
+        waiting: deque[tuple[int, int, Mapping[str, str]]] = deque()
+        base = 0
+        for index, section in enumerate(sections):
+            waiting += [(index, base, parameters) for parameters in requests]
+            base += utf16_length(section)
+        # What a request found or why it failed, by section; None from each thread that is through.
+        answers: queue.SimpleQueue[tuple[int, list[dict] | Exception] | None] = queue.SimpleQueue()
+
+        def ask() -> None:
+            while waiting and not stopped() and time.monotonic() < until:
+                try:
+                    index, base, parameters = waiting.popleft()
+                except IndexError:
+                    break
+                seconds = min(GRAMMAR_SECTION_TIMEOUT, max(0.1, until - time.monotonic()))
+                try:
+                    found = self._section_issues(
+                        url, language, sections[index], base, parameters, seconds
+                    )
+                    answers.put(
+                        (
+                            index,
+                            [
+                                # Its own ids: both runs can find the same place.
+                                {
+                                    **issue,
+                                    "id": f"style-{issue['id']}",
+                                    "category": style_category(issue["ruleId"]),
+                                }
+                                for issue, _, _ in found
+                            ],
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001 - the run itself raises it or goes on
+                    answers.put((index, exc))
+            answers.put(None)
+
+        # Not a pool: that would hold the end of the app until every request is through.
+        for _ in range(STYLE_REQUESTS_AT_ONCE):
+            threading.Thread(target=ask, name="quiltor-style-check", daemon=True).start()
+        # How many requests of each section have no answer yet.
+        left = [len(requests)] * len(sections)
+        issues: list[dict] = []
+        answered = False
+        asking = STYLE_REQUESTS_AT_ONCE
+        while asking:
+            try:
+                answer = answers.get(timeout=max(0, until - time.monotonic()))
+            except queue.Empty:
+                break
+            if answer is None:
+                asking -= 1
+                continue
+            index, found = answer
+            # What the other requests find is still worth its place.
+            if isinstance(found, GrammarUnavailable):
+                continue
+            if isinstance(found, Exception):
+                raise found
+            issues += found
+            answered = True
+            left[index] -= 1
+        if requests and not answered and not stopped():
+            raise GrammarUnavailable()
+        issues.sort(key=lambda issue: (issue["from"], issue["to"], issue["ruleId"]))
+        paragraphs = _paragraphs_checked(sections, [not missing for missing in left])
+        return {"ok": True, "language": language, "issues": issues, "paragraphs": paragraphs}
 
     def _check_url(self, language: str, text: str) -> str:
         """Where to send the check of this text, or the reason why it is not sent."""
@@ -342,45 +431,58 @@ class LanguageToolManager:
     def _issues(
         self, url: str, language: str, text: str, parameters: Mapping[str, str]
     ) -> Iterator[tuple[dict, str, dict]]:
-        """Each finding as the client gets it but for its category, the text it stands for, and
-        the rule as LanguageTool gives it."""
+        """The findings of all sections of the text, see `_section_issues`."""
         # One request per section, one after the other: each gets its own
         # timeout, so a long chapter on a slow host no longer runs into it as
         # a whole. Not in parallel, because LanguageTool is CPU-bound and the
         # shared host gains nothing from two checks fighting for the cores,
         # while memory use would double. Any failed section fails the whole
         # check; a partial list would look like a clean result.
-        index = 0
         base = 0  # UTF-16 offset of the section in the whole text
         for section in _sections(text, GRAMMAR_SECTION_LIMIT):
-            for match in self._check_section(url, language, section, parameters):
-                index += 1
-                start, length = int(match.get("offset", -1)), int(match.get("length", 0))
-                # LanguageTool counts UTF-16 code units (Java chars), and so
-                # does the client (JavaScript strings); Python str does not.
-                if start < 0 or length <= 0 or start + length > utf16_length(section):
-                    continue
-                found = _utf16_slice(section, start, length)
-                start += base
-                rule = match.get("rule") or {}
-                seed = f"{start}:{length}:{rule.get('id', '')}:{index - 1}".encode()
-                issue = {
-                    "id": hashlib.sha1(seed, usedforsecurity=False).hexdigest()[:16],
-                    "from": start,
-                    "to": start + length,
-                    "ruleId": str(rule.get("id", "")),
-                    "message": str(match.get("message", ""))[:1000],
-                    "replacements": [
-                        str(item.get("value", ""))
-                        for item in match.get("replacements", [])[:8]
-                        if item.get("value")
-                    ],
-                }
-                yield issue, found, rule
+            yield from self._section_issues(
+                url, language, section, base, parameters, GRAMMAR_SECTION_TIMEOUT
+            )
             base += utf16_length(section)
 
+    def _section_issues(
+        self,
+        url: str,
+        language: str,
+        section: str,
+        base: int,
+        parameters: Mapping[str, str],
+        seconds: float,
+    ) -> Iterator[tuple[dict, str, dict]]:
+        """Each finding as the client gets it but for its category, the text it stands for, and
+        the rule as LanguageTool gives it."""
+        matches = self._check_section(url, language, section, parameters, seconds)
+        for index, match in enumerate(matches):
+            start, length = int(match.get("offset", -1)), int(match.get("length", 0))
+            # LanguageTool counts UTF-16 code units (Java chars), and so
+            # does the client (JavaScript strings); Python str does not.
+            if start < 0 or length <= 0 or start + length > utf16_length(section):
+                continue
+            found = _utf16_slice(section, start, length)
+            start += base
+            rule = match.get("rule") or {}
+            seed = f"{start}:{length}:{rule.get('id', '')}:{index}".encode()
+            issue = {
+                "id": hashlib.sha1(seed, usedforsecurity=False).hexdigest()[:16],
+                "from": start,
+                "to": start + length,
+                "ruleId": str(rule.get("id", "")),
+                "message": str(match.get("message", ""))[:1000],
+                "replacements": [
+                    str(item.get("value", ""))
+                    for item in match.get("replacements", [])[:8]
+                    if item.get("value")
+                ],
+            }
+            yield issue, found, rule
+
     def _check_section(
-        self, url: str, language: str, text: str, parameters: Mapping[str, str]
+        self, url: str, language: str, text: str, parameters: Mapping[str, str], seconds: float
     ) -> list:
         body = urllib.parse.urlencode({"language": language, "text": text, **parameters}).encode()
         request = urllib.request.Request(
@@ -392,7 +494,7 @@ class LanguageToolManager:
             },
         )
         try:
-            with urllib.request.urlopen(request, timeout=GRAMMAR_SECTION_TIMEOUT) as response:
+            with urllib.request.urlopen(request, timeout=seconds) as response:
                 result = json.load(response)
         except (OSError, ValueError) as exc:
             # OSError covers unreachable, HTTPError (4xx/5xx) and timeouts;

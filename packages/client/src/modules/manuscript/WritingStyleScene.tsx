@@ -18,7 +18,7 @@ const SENTENCE =
   "Als der Wind sich endlich legte und die Boote, die seit dem Morgen draußen gelegen hatten, eins nach dem anderen in den Hafen kamen, wurde auf der Mole die Lampe gelöscht.";
 const body = `Mara wartete eben noch. ${SENTENCE} Eben kam Jonas.`;
 
-const marked = { style: "eben", grammar: "Thor" };
+const marked = { style: "eben", grammar: "Thor", repeated: "Wind" };
 
 const current: Chapter = { id: "scene", title: "Ankunft", body, note: "" };
 
@@ -84,6 +84,7 @@ function Panel({ available }: { available: boolean }) {
     phase: "idle",
     error: "",
     checked: available,
+    unfinished: available ? { checked: 12, total: 40 } : null,
     outdated: available,
     check: () => {},
     select: setSelected,
@@ -146,6 +147,14 @@ export default function WritingStyleScene({ theme }: { theme: "light" | "dark" }
         <p style={{ maxWidth: 640 }}>
           Mara wartete <span className="writing-issue is-style">{marked.style}</span> noch, und das{" "}
           <span className="writing-issue">{marked.grammar}</span> blieb zu.
+        </p>
+        {/* A long sentence with a repeated word in it, on two lines. */}
+        <p data-scene-part="nested" style={{ maxWidth: 640 }}>
+          <span className="writing-issue is-style">
+            Der <span className="writing-issue is-style">{marked.repeated}</span> legte sich, die
+            Boote kamen in den Hafen, und noch bevor das letzte fest war, drehte der{" "}
+            <span className="writing-issue is-style">{marked.repeated}</span> noch einmal.
+          </span>
         </p>
         <div className="design-story-row">
           <Panel available />

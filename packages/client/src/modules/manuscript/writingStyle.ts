@@ -15,11 +15,11 @@ export const STYLE_CATEGORIES = [
   "indefiniteMan",
   "conjunctionBeginning",
   "simpleText",
-  "other",
+  "shortSentences",
 ] as const;
 
-/** Off until the author switches them on: in good prose they find far more than there is to
- * change. A stored list takes the place of this one. */
+/** Off until the author switches them on: what they find is a matter of style and often meant, not a
+ * fault. A stored list takes the place of this one. */
 export const STYLE_OFF_AT_FIRST: string[] = [
   "fillerWord",
   "passive",
@@ -35,8 +35,9 @@ export const STYLE_OFF_AT_FIRST: string[] = [
 /** The rule groups of the grammar check (`grammar/groups.py`). */
 export const GRAMMAR_GROUPS = ["grammar", "spelling", "punctuation", "style"] as const;
 
-/** The author's own words stand first; Quiltor looks for them itself. */
-export const SHOWN_CATEGORIES = ["ownWord", ...STYLE_CATEGORIES] as const;
+/** The author's own words stand first; Quiltor looks for them itself. The last takes what a later
+ * server names and this version does not, so it has no switch. */
+export const SHOWN_CATEGORIES = ["ownWord", ...STYLE_CATEGORIES, "other"] as const;
 
 export type StyleCategory = (typeof SHOWN_CATEGORIES)[number];
 
@@ -76,7 +77,8 @@ export function styleSettings(manuscript: Manuscript) {
     manuscript.styleThresholds?.[category] ?? preset,
   ]);
   return {
-    groupsOff: styleGroupsOff(manuscript),
+    // In an order of its own: a rule switched on and off again is no other setting.
+    groupsOff: [...styleGroupsOff(manuscript)].sort(),
     thresholds: Object.fromEntries(thresholds) as Record<string, number>,
   };
 }

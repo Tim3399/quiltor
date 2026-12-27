@@ -70,6 +70,9 @@ export type WritingAssistanceStatus = {
   grammar?: GrammarStatus;
 };
 
+/** Of the paragraphs of a text, how many a run got through. */
+export type ParagraphsChecked = { checked: number; total: number };
+
 /** What an author sets for the style run, by category. */
 type StyleSettings = { groupsOff: string[]; thresholds: Record<string, number> };
 
@@ -97,10 +100,16 @@ export interface WritingAssistanceGateway {
     signal?: AbortSignal,
   ): Promise<{ ok: boolean; locale: "de-DE"; issues: WritingIssue[] }>;
   /** The style run: a run of its own with LanguageTool's style rules. The `category` of an issue
-   * is a Quiltor category, not LanguageTool's. */
+   * is a Quiltor category, not LanguageTool's. The run has a limit of time; `paragraphs` says how
+   * far it came. An older server leaves them out and answers only when it came to the end. */
   checkStyle(
     text: string,
     settings: StyleSettings,
     signal?: AbortSignal,
-  ): Promise<{ ok: boolean; locale: "de-DE"; issues: WritingIssue[] }>;
+  ): Promise<{
+    ok: boolean;
+    locale: "de-DE";
+    issues: WritingIssue[];
+    paragraphs?: ParagraphsChecked;
+  }>;
 }

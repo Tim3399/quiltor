@@ -42,11 +42,23 @@ for (const theme of themes) {
         const { textDecorationStyle, textDecorationColor } = getComputedStyle(mark);
         return { textDecorationStyle, textDecorationColor };
       });
-    const style = await look(".writing-issue.is-style");
+    const style = await look("p:first-child > .writing-issue.is-style");
     const grammar = await look(".writing-issue:not(.is-style)");
     // By shape as well as by colour: not everyone tells the two colours apart.
     expect(style.textDecorationStyle).toBe("dotted");
     expect(grammar.textDecorationStyle).toBe("wavy");
     expect(style.textDecorationColor).not.toBe(grammar.textDecorationColor);
+  });
+
+  test(`a find inside another one stands out from it, ${theme}`, async ({ page }) => {
+    await openScene(page, theme);
+    const sentence = page.locator('[data-scene-part="nested"] > .writing-issue');
+    const word = sentence.locator(".writing-issue").first();
+    const ground = (mark: typeof word) =>
+      mark.evaluate((element) => getComputedStyle(element).backgroundColor);
+    // The line of the word falls on the line of the sentence; the ground is what tells them apart.
+    expect(await ground(sentence)).toBe("rgba(0, 0, 0, 0)");
+    expect(await ground(word)).not.toBe("rgba(0, 0, 0, 0)");
+    await expect(word).toHaveCSS("text-decoration-line", "underline");
   });
 }
