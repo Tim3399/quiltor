@@ -29,6 +29,8 @@ from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHa
 CHECK = "/api/writing-assistance/check"
 OK_RESULT = {"ok": True, "matches": []}
 
+ONE_PIXEL_PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+
 
 class GrammarLimitTests(HostedHarness):
     def setUp(self) -> None:
@@ -201,8 +203,11 @@ class PreviewQuotaTests(HostedHarness):
         requests = []
         for kind, world in saves:
             path = f"/api/{kind}?world={world}"
+            if kind == "place-maps":
+                requests.append((path, {"data": ONE_PIXEL_PNG}, {}))
+                continue
             _, envelope, headers, _ = self.json_request("GET", path, cookies=cookies)
-            requests.append((path, envelope, headers["etag"]))
+            requests.append((path, envelope, {"If-Match": headers["etag"]}))
         both = threading.Barrier(len(requests))
         read = server.Handler._read_json_body
 
@@ -213,10 +218,8 @@ class PreviewQuotaTests(HostedHarness):
 
         answers: list[int] = []
 
-        def post(path: str, envelope, etag: str) -> None:
-            status, *_ = self.json_request(
-                "POST", path, envelope, headers={"If-Match": etag}, cookies=cookies
-            )
+        def post(path: str, envelope, headers: dict[str, str]) -> None:
+            status, *_ = self.json_request("POST", path, envelope, headers=headers, cookies=cookies)
             answers.append(status)
 
         with patch.object(server.Handler, "_read_json_body", reading):
@@ -234,6 +237,20 @@ class PreviewQuotaTests(HostedHarness):
         answers = self._first_saves_at_once([("manuscript", preview) for preview in previews])
 
         self.assertEqual(answers, [200, 403])
+        _, listed, _, _ = self.json_request(
+            "GET", "/api/worlds", cookies={SESSION_COOKIE: self.alice}
+        )
+        self.assertEqual(len(listed["worlds"]), 2)
+
+    def test_a_map_upload_is_asked_again_at_the_write(self) -> None:
+        self.create_world(self.alice)
+        previews = [self._preview(self.alice)[1]["world"]["id"] for _ in range(2)]
+
+        answers = self._first_saves_at_once(
+            [("place-maps", previews[0]), ("manuscript", previews[1])]
+        )
+
+        self.assertEqual(answers.count(403), 1, answers)
         _, listed, _, _ = self.json_request(
             "GET", "/api/worlds", cookies={SESSION_COOKIE: self.alice}
         )
@@ -271,6 +288,14 @@ class PreviewQuotaTests(HostedHarness):
             self.assertFalse(world_quota.refuse_over_quota(None, local, "owner"))
             self.assertFalse(world_quota.refuse_over_preview_quota(None, local, "owner"))
             self.assertTrue(jobs.disk_low())
+            # A local server keeps map uploads and kept versions on a full disk.
+            handler = SimpleNamespace(
+                application=SimpleNamespace(
+                    syncable=True, application=SimpleNamespace(worlds=worlds)
+                ),
+                send_json=lambda *_answer: None,
+            )
+            self.assertFalse(world_quota.refuse_on_full_disk(handler))
             with patch.object(
                 type(self.application), "syncable", new_callable=PropertyMock, return_value=True
             ):

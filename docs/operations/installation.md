@@ -379,6 +379,11 @@ allowed. Only one thing makes room: delete a world and empty the trash ("Delete 
 counts while it sits in the trash; emptying the trash removes it for good, and with it its
 backups, mirror folders and all of its saved versions. Single old versions cannot be removed.
 
+Also hosted only: with less free disk than `QUILTOR_MIN_FREE_BYTES`, Quiltor answers a new
+world, a new assistant job, a map image and keeping a version with `503 server.storage_low`.
+Saving goes on. Previews of the example world count towards an account's storage; they count
+as worlds once they become the account's own.
+
 ### Content Security Policy (from 3.26)
 
 Every page carries a Content Security Policy and `X-Frame-Options: DENY`. `QUILTOR_CSP`
