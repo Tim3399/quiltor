@@ -38,6 +38,8 @@ export type AssistantEntry = {
   /** The author's choice for an ambiguous proposal: a candidate's id or "new" (T-344). */
   candidateChoices?: Record<number, string>;
   proposalErrors?: Record<number, AssistantProposalSkipReason>;
+  /** Entries the last accept left open because their text had changed. */
+  leftOpen?: number;
 };
 
 export type AssistantBatchProgress = {

@@ -29,7 +29,7 @@ import {
 } from "./engines/useEngineWaiting";
 import { gpuOccasion } from "./engines/webllm/gpuPage";
 import type { AssistantProposal } from "./model";
-import type { AssistantProposalApplyResult } from "./proposals";
+import type { AssistantProposalApplyResult, ProposalChange } from "./proposals";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAssistantConversation } from "./useAssistantConversation";
 import { useAssistantUsage } from "./useAssistantUsage";
@@ -56,7 +56,10 @@ export function AssistantDrawer({
   chapterStatuses?: ReadonlyMap<string, "set_aside" | "deleted">;
   currentChapterId: string;
   open: boolean;
-  onApply: (proposals: AssistantProposal[]) => AssistantProposalApplyResult;
+  onApply: (
+    proposals: AssistantProposal[],
+    shown: ProposalChange[][],
+  ) => AssistantProposalApplyResult;
   onNavigate: (target: WorkspaceTarget) => void;
   onBeforeSend: () => Promise<void>;
   onClose: () => void;

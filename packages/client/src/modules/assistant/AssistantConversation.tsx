@@ -10,7 +10,7 @@ import {
   ListboxSelect,
   ProgressBar,
 } from "../../design";
-import { type MessageKey, useI18n } from "../../i18n";
+import { type MessageKey, type Translate, useI18n } from "../../i18n";
 import type { AssistantJobWait } from "../../platform";
 import type { WorkspaceTarget } from "../../shared";
 import type { FigureState } from "../story-world";
@@ -35,9 +35,10 @@ import { ProposalChangeList } from "./ProposalChangeList";
 import { cardChanges, proposalChanges } from "./proposalChanges";
 import {
   type AssistantProposalSkipReason,
-  applyAssistantProposalsWithResult,
+  newElement,
   overLimit,
   type ProposalChange,
+  proposalId,
   proposalLabel,
   proposedNames,
 } from "./proposals";
@@ -51,6 +52,59 @@ const PROPOSAL_FAILURE_MESSAGES: Record<AssistantProposalSkipReason, MessageKey>
   invalid_relationship: "proposalApplyInvalidRelationship",
   relationship_exists: "proposalApplyRelationshipExists",
 };
+// One value for "none": a new one with each render would work the cards out again.
+const NONE: number[] = [];
+const NO_EDITS: Record<number, AssistantProposal> = {};
+const NO_CHOICES: Record<number, string> = {};
+
+type Card = { shown: ProposalChange[]; onSuggestion?: string };
+
+/** A card for each proposal that is still open, each worked out against the world as it is. One
+ * that writes to an element another open proposal makes is worked out against that element as
+ * proposed, and says so. */
+function proposalCards(
+  indices: number[],
+  change: (index: number) => AssistantProposal | null,
+  original: (index: number) => [AssistantProposal, AssistantProposal],
+  names: Map<string, string>,
+  figures: FigureState,
+  t: Translate,
+): Map<number, Card> {
+  const open = indices.flatMap((index) => {
+    const proposal = change(index);
+    return proposal ? [{ index, proposal }] : [];
+  });
+  return new Map(
+    open.map(({ index, proposal }) => {
+      let world = figures;
+      let onSuggestion: string | undefined;
+      if (proposal.kind === "update_element") {
+        const id = proposal.elementId.startsWith("new:")
+          ? proposalId(proposal.elementId, "n")
+          : proposal.elementId;
+        const maker = figures.nodes.some((node) => node.id === id)
+          ? undefined
+          : open
+              .map((item) => item.proposal)
+              .find(
+                (item) =>
+                  item.kind === "create_element" &&
+                  !item.into &&
+                  proposalId(item.tempId, "n") === id,
+              );
+        if (maker?.kind === "create_element") {
+          const made = newElement(maker.element, id, t);
+          onSuggestion = made.name;
+          world = { ...figures, nodes: [...figures.nodes, { id, x: 0, y: 0, ...made }] };
+        }
+      }
+      const [made, edited] = original(index);
+      const entries = proposalChanges(world, proposal, t, { names });
+      return [index, { shown: cardChanges(entries, overLimit(made, edited).ai), onSuggestion }];
+    }),
+  );
+}
+
 const JOB_WAIT_MESSAGES: Record<Exclude<AssistantJobWait, null>, MessageKey> = {
   queued: "assistantJobQueued",
   unreachable: "assistantJobUnreachable",
@@ -97,7 +151,12 @@ export function AssistantConversation({
   onRunBatch: (entryId: string) => void;
   onOpenChapterPicker: () => void;
   onNavigate: (target: WorkspaceTarget) => void;
-  onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
+  onApply: (
+    entryId: string,
+    proposals: AssistantProposal[],
+    indices: number[],
+    shown: ProposalChange[][],
+  ) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
   onClassifyClaim: (entryId: string, index: number, claimStatus: AssistantClaimStatus) => void;
@@ -226,7 +285,12 @@ function AssistantExchange({
   onRunBatch: (entryId: string) => void;
   onOpenChapterPicker: () => void;
   onNavigate: (target: WorkspaceTarget) => void;
-  onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
+  onApply: (
+    entryId: string,
+    proposals: AssistantProposal[],
+    indices: number[],
+    shown: ProposalChange[][],
+  ) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
   onClassifyClaim: (entryId: string, index: number, claimStatus: AssistantClaimStatus) => void;
@@ -365,11 +429,12 @@ function AssistantExchange({
               reply={reply}
               appliedIndices={entry.applied}
               figures={figures}
-              dismissedIndices={entry.dismissed || []}
-              proposalEdits={entry.proposalEdits || {}}
+              dismissedIndices={entry.dismissed || NONE}
+              proposalEdits={entry.proposalEdits || NO_EDITS}
               claimStatuses={entry.claimStatuses || {}}
-              candidateChoices={entry.candidateChoices || {}}
+              candidateChoices={entry.candidateChoices || NO_CHOICES}
               proposalErrors={entry.proposalErrors || {}}
+              leftOpen={entry.leftOpen}
               onNavigate={onNavigate}
               onApply={onApply}
               onDismiss={onDismiss}
@@ -467,6 +532,7 @@ function ProposalList({
   claimStatuses,
   candidateChoices = {},
   proposalErrors,
+  leftOpen,
   onNavigate,
   onApply,
   onDismiss,
@@ -475,6 +541,7 @@ function ProposalList({
   onChooseCandidate = () => {},
   onEditProposal = () => {},
 }: {
+  leftOpen?: number;
   entryId: string;
   reply: AssistantReply;
   appliedIndices: number[];
@@ -485,7 +552,12 @@ function ProposalList({
   candidateChoices?: Record<number, string>;
   proposalErrors: Record<number, AssistantProposalSkipReason>;
   onNavigate: (target: WorkspaceTarget) => void;
-  onApply: (entryId: string, proposals: AssistantProposal[], indices: number[]) => void;
+  onApply: (
+    entryId: string,
+    proposals: AssistantProposal[],
+    indices: number[],
+    shown: ProposalChange[][],
+  ) => void;
   onDismiss: (entryId: string, index: number) => void;
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
   onClassifyClaim: (entryId: string, index: number, claimStatus: AssistantClaimStatus) => void;
@@ -523,32 +595,35 @@ function ProposalList({
     pending(indices).filter(
       (index) => (!extraction || claimStatus(index) === "objective_fact") && !blocked(index),
     );
-  // The cards are worked out as "apply all" would go: each meets the world as the ones before it
-  // leave it. What a choice alone settles changes nothing, so its card names no field.
-  const names = proposedNames(proposals.map((_proposal, index) => effective(index)));
-  const open = pending(proposals.map((_proposal, index) => index)).flatMap((index) => {
-    const change = choices.change(index, effective(index));
-    return change ? [{ index, change }] : [];
-  });
-  const accepted = new Set(applicable(proposals.map((_proposal, index) => index)));
-  const listed = new Map<number, ProposalChange[]>();
-  applyAssistantProposalsWithResult(
-    figures,
-    open.map(({ change }) => change),
-    t,
-    (at, world, resolve) => {
-      const { index, change } = open[at] as (typeof open)[number];
-      listed.set(
-        index,
-        cardChanges(
-          proposalChanges(world, change, t, { resolve, names }),
-          proposalChanges(figures, change, t, { names }),
-          overLimit(proposals[index] as AssistantProposal, effective(index)).ai,
-        ),
-      );
-    },
-    (at) => accepted.has((open[at] as (typeof open)[number]).index),
+  const names = useMemo(
+    () => proposedNames(reply.proposals.map((made, index) => proposalEdits[index] || made)),
+    [reply, proposalEdits],
   );
+  // What a choice alone settles changes nothing, so its card names no field.
+  const cards = useMemo(() => {
+    const open = reply.proposals.flatMap((_proposal, index) =>
+      appliedIndices.includes(index) || dismissedIndices.includes(index) ? [] : [index],
+    );
+    return proposalCards(
+      open,
+      (index) => choices.change(index, proposalEdits[index] || reply.proposals[index]),
+      (index) =>
+        [reply.proposals[index], proposalEdits[index] || reply.proposals[index]] as [
+          AssistantProposal,
+          AssistantProposal,
+        ],
+      names,
+      figures,
+      t,
+    );
+  }, [reply, appliedIndices, dismissedIndices, proposalEdits, choices, names, figures, t]);
+  const accept = (indices: number[]) =>
+    onApply(
+      entryId,
+      indices.map(effective),
+      indices,
+      indices.map((index) => cards.get(index)?.shown ?? []),
+    );
   const groupTitle = (id: string) => {
     if (id === "elements") return t("proposalGroupElements");
     if (id === "updates") return t("proposalGroupUpdates");
@@ -570,12 +645,13 @@ function ProposalList({
             size="compact"
             icon={<Check />}
             disabled={!allPending.length}
-            onClick={() => onApply(entryId, allPending.map(effective), allPending)}
+            onClick={() => accept(allPending)}
           >
             {t("applyAll")}
           </Button>
         </Lockable>
       </header>
+      {!!leftOpen && <Alert role="status">{t("proposalLeftOpen", { n: leftOpen })}</Alert>}
       {groups.map((group) => {
         const groupPending = applicable(group.proposalIndexes);
         return (
@@ -589,7 +665,7 @@ function ProposalList({
                     size="compact"
                     icon={<Check />}
                     disabled={!groupPending.length}
-                    onClick={() => onApply(entryId, groupPending.map(effective), groupPending)}
+                    onClick={() => accept(groupPending)}
                   >
                     {t("applyGroup")}
                   </Button>
@@ -623,7 +699,7 @@ function ProposalList({
                     <span>{proposalLabel(proposal, figures, t, names)}</span>
                     {!applied && !dismissed && (
                       <ProposalChangeList
-                        changes={listed.get(index) ?? []}
+                        changes={cards.get(index)?.shown ?? []}
                         replace={"replace" in proposal ? proposal.replace : undefined}
                         disabled={locked}
                         onReplaceChange={(replace) =>
@@ -633,6 +709,13 @@ function ProposalList({
                           } as AssistantProposal)
                         }
                       />
+                    )}
+                    {!applied && !dismissed && cards.get(index)?.onSuggestion && (
+                      <small>
+                        {t("proposalOnSuggestion", {
+                          name: cards.get(index)?.onSuggestion ?? "",
+                        })}
+                      </small>
                     )}
                     {!applied && !dismissed && proposalErrors[index] && (
                       <small role="status">
@@ -694,7 +777,9 @@ function ProposalList({
                       overLimit(proposals[index] as AssistantProposal, proposal).authors.map(
                         ({ field, limit }) => (
                           <small key={field}>
-                            {t("proposalShorten", { field: t(field), limit })}
+                            {field === "proposalAliases"
+                              ? t("proposalShortenAlias", { limit })
+                              : t("proposalShorten", { field: t(field), limit })}
                           </small>
                         ),
                       )}
@@ -764,7 +849,7 @@ function ProposalList({
                                     ? t("packageOnlyTogetherHelp")
                                     : undefined
                         }
-                        onClick={() => onApply(entryId, [proposal], [index])}
+                        onClick={() => accept([index])}
                       >
                         {applied
                           ? t("applied")

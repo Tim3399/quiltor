@@ -171,13 +171,12 @@ export function OverlayHost({
             currentChapterId={currentChapterId}
             open={assistantOpen}
             onClose={onCloseAssistant}
-            onApply={(proposals) => {
-              const result = applyAssistantProposalsWithResult(figures, proposals, t);
-              if (result.appliedIndices.length) {
-                // Nothing changed is no step to undo, and it would drop what can be redone.
-                if (result.changed) onAssistantFiguresChange(result.state);
-                onShowFigures();
-              }
+            onApply={(proposals, shown) => {
+              const result = applyAssistantProposalsWithResult(figures, proposals, t, shown);
+              // Nothing changed is no step to undo, and it would drop what can be redone. A
+              // proposal left partly open may have changed something all the same.
+              if (result.changed) onAssistantFiguresChange(result.state);
+              if (result.changed || result.appliedIndices.length) onShowFigures();
               return result;
             }}
             onNavigate={onNavigate}

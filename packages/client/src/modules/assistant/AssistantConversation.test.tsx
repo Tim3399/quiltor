@@ -205,13 +205,16 @@ describe("assistant conversation content", () => {
     await screen.findByText("Was soll ich in der Welt nachtragen?");
     await askQuestion("Lege Igor an.");
     fireEvent.click(await screen.findByText("Übernehmen"));
-    expect(onApply).toHaveBeenCalledWith([
-      expect.objectContaining({
-        kind: "create_element",
-        element: { name: "Igor" },
-        tempId: expect.stringMatching(/^new:.+:igor$/),
-      }),
-    ]);
+    expect(onApply).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          kind: "create_element",
+          element: { name: "Igor" },
+          tempId: expect.stringMatching(/^new:.+:igor$/),
+        }),
+      ],
+      expect.any(Array),
+    );
     expect(await screen.findByText("Übernommen")).toBeInTheDocument();
   });
 
@@ -552,9 +555,10 @@ describe("assistant conversation content", () => {
     expect(apply).not.toBeDisabled();
     fireEvent.click(apply);
 
-    expect(onApply).toHaveBeenCalledWith([
-      expect.objectContaining({ kind: "create_element", element: { name: "Nova" } }),
-    ]);
+    expect(onApply).toHaveBeenCalledWith(
+      [expect.objectContaining({ kind: "create_element", element: { name: "Nova" } })],
+      expect.any(Array),
+    );
   });
 
   it("lets the author choose which element an ambiguous name means before anything is created", async () => {
@@ -623,12 +627,15 @@ describe("assistant conversation content", () => {
     await waitFor(() => expect(applyRelationship).not.toBeDisabled());
 
     fireEvent.click(applyRelationship);
-    expect(onApply).toHaveBeenCalledWith([
-      expect.objectContaining({
-        kind: "create_relationship",
-        relationship: expect.objectContaining({ from: "oda", to: "tarek" }),
-      }),
-    ]);
+    expect(onApply).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          kind: "create_relationship",
+          relationship: expect.objectContaining({ from: "oda", to: "tarek" }),
+        }),
+      ],
+      expect.any(Array),
+    );
     onApply.mockClear();
     fireEvent.click(applyElement);
     // The chosen element exists: applying the proposal creates nothing.
@@ -651,9 +658,10 @@ describe("assistant conversation content", () => {
     fireEvent.click(screen.getByText("Änderung speichern"));
     fireEvent.click(screen.getByText("Übernehmen"));
 
-    expect(onApply).toHaveBeenCalledWith([
-      expect.objectContaining({ element: expect.objectContaining({ name: "Igor Venn" }) }),
-    ]);
+    expect(onApply).toHaveBeenCalledWith(
+      [expect.objectContaining({ element: expect.objectContaining({ name: "Igor Venn" }) })],
+      expect.any(Array),
+    );
   });
 
   it("discards an open proposal editor when the drawer closes", async () => {
@@ -738,9 +746,10 @@ describe("assistant conversation content", () => {
 
       fireEvent.click(within(regularEditor).getByText("Änderung speichern"));
       fireEvent.click(screen.getByText("Übernehmen"));
-      expect(onApply).toHaveBeenCalledWith([
-        expect.objectContaining({ element: expect.objectContaining({ name: "Igor Venn" }) }),
-      ]);
+      expect(onApply).toHaveBeenCalledWith(
+        [expect.objectContaining({ element: expect.objectContaining({ name: "Igor Venn" }) })],
+        expect.any(Array),
+      );
     } finally {
       vi.unstubAllGlobals();
     }
@@ -798,6 +807,7 @@ describe("assistant conversation content", () => {
           element: { name: "Alter Hafen", type: "ort" },
         }),
       ]),
+      expect.any(Array),
     );
   });
 });

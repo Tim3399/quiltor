@@ -8,6 +8,7 @@ import {
   proposalLabel,
   scopeAssistantProposals,
 } from "./proposals";
+import { ticked } from "./proposalTicks.testSupport";
 
 const t = (key: MessageKey) => de[key];
 
@@ -292,12 +293,15 @@ describe("assistant proposals", () => {
     const result = applyAssistantProposals(
       state,
       [
-        {
-          kind: "update_element",
-          elementId: "mara",
-          patch: { profile: { rolle: "Heldin" } },
-          replace: ["field:profile-field:mara:legacy:rolle"],
-        },
+        ticked(
+          state,
+          {
+            kind: "update_element",
+            elementId: "mara",
+            patch: { profile: { rolle: "Heldin" } },
+          },
+          "field:profile-field:mara:legacy:rolle",
+        ),
       ],
       t,
     );
@@ -346,12 +350,15 @@ describe("assistant proposals", () => {
     const result = applyAssistantProposals(
       state,
       [
-        {
-          kind: "update_element",
-          elementId: "mara",
-          patch: { profile: { notes: "Mara kennt das neue Archiv." } },
-          replace: ["notes"],
-        },
+        ticked(
+          state,
+          {
+            kind: "update_element",
+            elementId: "mara",
+            patch: { profile: { notes: "Mara kennt das neue Archiv." } },
+          },
+          "notes",
+        ),
       ],
       t,
     );
@@ -382,20 +389,23 @@ describe("assistant proposals", () => {
     const result = applyAssistantProposals(
       state,
       [
-        {
-          kind: "update_element",
-          elementId: "mara",
-          replace: ["field:role"],
-          patch: {
-            profile: {
-              fields: [
-                { id: " role ", key: "Rolle", value: "Heldin" },
-                { id: "role", key: "Doppelt", value: "Ignorieren" },
-                { id: "   ", key: "Leer", value: "Ignorieren" },
-              ],
+        ticked(
+          state,
+          {
+            kind: "update_element",
+            elementId: "mara",
+            patch: {
+              profile: {
+                fields: [
+                  { id: " role ", key: "Rolle", value: "Heldin" },
+                  { id: "role", key: "Doppelt", value: "Ignorieren" },
+                  { id: "   ", key: "Leer", value: "Ignorieren" },
+                ],
+              },
             },
           },
-        },
+          "field:role",
+        ),
       ],
       t,
     );
