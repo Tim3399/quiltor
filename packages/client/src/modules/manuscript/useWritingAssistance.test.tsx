@@ -164,6 +164,39 @@ describe("useWritingAssistance", () => {
     }
   });
 
+  it("checks by itself in the app, not on the print page of an export", async () => {
+    vi.useFakeTimers();
+    assistance.checkGrammar.mockResolvedValue({ issues: [] });
+    try {
+      for (const [search, calls] of [
+        ["?bookRender=1", 0],
+        ["", 1],
+      ] as const) {
+        window.history.replaceState(null, "", `/${search}`);
+        renderHook(
+          () =>
+            useWritingAssistance({
+              selectionKey: "a",
+              current: chapter("Alt"),
+              manuscript: { ...manuscript, grammarMode: "automatic" },
+              figures,
+              onChange: vi.fn(),
+              onUpdateCurrent: vi.fn(),
+              onInspectorOpen: vi.fn(),
+              onShowWritingAid: vi.fn(),
+              onError: vi.fn(),
+            }),
+          { wrapper },
+        );
+        await act(async () => vi.advanceTimersByTimeAsync(1000));
+        expect(assistance.checkGrammar).toHaveBeenCalledTimes(calls);
+      }
+    } finally {
+      window.history.replaceState(null, "", "/");
+      vi.useRealTimers();
+    }
+  });
+
   it("drops a superseded check silently and never checks again for it", async () => {
     const issue = { id: "i1", from: 0, to: 3, message: "m", replacements: [] };
     assistance.checkGrammar.mockResolvedValueOnce({ issues: [issue] });

@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import { DEFAULT_BOOK_LAYOUT, type Manuscript } from "../../packages/client/src/modules/manuscript";
 import { seedManuscriptWorld } from "./support/seed";
@@ -255,6 +256,25 @@ test("Book settings survive reload and the PDF endpoint uses A5 pages", async ({
   expect(Math.abs(Number(mediaBox?.[1]) - (148 * 72) / 25.4)).toBeLessThan(1);
   expect(Math.abs(Number(mediaBox?.[2]) - (210 * 72) / 25.4)).toBeLessThan(1);
   await testInfo.attach("a5-book.pdf", { body: pdf, contentType: "application/pdf" });
+
+  // The export's own session is answered on named routes alone (T-555): everything the print
+  // page asks for has to be one of them.
+  const routes = readFileSync("src/quiltor/delivery/http/routes/__init__.py", "utf8");
+  const named = /RENDER_READS = frozenset\(\s*\{([^}]*)\}/.exec(routes)?.[1] ?? "";
+  const allowed = new Set([...named.matchAll(/"([^"]+)"/g)].map((match) => `GET ${match[1]}`));
+  allowed.add("POST /api/worlds/open");
+  const asked = new Set<string>();
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/")) asked.add(`${request.method()} ${pathname}`);
+  });
+  await page.goto(`/?world=${world.id}&bookRender=1`);
+  await expect(page.locator(".print-document")).toHaveAttribute("data-book-ready", "true", {
+    timeout: 60_000,
+  });
+  await page.waitForTimeout(2000); // longer than the grammar check's pause
+  expect(asked).toContain("GET /api/manuscript");
+  expect([...asked].filter((request) => !allowed.has(request))).toEqual([]);
 });
 
 test("Every bundled book font loads and preserves the manuscript text", async ({

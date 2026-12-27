@@ -10,8 +10,10 @@ from __future__ import annotations
 
 import gzip
 import hashlib
+import os
 import threading
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 #: Text the build writes. Fonts and pictures are compressed in themselves.
@@ -25,10 +27,20 @@ CACHE_BYTES = 8 * 1024 * 1024
 
 @dataclass(frozen=True)
 class Representation:
-    body: bytes
     etag: str
     encoding: str  # "" for the file as it is
     modified: float
+    body: bytes | None = None  # the gzip copy; None: the caller streams the file itself
+    unchanged: bool = False  # the client holds it already: nothing to send
+
+
+@dataclass(frozen=True)
+class _Entry:
+    stamp: tuple[int, int]  # mtime_ns and size of the file it was made from
+    path: Path
+    digest: str
+    length: int | None = None  # of the gzip copy, once it was made, also where it did not fit
+    body: bytes | None = None
 
 
 def quality(header: str, coding: str) -> float | None:
@@ -56,36 +68,100 @@ def wants_gzip(header: str) -> bool:
 
 
 class CompressedFiles:
+    """One entry per file, however a request spells its name; copies of at most `limit` bytes."""
+
     def __init__(self, limit: int = CACHE_BYTES) -> None:
         self._limit = limit
-        self._lock = threading.Lock()
-        # path -> (mtime_ns, size, digest, gzip copy or None where it does not fit)
-        self._entries: dict[Path, tuple[int, int, str, bytes | None]] = {}
+        self._lock = threading.Lock()  # held for the books only, never while reading
+        self._entries: dict[tuple[int, int], _Entry] = {}
+        self._making: dict[tuple[int, int], threading.Lock] = {}
         self.held = 0
 
-    def representation(self, path: Path, accept: str) -> Representation:
-        """What to send for `path`. Raises OSError as reading the file does."""
+    def representation(
+        self, path: Path, accept: str, holds: Callable[[str, float], bool] = lambda _t, _m: False
+    ) -> Representation:
+        """What to send for `path`; `holds` says whether the client has that tag already.
+
+        A file is read when it is seen for the first time (its tag, in pieces) and when its
+        copy is made; not to answer "not modified". The gzip tag starts with the coding
+        instead of ending in it: Caddy's `encode` strips a trailing `-gzip"` from
+        `If-None-Match`. Raises OSError as stat does.
+        """
         status = path.stat()
-        body = path.read_bytes()
+        # A file system without file numbers answers 0; then the name has to do.
+        key = (status.st_dev, status.st_ino or hash(str(path)))
+        entry = self._entry(key, status, path)
+        modified = status.st_mtime
+        if status.st_size >= MIN_BYTES and wants_gzip(accept):
+            etag = f'"gzip-{entry.digest}"'
+            if holds(etag, modified):
+                return Representation(etag, "gzip", modified, unchanged=True)
+            body = self._copy(key, entry)
+            if body is not None:
+                return Representation(etag, "gzip", modified, body=body)
+        etag = f'"{entry.digest}"'
+        return Representation(etag, "", modified, unchanged=holds(etag, modified))
+
+    def _current(self, key: tuple[int, int], stamp: tuple[int, int]) -> _Entry | None:
         with self._lock:
-            entry = self._entries.get(path)
-            if entry is None or entry[:2] != (status.st_mtime_ns, len(body)):
-                if entry is not None and entry[3] is not None:
-                    self.held -= len(entry[3])
-                packed: bytes | None = None
-                if len(body) >= MIN_BYTES:
-                    packed = gzip.compress(body, 6, mtime=0)
-                    if self.held + len(packed) > self._limit:
-                        packed = None
-                    else:
-                        self.held += len(packed)
-                digest = hashlib.sha256(body).hexdigest()[:32]
-                entry = (status.st_mtime_ns, len(body), digest, packed)
-                self._entries[path] = entry
-        digest, packed = entry[2], entry[3]
-        if packed is not None and wants_gzip(accept):
-            return Representation(packed, f'"{digest}-gzip"', "gzip", status.st_mtime)
-        return Representation(body, f'"{digest}"', "", status.st_mtime)
+            entry = self._entries.get(key)
+        return entry if entry is not None and entry.stamp == stamp else None
+
+    def _guard(self, key: tuple[int, int]) -> threading.Lock:
+        with self._lock:  # one reader per file; other files do not wait for it
+            return self._making.setdefault(key, threading.Lock())
+
+    def _entry(self, key: tuple[int, int], status: os.stat_result, path: Path) -> _Entry:
+        stamp = (status.st_mtime_ns, status.st_size)
+        entry = self._current(key, stamp)
+        if entry is not None:
+            return entry
+        with self._guard(key):
+            entry = self._current(key, stamp)
+            if entry is None:
+                with path.open("rb") as file:
+                    digest = hashlib.file_digest(file, "sha256").hexdigest()[:32]
+                entry = _Entry(stamp, path, digest)
+                with self._lock:
+                    self._drop(key)
+                    self._entries[key] = entry
+        return entry
+
+    def _copy(self, key: tuple[int, int], entry: _Entry) -> bytes | None:
+        with self._guard(key):
+            entry = self._current(key, entry.stamp) or entry
+            if entry.body is not None:
+                return entry.body
+            with self._lock:
+                if entry.length is not None and not self._has_room(entry.length):
+                    return None
+            body = gzip.compress(entry.path.read_bytes(), 6, mtime=0)
+            with self._lock:
+                fits = self._has_room(len(body))
+                self._drop(key)
+                self._entries[key] = replace(entry, length=len(body), body=body if fits else None)
+                if fits:
+                    self.held += len(body)
+                return body if fits else None
+
+    def _has_room(self, length: int) -> bool:
+        """Whether `length` more bytes fit, after forgetting the files that are gone."""
+        if self.held + length <= self._limit:
+            return True
+        for key, entry in list(self._entries.items()):
+            try:
+                status = entry.path.stat()
+            except OSError:
+                status = None
+            if status is None or entry.stamp != (status.st_mtime_ns, status.st_size):
+                self._drop(key)
+                self._making.pop(key, None)
+        return self.held + length <= self._limit
+
+    def _drop(self, key: tuple[int, int]) -> None:
+        entry = self._entries.pop(key, None)
+        if entry is not None and entry.body is not None:
+            self.held -= len(entry.body)
 
 
 def matches(if_none_match: str, etag: str) -> bool:
