@@ -211,6 +211,7 @@ class ManuscriptExportUseCaseTests(unittest.TestCase):
     def test_the_writing_goals_are_no_unknown_data(self):
         before = self.service.preview(self.database, "editor")["warnings"]
         self.state.update(writingGoal={"wordTarget": 80_000}, writingDays={"2026-09-18": 412})
+        self.state["writingGarden"] = {"keptDays": ["2026-09-18"]}
         self.state["chapters"][0]["wordTarget"] = 2_000
         self.assertEqual(self.service.preview(self.database, "editor")["warnings"], before)
 

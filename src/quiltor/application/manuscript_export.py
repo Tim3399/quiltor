@@ -149,6 +149,7 @@ class ManuscriptExportUseCases:
             "importSource",
             "writingGoal",
             "writingDays",
+            "writingGarden",
         }
         counts = {
             "notes": sum(bool(chapter.get("note")) for chapter in chapters),
