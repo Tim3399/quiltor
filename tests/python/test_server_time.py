@@ -170,7 +170,7 @@ class RecoveryAnswersInUtcTest(unittest.TestCase):
     def test_the_dated_restore_answer_carries_the_offset(self):
         entry = cast(SnapshotManifest, {"id": "v", "created": "2026-11-10T11:04:00", "files": {}})
         with _server_in_utc():
-            self.assertEqual(restore_answer(entry, dated=True)["created"], UTC_ANSWER)
+            self.assertEqual(restore_answer(entry, dated=True).get("created"), UTC_ANSWER)
         self.assertNotIn("created", restore_answer(entry))
 
 

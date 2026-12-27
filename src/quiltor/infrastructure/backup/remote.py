@@ -61,7 +61,7 @@ from quiltor.application.backups import (
     BackupServerAnswer,
     BackupServerRefusedSignIn,
 )
-from quiltor.application.backups.types import RemoteAccount
+from quiltor.application.backups.types import RemoteAccount, RemoteWorld
 from quiltor.application.synchronization.errors import SyncGatewayFailure
 from quiltor.domain.json_values import MAX_SAFE_INTEGER
 from quiltor.infrastructure.no_redirect import NoRedirect
@@ -466,7 +466,7 @@ def existing_blobs(ctx: Any, authorization: BackupAuthorization) -> list[str]:
     return [item for item in blobs if type(item) is str and DIGEST_RE.fullmatch(item)]
 
 
-def worlds(base_url: str, authorization: BackupAuthorization) -> list[dict[str, Any]]:
+def worlds(base_url: str, authorization: BackupAuthorization) -> list[RemoteWorld]:
     """Worlds the endpoint holds backups for, newest activity first.
 
     Takes a bare URL rather than a BackupContext: the caller restoring onto an
@@ -480,7 +480,7 @@ def worlds(base_url: str, authorization: BackupAuthorization) -> list[dict[str, 
         or type(parsed["worlds"]) is not list
     ):
         raise BackupServerAnswer("Backup endpoint returned an invalid response.")
-    return list(parsed["worlds"])
+    return cast(list[RemoteWorld], list(parsed["worlds"]))
 
 
 def snapshots(ctx: Any, authorization: BackupAuthorization) -> list[SnapshotManifest]:

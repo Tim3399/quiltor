@@ -5,7 +5,7 @@ from __future__ import annotations
 import http.client
 import time
 from collections.abc import Callable, Mapping
-from typing import Any, TypeVar
+from typing import TypeVar
 
 from quiltor.application.backup_manifest import BackupContractError, SnapshotManifest, SyncHead
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
@@ -15,7 +15,7 @@ from quiltor.application.backups.errors import (
     BackupServerRefusedSignIn,
     BackupSignOutFailed,
 )
-from quiltor.application.backups.types import RemoteAccount
+from quiltor.application.backups.types import LoginStatus, RemoteAccount, RemoteWorld
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.observability import Metrics, StructuredLogger
 from quiltor.infrastructure.backup import remote
@@ -127,7 +127,7 @@ class HttpRemoteBackupGateway:
         self._require_remote_backup()
         return self._request("label", lambda: remote.label(context, snapshot_id, authorization))
 
-    def worlds(self, endpoint: str, authorization: BackupAuthorization) -> list[dict[str, Any]]:
+    def worlds(self, endpoint: str, authorization: BackupAuthorization) -> list[RemoteWorld]:
         self._require_remote_backup()
         return self._request("worlds", lambda: remote.worlds(endpoint, authorization))
 
@@ -178,7 +178,7 @@ class OidcBackupLoginGateway:
     def __init__(self, runtime: BackupLoginRuntime) -> None:
         self._runtime = runtime
 
-    def status(self, endpoint: str) -> dict[str, Any]:
+    def status(self, endpoint: str) -> LoginStatus:
         return self._runtime.status(endpoint)
 
     def begin(self, endpoint: str, redirect_uri: str, ui_locale: str | None = None) -> str:

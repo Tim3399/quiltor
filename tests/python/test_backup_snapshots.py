@@ -1018,7 +1018,7 @@ class SnapshotStoreTest(SnapshotStoreCase):
 
         self.assertTrue(result["ok"])
         self.assertIn("Snapshot uploaded to the backup endpoint.", result["log"])
-        self.assertEqual(result["warnings"], ["backup.transfer_status_failed"])
+        self.assertEqual(result.get("warnings"), ["backup.transfer_status_failed"])
         gateway.push.assert_called_once()
         self.assertEqual(gateway.push.call_args.args[1]["id"], newest["id"])
         self.assertEqual(

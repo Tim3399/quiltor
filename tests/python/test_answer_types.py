@@ -23,6 +23,7 @@ from typing import (
 )
 
 from quiltor.application import backup_manifest, manuscript_export
+from quiltor.application.backups import types as backups
 from quiltor.application.history import types as history
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
@@ -35,6 +36,7 @@ EXPORTS = (
     "application-api/manuscript-epub-export/v1.schema.json",
 )
 SYNC_HEAD = "backup/sync-head/v1.schema.json"
+DAMAGED = "application-api/damaged-world-sources/v2.schema.json"
 MANIFEST_V1 = "backup/v1.schema.json"
 MANIFEST_V2 = "backup/v2.schema.json"
 
@@ -42,6 +44,7 @@ MANIFEST_V2 = "backup/v2.schema.json"
 PAIRS: tuple[tuple[Any, str, str], ...] = (
     (list[history.HistoryEntry], HISTORY, "#/$defs/log/properties/commits"),
     (history.ChapterTimeline, TIMELINE, "#"),
+    (backups.DamagedWorldSources, DAMAGED, "#"),
     (backup_manifest.SyncHead, SYNC_HEAD, "#"),
     (backup_manifest.ManifestFileDescriptor, MANIFEST_V2, "#/$defs/file"),
 )
@@ -170,6 +173,19 @@ class AnswerTypes(unittest.TestCase):
         }
         self.assertEqual(differences(manuscript_export.ExportPreview, both, paths[0]), [])
         self.assertIn("metadata", described[1]["required"])
+
+    def test_a_restore_answers_what_the_history_contract_names(self) -> None:
+        # One type serves every way of restoring, so only the fields of this one are compared;
+        # that a version answers all it must is held by test_history_restore.
+        path = CONTRACTS / HISTORY
+        schema, _ = resolve({"$ref": "#/$defs/restoreResponse"}, path)
+        fields = get_type_hints(backups.RestoreAnswer, include_extras=True)
+        for name, described in schema["properties"].items():
+            with self.subTest(name):
+                field = fields[name]
+                if get_origin(field) is NotRequired:
+                    (field,) = get_args(field)
+                self.assertEqual(differences(field, described, path), [])
 
     def test_a_manifest_has_the_fields_of_both_formats(self) -> None:
         # The file map is keyed by path, so only the fields themselves can be compared.

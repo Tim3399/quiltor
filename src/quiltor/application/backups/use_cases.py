@@ -6,7 +6,6 @@ import contextlib
 import uuid
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any
 
 from quiltor.application.backup_manifest import SnapshotManifest
 from quiltor.application.backups.before_restore import adopt_mirrors, keep_before_restore
@@ -23,8 +22,15 @@ from quiltor.application.backups.remote_stock import RemoteStock, RemoteVersions
 from quiltor.application.backups.repeats import RestoreRepeats, restore_answer, restore_what
 from quiltor.application.backups.types import (
     BackupAuthorization,
+    BackupResult,
+    BackupStatus,
+    LocalBackup,
+    LoginStatus,
+    RemoteWorld,
+    RestoreAnswer,
     RestoreReceipt,
     RestoreRequest,
+    StorageLocation,
     WorldBackupContext,
 )
 from quiltor.application.backups.version_restore import restore_from_history
@@ -32,6 +38,7 @@ from quiltor.application.documents.ports import DocumentRepository
 from quiltor.application.documents.types import DocumentLocation
 from quiltor.application.telemetry import UseCaseObserver
 from quiltor.application.worlds.ports import WorldRepository
+from quiltor.domain.json_values import JsonObject
 
 
 class BackupUseCases:
@@ -55,14 +62,14 @@ class BackupUseCases:
         self._repeats = RestoreRepeats(local_backups, documents)
         self._versions = RemoteVersions(remote, history)
 
-    def list_local(self, backups: Path) -> list[dict[str, Any]]:
+    def list_local(self, backups: Path) -> list[LocalBackup]:
         return self._local.list_local(backups)
 
-    def preview_local(self, name: str, location: DocumentLocation) -> dict[str, Any]:
+    def preview_local(self, name: str, location: DocumentLocation) -> dict[str, JsonObject]:
         with self._observer.observe("backup", "preview_local"):
             return self._local.preview_local(name, location.backups)
 
-    def storage_location(self, location: DocumentLocation) -> dict[str, Any]:
+    def storage_location(self, location: DocumentLocation) -> StorageLocation:
         backups = self._local.list_local(location.backups)
         return {
             "databasePath": str(location.database),
@@ -76,12 +83,12 @@ class BackupUseCases:
 
     def restore_local(
         self, name: str, location: DocumentLocation, request_key: str | None = None
-    ) -> dict[str, Any]:
+    ) -> RestoreAnswer:
         with self._observer.observe("backup", "restore_local"):
             what = restore_what("local", name)
             receipt, checkpoint = self._repeats.begin(location.database, request_key, what)
             if receipt is not None:
-                return dict(receipt.answer)
+                return receipt.answer.copy()
             request = RestoreRequest(request_key, what, {"ok": True}) if request_key else None
             adopt_mirrors(self._local, location)
             try:
@@ -89,7 +96,7 @@ class BackupUseCases:
                     name, location.database, location.backups, checkpoint, request
                 )
             except RestoreAlreadyDone as done:
-                return dict(done.receipt.answer)
+                return done.receipt.answer.copy()
             try:
                 manuscript = self._documents.load("manuscript", location.database)
                 story_world = self._documents.load("figures", location.database)
@@ -116,7 +123,7 @@ class BackupUseCases:
             title=title,
         )
 
-    def status(self, context: WorldBackupContext) -> dict[str, Any]:
+    def status(self, context: WorldBackupContext) -> BackupStatus:
         return self._history.status(context)
 
     def commit(
@@ -125,7 +132,7 @@ class BackupUseCases:
         message: str,
         push: bool,
         authorization: BackupAuthorization | None = None,
-    ) -> dict[str, Any]:
+    ) -> BackupResult:
         with self._observer.observe("backup", "commit"):
             return self._history.commit(context, message, push, authorization)
 
@@ -134,7 +141,7 @@ class BackupUseCases:
 
     def list_remote_worlds(
         self, endpoint: str, authorization: BackupAuthorization
-    ) -> list[dict[str, Any]]:
+    ) -> list[RemoteWorld]:
         with self._observer.observe("backup", "list_remote_worlds"):
             return self._remote.worlds(endpoint, authorization)
 
@@ -153,7 +160,7 @@ class BackupUseCases:
         *,
         stock: RemoteStock | None = None,
         restored: list[tuple[WorldBackupContext, SnapshotManifest]] | None = None,
-    ) -> dict[str, Any]:
+    ) -> RestoreAnswer:
         """`stock` (from `prepare_remote`) restores without the network; without it the list
         and the files are fetched here, and `authorization` is needed. `restored` is then told
         which version was taken over, for `adopt_remote_label`."""
@@ -174,7 +181,7 @@ class BackupUseCases:
 
     def _remote_answer(
         self, world_id: str, owner_sub: str, receipt: RestoreReceipt
-    ) -> dict[str, Any]:
+    ) -> RestoreAnswer:
         """A receipt holds no title; the restored world has it."""
         title = self._worlds.open(world_id, owner_sub).summary.title
         return {**receipt.answer, "title": title}
@@ -189,7 +196,7 @@ class BackupUseCases:
         request_key: str | None,
         stock: RemoteStock | None = None,
         restored: list[tuple[WorldBackupContext, SnapshotManifest]] | None = None,
-    ) -> dict[str, Any]:
+    ) -> RestoreAnswer:
         database = self._worlds.paths_for(world_id).documents.database
         what = restore_what("server", snapshot_id)
         receipt, previous_revisions = self._repeats.begin(database, request_key, what, owner_sub)
@@ -245,7 +252,7 @@ class BackupUseCases:
         context: WorldBackupContext,
         entry: SnapshotManifest,
         authorization: BackupAuthorization,
-        locked: AbstractContextManager[Any],
+        locked: AbstractContextManager[object],
     ) -> None:
         """Ask who named a restored version and record it. It waits for the endpoint, so the
         caller holds no lock; `locked` is taken for the writing alone (T-163)."""
@@ -278,7 +285,7 @@ class BackupUseCases:
         revision_id: str,
         request_key: str | None = None,
         promote: bool = False,
-    ) -> dict[str, Any]:
+    ) -> RestoreAnswer:
         """See `restore_from_history`."""
         with self._observer.observe("backup", "restore_version"):
             return restore_from_history(
@@ -296,7 +303,7 @@ class BackupUseCases:
                 promote,
             )
 
-    def login_status(self, endpoint: str) -> dict[str, Any]:
+    def login_status(self, endpoint: str) -> LoginStatus:
         return self._login.status(endpoint)
 
     def begin_login(self, endpoint: str, redirect_uri: str, ui_locale: str | None = None) -> str:

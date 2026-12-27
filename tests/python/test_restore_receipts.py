@@ -22,7 +22,7 @@ import _isolation  # noqa: F401
 from quiltor.application.backups import repeats
 from quiltor.application.backups.errors import ConflictingRestoreRequest, RestoreTargetChanged
 from quiltor.application.backups.repeats import FirstSights
-from quiltor.application.backups.types import BackupAuthorization, RestoreReceipt
+from quiltor.application.backups.types import BackupAuthorization, RestoreAnswer, RestoreReceipt
 from quiltor.application.backups.use_cases import BackupUseCases
 from quiltor.application.telemetry import UseCaseObserver
 from quiltor.delivery.http.routes import history as history_routes
@@ -80,7 +80,7 @@ class ReceiptCase(prepare.RestoreCase):
         key: str | None = KEY,
         target: str | None = None,
         backups: BackupUseCases | None = None,
-    ) -> dict[str, Any]:
+    ) -> RestoreAnswer:
         backups = backups or self.backups
         if way == "local":
             return backups.restore_local(target or self.name, self.location, key)

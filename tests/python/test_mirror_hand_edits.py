@@ -19,6 +19,7 @@ from quiltor.application.backup_manifest import (
     _validate_logical_path,
     portable_name,
 )
+from quiltor.application.backups.types import BackupResult
 from quiltor.bootstrap import (
     build_application_services,
     build_feature_availability,
@@ -631,7 +632,7 @@ class VersionAfterTheUpdate(MirrorCase):
         ]
         self.assertEqual(["OSError"], [fields["error_type"] for fields in failed])
 
-    def keep_version(self) -> dict:
+    def keep_version(self) -> BackupResult:
         backups = self.services.backups
         context = backups.context(self.world, "", self.location)
         return backups.commit(context, "Stand", False)
@@ -698,7 +699,7 @@ class OwnFileUnderARefusedName(MirrorCase):
         )
         self.assertEqual(b"meins", self.files()["a\u2215b.md"])
 
-    def logged_commit(self, message: str = "Stand") -> tuple[dict, list[dict]]:
+    def logged_commit(self, message: str = "Stand") -> tuple[BackupResult, list[dict]]:
         """Keep a version through the real logger and its schema."""
         import io
 

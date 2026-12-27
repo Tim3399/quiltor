@@ -163,8 +163,8 @@ class ApplicationBackupOperationTests(unittest.TestCase):
                     {"manuscript": 0, "figures": 0},
                 ),
             )
-            self.assertEqual(result["restored"], "snapshot-1")
-            self.assertEqual(result["title"], "Remote title")
+            self.assertEqual(result.get("restored"), "snapshot-1")
+            self.assertEqual(result.get("title"), "Remote title")
             context, _, fetch = present(snapshots.restored)
             self.assertEqual(context.endpoint_url, "https://backup.test")
             self.assertEqual(present(fetch)("digest"), b"blob")

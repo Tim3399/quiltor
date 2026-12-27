@@ -35,7 +35,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PureWindowsPath
-from typing import Any, Literal, TypedDict, cast, get_args
+from typing import Literal, TypedDict, cast, get_args
 
 from quiltor.application.backup_manifest import (
     CURRENT_FORMAT_VERSION,
@@ -70,7 +70,13 @@ from quiltor.application.backups.errors import (
     BackupServerFailed,
     BackupServerRefusedSignIn,
 )
-from quiltor.application.backups.types import CopyCheck
+from quiltor.application.backups.types import (
+    BackupResult,
+    BackupStatus,
+    CopyCheck,
+    RestoreAnswer,
+    VersionOrigin,
+)
 from quiltor.application.errors import ApplicationGatewayError, WorldDamaged
 from quiltor.application.history import HistoryRevisionNotFound
 from quiltor.application.history.types import (
@@ -914,7 +920,7 @@ class SnapshotStore:
         ctx: BackupContext,
         *,
         known: tuple[dict[str, bytes], SnapshotManifest | None] | None = None,
-    ) -> dict[str, Any]:
+    ) -> BackupStatus:
         """What changed since the last version. `known` is the world and the last version as the
         caller has just read them, so that neither is read twice."""
         if known is None:
@@ -945,7 +951,7 @@ class SnapshotStore:
         authorization: BackupAuthorization | None = None,
         *,
         kind: SnapshotKind = "manual",
-    ) -> dict[str, Any]:
+    ) -> BackupResult:
         """Record the world. An empty message lets the server name the snapshot,
         labelled "changes" or "automatic"; a written one is labelled `kind`."""
         if kind not in SNAPSHOT_KINDS:
@@ -970,7 +976,7 @@ class SnapshotStore:
                     raise BackupSnapshotNotFound(params={"operation": "upload"})
                 warning = self._push(ctx, previous_entry, authorization, snapshot_created=False)
                 log.append("Snapshot uploaded to the backup endpoint.")
-            result = {
+            result: BackupResult = {
                 "ok": True,
                 # Whether this request wrote a version. A client cannot tell from the
                 # history head: another tab may have moved it in between (T-167).
@@ -1165,7 +1171,7 @@ class SnapshotStore:
 
         return self._push(ctx, entry, authorization, snapshot_created=False)
 
-    def kinds(self, ctx: HistoryContext, entries: list[SnapshotManifest]) -> list[str]:
+    def kinds(self, ctx: HistoryContext, entries: list[SnapshotManifest]) -> list[VersionOrigin]:
         """ "automatic" for a writing backup Quiltor made on its own; every other version is
         "manual", also one Quiltor named for a restore or a sync."""
         try:
@@ -1329,7 +1335,7 @@ class SnapshotStore:
         *,
         prepare: Callable[[Path], None] | None = None,
         guard: Callable[[Path], None] | None = None,
-    ) -> dict[str, Any]:
+    ) -> RestoreAnswer:
         """Validate an untrusted snapshot, stage its database and put it in place.
 
         `prepare(staged)` stamps the staged database (schema, revisions, owner) before it
