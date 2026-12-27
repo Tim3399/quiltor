@@ -26,6 +26,7 @@ export { textSearchRanges } from "./search";
 export { standardPages, wordCount } from "./wordCount";
 export type { ManuscriptEditorSessionState } from "./workspaceTypes";
 export { wordsWrittenOn } from "./writingDays";
+export { gardenOf } from "./writingGarden";
 export { bookWordCount } from "./writingGoals";
 
 /** For `apps/design-gallery` only; loaded on demand so no part of it reaches the application. */

@@ -1,7 +1,9 @@
 import { useEffect } from "react";
 import { I18nProvider } from "../../i18n";
+import { GardenDialog } from "./GardenDialog";
 import { GardenView } from "./GardenView";
-import { GardenDialog, type GardenState, SmallGarden } from "./index";
+import type { GardenState } from "./gardenText";
+import { SmallGarden } from "./SmallGarden";
 
 /**
  * The garden for the design suite: 0, 1, 10, 100 and 400 days, awake and at rest, small in the

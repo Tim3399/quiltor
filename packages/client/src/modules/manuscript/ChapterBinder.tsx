@@ -1,5 +1,5 @@
 import { Trash2, X } from "lucide-react";
-import { useMemo } from "react";
+import { type ReactNode, useMemo } from "react";
 import { Button, IconButton, SidePanelHeader } from "../../design";
 import { useI18n } from "../../i18n";
 import type { ViewportMode } from "../../shared";
@@ -26,6 +26,7 @@ interface ChapterBinderProps {
   onClose: () => void;
   onSelect: (id: string) => void;
   onStructureChange: (structure: ManuscriptStructure) => void;
+  garden?: ReactNode;
   onOpenTrash?: () => void;
   chapterFilter?: ManuscriptChapterFilter;
   onChapterFilter?: (filter: ManuscriptChapterFilter) => void;
@@ -41,6 +42,7 @@ export function ChapterBinder({
   onClose,
   onSelect,
   onStructureChange,
+  garden,
   onOpenTrash,
   chapterFilter,
   onChapterFilter,
@@ -75,6 +77,7 @@ export function ChapterBinder({
         chapterFilter={chapterFilter}
         onChapterFilter={onChapterFilter}
       />
+      {garden}
       {onOpenTrash && (
         <Button
           className="chapter-binder__trash"

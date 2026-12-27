@@ -1,0 +1,49 @@
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../i18n";
+import { GardenSlot } from "./GardenSlot";
+
+const loadSmallGarden = vi.hoisted(() => vi.fn());
+vi.mock("../../modules/garden", async (original) => {
+  const garden = await original<typeof import("../../modules/garden")>();
+  return { ...garden, loadSmallGarden: loadSmallGarden.mockImplementation(garden.loadSmallGarden) };
+});
+
+afterEach(cleanup);
+
+const garden = {
+  grown: 1,
+  resting: false,
+  wordsToday: 40,
+  minimum: 100,
+  wordsLeft: 60,
+  grewToday: false,
+};
+const onOpen = vi.fn();
+const slot = (more: Partial<typeof garden> = {}, textReady = true) => (
+  <I18nProvider>
+    <GardenSlot garden={{ ...garden, ...more }} textReady={textReady} onOpen={onOpen} />
+  </I18nProvider>
+);
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
+
+// A part is loaded once per page: the order of these tests counts.
+it("keeps the place of the small garden and asks for nothing before the text stands", async () => {
+  const view = render(slot({}, false));
+  await settle();
+  expect(loadSmallGarden).not.toHaveBeenCalled();
+  expect(view.container.querySelector(".garden-slot")).toBeInTheDocument();
+  expect(screen.queryByRole("button")).toBeNull();
+
+  view.rerender(slot());
+  expect(loadSmallGarden).not.toHaveBeenCalled();
+  fireEvent.click(await screen.findByRole("button", { name: /^Schreibgarten: 1 Tag gewachsen/ }));
+  expect(onOpen).toHaveBeenCalledOnce();
+});
+
+it("shows the garden at once when the list opens again, and nothing before the first day", () => {
+  const view = render(slot());
+  expect(screen.getByRole("button", { name: /^Schreibgarten/ })).toBeInTheDocument();
+  view.rerender(slot({ grown: 0 }));
+  expect(view.container).toBeEmptyDOMElement();
+});

@@ -11,6 +11,7 @@ import {
   Printer,
   Redo2,
   Replace,
+  Sprout,
   Target,
   Undo2,
 } from "lucide-react";
@@ -61,6 +62,7 @@ interface ManuscriptToolbarProps {
   onPreview: (preview: boolean) => void;
   onInsertSceneBreak: () => void;
   onOpenWritingGoals?: () => void;
+  onOpenGarden?: () => void;
   /** Whether the replace bar could be seen now. */
   canReplace?: boolean;
   onOpenReplace?: () => void;
@@ -91,6 +93,7 @@ export function ManuscriptToolbar({
   onPreview,
   onInsertSceneBreak,
   onOpenWritingGoals,
+  onOpenGarden,
   canReplace,
   onOpenReplace,
 }: ManuscriptToolbarProps) {
@@ -245,6 +248,9 @@ export function ManuscriptToolbar({
             )}
             {onOpenWritingGoals && (
               <MenuItem icon={<Target />} label={t("writingGoals")} onSelect={onOpenWritingGoals} />
+            )}
+            {onOpenGarden && (
+              <MenuItem icon={<Sprout />} label={t("writingGarden")} onSelect={onOpenGarden} />
             )}
             <MenuSeparator />
             <MenuItem
