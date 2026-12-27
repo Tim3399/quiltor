@@ -67,6 +67,9 @@ SnapshotKind = Literal[
     "cloud-sync",
     "before-cloud-sync",
     "cloud-sync-conflict",
+    # A writing backup Quiltor made on its own as the author worked (T-233): the only kind
+    # that may be thinned out. "automatic" to every reader of a list.
+    "periodic",
 ]
 
 

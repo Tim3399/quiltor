@@ -135,6 +135,9 @@ SNAPSHOT_KINDS: frozenset[str] = frozenset(get_args(SnapshotKind))
 LABELS_NAME = "labels.jsonl"
 BLOB_STAGING_PREFIX = ".quiltor-blob-"
 _MAX_LABEL_LINE_BYTES = 1024
+# How many versions the list of versions shows (T-233 R3).
+_LISTED_VERSIONS = 40
+_LISTED_PERIODIC = 200
 # Which versions were thinned out, and the parent each one had: {"id", "parent"} per line.
 PRUNED_NAME = "pruned.jsonl"
 HISTORY_STAGING_PREFIX = ".quiltor-history-"
@@ -178,8 +181,29 @@ def _version_line(entry: SnapshotManifest, labels: Mapping[str, SnapshotKind]) -
         "shortHash": entry["id"][:8],
         "date": wire_time(entry["created"]),
         "subject": message,
-        "kind": labels.get(entry["id"]) or message_kind(message),
+        "kind": _said_kind(labels.get(entry["id"]) or message_kind(message)),
     }
+
+
+def _said_kind(kind: SnapshotKind) -> SnapshotKind:
+    """The kind a reader is told: that a version may be thinned out is this machine's matter."""
+    return "automatic" if kind == "periodic" else kind
+
+
+def _surviving(
+    version: str, by_id: Mapping[str, SnapshotManifest], pruned: Mapping[str, str]
+) -> SnapshotManifest | None:
+    """`version`, or where it was thinned out the nearest one before it that is still there."""
+    seen: set[str] = set()
+    while version not in by_id and version in pruned and version not in seen:
+        seen.add(version)
+        version = pruned[version]
+    return by_id.get(version)
+
+
+def _read_with(entry: SnapshotManifest, inputs: ChapterTimelineInputs) -> list[str]:
+    parent = _surviving(entry.get("parent", ""), inputs.by_id, inputs.pruned)
+    return [parent["id"]] if parent else []
 
 
 def _labelled(line: bytes) -> str | None:
@@ -532,6 +556,8 @@ class SnapshotStore:
         self._chapter_states_lock = threading.Lock()
         # The images a version's database refers to, by the database's digest: never stale either.
         self._map_images: dict[str, set[str]] = {}
+        # The index of the world listed last, as long as its file stays the same (T-233 R3).
+        self._listed_index: tuple[tuple[object, ...], list[SnapshotManifest]] | None = None
 
     @property
     def history_dir(self) -> Path:
@@ -748,6 +774,50 @@ class SnapshotStore:
             return []
         found, _ = self._parse_index(ctx, path.read_bytes())
         return found
+
+    def _entries_to_read(self, ctx: HistoryContext) -> list[SnapshotManifest]:
+        """`entries` for a reader that changes none of them: parsed once while the file stays."""
+        path = self._index_path(ctx)
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return []
+        stamp = (path, info.st_ino, info.st_size, info.st_mtime_ns)
+        held = self._listed_index
+        if held is not None and held[0] == stamp:
+            return held[1]
+        entries = self.entries(ctx)
+        self._listed_index = (stamp, entries)
+        return entries
+
+    def pruned_parents(self, ctx: HistoryContext) -> dict[str, str]:
+        """The parent of each version that was thinned out; a torn line says nothing."""
+        path = ctx.root / PRUNED_NAME
+        _assert_contained(ctx.root, path)
+        if not path.exists():
+            return {}
+        found: dict[str, str] = {}
+        for line in path.read_bytes().splitlines():
+            try:
+                parsed = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(parsed, dict):
+                gone, parent = parsed.get("id"), parsed.get("parent")
+                if isinstance(gone, str) and isinstance(parent, str):
+                    found[gone] = parent
+        return found
+
+    @contextlib.contextmanager
+    def _while_kept(self, ctx: HistoryContext, operation: str, *versions: str) -> Iterator[None]:
+        """A reader takes no lock: a blob missing because its version was thinned out meanwhile
+        is a version that is gone, not a damaged one."""
+        try:
+            yield
+        except BackupContractError:
+            if {entry["id"] for entry in self.entries(ctx)}.issuperset(filter(None, versions)):
+                raise
+            raise HistoryRevisionNotFound(params={"operation": operation}) from None
 
     def _parse_index(
         self, ctx: HistoryContext, payload: bytes
@@ -1295,33 +1365,44 @@ class SnapshotStore:
             labels = {}  # the labels only word the list, which is the way back (F-N3s3-3)
         return [
             "automatic"
-            if (labels.get(entry["id"]) or message_kind(entry.get("message", ""))) == "automatic"
+            if _said_kind(labels.get(entry["id"]) or message_kind(entry.get("message", "")))
+            == "automatic"
             else "manual"
             for entry in entries
         ]
 
-    def history(self, ctx: HistoryContext, limit: int = 40) -> list[HistoryEntry]:
-        everything = self.entries(ctx)
+    def history(self, ctx: HistoryContext, limit: int = _LISTED_VERSIONS) -> list[HistoryEntry]:
+        everything = self._entries_to_read(ctx)
         by_id = {entry["id"]: entry for entry in everything}
         labels = self._labels(ctx)
+        pruned = self.pruned_parents(ctx)
         listed: list[HistoryEntry] = []
-        for entry in reversed(everything[-limit:]):
+        # Automatic versions have a count of their own, so they never push a kept one out.
+        left = {False: limit, True: _LISTED_PERIODIC}
+        for entry in reversed(everything):
+            periodic = labels.get(entry["id"]) == "periodic"
+            if not left[periodic]:
+                continue
+            left[periodic] -= 1
             item: HistoryEntry = {**_version_line(entry, labels)}
             if item["kind"] == "changes":
-                names = self._changed_titles(entry, by_id)
+                names = self._changed_titles(entry, by_id, pruned)
                 if names is not None:
                     item["changes"] = names
             listed.append(item)
         return listed
 
     def _changed_titles(
-        self, entry: SnapshotManifest, by_id: dict[str, SnapshotManifest]
+        self,
+        entry: SnapshotManifest,
+        by_id: dict[str, SnapshotManifest],
+        pruned: Mapping[str, str],
     ) -> ChangedTitles | None:
         """Chapter and profile titles a snapshot changed against its parent, taken
         from the file names both manifests record. None when the parent is missing
         or unreadable: the client then words the entry without names."""
         parent_id = entry.get("parent", "")
-        parent = by_id.get(parent_id) if parent_id else None
+        parent = _surviving(parent_id, by_id, pruned) if parent_id else None
         if parent_id and parent is None:
             return None
         try:
@@ -1336,6 +1417,7 @@ class SnapshotStore:
         version. Only the world as it stands is read here; a blob never changes."""
         entries = self.entries(ctx)
         current: dict[str, bytes] = {}
+        read: tuple[str, ...] = ()
         if ref in ("", "WORK", None):
             current = self._collect(ctx, database=not text_only)
             new = {path: hashlib.sha256(payload).hexdigest() for path, payload in current.items()}
@@ -1345,15 +1427,25 @@ class SnapshotStore:
             if entry is None:
                 raise HistoryRevisionNotFound(params={"operation": "diff"})
             new = _manifest_digests(entry, ctx.root.name)
-            parent = self._find(entries, entry["parent"]) if entry.get("parent") else None
+            parent = None
+            if parent_id := entry.get("parent", ""):
+                pruned = self.pruned_parents(ctx)
+                by_id = {each["id"]: each for each in entries}
+                parent = _surviving(parent_id, by_id, pruned)
+                # Thinned out with everything before it: nothing to compare with, and never
+                # "all of it is new".
+                if parent is None and parent_id in pruned:
+                    raise HistoryRevisionNotFound(params={"operation": "diff"})
             base = self._manifest_of(parent)
+            read = tuple(each["id"] for each in (entry, parent) if each)
 
         return DiffInputs(
             tuple(
                 DiffFile(path, base.get(path), new.get(path), current.get(path))
                 for path in sorted(set(new) | set(base))
                 if (not text_only or path.startswith(TEXT_DIRS)) and base.get(path) != new.get(path)
-            )
+            ),
+            read,
         )
 
     def render_diff(
@@ -1362,6 +1454,12 @@ class SnapshotStore:
         """The comparison of `inputs`. Needs no lock: it reads blobs only. Texts too long to be
         compared by words are compared by lines, and `mode` says so (T-692). `rough` says that
         what did not change may stand there as changed: finding it took too long."""
+        with self._while_kept(ctx, "diff", *inputs.versions):
+            return self._compared_files(ctx, inputs, word_diff)
+
+    def _compared_files(
+        self, ctx: HistoryContext, inputs: DiffInputs, word_diff: bool
+    ) -> HistoryDiff:
         diff, mode = None, "word"
         compare: WordComparison | LineComparison = WordComparison(len(inputs.files))
         if word_diff:
@@ -1488,13 +1586,16 @@ class SnapshotStore:
             raise HistoryRevisionNotFound(params={"operation": "chapter_text"})
         path = f"manuscripts/{chapter_index:02d} - {filename}.md"
         return ChapterTextInputs(
-            _manifest_digests(entry, ctx.root.name).get(path) if entry else None
+            _manifest_digests(entry, ctx.root.name).get(path) if entry else None,
+            entry["id"] if entry else "",
         )
 
     def render_chapter_text(self, ctx: HistoryContext, inputs: ChapterTextInputs) -> ChapterText:
         if inputs.digest is None:
             return {"ok": True, "isNew": True, "text": ""}
-        text = self._read_blob(ctx, inputs.digest).decode("utf-8", errors="replace")
+        with self._while_kept(ctx, "chapter_text", inputs.version):
+            payload = self._read_blob(ctx, inputs.digest)
+        text = payload.decode("utf-8", errors="replace")
         text = text.replace("\r\n", "\n").replace("\r", "\n")
         body = text.split("\n\n", 1)[-1].split("\n---\n\n<!-- Notiz", 1)[0]
         return {"ok": True, "isNew": False, "text": body.rstrip("\n")}
@@ -1631,22 +1732,27 @@ class SnapshotStore:
     ) -> ChapterTimelineInputs:
         """One page of the index, newest first once rendered. `limit` counts the snapshots read,
         not the ones shown, so a page stays bounded however long the chapter stayed the same."""
-        everything = self.entries(ctx)  # read once per request, not once per lookup
+        everything = self._entries_to_read(ctx)  # read once per request, not once per lookup
+        by_id = {entry["id"]: entry for entry in everything}
+        pruned = self.pruned_parents(ctx)
         if before:
-            start = next(
-                (index for index, entry in enumerate(everything) if entry["id"] == before),
-                None,
-            )
+            position = {entry["id"]: index for index, entry in enumerate(everything)}
+            start = position.get(before)
             if start is None:
-                raise HistoryRevisionNotFound(params={"operation": "chapter_timeline"})
+                if before not in pruned:
+                    raise HistoryRevisionNotFound(params={"operation": "chapter_timeline"})
+                # The page it was asked from was thinned out meanwhile: from the next one there.
+                older = _surviving(before, by_id, pruned)
+                start = position[older["id"]] + 1 if older else 0
         else:
             start = len(everything)
         page = tuple(everything[max(0, start - limit) : start])
         return ChapterTimelineInputs(
             page=page,
-            by_id={entry["id"]: entry for entry in everything},
+            by_id=by_id,
             labels=dict(self._labels(ctx)),
             next=page[0]["id"] if start - limit > 0 and page else None,
+            pruned=pruned,
         )
 
     def render_chapter_timeline(
@@ -1658,7 +1764,8 @@ class SnapshotStore:
         listed: list[ChapterTimelineEntry] = []
         skipped = 0
         for entry in reversed(inputs.page):
-            change = self._chapter_change(ctx, entry, inputs.by_id, chapter_id)
+            with self._while_kept(ctx, "chapter_timeline", entry["id"], *_read_with(entry, inputs)):
+                change = self._chapter_change(ctx, entry, inputs, chapter_id)
             if change == "unchanged":
                 skipped += 1
                 continue
@@ -1681,7 +1788,7 @@ class SnapshotStore:
         self,
         ctx: HistoryContext,
         entry: SnapshotManifest,
-        by_id: dict[str, SnapshotManifest],
+        inputs: ChapterTimelineInputs,
         chapter_id: str,
     ) -> ChapterChange | Literal["unchanged"] | None:
         """created, edited, deleted, unknown, unchanged -- or None when the chapter is
@@ -1692,7 +1799,7 @@ class SnapshotStore:
         parent_id = entry.get("parent", "")
         if not parent_id:
             return "created" if state["exists"] else None
-        parent = by_id.get(parent_id)
+        parent = _surviving(parent_id, inputs.by_id, inputs.pruned)
         if parent is None:
             return "unknown"
         previous = self._parent_chapter_state(ctx, entry, state, parent, chapter_id)
@@ -1712,17 +1819,20 @@ class SnapshotStore:
         if entry is None:
             raise HistoryRevisionNotFound(params={"operation": "chapter_comparison"})
         parent_ref = entry.get("parent", "")
-        parent = self._find(entries, parent_ref) if parent_ref else None
+        by_id = {each["id"]: each for each in entries}
+        parent = _surviving(parent_ref, by_id, self.pruned_parents(ctx)) if parent_ref else None
         return ChapterComparisonInputs(entry, parent, has_parent=bool(parent_ref))
 
     def render_chapter_comparison(
         self, ctx: HistoryContext, inputs: ChapterComparisonInputs, chapter_id: str
     ) -> ChapterComparison:
-        selected = self._chapter_record(ctx, inputs.entry, chapter_id)
-        if not inputs.has_parent:
-            previous = _missing_chapter(available=True)
-        else:
-            previous = self._chapter_record(ctx, inputs.parent, chapter_id)
+        read = [each["id"] for each in (inputs.entry, inputs.parent) if each]
+        with self._while_kept(ctx, "chapter_comparison", *read):
+            selected = self._chapter_record(ctx, inputs.entry, chapter_id)
+            if not inputs.has_parent:
+                previous = _missing_chapter(available=True)
+            else:
+                previous = self._chapter_record(ctx, inputs.parent, chapter_id)
         return {"ok": True, "selected": selected, "previous": previous}
 
     def chapter_comparison(
