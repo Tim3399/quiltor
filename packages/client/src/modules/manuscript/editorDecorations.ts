@@ -1,8 +1,15 @@
-import { type Range, StateEffect, type StateEffectType, StateField } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import {
+  type Range,
+  StateEffect,
+  type StateEffectType,
+  StateField,
+  type Text,
+} from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import type { VersionDiffProjection } from "../history";
 import { normalizeMarks } from "./marks";
 import type { EntityMention, TextMark, WritingIssue } from "./model";
+import { type ReadabilityStep, readability } from "./readability";
 
 type SearchDecorationState = {
   matches: Array<{ from: number; to: number }>;
@@ -74,6 +81,70 @@ const issueDecorations = decorationField(setIssueDecorations, (issues, length) =
       }).range(issue.from, issue.to),
     ),
 );
+
+/** The words for the three steps; `null` takes the bars away. */
+export const setReadabilityBars = StateEffect.define<Record<ReadabilityStep, string> | null>();
+
+class ReadabilityBarWidget extends WidgetType {
+  constructor(
+    readonly step: ReadabilityStep,
+    readonly label: string,
+  ) {
+    super();
+  }
+
+  eq(other: ReadabilityBarWidget) {
+    return other.step === this.step && other.label === this.label;
+  }
+
+  toDOM() {
+    const bar = document.createElement("span");
+    bar.className = `readability-bar is-${this.step}`;
+    bar.setAttribute("role", "img");
+    bar.setAttribute("aria-label", this.label);
+    bar.title = this.label;
+    return bar;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+/** A bar at the edge of every paragraph long enough to say something about. */
+function drawBars(doc: Text, labels: Record<ReadabilityStep, string> | null) {
+  if (!labels) return Decoration.none;
+  const found: Range<Decoration>[] = [];
+  let at = 0;
+  for (const text of doc.iterLines()) {
+    const read = readability.paragraph(text);
+    if (read) {
+      found.push(Decoration.line({ class: "has-readability" }).range(at));
+      found.push(
+        Decoration.widget({
+          widget: new ReadabilityBarWidget(read.step, labels[read.step]),
+          side: -1,
+        }).range(at),
+      );
+    }
+    at += text.length + 1;
+  }
+  return Decoration.set(found, true);
+}
+
+const readabilityBars = StateField.define<{
+  labels: Record<ReadabilityStep, string> | null;
+  bars: DecorationSet;
+}>({
+  create: () => ({ labels: null, bars: Decoration.none }),
+  update(value, transaction) {
+    let { labels } = value;
+    for (const each of transaction.effects) if (each.is(setReadabilityBars)) labels = each.value;
+    if (labels === value.labels && !transaction.docChanged) return value;
+    return { labels, bars: drawBars(transaction.state.doc, labels) };
+  },
+  provide: (field) => EditorView.decorations.from(field, (value) => value.bars),
+});
 
 const heldSelectionDecoration = decorationField(setHeldSelection, (held, length) =>
   held && held.to > held.from && held.to <= length
@@ -193,6 +264,7 @@ export const editorDecorationExtensions = [
   markDecorations,
   issueDecorations,
   heldSelectionDecoration,
+  readabilityBars,
   searchDecorations,
   versionDiffDecorations,
 ];

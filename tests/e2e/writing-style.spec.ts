@@ -56,11 +56,11 @@ async function openStyle(page: Page) {
   await page.getByRole("tab", { name: "Stil", exact: true }).click();
 }
 
-async function world(page: Page) {
+async function world(page: Page, text = body) {
   await seedManuscriptWorld(page, `Stil ${crypto.randomUUID()}`, {
-    chapters: [{ id: "c1", title: "Ankunft", note: "", body }],
+    chapters: [{ id: "c1", title: "Ankunft", note: "", body: text }],
   });
-  await expect(chapterText(page)).toHaveText(body);
+  await expect(chapterText(page).locator(".cm-line").first()).toHaveText(text.split("\n")[0]);
 }
 
 test("a style run lists its findings by category and leads to the place", async ({
@@ -250,4 +250,67 @@ test("on a phone a marked sentence can be revised", async ({ page }) => {
   await expect(chapterText(page)).toBeFocused();
   await passive.click();
   await expect(styleTab).toBeHidden();
+});
+
+// One paragraph of each step, and one too short to say anything about.
+const steps = [
+  "Der alte Hund läuft heute sehr langsam durch den Wald.",
+  "Am Abend wartete die Fährfrau wieder am Ufer, obwohl niemand mehr über den dunklen Fluss hinüberfahren wollte.",
+  "Die Verwaltungsangestellten überprüfen regelmäßig sämtliche Genehmigungsunterlagen hinsichtlich ihrer Vollständigkeit und Ordnungsmäßigkeit.",
+  "Sie ging.",
+].join("\n");
+
+const barLooks = (page: Page) =>
+  chapterText(page)
+    .locator(".readability-bar")
+    .evaluateAll((bars) =>
+      bars.map((bar) => {
+        const { borderInlineStartStyle, borderInlineStartColor } = getComputedStyle(bar);
+        const box = bar.getBoundingClientRect();
+        return {
+          label: bar.getAttribute("title"),
+          form: borderInlineStartStyle,
+          colour: borderInlineStartColor,
+          seen: box.height > 0 && box.width > 0 && box.left >= 0 && box.right <= innerWidth,
+        };
+      }),
+    );
+
+for (const colorScheme of ["light", "dark"] as const)
+  for (const forcedColors of ["none", "active"] as const)
+    test(`the three steps of readability differ in form, ${colorScheme}, forced colours ${forcedColors}`, async ({
+      page,
+    }, testInfo) => {
+      test.skip(testInfo.project.name !== "wide", "The narrow screen has a test of its own.");
+      await page.emulateMedia({ colorScheme, forcedColors });
+      await world(page, steps);
+      await expect(chapterText(page).locator(".readability-bar")).toHaveCount(0);
+      await openStyle(page);
+      await expect(chapterText(page).locator(".readability-bar")).toHaveCount(3);
+      const looks = await barLooks(page);
+      expect(looks.map(({ label, form }) => [label, form])).toEqual([
+        ["leicht zu lesen", "solid"],
+        ["mittel zu lesen", "dashed"],
+        ["schwer zu lesen", "double"],
+      ]);
+      expect(looks.every(({ seen }) => seen)).toBe(true);
+      expect(looks.map(({ colour }) => colour)).not.toContain("rgba(0, 0, 0, 0)");
+      await testInfo.attach("bars", {
+        body: await page.screenshot(),
+        contentType: "image/png",
+      });
+    });
+
+test("the readability bars stay on a screen 320 px wide", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "The width is set here.");
+  await world(page, steps);
+  await openStyle(page);
+  await page.setViewportSize({ width: 320, height: 640 });
+  // The sheet lies over the text; closed, the style tab is still the one that was chosen.
+  await page.keyboard.press("Escape");
+  await expect(chapterText(page).locator(".readability-bar")).toHaveCount(3);
+  expect((await barLooks(page)).every(({ seen }) => seen)).toBe(true);
+  expect(
+    await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+  ).toBeLessThanOrEqual(0);
 });

@@ -14,6 +14,12 @@ export const manuscript = {
   words: "Wörter",
   characters: "Zeichen",
   standardPages: "Normseiten",
+  readability: "Lesbarkeit",
+  readabilityEasy: "leicht zu lesen",
+  readabilityMedium: "mittel zu lesen",
+  readabilityHard: "schwer zu lesen",
+  readabilityExplained:
+    "Von 0 bis 100 aus Satzlänge und Silben je Wort: je höher, desto leichter. Zur Orientierung beim Überarbeiten.",
   inspectorRegister: "Kapitel oder Schreibhilfe",
   inspectorPanel: "Details",
   openInspector: "Details öffnen",

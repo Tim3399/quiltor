@@ -7,6 +7,7 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -59,6 +60,8 @@ interface EditorSurfaceProps {
   figures: FigureState;
   vocabulary: string[];
   issues: WritingIssue[];
+  /** Every paragraph carries a bar that says how easily it reads. */
+  readabilityShown?: boolean;
   held: { from: number; to: number } | null;
   searchQuery: string;
   /** Stands in the place of the search results while it is open. */
@@ -117,6 +120,7 @@ export function EditorSurface({
   figures,
   vocabulary,
   issues,
+  readabilityShown = false,
   held,
   searchQuery,
   replaceBar,
@@ -153,6 +157,18 @@ export function EditorSurface({
   onHistoryRef,
 }: EditorSurfaceProps) {
   const { t } = useI18n();
+  // One object for one set of words: the editor redraws when it changes.
+  const readabilityLabels = useMemo(
+    () =>
+      readabilityShown
+        ? {
+            easy: t("readabilityEasy"),
+            medium: t("readabilityMedium"),
+            hard: t("readabilityHard"),
+          }
+        : null,
+    [readabilityShown, t],
+  );
   const scrollRef = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
   const titleCompositionRef = useRef<{ chapterId: string; value: string } | null>(null);
@@ -742,6 +758,7 @@ export function EditorSurface({
                 mentions={historyOpen ? NO_MENTIONS : current.mentions}
                 marks={historyOpen && historicalChapter ? historicalChapter.marks : current.marks}
                 issues={historyOpen ? NO_ISSUES : issues}
+                readabilityLabels={historyOpen ? null : readabilityLabels}
                 searchMatches={historyOpen ? NO_SEARCH_MATCHES : currentSearchMatches}
                 // Asked when the editor creates its view, not while rendering: the restore
                 // target is one-time and is cleared once the restore has run, so a view that is

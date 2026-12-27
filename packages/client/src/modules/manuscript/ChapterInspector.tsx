@@ -7,6 +7,7 @@ import type { TimelineMoment, TimeSystem } from "../story-world";
 import type { ChapterActionsMenuProps } from "./ChapterActionsMenu";
 import { ChapterStoryTimeFields } from "./ChapterStoryTimeFields";
 import type { Chapter } from "./model";
+import { type ReadabilityStep, readability } from "./readability";
 import { WordGoal } from "./WordGoal";
 import { chapterWords, standardPages } from "./wordCount";
 import "./ChapterInspector.css";
@@ -20,6 +21,12 @@ export interface ChapterInspectorProps {
   /** Opens the goals of the whole book. */
   onOpenWritingGoals?: () => void;
 }
+
+export const READABILITY_WORDS = {
+  easy: "readabilityEasy",
+  medium: "readabilityMedium",
+  hard: "readabilityHard",
+} as const satisfies Record<ReadabilityStep, string>;
 
 /**
  * Everything the selected chapter can be told to do.
@@ -38,6 +45,7 @@ export function ChapterInspector({
 }: ChapterInspectorProps) {
   const { t, locale } = useI18n();
   const words = chapterWords(current);
+  const read = readability.chapter(current.body);
 
   return (
     <SidePanelBody className="chapter-inspector">
@@ -54,7 +62,16 @@ export function ChapterInspector({
           <dt>{t("standardPages")}</dt>
           <dd>{standardPages(words, locale)}</dd>
         </div>
+        {read && (
+          <div>
+            <dt>{t("readability")}</dt>
+            <dd>
+              {read.value} · {t(READABILITY_WORDS[read.step])}
+            </dd>
+          </div>
+        )}
       </dl>
+      {read && <p className="chapter-inspector__explained">{t("readabilityExplained")}</p>}
 
       <WordGoal
         key={`${current.id}-goal`}
