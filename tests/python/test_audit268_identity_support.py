@@ -38,6 +38,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
+from quiltor.delivery.http.routes import writing_assistance
 from quiltor.hosts.web import server
 from quiltor.infrastructure.identity.runtime import (
     ProviderUnavailable,
@@ -413,3 +414,28 @@ class HostedHarness(unittest.TestCase):
         )
         self.assertEqual(status, 200, document)
         return document["world"]["id"]
+
+
+GRAMMAR_CHECK = "/api/writing-assistance/check"
+
+
+class GrammarHarness(HostedHarness):
+    """A hosted server whose grammar limiter, which is process-wide, starts every test empty."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = patch.object(
+            writing_assistance, "grammar_limiter", writing_assistance.GrammarLimiter()
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _check(self, session: str, tab: str | None = None):
+        headers = {writing_assistance.GRAMMAR_TAB_HEADER: tab} if tab is not None else None
+        return self.json_request(
+            "POST",
+            GRAMMAR_CHECK,
+            {"language": "de-DE", "text": "Hallo Welt.", "customWords": []},
+            headers=headers,
+            cookies={SESSION_COOKIE: session},
+        )

@@ -28,15 +28,16 @@ from quiltor.hosts.web import server
 from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_assistant_jobs import JOB_WAIT_SECONDS, execution, intent
 from tests.python.test_audit268_identity_support import (
+    GRAMMAR_CHECK,
     ISSUER,
     SESSION_COOKIE,
     FakeProvider,
+    GrammarHarness,
     HostedHarness,
     make_directories,
 )
 from tests.python.test_server_logging import _LiveServer
 
-CHECK = "/api/writing-assistance/check"
 OK_RESULT = {"ok": True, "matches": []}
 
 
@@ -54,24 +55,8 @@ def _raw_post(port: int, path: str, cookie: str, body: bytes) -> socket.socket:
     return sock
 
 
-class GrammarAbortTests(HostedHarness):
+class GrammarAbortTests(GrammarHarness):
     """F-268-20: the client aborts its old check; the server thread stays in LanguageTool."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        patcher = patch.object(
-            writing_assistance, "grammar_limiter", writing_assistance.GrammarLimiter()
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def _check(self, session: str):
-        return self.json_request(
-            "POST",
-            CHECK,
-            {"language": "de-DE", "text": "Hallo Welt.", "customWords": []},
-            cookies={SESSION_COOKIE: session},
-        )
 
     def _first_check_is_slow(self):
         entered = threading.Event()
@@ -95,7 +80,7 @@ class GrammarAbortTests(HostedHarness):
             patch.dict("os.environ", {"QUILTOR_GRAMMAR_MAX_CONCURRENT": "2"}),
             patch.object(self.application.writing_assistance, "check", check),
         ):
-            old = _raw_post(self.port, CHECK, alice, body)
+            old = _raw_post(self.port, GRAMMAR_CHECK, alice, body)
             self.assertTrue(entered.wait(5))
             old.close()  # the client gave up on it
             status, document, _, _ = self._check(alice)
