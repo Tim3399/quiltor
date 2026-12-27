@@ -73,7 +73,7 @@ extend-exclude = [
 [default]
 extend-ignore-re = [
   # The German words the interface check looks for in the client (tools/quality/german_literals.mjs).
-  '"(?:aus|mit|Anfang|Reise)\|[^"]*"',
+  '"(?:aus|mit|Anfang|Figuren|Notizen|Stimme|Welten)\|[^"]*"',
 
   # The German half of the bilingual SECURITY.md, up to its English heading.
   "(?s)\n## Deutsch\n.*?\n## English\n",
