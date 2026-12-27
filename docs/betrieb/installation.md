@@ -366,7 +366,9 @@ Rest wiederherstellen (bei gestopptem Container).
   `QUILTOR_TRUSTED_PROXIES` gesetzt ist; ohne die Angabe kann ein einzelner Client alle 8 belegen.
   Von großen Anfragen (über 256 KiB) dürfen die angekommenen Bytes je Konto 80 MiB und zusammen
   128 MiB belegen, von JSON-Anfragen eines Kontos zugleich höchstens 16 MiB. Was darüber liegt,
-  bekommt `503` mit `Retry-After`, und die Verbindung wird geschlossen.
+  bekommt `503` mit `Retry-After`, und die Verbindung wird geschlossen. Fertige Vergleiche von
+  Versionen, die noch niemand abgeholt hat, dürfen je Konto 40 MiB und zusammen 80 MiB belegen;
+  ein weiterer bekommt `503`.
 - **Was der Proxy davor übernehmen muss:** Ein einzelner Client ohne Konto kann den Anteil für
   Anfragen ohne Konto allein belegen und so anderen nicht angemeldeten Lesern die Seite
   nehmen. Grenzen je Client-Adresse für Verbindungen und Anfragen gehören in den Proxy.

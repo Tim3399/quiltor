@@ -1277,22 +1277,21 @@ class SnapshotStore:
         compared by words are compared by lines, and `mode` says so (T-692). `rough` says that
         what did not change may stand there as changed: finding it took too long."""
         diff, mode = None, "word"
-        compare: _Compare = WordComparison(len(inputs.files))
+        paths = [file.path for file in inputs.files]
+        compare: _Compare = WordComparison(paths)
         if word_diff:
             with contextlib.suppress(TooMuchWork):
                 diff = self._rendered(ctx, inputs, compare)
         if diff is None:
-            mode, compare = "line", LineComparison(len(inputs.files))
+            mode, compare = "line", LineComparison(paths)
             diff = self._rendered(ctx, inputs, compare)
         return {"ok": True, "diff": diff, "newFiles": [], "mode": mode, "rough": compare.rough}
 
     def _rendered(self, ctx: HistoryContext, inputs: DiffInputs, compare: _Compare) -> str:
-        chunks = {file.path: self._rendered_file(ctx, file, compare) for file in inputs.files}
-        again = compare.once_more()
-        for file in inputs.files:
-            if file.path in again:
-                chunks[file.path] = ""  # not kept beside the new one
-                chunks[file.path] = self._rendered_file(ctx, file, compare)
+        files = {file.path: file for file in inputs.files}
+        chunks = {path: self._rendered_file(ctx, file, compare) for path, file in files.items()}
+        for path in compare.again():
+            chunks[path] = self._rendered_file(ctx, files[path], compare) or chunks[path]
         return "\n".join(chunk for chunk in chunks.values() if chunk)
 
     def _rendered_file(self, ctx: HistoryContext, file: DiffFile, compare: _Compare) -> str:
