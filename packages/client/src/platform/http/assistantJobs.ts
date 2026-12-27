@@ -13,6 +13,7 @@ import {
 } from "../application";
 import { type AssistantJobWireV1, decodeAssistantJobV1 } from "../contracts/v1/assistant";
 import { abortError, delay } from "./abort";
+import { limitWaiting } from "./askAgain";
 import { currentUiLocale } from "./locale";
 import {
   applicationCodeForHttpStatus,
@@ -181,16 +182,16 @@ async function pollJob(
   const abort = () => poll.abort();
   if (signal?.aborted) abort();
   signal?.addEventListener("abort", abort, { once: true });
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  let stop: (() => void) | undefined;
   const alive = () => {
-    globalThis.clearTimeout(timer);
-    timer = globalThis.setTimeout(abort, POLL_LIMIT_MS);
+    stop?.();
+    stop = limitWaiting(POLL_LIMIT_MS, abort);
   };
   alive();
   try {
     return await getJob(state, id, poll.signal, alive);
   } finally {
-    globalThis.clearTimeout(timer);
+    stop?.();
     signal?.removeEventListener("abort", abort);
   }
 }

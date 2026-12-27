@@ -340,8 +340,10 @@ async function orNetworkFailure<T>(call: () => Promise<T>): Promise<T> {
  */
 export function fetchOrFail(input: string, init?: RequestInit): Promise<Response> {
   const call = () => orNetworkFailure(() => fetch(input, init));
-  // The export's own refusal is its answer.
-  return input === BOOK_PDF_PATH ? call() : askAgainWhileExporting(call, init?.signal);
+  // The export's own refusal is its answer. A sync passes on what the backup server refused,
+  // and that server may have done part of the work: it is not asked again either.
+  const once = input === BOOK_PDF_PATH || input.startsWith("/api/sync");
+  return once ? call() : askAgainWhileExporting(call, init?.signal);
 }
 
 /** The body of a download; a connection lost on the way is a `NetworkFailure` as well. */
