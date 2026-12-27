@@ -587,7 +587,7 @@ class SynchronizationUseCases:
                         database, owner_sub, previous_revisions
                     ),
                 )
-                self._history.adopt_label(context, snapshot_id, kind)
+                self._history.adopt_label(context, entry, kind)
                 self._refresh_mirrors(context)
                 restored_context = replace(context, title=str(entry.get("title", context.title)))
                 local = self.fingerprint(restored_context)

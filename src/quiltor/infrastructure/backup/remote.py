@@ -432,7 +432,7 @@ def label(ctx: Any, snapshot_id: str, authorization: BackupAuthorization) -> str
     )
     parsed = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
     kind = parsed.get("kind") if type(parsed) is dict else None
-    if type(kind) is not str:
+    if type(kind) is not str or parsed.get("id") != snapshot_id:
         raise BackupServerAnswer("Backup endpoint returned an invalid label.")
     return kind
 

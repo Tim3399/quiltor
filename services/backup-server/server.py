@@ -18,6 +18,7 @@ Storage is a plain directory tree, one per account:
 
     {root}/{account}/{world}/blobs/{sha256}
     {root}/{account}/{world}/snapshots/{id}.json
+    {root}/{account}/{world}/labels/{id}.json
 
 ...where {account} is the `sub` of the token that stored it. The client never
 names the account, which is what keeps one out of another's worlds: ownership is
@@ -1107,6 +1108,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             kept = strict_json_loads(
                 _read_file_limited(target, MAX_SYNC_BYTES), maximum_bytes=MAX_SYNC_BYTES
             )
+            if not _is_label(kept, name):
+                return self._reply(500, {"error": "Stored backup content is corrupt."})
             return self._reply(200, {"ok": True, "stored": False, "kind": kept["kind"]})
         if not _quota_allows(account, target, len(payload)):
             return self._reply(

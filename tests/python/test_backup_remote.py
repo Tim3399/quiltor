@@ -29,6 +29,7 @@ from quiltor.infrastructure.backup import SnapshotStore, remote
 from quiltor.infrastructure.backup.adapters import HttpRemoteBackupGateway
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.module_loader import load_module_from_path
+from tests.python.request_timeout import REQUEST_TIMEOUT
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"
 
@@ -152,11 +153,21 @@ class BackupProtocolTest(unittest.TestCase):
     def test_the_label_of_a_pushed_version_is_kept_and_written_once(self):
         ctx, snapshot_id = self._pushed()
         authorization = self._authorization(ctx)
-        self.assertEqual("manual", remote.label(ctx, snapshot_id, authorization))
+        # "Stand" says itself that a person typed it, so the push sent nothing (D-814).
+        self.assertEqual([], self._stored(kind="labels"))
+        remote.put_label(ctx, snapshot_id, "manual", authorization)
         remote.put_label(ctx, snapshot_id, "automatic", authorization)
         self.assertEqual("manual", remote.label(ctx, snapshot_id, authorization))
         self.assertEqual([f"{snapshot_id}.json"], self._stored(kind="labels"))
         self.assertEqual([f"{snapshot_id}.json"], self._stored(kind="snapshots"))
+
+    def test_a_pushed_name_that_reads_generated_takes_its_label_along(self):
+        ctx = self._world()
+        (ctx.manuscripts / "01 - Kapitel.md").write_text("Text.\n", encoding="utf-8")
+        authorization = self._authorization(ctx)
+        self.store.commit(ctx, "Cloud sync", push=True, authorization=authorization)
+        snapshot_id = self.store.entries(ctx)[-1]["id"]
+        self.assertEqual("manual", remote.label(ctx, snapshot_id, authorization))
 
     def test_a_label_needs_its_snapshot_and_a_plain_word(self):
         ctx, snapshot_id = self._pushed()
@@ -166,6 +177,54 @@ class BackupProtocolTest(unittest.TestCase):
                 remote.put_label(ctx, name, kind, authorization)
         with self.assertRaises(RuntimeError):
             remote.label(ctx, "0" * 64, authorization)
+
+    def _raw_label(self, ctx, method, name, body=None):
+        request = urllib.request.Request(
+            f"{ctx.endpoint_url}/v1/worlds/{ctx.root.name}/labels{name}",
+            data=body,
+            method=method,
+            headers={"Authorization": f"Bearer {self._authorization(ctx).bearer_token}"},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as answer:
+                return answer.status
+        except urllib.error.HTTPError as refused:
+            refused.close()
+            return refused.code
+
+    def test_a_label_of_another_shape_is_refused(self):
+        ctx, snapshot_id = self._pushed()
+        kept = self._stored(kind="labels")
+        for reason, body in (
+            ("another id", {"id": "0" * 64, "kind": "manual"}),
+            ("a further field", {"id": snapshot_id, "kind": "manual", "note": "x"}),
+            ("over 1 KiB", {"id": snapshot_id, "kind": "manual" + " " * 1100}),
+        ):
+            with self.subTest(reason=reason):
+                raw = json.dumps(body).encode()
+                status = self._raw_label(ctx, "PUT", f"/{snapshot_id}", raw)
+                self.assertIn(status, (400, 413))
+        self.assertEqual(kept, self._stored(kind="labels"))
+        self.assertEqual(404, self._raw_label(ctx, "GET", ""))
+
+    def test_a_damaged_stored_label_is_answered_not_crashed_on(self):
+        ctx, snapshot_id = self._pushed()
+        authorization = self._authorization(ctx)
+        remote.put_label(ctx, snapshot_id, "manual", authorization)
+        stored = self.served / ACCOUNT / ctx.root.name / "labels" / f"{snapshot_id}.json"
+        stored.write_text("[]", encoding="utf-8")
+        body = json.dumps({"id": snapshot_id, "kind": "manual"}).encode()
+        self.assertEqual(500, self._raw_label(ctx, "PUT", f"/{snapshot_id}", body))
+        self.assertEqual(500, self._raw_label(ctx, "GET", f"/{snapshot_id}"))
+
+    def test_an_answer_about_another_version_is_not_taken(self):
+        ctx, snapshot_id = self._pushed()
+        other = json.dumps({"id": "0" * 64, "kind": "manual"}).encode()
+        with (
+            patch.object(remote, "_request", return_value=other),
+            self.assertRaises(RuntimeError),
+        ):
+            remote.label(ctx, snapshot_id, self._authorization(ctx))
 
     def test_an_endpoint_from_before_labels_takes_the_version_all_the_same(self):
         route = self.reference.Handler._route

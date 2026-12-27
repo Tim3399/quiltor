@@ -95,7 +95,9 @@ class SnapshotHistory(Protocol):
         *,
         kind: SnapshotKind = "manual",
     ) -> dict[str, Any]: ...
-    def adopt_label(self, context: WorldBackupContext, /, snapshot_id: str, kind: str) -> None: ...
+    def adopt_label(
+        self, context: WorldBackupContext, /, entry: dict[str, Any], kind: str
+    ) -> None: ...
     def gather(
         self,
         context: WorldBackupContext,

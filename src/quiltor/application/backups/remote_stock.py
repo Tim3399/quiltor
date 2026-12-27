@@ -11,11 +11,14 @@ from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.errors import (
     BackupGatewayError,
     BackupRestoreFailed,
+    BackupServerAnswer,
+    BackupServerFailed,
     BackupSnapshotNotFound,
 )
 from quiltor.application.backups.ports import RemoteBackupGateway, SnapshotHistory
 from quiltor.application.backups.types import BackupAuthorization, WorldBackupContext
 from quiltor.application.errors import ApplicationUnavailable
+from quiltor.application.synchronization.errors import SyncGatewayFailure
 
 #: What a check of the manifest and its files says when the backup server sent them wrong.
 SERVER_CONTENT_CODES = frozenset(
@@ -93,8 +96,8 @@ def remote_kind(
     """Who named this version, as the endpoint has it; "" where it says nothing (T-163)."""
     try:
         return remote.label(context, str(entry["id"]), authorization)
-    except Exception:  # noqa: BLE001 - an endpoint without labels, or none for this version
-        return ""
+    except (BackupServerAnswer, BackupServerFailed, BackupContractError, SyncGatewayFailure):
+        return ""  # an endpoint without labels, none for this version, or not reached
 
 
 class RemoteVersions:

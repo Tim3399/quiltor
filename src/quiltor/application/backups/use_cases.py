@@ -219,7 +219,7 @@ class BackupUseCases:
                     database, owner_sub, previous_revisions, request
                 ),
             )
-        self._history.adopt_label(context, entry["id"], kind)
+        self._history.adopt_label(context, entry, kind)
         # Derived files; what fails here is written when the world is opened.
         with contextlib.suppress(Exception):  # the authoritative restore already committed
             self._worlds.refresh_mirrors(world_id)

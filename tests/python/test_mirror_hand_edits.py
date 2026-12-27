@@ -900,7 +900,8 @@ class LabelOfARestoredServerVersion(RemoteCase):
             self.authorization,
         )
 
-        self.assertEqual({entry["id"]: "manual"}, self.history._labels(self.context))
+        # The restore also kept the state before it, with a label of its own.
+        self.assertEqual("manual", self.history._labels(self.context).get(entry["id"]))
 
 
 class FirstRunBeforeARestoreTests(RemoteCase):

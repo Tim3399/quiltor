@@ -113,7 +113,7 @@ class HttpRemoteBackupGateway:
         authorization: BackupAuthorization,
     ) -> None:
         self._require_remote_backup()
-        remote.put_label(context, snapshot_id, kind, authorization)
+        self._request("label", lambda: remote.put_label(context, snapshot_id, kind, authorization))
 
     def label(
         self,
@@ -122,7 +122,7 @@ class HttpRemoteBackupGateway:
         authorization: BackupAuthorization,
     ) -> str:
         self._require_remote_backup()
-        return remote.label(context, snapshot_id, authorization)
+        return self._request("label", lambda: remote.label(context, snapshot_id, authorization))
 
     def worlds(self, endpoint: str, authorization: BackupAuthorization) -> list[dict[str, Any]]:
         self._require_remote_backup()
