@@ -80,19 +80,26 @@ it("moves nothing under the pointer before the click is there, and is taken over
 
 it.each(["dragStart", "dragEnd", "pointerCancel", "contextMenu"] as const)(
   "takes the entry over when the press ends as %s, and the next one at once",
-  async (end) => {
-    render(<Stateful start={2000} />);
-    const button = screen.getByRole("button", { name: "undo" });
-    type("");
-    fireEvent.mouseDown(button);
-    fireEvent.blur(field());
-    fireEvent[end](button);
-    // A drag must find the page as it was when it began.
-    expect(onChange).not.toHaveBeenCalled();
-    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(undefined));
-    type("300");
-    fireEvent.blur(field());
-    expect(onChange).toHaveBeenLastCalledWith(300);
+  (end) => {
+    vi.useFakeTimers();
+    try {
+      render(<Stateful start={2000} />);
+      const button = screen.getByRole("button", { name: "undo" });
+      type("");
+      fireEvent.mouseDown(button);
+      fireEvent.blur(field());
+      fireEvent[end](button);
+      // A drag must find the page as it was when it began.
+      expect(onChange).not.toHaveBeenCalled();
+      // Long before the second after which every press is over.
+      act(() => vi.advanceTimersByTime(1));
+      expect(onChange).toHaveBeenLastCalledWith(undefined);
+      type("300");
+      fireEvent.blur(field());
+      expect(onChange).toHaveBeenLastCalledWith(300);
+    } finally {
+      vi.useRealTimers();
+    }
   },
 );
 

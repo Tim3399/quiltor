@@ -47,10 +47,14 @@ function useOpenAssistantJob(accountSub: string | null | undefined, worldId: str
   );
 }
 
-/** Loads the dialogs ahead once the page is at rest; without that they load when asked for. */
+/**
+ * Loads the dialogs ahead once the page is at rest. Not without a connection: a browser may
+ * remember a failed file for the life of the page (F-204s17-3).
+ */
 function usePreloadedDialogs() {
   useEffect(() => {
     const preload = () => {
+      if (!navigator.onLine) return;
       for (const dialog of [SearchDialog, VersionsDialog, WritingGoalsDialog])
         dialog.preload().catch(() => {});
     };
