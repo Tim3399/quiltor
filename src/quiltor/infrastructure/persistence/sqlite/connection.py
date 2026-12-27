@@ -130,4 +130,16 @@ def connection(
         conn.close()
 
 
-__all__ = ["connect", "connection"]
+def delete_missing_rows(database: sqlite3.Connection, table: str, retained_ids: set[str]) -> None:
+    """Delete the rows of `table` whose id is not among `retained_ids`."""
+
+    removed = [
+        (row[0],)
+        for row in database.execute(f"SELECT id FROM {table}")  # noqa: S608 - table is a module constant
+        if row[0] not in retained_ids
+    ]
+    if removed:
+        database.executemany(f"DELETE FROM {table} WHERE id=?", removed)  # noqa: S608 - table is a module constant
+
+
+__all__ = ["connect", "connection", "delete_missing_rows"]
