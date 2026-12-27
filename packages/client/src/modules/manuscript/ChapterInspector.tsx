@@ -7,7 +7,7 @@ import type { ChapterActionsMenuProps } from "./ChapterActionsMenu";
 import { ChapterStoryTimeFields } from "./ChapterStoryTimeFields";
 import type { Chapter } from "./model";
 import { WordGoal } from "./WordGoal";
-import { standardPages, wordCount } from "./wordCount";
+import { chapterWords, standardPages } from "./wordCount";
 import { MAX_CHAPTER_WORDS } from "./writingGoals";
 import "./ChapterInspector.css";
 
@@ -37,7 +37,7 @@ export function ChapterInspector({
   onOpenWritingGoals,
 }: ChapterInspectorProps) {
   const { t, locale } = useI18n();
-  const words = wordCount(current.body);
+  const words = chapterWords(current);
 
   return (
     <SidePanelBody className="chapter-inspector">

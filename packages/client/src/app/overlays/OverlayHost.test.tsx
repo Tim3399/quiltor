@@ -71,6 +71,7 @@ function host({
             storyboards={{ boards: [], nodes: [], edges: [] } as never}
             onAssistantFiguresChange={none}
             onShowFigures={none}
+            today="2026-03-29"
             onNavigate={none}
             onWorkspace={none}
             onTarget={none}

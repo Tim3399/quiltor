@@ -71,6 +71,7 @@ export function OverlayHost({
   pendingRename,
   onManuscriptReplace,
   onManuscriptUpdate,
+  today,
   onCloseRename,
   onShowSetAside,
   onOpenChapterTrash,
@@ -109,6 +110,7 @@ export function OverlayHost({
   onManuscriptReplace: (next: (manuscript: Manuscript) => Manuscript) => void;
   /** Changes the author makes in a dialog; the text of the editor is not among them. */
   onManuscriptUpdate: (next: (manuscript: Manuscript) => Manuscript) => void;
+  today: string;
   onCloseRename: () => void;
   onShowSetAside: () => void;
   onOpenChapterTrash: () => void;
@@ -182,6 +184,7 @@ export function OverlayHost({
       {overlay === "goals" && (
         <WritingGoalsDialog
           manuscript={manuscript}
+          today={today}
           onUpdate={onManuscriptUpdate}
           onClose={onCloseOverlay}
         />

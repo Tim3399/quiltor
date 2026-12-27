@@ -127,6 +127,19 @@ class RestoredTimeTests(ReceiptCase):
                 assert restored is not None, "the restore left no time"
                 self.assertGreaterEqual(datetime.fromisoformat(restored), before)
 
+    def test_every_restore_by_the_user_keeps_the_days_written_since(self):
+        """What was written stays counted (T-204); no way says so itself."""
+        for way in WAYS:
+            with self.subTest(way):
+                self.write("neu")
+                state = self.documents.load("manuscript", self.location.database)
+                state["writingDays"] = {"2026-03-01": 7}
+                self.documents.save("manuscript", state, None, self.location.database)
+                self.ask(way, f"{KEY}-days-{way}")
+                restored = self.documents.load("manuscript", self.location.database)
+                self.assertEqual(restored["chapters"][0]["body"], "alt")
+                self.assertEqual(restored.get("writingDays"), {"2026-03-01": 7})
+
 
 class RepeatTests(ReceiptCase):
     def test_a_repeat_after_another_save_changes_nothing_and_gets_the_first_answer(self):

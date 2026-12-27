@@ -313,4 +313,10 @@ export const manuscript = {
   replaceAllInChapter: "Replace all in the chapter ({n})",
   replacedCount: "{n} replaced.",
   replaceSkipped: "{n} left out, because the text there is a different one by now.",
+  dailyWordGoal: "Words per day",
+  dailyProgress: "Written today",
+  dailyWordGoalHelp:
+    "This counts what you write in the text today, less what you delete. Replacing, importing and chapters set aside do not count.",
+  todayWords: "Today {words} words",
+  todayWordsOfTarget: "Today {words} of {target} words",
 } as const;

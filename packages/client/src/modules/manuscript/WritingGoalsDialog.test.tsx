@@ -18,7 +18,12 @@ function open(value: Manuscript = manuscript) {
   const onUpdate = vi.fn<(next: (latest: Manuscript) => Manuscript) => void>();
   render(
     <TestProviders>
-      <WritingGoalsDialog manuscript={value} onUpdate={onUpdate} onClose={vi.fn()} />
+      <WritingGoalsDialog
+        manuscript={value}
+        today="2026-03-29"
+        onUpdate={onUpdate}
+        onClose={vi.fn()}
+      />
     </TestProviders>,
   );
   const enter = (input: string) =>
@@ -46,6 +51,22 @@ it("changes the goal of the text as it is then, and leaves the other goals", () 
   });
   enter("");
   expect(change()(latest).writingGoal).toEqual({ dailyWords: 500 });
+});
+
+it("sets what was written today against the goal of a day", () => {
+  open({ ...manuscript, writingDays: { "2026-03-28": 400, "2026-03-29": 50 } });
+  expect(screen.getByRole("progressbar", { name: "Heute geschrieben" })).toHaveAttribute(
+    "aria-valuetext",
+    "50 von 500 Wörtern (10 %)",
+  );
+});
+
+it("changes the goal of a day alone", () => {
+  const { change } = open();
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Wörter pro Tag" }), {
+    target: { value: "750" },
+  });
+  expect(change()(manuscript).writingGoal).toEqual({ wordTarget: 10, dailyWords: 750 });
 });
 
 it("leaves no empty goal behind", () => {

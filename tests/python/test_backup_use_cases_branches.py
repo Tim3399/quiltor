@@ -112,6 +112,7 @@ class RemoteRestoreTests(unittest.TestCase):
         )
         self.assertEqual((staged, owner, previous), (Path("staged"), "owner", {"manuscript": 3}))
         self.assertTrue(restore_id)
+        self.assertEqual(ports.worlds.prepare_restore.call_args.kwargs, {"keep_writing_days": True})
         self.assertEqual((target, request), (LOCATION.database, None))
         options["guard"](Path("world"))
         ports.worlds.check_restore_target.assert_called_once_with(

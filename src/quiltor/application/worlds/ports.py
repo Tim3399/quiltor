@@ -51,8 +51,13 @@ class WorldRepository(Protocol):
         request: RestoreRequest | None = None,
         *,
         older_state: bool = True,
+        keep_writing_days: bool = False,
     ) -> None:
-        """`older_state=False`: a clean pull, the newer state of another device (D-803)."""
+        """`older_state=False`: a clean pull, the newer state of another device (D-803).
+
+        `keep_writing_days`: the days of `target` stay, joined with those of the restored state
+        (T-204). Not for sync, which takes the state of the cloud as it is and compares it.
+        """
         ...
 
     def check_restore_target(
