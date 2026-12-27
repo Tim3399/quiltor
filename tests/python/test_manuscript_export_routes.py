@@ -93,17 +93,19 @@ class ManuscriptExportUseCaseTests(unittest.TestCase):
         service = ManuscriptExportUseCases(self.documents, self.renderer, renderer)
         preview = service.preview(self.database, "epub")
         self.assertEqual(
-            preview["metadata"], {"title": "Der Atlas", "author": "Anna", "language": "de-DE"}
+            preview.get("metadata"), {"title": "Der Atlas", "author": "Anna", "language": "de-DE"}
         )
         self.assertEqual(preview["fileName"], "Quiltor-Manuskript.epub")
         self.assertEqual(
             [chapter["id"] for chapter in renderer.call_args.args[0]], ["first", "second"]
         )
-        self.assertEqual(renderer.call_args.args[1], preview["metadata"])
+        self.assertEqual(renderer.call_args.args[1], preview.get("metadata"))
         self.assertEqual(renderer.call_args.args[2], preview["sourceSha256"])
         self.renderer.assert_not_called()
         self.documents.save.assert_not_called()
-        payload = {key: preview[key] for key in ("preset", "revision", "sourceSha256")}
+        payload: dict[str, object] = {
+            key: preview[key] for key in ("preset", "revision", "sourceSha256")
+        }
         payload["acknowledgedWarnings"] = [item["code"] for item in preview["warnings"]]
         self.assertEqual(
             service.export(self.database, payload), ("Quiltor-Manuskript.epub", b"PK-epub")
@@ -120,7 +122,7 @@ class ManuscriptExportUseCaseTests(unittest.TestCase):
         renderer = Mock(return_value=b"PK-epub")
         service = ManuscriptExportUseCases(self.documents, self.renderer, renderer)
         self.assertEqual(
-            service.preview(self.database, "epub")["metadata"],
+            service.preview(self.database, "epub").get("metadata"),
             {"title": "Manuskript", "author": "", "language": "de"},
         )
         for layout in (
@@ -137,7 +139,9 @@ class ManuscriptExportUseCaseTests(unittest.TestCase):
         renderer = Mock(return_value=b"PK-epub")
         service = ManuscriptExportUseCases(self.documents, self.renderer, renderer)
         preview = service.preview(self.database, "epub")
-        payload = {key: preview[key] for key in ("preset", "revision", "sourceSha256")}
+        payload: dict[str, object] = {
+            key: preview[key] for key in ("preset", "revision", "sourceSha256")
+        }
         payload["acknowledgedWarnings"] = []
         with self.assertRaises(ExportWarningsUnacknowledged):
             service.export(self.database, payload)
@@ -377,7 +381,9 @@ class ManuscriptExportAuthorizationTests(_LiveAuthServerTestCase):
         status, _, raw, _ = self._request("POST", target, {"preset": "editor"}, cookies=alice)
         self.assertEqual(status, 200, raw)
         preview = json.loads(raw)["preview"]
-        payload = {key: preview[key] for key in ("preset", "revision", "sourceSha256")}
+        payload: dict[str, object] = {
+            key: preview[key] for key in ("preset", "revision", "sourceSha256")
+        }
         payload["acknowledgedWarnings"] = [warning["code"] for warning in preview["warnings"]]
         target = f"/api/manuscript-export/docx?world={world}"
         status, headers, raw, _ = self._request("POST", target, payload, cookies=alice)
@@ -399,7 +405,9 @@ class ManuscriptExportAuthorizationTests(_LiveAuthServerTestCase):
         )
         self.assertEqual(status, 200, raw)
         preview = json.loads(raw)["preview"]
-        payload = {key: preview[key] for key in ("preset", "revision", "sourceSha256")}
+        payload: dict[str, object] = {
+            key: preview[key] for key in ("preset", "revision", "sourceSha256")
+        }
         payload["acknowledgedWarnings"] = [warning["code"] for warning in preview["warnings"]]
         status, headers, raw, _ = self._request(
             "POST", f"/api/manuscript-export/epub?world={world}", payload, cookies=alice

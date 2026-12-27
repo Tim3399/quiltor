@@ -22,7 +22,7 @@ from typing import (
     is_typeddict,
 )
 
-from quiltor.application import backup_manifest
+from quiltor.application import backup_manifest, manuscript_export
 from quiltor.application.history import types as history
 
 CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
@@ -30,6 +30,10 @@ _SCALARS = {"string": str, "integer": int, "boolean": bool, "null": type(None)}
 
 HISTORY = "application-api/history/v1.schema.json"
 TIMELINE = "application-api/history-chapter-timeline/v1.schema.json"
+EXPORTS = (
+    "application-api/manuscript-export/v1.schema.json",
+    "application-api/manuscript-epub-export/v1.schema.json",
+)
 MANIFEST_V1 = "backup/v1.schema.json"
 MANIFEST_V2 = "backup/v2.schema.json"
 
@@ -133,6 +137,37 @@ class AnswerTypes(unittest.TestCase):
             path = CONTRACTS / name
             with self.subTest(contract=name, at=pointer):
                 self.assertEqual(differences(declared, {"$ref": pointer}, path), [])
+
+    def test_the_export_preview_says_what_the_two_contracts_say_together(self) -> None:
+        paths = [CONTRACTS / name for name in EXPORTS]
+        described = [
+            resolve({"$ref": "#/$defs/previewResponse/properties/preview"}, path)[0]
+            for path in paths
+        ]
+        properties: dict[str, Any] = {}
+        for schema in described:
+            for name, part in schema["properties"].items():
+                properties.setdefault(name, []).append(part)
+        # The two differ in the preset, its file name and the metadata of the EPUB alone.
+        joined = {
+            name: {
+                "enum": [value for part in parts for value in part.get("enum", [part.get("const")])]
+            }
+            if name in ("preset", "fileName")
+            else parts[0]
+            for name, parts in properties.items()
+        }
+        for name, parts in properties.items():
+            if name not in ("preset", "fileName"):
+                self.assertTrue(all(part == parts[0] for part in parts), name)
+        both = {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": joined,
+            "required": sorted(set(described[0]["required"]) & set(described[1]["required"])),
+        }
+        self.assertEqual(differences(manuscript_export.ExportPreview, both, paths[0]), [])
+        self.assertIn("metadata", described[1]["required"])
 
     def test_a_manifest_has_the_fields_of_both_formats(self) -> None:
         # The file map is keyed by path, so only the fields themselves can be compared.
