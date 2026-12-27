@@ -48,6 +48,8 @@ import {
   type IdentityLogoutResult,
   NetworkFailure,
   quiltorClient,
+  type VersionedDocument,
+  type VersionedDocumentGateway,
 } from "../platform";
 import type { NoteMark, NoteReference } from "../shared";
 import { CapabilitiesProvider } from "../shared/capabilities";
@@ -102,6 +104,13 @@ function documentsBindingLoad({ worldId, generation }: WorldBinding) {
 function goingOn<R extends ExpectedSaveResult>(result: R): R {
   result.goOn?.();
   return result;
+}
+
+/** What the page holds of one family: where it is stored, its steps to undo, its autosave. */
+interface FamilyPage<T> {
+  gateway: VersionedDocumentGateway<T>;
+  history: ReturnType<typeof useHistoryState<T>>;
+  save: ReturnType<typeof useAutosave<T>>;
 }
 
 /** How long a takeover may go unanswered before its offer can be closed (T-427-3). */
@@ -433,7 +442,10 @@ export function App() {
     async <R extends { warnings?: readonly string[]; world?: WorldInfo }>(
       family: DocumentFamily,
       save: () => Promise<R>,
-      /** The author's answer to a conflict: it may save where a newer load is waiting. */
+      /**
+       * The author's answer to a conflict: it may save where a newer load is waiting. A preview
+       * that is gone, or a damaged world, is then said by the recovery dialog alone.
+       */
       decision = false,
     ) => {
       beginSave(family);
@@ -553,41 +565,61 @@ export function App() {
       storyboards: persistedStoryboards,
     };
   }, []);
-  // What the page holds of a family that is only known as it runs: what is handed on between
-  // these is of that family's type.
-  const historyOf = (family: DocumentFamily) =>
-    ({ manuscript: manuscriptHistory, figures: figureHistory, storyboards: storyboardHistory })[
-      family
-    ] as unknown as ReturnType<typeof useHistoryState<unknown>>;
-  const saveOf = (family: DocumentFamily) =>
-    saveByFamily[family] as unknown as ReturnType<typeof useAutosave<unknown>>;
+  // What belongs together of each family. Handing one family's document to another does not
+  // compile.
+  const familyPages: { [F in DocumentFamily]: FamilyPage<RecoveryDocuments[F]> } = {
+    manuscript: {
+      gateway: quiltorClient.application.manuscript,
+      history: manuscriptHistory,
+      save: manuscriptSave,
+    },
+    figures: {
+      gateway: quiltorClient.application.storyWorld,
+      history: figureHistory,
+      save: figureSave,
+    },
+    storyboards: {
+      gateway: quiltorClient.application.storyboards,
+      history: storyboardHistory,
+      save: storyboardSave,
+    },
+  };
+  const keepLocal = async <F extends DocumentFamily>(
+    family: F,
+    local: RecoveryDocuments[F],
+    { revision }: VersionedDocument<RecoveryDocuments[F]>,
+  ) => {
+    const { gateway, save }: FamilyPage<RecoveryDocuments[F]> = familyPages[family];
+    await save.resolve(local, (snapshot) =>
+      saveDocument(family, () => gateway.saveExpected(snapshot, revision).then(goingOn), true),
+    );
+    settlePendingLoad(family);
+  };
+  const loadPersisted = <F extends DocumentFamily>(
+    family: F,
+    local: RecoveryDocuments[F],
+    persisted: VersionedDocument<RecoveryDocuments[F]>,
+  ) => {
+    const { gateway, history, save }: FamilyPage<RecoveryDocuments[F]> = familyPages[family];
+    if (!save.replace(local, persisted.document)) throw new Error(t("recoveryDraftChanged"));
+    history.load(gateway.adoptPersisted(persisted));
+    // Loading the server's version is discarding the local one, a kept draft included.
+    drafts.release(family, persisted.document);
+    settlePendingLoad(family);
+  };
   const keepLocalDraft = async (
     local: RecoveryDocuments,
     persisted: PersistedRecoveryDocuments,
   ) => {
-    const family = recoveryFamily;
-    if (!family) return;
-    await saveOf(family).resolve(local[family], (snapshot) =>
-      saveDocument(
-        family,
-        () =>
-          documentGateway(family).saveExpected(snapshot, persisted[family].revision).then(goingOn),
-        true,
-      ),
-    );
-    settlePendingLoad(family);
+    if (recoveryFamily)
+      await keepLocal(recoveryFamily, local[recoveryFamily], persisted[recoveryFamily]);
   };
   const loadPersistedDraft = async (
     local: RecoveryDocuments,
     persisted: PersistedRecoveryDocuments,
   ) => {
-    const family = recoveryFamily;
-    if (!family || !saveOf(family).replace(local[family], persisted[family].document))
-      throw new Error(t("recoveryDraftChanged"));
-    historyOf(family).load(documentGateway(family).adoptPersisted(persisted[family]));
-    // Loading the server's version is discarding the local one, a kept draft included.
-    drafts.release(family, persisted[family].document);
-    settlePendingLoad(family);
+    if (!recoveryFamily) throw new Error(t("recoveryDraftChanged"));
+    loadPersisted(recoveryFamily, local[recoveryFamily], persisted[recoveryFamily]);
   };
   // A draft kept on this device (T-58 P7b, T-427) is offered once the same person opens the same
   // world again. Closing the offer decides nothing; it returns next time.
@@ -629,9 +661,10 @@ export function App() {
   const adoptDraft = async ({ found, unreadable }: DraftOffer) => {
     if (unreadable) return;
     const { family, draft } = found;
-    const history = historyOf(family);
+    // The draft is of this family's type: `useDrafts` offers no other as readable.
+    const { gateway, history, save } = familyPages[family] as unknown as FamilyPage<unknown>;
     // The offer covers the page while it is being taken over, but not every way to change it.
-    const typedMeanwhile = saveByFamily[family].isDirty;
+    const typedMeanwhile = save.isDirty;
     const status = (next: Partial<typeof draftOfferStatus> = {}) =>
       setDraftOfferStatus({ busy: false, overdue: false, error: "", ...next });
     // The server holds another version than the one the draft was written on, or it cannot
@@ -671,7 +704,7 @@ export function App() {
       const saving = bound(
         family,
         () =>
-          documentGateway(family).saveExpected(draft.value, baseRevision, draft.saves, (mark) => {
+          gateway.saveExpected(draft.value, baseRevision, draft.saves, (mark) => {
             drafts.takenOver(found, mark);
             overdue = window.setTimeout(() => {
               setAdopting((current) => (current === family ? null : current));
@@ -706,7 +739,7 @@ export function App() {
         return;
       }
       // Saved: shown as the persisted state, not counted as an edit to save again.
-      saveOf(family).accept(draft.value);
+      save.accept(draft.value);
       history.load(draft.value);
       drafts.loaded(family, draft.value);
       drafts.discard(found);
