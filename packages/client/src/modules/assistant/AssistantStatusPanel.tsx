@@ -4,8 +4,8 @@ import { Alert, Button, ProgressBar, SegmentedControl } from "../../design";
 import { useI18n } from "../../i18n";
 import { useInstanceCapabilities, useUserCapabilities } from "../../shared/capabilities";
 import { formatMoment } from "../../shared/formatMoment";
-import { type EngineChoice, useEngineChoice } from "./engines/useEngineChoice";
 import type { AssistantState } from "./assistantState";
+import { type EngineChoice, useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels } from "./engines/useEngineLabels";
 import { installPercent, installStepLabel } from "./installPhase";
 import type { AssistantUsage } from "./model";
@@ -213,7 +213,7 @@ export function AssistantStatusPanel({
             <Alert className="assistant-offline-error" tone="danger">
               {installState.errorCode === "download_host_changed"
                 ? t("installAssistantHostChanged")
-                : t("installAssistantError").replace("{error}", installState.error)}
+                : t("installAssistantError", { error: installState.error })}
             </Alert>
           )}
         </Alert>

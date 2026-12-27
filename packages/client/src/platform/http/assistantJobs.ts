@@ -4,6 +4,7 @@ import type {
   AssistantJobState,
   AssistantReply,
 } from "../../modules/assistant";
+import { randomId } from "../../shared/id";
 import {
   ApplicationGatewayError,
   type AssistantBatchRequest,
@@ -237,7 +238,7 @@ export function createAssistantJobsHttpGateway(state: HttpApplicationState): Ass
       signal,
       chapterIds,
       batch,
-      idempotencyKey = crypto.randomUUID(),
+      idempotencyKey = randomId(),
       onJobCreated,
       engine,
       onWait,

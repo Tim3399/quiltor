@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Translate } from "../../i18n";
 import { type AssistantJobWait, quiltorClient } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
+import { randomId } from "../../shared/id";
 import type { FigureState } from "../story-world";
 import { proposalChoices } from "./candidateChoice";
 import type { AssistantEntry, AssistantSendOptions } from "./conversationTypes";
@@ -293,8 +294,8 @@ export function useAssistantConversation({
       let id = previous?.id ?? "";
       // From here on whatever throws frees the lock, or no later request would go out (N10).
       try {
-        id ||= crypto.randomUUID();
-        const idempotencyKey = previous?.requestId ?? crypto.randomUUID();
+        id ||= randomId();
+        const idempotencyKey = previous?.requestId ?? randomId();
         const history =
           previous?.history ??
           entries
@@ -320,7 +321,7 @@ export function useAssistantConversation({
         const mode = asked?.mode ?? options?.mode ?? "chat";
         const runBatches =
           previous?.runBatches ?? (mode === "world_extraction" || Boolean(options?.batch));
-        const progressId = runBatches ? (previous?.progressId ?? crypto.randomUUID()) : undefined;
+        const progressId = runBatches ? (previous?.progressId ?? randomId()) : undefined;
         const batch =
           runBatches && progressId
             ? { runBatches: true, progressId, mode, resumeFrom: resume?.jobId }

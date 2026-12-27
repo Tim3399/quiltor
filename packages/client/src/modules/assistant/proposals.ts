@@ -1,4 +1,4 @@
-import type { MessageKey } from "../../i18n";
+import type { MessageKey, Translate } from "../../i18n";
 import { uid } from "../../shared/id";
 import type {
   FigureEdge,
@@ -594,30 +594,26 @@ function arrangeNodes(nodes: FigureNode[], edges: FigureEdge[], strategy: "thema
   });
 }
 
-export function proposalLabel(
-  proposal: AssistantProposal,
-  state: FigureState,
-  t: (key: MessageKey) => string,
-) {
+export function proposalLabel(proposal: AssistantProposal, state: FigureState, t: Translate) {
   const nodeName = (id: string) =>
     state.nodes.find((node) => node.id === id)?.name || id.replace("new:", `${t("newPrefix")}: `);
   if (proposal.kind === "create_element")
-    return t("createElementLabel").replace("{name}", proposal.element.name || t("withoutName"));
+    return t("createElementLabel", { name: proposal.element.name || t("withoutName") });
   if (proposal.kind === "update_element")
-    return t("updateElementLabel").replace("{name}", nodeName(proposal.elementId));
+    return t("updateElementLabel", { name: nodeName(proposal.elementId) });
   if (proposal.kind === "create_timeline_moment")
-    return t("createMomentLabel").replace("{title}", proposal.moment.title || t("untitled"));
+    return t("createMomentLabel", { title: proposal.moment.title || t("untitled") });
   if (proposal.kind === "create_relationship")
-    return t("createRelationshipLabel")
-      .replace("{from}", nodeName(proposal.relationship.from))
-      .replace("{to}", nodeName(proposal.relationship.to));
+    return t("createRelationshipLabel", {
+      from: nodeName(proposal.relationship.from),
+      to: nodeName(proposal.relationship.to),
+    });
   if (proposal.kind === "set_relationship_at_moment")
-    return t("updateRelationshipStateLabel").replace(
-      "{label}",
-      proposal.patch.label || t("statusFallback"),
-    );
+    return t("updateRelationshipStateLabel", {
+      label: proposal.patch.label || t("statusFallback"),
+    });
   if (proposal.kind === "arrange_elements") return t("rearrangeElementsLabel");
   if (proposal.kind === "set_presence")
     return `${nodeName(proposal.elementId)} → ${nodeName(proposal.placeId)}`;
-  return t("setDeathMomentLabel").replace("{name}", nodeName(proposal.elementId));
+  return t("setDeathMomentLabel", { name: nodeName(proposal.elementId) });
 }

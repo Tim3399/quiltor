@@ -79,7 +79,7 @@ export function TermsSheet({ open, manuscript, onChange, onInsert, onClose }: Te
                 <RemovableChip
                   key={word}
                   className="terms-sheet__chip"
-                  removeLabel={t("removeTerm").replace("{word}", word)}
+                  removeLabel={t("removeTerm", { word })}
                   onRemove={() =>
                     onChange({
                       ...manuscript,

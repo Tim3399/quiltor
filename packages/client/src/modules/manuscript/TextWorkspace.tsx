@@ -681,10 +681,7 @@ ${markdownBody(current.body, current.marks)}
       {deleteOpen && current && (
         <ConfirmDialog
           title={t("deleteChapter")}
-          description={t("deleteChapterDescription").replace(
-            "{title}",
-            current.title || t("untitled"),
-          )}
+          description={t("deleteChapterDescription", { title: current.title || t("untitled") })}
           confirmLabel={t("deleteChapter")}
           supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}

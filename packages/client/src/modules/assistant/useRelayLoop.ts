@@ -6,6 +6,7 @@ import type {
   RelayRequestV1,
   RelayResumed,
 } from "../../platform";
+import { randomId } from "../../shared/id";
 import { sleep } from "../../shared/sleep";
 import type { ClientEngineExecutor, ClientEngineResult } from "./engines/types";
 
@@ -251,7 +252,7 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
     stop();
     const own = new AbortController();
     controller.current = own;
-    const runner = crypto.randomUUID();
+    const runner = randomId();
     const run = (jobId: string, executor: ClientEngineExecutor) =>
       runRelayLoop({
         jobId,
