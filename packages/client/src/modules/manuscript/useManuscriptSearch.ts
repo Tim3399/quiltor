@@ -3,7 +3,11 @@ import type { TextSearchTarget } from "../../shared";
 import { useLatest } from "../../shared/hooks/useLatest";
 import type { ManuscriptEditorHandle } from "./ManuscriptEditor";
 import type { Chapter } from "./model";
-import { type ManuscriptSearchMatch, manuscriptSearchMatches } from "./search";
+import {
+  type ManuscriptSearchMatch,
+  manuscriptSearchMatches,
+  type TextSearchOptions,
+} from "./search";
 
 interface ManuscriptSearchOptions {
   chapters: Chapter[];
@@ -114,11 +118,21 @@ export function useManuscriptSearch({
 }: ManuscriptSearchOptions) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
+  // The replace bar searches exactly what is typed into it; the search from the palette, which
+  // only shows its hits here, cuts the blanks off and knows no options.
+  const [replacing, setReplacing] = useState(false);
+  const [options, setOptions] = useState<TextSearchOptions>({ matchCase: false, wholeWord: false });
+  /** Counts the times the bar was asked for; each time its search field takes the focus. */
+  const [opened, setOpened] = useState(0);
   // Read only, and only by the target effects below, which must not re-run when these change.
   const latestChaptersRef = useLatest(chapters);
   const onCurrentIdRef = useLatest(onCurrentId);
   const latestCurrentIdRef = useLatest(current?.id);
-  const matches = useMemo(() => manuscriptSearchMatches(chapters, query), [chapters, query]);
+  const matches = useMemo(
+    () =>
+      manuscriptSearchMatches(chapters, query, replacing ? { ...options, exact: true } : undefined),
+    [chapters, query, replacing, options],
+  );
   // The active match stays inside the results when they shrink. Adjusted during render, so a
   // result list is never painted with an index past its end.
   const lastMatchIndex = Math.max(0, matches.length - 1);
@@ -131,6 +145,24 @@ export function useManuscriptSearch({
   // Next are each applied to the hit's place instead of being read as one span.
   const followed = anchor && followAnchor(chapters, anchor);
   if (anchor && followed !== anchor) setAnchor(followed);
+  // The hit after a replaced one, once the new text is here. Within the chapter only: the page
+  // does not turn by itself.
+  const [replacedHit, setReplacedHit] = useState<SearchAnchor | null>(null);
+  if (replacedHit) {
+    const body = chapters.find((chapter) => chapter.id === replacedHit.chapterId)?.body;
+    if (body !== replacedHit.body) {
+      setReplacedHit(null);
+      const next = matches.findIndex(
+        (match) => match.chapterId === replacedHit.chapterId && match.from >= replacedHit.to,
+      );
+      if (next >= 0) setActiveIndex(next);
+      setAnchor(
+        next >= 0
+          ? anchorOf(chapters, matches[next])
+          : { ...replacedHit, body: body ?? "", moved: true, gone: body === undefined },
+      );
+    }
+  }
   const indexed = matches[activeIndex] ?? null;
   const activeMatch =
     indexed &&
@@ -187,6 +219,7 @@ export function useManuscriptSearch({
           match.to === textSearch.to,
       );
       const index = requested >= 0 ? requested : 0;
+      setReplacing(false);
       setQuery(requestedQuery);
       setActiveIndex(index);
       setAnchor(anchorOf(chapters, requestedMatches[index]));
@@ -209,16 +242,29 @@ export function useManuscriptSearch({
   useEffect(() => {
     if (activeChapterId === undefined || activeFrom === undefined || activeTo === undefined) return;
     if (activeChapterId !== current?.id) return;
-    const frame = requestAnimationFrame(() => editor.current?.reveal(activeFrom, activeTo));
+    const frame = requestAnimationFrame(() => {
+      // The replace bar keeps the focus: the next key replaces or goes on.
+      if (replacing) editor.current?.reveal(activeFrom, activeTo, false);
+      else editor.current?.reveal(activeFrom, activeTo);
+    });
     return () => cancelAnimationFrame(frame);
-  }, [activeChapterId, activeFrom, activeTo, current?.id, editor]);
+  }, [activeChapterId, activeFrom, activeTo, current?.id, editor, replacing]);
+
+  /** The caret as a place to search from. */
+  const caret = (): SearchAnchor | null => {
+    const position = editor.current?.getPosition();
+    if (!position || !current) return null;
+    const at = Math.min(position.anchor, position.head);
+    return { chapterId: current.id, from: at, to: at, body: current.body };
+  };
 
   const navigate = (offset: number) => {
     if (!matches.length) return;
+    const place = followed && !followed.gone ? followed : replacing ? caret() : null;
     let next: number;
     if (activeMatch) {
       next = (activeIndex + offset + matches.length) % matches.length;
-    } else if (!followed || followed.gone) {
+    } else if (!place) {
       // Nothing to continue from (no hit was ever active, or its chapter left the book): the
       // occurrence in the active slot is the next one; the one before it is previous.
       next = (activeIndex + (offset < 0 ? offset : 0) + matches.length) % matches.length;
@@ -226,28 +272,56 @@ export function useManuscriptSearch({
       // The hit was edited or moved. Its place is followed through the edits, not read from the
       // active slot: an edit above shifts it without removing it, and the slot then still holds
       // the hit the author just left.
-      next =
-        indexBeside(chapters, matches, followed, offset) ?? (offset < 0 ? matches.length - 1 : 0);
+      next = indexBeside(chapters, matches, place, offset) ?? (offset < 0 ? matches.length - 1 : 0);
     }
     setActiveIndex(next);
     setAnchor(anchorOf(chapters, matches[next]));
     onCurrentId(matches[next].chapterId);
   };
 
-  const close = () => {
-    setQuery("");
+  /** Another search: nothing is active until the author goes on from the caret. */
+  const restart = (nextQuery: string) => {
+    setQuery(nextQuery);
     setActiveIndex(0);
     setAnchor(null);
+  };
+  const reset = () => {
+    restart("");
+    setReplacing(false);
+  };
+  const close = () => {
+    reset();
     editor.current?.focus();
   };
 
   return {
     query,
+    replacing,
+    options,
+    opened,
     activeIndex,
     matches,
     activeMatch,
     currentMatches,
     navigate,
     close,
+    reset,
+    changeQuery: restart,
+    changeOptions: (next: TextSearchOptions) => {
+      setOptions(next);
+      restart(query);
+    },
+    /** Opens the replace bar, or gives it the focus again. A selected text is searched for. */
+    openReplace: (selected?: string) => {
+      setReplacing(true);
+      setOpened((count) => count + 1);
+      if (selected && !selected.includes("\n")) restart(selected);
+    },
+    /** To be called with a replacement of `match`: the search goes on behind the new words. */
+    replaced: (match: ManuscriptSearchMatch, replacement: string) => {
+      const replacedAnchor = anchorOf(chapters, match);
+      if (replacedAnchor)
+        setReplacedHit({ ...replacedAnchor, to: match.from + replacement.length });
+    },
   };
 }

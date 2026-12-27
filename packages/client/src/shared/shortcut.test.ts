@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { IS_APPLE_OS, shortcut } from "./shortcut";
 
 // IS_APPLE_OS is read once at module load, so the branch that runs here is the one this machine
@@ -13,5 +13,36 @@ describe("shortcut notation", () => {
   it("adds the shift modifier in the notation the platform uses", () => {
     expect(shortcut("Z", "de", { shift: true })).toBe(IS_APPLE_OS ? "⇧⌘Z" : "Strg+Umschalt+Z");
     expect(shortcut("Z", "en", { shift: true })).toBe(IS_APPLE_OS ? "⇧⌘Z" : "Ctrl+Shift+Z");
+  });
+});
+
+describe("the search and replace shortcut", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+  const on = async (platform: string) => {
+    vi.resetModules();
+    vi.stubGlobal("navigator", { platform, userAgent: "" });
+    const { isReplaceShortcut, replaceShortcut } = await import("./shortcut");
+    const takes = (keys: KeyboardEventInit) =>
+      isReplaceShortcut(new KeyboardEvent("keydown", { key: "h", ...keys }));
+    return { takes, label: replaceShortcut("de") };
+  };
+
+  it("is ⇧⌘H on macOS, where Ctrl+H deletes and ⌘H hides", async () => {
+    const { takes, label } = await on("MacIntel");
+    expect(label).toBe("⇧⌘H");
+    expect(takes({ key: "H", metaKey: true, shiftKey: true })).toBe(true);
+    expect(takes({ ctrlKey: true })).toBe(false);
+    expect(takes({ metaKey: true })).toBe(false);
+  });
+
+  it("is Ctrl+H elsewhere", async () => {
+    const { takes, label } = await on("Win32");
+    expect(label).toBe("Strg+H");
+    expect(takes({ ctrlKey: true })).toBe(true);
+    expect(takes({ ctrlKey: true, shiftKey: true })).toBe(false);
+    expect(takes({})).toBe(false);
   });
 });

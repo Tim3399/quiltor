@@ -1,6 +1,7 @@
 import {
   type CSSProperties,
   type MutableRefObject,
+  type ReactNode,
   type TouchEvent as ReactTouchEvent,
   type WheelEvent as ReactWheelEvent,
   useCallback,
@@ -60,6 +61,8 @@ interface EditorSurfaceProps {
   grammarIssues: WritingIssue[];
   held: { from: number; to: number } | null;
   searchQuery: string;
+  /** Stands in the place of the search results while it is open. */
+  replaceBar?: ReactNode;
   searchMatches: ManuscriptSearchMatch[];
   currentSearchMatches: ManuscriptSearchMatch[];
   activeSearchIndex: number;
@@ -113,6 +116,7 @@ export function EditorSurface({
   grammarIssues,
   held,
   searchQuery,
+  replaceBar,
   searchMatches,
   currentSearchMatches,
   activeSearchIndex,
@@ -703,7 +707,8 @@ export function EditorSurface({
               }}
               placeholder={t("chapterTitle")}
             />
-            {searchQuery && !historyOpen && (
+            {!historyOpen && replaceBar}
+            {!replaceBar && searchQuery && !historyOpen && (
               <SearchNavigation
                 query={searchQuery}
                 current={activeSearchMatch ? activeSearchIndex + 1 : 0}

@@ -1,3 +1,4 @@
+import { isWholeWord } from "./mentions";
 import type { Chapter } from "./model";
 
 export type ManuscriptSearchMatch = {
@@ -10,20 +11,44 @@ function escapedExpression(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** Literal, case-insensitive ranges in document coordinates. */
-export function textSearchRanges(value: string, query: string) {
-  const needle = query.trim();
-  if (!needle) return [];
-  const expression = new RegExp(escapedExpression(needle), "giu");
-  return [...value.matchAll(expression)].map((match) => ({
-    from: match.index,
-    to: match.index + match[0].length,
-  }));
+export interface TextSearchOptions {
+  /** What was typed, blanks at the ends included; otherwise they are cut off. */
+  exact?: boolean;
+  matchCase?: boolean;
+  /** Without effect for a text with a blank at an end: its last word already ends there. */
+  wholeWord?: boolean;
 }
 
-export function manuscriptSearchMatches(chapters: Chapter[], query: string) {
+export const hasOuterBlank = (query: string) => query !== query.trim();
+
+/** Literal ranges in document coordinates, case-insensitive unless asked otherwise. */
+export function textSearchRanges(
+  value: string,
+  query: string,
+  { exact = false, matchCase = false, wholeWord = false }: TextSearchOptions = {},
+) {
+  const needle = exact ? query : query.trim();
+  if (!needle) return [];
+  const words = wholeWord && !hasOuterBlank(needle);
+  const expression = new RegExp(escapedExpression(needle), matchCase ? "gu" : "giu");
+  const ranges: Array<{ from: number; to: number }> = [];
+  for (let match = expression.exec(value); match; match = expression.exec(value)) {
+    const from = match.index;
+    const to = from + match[0].length;
+    if (!words || isWholeWord(value, from, to)) ranges.push({ from, to });
+    // The next whole word may begin inside this hit: "a a" in "la a a".
+    else expression.lastIndex = from + ((value.codePointAt(from) ?? 0) > 0xffff ? 2 : 1);
+  }
+  return ranges;
+}
+
+export function manuscriptSearchMatches(
+  chapters: Chapter[],
+  query: string,
+  options?: TextSearchOptions,
+) {
   return chapters.flatMap<ManuscriptSearchMatch>((chapter) =>
-    textSearchRanges(chapter.body, query).map((range) => ({
+    textSearchRanges(chapter.body, query, options).map((range) => ({
       chapterId: chapter.id,
       ...range,
     })),
