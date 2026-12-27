@@ -73,6 +73,7 @@ async function openHistoryFixture(page: Page, comparisons: Record<string, Compar
     const ref = new URL(route.request().url()).searchParams.get("ref")!;
     return route.fulfill({ json: { ok: true, ...comparisons[ref] } });
   });
+  // world: the history is mocked or the whole manuscript is replaced.
   const world = await createTestWorld(page, "Fassungsvergleich");
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();
@@ -268,6 +269,7 @@ test("Real snapshots carry formatting from SQLite through the API into the edito
     testInfo.project.name !== "wide",
     "The persistence round trip only needs one viewport.",
   );
+  // world: the history is mocked or the whole manuscript is replaced.
   const world = await createTestWorld(page, "Historische Formatierung");
   const body = "Séraphine sah zum Hafen.";
   const marks: TextMark[] = [{ from: 0, to: 9, kind: "italic" }];

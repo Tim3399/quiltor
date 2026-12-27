@@ -78,6 +78,7 @@ const storyboards: StoryboardState = {
 };
 
 async function seedAuditWorld(page: Page, title: string) {
+  // world: exact counts and empty metadata.
   const world = await createTestWorld(page, title);
   await putDocument(page, `/api/manuscript?world=${world.id}`, (revision) =>
     encodeManuscriptV1(

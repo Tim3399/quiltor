@@ -112,6 +112,7 @@ for (const { name, limits, notice } of [
   }, testInfo) => {
     await adapter(page, limits);
     const jobs = await hosted(page, true);
+    // world: reads no world content, an empty world is enough.
     const world = await createTestWorld(page, "Vorabprüfung");
     const failed = { id: "e1", question: "Wer ist Ada?", applied: [], error: "Abgebrochen." };
     await seedHistory(page, world.id, failed);
@@ -137,6 +138,7 @@ for (const { name, limits, notice } of [
 test("enough of everything: the download is offered and nothing is held back", async ({ page }) => {
   await adapter(page, ENOUGH);
   await hosted(page, true);
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Genug Speicher");
   await page.goto(`/?world=${world.id}`);
   const drawer = await openAssistant(page);
@@ -205,6 +207,7 @@ test("a page killed while the model loaded: the next one says so and waits for a
   page,
   context,
 }, testInfo) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Abgestürzte Seite");
   const fetched = await startLoading(page, world.id);
   // The renderer dies as it does when the system takes its memory: without a pagehide.
@@ -236,6 +239,7 @@ test("a page killed while the model loaded: the next one says so and waits for a
 test("an ordinary reload while the model loaded: the open job goes on (T-421)", async ({
   page,
 }) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Neu geladene Seite");
   await startLoading(page, world.id);
   const answers = await openJob(page, world.id);
@@ -257,6 +261,7 @@ const MODEL_INDEX =
 
 /** A page with an open job whose model lies on the device, by its index alone. */
 async function openJobWithModel(page: Page, title: string, answerBySeconds: number) {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, title);
   await adapterThatChanges(page);
   await hosted(page, false);
@@ -349,6 +354,7 @@ test("a model load that never answers ends, and the panel offers it again (T-576
 
 /** An open job on the server whose state the test sets; null is a lost connection. */
 async function openServerJob(page: Page, title: string) {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, title);
   const job = { status: "running" as string | null };
   await adapter(page, ENOUGH);

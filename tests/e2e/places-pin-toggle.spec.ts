@@ -118,6 +118,7 @@ test("A map place toggles between card and pin without moving its anchor", async
 test("A permanent pin survives a real backend reload", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "Persistence needs one isolated backend world.");
   await presetGermanInterface(page);
+  // world: exactly one pin; the shared world has more.
   const world = await createTestWorld(page, "Stecknadel-Persistenz");
   await page.goto(`/?world=${world.id}`);
   await expect(page.getByLabel("Kapiteltext")).toBeVisible();

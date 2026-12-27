@@ -90,6 +90,7 @@ test("an occupied map cannot be deleted and remains intact after reload", async 
   page,
 }, testInfo) => {
   await presetGermanInterface(page, testInfo.project.name === "regular" ? "dark" : "light");
+  // world: exact child counts and node list.
   const world = await createTestWorld(page, `Karten-Löschschutz ${testInfo.project.name}`);
   const seeded = await seedPlaces(page, world.id);
   await openPlaces(page, world.id);
@@ -137,6 +138,7 @@ test("an empty place is deleted, saved and stays deleted after reload", async ({
     "Persistence is covered in the wide and compact interaction paths.",
   );
   await presetGermanInterface(page);
+  // world: exact child counts and node list.
   const world = await createTestWorld(page, "Leeren Ort löschen");
   await seedPlaces(page, world.id);
   await openPlaces(page, world.id);

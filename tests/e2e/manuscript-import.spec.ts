@@ -11,6 +11,7 @@ for (const theme of ["light", "dark"] as const) {
   }, testInfo) => {
     await page.addInitScript((value) => localStorage.setItem("quiltor-theme", value), theme);
     await page.emulateMedia({ reducedMotion: "reduce" });
+    // world: reads no world content, an empty world is enough.
     const existing = await createTestWorld(page, `Unverändert ${crypto.randomUUID()}`);
     const existingBefore = await (
       await page.request.get(`/api/manuscript?world=${existing.id}`)

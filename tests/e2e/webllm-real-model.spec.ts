@@ -305,6 +305,7 @@ test("The in-browser engine answers on an empty world with the real model under 
   const log: Record<string, unknown> = { model: MODEL_ID, profile: PROFILE ?? "(temporary)" };
   lastLog = log;
   const network = watchNetwork(page, context);
+  // world: the empty world is the point of the test.
   const world = await createTestWorld(page, "KI im Browser mit echtem Modell");
   await prepareEngine(page, log, world.id);
 
@@ -325,12 +326,9 @@ test("The in-browser engine answers on the example world with the real model", a
   const log: Record<string, unknown> = { model: MODEL_ID, profile: PROFILE ?? "(temporary)" };
   lastLog = log;
   const network = watchNetwork(page, context);
-  const world = await createTestWorld(page, "KI im Browser mit echtem Modell");
-  const { browserEngine } = await prepareEngine(page, log, world.id);
-
   // The example world, so the answer has something to read.
   const seeded = await seedExampleWorld(page);
-  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
+  const { browserEngine } = await prepareEngine(page, log, seeded.id);
   await expect(browserEngine).toBeChecked();
   log.seeded = await askAndRead(page, request, seeded.id);
   expect(
@@ -351,6 +349,7 @@ test("The in-browser engine removes the model and leaves no foreign host or CSP 
   const log: Record<string, unknown> = { model: MODEL_ID, profile: PROFILE ?? "(temporary)" };
   lastLog = log;
   const network = watchNetwork(page, context);
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "KI im Browser mit echtem Modell");
   const { drawer } = await prepareEngine(page, log, world.id);
 
