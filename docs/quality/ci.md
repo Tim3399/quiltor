@@ -654,8 +654,7 @@ The paths come from `git diff --name-only --no-renames HEAD^1 HEAD` on the merge
 builds for the pull request, two commits deep and checked out sparse (`VERSION` only: the step
 needs the history, not the pull request's files). That is exactly what the pull request changes
 against the current base, with no API page limit, so "more files than the API returns" cannot
-happen; a rename counts as both paths. A crash of the script itself fails `plan`, every job is
-skipped and `browser-e2e` is red.
+happen; a rename counts as both paths.
 
 ### The base decides
 

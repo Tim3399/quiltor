@@ -3902,6 +3902,12 @@ class PathFilterContractTests(unittest.TestCase):
                 "run its check once",
             ),
             (
+                "one group per branch again",
+                "github.event_name == 'pull_request' && github.ref || github.run_id",
+                "github.ref",
+                "cancelled only by its own pull request",
+            ),
+            (
                 "a cache",
                 '          python-version: "3.12.10"\n',
                 '          python-version: "3.12.10"\n          cache: pip\n',

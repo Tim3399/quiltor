@@ -40,9 +40,12 @@ on:
       - "tools/ci/llama_conformance.py"
       - "tools/ci/llama-conformance-pins.json"
 
+# As in test.yml: a pull request cancels its superseded run, every other run has a group of its
+# own. In a call github.* is the caller's, so two manual runs of Test on one branch used to share
+# the group, and the second cancelled the conformance the first had been asked for (T-365).
 concurrency:
-  group: llama-conformance-${{ github.ref }}
-  cancel-in-progress: true
+  group: llama-conformance-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   conformance:

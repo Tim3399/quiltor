@@ -1731,7 +1731,7 @@ def validate_on_request_workflows(sources: dict[Path, str]) -> None:
 
     test.yml holds the call word for word; this holds the workflow behind it: every option is a
     boolean that is off by default, it reads the repository and holds no token or secret, it
-    keeps no cache another run could take, its check runs unconditionally and word for word, and
+    keeps no cache another run could take, no other manual run cancels it (T-365), its check runs unconditionally and word for word, and
     its one upload takes exactly the named file.
     """
 
@@ -1757,6 +1757,13 @@ def validate_on_request_workflows(sources: dict[Path, str]) -> None:
             raise WorkflowContractError(f"{file} must hold exactly permissions: contents: read")
         if re.search(r"\bsecrets\b|github\.token|GITHUB_TOKEN|GH_TOKEN", code):
             raise WorkflowContractError(f"{file} may read no token and no secret")
+        prefix = file.removesuffix(".yml")
+        if (
+            f"\nconcurrency:\n  group: {prefix}-"
+            "${{ github.event_name == 'pull_request' && github.ref || github.run_id }}\n"
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+        ) not in code:
+            raise WorkflowContractError(f"{file} may be cancelled only by its own pull request")
         if re.search(r"actions/cache|^\s+cache:", code, re.MULTILINE):
             raise WorkflowContractError(f"{file} may keep no cache")
         steps = [_without_comments(step) for _, job in _job_blocks(source) for step in _steps(job)]
