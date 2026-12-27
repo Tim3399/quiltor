@@ -34,6 +34,8 @@ import {
   semanticZoomTier,
 } from "./relationships";
 
+type Position = { x: number; y: number };
+
 export type UseFigureCanvasOptions = {
   state: FigureState;
   onChange: (state: FigureState) => void;
@@ -96,7 +98,7 @@ export function useFigureCanvas({
   const [nodeZoom] = useState(createBoardZoom);
   const flow = useRef<ReactFlowInstance<FigureFlowNode, Edge> | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
-  // Writable: commitNodePosition and alignAllNodes move it ahead to the value they hand to
+  // Writable: commitNodePositions and alignAllNodes move it ahead to the value they hand to
   // onChange, so a second change before the next commit builds on the first.
   const latestStateRef = useLatest(state);
 
@@ -126,6 +128,10 @@ export function useFigureCanvas({
     () => createFigureFlowNodes(state.nodes, zoomTier),
     [state.nodes, zoomTier],
   );
+  // The cards last moved with the keys: they stay selected and measured when their new place
+  // comes back from the document. Without that React Flow hides them until it has measured them
+  // again, and a hidden card loses the focus the next key press needs.
+  const movedByKeys = useRef<ReadonlySet<string>>(new Set());
   // Read only, by the derivedNodes effect below.
   const nodeContextRef = useLatest({ timeline, activeMomentId, guestsByPlace });
   const [nodes, setFlowNodes] = useState<FigureFlowNode[]>(() =>
@@ -133,14 +139,20 @@ export function useFigureCanvas({
   );
   useEffect(() => {
     const current = nodeContextRef.current;
-    setFlowNodes(
-      applyFigureNodeContext(
-        derivedNodes,
+    setFlowNodes((shown) => {
+      const kept = new Map(
+        shown.filter((node) => movedByKeys.current.has(node.id)).map((node) => [node.id, node]),
+      );
+      return applyFigureNodeContext(
+        derivedNodes.map((node) => {
+          const before = kept.get(node.id);
+          return before ? { ...node, selected: before.selected, measured: before.measured } : node;
+        }),
         current.timeline,
         current.activeMomentId,
         current.guestsByPlace,
-      ),
-    );
+      );
+    });
   }, [derivedNodes]);
   // The timeline context is merged into the flow nodes React Flow already holds: onNodesChange
   // writes positions, dimensions and selection into `nodes`, and this update maps over those
@@ -258,24 +270,82 @@ export function useFigureCanvas({
     ],
   );
 
-  const onNodesChange = useCallback((changes: NodeChange<FigureFlowNode>[]) => {
-    setFlowNodes((current) => applyNodeChanges(changes, current));
-  }, []);
-  const commitNodePosition = useCallback(
-    (id: string, position: { x: number; y: number }) => {
-      if (!Number.isFinite(position.x) || !Number.isFinite(position.y)) return;
+  const commitNodePositions = useCallback(
+    (positions: ReadonlyMap<string, Position>) => {
       const current = latestStateRef.current;
+      const movesTo = (node: FigureNode) => {
+        const to = positions.get(node.id);
+        return to &&
+          Number.isFinite(to.x) &&
+          Number.isFinite(to.y) &&
+          (to.x !== node.x || to.y !== node.y)
+          ? to
+          : undefined;
+      };
+      if (!current.nodes.some(movesTo)) return;
       const next = {
         ...current,
-        nodes: current.nodes.map((node) =>
-          node.id === id ? { ...node, x: position.x, y: position.y } : node,
-        ),
+        nodes: current.nodes.map((node) => {
+          const to = movesTo(node);
+          return to ? { ...node, x: to.x, y: to.y } : node;
+        }),
       };
       latestStateRef.current = next;
       onChange(next);
       window.requestAnimationFrame(() => updateNodeInternals(current.nodes.map((node) => node.id)));
     },
     [onChange, updateNodeInternals],
+  );
+  // React Flow moves the selected cards with the arrow keys and says so through onNodesChange
+  // alone, once for every repeat of a held key. The places are committed when the key is let go,
+  // so that one press, however long, is one change to save and to undo (T-698).
+  const heldArrows = useRef(new Set<string>());
+  const movedMeanwhile = useRef(new Map<string, Position>());
+  const settleRef = useLatest(() => {
+    const moved = movedMeanwhile.current;
+    if (moved.size === 0) return;
+    movedMeanwhile.current = new Map();
+    movedByKeys.current = new Set(moved.keys());
+    commitNodePositions(moved);
+  });
+  useEffect(() => {
+    const held = heldArrows.current;
+    const release = () => {
+      held.clear();
+      settleRef.current();
+    };
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key.startsWith("Arrow")) held.add(event.key);
+    };
+    const keyup = (event: KeyboardEvent) => {
+      // macOS reports no keyup of a key let go while Command is held; that of Command ends both.
+      if (event.key === "Meta") release();
+      else if (held.delete(event.key) && held.size === 0) settleRef.current();
+    };
+    window.addEventListener("keydown", keydown, true);
+    window.addEventListener("keyup", keyup, true);
+    window.addEventListener("blur", release);
+    return () => {
+      window.removeEventListener("keydown", keydown, true);
+      window.removeEventListener("keyup", keyup, true);
+      window.removeEventListener("blur", release);
+      release();
+    };
+  }, []);
+  const onNodesChange = useCallback(
+    (changes: NodeChange<FigureFlowNode>[]) => {
+      setFlowNodes((current) => applyNodeChanges(changes, current));
+      // `dragging` is false for a move with the keys, and at the end of a drag: there for every
+      // card of the selection, while onNodeDragStop names only the one under the pointer.
+      const settled = new Map<string, Position>();
+      for (const change of changes) {
+        if (change.type === "position" && change.dragging === false && change.position)
+          settled.set(change.id, change.position);
+      }
+      if (heldArrows.current.size === 0) commitNodePositions(settled);
+      else for (const [id, position] of settled) movedMeanwhile.current.set(id, position);
+    },
+    [commitNodePositions],
   );
   const alignAllNodes = useCallback(() => {
     const current = latestStateRef.current;
@@ -356,6 +426,6 @@ export function useFigureCanvas({
       });
     },
     onNodesChange,
-    onNodeDragStop: (node) => commitNodePosition(node.id, node.position),
+    onNodeDragStop: (node) => commitNodePositions(new Map([[node.id, node.position]])),
   };
 }
