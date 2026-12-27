@@ -451,18 +451,25 @@ def build_assistant_installation(
     return LocalAssistantInstallation(capabilities, home=selected_home)
 
 
-def assistant_client_job_slots(configured: str) -> int:
-    """QUILTOR_ASSISTANT_CLIENT_JOBS: how many client-engine jobs run at once (T-61)."""
+def configured_whole_number(name: str, configured: str, lowest: int, highest: int) -> int | None:
+    """The whole number the variable `name` holds, None when it is unset or empty; anything
+    else, or a number out of bounds, stops the start."""
     configured = configured.strip()
     if not configured:
-        return DEFAULT_CLIENT_JOB_SLOTS
+        return None
     if not (configured.isascii() and configured.isdigit()) or not (
-        1 <= int(configured) <= MAX_CLIENT_JOB_SLOTS
+        lowest <= int(configured) <= highest
     ):
-        raise RuntimeError(
-            f"QUILTOR_ASSISTANT_CLIENT_JOBS must be a whole number from 1 to {MAX_CLIENT_JOB_SLOTS}."
-        )
+        raise RuntimeError(f"{name} must be a whole number from {lowest} to {highest}.")
     return int(configured)
+
+
+def assistant_client_job_slots(configured: str) -> int:
+    """QUILTOR_ASSISTANT_CLIENT_JOBS: how many client-engine jobs run at once (T-61)."""
+    slots = configured_whole_number(
+        "QUILTOR_ASSISTANT_CLIENT_JOBS", configured, 1, MAX_CLIENT_JOB_SLOTS
+    )
+    return DEFAULT_CLIENT_JOB_SLOTS if slots is None else slots
 
 
 @dataclass(frozen=True, slots=True)
@@ -488,23 +495,13 @@ RELAY_DEADLINE_LIMITS = {
 }
 
 
-def _relay_deadline(name: str, configured: str) -> float | None:
-    lowest, highest, factor = RELAY_DEADLINE_LIMITS[name]
-    configured = configured.strip()
-    if not configured:
-        return None
-    if not (configured.isascii() and configured.isdigit()) or not (
-        lowest <= int(configured) <= highest
-    ):
-        raise RuntimeError(f"{name} must be a whole number from {lowest} to {highest}.")
-    return int(configured) * factor
-
-
 def relay_deadlines(environment: Mapping[str, str]) -> RelayDeadlines:
     """The relay deadlines from the environment; a value out of bounds stops the start."""
 
     def read(name: str) -> float | None:
-        return _relay_deadline(name, environment.get(name, ""))
+        lowest, highest, factor = RELAY_DEADLINE_LIMITS[name]
+        value = configured_whole_number(name, environment.get(name, ""), lowest, highest)
+        return None if value is None else value * factor
 
     return RelayDeadlines(
         answer_seconds={

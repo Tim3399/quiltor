@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { quiltorClient } from "../../platform";
-import type { ViewportMode, Workspace, WorkspaceLayout } from "../../shared";
+import {
+  currentViewportMode,
+  type ViewportMode,
+  type Workspace,
+  type WorkspaceLayout,
+} from "../../shared";
 
 const defaults = (mode: ViewportMode): WorkspaceLayout => ({
   navigationOpen: mode !== "compact",
@@ -8,13 +13,11 @@ const defaults = (mode: ViewportMode): WorkspaceLayout => ({
   sidebarWidth: 246,
   inspectorWidth: 294,
 });
-const viewportMode = (): ViewportMode =>
-  innerWidth < 720 ? "compact" : innerWidth < 1100 ? "regular" : "wide";
 
 export function useViewportMode() {
-  const [mode, setMode] = useState<ViewportMode>(viewportMode);
+  const [mode, setMode] = useState(currentViewportMode);
   useEffect(() => {
-    const update = () => setMode(viewportMode());
+    const update = () => setMode(currentViewportMode());
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
   }, []);

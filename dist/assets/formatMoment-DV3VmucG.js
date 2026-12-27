@@ -1,1 +1,0 @@
-function e(e,t){let n=new Date(e);return Number.isNaN(n.getTime())?e:n.toLocaleString(t,{dateStyle:`medium`,timeStyle:`short`})}export{e as t};

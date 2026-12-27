@@ -19,7 +19,7 @@ import { isSameDocumentV1 } from "../contracts/v1/documentCheck";
 import { decodeManuscriptV1, encodeManuscriptV1 } from "../contracts/v1/manuscript";
 import { decodeStoryboardsV1, encodeStoryboardsV1 } from "../contracts/v1/storyboards";
 import { decodeStoryWorldV1, encodeStoryWorldV1 } from "../contracts/v1/storyWorld";
-import { saveBlob } from "../fileSave";
+import { FileSaveError, saveBlob, saveFailureMessage } from "../fileSave";
 import type { PlatformGateway } from "../PlatformGateway";
 import { createDocumentTransport } from "./documentTransport";
 import { currentMessages } from "./locale";
@@ -350,7 +350,7 @@ export function createDocumentsHttpGateway(
   ): Promise<"saved" | "cancelled"> => {
     const result = await platform.files.save(fileName, blob);
     if (result.status === "saved" || result.status === "cancelled") return result.status;
-    throw new Error(result.error || currentMessages().exportFailed);
+    throw new FileSaveError(saveFailureMessage(result, currentMessages().exportFailed));
   };
 
   const previewManuscriptDocx = async (preset: ManuscriptDocxPreset) => {

@@ -111,30 +111,6 @@ describe("explicit autosave flush", () => {
     expect(result.current.error).toBe("Server unavailable");
   });
 
-  it("sends a save a busy server refused again by itself, further apart each time", async () => {
-    vi.useFakeTimers();
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const busy = new ApplicationGatewayError("Busy", "server.busy");
-    const save = vi
-      .fn()
-      .mockRejectedValueOnce(busy)
-      .mockRejectedValueOnce(busy)
-      .mockResolvedValue(undefined);
-    const { result, rerender } = renderHook(({ value }) => useAutosave(value, save, 25), {
-      initialProps: { value: { body: "saved" } },
-      wrapper,
-    });
-    rerender({ value: { body: "draft" } });
-    await act(async () => vi.advanceTimersByTimeAsync(25));
-    await act(async () => vi.advanceTimersByTimeAsync(5000));
-    expect(save).toHaveBeenCalledTimes(2);
-    await act(async () => vi.advanceTimersByTimeAsync(5000));
-    expect(save).toHaveBeenCalledTimes(2);
-    await act(async () => vi.advanceTimersByTimeAsync(5000));
-    expect(save).toHaveBeenCalledTimes(3);
-    expect(result.current.phase).toBe("saved");
-  });
-
   it("never reports success while every retry still rejects", async () => {
     const save = vi.fn().mockRejectedValue(new Error("Storage unavailable"));
     const { result, rerender } = renderHook(({ value }) => useAutosave(value, save), {

@@ -1,6 +1,14 @@
 import { BookOpenCheck, Plus, Sparkles, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { Button, ConfirmDialog, IconButton, ListboxSelect, Sheet, SidePanel } from "../../design";
+import {
+  Button,
+  ConfirmDialog,
+  IconButton,
+  ListboxSelect,
+  Sheet,
+  SidePanel,
+  useCompactLayout,
+} from "../../design";
 import { useI18n } from "../../i18n";
 import type { WorkspaceTarget } from "../../shared";
 import { useInstanceCapabilities, useUserCapabilities } from "../../shared/capabilities";
@@ -63,9 +71,7 @@ export function AssistantDrawer({
     index: number;
     draft: AssistantProposal;
   } | null>(null);
-  const [compact, setCompact] = useState(
-    () => typeof matchMedia === "function" && matchMedia("(max-width: 719px)").matches,
-  );
+  const compact = useCompactLayout();
   const endRef = useRef<HTMLDivElement>(null);
   const chapterPickerRef = useRef<HTMLButtonElement>(null);
   const { status, installState, checkStatus, startInstall } = useAssistantAvailability(open);
@@ -139,15 +145,6 @@ export function AssistantDrawer({
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [entries]);
-
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const media = matchMedia("(max-width: 719px)");
-    const update = () => setCompact(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
 
   // Opening it is worth asking whether a missing GPU is back (T-448).
   useEffect(() => {

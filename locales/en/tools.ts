@@ -78,6 +78,7 @@ export const tools = {
   backupSignIn: "Sign in for backups",
   backupSignInHint:
     "The target is configured, but not signed in yet. Uploading needs a sign-in in the browser.",
+  backupSignInNotOpened: "The sign-in page could not be opened in the browser. Try again.",
   noConfirmedTransfer: "No confirmed transfer yet",
   comparison: "Comparison",
   byWord: "By word",

@@ -565,6 +565,62 @@ class McpTest(unittest.TestCase):
         self.assertIsNone(death["proposal"])
         self.assertTrue(death["operationSatisfied"])
 
+    def test_an_element_update_proposes_only_the_named_fields(self):
+        by_update = {"elementId": "Die Kartografin", "name": "Ada", "sub": "Archivarin"}
+        by_create = {"name": "Ada", "sub": "Archivarin"}
+        for kind, arguments in (("update_element", by_update), ("create_element", by_create)):
+            with self.subTest(kind):
+                self.assertEqual(
+                    _proposal(arguments, story_world(), kind, 3)["proposal"],
+                    {"kind": "update_element", "elementId": "ada", "patch": {"sub": "Archivarin"}},
+                )
+
+    def test_what_no_tool_may_do_is_refused_by_name(self):
+        bond = {"relationshipId": "bond", "momentId": "arrival"}
+        cases = (
+            (
+                "update_element",
+                {"elementId": "Ada", "name": "Eda"},
+                "Element names cannot be changed safely through MCP.",
+            ),
+            (
+                "create_timeline_moment",
+                {"title": "Ankunft", "date": "2024-01-01", "note": "Am Kai."},
+                "The timeline moment already exists and cannot be updated by this tool.",
+            ),
+            (
+                "create_relationship",
+                {"from": "Ada", "to": "Archiv", "label": "Besucht", "color": "neon"},
+                "The relationship appearance is invalid.",
+            ),
+            (
+                "set_relationship_at_moment",
+                {**bond, "color": "neon"},
+                "The relationship appearance is invalid.",
+            ),
+            (
+                "set_relationship_at_moment",
+                {**bond, "relationshipId": "unknown"},
+                "Relationship and moment must already exist by exact ID.",
+            ),
+            (
+                "set_relationship_at_moment",
+                {**bond, "momentId": "unknown"},
+                "Relationship and moment must already exist by exact ID.",
+            ),
+            (
+                "mark_deceased",
+                {"elementId": "Ada", "momentId": "unknown"},
+                "The timeline moment must already exist by exact ID.",
+            ),
+            ("write_world", {}, "Unknown proposal kind: write_world"),
+        )
+        for kind, arguments, message in cases:
+            with self.subTest(kind=kind, arguments=arguments):
+                with self.assertRaises(ValueError) as refused:
+                    _proposal(arguments, story_world(), kind, 3)
+                self.assertEqual(str(refused.exception), message)
+
     def test_ambiguous_mutation_is_reported_as_an_mcp_error(self):
         figures = {
             "nodes": [

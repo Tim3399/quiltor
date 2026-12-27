@@ -1,6 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGpuWatch, GPU_SILENT } from "./gpuReturn";
-import { createModelStore, DOWNLOAD_SILENCE_MS, LOAD_SILENCE_MS, LOAD_SILENT } from "./modelStore";
+import {
+  createModelStore,
+  DOWNLOAD_SILENCE_MS,
+  DOWNLOAD_SILENT,
+  LOAD_SILENCE_MS,
+  LOAD_SILENT,
+} from "./modelStore";
 import {
   ANSWER_NOT_DONE,
   createWebllmExecutor,
@@ -246,8 +252,8 @@ describe("a model load that never answers (F-576s6-1)", () => {
     await vi.advanceTimersByTimeAsync(DOWNLOAD_SILENCE_MS - 1);
     expect(loaded.answer).toBeUndefined();
     await vi.advanceTimersByTimeAsync(1);
-    expect(loaded.answer).toEqual(new Error(LOAD_SILENT));
-    expect(store.getState()).toEqual({ phase: "error", message: LOAD_SILENT });
+    expect(loaded.answer).toEqual(new Error(DOWNLOAD_SILENT));
+    expect(store.getState()).toEqual({ phase: "error", message: DOWNLOAD_SILENT });
   });
 
   it("ends the load's worker, so nothing goes on behind it", async () => {

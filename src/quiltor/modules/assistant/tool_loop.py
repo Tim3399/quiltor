@@ -345,6 +345,11 @@ def run_tool_loop(
             reason, messages, trace, prompt_tokens, tool_rounds, tool_calls, result_tokens
         )
 
+    def reject(entries: list[dict[str, Any]], status: str, reason: str) -> ToolLoopResult:
+        for entry in entries:
+            entry["status"] = status
+        return fail(reason)
+
     def finish_with_final() -> None:
         # Rounds or read budget used up: ask once more, allowing only an answer (5 b, c).
         nonlocal final_only, schema
@@ -463,13 +468,9 @@ def run_tool_loop(
             )
         # The injected adapter is an external boundary; record and contain arbitrary failures.
         except Exception:  # noqa: BLE001
-            for entry in attempt_entries:
-                entry["status"] = "execution_error"
-            return fail("tool_execution_error")
+            return reject(attempt_entries, "execution_error", "tool_execution_error")
         if len(envelopes) != len(calls):
-            for entry in attempt_entries:
-                entry["status"] = "invalid_results"
-            return fail("invalid_tool_results")
+            return reject(attempt_entries, "invalid_results", "invalid_tool_results")
         for index, (call, envelope) in enumerate(zip(calls, envelopes, strict=False)):
             if (
                 not isinstance(envelope, dict)
@@ -488,9 +489,7 @@ def run_tool_loop(
             envelopes = tuple(_for_model(item) for item in envelopes)
             serialized_envelopes, serialized = _serialize(envelopes)
         except (TypeError, ValueError):
-            for entry in attempt_entries:
-                entry["status"] = "invalid_results"
-            return fail("invalid_tool_results")
+            return reject(attempt_entries, "invalid_results", "invalid_tool_results")
 
         # Before the round is appended it must leave the answer its room (5 a): the largest
         # successful result becomes result_too_large until the round fits. The step message is
@@ -517,9 +516,7 @@ def run_tool_loop(
         result_chars += len(serialized)
         result_tokens += serialized_tokens
         if result_chars > MAX_TOOL_RESULT_CHARS or result_tokens > MAX_TOOL_RESULT_TOKENS:
-            for entry in attempt_entries:
-                entry["status"] = "result_limit"
-            return fail("tool_result_limit")
+            return reject(attempt_entries, "result_limit", "tool_result_limit")
 
         for entry, envelope, serialized_envelope in zip(
             attempt_entries, envelopes, serialized_envelopes, strict=False
