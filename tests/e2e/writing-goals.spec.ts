@@ -24,11 +24,12 @@ async function closeInto(page: Page, trigger: Locator) {
 }
 
 async function openDetails(page: Page) {
-  if (!(await chapterGoal(page).isVisible()))
-    await page
-      .getByRole("toolbar", { name: "Manuskript" })
-      .getByRole("button", { name: "Details", exact: true })
-      .click();
+  const details = page
+    .getByRole("toolbar", { name: "Manuskript" })
+    .getByRole("button", { name: "Details", exact: true });
+  // The button also closes them; before the page is there nothing says which of the two it does.
+  await details.waitFor();
+  if (!(await chapterGoal(page).isVisible())) await details.click();
   await expect(chapterGoal(page)).toBeVisible();
 }
 
@@ -200,19 +201,20 @@ test("A chapter with a goal keeps its story time and its state in the list", asy
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "The spec sets the width of the window itself.");
   await page.setViewportSize({ width: 1440, height: 900 });
-  await seedManuscriptWorld(page, "Schreibziele", {
+  const moment = { id: "sturm", title: "Der Morgen nach der langen Sturmnacht" };
+  const book: Manuscript = {
     chapters: [
       BOOK.chapters[0],
       {
         ...BOOK.chapters[1],
         body: "wort ".repeat(800),
         wordTarget: 2000,
-        // A moment the timeline does not have: its label is a long one.
-        storyTime: { startMomentId: "fort" },
+        storyTime: { startMomentId: moment.id },
       },
       { ...BOOK.chapters[1], id: "c3", title: "Notiz", wordTarget: 2000 },
     ],
-  });
+  };
+  await seedManuscriptWorld(page, "Schreibziele", book, { moments: [moment] });
   /** The parts of the row that do not show their whole text. */
   const cut = (row: Locator) =>
     row.evaluate((element) =>
@@ -229,7 +231,7 @@ test("A chapter with a goal keeps its story time and its state in the list", asy
   expect(await cut(short)).toEqual([]);
   const full = page.getByRole("button", { name: /Beiseite 800 von 2\.000 Wörtern/ });
   await expect(full.getByText("Zurückgestellt")).toBeVisible();
-  await expect(full.getByText("Zeitpunkt nicht mehr verfügbar")).toBeVisible();
+  await expect(full.getByText(moment.title)).toBeVisible();
   expect(await cut(full)).not.toContain("chapter-set-aside");
 });
 

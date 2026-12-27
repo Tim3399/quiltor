@@ -9,6 +9,25 @@ const focusableSelector =
 const inTabOrder = (element: HTMLElement) =>
   element.tabIndex >= 0 || (element.tagName === "SUMMARY" && !element.hasAttribute("tabindex"));
 
+/** Tab goes from one part of a date or time to the next before it leaves the field. */
+const hasTabStopsInside = (element: HTMLElement) =>
+  element.matches('input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"])');
+
+/**
+ * Leaves Tab to the browser at an end of the overlay, with a stop behind that end: only when the
+ * focus arrives there has it left the field, and goes on at the other end.
+ */
+function tabThroughParts(overlay: HTMLElement, backward: boolean, other: HTMLElement) {
+  const stop = document.createElement("span");
+  stop.tabIndex = 0;
+  if (backward) overlay.prepend(stop);
+  else overlay.append(stop);
+  setTimeout(() => {
+    if (document.activeElement === stop) other.focus();
+    stop.remove();
+  });
+}
+
 /**
  * Per hidden element: how many open overlays hide it, and what it carried before the first
  * did. Counted, so that overlays may close in any order (T-495).
@@ -152,6 +171,11 @@ export function useOverlayFocus(
           return event.shiftKey ? position === side : Boolean(position & side);
         });
         ((event.shiftKey ? beyond.at(-1) : beyond[0]) ?? (event.shiftKey ? last : first))?.focus();
+        return;
+      }
+      const edge = event.shiftKey ? first : last;
+      if (at === edge && hasTabStopsInside(edge)) {
+        tabThroughParts(container.current, event.shiftKey, event.shiftKey ? last : first);
         return;
       }
       if (

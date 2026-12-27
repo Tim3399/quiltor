@@ -93,7 +93,7 @@ test("The version kept before a replace holds the words typed a moment ago", asy
     `/api/history/chapter-comparison?world=${world.id}&ref=HEAD&chapterId=c1`,
   );
   expect(await kept.json()).toMatchObject({
-    selected: { body: `${BOOK.chapters[0].body} Das Tor blieb.` },
+    selected: { text: `${BOOK.chapters[0].body} Das Tor blieb.` },
   });
 });
 

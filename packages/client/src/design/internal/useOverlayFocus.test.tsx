@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { Dialog } from "../components/Dialog/Dialog";
@@ -233,6 +233,27 @@ describe("useOverlayFocus and inert areas (F-N23s1-2)", () => {
     screen.getByTestId("note").focus();
     fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "header" }));
+  });
+
+  it("leaves Tab between the parts of a date to the browser, and wraps behind them", async () => {
+    render(
+      <Inner title="Goals">
+        <input type="date" aria-label="due" />
+      </Inner>,
+    );
+    const date = screen.getByLabelText("due");
+    const stops = () => [...document.querySelectorAll<HTMLElement>("span[tabindex='0']")];
+    date.focus();
+    // To the next part: the focus stays in the field, and nothing is left behind.
+    expect(fireEvent.keyDown(date, { key: "Tab" })).toBe(true);
+    expect(stops()).toHaveLength(1);
+    await waitFor(() => expect(stops()).toEqual([]));
+    expect(date).toHaveFocus();
+    // Out of the last part: the browser reaches the stop behind the field.
+    fireEvent.keyDown(date, { key: "Tab" });
+    stops()[0].focus();
+    await waitFor(() => expect(screen.getByRole("button", { name: "close Goals" })).toHaveFocus());
+    expect(stops()).toEqual([]);
   });
 
   it("leaves a Tab that is handled, and editable text, alone (F-N25s2-4)", () => {
