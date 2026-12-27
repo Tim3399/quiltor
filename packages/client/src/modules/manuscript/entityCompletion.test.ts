@@ -1,7 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { normalizeEntityAliasV1 } from "../../shared";
 import type { FigureNode } from "../story-world";
-import { entityCompletion, foldCompletionName, nameDistance } from "./entityCompletion";
+import {
+  editBudget,
+  entityCompletion,
+  foldCompletionName,
+  nameDistance,
+} from "./entityCompletion";
 
 const figure = (name: string, id = name.toLowerCase()): FigureNode => ({
   id,
@@ -204,5 +209,15 @@ describe("name comparison", () => {
     expect(nameDistance("fenster", "tarek", 1)).toBeGreaterThan(1);
     expect(nameDistance("fenster", "tarek", 2)).toBeGreaterThan(2);
     expect(nameDistance("tarek", "ta", 1)).toBeGreaterThan(1);
+  });
+});
+
+describe("the typo budget follows the server (T-297)", () => {
+  it("is one edit per five characters and never more than two, as entity_resolution.edit_budget", () => {
+    expect([4, 5, 9, 10, 14, 15, 21, 40].map(editBudget)).toEqual([0, 1, 1, 2, 2, 2, 2, 2]);
+  });
+
+  it("does not guess three edits away from a long name", () => {
+    expect(suggest("Konstantinopolitanxyz", ["Konstantinopolitaner"])).toBeNull();
   });
 });

@@ -43,8 +43,10 @@ function completionSpellings(value: string): readonly [string, string] {
  * three letters almost every name is one edit from almost every other beginning, and a wrong
  * suggestion accepted with a single Tab silently replaces a correctly typed word.
  */
-function editBudget(length: number): number {
-  return Math.floor(length / 5);
+export function editBudget(length: number): number {
+  // The server caps the budget at two edits (entity_resolution.edit_budget); a longer name must
+  // not make the client guess further than the server would resolve (T-297).
+  return Math.min(2, Math.floor(length / 5));
 }
 
 /**
