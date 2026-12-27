@@ -27,6 +27,16 @@ const cases: [string, string, RegExp][] = [
     /^covered: "Nordhafen" in span by div$/,
   ],
   [
+    "a label covered at its end only",
+    `<span style="${box}">Nordhafen am Meer</span><div style="position:absolute;left:100px;top:0;width:200px;height:40px;background:#000"></div>`,
+    /^covered: "Nordhafen am Meer" in span by div$/,
+  ],
+  [
+    "a covered label that lets the pointer through",
+    `<span style="${box};pointer-events:none">Nordhafen</span><div style="position:absolute;inset:0;background:#000"></div>`,
+    /^covered: "Nordhafen" in span by div$/,
+  ],
+  [
     "two labels on each other",
     `<span style="${box}">Nordhafen</span><span style="${box};left:12px">Salzmarkt</span>`,
     /^overlap: /,

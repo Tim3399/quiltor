@@ -6,7 +6,7 @@
 // worlds with the texts replaced by their keys and requires them to be identical.
 //
 // This is the world the README photographs and Quiltor ships. Content that is not meant to be
-// seen belongs in another part. The graph keeps four columns (x 80, 460, 840, 1220) and four
+// seen belongs in another part. The graph keeps four columns (x 80, 460, 920, 1300) and four
 // rows (y 80, 310, 540, 770): a fifth row would make "fit" zoom below the detail tier.
 
 /** One element of the world: where it sits in the graph and what kind it is. */

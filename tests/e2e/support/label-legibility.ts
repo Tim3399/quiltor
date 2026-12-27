@@ -26,24 +26,27 @@ const SHORTENED_ON_PURPOSE: readonly { selector: string; reason: string }[] = [
  *   hides the rest, ellipsis included.
  * - `cut` -- the text's own box reaches past an ancestor that clips it, or past the window. An
  *   axis that really scrolls, and the canvas pane, are viewports, not clips.
- * - `covered` -- at the middle of the text the page shows something else: not the label, not
- *   what holds it, and not a menu, dialog or tooltip that lies over the page on purpose.
+ * - `covered` -- near the start, at the middle or near the end of the first or last line the
+ *   page shows something else: not the label, not what holds it, and not a menu, dialog or
+ *   tooltip that lies over the page on purpose.
  * - `overlap` -- two labels' text boxes intersect and one of them lies underneath.
  * - `empty` -- the view holds no label at all, so nothing was checked.
  *
  * `panelsCover`: at a fitted or unzoomed canvas its panels (controls, minimap, attribution) may
  * lie over nothing; zoomed, content runs under them and can be panned out again.
+ * `cardsPile`: zoomed all the way out, the cards of a canvas lie on one another.
  */
 export async function labelFindings(
   page: Page,
-  { tolerance = 1, panelsCover = true } = {},
+  { tolerance = 1, panelsCover = true, cardsPile = false } = {},
 ): Promise<string[]> {
   const options = {
     tol: tolerance,
     panels: panelsCover,
+    pile: cardsPile,
     onPurpose: SHORTENED_ON_PURPOSE.map(({ selector }) => selector).join(", "),
   };
-  return page.evaluate(({ tol, panels, onPurpose }) => {
+  return page.evaluate(({ tol, panels, pile, onPurpose }) => {
     const found: string[] = [];
     const fields = "input, textarea, select";
     // A note that is only read is text on the page; the one being typed into is not.
@@ -114,7 +117,10 @@ export async function labelFindings(
       // Under a dialog, or a drawer that floats over the page -- a full-screen sheet on a phone,
       // the assistant beside the work -- it is not in view. A column of the layout is no drawer.
       const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
-      const dialog = hit?.closest("[role='dialog'], [role='alertdialog']");
+      // The backdrop of a dialog is part of it.
+      const dialog = hit?.closest(
+        "[role='dialog'], [role='alertdialog'], .ui-sheet-backdrop, .ui-dialog-backdrop",
+      );
       let drawer = hit?.closest("[role='complementary'], aside") ?? null;
       if (drawer && !/fixed|absolute/.test(getComputedStyle(drawer).position)) drawer = null;
       const cover = dialog ?? drawer;
@@ -132,6 +138,8 @@ export async function labelFindings(
       "[role='alertdialog']",
       "[role='listbox']",
       "[role='tooltip']",
+      ".ui-sheet-backdrop",
+      ".ui-dialog-backdrop",
       "[data-radix-popper-content-wrapper]",
       ...(panels ? [] : [".react-flow__panel"]),
     ].join(", ");
@@ -208,22 +216,84 @@ export async function labelFindings(
         }
       }
       if (away) scrolledAway.add(element);
-      // Canvas content past the window's edge has been panned or zoomed there (F-373-9).
+      // Canvas content past the window's edge has been panned or zoomed there.
       if (away || freeX || element.closest(".react-flow__viewport")) continue;
       if (box.left < -tol || box.right > innerWidth + tol) {
         found.push(`cut: ${quote(text)} in ${name(element)} by the window`);
       }
     }
 
-    for (const { element, text, box } of labels) {
-      if (scrolledAway.has(element) || getComputedStyle(element).pointerEvents === "none") continue;
-      const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
-      if (!hit || element.contains(hit) || hit.contains(element)) continue;
-      if (layer(hit) && layer(hit) !== layer(element)) continue;
-      // Another label on top of it is an overlap, told below.
-      if (labels.some((other) => other.element !== element && other.element.contains(hit)))
+    // Where the text is meant to be seen: inside the window and every box that clips it.
+    const inView = (element: Element, line: DOMRect) => {
+      let { left, right, top, bottom } = line;
+      for (
+        let node: Element | null = element;
+        node && node !== document.body;
+        node = node.parentElement
+      ) {
+        const style = getComputedStyle(node);
+        if (style.overflowX === "visible" && style.overflowY === "visible") continue;
+        const rect = node.getBoundingClientRect();
+        if (style.overflowX !== "visible") {
+          left = Math.max(left, rect.left);
+          right = Math.min(right, rect.right);
+        }
+        if (style.overflowY !== "visible") {
+          top = Math.max(top, rect.top);
+          bottom = Math.min(bottom, rect.bottom);
+        }
+      }
+      return { left: Math.max(left, 0), right: Math.min(right, innerWidth), top, bottom };
+    };
+    const probes = (element: Element) => {
+      const range = document.createRange();
+      const lines = [...element.childNodes]
+        .filter((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim())
+        .flatMap((child) => {
+          range.selectNodeContents(child);
+          return [...range.getClientRects()].filter((line) => line.width > 0 && line.height > 0);
+        });
+      return [...new Set([lines[0], lines.at(-1)])].flatMap((line) => {
+        if (!line) return [];
+        const { left, right, top, bottom } = inView(element, line);
+        if (right - left < 4 || bottom - top < 2) return [];
+        const y = (top + bottom) / 2;
+        return [left + 2, (left + right) / 2, right - 2].map((x) => ({ x, y }));
+      });
+    };
+
+    const faded = (element: Element) => {
+      for (let node: Element | null = element; node; node = node.parentElement) {
+        if (Number(getComputedStyle(node).opacity) === 0) return true;
+      }
+      return false;
+    };
+    for (const { element, text } of labels) {
+      if (
+        scrolledAway.has(element) ||
+        !(element instanceof HTMLElement || element instanceof SVGElement)
+      )
         continue;
-      found.push(`covered: ${quote(text)} in ${name(element)} by ${name(hit)}`);
+      // A label that lets the pointer through is still there to be read: it takes it while
+      // it is probed.
+      const taken = element.style.pointerEvents;
+      element.style.pointerEvents = "auto";
+      for (const { x, y } of probes(element)) {
+        const hit = document.elementFromPoint(x, y);
+        if (!hit || element.contains(hit) || hit.contains(element)) continue;
+        if (layer(hit) && layer(hit) !== layer(element)) continue;
+        // What is faded out, as a format bar at rest, hides nothing although it takes the pointer.
+        if (faded(hit)) continue;
+        const card = element.closest(".react-flow__node");
+        const other = hit.closest(".react-flow__node");
+        if (pile && card && other && card !== other) continue;
+        // Another label on top of it is an overlap, told below.
+        if (labels.some((other) => other.element !== element && other.element.contains(hit)))
+          continue;
+        found.push(`covered: ${quote(text)} in ${name(element)} by ${name(hit)}`);
+        break;
+      }
+      element.style.pointerEvents = taken;
     }
 
     for (let a = 0; a < labels.length; a += 1) {

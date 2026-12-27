@@ -26,17 +26,20 @@ const SIZES = [
   { width: 390, height: 844 },
   { width: 844, height: 390 },
   { width: 768, height: 1024 },
+  { width: 900, height: 660 },
+  { width: 900, height: 760 },
   { width: 1440, height: 900 },
 ];
 /** English is measured where the room is smallest and largest. */
-const ENGLISH_SIZES = [SIZES[0], SIZES[4]];
-/** Below this width the canvas may offer no zoom control (F-373-11). */
+const DESKTOP = { width: 1440, height: 900 };
+const ENGLISH_SIZES = [SIZES[0], DESKTOP];
+/** Below this width the canvas may offer no zoom control. */
 const ZOOM_CONTROLS_FROM = 900;
 
 const CANVASES: readonly Workspace[] = ["Figuren", "Orte", "Storyboard"];
 const WORKSPACES: readonly Workspace[] = ["Text", "Figuren", "Timeline", "Orte", "Storyboard"];
 
-/** What each interface calls the views, and one thing each view has to show before it counts. */
+/** What each interface calls the views. */
 const NAMES = {
   de: { status: "Arbeitsstand", more: "Weitere Aktionen" },
   en: { status: "Working state", more: "More actions" },
@@ -49,6 +52,15 @@ const ENGLISH_VIEW: Record<Workspace, string> = {
   Storyboard: "Storyboard",
 };
 
+/** What a view has to show before it counts: an app bar alone has labels too. */
+const CONTENT: Record<Workspace, string> = {
+  Text: ".cm-content",
+  Figuren: ".react-flow__node",
+  Timeline: ".timeline-workspace",
+  Orte: ".react-flow__node",
+  Storyboard: ".storyboard-flow .react-flow__node",
+};
+
 test.skip(process.platform !== "linux", "The findings depend on fonts; Linux is the measure.");
 
 async function openWorld(page: Page, language: Language) {
@@ -56,14 +68,14 @@ async function openWorld(page: Page, language: Language) {
     localStorage.setItem("quiltor-theme", "light");
     localStorage.setItem("quiltor-interface-language", chosen);
   }, language);
-  await mockExampleWorld(page);
+  await mockExampleWorld(page, { lang: language });
   await page.goto("/?world=example-world");
   await expect(page.getByRole("contentinfo", { name: NAMES[language].status })).toBeVisible();
 }
 
 /**
  * Steps the canvas to its smallest or largest zoom, until the control says it can go no
- * further. False when this width offers no usable zoom control (F-373-11).
+ * further. False when this width offers no usable zoom control.
  */
 async function zoomTo(page: Page, zoom: Zoom): Promise<boolean> {
   if (zoom === "standard") return true;
@@ -84,7 +96,10 @@ async function zoomTo(page: Page, zoom: Zoom): Promise<boolean> {
 
 async function check(page: Page, id: string, zoom: Zoom = "standard") {
   await waitForSettledLayout(page);
-  const found = await labelFindings(page, { panelsCover: zoom === "standard" });
+  const found = await labelFindings(page, {
+    panelsCover: zoom === "standard",
+    cardsPile: zoom === "min",
+  });
   const target = process.env.LABEL_INVENTORY;
   if (target) {
     mkdirSync(target, { recursive: true });
@@ -118,6 +133,7 @@ for (const { workspace, menu } of VIEWS) {
             const button = language === "de" ? workspace : ENGLISH_VIEW[workspace];
             await page.getByRole("button", { name: button, exact: true }).click();
           }
+          await expect(page.locator(CONTENT[workspace]).first()).toBeVisible();
           await waitForSettledLayout(page);
           if (!(await zoomTo(page, zoom))) {
             expect.soft(size.width, `${id}: no zoom control`).toBeLessThan(ZOOM_CONTROLS_FROM);
@@ -188,7 +204,7 @@ test("Dialogs: every label can be read in full", async ({ page }) => {
     localStorage.setItem("quiltor-interface-language", "de");
   });
   const world = await seedExampleWorld(page, { open: false });
-  for (const size of [SIZES[1], SIZES[4]]) {
+  for (const size of [SIZES[1], DESKTOP]) {
     await page.setViewportSize(size);
     for (const dialog of DIALOGS) {
       await page.goto(`/?world=${world.id}`);

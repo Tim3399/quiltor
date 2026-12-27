@@ -98,7 +98,7 @@ function largestFit(
   cards: readonly FitCard[],
   canvas: Size,
   zoom: { min: number; max: number },
-  around: number,
+  around: Padding,
   drawn: CardsAtZoom,
 ): { zoom: number; coarsest: number } {
   const fitOf = (at: number) =>
@@ -164,7 +164,7 @@ export function cornerFit(
   canvas: Size,
   minimap: Box | null,
   zoom: { min: number; max: number },
-  around: number,
+  around: Padding,
   drawn: CardsAtZoom = AS_MEASURED,
   labels: readonly Box[] = [],
 ): Fit {
@@ -227,7 +227,7 @@ function minimapBox(canvas: HTMLElement | null): Box | null {
 
 function currentFit(
   state: ReactFlowState,
-  around: number,
+  around: Padding,
   drawn?: (canvas: HTMLElement | null) => CardsAtZoom,
 ): Fit {
   const cards: FitCard[] = [];
@@ -264,7 +264,7 @@ export function useCornerFitOptions(drawn?: (canvas: HTMLElement | null) => Card
   const store = useStoreApi();
   return useCallback(
     (
-      around: number,
+      around: Padding,
       options: Omit<FitViewOptions, "padding" | "minZoom" | "maxZoom"> = {},
     ): FitViewOptions => {
       // A fit reads all three values in one go, so what is worked out for the first serves the others.

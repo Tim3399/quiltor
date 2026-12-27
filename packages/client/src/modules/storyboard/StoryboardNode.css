@@ -225,6 +225,12 @@
   .storyboard-note-format {
     opacity: 1;
   }
+
+  /* The bar is always there on touch: the kind's row is as high as its buttons, so that the
+     note's first line begins below them (T-373). */
+  .storyboard-node__kind {
+    min-height: var(--control-touch);
+  }
 }
 
 .storyboard-node-note-field {
