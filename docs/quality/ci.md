@@ -395,8 +395,9 @@ cuts the suites finer:
 | macOS   | 3            | 4          | 6.2 min (unit tests in slot 1)   | 4 + Core on macos-15 = **5**, the limit     |
 | Windows | 8            | 12 (D-443) | 5.4 min with eight slots         | 12 + Core on windows-2025                   |
 
-- **macOS stays at the limit of five concurrent jobs.** `workflow_contract.py` counts Core on
-  macos-15 plus every macOS browser slot (`MACOS_CONCURRENT_LIMIT`) and fails above five.
+- **macOS stays at the limit of five concurrent jobs.** `workflow_contract.py` counts every
+  macOS runner test.yml asks for, matrices and called workflows included, except the smoke job
+  full mode skips, and fails above five (`MACOS_CONCURRENT_LIMIT`).
   Release Build's `macos-direct` needs the tests, so it never overlaps.
 - **The desktop window runs inside Core** (T-458): after the backend suite and cargo, Core installs
   the release's locked desktop packages and starts the real app six times in the system's web view

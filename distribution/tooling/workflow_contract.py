@@ -1830,8 +1830,8 @@ FULL_MATRIX_EXPANSIONS = {
     "cross-platform-native": 2,
     "cross-platform-browser": sum(count for _, _, count in CROSS_PLATFORM_SLOTS),
 }
-# The free plan runs five macOS jobs at once (T-160). In full mode test.yml starts Core on
-# macos-15 and every macOS browser slot together; Release Build's macos-direct needs the tests.
+# The free plan runs five macOS jobs at once (T-160). In full mode test.yml starts all of its
+# macOS jobs together, today Core on macos-15 and four browser slots; Release Build's macos-direct needs the tests.
 MACOS_CONCURRENT_LIMIT = 5
 TEST_TRIGGERS = ("pull_request", "workflow_dispatch", "workflow_call")
 VERDICT_OUTPUT = (
@@ -1880,7 +1880,7 @@ def _matrix_expansions(name: str, body: str) -> int:
     block = re.search(r"^      matrix:\n((?:        .*\n)*)", body, re.MULTILINE)
     if block is None:
         raise WorkflowContractError(f"test.yml:{name} has a strategy without a readable matrix")
-    lines = block.group(1)
+    lines = re.sub(r"^ *#.*\n", "", block.group(1), flags=re.MULTILINE)
     if lines.startswith("        include:\n"):
         rows = lines.removeprefix("        include:\n")
         if re.search(r"^        \S", rows, re.MULTILINE):
@@ -1897,6 +1897,28 @@ def _matrix_expansions(name: str, body: str) -> int:
             )
         total *= len([value for value in flow.group(1).split(",") if value.strip()])
     return total
+
+
+def _macos_jobs(name: str, body: str, sources: dict[Path, str]) -> int:
+    """How many macOS runners a job takes, its matrix and a called workflow included."""
+
+    called = re.search(r"^    uses: \./\.github/workflows/([\w.-]+)", body, re.MULTILINE)
+    if called:
+        jobs = _job_blocks(sources[WORKFLOW_ROOT / called.group(1)])
+        return sum(_macos_jobs(inner, text, sources) for inner, text in jobs)
+    label = re.search(r"^    runs-on: ([^\n#]+?)[ ]*(?:#.*)?$", body, re.MULTILINE)
+    count = _matrix_expansions(name, body)
+    if label is None:
+        raise WorkflowContractError(f"test.yml:{name} names no runner the contract can read")
+    key = re.fullmatch(r"\$\{\{ matrix\.([a-z_]+) \}\}", label.group(1))
+    if key is None:
+        if "${{" in label.group(1):
+            raise WorkflowContractError(f"test.yml:{name} names no runner the contract can read")
+        return count if label.group(1).startswith("macos") else 0
+    values = _matrix_values(body, key.group(1))
+    if not values or count % len(values):
+        raise WorkflowContractError(f"test.yml:{name} names no runner the contract can read")
+    return sum(value.startswith("macos") for value in values) * (count // len(values))
 
 
 def validate_full_matrix_coverage(sources: dict[Path, str]) -> None:
@@ -1935,11 +1957,18 @@ def validate_full_matrix_coverage(sources: dict[Path, str]) -> None:
                 f"test.yml:{name} expands to {count} jobs in full mode; the contract expects "
                 f"{expected}"
             )
-    macos_jobs = 1 + sum(count for os, _, count in CROSS_PLATFORM_SLOTS if os == "macos-15")
+    # Every job counts, an optional one too: a run may ask for it beside the full matrix (T-190).
+    per_job = {
+        name: _macos_jobs(name, body, sources)
+        for name, body in _job_blocks(workflow)
+        if name not in REDUCED_ONLY
+    }
+    macos_jobs = sum(per_job.values())
     if macos_jobs > MACOS_CONCURRENT_LIMIT:
         raise WorkflowContractError(
             f"test.yml starts {macos_jobs} macOS jobs at once in full mode; the free plan runs "
-            f"{MACOS_CONCURRENT_LIMIT} (Core on macos-15 plus the browser slots)"
+            f"{MACOS_CONCURRENT_LIMIT}: "
+            + ", ".join(f"{name} {count}" for name, count in per_job.items() if count)
         )
 
 

@@ -4249,6 +4249,41 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
             with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "5 macOS jobs"):
                 validate(self.sources)
 
+    def test_every_macos_job_of_the_workflow_counts_against_the_limit(self):
+        """T-190: read from test.yml, so one more macOS runner anywhere is red."""
+        validate = workflow_contract.validate_full_matrix_coverage
+        reach = "  visual-baseline-reach:\n    needs: plan\n"
+        condition = "    if: needs.plan.outputs.run_browser == 'true'\n"
+        called = TEST_WORKFLOW.parent / "llama-conformance.yml"
+        for name, path, original, replacement, error in (
+            (
+                "a Linux job moved to macOS",
+                TEST_WORKFLOW,
+                reach + condition + "    runs-on: ubuntu-24.04\n",
+                reach + condition + "    runs-on: macos-15\n",
+                "starts 6 macOS jobs",
+            ),
+            (
+                "an optional job's workflow moved to macOS",
+                called,
+                "    runs-on: ubuntu-24.04\n",
+                "    runs-on: macos-15\n",
+                "llama-conformance 1",
+            ),
+            (
+                "a runner the contract cannot read",
+                TEST_WORKFLOW,
+                reach + condition + "    runs-on: ubuntu-24.04\n",
+                reach + condition + "    runs-on: ${{ vars.RUNNER }}\n",
+                "visual-baseline-reach names no runner",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.sources[path].count(original), 1)
+                mutated = {**self.sources, path: self.sources[path].replace(original, replacement)}
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    validate(mutated)
+
     def test_c1_coverage_mutations(self):
         validate = workflow_contract.validate_full_matrix_coverage
         for name, original, replacement, error in (
