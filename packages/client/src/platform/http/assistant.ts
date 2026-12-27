@@ -4,7 +4,7 @@ import { decodeAssistantUsageV1, isRolesUnknown } from "../contracts/v1/assistan
 import { createAssistantJobsHttpGateway } from "./assistantJobs";
 import { createAssistantRelayHttpGateway } from "./assistantRelay";
 import { createProviderCallGateway } from "./providerCall";
-import { type HttpApplicationState, requestJson, withWorldQuery } from "./request";
+import { type HttpApplicationState, postJson, requestJson, withWorldQuery } from "./request";
 
 export function createAssistantHttpGateway(state: HttpApplicationState): AssistantGateway {
   return {
@@ -23,12 +23,7 @@ export function createAssistantHttpGateway(state: HttpApplicationState): Assista
       return isRolesUnknown(answer) ? null : answer;
     },
     usage: async () => decodeAssistantUsageV1(await requestJson<unknown>("/api/assistant/usage")),
-    install: () =>
-      requestJson<{ ok: boolean; started: boolean }>("/api/assistant/install", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: "{}",
-      }),
+    install: () => postJson<{ ok: boolean; started: boolean }>("/api/assistant/install", {}),
     installStatus: () =>
       requestJson<{
         ok: boolean;
