@@ -1,3 +1,5 @@
+import { within } from "./boundedWait";
+
 /**
  * How long a request waits for the last changes to be saved (T-585, N11). Under the 60 s after which
  * the manuscript save gives itself up, so the request says so first.
@@ -12,17 +14,10 @@ export class SaveStuck extends Error {
   }
 }
 
+const STUCK = Symbol("stuck");
+
 /** Waits for `save`, but neither beyond SAVE_LIMIT_MS nor beyond an abort. */
-export function onceSaved(save: () => Promise<void>, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new SaveStuck()), SAVE_LIMIT_MS);
-    const stop = () => reject(signal.reason);
-    signal.addEventListener("abort", stop, { once: true });
-    save()
-      .then(resolve, reject)
-      .finally(() => {
-        clearTimeout(timer);
-        signal.removeEventListener("abort", stop);
-      });
-  });
+export async function onceSaved(save: () => Promise<void>, signal: AbortSignal): Promise<void> {
+  const saved = await within<unknown>(save, SAVE_LIMIT_MS, STUCK, signal);
+  if (saved === STUCK) throw new SaveStuck();
 }

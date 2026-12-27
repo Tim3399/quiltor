@@ -1,5 +1,5 @@
 import { holdPageLock, pagesWithLock } from "../../../../shared/pageLocks";
-import { untilAborted } from "./untilAborted";
+import { untilAborted } from "../../boundedWait";
 import type { WebllmEngine, WebllmRuntime } from "./webllmTypes";
 
 // Which loads and generations a page was killed in (T-585). On a device with too little

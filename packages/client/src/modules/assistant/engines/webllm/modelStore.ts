@@ -1,4 +1,4 @@
-import { untilAborted } from "./untilAborted";
+import { untilAborted } from "../../boundedWait";
 import type { WebllmEngine, WebllmRuntime } from "./webllmTypes";
 
 // The in-browser model's life in this tab (T-61 part 7): is it on disk, is it downloading, is

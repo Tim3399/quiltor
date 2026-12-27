@@ -1,3 +1,4 @@
+import { within } from "../../boundedWait";
 import type { ClientEngineExecutor, ClientEngineResult } from "../types";
 import {
   createGpuWatch,
@@ -7,7 +8,6 @@ import {
   type GpuWatch,
   latestLoad,
   pause,
-  within,
 } from "./gpuReturn";
 import { LOAD_SILENT, type ModelStore } from "./modelStore";
 import type { WebllmCompletionRequest, WebllmEngine } from "./webllmTypes";
@@ -123,8 +123,11 @@ function givenUp(found: Awaited<ReturnType<GpuWatch["back"]>>): ClientEngineResu
   return null;
 }
 
-/** What the server grants an answer when a ticket does not say (ANSWER_SECONDS). */
-const DEFAULT_ANSWER_SECONDS = 300;
+/**
+ * The time of a call without a ticket; the product makes none. A ticket always names its grant:
+ * the relay contract fills in a missing one (assistantRelay.ts).
+ */
+const NO_TICKET_SECONDS = 300;
 /**
  * How long before the server ends a ticket the page answers it itself; of a short grant, a fifth.
  */
@@ -153,7 +156,7 @@ export const STOP_LIMIT_MS = 5_000;
  * ticket is answered with the reason before the server ends it without one.
  */
 function ticketTime(limits?: { answerBySeconds: number; takenAt?: number }) {
-  const granted = (limits?.answerBySeconds ?? DEFAULT_ANSWER_SECONDS) * 1000;
+  const granted = (limits?.answerBySeconds ?? NO_TICKET_SECONDS) * 1000;
   const endsAt = (limits?.takenAt ?? performance.now()) + granted;
   const answerAt = endsAt - Math.min(RESERVE_MS, granted / 5);
   return {

@@ -1,3 +1,4 @@
+import { within } from "../../boundedWait";
 import { gpuSeen } from "./gpuPage";
 import {
   ASK_LIMIT_MS,
@@ -65,46 +66,6 @@ export function pause(ms: number, signal: AbortSignal): Promise<void> {
       reject(signal.reason);
     };
     signal.addEventListener("abort", stop, { once: true });
-  });
-}
-
-/**
- * The answer of `question`, or `late` once `ms` have passed; rejects on an abort (T-576). A
- * question that throws at once rejects at once, and leaves no timer behind.
- */
-export function within<T>(
-  question: () => Promise<T>,
-  ms: number,
-  late: T,
-  signal: AbortSignal,
-): Promise<T> {
-  if (signal.aborted) return Promise.reject(signal.reason);
-  return new Promise((resolve, reject) => {
-    const end = () => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", stop);
-    };
-    const timer = setTimeout(() => {
-      end();
-      resolve(late);
-    }, ms);
-    const stop = () => {
-      end();
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", stop, { once: true });
-    Promise.resolve()
-      .then(question)
-      .then(
-        (answer) => {
-          end();
-          resolve(answer);
-        },
-        (error) => {
-          end();
-          reject(error);
-        },
-      );
   });
 }
 
