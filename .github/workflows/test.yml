@@ -48,6 +48,11 @@ on:
         description: "Test the apt cache: block the Ubuntu archives in the Linux browser jobs"
         type: boolean
         default: false
+      # Optional, on request only (T-303): starts pdf-sandbox-profile.yml beside the run.
+      pdf_sandbox_profile:
+        description: "Also prove the documented AppArmor profile with a PDF export"
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       full_matrix:
@@ -1300,3 +1305,11 @@ jobs:
     uses: ./.github/workflows/llama-conformance.yml # zizmor: ignore[self-repository]
     with:
       spike: ${{ inputs.llama_spike == true }}
+
+  # The AppArmor profile operators are told to load, proven on a real Ubuntu 24.04 (T-303). Same
+  # form as the job above: on request only, and no gate waits for it.
+  pdf-sandbox-profile:
+    if: inputs.pdf_sandbox_profile == true
+    permissions:
+      contents: read
+    uses: ./.github/workflows/pdf-sandbox-profile.yml # zizmor: ignore[self-repository]

@@ -3922,6 +3922,31 @@ class PathFilterContractTests(unittest.TestCase):
                 ):
                     workflow_contract.validate_on_request_workflows(mutated)
 
+    def test_the_profile_proof_runs_on_request_and_uploads_nothing(self):
+        """T-303: the second optional job keeps the common form."""
+        sources = workflow_contract._workflow_sources()
+        call = "    if: inputs.pdf_sandbox_profile == true\n"
+        mutated = {**sources, TEST_WORKFLOW: sources[TEST_WORKFLOW].replace(call, "")}
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "on-request call"):
+            workflow_contract.validate_path_filter(mutated)
+        path = TEST_WORKFLOW.parent / "pdf-sandbox-profile.yml"
+        for name, addition, error in (
+            (
+                "an upload",
+                "      - uses: actions/upload-artifact@v7\n        with:\n          path: /etc\n",
+                "may upload exactly:\nnothing",
+            ),
+            (
+                "a second check that may fail",
+                "      - run: true\n        continue-on-error: true\n",
+                "run its check once",
+            ),
+        ):
+            with self.subTest(name=name):
+                changed = {**sources, path: sources[path] + addition}
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_on_request_workflows(changed)
+
     def test_a_red_frontend_fails_the_gate_beside_green_browsers(self):
         """T-46: the browsers no longer wait for frontend; the real gate script still fails."""
         code, output, _ = run_gate_script(self.workflow, gate_values("true"))

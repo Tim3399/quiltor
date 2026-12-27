@@ -1363,6 +1363,23 @@ OPTIONAL_JOBS: dict[str, dict[str, Any]] = {
         ),
         "upload": "          path: ${{ runner.temp }}/llama-answers-${{ matrix.release }}.jsonl",
     },
+    "pdf-sandbox-profile": {
+        "input": "pdf_sandbox_profile",
+        "body": (
+            "    if: inputs.pdf_sandbox_profile == true\n"
+            "    permissions:\n"
+            "      contents: read\n"
+            "    uses: ./.github/workflows/pdf-sandbox-profile.yml"
+            " # zizmor: ignore[self-repository]\n"
+        ),
+        "workflow": "pdf-sandbox-profile.yml",
+        "options": (),
+        "check": (
+            "      - name: Export a PDF without the profile, then with it\n"
+            "        run: python tools/ci/pdf_sandbox_profile.py"
+        ),
+        "upload": None,
+    },
 }
 CLIENT_STEPS = ("Unit tests", "Type-check and build", "dist/ matches the sources")
 
@@ -1704,6 +1721,8 @@ def validate_optional_jobs(workflow: str, jobs: dict[str, str]) -> None:
         body = jobs.get(name)
         if body is None:
             raise WorkflowContractError(f"workflow is missing the {name} job")
+        # A job's body runs up to the next job header and so carries that job's leading comment.
+        body = re.sub(r"(?:\n  #[^\n]*|\n[ \t]*)*\Z", "", body)
         if body.strip("\n") != spec["body"].strip("\n"):
             raise WorkflowContractError(
                 f"test.yml:{name} must be exactly an on-request call:\n{spec['body']}"
@@ -1772,8 +1791,11 @@ def validate_on_request_workflows(sources: dict[Path, str]) -> None:
                 f"{file} must run its check once, exactly:\n{spec['check']}"
             )
         uploads = [step for step in steps if "actions/upload-artifact@" in step]
-        if len(uploads) != 1 or not uploads[0].endswith("\n" + spec["upload"]):
-            raise WorkflowContractError(f"{file} may upload exactly:\n{spec['upload']}")
+        allowed = [spec["upload"]] if spec["upload"] else []
+        if [upload[upload.find("          path: ") :] for upload in uploads] != allowed:
+            raise WorkflowContractError(
+                f"{file} may upload exactly:\n{spec['upload'] or 'nothing'}"
+            )
 
 
 CHECK_RUNNER = "node tools/dev/run-check.mjs"

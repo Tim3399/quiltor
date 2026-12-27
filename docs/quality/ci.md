@@ -280,6 +280,12 @@ name carries them: `Test of <branch>: full matrix`, `full matrix, design on Linu
 `reduced matrix` (`display_title` in the API). `browser-e2e` writes the verdict into the summary
 with the run and its attempt.
 
+**On request only.** Two jobs start with a manual run that asks for them, and no gate waits for
+them: `llama_conformance` (`docs/architecture/local-ai-conformance.md`) and `pdf_sandbox_profile`
+(T-303), which loads the AppArmor profile of `docs/operations/installation.md` on an Ubuntu 24.04
+runner that keeps its restriction, and expects a PDF export to end in `sandbox_unavailable`
+without the profile and in a PDF with it.
+
 No job but `plan` reads `github.event_name`. `workflow_contract.py` checks both inputs (boolean,
 default true), the expression and that rule. `test_release.py` evaluates the expression from
 test.yml with GitHub's comparison rules for these cases:
