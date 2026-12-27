@@ -476,6 +476,7 @@ class CloudSyncApplicationTest(unittest.TestCase):
             "not reached": SyncGatewayFailure("sync.unavailable", status=502),
             "sign-in": BackupServerRefusedSignIn("401"),
             "429, 503 or no code": BackupServerFailed(params={"operation": "label"}),
+            "nothing usable": BackupServerAnswer("an answer of the wrong shape"),
         }
         snapshot_id = None
         for number, (kind, failure) in enumerate(failures.items()):
