@@ -30,7 +30,7 @@ def has_log(path: Path) -> bool:
 def holds_something_beside(path: Path, suffix: str) -> bool:
     """Whether a log or journal of a database holds anything, at any of its places."""
 
-    return any(_holds_something(Path(f"{place}{suffix}")) for place in places_beside(path))
+    return any(holds_something(Path(f"{place}{suffix}")) for place in places_beside(path))
 
 
 def places_beside(path: Path) -> tuple[Path, ...]:
@@ -41,7 +41,10 @@ def places_beside(path: Path) -> tuple[Path, ...]:
     return tuple(dict.fromkeys((path, path.resolve())))
 
 
-def _holds_something(file: Path) -> bool:
+def holds_something(file: Path) -> bool:
+    """Whether a log or journal is there with content. An empty one is a clean close: SQLite
+    3.54.0 (Apple's build) leaves it and the -shm behind after the last connection (T-604)."""
+
     try:
         return file.stat().st_size > 0
     except FileNotFoundError:

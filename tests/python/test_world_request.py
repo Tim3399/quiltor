@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from database_files import names_without_leftovers
 
 from quiltor.application.worlds.errors import ConflictingWorldRequest, WorldRequestClaimed
 from quiltor.infrastructure.persistence import world_request
@@ -264,7 +265,7 @@ class RequestedWorldTests(unittest.TestCase):
         return create_requested_world(self.paths, title, backup, owner, key)
 
     def _files(self) -> list[str]:
-        return sorted(p.name for p in self.paths.worlds.glob("*") if not p.name.startswith("."))
+        return [n for n in names_without_leftovers(self.paths.worlds) if not n.startswith(".")]
 
     def test_the_id_follows_from_account_kind_and_key(self) -> None:
         one = request_world_id("alice", SCOPE_CREATE, KEY)
