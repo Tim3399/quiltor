@@ -216,8 +216,10 @@ describe("StyleInspectorPanel", () => {
     panel({ manuscript: { chapters: [current], styleWords } });
     fireEvent.click(screen.getByText("Wortlisten"));
     expect(screen.getByText("Die Liste ist mit 500 Wörtern voll.")).toBeTruthy();
-    expect(screen.getByLabelText("Diese Wörter melden", { selector: "input" })).toBeDisabled();
-    expect(screen.getByLabelText("Diese Wörter ignorieren", { selector: "input" })).toBeEnabled();
+    // Asked of the two forms only: a search by label over the 500 chips takes seconds.
+    const [report, ignore] = [...document.querySelectorAll<HTMLElement>("form.add-term")];
+    expect(within(report).getByLabelText("Diese Wörter melden")).toBeDisabled();
+    expect(within(ignore).getByLabelText("Diese Wörter ignorieren")).toBeEnabled();
   });
 
   it("shows the author's own words where there is no LanguageTool", () => {

@@ -116,6 +116,6 @@ it("tells the hits that touch a link from the others", () => {
   const body = "Anna, Annas Tor, anna";
   const found = hits(body, "Anna");
   const mentions = [link(body, "anna", "Anna", 0)];
-  expect(splitLinkedHits(found, mentions)).toEqual({ linked: [found[0]], free: [found[1]] });
+  expect(splitLinkedHits(found, mentions)).toEqual({ linked: [found[0]], free: found.slice(1) });
   expect(splitLinkedHits(found).free).toEqual(found);
 });

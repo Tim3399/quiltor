@@ -285,7 +285,8 @@ describe("asking an answered extraction again (T-346, D-838)", () => {
     await screen.findByText("3 Namen");
     const calls = vi.mocked(api.chat).mock.calls;
     expect(calls[1][5]).toBe(calls[0][5]);
-    expect(calls[1][4]).toEqual(calls[0][4]);
+    // The server does not count the progress id: the job it knows answers with its own.
+    expect(calls[1][4]).toEqual({ ...calls[0][4], progressId: expect.any(String) });
     expect(calls[2][5]).not.toBe(calls[1][5]);
   });
 

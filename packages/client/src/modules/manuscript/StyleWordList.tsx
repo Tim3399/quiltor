@@ -40,7 +40,7 @@ export function StyleWordList({ field, manuscript, onSettings }: StyleWordListPr
             <RemovableChip
               // biome-ignore lint/suspicious/noArrayIndexKey: a stored list may hold a word twice
               key={`${word}-${index}`}
-              removeLabel={t("removeTerm").replace("{word}", word)}
+              removeLabel={t("removeTerm", { word })}
               onRemove={() => onSettings({ [field]: words.filter((_, at) => at !== index) })}
             >
               {word}
