@@ -57,8 +57,11 @@ export interface StyleInspectorPanelProps {
   grammarPhase: GrammarPhase;
   grammarError: string;
   onInstall: () => void;
-  /** Shows the place of the finding in the text. */
-  onReveal: (issue: WritingIssue) => void;
+  /**
+   * Shows the place of the finding in the text, and with `enter` goes there. Left out while the
+   * editor shows another text than the one that was checked.
+   */
+  onReveal?: (issue: WritingIssue, enter: boolean) => void;
   onSettings: (patch: StyleSettingsPatch) => void;
 }
 
@@ -158,11 +161,21 @@ export function StyleInspectorPanel({
                       text={shortened(text)}
                       open={selected?.id === issue.id}
                       onSelect={() => {
-                        style.select(issue);
-                        onReveal(issue);
+                        const open = selected?.id === issue.id;
+                        style.select(open ? null : issue);
+                        if (!open) onReveal?.(issue, false);
                       }}
                     >
                       <p>{issue.message}</p>
+                      {onReveal && (
+                        <Button
+                          appearance="ghost"
+                          size="compact"
+                          onClick={() => onReveal(issue, true)}
+                        >
+                          {t("styleShowInText")}
+                        </Button>
+                      )}
                       {canBeIgnored(text, manuscript) && (
                         <Button
                           appearance="ghost"

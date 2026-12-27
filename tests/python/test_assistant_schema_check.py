@@ -308,6 +308,12 @@ class _Progress:
     def start(self, *args, **kwargs):
         pass
 
+    def forget(self, *args, **kwargs):
+        pass
+
+    def prune(self):
+        pass
+
     def finish(self, *args, **kwargs):
         pass
 

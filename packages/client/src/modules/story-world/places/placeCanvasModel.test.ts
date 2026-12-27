@@ -8,6 +8,7 @@ import {
   createPinNodes,
   createPlaceFlowNodes,
   createPlaceMapNodes,
+  type LivePositions,
   mapBoxPatch,
   measureClickTarget,
   PLACE_PIN_SCREEN_SIZES,
@@ -230,7 +231,7 @@ describe("a map laid out on the level", () => {
       cropOverride: null,
       adjustingId: undefined,
       liveSize: null,
-      livePosition: null,
+      livePositions: new Map(),
       gridSize: 48,
       zoom: 1,
       picturesVisible: true,
@@ -247,12 +248,12 @@ describe("a map laid out on the level", () => {
     // at its new place the moment the pointer is let go: React Flow reports the
     // movement as a change, and a derived node is not in the list those changes
     // are applied to.
-    const nodes = build({ livePosition: { id: "m", x: 340, y: 90 } });
+    const nodes = build({ livePositions: new Map([["m", { x: 340, y: 90 }]]) });
     expect(nodes[0].position).toEqual({ x: 340, y: 90 });
   });
 
   it("ignores a drag that belongs to a different map", () => {
-    const nodes = build({ livePosition: { id: "other", x: 340, y: 90 } });
+    const nodes = build({ livePositions: new Map([["other", { x: 340, y: 90 }]]) });
     expect(nodes[0].position).toEqual({ x: 100, y: 200 });
   });
 
@@ -360,7 +361,7 @@ describe("a card standing on a map", () => {
     mapV: 0.5,
   };
 
-  const build = (livePosition?: { id: string; x: number; y: number } | null) =>
+  const build = (livePositions?: LivePositions) =>
     createPinNodes({
       nodes: [map, pin],
       maps: [map],
@@ -369,7 +370,7 @@ describe("a card standing on a map", () => {
       onOpenLevel: () => {},
       onExpandMap: () => {},
       sourceUrl: (id: string) => `/api/place-map?id=${id}`,
-      livePosition,
+      livePositions,
       zoomTier: "detail",
       viewportZoom: 1,
       t,
@@ -383,11 +384,11 @@ describe("a card standing on a map", () => {
     // It is derived from the map's anchor rather than held in the flow's own
     // list, so the movement React Flow reports has nothing to be applied to --
     // without this the card sits still and appears elsewhere on release.
-    expect(build({ id: "rom", x: 120, y: 40 })[0].position).toEqual({ x: 120, y: 40 });
+    expect(build(new Map([["rom", { x: 120, y: 40 }]]))[0].position).toEqual({ x: 120, y: 40 });
   });
 
   it("ignores a drag that belongs to something else", () => {
-    expect(build({ id: "welt", x: 120, y: 40 })[0].position).toEqual({ x: 500, y: 250 });
+    expect(build(new Map([["welt", { x: 120, y: 40 }]]))[0].position).toEqual({ x: 500, y: 250 });
   });
 });
 

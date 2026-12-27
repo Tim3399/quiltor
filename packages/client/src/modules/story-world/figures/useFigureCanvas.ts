@@ -13,7 +13,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
-import { useCornerFitOptions } from "../../graph";
+import { settledPlaces, useArrowKeyMoves, useCornerFitOptions } from "../../graph";
 import { type BoardZoom, createBoardZoom, roundedBoardZoom } from "../boardZoom";
 import type { FigureKind, FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
@@ -382,60 +382,21 @@ export function useFigureCanvas({
     },
     [onChange, updateNodeInternals],
   );
-  // React Flow moves the selected cards with the arrow keys and says so through onNodesChange
-  // alone, once for every repeat of a held key. The places are committed when the key is let go,
-  // so that one press, however long, is one change to save and to undo (T-698).
-  const heldArrows = useRef(new Set<string>());
-  const movedMeanwhile = useRef(new Map<string, Position>());
-  const settleRef = useLatest(() => {
-    const moved = movedMeanwhile.current;
-    if (moved.size === 0) return;
-    movedMeanwhile.current = new Map();
-    commitNodePositions(moved);
-  });
-  useEffect(() => {
-    const held = heldArrows.current;
-    const release = () => {
-      held.clear();
-      settleRef.current();
-    };
-    const keydown = (event: KeyboardEvent) => {
-      if (event.key.startsWith("Arrow")) held.add(event.key);
-    };
-    const keyup = (event: KeyboardEvent) => {
-      // macOS reports no keyup of a key let go while Command is held; that of Command ends both.
-      if (event.key === "Meta") release();
-      else if (held.delete(event.key) && held.size === 0) settleRef.current();
-    };
-    window.addEventListener("keydown", keydown, true);
-    window.addEventListener("keyup", keyup, true);
-    window.addEventListener("blur", release);
-    return () => {
-      window.removeEventListener("keydown", keydown, true);
-      window.removeEventListener("keyup", keyup, true);
-      window.removeEventListener("blur", release);
-      release();
-    };
-  }, []);
+  const trackArrowKeys = useArrowKeyMoves(commitNodePositions);
   const onNodesChange = useCallback(
-    (changes: NodeChange<FigureFlowNode>[]) => {
+    (reported: NodeChange<FigureFlowNode>[]) => {
+      const { changes, byKeys } = trackArrowKeys(reported);
       setFlowNodes((current) => applyNodeChanges(changes, current));
       const chosen = changes.filter((change) => change.type === "select");
       if (chosen.length) shownRef.current = applyNodeChanges(chosen, shownRef.current);
-      // `dragging` is false for a move with the keys, and at the end of a drag: there for every
-      // card of the selection, while onNodeDragStop names only the one under the pointer.
-      const settled = new Map<string, Position>();
-      for (const change of changes) {
-        if (change.type === "position" && change.dragging === false && change.position)
-          settled.set(change.id, change.position);
-      }
-      if (heldArrows.current.size === 0) {
-        commitNodePositions(settled);
-        // A second finger on the board ends a drag here alone, without onNodeDragStop.
-        if (settled.size > 0) settleDragRef.current(settled.size);
-      } else for (const [id, position] of settled) movedMeanwhile.current.set(id, position);
+      if (byKeys) return;
+      commitNodePositions(settledPlaces(changes));
+      // A second finger on the board ends a drag here alone, without onNodeDragStop. One that
+      // moved no card yet has taken the ring all the same, so every reported end counts.
+      const ended = settledPlaces(reported).size;
+      if (ended > 0) settleDragRef.current(ended);
     },
-    [commitNodePositions],
+    [commitNodePositions, trackArrowKeys],
   );
   const alignAllNodes = useCallback(() => {
     const current = latestStateRef.current;

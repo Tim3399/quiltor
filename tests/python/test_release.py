@@ -2163,6 +2163,11 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "      - name: Product smoke specs\n",
                 "      - name: Product smoke specs\n        continue-on-error: true\n",
             ),
+            (
+                "left out on one system",
+                "      - name: Product smoke specs\n",
+                "      - name: Product smoke specs\n        if: runner.os == 'macOS'\n",
+            ),
         )
         for name, original, replacement in mutations:
             with self.subTest(name=name):

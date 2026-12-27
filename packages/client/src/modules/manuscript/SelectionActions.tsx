@@ -27,7 +27,7 @@ export function SelectionActions({
   onCopy,
   onOpenWritingTool,
 }: SelectionActionsProps) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const anchorRef = useRef<HTMLButtonElement>(null);
 
   return (
@@ -61,7 +61,7 @@ export function SelectionActions({
           {
             id: "cut",
             label: t("cut"),
-            shortcut: shortcut("X", locale),
+            shortcut: shortcut("X", t),
             run: () => {
               if (liveSelection) {
                 const { from, to, text } = liveSelection;
@@ -74,7 +74,7 @@ export function SelectionActions({
           {
             id: "copy",
             label: t("copy"),
-            shortcut: shortcut("C", locale),
+            shortcut: shortcut("C", t),
             run: () => {
               if (liveSelection) void onCopy(liveSelection.text);
             },
@@ -82,7 +82,7 @@ export function SelectionActions({
           {
             id: "bold",
             label: t("formatBold"),
-            shortcut: shortcut("B", locale),
+            shortcut: shortcut("B", t),
             separatorBefore: true,
             run: () => {
               if (liveSelection) editorRef.current?.toggleMark("bold", liveSelection);
@@ -91,7 +91,7 @@ export function SelectionActions({
           {
             id: "italic",
             label: t("formatItalic"),
-            shortcut: shortcut("I", locale),
+            shortcut: shortcut("I", t),
             run: () => {
               if (liveSelection) editorRef.current?.toggleMark("italic", liveSelection);
             },

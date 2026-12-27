@@ -508,7 +508,7 @@ test("A failed part leaves the rest and a note on what is missing", async ({ pag
     // server prepares each ticket in ~1.2 s on a busy Windows runner (D-CI-0a48-3).
     await expect(note).toContainText("Nicht alles wurde gelesen.", { timeout: 20_000 });
     await expect(note.getByRole("listitem")).toHaveText([line]);
-    await expect(note).toContainText("für dieses Kapitel noch einmal.");
+    await expect(note).toContainText("„Weiter ab Teil 2“ behält, was davor gelesen wurde.");
     await expect(
       drawer.getByText("2 Vorschläge vorbereitet, aber nicht alles wurde gelesen."),
     ).toBeVisible();

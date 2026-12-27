@@ -117,6 +117,7 @@ function Grammar() {
         manuscript={manuscript}
         status={status(true)}
         issues={[]}
+        checked
         selectedIssue={null}
         phase="idle"
         onCheck={() => {}}

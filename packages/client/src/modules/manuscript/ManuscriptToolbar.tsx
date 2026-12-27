@@ -91,7 +91,7 @@ export function ManuscriptToolbar({
   onOpenWritingGoals,
   onOpenReplace,
 }: ManuscriptToolbarProps) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   // Seven touch buttons fit down to 360 px; below that undo and redo move into the menu.
   const historyInMenu = useMediaMatch("(max-width: 359px)");
 
@@ -235,7 +235,7 @@ export function ManuscriptToolbar({
               <MenuItem
                 icon={<Replace />}
                 label={t("searchAndReplace")}
-                shortcut={replaceShortcut(locale)}
+                shortcut={replaceShortcut(t)}
                 // Where the bar could not be seen.
                 disabled={!current || preview || historyOpen}
                 onSelect={onOpenReplace}

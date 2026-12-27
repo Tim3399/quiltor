@@ -1,9 +1,9 @@
 """Compare two texts by words or by lines, with a fixed limit on the work and on memory (T-692).
 
-`difflib` looks at every pair of equal tokens again and again, so its time grows with the square
-of a text and more. Every search here is paid from an `Effort`. What is too much for `difflib` is
-searched for the fewest changes instead: that costs little when the texts differ in few places,
-however long they are and however far apart the places. It never marks more than `difflib` does.
+Every comparison is a search for the fewest changes. It costs little when the texts differ in few
+places, however long they are and however far apart the places. Every search is paid from an
+`Effort`, and every file has its share, so no file takes the steps of the others. What stays too
+much is shown as changed as a whole, and `rough` says so.
 """
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import difflib
 import re
 import sys
 from array import array
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any
 
 # Runs of non-space, single newlines, and runs of blanks kept separate, so rewrapping a paragraph
@@ -21,20 +21,16 @@ _TOKEN_RE = re.compile(r"\S+|\n|[^\S\n]+")
 _LINE_ENDS = "\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029"  # where str.splitlines cuts
 _Opcode = tuple[str, int, int, int, int]
 
-#: What all files of one comparison may cost. A step is one pair of equal tokens, about 0.1 µs.
+#: What all files of one comparison may cost: one step for each token that is looked at, about
+#: 0.3 µs, and each that led to a change is kept with four bytes. One search by words takes at
+#: most half of its steps, so both find about 4,400 changes in one file.
 WORD_STEPS = 20_000_000
-LINE_STEPS = 20_000_000
-#: What `difflib` may take of it for one search before the fewest changes are searched.
-SEARCH_STEPS = 10_000_000
-#: More changes than this between two texts are not searched one by one: what was found on the
-#: way to them is kept, and that grows with their square.
-CHANGES = 4000
+LINE_STEPS = 10_000_000
 #: Together these keep one comparison below 200 MB. Two versions of a chapter of 8 MiB fit,
 #: unless their words or lines are a few letters long or the text needs four bytes a letter.
 TEXT_BYTES = 36 * 1024 * 1024
 TOKENS = 6_000_000
 DIFFERENT_TOKENS = 200_000
-SEARCH_TOKENS = 1_000_000
 LINES = 200_000
 
 
@@ -54,27 +50,9 @@ class Effort:
             self._whole.spend(steps)
         self.left -= steps
 
-
-class _Paid(difflib.SequenceMatcher):
-    """Pays for each search from the most it can look at."""
-
-    def __init__(
-        self, old: Sequence[Any], new: Sequence[Any], effort: Effort, *, autojunk: bool
-    ) -> None:
-        super().__init__(None, old, new, autojunk)
-        self._effort = effort
-        # Where each token of `new` stands; documented in difflib, missing from the type stubs.
-        places: dict[Any, list[int]] = self.b2j  # pyright: ignore[reportAttributeAccessIssue]
-        self._cost = array("q", [0])
-        for token in old:
-            self._cost.append(self._cost[-1] + 1 + len(places.get(token, ())))
-
-    def find_longest_match(
-        self, alo: int = 0, ahi: int | None = None, blo: int = 0, bhi: int | None = None
-    ) -> difflib.Match:
-        end = len(self._cost) - 1 if ahi is None else ahi
-        self._effort.spend(self._cost[end] - self._cost[alo])
-        return super().find_longest_match(alo, ahi, blo, bhi)
+    def share(self, parts: int) -> Effort:
+        """One of `parts` equal shares of what is left; what it does not use stays here."""
+        return Effort(self.left // max(1, parts), self)
 
 
 class _Known(difflib.SequenceMatcher):
@@ -88,9 +66,7 @@ class _Known(difflib.SequenceMatcher):
         return self._known
 
 
-def _opcodes(
-    old: Sequence[Any], new: Sequence[Any], steps: Effort, *, autojunk: bool = False
-) -> list[_Opcode]:
+def _opcodes(old: Sequence[Any], new: Sequence[Any], steps: Effort) -> list[_Opcode]:
     """How `old` becomes `new`; only what lies between their equal ends is searched."""
     shorter = min(len(old), len(new))
     head = 0
@@ -103,73 +79,55 @@ def _opcodes(
     found: list[_Opcode] = []
     _add(found, "equal", 0, head, 0, head)
     if head < old_end and head < new_end:
-        middle = old[head:old_end], new[head:new_end]
-        for tag, i1, i2, j1, j2 in _searched(*middle, steps, autojunk):
-            _add(found, tag, head + i1, head + i2, head + j1, head + j2)
+        _add_all(found, _fewest_changes(old[head:old_end], new[head:new_end], steps), head, head)
     else:
         _add(found, "delete" if head < old_end else "insert", head, old_end, head, new_end)
     _add(found, "equal", old_end, len(old), new_end, len(new))
     return found
 
 
-def _searched(
-    old: Sequence[Any], new: Sequence[Any], steps: Effort, autojunk: bool
-) -> Sequence[_Opcode]:
-    if len(old) + len(new) <= SEARCH_TOKENS:
-        found = _as_difflib(old, new, Effort(SEARCH_STEPS, steps), autojunk)
-        if found is not None:
-            return found
-    return _fewest_changes(old, new, steps)
-
-
-def _as_difflib(
-    old: Sequence[Any], new: Sequence[Any], effort: Effort, autojunk: bool
-) -> Sequence[_Opcode] | None:
-    try:
-        return _Paid(old, new, effort, autojunk=autojunk).get_opcodes()
-    except TooMuchWork:
-        return None
-
-
 def _fewest_changes(old: Sequence[Any], new: Sequence[Any], steps: Effort) -> list[_Opcode]:
     """The shortest way from `old` to `new` that adds and removes single tokens (the
-    difference algorithm of Eugene Myers, 1986). `reach[k]` is how far in `old` the ways with `changes`
-    changes come that have removed k tokens more than they added."""
+    difference algorithm of Eugene Myers, 1986). A way that has removed k tokens more than it
+    added is on diagonal k. `reach` is how far in `old` the ways with one change less come, on
+    the diagonals -changes + 1, -changes + 3, ..."""
     n, m = len(old), len(new)
-    reach = {1: 0}
-    rounds: list[array[int]] = []  # of each round, `reach` for -changes, -changes + 2, ...
-    for changes in range(min(n + m, CHANGES) + 1):
-        left = steps.left
-        for k in range(-changes, changes + 1, 2):
-            if k == -changes or (k != changes and reach[k - 1] < reach[k + 1]):
-                x = reach[k + 1]
-            else:
-                x = reach[k - 1] + 1
-            start = x
-            while x < n and x - k < m and old[x] == new[x - k]:
-                x += 1
-            reach[k] = x
-            left -= x - start + 1
-            if left < 0:
-                raise TooMuchWork
-            if x >= n and x - k >= m:
-                return _way_back(rounds, n, m)
-        steps.spend(steps.left - left)
-        rounds.append(array("i", [reach[k] for k in range(-changes, changes + 1, 2)]))
-    raise TooMuchWork
+    reach = [0]
+    rounds: list[array[int]] = []
+    for changes in range(n + m + 1):
+        steps.spend(changes + 1)
+        walked, most = 0, steps.left
+        further: list[int] = []
+        try:
+            for at in range(changes + 1):
+                if at == 0 or (at != changes and reach[at - 1] < reach[at]):
+                    x = reach[at]  # by adding a token
+                else:
+                    x = reach[at - 1] + 1  # by removing one
+                start, k = x, 2 * at - changes
+                while x < n and x - k < m and old[x] == new[x - k]:
+                    x += 1
+                walked += x - start
+                if x >= n and x - k >= m:
+                    return _way_back(rounds, n, m)
+                if walked > most:
+                    raise TooMuchWork
+                further.append(x)
+        finally:
+            steps.spend(min(walked, most))
+        rounds.append(array("i", further))
+        reach = further
+    raise AssertionError("removing and adding every token is always a way")
 
 
 def _way_back(rounds: list[array[int]], n: int, m: int) -> list[_Opcode]:
     x, y = n, m
     back: list[_Opcode] = []
     for changes in range(len(rounds), 0, -1):
-        k, before = x - y, rounds[changes - 1]
-
-        def reached(k: int, before: array[int] = before, changes: int = changes) -> int:
-            return before[(k + changes - 1) // 2]
-
-        added = k == -changes or (k != changes and reached(k - 1) < reached(k + 1))
-        i = reached(k + 1) if added else reached(k - 1)
+        k, reach = x - y, rounds[changes - 1]
+        at = (k + changes) // 2
+        added = at == 0 or (at != changes and reach[at - 1] < reach[at])
+        i = reach[at] if added else reach[at - 1]
         j = i - (k + 1 if added else k - 1)
         after_i, after_j = (i, j + 1) if added else (i + 1, j)
         back.append(("equal", after_i, x, after_j, y))
@@ -192,39 +150,126 @@ def _add(found: list[_Opcode], tag: str, i1: int, i2: int, j1: int, j2: int) -> 
     found.append((tag, i1, i2, j1, j2))
 
 
+def _add_all(found: list[_Opcode], more: Iterable[_Opcode], i: int, j: int) -> None:
+    """Add the opcodes of a part that begins at `i` and `j`."""
+    for tag, i1, i2, j1, j2 in more:
+        _add(found, tag, i + i1, i + i2, j + j1, j + j2)
+
+
+def _line_by_line(
+    old: array[int], new: array[int], line_end: int, steps: Effort
+) -> tuple[list[_Opcode], bool]:
+    """How the words of `old` become those of `new` when they differ in too many places to be
+    searched as one: the lines first, then the words of the lines that changed. Also whether
+    words that did not change may stand there as changed."""
+    all_changed: list[_Opcode] = [("replace", 0, len(old), 0, len(new))]
+    lines = _within(_lines, old, new, line_end)
+    if lines is None:
+        return all_changed, True
+    old_lines, old_at, new_lines, new_at = lines
+    blocks = _within(_opcodes, old_lines, new_lines, steps.share(2))
+    if blocks is None or len(blocks) == 1:  # one block is what was searched already
+        return all_changed, True
+    found: list[_Opcode] = []
+    rough = False
+    to_search = sum(tag == "replace" for tag, *_ in blocks)
+    for tag, i1, i2, j1, j2 in blocks:
+        i1, i2, j1, j2 = old_at[i1], old_at[i2], new_at[j1], new_at[j2]
+        words: list[_Opcode] = [(tag, 0, i2 - i1, 0, j2 - j1)]
+        if tag == "replace":
+            searched = _within(_opcodes, old[i1:i2], new[j1:j2], steps.share(to_search))
+            to_search -= 1
+            rough = rough or searched is None
+            words = searched or words
+        _add_all(found, words, i1, j1)
+    return found, rough
+
+
+def _within[**P, T](search: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T | None:
+    """What `search` finds, or None. Whatever comes next runs outside an `except`, which would
+    keep everything the given up search had in memory."""
+    try:
+        return search(*args, **kwargs)
+    except TooMuchWork:
+        return None
+
+
+def _lines(
+    old: array[int], new: array[int], line_end: int
+) -> tuple[array[int], array[int], array[int], array[int]]:
+    """The lines of `old`, each as a number, and where they begin; then those of `new`."""
+    known: dict[bytes, int] = {}
+    room = Effort(LINES)
+    found: list[array[int]] = []
+    for words in (old, new):
+        room.spend(words.count(line_end) + 1)
+        lines, at = array("i"), array("i", [0])
+        while at[-1] < len(words):
+            try:
+                end = words.index(line_end, at[-1]) + 1
+            except ValueError:
+                end = len(words)
+            lines.append(known.setdefault(words[at[-1] : end].tobytes(), len(known)))
+            at.append(end)
+        found += [lines, at]
+    old_lines, old_at, new_lines, new_at = found
+    return old_lines, old_at, new_lines, new_at
+
+
 def _size(old: str, new: str) -> int:
     return sys.getsizeof(old) + sys.getsizeof(new)
 
 
-class WordComparison:
-    """The files of one comparison, by words. `TooMuchWork` asks for lines instead."""
+class _Shares:
+    """The steps of one comparison, shared among its files."""
 
-    def __init__(self) -> None:
-        self._steps = Effort(WORD_STEPS)
+    def __init__(self, steps: int, files: int) -> None:
+        self._steps = Effort(steps)
+        self._files = files
+
+    def next(self) -> Effort:
+        share = self._steps.share(self._files)
+        self._files -= 1
+        return share
+
+
+class WordComparison:
+    """The files of one comparison, by words. `TooMuchWork`: the texts are too long for that."""
+
+    def __init__(self, files: int = 1) -> None:
+        self._shares = _Shares(WORD_STEPS, files)
         self._bytes = Effort(TEXT_BYTES)
         self._tokens = Effort(TOKENS)
+        #: Whether words that did not change may stand there as changed.
+        self.rough = False
 
-    def __call__(self, _path: str, old: str, new: str) -> list[str]:
-        """The changed lines with removals as [-this-] and additions as {+that+}, inline.
-        The versions panel parses exactly these markers (markWords() in
-        packages/client/src/modules/history), so the shape is a contract."""
+    def __call__(self, _path: str, old: str, new: str) -> str:
+        """The changed lines with removals as [-this-] and additions as {+that+}, inline; a line
+        end that was removed or added is a ¶ at the end of its mark. One line stands around the
+        changes, and @@ heads each group. The versions panel parses exactly this
+        (packages/client/src/modules/history), so the shape is a contract."""
         self._bytes.spend(_size(old, new))
         head, tail = _equal_lines(old, new)
-        old_end, new_end = len(old) - tail, len(new) - tail
         known: dict[str, int] = {}
-        old_words, old_at = self._cut(old, head, old_end, known)
-        new_words, new_at = self._cut(new, head, new_end, known)
+        old_words, old_at = self._cut(old, head, len(old) - tail, known)
+        new_words, new_at = self._cut(new, head, len(new) - tail, known)
+        line_end = known.get("\n", -1)
         del known
+        steps = self._shares.next()
+        opcodes = _within(_opcodes, old_words, new_words, steps.share(2))
+        if opcodes is None:
+            opcodes, rough = _line_by_line(old_words, new_words, line_end, steps)
+            self.rough = self.rough or rough
         shown = _Shown()
-        shown.equal(new, 0, head)
-        for tag, i1, i2, j1, j2 in _opcodes(old_words, new_words, self._steps):
-            if tag == "equal":
-                shown.equal(new, new_at[j1], new_at[j2])
-                continue
-            shown.changed(old[old_at[i1] : old_at[i2]], "[-", "-]")
-            shown.changed(new[new_at[j1] : new_at[j2]], "{+", "+}")
-        shown.equal(new, new_end, len(new))
-        return shown.hunks()
+        at = 0
+        for tag, i1, i2, j1, j2 in opcodes:
+            if tag != "equal":
+                shown.equal(new[at : new_at[j1]])
+                shown.changed(old[old_at[i1] : old_at[i2]], "[-", "-]")
+                shown.changed(new[new_at[j1] : new_at[j2]], "{+", "+}")
+                at = new_at[j2]
+        shown.rest(new[at:])
+        return "".join(shown.pieces)
 
     def _cut(
         self, text: str, start: int, end: int, known: dict[str, int]
@@ -266,90 +311,77 @@ def _equal_until(length: int, equal: Callable[[int, int], bool]) -> int:
 
 
 class _Shown:
-    """The lines of a text that changed, and those around them."""
+    """The lines of a text that changed, and one line around them. Every line carries its own
+    end, and another one parts it from the next."""
 
     def __init__(self) -> None:
-        self._number = 0  # of the line being written
-        self._line: list[str] = []
-        self._marked = False
-        self._lines: list[tuple[int, bool, str]] = []
+        #: What is shown; put together, it is the answer.
+        self.pieces: list[str] = []
+        self._line_begins = False  # after the last change, not within its line
 
-    def equal(self, text: str, start: int, end: int) -> None:
-        # Of many equal lines only the first two and the last two can stand beside a change.
-        first = start
-        for _ in range(2):
-            first = text.find("\n", first, end) + 1
-            if not first:
-                self._write(text[start:end])
+    def equal(self, text: str) -> None:
+        """What did not change, before a change."""
+        before = text.rfind("\n", 0, max(0, text.rfind("\n"))) + 1
+        if self.pieces:
+            after = self._line_after(text)
+            if after >= before:
+                self._write(text)
                 return
-        last = text.rfind("\n", first, end)
-        last = text.rfind("\n", first, last) + 1 if last >= 0 else 0
-        if not last:
-            self._write(text[start:end])
-            return
-        self._write(text[start:first])
-        self._number += text.count("\n", first, last)
-        self._write(text[last:end])
+            self._write(text[:after])
+        self.pieces.append("@@\n")
+        self._write(text[before:])
 
     def changed(self, text: str, start: str, end: str) -> None:
-        if text:
-            self._write(text, start, end)
+        if not text:
+            return
+        # A mark must not go over a line end: the panel reads line by line.
+        self._line_begins = text.endswith("\n")
+        marked = text.replace("\n", f"¶{end}\n\n{start}")
+        self.pieces += [start, marked[: -len(start)]] if self._line_begins else [start, marked, end]
 
-    def _write(self, text: str, start: str = "", end: str = "") -> None:
-        # A mark must not go over a line break: the panel reads line by line.
-        parts = text.split("\n")
-        for number, part in enumerate(parts, 1):
-            if start and (part or number < len(parts)):
-                self._marked = True
-            self._line.append(f"{start}{part}{end}" if part else "")
-            if number < len(parts):
-                self._end_line("\n")
+    def rest(self, text: str) -> None:
+        """What did not change, after the last change."""
+        after = self._line_after(text)
+        if after < len(text):
+            self._write(text[: after - 1])
+            self.pieces.append("\n")
+        else:
+            self._write(text)
 
-    def _end_line(self, ending: str = "") -> None:
-        self._lines.append((self._number, self._marked, "".join(self._line) + ending))
-        self._number += 1
-        self._line = []
-        self._marked = False
+    def _line_after(self, text: str) -> int:
+        """Where the line after the last change ends."""
+        at = 0
+        for _ in range(1 if self._line_begins else 2):
+            at = text.find("\n", at) + 1
+            if not at:
+                return len(text)
+        return at
 
-    def hunks(self) -> list[str]:
-        """The changed lines with one line around each, in groups headed by @@, as the versions
-        panel's parser knows them from unified diffs."""
-        self._end_line()
-        marked = {number for number, changed, _ in self._lines if changed}
-        out: list[str] = []
-        previous = None
-        for number, _, line in self._lines:
-            if marked.isdisjoint((number - 1, number, number + 1)):
-                continue
-            if previous is None or number != previous + 1:
-                out.append("@@")
-            out.append(line)
-            previous = number
-        return out
+    def _write(self, text: str) -> None:
+        self.pieces.append(text.replace("\n", "\n\n"))
 
 
 class LineComparison:
     """The files of one comparison, by lines. It always answers."""
 
-    def __init__(self) -> None:
-        self._steps = Effort(LINE_STEPS)
+    def __init__(self, files: int = 1) -> None:
+        self._shares = _Shares(LINE_STEPS, files)
         self._bytes = Effort(TEXT_BYTES)
         self._lines = Effort(LINES)
         #: Whether lines that did not change may stand there as changed.
         self.rough = False
 
-    def __call__(self, path: str, old: str, new: str) -> list[str]:
-        """The pieces of a unified diff."""
+    def __call__(self, path: str, old: str, new: str) -> str:
+        """A unified diff."""
         try:
             self._bytes.spend(_size(old, new))
             ends = sum(text.count(end) for text in (old, new) for end in _LINE_ENDS)
             self._lines.spend(ends + 2)
         except TooMuchWork:
-            return [f"Files a/{path} and b/{path} are too large to compare"]
+            return f"Files a/{path} and b/{path} are too large to compare"
         old_lines, new_lines = old.splitlines(), new.splitlines()
         try:
-            # Frequent lines, the empty ones above all, start no match, as in any unified diff.
-            opcodes = _opcodes(old_lines, new_lines, self._steps, autojunk=True)
+            opcodes = _opcodes(old_lines, new_lines, self._shares.next())
         except TooMuchWork:
             self.rough = True
             opcodes = [("replace", 0, len(old_lines), 0, len(new_lines))]
@@ -363,7 +395,7 @@ class LineComparison:
                     continue
                 out += ["-" + line for line in old_lines[i1:i2]]
                 out += ["+" + line for line in new_lines[j1:j2]]
-        return [f"--- a/{path}", f"+++ b/{path}", *out] if out else []
+        return "\n".join([f"--- a/{path}", f"+++ b/{path}", *out]) if out else ""
 
 
 def _range(start: int, stop: int) -> str:

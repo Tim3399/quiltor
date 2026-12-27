@@ -15,3 +15,4 @@ export * from "./measuredNodes";
 export * from "./minimapCornerFit";
 export * from "./minimapFit";
 export * from "./useArrangementLock";
+export * from "./useArrowKeyMoves";

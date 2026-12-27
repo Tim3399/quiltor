@@ -66,6 +66,16 @@ describe("a draft whose book layout is outside the contract", () => {
       { pageWidthMm: 70, marginInnerMm: 60, marginOuterMm: 40 },
       { pageWidthMm: 80, marginInnerMm: 30, marginOuterMm: 20 },
     ],
+    // Halved they would be 10.2, 20.1 and 19.7, which leave a hair under 30 mm.
+    [
+      { pageWidthMm: 80, marginInnerMm: 20.4, marginOuterMm: 40.2, gutterMm: 39.4 },
+      { pageWidthMm: 80, marginInnerMm: 10.2, marginOuterMm: 20, gutterMm: 19.7 },
+    ],
+    // Shares that do not divide are rounded down.
+    [
+      { pageWidthMm: 80, marginInnerMm: 25, marginOuterMm: 25, gutterMm: 25 },
+      { pageWidthMm: 80, marginInnerMm: 16.6, marginOuterMm: 16.6, gutterMm: 16.6 },
+    ],
   ])("%o is read as %o, with its text", (outside, inside) => {
     const value = draft(outside);
     expect(isDocumentV1("manuscript", value)).toBe(true);

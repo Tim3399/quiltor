@@ -89,7 +89,7 @@ export const tools = {
   tooLongForWords:
     "Für einen wortweisen Vergleich sind die Texte zu lang. Du siehst die Änderungen zeilenweise.",
   roughComparison:
-    "Die Texte unterscheiden sich an zu vielen Stellen für einen genauen Vergleich. Auch unveränderte Zeilen können als geändert erscheinen.",
+    "Die Texte unterscheiden sich an zu vielen Stellen für einen genauen Vergleich. Auch Unverändertes kann als geändert erscheinen.",
   tooLargeToCompare: "Geändert. Diese Version ist zu groß für einen Vergleich.",
   compareAgain: "Erneut versuchen",
   allFiles: "Alle Dateien",
@@ -113,6 +113,7 @@ export const tools = {
   database: "Datenbank",
   statWords: "+{added} / -{removed} Wörter",
   statLines: "+{added} / -{removed} Zeilen",
+  statBreaks: "+{added} / -{removed} Umbrüche",
   binaryChange: "Geändert, Inhalt wird hier nicht angezeigt.",
   restore: "Wiederherstellen",
   restoreBackup: "Sicherung wiederherstellen",

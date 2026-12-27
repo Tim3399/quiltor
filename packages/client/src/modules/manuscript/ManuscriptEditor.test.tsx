@@ -945,8 +945,11 @@ describe("ManuscriptEditor selection", () => {
     expect(matches).toHaveLength(2);
     expect(container.querySelector(".text-search-match.is-active")).toHaveTextContent("Welt");
 
-    handle.current?.reveal(11, 15);
+    handle.current?.reveal(11, 15, false);
     expect(editor.state.selection.main.empty).toBe(true);
     expect(editor.state.selection.main.head).toBe(11);
+    expect(editor.contentDOM).not.toHaveFocus();
+    handle.current?.reveal(11, 15);
+    expect(editor.contentDOM).toHaveFocus();
   });
 });

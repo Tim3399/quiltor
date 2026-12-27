@@ -55,6 +55,10 @@ export const writing = {
   styleIntro:
     "Sucht in diesem Kapitel nach langen Sätzen, Füllwörtern, Passiv, Wiederholungen und Phrasen.",
   styleNothingFound: "Keine Stilhinweise gefunden.",
+  styleCheckError: "Die Stilprüfung konnte nicht ausgeführt werden.",
+  styleServerUnavailable: "Die Stilprüfung antwortet gerade nicht. Versuche es gleich erneut.",
+  styleTooLong: "Das Kapitel ist für die Stilprüfung zu lang. Teile es in kleinere Kapitel auf.",
+  styleShowInText: "Im Text zeigen",
   styleOutdated: "Text oder Regeln haben sich seit der Prüfung geändert.",
   stylePreset: "Voreinstellung: {value}",
   styleOwnWord: "Eigene Wörter",

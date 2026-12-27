@@ -20,6 +20,13 @@ const ERROR_WORDS = {
   [REMOVE_SILENT]: "webllmRemoveSilent",
 } as const;
 
+/** What failed, with the browser's own message. */
+const FAILED_WORDS = {
+  load: "webllmError",
+  removal: "webllmRemoveError",
+  question: "webllmCheckError",
+} as const;
+
 function errorWords(message: string): (typeof ERROR_WORDS)[keyof typeof ERROR_WORDS] | undefined {
   return Object.hasOwn(ERROR_WORDS, message)
     ? ERROR_WORDS[message as keyof typeof ERROR_WORDS]
@@ -58,8 +65,6 @@ export function createWebllmPanel(store: ModelStore, guard: PanelGuard = NO_GUAR
     const percent = loaded > 0 && loaded < 100 ? loaded : undefined;
     const download = () => void store.download().catch(() => {});
     const failed = state.phase === "error" ? errorWords(state.message) : undefined;
-    const failure =
-      state.phase === "error" && state.removal ? "webllmRemoveError" : ("webllmError" as const);
     const remove = () => void store.remove();
     const removeButton = (
       <Button size="compact" appearance="secondary" icon={<Trash2 />} onClick={remove}>
@@ -150,7 +155,11 @@ export function createWebllmPanel(store: ModelStore, guard: PanelGuard = NO_GUAR
         )}
         {state.phase === "error" && (
           <>
-            <p>{failed ? t(failed) : t(failure, { error: state.message })}</p>
+            <p>
+              {failed
+                ? t(failed)
+                : t(FAILED_WORDS[state.failed ?? "load"], { error: state.message })}
+            </p>
             <div className="webllm-panel-actions">
               <Button size="compact" icon={<Download />} onClick={download}>
                 {t("webllmDownload")}

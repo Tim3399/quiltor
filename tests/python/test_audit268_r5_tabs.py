@@ -97,6 +97,7 @@ class TabHeaderThroughTheRouteTests(GrammarHarness):
         first_tab: str | None,
         second_tab: str | None,
         paths: tuple[str, str] = (GRAMMAR_CHECK, GRAMMAR_CHECK),
+        places: str = "2",
     ):
         """The first check is held inside LanguageTool while the second one runs."""
         alice = self.login("alice")
@@ -118,7 +119,7 @@ class TabHeaderThroughTheRouteTests(GrammarHarness):
             results.append((status, document, headers))
 
         with (
-            patch.dict("os.environ", {"QUILTOR_GRAMMAR_MAX_CONCURRENT": "2"}),
+            patch.dict("os.environ", {"QUILTOR_GRAMMAR_MAX_CONCURRENT": places}),
             patch.object(self.application.writing_assistance, "check", check),
             patch.object(self.application.writing_assistance, "check_style", check),
         ):
@@ -142,6 +143,24 @@ class TabHeaderThroughTheRouteTests(GrammarHarness):
                 (status, document, _), other = self._race("tab-a", "tab-a", (first, second))
                 self.assertEqual(other[0], 200, other[1])
                 self.assertEqual(status, 200, document)
+
+    def test_style_and_grammar_share_the_places_and_the_rate(self) -> None:
+        style = "/api/writing-assistance/style"
+        for first, second in ((GRAMMAR_CHECK, style), (style, GRAMMAR_CHECK)):
+            with self.subTest("places", first=first):
+                (status, _, _), other = self._race("tab-a", "tab-b", (first, second), places="1")
+                self.assertEqual(status, 200)
+                self.assertEqual(other[0], 429)
+                self.assertEqual(other[1]["error"]["code"], "writing_assistance.rate_limited")
+        bob = self.login("bob")
+        with (
+            patch.dict("os.environ", {"QUILTOR_GRAMMAR_MAX_PER_MINUTE": "2"}),
+            patch.object(self.application.writing_assistance, "check", lambda *_: OK_RESULT),
+            patch.object(self.application.writing_assistance, "check_style", lambda *_: OK_RESULT),
+        ):
+            paths = (GRAMMAR_CHECK, style, style, GRAMMAR_CHECK)
+            answers = [self._check(bob, "tab", path)[0] for path in paths]
+        self.assertEqual(answers, [200, 200, 429, 429])
 
     def test_the_older_style_run_of_one_tab_ends_as_superseded(self) -> None:
         style = "/api/writing-assistance/style"

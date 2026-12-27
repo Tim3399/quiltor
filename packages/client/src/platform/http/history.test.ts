@@ -4,7 +4,7 @@ import historyLog from "../../../../../contracts/fixtures/application-api/histor
 import restoreRequest from "../../../../../contracts/fixtures/application-api/history/restore-request.v1.json";
 import restoreResponse from "../../../../../contracts/fixtures/application-api/history/restore-response.v1.json";
 import { response } from "../../test/response";
-import { isComparisonBusy } from "../application";
+import { type HistoryGateway, isComparisonBusy } from "../application";
 import { createHistoryHttpGateway } from "./history";
 import { createHttpApplicationState } from "./request";
 
@@ -169,14 +169,30 @@ describe("history HTTP port", () => {
       expect(fetchMock).toHaveBeenCalledTimes(4);
     });
 
-    it("does not ask again for an answer nobody waits for any more", async () => {
+    it("asks the same world again, also where another one was opened meanwhile", async () => {
+      const answer = { ok: true, diff: "", newFiles: [], mode: "word" };
+      const fetchMock = vi.fn().mockResolvedValueOnce(busy()).mockResolvedValue(response(answer));
+      vi.stubGlobal("fetch", fetchMock);
+      const state = createHttpApplicationState();
+      state.activeWorldId = "first";
+      const result = createHistoryHttpGateway(state).diff();
+      state.activeWorldId = "second";
+      await vi.advanceTimersByTimeAsync(1000);
+      await expect(result).resolves.toEqual(answer);
+      const url = "/api/history/diff?ref=WORK&mode=word&all=0&world=first";
+      expect(fetchMock.mock.calls.map(([asked]) => asked)).toEqual([url, url]);
+    });
+
+    it.each<[string, (history: HistoryGateway, signal: AbortSignal) => Promise<unknown>]>([
+      ["comparison", (history, signal) => history.diff("HEAD", true, false, signal)],
+      ["chapter", (history, signal) => history.chapterComparison("HEAD", "c", signal)],
+      ["timeline", (history, signal) => history.chapterTimeline("c", { signal })],
+    ])("does not ask again for a %s nobody waits for any more", async (_name, ask) => {
       const fetchMock = vi.fn().mockImplementation(async () => busy());
       vi.stubGlobal("fetch", fetchMock);
       const controller = new AbortController();
       const history = createHistoryHttpGateway(createHttpApplicationState());
-      const result = expect(
-        history.chapterTimeline("c", { signal: controller.signal }),
-      ).rejects.toThrow();
+      const result = expect(ask(history, controller.signal)).rejects.toThrow();
       await vi.advanceTimersByTimeAsync(0);
       controller.abort();
       await vi.advanceTimersByTimeAsync(7000);

@@ -149,6 +149,26 @@ export async function placeCardCommand(page: Page, nodeId: string, name: string)
   return sheet.getByRole("button", { name, exact: true });
 }
 
+/**
+ * Opens a place's level from the places canvas. A card the first view draws as a circle has no
+ * commands yet, so the wheel steps in over the card itself: the canvas zooms about the pointer
+ * and the place stays under it. The zoom button zooms about the middle of the canvas and moves a
+ * place at the edge out of the view.
+ */
+export async function openPlaceLevel(page: Page, nodeId: string, name: string) {
+  await waitForMapViewport(page);
+  if ((page.viewportSize()?.width ?? 0) > 820) {
+    const node = page.locator(`.react-flow__node[data-id="${nodeId}"]`);
+    const open = node.getByRole("button", { name });
+    await node.hover();
+    for (let step = 0; step < 24 && !(await open.isVisible()); step += 1) {
+      await page.mouse.wheel(0, -120);
+      await waitForMapViewport(page);
+    }
+  }
+  await (await placeCardCommand(page, nodeId, name)).click();
+}
+
 export async function selectMapChild(page: Page) {
   const child = page.locator('.react-flow__node[data-id="x-graufurth"]');
   await child.click();

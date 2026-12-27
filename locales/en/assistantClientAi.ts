@@ -82,5 +82,6 @@ export const assistantClientAi = {
   webllmRemoveSilent:
     "The model could not be removed because the browser did not finish. Check the internet connection and try again. If that does not help, restart the browser.",
   webllmRemoveError: "The model could not be removed: {error}",
+  webllmCheckError: "Could not check whether the model is on this device: {error}",
   webllmError: "The model could not be loaded: {error}",
 };

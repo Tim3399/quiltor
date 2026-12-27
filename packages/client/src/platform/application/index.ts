@@ -66,6 +66,7 @@ export {
   BOOK_PDF_TIMEOUT_CODE,
   isComparisonBusy,
   NetworkFailure,
+  SAVE_INVALID_CODE,
   SAVE_TIMEOUT_CODE,
 } from "./errors";
 export type {

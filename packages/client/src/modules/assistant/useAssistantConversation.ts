@@ -314,13 +314,13 @@ export function useAssistantConversation({
             ]);
         const resume = asked && resumeOffered(asked) ? asked.resume : undefined;
         const chapterIds =
-          previous?.chapterIds ??
+          asked?.chapterIds ??
           resume?.chapterIds ??
           options?.chapterIds ??
           (forcedChapterIds.length ? [...forcedChapterIds] : undefined);
         const mode = asked?.mode ?? options?.mode ?? "chat";
         const runBatches =
-          previous?.runBatches ?? (mode === "world_extraction" || Boolean(options?.batch));
+          asked?.runBatches ?? (mode === "world_extraction" || Boolean(options?.batch));
         const progressId = runBatches ? (previous?.progressId ?? randomId()) : undefined;
         const batch =
           runBatches && progressId
