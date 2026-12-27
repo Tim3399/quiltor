@@ -24,7 +24,10 @@ export function ProjectExportDialog({
     try {
       await flush();
       const archive = await quiltorClient.application.projectTransfer.exportProject(worldId);
-      const result = await quiltorClient.platform.files.save("Quiltor-Projekt.quiltor", archive);
+      const result = await quiltorClient.platform.files.save(
+        `${t("fileProject")}.quiltor`,
+        archive,
+      );
       if (result.status === "saved") onClose();
       if (result.status === "failed") setError(result.error || t("projectExportFailed"));
     } catch (reason) {

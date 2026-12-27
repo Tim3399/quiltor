@@ -196,6 +196,34 @@ describe("TextWorkspace chapter binder", () => {
     expect(await screen.findByRole("dialog", { name: "Papierkorb" })).toBeVisible();
   });
 
+  it.each([
+    ["de", "Weitere Aktionen", "Manuskript als Markdown", "Quiltor-Manuskript-"],
+    ["en", "More actions", "Manuscript as Markdown", "Quiltor-Manuscript-"],
+  ])("names the markdown export in the interface language %s (T-299)", async (...row) => {
+    const [locale, more, action, name] = row;
+    localStorage.setItem(uiLocaleStorageKey, locale);
+    try {
+      const save = vi
+        .spyOn(quiltorClient.platform.files, "save")
+        .mockResolvedValue({ status: "saved" });
+      renderWorkspace({
+        manuscript,
+        figures,
+        onChange: vi.fn(),
+        focus: false,
+        onFocus: vi.fn(),
+        viewportMode: "wide",
+      });
+      fireEvent.click(screen.getByRole("button", { name: more }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+      await waitFor(() => expect(save).toHaveBeenCalledOnce());
+      expect(save.mock.calls[0][0]).toMatch(new RegExp(`^${name}[0-9-]{10}\\.md$`));
+      save.mockRestore();
+    } finally {
+      localStorage.removeItem(uiLocaleStorageKey);
+    }
+  });
+
   it("excludes set-aside chapters from the full markdown export", async () => {
     const save = vi
       .spyOn(quiltorClient.platform.files, "save")

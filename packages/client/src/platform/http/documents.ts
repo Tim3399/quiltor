@@ -21,9 +21,9 @@ import { decodeStoryboardsV1, encodeStoryboardsV1 } from "../contracts/v1/storyb
 import { decodeStoryWorldV1, encodeStoryWorldV1 } from "../contracts/v1/storyWorld";
 import { saveBlob } from "../fileSave";
 import type { PlatformGateway } from "../PlatformGateway";
+import { whileExporting } from "./askAgain";
 import { createDocumentTransport } from "./documentTransport";
 import { currentMessages } from "./locale";
-import { whileExporting } from "./askAgain";
 import {
   BOOK_PDF_PATH,
   fetchOrFail,
@@ -209,6 +209,19 @@ function decodeManuscriptExportPreview(
   };
 }
 
+/** The server names the file in its contract; the author gets it in the interface language. */
+function exportFileName(name: ManuscriptExportPreview["fileName"]): string {
+  const messages = currentMessages();
+  switch (name) {
+    case "Quiltor-Manuskript.docx":
+      return `${messages.fileManuscript}.docx`;
+    case "Quiltor-Normseite.docx":
+      return `${messages.fileStandardPage}.docx`;
+    case "Quiltor-Manuskript.epub":
+      return `${messages.fileManuscript}.epub`;
+  }
+}
+
 /**
  * How long a manuscript save may go without an answer before the client gives it up and asks the
  * server whether its text arrived, and how long that question may take (D-F-R2-5). The author is
@@ -295,7 +308,7 @@ export function createDocumentsHttpGateway(
   const saveBookPdf = (blob: Blob): Promise<void> =>
     saveBlob(
       platform,
-      `Quiltor-Buchfassung-${new Date().toISOString().slice(0, 10)}.pdf`,
+      `${currentMessages().fileBook}-${new Date().toISOString().slice(0, 10)}.pdf`,
       blob,
       currentMessages().exportFailed,
     );
@@ -348,7 +361,7 @@ export function createDocumentsHttpGateway(
     blob: Blob,
     fileName: ManuscriptExportPreview["fileName"],
   ): Promise<"saved" | "cancelled"> => {
-    const result = await platform.files.save(fileName, blob);
+    const result = await platform.files.save(exportFileName(fileName), blob);
     if (result.status === "saved" || result.status === "cancelled") return result.status;
     throw new Error(result.error || currentMessages().exportFailed);
   };

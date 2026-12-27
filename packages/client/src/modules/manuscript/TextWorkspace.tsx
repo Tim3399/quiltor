@@ -335,7 +335,7 @@ export function TextWorkspace({
     runExport(
       saveTextFile(
         quiltorClient.platform,
-        `Quiltor-Manuskript-${new Date().toISOString().slice(0, 10)}.md`,
+        `${t("fileManuscript")}-${new Date().toISOString().slice(0, 10)}.md`,
         bookChapters
           .map(
             (chapter) =>

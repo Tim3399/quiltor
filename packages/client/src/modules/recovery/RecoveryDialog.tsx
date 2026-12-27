@@ -146,7 +146,7 @@ export function RecoveryDialog({
             loadingLabel={t("recoveryDownloading")}
             onClick={() =>
               void run("manuscript", t("recoveryDownloadSucceeded"), () =>
-                download("Quiltor-Manuskript-Rettung.txt", text(), "text/plain;charset=utf-8"),
+                download(`${t("fileManuscriptRescue")}.txt`, text(), "text/plain;charset=utf-8"),
               )
             }
           >
@@ -161,7 +161,7 @@ export function RecoveryDialog({
             onClick={() =>
               void run("documents", t("recoveryDownloadSucceeded"), () =>
                 download(
-                  "Quiltor-Dokumente-Rettung.json",
+                  `${t("fileDocumentsRescue")}.json`,
                   recoveryJson(documents()),
                   "application/json;charset=utf-8",
                 ),
@@ -232,7 +232,7 @@ export function RecoveryDialog({
                     setPending("both");
                     setMessage(null);
                     void download(
-                      "Quiltor-Konflikt-Rettung.json",
+                      `${t("fileConflictRescue")}.json`,
                       conflictRecoveryJson(local, reviewed),
                       "application/json;charset=utf-8",
                     )

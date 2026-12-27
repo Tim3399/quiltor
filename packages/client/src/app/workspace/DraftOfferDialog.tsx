@@ -63,7 +63,7 @@ export function DraftOfferDialog({
   const time = new Date(draft.savedAt).toLocaleString(locale);
   const download = () => {
     setDownloadFailed(false);
-    downloadDraft(family, draft).catch(() => setDownloadFailed(true));
+    downloadDraft(family, draft, t).catch(() => setDownloadFailed(true));
   };
   const message = error || (downloadFailed ? t("recoveryExportFailed") : "");
   return (

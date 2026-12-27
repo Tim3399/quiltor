@@ -72,6 +72,9 @@ extend-exclude = [
 
 [default]
 extend-ignore-re = [
+  # The German words the interface check looks for in the client (tools/quality/german_literals.mjs).
+  '"(?:Anfang|Reise)\|[^"]*"',
+
   # The German half of the bilingual SECURITY.md, up to its English heading.
   "(?s)\n## Deutsch\n.*?\n## English\n",
   # Commit hashes quoted in documents ("13dbe50" reads as "dbe").

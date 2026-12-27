@@ -1,7 +1,13 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render as renderAlone, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DropdownMenu } from "../../patterns/DropdownMenu";
 import { MenuItem, MenuSubmenu } from "../Menu";
+import { OverlayLabels } from "../Sheet";
+
+const LABELS = { close: "Schließen", back: "Zurück" };
+const render = (ui: ReactNode) =>
+  renderAlone(<OverlayLabels.Provider value={LABELS}>{ui}</OverlayLabels.Provider>);
 
 beforeEach(() => {
   vi.stubGlobal("matchMedia", (query: string) => ({

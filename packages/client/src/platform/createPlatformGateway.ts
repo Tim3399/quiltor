@@ -1,3 +1,4 @@
+import { messageCatalog } from "../i18n/catalogs";
 import {
   browserClipboard,
   browserExternalNavigation,
@@ -24,6 +25,10 @@ const hostSession: SessionGateway = {
   },
 };
 
+// The language of the page and not `readUiLocale`: that one reads this gateway's preferences.
+const reservedName = (name: string) =>
+  messageCatalog(document.documentElement.lang).fileReservedName.replace("{name}", () => name);
+
 export function createPlatformGateway(overrides: Partial<PlatformGateway> = {}): PlatformGateway {
   const selectedFiles = overrides.files ?? hostFiles;
   return {
@@ -33,7 +38,7 @@ export function createPlatformGateway(overrides: Partial<PlatformGateway> = {}):
     session: hostSession,
     ...overrides,
     files: {
-      save: (name, content) => selectedFiles.save(safeFileName(name), content),
+      save: (name, content) => selectedFiles.save(safeFileName(name, reservedName), content),
     },
   };
 }
