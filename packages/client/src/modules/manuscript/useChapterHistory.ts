@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
-import { quiltorClient, type SnapshotChapterRecord } from "../../platform";
+import { isComparisonBusy, quiltorClient, type SnapshotChapterRecord } from "../../platform";
 import { diffVersion, type SnapshotInfo } from "../history";
 import type { Chapter } from "./model";
 
-export type ChapterHistoryState = "idle" | "loading" | "error";
+export type ChapterHistoryState = "idle" | "loading" | "error" | "busy";
 
 export function useChapterHistory(current: Chapter | undefined) {
   const currentId = current?.id;
@@ -15,6 +15,7 @@ export function useChapterHistory(current: Chapter | undefined) {
   const [comparisonKey, setComparisonKey] = useState("");
   const [loadedChapterId, setLoadedChapterId] = useState("");
   const [state, setState] = useState<ChapterHistoryState>("idle");
+  const [asked, setAsked] = useState(0);
   const requestedKey = selectedRef && currentId ? `${selectedRef}\u0000${currentId}` : "";
   const snapshotReady = Boolean(
     requestedKey && comparisonKey === requestedKey && selected?.available,
@@ -71,13 +72,15 @@ export function useChapterHistory(current: Chapter | undefined) {
     if (open && selectedRef && currentId !== undefined) setState("loading");
   }
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `asked` tries again after no place was free.
   useEffect(() => {
     if (!open || !selectedRef || currentId === undefined) return;
     let cancelled = false;
+    const controller = new AbortController();
     const requestKey = `${selectedRef}\u0000${currentId}`;
     const timeout = window.setTimeout(() => {
       void quiltorClient.application.history
-        .chapterComparison(selectedRef, currentId)
+        .chapterComparison(selectedRef, currentId, controller.signal)
         .then((result) => {
           if (cancelled) return;
           if (!result.selected.available) throw new Error("Selected snapshot is unavailable");
@@ -87,15 +90,21 @@ export function useChapterHistory(current: Chapter | undefined) {
           setLoadedChapterId(currentId);
           setState("idle");
         })
-        .catch(() => {
-          if (!cancelled) setState("error");
+        .catch((error) => {
+          if (!cancelled) setState(isComparisonBusy(error) ? "busy" : "error");
         });
     }, 400);
     return () => {
       cancelled = true;
+      controller.abort();
       window.clearTimeout(timeout);
     };
-  }, [open, selectedRef, currentId]);
+  }, [open, selectedRef, currentId, asked]);
+
+  const retry = () => {
+    setState("loading");
+    setAsked(asked + 1);
+  };
 
   const projection = useMemo(
     () =>
@@ -121,5 +130,6 @@ export function useChapterHistory(current: Chapter | undefined) {
     snapshotReady,
     projection,
     state,
+    retry,
   };
 }

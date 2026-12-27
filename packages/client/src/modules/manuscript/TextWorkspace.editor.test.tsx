@@ -231,7 +231,7 @@ describe("TextWorkspace editor, search and versions", () => {
     expect(onChange).not.toHaveBeenCalled();
     await waitFor(() => expect(historyApi.log).toHaveBeenCalled());
     await waitFor(() => expect(chapterComparison).toHaveBeenCalledTimes(1));
-    expect(chapterComparison).toHaveBeenCalledWith("new", "c1");
+    expect(chapterComparison).toHaveBeenCalledWith("new", "c1", expect.any(AbortSignal));
     await waitFor(() => expect(editor.state.doc.toString()).toBe("Der neue Weg."));
     expect(view.container.querySelector(".version-diff-added")).toHaveTextContent("neue");
     expect(view.container.querySelector(".version-diff-removed")).toHaveTextContent("alte");

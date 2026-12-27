@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
-import { quiltorClient, RestoreKeys } from "../../platform";
+import { ApplicationGatewayError, quiltorClient, RestoreKeys } from "../../platform";
 import { VersionsPanel } from "./VersionsPanel";
 
 const chapterDiff = [
@@ -100,6 +100,75 @@ describe("VersionsPanel", () => {
     expect(screen.queryByText(note)).not.toBeInTheDocument();
   });
 
+  it("says so when lines that did not change may stand there as changed (T-692)", async () => {
+    const { loadDiff } = renderDialog();
+    loadDiff.mockResolvedValue({
+      ok: true,
+      diff: chapterDiff,
+      newFiles: [],
+      mode: "line",
+      rough: true,
+    });
+    expect(
+      await screen.findByText(/Auch unveränderte Zeilen können als geändert erscheinen\.$/),
+    ).toBeVisible();
+  });
+
+  it("names a version that is too large to compare (T-692)", async () => {
+    const path = "manuscripts/01 - Anfang.md";
+    renderDialog({
+      diff: `diff --git a/${path} b/${path}\nFiles a/${path} and b/${path} are too large to compare`,
+    });
+    expect(
+      await screen.findByText("Geändert. Diese Version ist zu groß für einen Vergleich."),
+    ).toBeVisible();
+    expect(screen.queryByText(/^\+0/)).not.toBeInTheDocument();
+  });
+
+  it("shows and counts changed lines that begin like a file header (T-692)", async () => {
+    const { loadDiff } = renderDialog();
+    const lines = ["--- Ende", "+++ Anfang", "-index der Orte", "+Binary files", " index bleibt"];
+    loadDiff.mockResolvedValue({
+      ok: true,
+      diff: [...chapterDiff.split("\n").slice(0, 5), ...lines].join("\n"),
+      newFiles: [],
+      mode: "line",
+    });
+    expect(await screen.findByText("+2 / -2 Zeilen")).toBeVisible();
+    const shown = document.querySelectorAll(".diff-content > div");
+    expect([...shown].map((line) => line.textContent)).toEqual(lines.map((line) => line.trim()));
+  });
+
+  it("takes a dash at the start of a line for a removal only by line (T-692)", async () => {
+    const path = "manuscripts/01 - Anfang.md";
+    renderDialog({ diff: `diff --git a/${path} b/${path}\n@@\n- Ja?\n- {+Nein.+}` });
+    expect(await screen.findByText("+1 / -0 Wörter")).toBeVisible();
+    expect(document.querySelector(".diff-del")).toBeNull();
+  });
+
+  it("offers another try while no place for the comparison is free (T-692)", async () => {
+    const { loadDiff } = renderDialog({ diff: chapterDiff });
+    loadDiff.mockRejectedValueOnce(
+      new ApplicationGatewayError(
+        "Gerade laufen noch andere Vergleiche.",
+        "history.comparison_busy",
+      ),
+    );
+    expect(await screen.findByText("Gerade laufen noch andere Vergleiche.")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
+    expect(await screen.findByRole("button", { name: /Anfang/ })).toBeVisible();
+    expect(loadDiff).toHaveBeenCalledTimes(2);
+  });
+
+  it("gives up a comparison nobody waits for any more (T-692)", async () => {
+    const { loadDiff } = renderDialog({ diff: chapterDiff });
+    await screen.findByRole("button", { name: /Anfang/ });
+    const signal = loadDiff.mock.calls[0][3] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: "Wortweise" }));
+    expect(signal.aborted).toBe(true);
+  });
+
   it("selects history states and keeps comparison toggles semantic", async () => {
     const { loadDiff } = renderDialog();
     const states = screen.getByRole("navigation", { name: "Stände" });
@@ -115,21 +184,27 @@ describe("VersionsPanel", () => {
     fireEvent.click(commit);
     expect(commit).toHaveAttribute("aria-pressed", "true");
     expect(workingState).toHaveAttribute("aria-pressed", "false");
-    await waitFor(() => expect(loadDiff).toHaveBeenCalledWith("commit-1", true, false));
+    await waitFor(() =>
+      expect(loadDiff).toHaveBeenCalledWith("commit-1", true, false, expect.any(AbortSignal)),
+    );
 
     const wordMode = screen.getByRole("button", { name: "Wortweise" });
     expect(wordMode).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(wordMode);
     const lineMode = screen.getByRole("button", { name: "Zeilenweise" });
     expect(lineMode).toHaveAttribute("aria-pressed", "false");
-    await waitFor(() => expect(loadDiff).toHaveBeenCalledWith("commit-1", false, false));
+    await waitFor(() =>
+      expect(loadDiff).toHaveBeenCalledWith("commit-1", false, false, expect.any(AbortSignal)),
+    );
 
     const textOnly = screen.getByRole("button", { name: "Nur Text" });
     expect(textOnly).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(textOnly);
     const allFiles = screen.getByRole("button", { name: "Alle Dateien" });
     expect(allFiles).toHaveAttribute("aria-pressed", "true");
-    await waitFor(() => expect(loadDiff).toHaveBeenCalledWith("commit-1", false, true));
+    await waitFor(() =>
+      expect(loadDiff).toHaveBeenCalledWith("commit-1", false, true, expect.any(AbortSignal)),
+    );
   });
 
   it("expands and collapses a diff segment", async () => {
@@ -161,7 +236,9 @@ describe("VersionsPanel", () => {
       }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Wortweise" }));
-    await waitFor(() => expect(loadDiff).toHaveBeenLastCalledWith("WORK", false, false));
+    await waitFor(() =>
+      expect(loadDiff).toHaveBeenLastCalledWith("WORK", false, false, expect.any(AbortSignal)),
+    );
     expect(screen.queryByRole("button", { name: /Anfang/ })).not.toBeInTheDocument();
 
     await act(async () => finish({ ok: true, diff: chapterDiff, newFiles: [], mode: "line" }));
@@ -182,7 +259,9 @@ describe("VersionsPanel", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Wortweise" }));
     fireEvent.click(screen.getByRole("button", { name: "Zeilenweise" }));
-    await waitFor(() => expect(loadDiff).toHaveBeenLastCalledWith("WORK", true, false));
+    await waitFor(() =>
+      expect(loadDiff).toHaveBeenLastCalledWith("WORK", true, false, expect.any(AbortSignal)),
+    );
     expect(await screen.findByRole("button", { name: /Anfang/ })).toBeVisible();
 
     await act(async () => finish({ ok: true, diff: "", newFiles: [], mode: "line" }));
