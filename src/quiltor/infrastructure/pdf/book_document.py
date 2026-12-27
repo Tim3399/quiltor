@@ -74,8 +74,10 @@ def webkit_paper_points(paper_mm: tuple[float, float]) -> tuple[int, int]:
     and a height in the paper's proportion, cut to a whole pixel. Where that is a fraction less than
     the sheet, an empty page follows every sheet, as it did for A5 and A4 (T-619). So the width is
     rounded down, by less than a point (0.35 mm), and the height is the least that leaves room for
-    the sheet, up to about 1.5 mm more than it. Whole points, as GTK's PDF has no others and a
-    system that rounds the paper itself then has nothing left to round.
+    the sheet, which WebKit scales to that width. It is less than 0.7 mm off for the usual book
+    sizes, and up to 1.7 mm more or less than asked for a narrow and very tall paper. Whole
+    points, as GTK's PDF has no others and a system that rounds the paper itself then has nothing
+    left to round.
     """
     # Rounded first, as 152.4 mm are 432 points and not a trace less.
     width_px, height_px = (round(side * 96 / 25.4, 3) for side in paper_mm)

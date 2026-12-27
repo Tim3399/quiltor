@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import logging
 import os
 import platform
 import subprocess
@@ -16,6 +17,8 @@ from quiltor.infrastructure.platform.adapters.no_follow import DescriptorFolders
 from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, PosixRanges
 from quiltor.infrastructure.platform.constants import APP_NAME
 from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
+
+_LOG = logging.getLogger(__name__)
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = False
 WEB_VIEW_CAN_BE_MISSING = False
@@ -77,7 +80,9 @@ def take_page_messages(window: Any, take: Callable[[Any], None]) -> None:
 
     pywebview's own handler has no `try`, and an error in it, called by WebKit, ends the process.
     WebKit lets the handler of a name be replaced; pywebview sets its own while it builds the
-    window, on the main thread, and then waits for `before_show` before it loads a page.
+    window, on the main thread, and then waits for `before_show` before it loads a page. Where
+    that fails, the window opens all the same and the log says so: pywebview's own line goes to
+    a stderr the installed app does not have.
     """
 
     def replace() -> None:
@@ -92,7 +97,16 @@ def take_page_messages(window: Any, take: Callable[[Any], None]) -> None:
         controller.removeScriptMessageHandlerForName_("jsBridge")
         controller.addScriptMessageHandler_name_(handler, "jsBridge")  # and keeps it
 
-    window.events.before_show += replace
+    def replace_or_say_so() -> None:
+        try:
+            replace()
+        except Exception as error:  # noqa: BLE001 - whatever a changed pywebview or WebKit raises
+            _LOG.error(
+                "The handler of the page's messages could not be replaced (%s).",
+                type(error).__name__,
+            )
+
+    window.events.before_show += replace_or_say_so
 
 
 @functools.lru_cache(maxsize=1)
