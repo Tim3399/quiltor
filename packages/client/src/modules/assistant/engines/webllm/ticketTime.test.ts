@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGpuWatch, GPU_SILENT } from "./gpuReturn";
-import { createModelStore, LOAD_SILENCE_MS, LOAD_SILENT } from "./modelStore";
+import { createModelStore, DOWNLOAD_SILENCE_MS, LOAD_SILENCE_MS, LOAD_SILENT } from "./modelStore";
 import {
   ANSWER_NOT_DONE,
   createWebllmExecutor,
@@ -227,6 +227,27 @@ describe("a model load that never answers (F-576s6-1)", () => {
     // A sign of the load that was given up changes nothing any more.
     tell(0.5);
     expect(store.getState().phase).toBe("error");
+  });
+
+  it.each([
+    ["gave no sign at all", []],
+    ["stopped between two pieces", [0.1, 0.2]],
+  ])("ends a download that %s", async (_, pieces) => {
+    let tell: (progress: number) => void = () => {};
+    const { store } = executorOver((onProgress) => {
+      tell = (progress) => onProgress({ progress, text: "" });
+      return never();
+    }, false);
+    const loaded = watched(store.download());
+    for (const piece of pieces) {
+      await vi.advanceTimersByTimeAsync(DOWNLOAD_SILENCE_MS - 1);
+      tell(piece);
+    }
+    await vi.advanceTimersByTimeAsync(DOWNLOAD_SILENCE_MS - 1);
+    expect(loaded.answer).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(loaded.answer).toEqual(new Error(LOAD_SILENT));
+    expect(store.getState()).toEqual({ phase: "error", message: LOAD_SILENT });
   });
 
   it("ends the load's worker, so nothing goes on behind it", async () => {
