@@ -6,6 +6,7 @@ import type {
   RelayRequestV1,
   RelayResumed,
 } from "../../platform";
+import { sleep } from "../../shared/sleep";
 import type { ClientEngineExecutor, ClientEngineResult } from "./engines/types";
 
 const RETRY_MS = 1000;
@@ -55,21 +56,6 @@ function holdFor(
   if (request.engine.kind === "webllm") return 0;
   const left = request.limits.answerBySeconds * 1000 - elapsedMs - ANSWER_MARGIN_MS;
   return Math.min(errorHoldMs, left);
-}
-
-function wait(ms: number, signal: AbortSignal): Promise<void> {
-  // An abort that came first never fires its event again: without this the loop would sit out
-  // the whole pause after a poll that returned once the user had cancelled.
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = globalThis.setTimeout(done, ms);
-    function done() {
-      globalThis.clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    }
-    signal.addEventListener("abort", done, { once: true });
-  });
 }
 
 function utf8Bytes(text: string): number {
@@ -143,12 +129,12 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
       next = await relay.relayNext(jobId, runner, signal);
     } catch {
       if (signal.aborted) break;
-      await wait(retryMs, signal);
+      await sleep(retryMs, signal);
       continue;
     }
     if (next.kind === "idle") {
       const early = Math.min(idleFloorMs - (performance.now() - polledAt), idleFloorMs);
-      if (early > 0) await wait(early, signal);
+      if (early > 0) await sleep(early, signal);
       continue;
     }
     if (next.kind === "ended") return next.status === 401 ? "unauthorized" : "ended";
@@ -178,7 +164,7 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
       performance.now() - takenAt,
       options.errorHoldMs ?? ERROR_HOLD_MS,
     );
-    if (holdMs > 0) await wait(holdMs, signal);
+    if (holdMs > 0) await sleep(holdMs, signal);
     if (signal.aborted) break;
 
     let answered: Awaited<ReturnType<AssistantRelayGateway["relayAnswer"]>>;
@@ -188,7 +174,7 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
       // Lost on the way: the ticket runs into its deadline and the job decides what follows.
       onTicket?.(null);
       if (signal.aborted) break;
-      await wait(retryMs, signal);
+      await sleep(retryMs, signal);
       continue;
     }
     onTicket?.(null);
@@ -314,7 +300,7 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
             resumed = await relay.relayResume(jobId, runner, signal);
           } catch {
             // Lost on the way: the same start asks again, under the same name.
-            await wait(RETRY_MS, signal);
+            await sleep(RETRY_MS, signal);
             continue;
           }
           if (signal.aborted) break;

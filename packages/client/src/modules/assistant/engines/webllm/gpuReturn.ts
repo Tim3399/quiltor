@@ -1,3 +1,4 @@
+import { sleep } from "../../../../shared/sleep";
 import { within } from "../../boundedWait";
 import { gpuSeen } from "./gpuPage";
 import {
@@ -52,21 +53,9 @@ export function latestLoad(endsAt: number): number {
 const QUICK_POLL_MS = 3_000;
 const POLL_MS = 5_000;
 
-export function pause(ms: number, signal: AbortSignal): Promise<void> {
-  // An abort that is already past fires no event any more (T-411).
-  if (signal.aborted) return Promise.reject(signal.reason);
-  if (ms <= 0) return Promise.resolve();
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", stop);
-      resolve();
-    }, ms);
-    const stop = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", stop, { once: true });
-  });
+export async function pause(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) throw signal.reason;
+  if (ms > 0 && !(await sleep(ms, signal))) throw signal.reason;
 }
 
 /**

@@ -7,7 +7,7 @@ import {
   Select,
   Sheet,
   TextField,
-  useMediaMatch,
+  useCompactLayout,
 } from "../../../design";
 import type { Translate } from "../../../i18n";
 import { patchPresence } from "../figures/presence";
@@ -40,7 +40,7 @@ export function MomentStateWorkspace({
   const [mode, setMode] = useState<BoardMode>("changes");
   const [openSections, setOpenSections] = useState(() => new Set(["relationships"]));
   const [selectedLifeId, setSelectedLifeId] = useState<string | null>(null);
-  const compact = useMediaMatch("(max-width: 719px)");
+  const compact = useCompactLayout();
   // Changing the active moment closes its relationship inspector. Adjusted during render, so
   // the old moment's inspector is never painted next to the new moment.
   const [inspectedMomentId, setInspectedMomentId] = useState(moment.id);
