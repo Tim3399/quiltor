@@ -9,17 +9,28 @@ import { PlacesWorkspace } from "./PlacesWorkspace";
 // changes through onNodesChange, which applyNodeChanges applies to the list it is given.
 // PlacesWorkspace.test.tsx keeps its own lighter mock; this one only needs these paths.
 
-type MockNode = { id: string; position: { x: number; y: number }; selected?: boolean };
+type MockNode = {
+  id: string;
+  position: { x: number; y: number };
+  selected?: boolean;
+  measured?: { width: number; height: number };
+};
 type PositionChange = {
   type: "position";
   id: string;
   position?: { x: number; y: number };
   dragging?: boolean;
 };
+type SelectChange = { type: "select"; id: string; selected: boolean };
 type FlowProps = {
+  onInit: (instance: {
+    getZoom: () => number;
+    screenToFlowPosition: (point: { x: number; y: number }) => { x: number; y: number };
+    fitView: () => Promise<boolean>;
+  }) => void;
   nodes: MockNode[];
   onNodeDragStart: (event: MouseEvent, node: MockNode) => void;
-  onNodesChange: (changes: PositionChange[]) => void;
+  onNodesChange: (changes: (PositionChange | SelectChange)[]) => void;
   onNodeDragStop: (event: MouseEvent, node: MockNode, dragged?: MockNode[]) => void;
 };
 
@@ -154,19 +165,79 @@ describe("places that come to rest (T-698)", () => {
     ]);
   });
 
-  it("are stored for every place of a dragged selection", () => {
+  // React Flow names the place under the pointer, or the first one where the frame was dragged.
+  it.each([
+    ["one of them at its edge", "b", 135],
+    ["their common frame between them", "a", 115],
+  ])("are stored as they are drawn for a dragged selection, held by %s", (_, held, clientX) => {
     const onChange = vi.fn();
     render(content(places(["a", "b"]), onChange));
     act(() => {
-      // No position of the pointer: the place stands where it is drawn.
-      const event = { clientX: Number.NaN, clientY: Number.NaN } as MouseEvent;
-      const at = (id: string, x: number) => ({ id, position: { x, y: 0 } });
-      props().onNodeDragStop(event, at("a", 30), [at("a", 30), at("b", 130)]);
+      props().onInit({
+        getZoom: () => 1,
+        screenToFlowPosition: (point) => point,
+        fitView: async () => true,
+      });
+      const at = (id: string, x: number) => ({
+        id,
+        position: { x, y: 0 },
+        measured: { width: 80, height: 40 },
+      });
+      const dragged = [at("a", 30), at("b", 130)];
+      const node = dragged.find(({ id }) => id === held) ?? dragged[0];
+      props().onNodeDragStop({ clientX, clientY: 5 } as MouseEvent, node, dragged);
     });
     expect(onChange).toHaveBeenCalledOnce();
     expect(stored(onChange)).toEqual([
       ["a", 30, 0],
       ["b", 130, 0],
     ]);
+  });
+
+  it("are no change where a place comes back to where it was", () => {
+    const onChange = vi.fn();
+    render(content(places(["a", "b"]), onChange));
+    act(() => step("a", 40));
+    act(() => {
+      const event = { clientX: Number.NaN, clientY: Number.NaN } as MouseEvent;
+      const node = { id: "a", position: { x: 0, y: 0 } };
+      props().onNodeDragStop(event, node, [node]);
+    });
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId("node-a")).toHaveTextContent(/^0$/);
+  });
+
+  it("leave an opened-out map and a pin on it where they are under the arrow keys", () => {
+    const onChange = vi.fn();
+    const state = places(["map", "pin"]);
+    const [map, pin] = state.nodes;
+    const mapped: FigureState = {
+      ...state,
+      nodes: [
+        { ...map, mapImageId: "image", mapExpanded: true, mapWidth: 480, mapHeight: 480 },
+        { ...pin, parentPlaceId: "map", mapU: 0.5, mapV: 0.5, placeDisplay: "pin" },
+      ],
+    };
+    render(content(mapped, onChange));
+    const shown = (id: string) => {
+      const node = props().nodes.find((candidate) => candidate.id === id);
+      if (!node) throw new Error(`${id} is not drawn`);
+      return node;
+    };
+    for (const id of ["map", "pin"]) {
+      act(() => props().onNodesChange([{ type: "select", id, selected: true }]));
+      const before = shown(id);
+      act(() => {
+        fireEvent.keyDown(window, { key: "ArrowRight" });
+        step(id, before.position.x + 5);
+      });
+      // React Flow has moved its own copy: only a new node puts it back.
+      expect(shown(id)).not.toBe(before);
+      expect(shown(id)).toMatchObject({ position: before.position, selected: true });
+      act(() => void fireEvent.keyUp(window, { key: "ArrowRight" }));
+      act(() => props().onNodesChange([{ type: "select", id, selected: false }]));
+      expect(shown(id).selected).toBe(false);
+    }
+    expect(onChange).not.toHaveBeenCalled();
   });
 });

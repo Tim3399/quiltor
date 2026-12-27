@@ -477,6 +477,21 @@ export function usePlaceCanvas({
     ],
   );
 
+  // Opened-out maps and the places on them do not move with the arrow keys (T-698): a key's step is
+  // finer than the ruling a map is held to. React Flow has moved its own copy of them by the time
+  // it reports the step, so it gets new ones, which stand where the places are stored. A new copy
+  // forgets the selection, which is why that is kept here.
+  const [heldPlaces, setHeldPlaces] = useState<{ selected: ReadonlySet<string> }>({
+    selected: new Set(),
+  });
+  const heldNodes = useMemo(
+    () =>
+      [...maps, ...pins].map(
+        (node) => ({ ...node, selected: heldPlaces.selected.has(node.id) }) as PlaceFlowNode,
+      ),
+    [maps, pins, heldPlaces],
+  );
+
   const framedExpansion = useRef<typeof expandRequest>(undefined);
   useEffect(() => {
     if (!expandRequest || framedExpansion.current === expandRequest || !surface) return;
@@ -701,16 +716,23 @@ export function usePlaceCanvas({
         grid: snapToGrid ? GRID_SIZE : 0,
       });
 
+      const next = { ...dragged, ...patch };
+      const keys = Object.keys(patch) as (keyof typeof patch)[];
+      if (keys.every((key) => next[key] === dragged[key])) return current;
       return {
         ...current,
-        nodes: current.nodes.map((item) => (item.id === node.id ? { ...item, ...patch } : item)),
+        nodes: current.nodes.map((item) => (item.id === node.id ? next : item)),
       };
     },
     [levelId, snapToGrid],
   );
   const commitPlaces = useCallback(
     (next: FigureState, ids: string[]) => {
-      if (next === latestStateRef.current) return;
+      if (next === latestStateRef.current) {
+        // Back where it was: no change to save or to undo, but it may be drawn beside its place.
+        setFlowNodes((shown) => keepMovedCards(latestDerivedNodesRef.current, shown, new Set(ids)));
+        return;
+      }
       latestStateRef.current = next;
       onChange(next);
       window.requestAnimationFrame(() => updateNodeInternals(ids));
@@ -756,7 +778,13 @@ export function usePlaceCanvas({
 
   return {
     nodes: withMeasured(
-      [...(ground ? [ground] : []), ...maps, ...nodes, ...pins, ...measurePointNodes],
+      [
+        ...(ground ? [ground] : []),
+        ...heldNodes.slice(0, maps.length),
+        ...nodes,
+        ...heldNodes.slice(maps.length),
+        ...measurePointNodes,
+      ],
       measured,
     ).map((node) =>
       node.id === dragPreview?.id && "measuring" in node.data
@@ -869,7 +897,27 @@ export function usePlaceCanvas({
         const { x, y } = change.position;
         setLivePosition(change.dragging ? { id: change.id, x, y } : null);
       }
-      trackArrowKeys(acceptedChanges);
+      const isHeld = (id: string) => !current.some((node) => node.id === id);
+      trackArrowKeys(
+        acceptedChanges.filter((change) => change.type === "position" && !isHeld(change.id)),
+      );
+      if (
+        acceptedChanges.some(
+          (change) =>
+            (change.type === "select" ||
+              (change.type === "position" && change.dragging === false)) &&
+            isHeld(change.id),
+        )
+      )
+        setHeldPlaces(({ selected }) => {
+          const next = new Set(selected);
+          for (const change of acceptedChanges) {
+            if (change.type !== "select") continue;
+            if (change.selected && isHeld(change.id)) next.add(change.id);
+            else next.delete(change.id);
+          }
+          return { selected: next };
+        });
       setMeasured((known) => rememberMeasured(known, acceptedChanges));
       setFlowNodes((current) => applyNodeChanges(acceptedChanges, current));
     },
@@ -888,8 +936,13 @@ export function usePlaceCanvas({
         setFlowNodes(derivedNodes);
         return;
       }
-      // The pointer holds one card; the others of the selection stand where they are drawn.
-      let next = placeDropped(latestStateRef.current, node, pointer);
+      // One place alone is put under the pointer. Several keep their arrangement: they stay where
+      // they are drawn, whichever of them, or their common frame, the pointer holds.
+      let next = placeDropped(
+        latestStateRef.current,
+        node,
+        dragged.length > 1 ? undefined : pointer,
+      );
       const others = dragged.filter((other) => other.id !== node.id);
       for (const other of others) next = placeDropped(next, other);
       commitPlaces(

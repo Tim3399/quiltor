@@ -85,7 +85,7 @@ describe("useFigureCanvas", () => {
       const { result } = setup(onChange);
       act(() => {
         for (const x of [16, 32, 48]) {
-          fireEvent.keyDown(window, { key: "ArrowRight" });
+          fireEvent.keyDown(window, { key: "ArrowRight", repeat: x > 16 });
           result.current.onNodesChange([moves("a", x, 0)]);
         }
       });

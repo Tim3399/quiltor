@@ -25,7 +25,6 @@ import {
   graphConnectionKey,
   graphRelationshipEdgeTypes,
   isGraphDeleteShortcut,
-  keepMovedCards,
   positionGraphRelationshipEdgeLabels,
   settledPlaces,
   useArrangementLock,
@@ -88,6 +87,7 @@ import "./StoryboardWorkspace.css";
 const LIBRARY_COVERS_MAP_QUERY = "(max-width: 820px) and (max-height: 980px)";
 
 const NO_CARDS: ReadonlySet<string> = new Set();
+const only = (id: string): ReadonlySet<string> => new Set([id]);
 
 function libraryCoversMap(): boolean {
   return (
@@ -153,7 +153,9 @@ function StoryboardWorkspaceInner({
   );
   const [activeBoardId, setActiveBoardId] = useState(boards[0]?.id ?? DEFAULT_STORYBOARD_ID);
   const [boardTrail, setBoardTrail] = useState<string[]>([activeBoardId]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  // The cards React Flow shows as selected: it selects with Enter and with the selection frame
+  // too, and what it moves and what Delete removes has to be what the author sees (T-698).
+  const [selection, setSelection] = useState<ReadonlySet<string>>(NO_CARDS);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   // Closed at the start where it would hide the board, unless the board is empty (see
   // LIBRARY_COVERS_MAP_QUERY).
@@ -183,6 +185,11 @@ function StoryboardWorkspaceInner({
     () => state.nodes.filter((node) => node.boardId === currentBoardId),
     [currentBoardId, state.nodes],
   );
+  // The one selected card, which the commands act on; several cards can only be moved.
+  const selectedId = useMemo(() => {
+    const selected = activeNodes.filter((node) => selection.has(node.id));
+    return selected.length === 1 ? selected[0].id : null;
+  }, [activeNodes, selection]);
   const activeEdges = useMemo(
     () => state.edges.filter((edge) => edge.boardId === currentBoardId),
     [currentBoardId, state.edges],
@@ -214,7 +221,7 @@ function StoryboardWorkspaceInner({
     else if (libraryCoversMap()) setLibraryOpen(false);
   }, [currentBoardId]);
   const selectEdgeFromLabel = useCallback((edgeId: string) => {
-    setSelectedId(null);
+    setSelection(NO_CARDS);
     setSelectedEdgeId(edgeId);
   }, []);
   /*
@@ -342,7 +349,7 @@ function StoryboardWorkspaceInner({
     if (!latestStateRef.current.boards.some((board) => board.id === targetId)) return;
     setActiveBoardId(targetId);
     setBoardTrail((trail) => [...trail, targetId]);
-    setSelectedId(null);
+    setSelection(NO_CARDS);
   }, []);
 
   const openReference = useCallback(
@@ -374,7 +381,7 @@ function StoryboardWorkspaceInner({
           },
           storyboardCardKind(item, allCandidates),
         ),
-        selected: item.id === selectedId,
+        selected: selection.has(item.id),
       })),
     [
       activeNodes,
@@ -388,7 +395,7 @@ function StoryboardWorkspaceInner({
       openBoard,
       openReference,
       patchNode,
-      selectedId,
+      selection,
     ],
   );
 
@@ -404,18 +411,10 @@ function StoryboardWorkspaceInner({
   // those across keystrokes that arrive faster than it settles. Some fifty characters typed
   // quickly into a card threw "Maximum update depth exceeded", blanked the page and lost the
   // text before it was saved (D-T-177-F1).
-  const [movedByKeys, setMovedByKeys] = useState<{
-    ids: ReadonlySet<string>;
-    selectedId: string | null;
-  } | null>(null);
   const [mirroredNodes, setMirroredNodes] = useState<StoryboardFlowNode[] | null>(null);
   if (mirroredNodes !== derivedNodes) {
     setMirroredNodes(derivedNodes);
-    // Cards moved with the keys stay selected, until another one is selected in the workspace.
-    const moved = movedByKeys?.selectedId === selectedId ? movedByKeys.ids : NO_CARDS;
-    setFlowNodes((current) =>
-      keepMovedCards(keepMeasuredFlowNodes(derivedNodes, current), current, moved),
-    );
+    setFlowNodes((current) => keepMeasuredFlowNodes(derivedNodes, current));
   }
 
   // The default board: when the active one is gone (replaced state, deleted board), fall back
@@ -425,7 +424,7 @@ function StoryboardWorkspaceInner({
     const next = boards[0]?.id ?? DEFAULT_STORYBOARD_ID;
     setActiveBoardId(next);
     setBoardTrail([next]);
-    setSelectedId(null);
+    setSelection(NO_CARDS);
     setSelectedEdgeId(null);
   }
 
@@ -456,7 +455,7 @@ function StoryboardWorkspaceInner({
     if (board) {
       setActiveBoardId(board.id);
       setBoardTrail([board.id]);
-      setSelectedId(null);
+      setSelection(NO_CARDS);
       setSelectedEdgeId(null);
       window.setTimeout(() => {
         const instance = flow.current;
@@ -472,7 +471,7 @@ function StoryboardWorkspaceInner({
     if (activeBoardIdRef.current !== node.boardId) skipNextBoardFit.current = true;
     setActiveBoardId(node.boardId);
     setBoardTrail([node.boardId]);
-    setSelectedId(node.id);
+    setSelection(only(node.id));
     setSelectedEdgeId(null);
     window.setTimeout(
       () =>
@@ -520,7 +519,7 @@ function StoryboardWorkspaceInner({
         },
         { separateHistoryStep: true },
       );
-      if (created) setSelectedId((created as StoryboardNoteNode).id);
+      if (created) setSelection(only((created as StoryboardNoteNode).id));
       setSelectedEdgeId(null);
     },
     [changeFromLatest, currentBoardId, positionAtCanvasCenter],
@@ -547,7 +546,7 @@ function StoryboardWorkspaceInner({
           nodes: insertStoryboardNodeAtLayerFront(current.nodes, created),
         };
       });
-      setSelectedId(createdId);
+      setSelection(only(createdId));
       setSelectedEdgeId(null);
     },
     [changeFromLatest, currentBoardId, positionAtCanvasCenter],
@@ -581,7 +580,7 @@ function StoryboardWorkspaceInner({
         },
         { separateHistoryStep: true },
       );
-      setSelectedId(createdId);
+      setSelection(only(createdId));
       setSelectedEdgeId(null);
     },
     [changeFromLatest, currentBoardId, positionAtCanvasCenter],
@@ -628,13 +627,23 @@ function StoryboardWorkspaceInner({
       }),
     [changeFromLatest],
   );
-  const trackArrowKeys = useArrowKeyMoves((moved) => {
-    setMovedByKeys({ ids: new Set(moved.keys()), selectedId });
-    commitMoves(moved);
-  });
+  const trackArrowKeys = useArrowKeyMoves(commitMoves);
   const onNodesChange = useCallback(
     (changes: NodeChange<StoryboardFlowNode>[]) => {
       setFlowNodes((current) => applyNodeChanges(changes, current));
+      const picked = changes.filter((change) => change.type === "select");
+      if (picked.length > 0) {
+        const known = new Set(latestStateRef.current.nodes.map((node) => node.id));
+        setSelection((current) => {
+          const next = new Set([...current].filter((id) => known.has(id)));
+          for (const { id, selected } of picked) {
+            if (selected) next.add(id);
+            else next.delete(id);
+          }
+          return next;
+        });
+        if (picked.some((change) => change.selected)) setSelectedEdgeId(null);
+      }
       const moving = trackArrowKeys(changes);
       if (moving?.size) previewMoves(moving);
       else if (!moving) commitMoves(settledPlaces(changes));
@@ -660,7 +669,7 @@ function StoryboardWorkspaceInner({
       const board = created as StoryboardBoard;
       setActiveBoardId(board.id);
       setBoardTrail([board.id]);
-      setSelectedId(null);
+      setSelection(NO_CARDS);
       setSelectedEdgeId(null);
     },
     [changeFromLatest],
@@ -705,7 +714,7 @@ function StoryboardWorkspaceInner({
       },
       { separateHistoryStep: true },
     );
-    setSelectedId(null);
+    setSelection(NO_CARDS);
     setSelectedEdgeId(null);
   }, [changeFromLatest, selectedEdgeId, selectedId]);
 
@@ -851,7 +860,7 @@ function StoryboardWorkspaceInner({
         onSelectBoard={(id) => {
           setActiveBoardId(id);
           setBoardTrail([id]);
-          setSelectedId(null);
+          setSelection(NO_CARDS);
           setSelectedEdgeId(null);
         }}
         onRenameBoard={renameBoard}
@@ -897,7 +906,7 @@ function StoryboardWorkspaceInner({
               }}
               onNodesChange={onNodesChange}
               onNodeClick={(_, node) => {
-                setSelectedId(node.id);
+                setSelection(only(node.id));
                 setSelectedEdgeId(null);
               }}
               onNodeDoubleClick={(_, node) => {
@@ -905,11 +914,11 @@ function StoryboardWorkspaceInner({
                 if (node.data.item.kind === "storyboard") openBoard(node.data.item);
               }}
               onEdgeClick={(_, edge) => {
-                setSelectedId(null);
+                setSelection(NO_CARDS);
                 setSelectedEdgeId(edge.id);
               }}
               onPaneClick={() => {
-                setSelectedId(null);
+                setSelection(NO_CARDS);
                 setSelectedEdgeId(null);
               }}
               onNodeDrag={(_, node) => previewGroupMove(node.id, node.position)}
@@ -964,7 +973,7 @@ function StoryboardWorkspaceInner({
                         onClick={() => {
                           setActiveBoardId(board.id);
                           setBoardTrail((trail) => trail.slice(0, trailLength));
-                          setSelectedId(null);
+                          setSelection(NO_CARDS);
                           setSelectedEdgeId(null);
                         }}
                       >
