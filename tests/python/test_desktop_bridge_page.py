@@ -20,6 +20,7 @@ import importlib.util
 import json
 import os
 import re
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -168,6 +169,7 @@ class PywebviewDispatcherTests(unittest.TestCase):
         self.home = Path(folder.name)
         self.effects: list[tuple[str, tuple[Any, ...]]] = []
         self.answers: list[str] = []
+        self.events: list[str] = []
         thread = patch.object(util, "Thread", _Inline)
         thread.start()
         self.addCleanup(thread.stop)
@@ -192,6 +194,7 @@ class PywebviewDispatcherTests(unittest.TestCase):
             webbrowser=SimpleNamespace(open=self._record("webbrowser.open")),
         )
         window.evaluate_js = lambda script, *a, **k: self.answers.append(script)
+        window.run_js = lambda script: self.events.append(script) or "delivered"
         window.get_current_url = lambda: f"{ORIGIN}/"
         window.load_url = self._record("window.load_url")
         window.destroy = self._record("window.destroy")
@@ -345,6 +348,76 @@ class PywebviewDispatcherTests(unittest.TestCase):
             {"version": 1, "id": "browser-open-7", "ok": True, "result": {"status": "opened"}},
         )
         self.assertEqual(self.effects, [("webbrowser", (address,))])
+
+    def _heard(self, count: int) -> list[dict[str, Any]]:
+        """What the port has sent to the page so far, once there are `count` messages."""
+        deadline = time.monotonic() + 10
+        while len(self.events) < count and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertGreaterEqual(len(self.events), count)
+        details = [re.findall(r"detail: (\".*\") \}", script) for script in self.events]
+        return [json.loads(json.loads(detail)) for (detail,) in details]
+
+    def _writes(self, name: Any, value: Any) -> None:
+        self._page_calls("pywebviewStateUpdate", {"key": name, "value": value})
+
+    def test_the_port_carries_a_request_through_the_dispatcher(self):
+        request = {"version": BRIDGE_VERSION, "id": "p", "operation": FILE_SAVE, "payload": {}}
+        self._writes("quiltorRequest", {"key": "", "request": request})
+        (refused,) = self._heard(1)
+        self.assertEqual(refused["kind"], "refused")
+        self._writes("quiltorRequest", {"key": refused["greeting"]["key"], "request": request})
+        accepted, answer = self._heard(3)[1:]
+        self.assertEqual(accepted, {"kind": "accepted", "id": "p"})
+        self.assertEqual(answer["answer"]["error"]["code"], "file.invalid_payload")
+        self.assertEqual(self.answers, [], "the port must not need evaluate_js")
+
+    def test_a_document_changes_nothing_else_about_the_port(self):
+        state = self.window.state
+        kind, fields = type(state), dict(vars(state))
+        hostile = (
+            "_State__window",
+            "_State__event_handlers",
+            "_receive",
+            "__class__",
+            "__dict__",
+            "__setattr__",
+            "_window",
+            "quiltorRequest ",
+            "__pywebviewHaltUpdate__quiltorRequest",
+            "",
+            5,
+            None,
+        )
+        for name in hostile:
+            with self.subTest(name=name):
+                self._writes(name, "';window.__marker=1;'")
+                if isinstance(name, str):
+                    self._page_calls("pywebviewStateDelete", name)
+        self._page_calls("pywebviewStateDelete", "quiltorRequest")
+        self.assertIs(self.window.state, state)
+        self.assertIs(type(state), kind)
+        self.assertEqual(vars(state), fields)
+        self.assertEqual((dict(state), json.dumps(state)), ({}, "{}"))
+        self.assertEqual((self.effects, self.answers, self.events), ([], [], []))
+        # And the key still counts.
+        request = {"version": BRIDGE_VERSION, "id": "p", "operation": FILE_SAVE, "payload": {}}
+        self._writes("quiltorRequest", {"key": "guessed", "request": request})
+        self.assertEqual(self._heard(1)[0]["kind"], "refused")
+        self.assertEqual(self.effects, [])
+
+    def test_what_a_document_stored_is_not_written_into_the_next_page(self):
+        self._writes("note", "';window.__marker=1;'")
+        self.window.js_api_endpoint = None  # set by Window._initialize at webview.start()
+        script, _finish = self.util.load_js_files(self.window, "gtk")
+        self.assertIn("var initialState = '{}'", script)
+        self.assertNotIn("__marker", script)
+
+    def test_every_load_greets_the_page(self):
+        for _load in range(2):
+            self.window.events.loaded.set()
+        greetings = [message["greeting"] for message in self._heard(2)]
+        self.assertEqual(len({greeting["key"] for greeting in greetings}), 2)
 
     def test_an_unknown_operation_is_answered_with_a_structured_refusal(self):
         self._page_calls(
