@@ -153,13 +153,13 @@ def _named_over(entry: dict[str, Any]) -> bool:
     return message_kind(str(entry.get("message", ""))) != "manual"
 
 
+# The endpoint's own "no" about one label (D-814). Every other failure leaves the label due.
+_LABEL_REFUSALS = frozenset({"sync.label_unknown_version", "sync.label_refused"})
+
 # Historical extension data is read from an untrusted snapshot database. Bound a
 # single value to the maximum size of its already-validated database blob before
 # asking SQLite to materialize it. A tighter limit would reject valid v1 extension
 # fields, whose target IDs and future keys are intentionally unbounded.
-# The endpoint's own "no" about one label (D-814). Every other failure leaves the label due.
-_LABEL_REFUSALS = frozenset({"sync.label_unknown_version", "sync.label_refused"})
-
 _MAX_CHAPTER_EXTRA_BYTES = MAX_BLOB_BYTES
 _MAX_TEXT_MARKS = 10_000
 _MAX_TRANSFER_STATUS_BYTES = 16 * 1024
@@ -1078,9 +1078,10 @@ class SnapshotStore:
         reads like a generated one. Best effort, the versions are up without them. Every push of
         the world takes along those still outstanding, also of versions pushed by a Quiltor
         without labels: the one just pushed, and each other one until the endpoint has answered
-        about it once in this process: stored, kept from before, or refused by name. An endpoint
-        that is not reached or refuses the sign-in ends the round. The gateway logs what does
-        not travel.
+        about it once in this process: stored, kept from before, or refused by name. Any other
+        answer ends the round, except a 500 about the one label, so an endpoint from before
+        labels or one that asks to wait is asked once per push. The gateway logs what does not
+        travel.
         """
         if self._remote_gateway is None:
             return
@@ -1104,7 +1105,12 @@ class SnapshotStore:
                     return  # not reached: no use in trying the others, each could wait 15 s
             except BackupServerRefusedSignIn:
                 return
-            except (BackupServerAnswer, BackupServerFailed, BackupContractError):
+            except BackupServerFailed as failure:
+                # A 500 is about this one version, such as its damaged stored label. Anything
+                # else (no such route, too many requests) would meet the next label too.
+                if failure.status != 500:
+                    return
+            except (BackupServerAnswer, BackupContractError):
                 continue  # no answer about this label: it stays due
             self._labels_answered.add(key)
 

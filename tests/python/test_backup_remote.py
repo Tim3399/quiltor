@@ -27,6 +27,7 @@ from unittest.mock import MagicMock, patch
 import _isolation  # noqa: F401
 
 from quiltor.application.backups import BackupAuthorization, BackupGatewayError
+from quiltor.application.backups.errors import BackupServerFailed
 from quiltor.application.synchronization import SyncGatewayFailure
 from quiltor.infrastructure.backup import SnapshotStore, remote
 from quiltor.infrastructure.backup.adapters import HttpRemoteBackupGateway
@@ -254,6 +255,10 @@ class BackupProtocolTest(unittest.TestCase):
             self.store.commit(ctx, "Cloud sync", push=True, authorization=authorization)
             snapshot_id = self.store.entries(ctx)[-1]["id"]
             self.assertEqual("", remote.label(ctx, snapshot_id, authorization))
+            gateway = HttpRemoteBackupGateway(self.endpoint, self._allowed_capabilities())
+            with self.assertRaises(BackupServerFailed) as refused:
+                gateway.put_label(ctx, snapshot_id, "manual", authorization)
+            self.assertEqual(404, refused.exception.status)
             self.assertEqual(
                 [snapshot_id], [e["id"] for e in remote.snapshots(ctx, self._authorization(ctx))]
             )

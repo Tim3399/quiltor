@@ -482,6 +482,26 @@ class CloudSyncApplicationTest(unittest.TestCase):
                     self._sync("a")
                 self.assertEqual(1, sent.call_count)
 
+    def test_an_endpoint_is_asked_once_a_push_unless_only_one_label_is_at_fault(self):
+        context, service = self.devices["a"]
+        context.manuscripts.mkdir(parents=True, exist_ok=True)
+        with patch.object(self.remote, "put_label") as unanswered:
+            unanswered.side_effect = SyncGatewayFailure("sync.unavailable", status=502)
+            for number in (1, 2):
+                chapter = context.manuscripts / "01 - Chapter.md"
+                chapter.write_text(f"Due {number}", encoding="utf-8")
+                service._history.commit(context, 'Chapter "Chapter" edited', False)
+            self._save("a", "First")
+            self._sync("a")
+        for status, asked in ((404, 1), (429, 1), (500, 2)):
+            with self.subTest(status=status):
+                failure = BackupServerFailed(params={"operation": "label"})
+                failure.status = status
+                with patch.object(self.remote, "put_label", side_effect=failure) as sent:
+                    self._save("a", f"Then {status}")
+                    self._sync("a")
+                self.assertEqual(asked, sent.call_count)
+
     def test_a_refusal_by_name_is_not_asked_about_again(self):
         for code in ("sync.label_unknown_version", "sync.label_refused"):
             with self.subTest(code=code):
