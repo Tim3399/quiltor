@@ -53,6 +53,7 @@ from quiltor.application.backup_manifest import (
     strict_json_loads,
     validate_manifest,
     verify_blob,
+    version_file_paths,
 )
 from quiltor.application.backups import (
     BackupAuthorization,
@@ -828,8 +829,18 @@ class SnapshotStore:
         for directory, name in ((ctx.manuscripts, "manuscripts"), (ctx.profiles, "profiles")):
             if not directory.exists():
                 continue
-            for source_file in sorted(directory.glob("*.md")):
-                files[f"{name}/{source_file.name}"] = source_file.read_bytes()
+            names = [path.name for path in directory.glob("*.md")]
+            kept, left_out = version_file_paths(name, names)
+            for path, filename in kept.items():
+                files[path] = (directory / filename).read_bytes()
+            # Said once per version, not at every look at what has changed. No file name.
+            if left_out and verify and self._structured_logger is not None:
+                self._structured_logger.event(
+                    "warning",
+                    "backup.file_left_out",
+                    world_id=ctx.database.stem,
+                    reason=f"{left_out} file(s) in {name} under a name no version accepts",
+                )
         return files
 
     def _database_digests(self, ctx: HistoryContext) -> list[str]:
@@ -1016,7 +1027,7 @@ class SnapshotStore:
     def _bring_over_mirrors(self, ctx: BackupContext) -> bool:
         try:
             return bring_over_refused(ctx.database, ctx.manuscripts, ctx.profiles)
-        except Exception as error:  # noqa: BLE001 - the version itself says what it refuses
+        except Exception as error:  # noqa: BLE001 - derived files never keep a version from being made
             if self._structured_logger is not None:
                 self._structured_logger.event(
                     "warning", "backup.mirror_rename_failed", error_type=type(error).__name__

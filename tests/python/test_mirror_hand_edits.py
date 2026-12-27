@@ -635,6 +635,79 @@ class VersionAfterTheUpdate(MirrorCase):
         self.assertEqual([b"Meine Fassung."], [path.read_bytes() for path in hand])
 
 
+class OwnFileUnderARefusedName(MirrorCase):
+    """A file made in Finder never keeps the world from being kept (N3-F3)."""
+
+    DECOMPOSED = "Ideen fu\u0308r spa\u0308ter.md"
+    COMPOSED = "Ideen f\u00fcr sp\u00e4ter.md"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.save(chapter("a", "Anfang", "Eins."))
+        self.context = self.services.backups.context(self.world, "", self.location)
+
+    def keep_version(self) -> dict:
+        self.assertTrue(self.services.backups.commit(self.context, "Stand", False)["created"])
+        return self.services.backups._history.entries(self.context)[-1]
+
+    def test_it_is_kept_under_its_composed_name_and_stays_as_it_is(self) -> None:
+        (self.folder / self.DECOMPOSED).write_bytes(b"meins")
+
+        entry = self.keep_version()
+
+        self.assertIn(f"manuscripts/{self.COMPOSED}", entry["files"])
+        self.assertEqual(b"meins", (self.folder / self.DECOMPOSED).read_bytes())
+        self.save(chapter("a", "Anfang", "Zwei."))
+        self.services.backups.restore_version(
+            self.context, self.location, self.world, "author", entry["id"]
+        )
+        self.assertEqual(b"meins", self.files()[self.DECOMPOSED])
+        self.assertIn(b"Eins.", self.files()["01 - Anfang.md"])
+
+    def test_one_that_no_composition_helps_is_left_out(self) -> None:
+        (self.folder / "a\u2215b.md").write_bytes(b"meins")
+
+        entry = self.keep_version()
+
+        self.assertEqual(
+            ["manuscripts/01 - Anfang.md"],
+            [path for path in entry["files"] if path.startswith("manuscripts/")],
+        )
+        self.assertEqual(b"meins", self.files()["a\u2215b.md"])
+
+    def test_the_log_names_the_reason_and_not_the_file(self) -> None:
+        from quiltor.infrastructure.backup.snapshots import SnapshotStore
+
+        events: list[tuple] = []
+
+        class Log:
+            def event(self, level: str, name: str, **fields: object) -> None:
+                events.append((level, name, fields))
+
+        (self.folder / "a\u2215b.md").write_bytes(b"meins")
+
+        SnapshotStore(self.data / "history", structured_logger=Log()).commit(
+            self.context, "Stand", push=False
+        )
+
+        said = [fields for _, name, fields in events if name == "backup.file_left_out"]
+        self.assertEqual(1, len(said), events)
+        self.assertNotIn("a\u2215b", str(said))
+        self.assertIn("manuscripts", str(said))
+
+    def test_two_that_differ_in_the_composition_are_both_kept(self) -> None:
+        (self.folder / self.COMPOSED).write_bytes(b"zusammengesetzt")
+        (self.folder / self.DECOMPOSED).write_bytes(b"zerlegt")
+        if (self.folder / self.COMPOSED).read_bytes() != b"zusammengesetzt":
+            self.skipTest("this file system takes both forms for one name")
+
+        files = self.keep_version()["files"]
+
+        sizes = {path: record["size"] for path, record in files.items()}
+        self.assertEqual(len(b"zusammengesetzt"), sizes[f"manuscripts/{self.COMPOSED}"])
+        self.assertEqual(len(b"zerlegt"), sizes["manuscripts/Ideen f\u00fcr sp\u00e4ter (2).md"])
+
+
 class RemoteCase(MirrorCase):
     """A world with one version on a backup server (the fake of the cloud-sync tests)."""
 
