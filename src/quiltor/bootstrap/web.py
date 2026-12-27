@@ -338,7 +338,11 @@ def csp_connect_extra(configured: str) -> tuple[str, ...]:
 
 
 def content_security_policy(
-    mode: str, *, connect_extra: tuple[str, ...] = (), test_hooks: bool = False
+    mode: str,
+    *,
+    connect_extra: tuple[str, ...] = (),
+    test_hooks: bool = False,
+    client_ai: bool = True,
 ) -> tuple[str, str] | None:
     """The header name and value every HTML answer carries, or None when switched off.
 
@@ -348,7 +352,8 @@ def content_security_policy(
         return None
     policy = json.loads(CSP_POLICY_FILE.read_text(encoding="utf-8"))
     directives = {name: list(values) for name, values in policy["directives"].items()}
-    directives["connect-src"] += policy["webllmHosts"]
+    if client_ai:  # the model hosts are only there for the browser's own AI (T-287)
+        directives["connect-src"] += policy["webllmHosts"]
     if test_hooks:
         directives["connect-src"].append(policy["testHooksOrigin"])
     directives["connect-src"] += list(connect_extra)
@@ -938,6 +943,7 @@ def build_web_application(
             csp_mode(os.environ.get("QUILTOR_CSP", ""), operation_profile),
             connect_extra=csp_connect_extra(os.environ.get("QUILTOR_CSP_CONNECT_EXTRA", "")),
             test_hooks=test_hooks,
+            client_ai=assistant_client_ai(os.environ.get("QUILTOR_ASSISTANT_CLIENT_AI", "")),
         ),
         test_hooks=test_hooks,
     )

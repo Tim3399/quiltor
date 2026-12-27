@@ -35,6 +35,8 @@ Version gibt es ihn nicht.
 | `0`               | aus: `GET /api/capabilities` meldet `instance.clientAi: false`, `GET /api/assistant/status` meldet keine `clientEngines`, ein Auftrag mit eigener KI und die Relay-Routen antworten `403 assistant.client_ai_disabled` |
 | jeder andere Wert | Der Start bricht ab.                                                                                                                                                                                                   |
 
+Nur solange es an ist, erlaubt die `Content-Security-Policy` der Seite, von den Modell-Hosts zu laden.
+
 `QUILTOR_ASSISTANT_CLIENT_JOBS` begrenzt, wie viele solche Aufträge ein Prozess gleichzeitig
 führt. Jedes Konto hat höchstens einen zur Zeit.
 

@@ -55,6 +55,7 @@ class LiveServer:
             "QUILTOR_CSP": "",
             "QUILTOR_CSP_CONNECT_EXTRA": "",
             "QUILTOR_TEST_HOOKS": "",
+            "QUILTOR_ASSISTANT_CLIENT_AI": "",
             **environment,
         }
         with patch.dict(os.environ, cleared):
@@ -180,6 +181,20 @@ class ConnectSrcTests(unittest.TestCase):
         self.assertEqual(
             connect_src(str(response.getheader(ENFORCE))),
             policy["directives"]["connect-src"] + policy["webllmHosts"],
+        )
+
+    def test_without_the_browser_ai_no_model_host_is_allowed(self):
+        policy = policy_file()
+        response = LiveServer(
+            self,
+            {
+                "QUILTOR_ASSISTANT_CLIENT_AI": "0",
+                "QUILTOR_CSP_CONNECT_EXTRA": "https://hf.example",
+            },
+        ).get("/")
+        self.assertEqual(
+            connect_src(str(response.getheader(ENFORCE))),
+            [*policy["directives"]["connect-src"], "https://hf.example"],
         )
 
     def test_test_hooks_and_extra_origins_are_appended(self):
