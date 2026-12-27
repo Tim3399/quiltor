@@ -576,7 +576,7 @@ test("the element library stays fully usable in the compact landscape viewport",
   );
   await page.setViewportSize({ width: 740, height: 390 });
 
-  // world: an empty board: exact note and card counts, geometry of the empty canvas.
+  // world: twelve figures of its own, more than the library can show at this height.
   const world = await createTestWorld(page, `Storyboard Library Landscape ${crypto.randomUUID()}`);
   const worldId = encodeURIComponent(world.id);
   const storyWorldResponse = await page.request.get(`/api/state?world=${worldId}`);

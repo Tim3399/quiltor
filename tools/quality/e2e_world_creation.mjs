@@ -50,7 +50,7 @@ function calleeName(expression) {
 
 /** Whether the comment lines right above a statement name a reason. */
 function explained(trivia) {
-  const lines = trivia.split("\n").slice(0, -1);
+  const lines = trivia.split(/\r?\n/u).slice(0, -1);
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     const comment = /^\s*\/\/(.*)$/u.exec(lines[index])?.[1];
     if (comment === undefined) return false;
@@ -88,7 +88,7 @@ export function checkWorldCreation(root, files, pending = PENDING) {
   for (const file of files) {
     if (file === DEFINITION) continue;
     const path = resolve(root, file);
-    const lines = unexplainedCalls(path, readFileSync(path, "utf8").replaceAll("\r\n", "\n"));
+    const lines = unexplainedCalls(path, readFileSync(path, "utf8"));
     if (!lines.length) continue;
     if (pending.includes(file)) unused.delete(file);
     else {
