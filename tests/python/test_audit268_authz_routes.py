@@ -116,7 +116,7 @@ class RouteTableTests(unittest.TestCase):
                 "/api/backup/login",
                 "/api/backup/remote",
                 "/api/backup/logout",
-                            "/backup/callback",
+                "/backup/callback",
                 "/api/sync",
                 "/api/sync/preview",
                 "/api/sync/target",

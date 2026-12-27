@@ -134,6 +134,7 @@ NETWORK = {
     "restore_remote",
 }
 
+
 def _functions(tree: ast.AST) -> dict[str, ast.FunctionDef]:
     return {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
 
@@ -222,7 +223,7 @@ class LockOrderTests(unittest.TestCase):
             ("def f():\n    with app.lock:\n        app.gather(p)\n", True),
             ("def f():\n    with holding(w), app.lock:\n        remote_section(c)\n", True),
             ("def f():\n    with app.lock:\n        x = 1\n    gather(p)\n", False),
-            ("def snapshot():\n    with app.lock:\n        gather(p)\n", False),
+            ("def snapshot():\n    with app.lock:\n        gather(p)\n", True),
             # F-525-2: a helper that takes the locks, sources() under app.lock, a restore
             # that may go to the server, and a helper that asks the server.
             (_HELPER + "def f():\n    with _locks(app, w):\n        gather(p)\n", True),

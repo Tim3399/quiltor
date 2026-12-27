@@ -625,8 +625,8 @@ class CloudConnectionTests(_LiveSyncServer):
         )
         self.assertEqual(seen, ["http.unhandled"])
 
-    def test_restoring_without_a_sign_in_is_refused(self) -> None:
-        world_id = self.create_world(backup_url="https://backup.example")
+    def test_the_remote_list_without_a_sign_in_is_refused(self) -> None:
+        self.create_world(backup_url="https://backup.example")
         backups = type(self.application.application.backups)
 
         def unauthorized(_self, _endpoint, _session, *, retry_now=False):
@@ -636,14 +636,8 @@ class CloudConnectionTests(_LiveSyncServer):
             patch.object(backups, "default_endpoint", return_value="https://backup.example"),
             patch.object(type(self.application), "backup_authorization", unauthorized),
         ):
-            for method, path, body in (
-                ("GET", "/api/backup/remote", None),
-            ):
-                with self.subTest(path):
-                    code, answer = self.json_request(method, path, body=body)
-                    self.assertEqual(
-                        (code, answer["error"]["code"]), (403, "backup.authorization_unavailable")
-                    )
+            code, answer = self.json_request("GET", "/api/backup/remote")
+        self.assertEqual((code, answer["error"]["code"]), (403, "backup.authorization_unavailable"))
 
 
 class _WrongCloud:

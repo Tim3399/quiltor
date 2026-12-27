@@ -240,7 +240,7 @@ describe("backup HTTP port", () => {
     );
     const backup = createBackupHttpGateway(createHttpApplicationState());
 
-    await expect(backup.saveSnapshot("Sicherung", false)).rejects.toMatchObject({
+    await expect(backup.saveSnapshot("Sicherung")).rejects.toMatchObject({
       code: "invalid_response",
     });
   });
@@ -365,10 +365,7 @@ describe("backup HTTP port", () => {
       ),
     );
 
-    const request = createBackupHttpGateway(createHttpApplicationState()).saveSnapshot(
-      "Sichern",
-      true,
-    );
+    const request = createBackupHttpGateway(createHttpApplicationState()).saveSnapshot("Sichern");
 
     await expect(request).rejects.toMatchObject({
       code: backupGatewayError.code,
@@ -380,8 +377,7 @@ describe("backup HTTP port", () => {
 
   it("preserves structured HTTP rejections for every POST operation", async () => {
     const operations = [
-      (gateway: ReturnType<typeof createBackupHttpGateway>) =>
-        gateway.saveSnapshot("Sichern", false),
+      (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.saveSnapshot("Sichern"),
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.beginLogin(),
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.signOut(),
       (gateway: ReturnType<typeof createBackupHttpGateway>) =>
@@ -419,8 +415,7 @@ describe("backup HTTP port", () => {
 
   it("words a lost connection for every POST operation and leaves an abort alone", async () => {
     const operations = [
-      (gateway: ReturnType<typeof createBackupHttpGateway>) =>
-        gateway.saveSnapshot("Sichern", false),
+      (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.saveSnapshot("Sichern"),
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.beginLogin(),
       (gateway: ReturnType<typeof createBackupHttpGateway>) => gateway.signOut(),
       (gateway: ReturnType<typeof createBackupHttpGateway>) =>
@@ -464,7 +459,7 @@ describe("backup HTTP port", () => {
     await expect(gateway.signOut()).resolves.toStrictEqual(passthrough);
     await expect(gateway.beginLogin()).resolves.toBeNull();
     await expect(gateway.signOut()).resolves.toBeNull();
-    await expect(gateway.saveSnapshot("Sichern", false)).rejects.toMatchObject({
+    await expect(gateway.saveSnapshot("Sichern")).rejects.toMatchObject({
       code: "invalid_response",
     });
     await expect(gateway.restore("snapshot-1", "click-0001")).rejects.toMatchObject({
