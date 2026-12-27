@@ -81,38 +81,31 @@ export function rate({ sentences, words, syllables }: TextCounts): Readability |
   return { value, step: value >= 60 ? "easy" : value >= 40 ? "medium" : "hard" };
 }
 
+/** How one paragraph reads; `undefined` when it is too short to say. */
+export const readParagraph = (text: string) => rate(countParagraph(text));
+
 /**
- * Reads the paragraphs of one text and keeps their counts until the next read, so after a key
- * press only the paragraph that changed is counted again. Nothing of earlier texts stays.
+ * Reads a chapter as a whole, short paragraphs included, and keeps the counts of its paragraphs
+ * until the next read, so after a key press only the changed one is counted again. Nothing of
+ * earlier texts stays.
  */
-export function createReadability(count: (paragraph: string) => TextCounts = countParagraph) {
+export function createChapterReadability(
+  count: (paragraph: string) => TextCounts = countParagraph,
+) {
   let kept = new Map<string, TextCounts>();
-  const countsOf = (texts: readonly string[]) => {
+  return (body: string) => {
     const next = new Map<string, TextCounts>();
-    const all = texts.map((text) => {
+    const all = { sentences: 0, words: 0, syllables: 0 };
+    for (const text of body.split("\n")) {
       const counts = next.get(text) ?? kept.get(text) ?? count(text);
       next.set(text, counts);
-      return counts;
-    });
+      all.sentences += counts.sentences;
+      all.words += counts.words;
+      all.syllables += counts.syllables;
+    }
     kept = next;
-    return all;
-  };
-  return {
-    /** How each paragraph of a text reads. */
-    paragraphs: (texts: readonly string[]) => countsOf(texts).map(rate),
-    /** The text as a whole, short paragraphs included. */
-    chapter(body: string) {
-      const all = { sentences: 0, words: 0, syllables: 0 };
-      for (const counts of countsOf(body.split("\n"))) {
-        all.sentences += counts.sentences;
-        all.words += counts.words;
-        all.syllables += counts.syllables;
-      }
-      return rate(all);
-    },
+    return rate(all);
   };
 }
 
-// One for each place that reads: a shared one would forget the other's text with every read.
-export const editorReadability = createReadability();
-export const chapterReadability = createReadability();
+export const chapterReadability = createChapterReadability();
