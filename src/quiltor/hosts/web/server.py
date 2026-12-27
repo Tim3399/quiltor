@@ -367,6 +367,9 @@ api_routes.load()
 HASHED_ASSET = re.compile(r"^/assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$")
 CACHE_REVALIDATE = "no-cache"
 CACHE_IMMUTABLE = "public, max-age=31536000, immutable"
+# The worker that loads the model. A worker from a network address takes its policy from its own
+# answer, not from the page, so without one `connect-src` would not bind the download (T-287).
+MODEL_WORKER = re.compile(r"(?:^|/)webllm\.worker-[^/]*\.js$")
 
 
 def static_cache_control(path: str) -> str:
@@ -374,11 +377,13 @@ def static_cache_control(path: str) -> str:
 
     Without it a browser may cache index.html heuristically and keep running the previous
     client after a deploy. index.html and every file whose name carries no content hash
-    (favicon, theme-boot.js, icons) are revalidated on each use -- they answer 304 from
-    Last-Modified, so it costs a round trip, not a download. Only a hashed bundle is
-    immutable.
+    (favicon, theme-boot.js, icons) are revalidated on each use -- they answer 304, so it
+    costs a round trip, not a download: from their tag, or from Last-Modified where they
+    have none. index.html answers it from its tag alone. Only a hashed bundle is immutable,
+    but for the model's worker: its policy follows the settings of this start.
     """
-    return CACHE_IMMUTABLE if HASHED_ASSET.match(path) else CACHE_REVALIDATE
+    hashed = HASHED_ASSET.match(path) and not MODEL_WORKER.search(path)
+    return CACHE_IMMUTABLE if hashed else CACHE_REVALIDATE
 
 
 # One per process: dist/ does not change under a running server, and a rebuilt file is
@@ -430,6 +435,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._client_gone_type = ""
         self._sent_connection_header = False
         self._content_type = ""
+        self._under_policy = False
         self._error_code = None
         self._bytes_out = 0
         self.connection.settimeout(REQUEST_HEADER_TIMEOUT_SECONDS)
@@ -828,7 +834,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # the backup callback page, an error page. Not static assets or JSON (T-61).
             policy = getattr(self.application, "content_security_policy", None)
             html = is_html(getattr(self, "_content_type", ""))
-            if policy is not None and html:
+            if policy is not None and (html or self._under_policy):
                 self.send_header(*policy)
             # Never in a frame of another site, whatever the CSP mode (S269-2, D-198): a
             # report-only frame-ancestors blocks nothing, and a page on any site could
@@ -1224,9 +1230,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_error(404, "File not found")
             return None
         target = Path(translated)
+        slash = self.path.split("?", 1)[0].endswith("/")
+        # "/" is index.html by now. Another spelling of a directory would be served by the base
+        # class, whose 304 names no type and so would send no policy.
+        if slash and os.path.isdir(translated):
+            self.send_error(404, "File not found")
+            return None
         if (
             target.suffix.lower() not in static_compression.COMPRESSIBLE
-            or self.path.split("?", 1)[0].endswith("/")
+            or slash
             # False, not an error, for a name the file system refuses; the base answers 404.
             or not os.path.isfile(translated)
         ):
@@ -1235,15 +1247,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # loopback, where gzip saves nothing and costs time at every start.
         plain = "Range" in self.headers or self.application.operation_profile == DESKTOP
         accept = "" if plain else self.headers.get("Accept-Encoding", "")
-        # A page carries the policy, so its tag changes with it and a 304 sends it too: a
-        # browser holding the page must not keep the policy of an earlier start (T-287).
+        # A page and the model's worker carry the policy, so their tag changes with it and a 304
+        # sends it too: a browser holding one must not keep the policy of an earlier start (T-287).
         page = is_html(self.guess_type(translated))
-        policy = getattr(self.application, "content_security_policy", None) if page else None
+        bound = page or MODEL_WORKER.search(target.as_posix()) is not None
+        policy = getattr(self.application, "content_security_policy", None) if bound else None
         salt = "" if policy is None else "-" + sha256(":".join(policy).encode()).hexdigest()[:8]
         file = None
         try:
             answer = COMPRESSED.representation(
-                target, accept, partial(self._holds, dated=not page), salt
+                target, accept, partial(self._holds, dated=not bound), salt
             )
             if answer.unchanged:
                 length = 0
@@ -1257,6 +1270,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 file.close()
             return super().send_head()
         self.send_response(304 if answer.unchanged else 200)
+        self._under_policy = bound
         if answer.unchanged and page:
             self._content_type = "text/html"  # not sent; end_headers adds the page's headers
         if not answer.unchanged:

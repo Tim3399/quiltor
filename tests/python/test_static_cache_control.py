@@ -31,6 +31,7 @@ class StaticCacheControlTests(HostedHarness):
         directory = self.application.public_assets / "assets"
         names = sorted(p.name for p in directory.iterdir() if p.suffix == ".js")
         names = [n for n in names if server.HASHED_ASSET.match(f"/assets/{n}")]
+        names = [n for n in names if not server.MODEL_WORKER.search(n)]  # its own rule (T-287)
         self.assertTrue(names, "the built client must carry a hashed script under assets/")
         return names[0]
 
@@ -106,7 +107,11 @@ class StaticAnswerWithACookieTests(unittest.TestCase):
         self.addCleanup(local.close)
         assets = local.application.public_assets / "assets"
         names = [f"/assets/{p.name}" for p in assets.iterdir()]
-        hashed = next(name for name in names if server.HASHED_ASSET.match(name))
+        hashed = next(
+            name
+            for name in names
+            if server.HASHED_ASSET.match(name) and not server.MODEL_WORKER.search(name)
+        )
         for path, policy in (
             (hashed, "private, max-age=31536000, immutable"),
             ("/index.html", "private, no-cache"),
@@ -123,6 +128,9 @@ class StaticCacheControlPolicyTests(unittest.TestCase):
         self.assertEqual(server.static_cache_control("/assets/index-BqygqS-9.css"), IMMUTABLE)
         self.assertEqual(
             server.static_cache_control("/assets/AssistantDrawer-IXUU_VB_.js"), IMMUTABLE
+        )
+        self.assertEqual(
+            server.static_cache_control("/assets/webllm.worker-CJHkWsJw.js"), "no-cache"
         )
         self.assertEqual(server.static_cache_control("/index.html"), "no-cache")
         self.assertEqual(server.static_cache_control("/assets/logo.svg"), "no-cache")
