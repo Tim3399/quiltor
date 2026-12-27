@@ -5,6 +5,7 @@ import { createTestWorld, expect, test } from "./support/world-fixture";
  * T-685: Quiltor opened by plain http under a name that is not localhost. The browser then has
  * no navigator.clipboard and no WebGPU. The page lives at ORIGIN; every request is answered by
  * the suite's own server, so no second server and no name resolution are needed.
+ * Runs in Chromium; with QUILTOR_E2E_WEBKIT=1 and an installed WebKit in that engine too.
  */
 const ORIGIN = "http://quiltor.test";
 const SENTENCE = "Der Morgen lag still über dem Hafen.";
@@ -63,7 +64,9 @@ const selectionInEditor = (page: Page) =>
     const selection = document.getSelection();
     const anchor = selection?.anchorNode;
     const element = anchor instanceof Element ? anchor : anchor?.parentElement;
-    return element?.closest(".cm-content") ? String(selection) : null;
+    if (!selection || !element?.closest(".cm-content")) return null;
+    const { anchorOffset, focusOffset } = selection;
+    return { text: String(selection), anchorOffset, focusOffset };
   });
 
 test("the backup dialog copies the path and keeps focus and caret", async ({ page }) => {
@@ -73,16 +76,23 @@ test("the backup dialog copies the path and keeps focus and caret", async ({ pag
   await page.getByRole("menuitem", { name: "Versionen & Sicherungen", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Versionen & Sicherungen", exact: true });
   await dialog.getByRole("tab", { name: "Automatische Sicherungen", exact: true }).click();
+  // The path and its button stand in a section that is closed at first. Opened by keyboard: a
+  // click would drop the selection this test is about.
+  const storage = dialog.locator("summary", { hasText: "Speicherort der Sicherungen" });
+  await storage.focus();
+  await page.keyboard.press("Enter");
   const button = dialog.getByRole("button", { name: "Pfad kopieren" });
   await button.focus();
   const before = await selectionInEditor(page);
   expect(before, "the selection has to stand in the chapter editor").not.toBeNull();
+  // Shift+Home from the end selects backwards, and backwards it has to stay.
+  expect(before?.anchorOffset).toBeGreaterThan(before?.focusOffset ?? 0);
 
   await page.keyboard.press("Enter");
 
   const copied = dialog.getByRole("button", { name: "Pfad kopiert" });
   await expect(copied).toBeFocused();
-  expect(await selectionInEditor(page)).toBe(before);
+  expect(await selectionInEditor(page)).toEqual(before);
   const path = await pasted(page);
   expect(path).not.toBe("");
   await expect(dialog.locator("code").filter({ hasText: path }).first()).toBeVisible();
