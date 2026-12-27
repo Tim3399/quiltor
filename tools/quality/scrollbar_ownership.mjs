@@ -1,7 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { extname, relative, resolve } from "node:path";
 import { analyzeCssDesignDebtSource } from "./css_design_debt.mjs";
-import { decodeCssEscape, normalizedPath } from "./lib/source.mjs";
+import { decodeCssEscape, discoverFiles, normalizedPath } from "./lib/source.mjs";
 
 export const scrollbarOwner = "packages/client/src/design/components/ScrollArea/ScrollArea.css";
 
@@ -139,20 +139,8 @@ export function isScrollbarOwnershipSourceFile(file) {
 }
 
 export function discoverScrollbarOwnershipFiles(repositoryRoot) {
-  const root = resolve(repositoryRoot, clientCssRoot);
-  if (!existsSync(root)) throw new Error(`Scrollbar ownership scope is missing: ${clientCssRoot}`);
-  const files = [];
-
-  function visit(directory) {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = resolve(directory, entry.name);
-      if (entry.isDirectory()) visit(path);
-      else if (entry.isFile() && isScrollbarOwnershipSourceFile(path)) files.push(path);
-    }
-  }
-
-  visit(root);
-  return files.sort((left, right) => normalizedPath(left).localeCompare(normalizedPath(right)));
+  const accepts = isScrollbarOwnershipSourceFile;
+  return discoverFiles(repositoryRoot, [clientCssRoot], accepts, "Scrollbar ownership");
 }
 
 export function scanScrollbarOwnership(repositoryRoot) {
