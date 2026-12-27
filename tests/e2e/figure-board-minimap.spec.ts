@@ -1,65 +1,132 @@
+import { getViewportForBounds } from "@xyflow/react";
 import { drawnFigures, exampleWorldDocuments, mockExampleWorld } from "./support/example-world";
 import { expect, test } from "./support/transient-network";
 
 /**
- * T-684: the first view of the figure board keeps every card clear of the minimap. The fit used
- * to centre the cards in the whole canvas, and on a window that is not very tall the lowest ones
- * lay under the minimap. 900px is the regular width; at 800px the minimap is the smaller one.
+ * T-684: in the first view of the figure board no card lies under the minimap, and the cards are
+ * no smaller for it than they have to be (D-807). Each size compares the view with React Flow's
+ * plain fit of the same cards: where that is already clear, the zoom is the plain fit's.
+ *
+ * At 900px, the regular width, a low window puts cards under the minimap; on a wide window the
+ * test world's lower right corner is empty. At 800px the minimap is the smaller one.
  */
 const SIZES = [
   { width: 900, height: 760 },
-  { width: 900, height: 660 },
+  { width: 900, height: 660, plainFitCovers: true },
   { width: 800, height: 660 },
+  // A canvas of 1240x640, whatever the window's bars take: the size D-807 was decided on.
+  { width: 1440, height: 900, canvas: { width: 1240, height: 640 }, plainFitCovers: false },
 ];
 
-for (const size of SIZES) {
-  test(`At ${size.width}x${size.height} no card of the first view lies under the minimap`, async ({
+type Rect = { left: number; top: number; right: number; bottom: number };
+const overlap = (a: Rect, b: Rect) =>
+  a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom;
+
+for (const { width, height, canvas, plainFitCovers } of SIZES) {
+  const name = canvas ? `a ${canvas.width}x${canvas.height} canvas` : `${width}x${height}`;
+  test(`At ${name} the first view keeps its cards clear of the minimap and as large as it can`, async ({
     page,
   }) => {
-    await page.setViewportSize(size);
+    await page.setViewportSize({ width, height });
     await mockExampleWorld(page);
-    await page.goto("/?world=example-world");
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    await expect(page.locator(".figure-stage .react-flow__minimap")).toBeVisible();
-    const cards = page.locator(".figure-stage .react-flow__node");
-    await expect(cards).toHaveCount(drawnFigures(exampleWorldDocuments().storyWorld).length);
+    const flow = page.locator(".figure-stage .react-flow");
+    const open = async () => {
+      await page.goto("/?world=example-world");
+      await page.getByRole("button", { name: "Figuren", exact: true }).click();
+      await expect(page.locator(".figure-stage .react-flow__minimap")).toBeVisible();
+      await expect(page.locator(".figure-stage .react-flow__node")).toHaveCount(
+        drawnFigures(exampleWorldDocuments().storyWorld).length,
+      );
+    };
+    await open();
+    if (canvas) {
+      const box = await flow.boundingBox();
+      if (!box) throw new Error("the canvas is not rendered");
+      await page.setViewportSize({
+        width: width + canvas.width - Math.round(box.width),
+        height: height + canvas.height - Math.round(box.height),
+      });
+      await open();
+    }
 
+    /** Everything in pixels of the canvas, and the view React Flow has put it in. */
     const measure = () =>
-      page.locator(".figure-stage").evaluate((stage) => {
-        const map = stage.querySelector(".react-flow__minimap")?.getBoundingClientRect();
-        if (!map) throw new Error("the minimap is gone");
-        const boxes = [...stage.querySelectorAll(".react-flow__node")].map((card) => ({
-          id: card.getAttribute("data-id"),
-          box: card.getBoundingClientRect(),
-        }));
+      flow.evaluate((element) => {
+        const origin = element.getBoundingClientRect();
+        const rect = (of: Element) => {
+          const box = of.getBoundingClientRect();
+          return {
+            left: box.left - origin.left,
+            top: box.top - origin.top,
+            right: box.right - origin.left,
+            bottom: box.bottom - origin.top,
+          };
+        };
+        const viewport = element.querySelector(".react-flow__viewport");
+        const minimap = element.querySelector(".react-flow__minimap");
+        if (!viewport || !minimap) throw new Error("the board is gone");
+        const matrix = new DOMMatrix(getComputedStyle(viewport).transform);
         return {
-          // Where the fit has put the cards, to see that it has come to rest.
-          view: stage.querySelector<HTMLElement>(".react-flow__viewport")?.style.transform,
-          under: boxes
-            .filter(
-              ({ box }) =>
-                box.right > map.left &&
-                box.left < map.right &&
-                box.bottom > map.top &&
-                box.top < map.bottom,
-            )
-            .map(({ id }) => id),
-          lowest: Math.round(map.top - Math.max(...boxes.map(({ box }) => box.bottom))),
+          size: { width: origin.width, height: origin.height },
+          view: { x: matrix.e, y: matrix.f, zoom: matrix.a },
+          minimap: rect(minimap),
+          cards: [...element.querySelectorAll(".react-flow__node")].map((card) => ({
+            id: card.getAttribute("data-id"),
+            ...rect(card),
+          })),
         };
       });
     let last = await measure();
     await expect
       .poll(async () => {
-        const before = last.view;
+        const before = JSON.stringify(last.view);
         last = await measure();
-        return last.view === before && last.view !== "translate(0px, 0px) scale(1)";
+        return JSON.stringify(last.view) === before && last.view.zoom !== 1;
       })
       .toBe(true);
 
+    const { size, view, minimap, cards } = last;
+    // The cards on the board itself, and from them the fit without any regard to the minimap.
+    const board = cards.map((card) => ({
+      left: (card.left - view.x) / view.zoom,
+      top: (card.top - view.y) / view.zoom,
+      right: (card.right - view.x) / view.zoom,
+      bottom: (card.bottom - view.y) / view.zoom,
+    }));
+    const x = Math.min(...board.map((card) => card.left));
+    const y = Math.min(...board.map((card) => card.top));
+    const plain = getViewportForBounds(
+      {
+        x,
+        y,
+        width: Math.max(...board.map((card) => card.right)) - x,
+        height: Math.max(...board.map((card) => card.bottom)) - y,
+      },
+      size.width,
+      size.height,
+      0.08,
+      2.2,
+      0.1,
+    );
+    const covered = board.some((card) =>
+      overlap(
+        {
+          left: card.left * plain.zoom + plain.x,
+          top: card.top * plain.zoom + plain.y,
+          right: card.right * plain.zoom + plain.x,
+          bottom: card.bottom * plain.zoom + plain.y,
+        },
+        minimap,
+      ),
+    );
     test.info().annotations.push({
-      type: "cards above the minimap",
-      description: `${last.lowest}px, ${last.view}`,
+      type: "zoom",
+      description: `canvas ${Math.round(size.width)}x${Math.round(size.height)}: plain fit ${plain.zoom.toFixed(3)}${covered ? " with cards under the minimap" : ""}, now ${view.zoom.toFixed(3)}`,
     });
-    expect(last.under).toEqual([]);
+
+    expect(cards.filter((card) => overlap(card, minimap)).map((card) => card.id)).toEqual([]);
+    if (plainFitCovers !== undefined) expect(covered, "the plain fit covers").toBe(plainFitCovers);
+    if (covered) expect(view.zoom).toBeLessThanOrEqual(plain.zoom + 0.002);
+    else expect(view.zoom).toBeCloseTo(plain.zoom, 2);
   });
 }

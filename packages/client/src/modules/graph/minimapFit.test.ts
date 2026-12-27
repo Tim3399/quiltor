@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { minimapFitPadding, minimapFitReserve } from "./minimapFit";
+import { minimapFitReserve } from "./minimapFit";
 
 const client = join(process.cwd(), "packages/client/src");
 const chrome = readFileSync(join(client, "modules/graph/GraphViewportChrome.css"), "utf8");
@@ -63,10 +63,5 @@ describe("the strip a fit keeps clear of the minimap (T-407)", () => {
     );
     expect(minimapFitReserve((query) => query === STEPPED_ASIDE)).toBe(0);
     expect(minimapFitReserve(() => true)).toBe(0);
-  });
-
-  it("is the lower padding of a fit, which is even all round without a minimap", () => {
-    expect(minimapFitPadding(174, 0.1)).toEqual({ x: 0.1, top: 0.1, bottom: "174px" });
-    expect(minimapFitPadding(0, 0.1)).toBe(0.1);
   });
 });
