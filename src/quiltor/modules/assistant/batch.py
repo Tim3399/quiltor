@@ -140,8 +140,8 @@ def without_open_candidates(result: dict[str, Any], open_ids: set[str]) -> dict[
     ambiguous proposals' candidates.
 
     Earlier proposals stay folded into the next part's world, so the same name resolves to the
-    open proposal instead of becoming a second card with the same tempId (F-344-12). Only as a
-    candidate of another ambiguous mention it is wrong: it is not an element yet (F-344-10).
+    open proposal instead of becoming a second card (F-344-12). Only as a candidate of
+    another ambiguous mention it is wrong: it is not an element yet (F-344-10).
     """
 
     if not open_ids:

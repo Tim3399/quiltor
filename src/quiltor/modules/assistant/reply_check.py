@@ -17,15 +17,22 @@ from quiltor.modules.assistant.schema_check import (
 LOGGER = logging.getLogger(__name__)
 
 
+def part_limit(payload: dict[str, Any]) -> int | None:
+    """How many proposals the reply may list, or None when it answers no extraction part."""
+
+    limit = getattr(payload.get("response_format"), "trim_proposals", None)
+    return limit if isinstance(limit, int) else None
+
+
 def trimmed_reply(payload: dict[str, Any], result: dict[str, Any]) -> tuple[dict[str, Any], int]:
     """``result`` with at most the proposals its part may list, and how many went.
 
     WebLLM's grammar does not hold maxItems: a part wrote more proposals than allowed and failed
     the check (T-369). What fits is kept, the rest is dropped and counted (T-390)."""
 
-    limit = getattr(payload.get("response_format"), "trim_proposals", None)
+    limit = part_limit(payload)
     proposals = result.get("proposals")
-    if not isinstance(limit, int) or not isinstance(proposals, list) or len(proposals) <= limit:
+    if limit is None or not isinstance(proposals, list) or len(proposals) <= limit:
         return result, 0
     return {**result, "proposals": proposals[:limit]}, len(proposals) - limit
 
@@ -45,7 +52,7 @@ def checked_reply(payload: dict[str, Any], result: dict[str, Any]) -> dict[str, 
         return result
     result = drop_repeated_strings(result, schema)
     # Only an extraction part is repaired; chat and planner replies fail as a whole.
-    extraction = isinstance(getattr(response_format, "trim_proposals", None), int)
+    extraction = part_limit(payload) is not None
     original = result.get("proposals")
     if extraction:
         result = drop_unknown_fields(result, schema)

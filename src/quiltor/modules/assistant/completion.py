@@ -71,6 +71,7 @@ from quiltor.modules.assistant.ports import (
     ChapterTooLongError,
     ExtractionIncompleteError,
     ExtractionPartFailedError,
+    InferenceBusyError,
     InferenceContextTooLargeError,
     InferenceEngine,
     InferenceUnavailableError,
@@ -603,8 +604,10 @@ def complete_request(
             raise InferenceUnavailableError("cancelled")
 
     def again(exc: Exception) -> bool:
-        # Nothing was sent: the same text fails before the model again, unless the engine is gone.
-        if not may_retry(exc) or (runtime._extraction_context is None and not ends_job(exc)):
+        # Nothing was sent: the same text fails before the model again, unless the engine was gone
+        # or busy (a 503 of the tokenizer).
+        engine_failed = ends_job(exc) or isinstance(exc, InferenceBusyError)
+        if not may_retry(exc) or (runtime._extraction_context is None and not engine_failed):
             return False
         check_stop()
         return True
@@ -1454,6 +1457,7 @@ def _complete_once(
         parsed["proposals"] = forced_resolution.proposals
         satisfied_kinds = set(forced_resolution.satisfied_kinds)
         resolution_decisions = list(forced_resolution.decisions)
+        proposal_decisions = forced_resolution.proposal_decisions
         discarded_proposals += forced_resolution.discarded
         trace.extend(decision_trace(item) for item in forced_resolution.decisions)
         if parsed["proposals"] and not parsed.get("message"):

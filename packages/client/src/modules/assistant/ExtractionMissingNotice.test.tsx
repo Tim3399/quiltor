@@ -82,7 +82,7 @@ describe("what a world extraction did not read (T-416)", () => {
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent(/^Nicht alles wurde gelesen\. ?Es fehlt:/);
     expect(notice).toHaveTextContent(
-      /Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal\. Bei zu langen Kapiteln hilft das nicht\. Wo der Text zu viel für die KI war, hilft das nicht\.$/,
+      /Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal\. Bei zu langen Kapiteln hilft das nicht. Teile sie vorher in kürzere auf\. Wo der Text zu viel für die KI war, hilft das nicht, eine andere KI vielleicht\.$/,
     );
     expect(within(notice).queryByRole("button")).toBeNull();
   });
@@ -109,26 +109,26 @@ describe("what a world extraction did not read (T-416)", () => {
     [
       "one too long, one too much for the AI",
       ["context_too_large", "too_long"],
-      "Teile lange Kapitel in kürzere auf und starte „Welt aktualisieren“ dafür noch einmal. Wo der Text zu viel für die KI war, hilft das nicht.",
-      "Split long chapters into shorter ones and run “Update world” for them once more. That does not help where the text was too much for the AI.",
+      "Teile lange Kapitel in kürzere auf und starte „Welt aktualisieren“ dafür noch einmal. Wo der Text zu viel für die KI war, hilft das nicht, eine andere KI vielleicht.",
+      "Split long chapters into shorter ones and run “Update world” for them once more. That does not help where the text was too much for the AI, but another AI may.",
     ],
     [
       "too much for the AI beside a timeout",
       ["context_too_large", "timeout"],
-      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Wo der Text zu viel für die KI war, hilft das nicht.",
-      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help where the text was too much for the AI.",
+      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Wo der Text zu viel für die KI war, hilft das nicht, eine andere KI vielleicht.",
+      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help where the text was too much for the AI, but another AI may.",
     ],
     [
       "too long before a timeout",
       ["too_long", "timeout"],
-      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln hilft das nicht.",
-      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long.",
+      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln hilft das nicht. Teile sie vorher in kürzere auf.",
+      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long. Split them into shorter ones first.",
     ],
     [
       "too long after a timeout",
       ["timeout", "too_long"],
-      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln hilft das nicht.",
-      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long.",
+      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln hilft das nicht. Teile sie vorher in kürzere auf.",
+      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long. Split them into shorter ones first.",
     ],
     [
       "a timeout",
