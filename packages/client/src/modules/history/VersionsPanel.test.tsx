@@ -168,7 +168,7 @@ describe("VersionsPanel", () => {
       }),
     );
     fireEvent.click(screen.getByRole("button", { name: "Wortweise" }));
-    fireEvent.click(screen.getByRole("button", { name: "Wortweise" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zeilenweise" }));
     await waitFor(() => expect(loadDiff).toHaveBeenLastCalledWith("WORK", true, false));
     expect(await screen.findByRole("button", { name: /Anfang/ })).toBeVisible();
 
