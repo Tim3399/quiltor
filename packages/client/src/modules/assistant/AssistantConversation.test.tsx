@@ -281,7 +281,11 @@ describe("assistant conversation content", () => {
     await askQuestion("Prüfe den Entwurf.");
     expect(await screen.findByText("Zurückgestellt")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Entwurf"));
-    expect(onNavigate).toHaveBeenCalledWith({ workspace: "text", id: "draft" });
+    expect(onNavigate).toHaveBeenCalledWith({
+      workspace: "text",
+      id: "draft",
+      passage: "Zinnoberdrache",
+    });
   });
 
   it("marks Storyboard sources as planning context and navigates to the exact card", async () => {
