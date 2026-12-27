@@ -31,7 +31,7 @@
   width: 100%;
 }
 
-.figure-inspector-delete {
+.figure-inspector-body .detail-panel__delete {
   margin-top: var(--space-28);
 }
 

@@ -1,8 +1,7 @@
-import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
-  Button,
   ConfirmDialog,
+  DetailPanelDeleteButton,
   SidePanelBody,
   Tab,
   TabList,
@@ -82,14 +81,10 @@ export function FigureInspector({
               onOpenEdge={onOpenEdge}
             />
           </TabPanel>
-          <Button
-            className="figure-inspector-delete"
-            tone="danger"
-            icon={<Trash2 />}
+          <DetailPanelDeleteButton
+            label={t("deleteKind").replace("{kind}", kindLabel(figure.type, t))}
             onClick={onDelete}
-          >
-            {t("deleteKind").replace("{kind}", kindLabel(figure.type, t))}
-          </Button>
+          />
         </SidePanelBody>
       </Tabs>
       {deleteEdge && (

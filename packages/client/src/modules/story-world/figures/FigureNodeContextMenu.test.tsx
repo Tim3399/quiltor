@@ -35,7 +35,6 @@ function MenuHarness() {
         onOpenInspector={vi.fn()}
         onConnect={vi.fn()}
         onPatch={vi.fn()}
-        onDelete={vi.fn()}
       />
     </I18nProvider>
   );
@@ -78,7 +77,6 @@ describe("FigureNodeContextMenu", () => {
       onOpenInspector: vi.fn(),
       onConnect: vi.fn(),
       onPatch: vi.fn(),
-      onDelete: vi.fn(),
     };
     const view = render(
       <I18nProvider>
@@ -97,10 +95,8 @@ describe("FigureNodeContextMenu", () => {
       </I18nProvider>,
     );
     expect(panel).toHaveStyle({ left: "12px", top: "12px" });
-    expect(screen.getByRole("menuitem", { name: "Element löschen" })).toHaveAttribute(
-      "data-tone",
-      "danger",
-    );
+    // Deleting an element has one place, the end of its detail panel (T-258, D-180 F2).
+    expect(screen.queryByRole("menuitem", { name: /löschen/ })).toBeNull();
   });
 
   it("closes on Escape and restores focus to the originating node", async () => {

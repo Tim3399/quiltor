@@ -462,11 +462,6 @@ function FigureWorkspaceInner({
           setNodeMenu(null);
         }}
         onPatch={patchNode}
-        onDelete={(id) => {
-          setSelectedId(id);
-          setConfirmDelete(true);
-          setNodeMenu(null);
-        }}
       />
       {connectionError && (
         <Toast

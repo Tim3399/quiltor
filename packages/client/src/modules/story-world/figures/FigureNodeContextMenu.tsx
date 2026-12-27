@@ -1,7 +1,7 @@
-import { Link2, Star, Trash2, UserRound } from "lucide-react";
+import { Link2, Star, UserRound } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ContextMenu, MenuItem, MenuSeparator } from "../../../design";
+import { ContextMenu, MenuItem } from "../../../design";
 import { useI18n } from "../../../i18n";
 import type { FigureNode } from "../model";
 import "./FigureNodeContextMenu.css";
@@ -20,7 +20,6 @@ export type FigureNodeContextMenuProps = {
   onOpenInspector: (id: string) => void;
   onConnect: (id: string) => void;
   onPatch: (id: string, patch: Partial<FigureNode>) => void;
-  onDelete: (id: string) => void;
 };
 
 export function FigureNodeContextMenu({
@@ -30,7 +29,6 @@ export function FigureNodeContextMenu({
   onOpenInspector,
   onConnect,
   onPatch,
-  onDelete,
 }: FigureNodeContextMenuProps) {
   const { t } = useI18n();
   const panel = useRef<HTMLDivElement>(null);
@@ -96,13 +94,6 @@ export function FigureNodeContextMenu({
           onSelect={() => {
             if (node) onPatch(node.id, { important: !node.important });
           }}
-        />
-        <MenuSeparator />
-        <MenuItem
-          icon={<Trash2 />}
-          label={t("deleteElement")}
-          tone="danger"
-          onSelect={() => onDelete(menu.id)}
         />
       </ContextMenu>
     </div>,

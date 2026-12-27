@@ -687,9 +687,11 @@ async function figuresScenario(s: Session): Promise<void> {
       focus: async () => node("ilse").focus(),
     });
     await recordContextMenu(s, "workspace.figures/context-menu.node", trigger, "figure node");
-    await s.opened("workspace.figures/dialog.delete-element", "dialog", base, async () =>
-      s.tap(page.getByRole("menuitem", { name: "Element löschen" })),
-    );
+    // Deleting has one place, the end of the detail panel (T-258): open it from the menu.
+    await s.opened("workspace.figures/dialog.delete-element", "dialog", base, async () => {
+      await s.tap(page.getByRole("menuitem", { name: "Im Inspector öffnen" }));
+      await s.tap(page.getByRole("button", { name: /löschen$/ }));
+    });
     await s.closeAll();
   });
 
