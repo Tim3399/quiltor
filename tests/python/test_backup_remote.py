@@ -198,10 +198,11 @@ class BackupProtocolTest(unittest.TestCase):
         for reason, body in (
             ("another id", {"id": "0" * 64, "kind": "manual"}),
             ("a further field", {"id": snapshot_id, "kind": "manual", "note": "x"}),
-            ("over 1 KiB", {"id": snapshot_id, "kind": "manual" + " " * 1100}),
+            ("over 1 KiB", {"id": snapshot_id, "kind": "manual"}),
         ):
             with self.subTest(reason=reason):
-                raw = json.dumps(body).encode()
+                padding = b" " * 1100 if reason == "over 1 KiB" else b""
+                raw = json.dumps(body).encode() + padding
                 status = self._raw_label(ctx, "PUT", f"/{snapshot_id}", raw)
                 self.assertIn(status, (400, 413))
         self.assertEqual(kept, self._stored(kind="labels"))
