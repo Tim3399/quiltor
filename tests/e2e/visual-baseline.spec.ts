@@ -311,8 +311,8 @@ for (const theme of ["light", "dark"] as const) {
     await expect(assistant.getByRole("textbox")).toBeDisabled();
     // Chromium drew the rounded corners of the drawer's controls in two ways, depending on the
     // repaints before the capture: 19 to 22 pixels, 2 of 255 apart, on the left corners of the
-    // two-line message field at regular width on windows, and two images from eight loads on
-    // linux (T-653). Drawn afresh, every capture of the page is the same.
+    // two-line message field at regular width on windows, and up to three images from eight
+    // loads on linux (T-653). Drawn afresh, every capture of the page is the same.
     await rasterAfresh(page, [".assistant-drawer"]);
     await screenshotExpectation.toHaveScreenshot(`${theme}-assistant.png`, {
       animations: "disabled",

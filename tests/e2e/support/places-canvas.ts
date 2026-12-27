@@ -46,7 +46,8 @@ export async function waitForPlacesCanvasToStandStill(page: Page) {
 /*
  * Draw these elements afresh: out of the layout for a frame and back, so that a capture sees
  * one raster of their final state instead of whatever the repaints before it left behind.
- * Their scroll positions are kept; a focus inside them is lost.
+ * Their own scroll positions are kept; a scroller inside them starts at the top again, and a
+ * focus inside them is lost.
  */
 export async function rasterAfresh(page: Page, selectors: readonly string[]) {
   await page.evaluate(async (selectors) => {
