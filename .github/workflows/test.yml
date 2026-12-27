@@ -1143,8 +1143,9 @@ jobs:
   # The reduced matrix's stand-in for the job above: on a pull request, one runner per system
   # runs the unit tests and the product specs where the systems differ most -- the pixel
   # comparison against this system's baselines, opening a world and a chapter, and manuscript
-  # import and export, which read and write files. They run in one process, and a Windows process
-  # breaks above 115 product tests (see the browser job above), so this set is kept below that.
+  # import and export, which read and write files. A Windows process breaks above 115 product
+  # tests (see the browser job above), so they run in two processes of at most 100 tests each, which
+  # test-shards.test.mjs counts.
   # A Windows- or macOS-only failure in the rest of the suites shows up on main, which always
   # runs the full matrix.
   cross-platform-smoke:
@@ -1226,16 +1227,22 @@ jobs:
         env:
           PLAYWRIGHT_WORKERS: ${{ matrix.os == 'windows-2025' && env.WORKERS_WINDOWS || env.WORKERS_MACOS }}
         shell: bash
-        run: >-
-          npx playwright test
-          tests/e2e/visual-baseline.spec.ts
-          tests/e2e/world-gate-responsive.spec.ts
-          tests/e2e/chapter-navigation.spec.ts
-          tests/e2e/manuscript-import.spec.ts
-          tests/e2e/manuscript-export.spec.ts
-          tests/e2e/editor-session-state.spec.ts
-          tests/e2e/chapter-version-diff.spec.ts
-          --output=test-results/product --reporter=line
+        run: |
+          set +e
+          npx playwright test \
+            tests/e2e/visual-baseline.spec.ts \
+            tests/e2e/world-gate-responsive.spec.ts \
+            tests/e2e/chapter-navigation.spec.ts \
+            tests/e2e/manuscript-import.spec.ts \
+            --output=test-results/product-1 --reporter=line
+          first_status=$?
+          npx playwright test \
+            tests/e2e/manuscript-export.spec.ts \
+            tests/e2e/editor-session-state.spec.ts \
+            tests/e2e/chapter-version-diff.spec.ts \
+            --output=test-results/product-2 --reporter=line
+          second_status=$?
+          [ "$first_status" -eq 0 ] && [ "$second_status" -eq 0 ]
 
       - name: Upload browser diagnostics
         if: failure()

@@ -30,6 +30,8 @@ export interface ExampleWorldOptions {
   lang?: WorldLanguage;
   /** The parts to build; `base` is always among them. `edge` adds the x- check cases. */
   include?: readonly WorldPart[];
+  /** The world's name, for a spec that looks it up among other worlds. */
+  title?: string;
 }
 
 export interface SeededExampleWorld extends TestWorld {
@@ -61,10 +63,16 @@ function textOf(lang: WorldLanguage) {
  */
 export async function seedExampleWorld(
   page: Page,
-  { lang = "de", include = ["base"], open = true }: ExampleWorldOptions & { open?: boolean } = {},
+  {
+    lang = "de",
+    include = ["base"],
+    title = exampleWorldTitle(lang),
+    open = true,
+  }: ExampleWorldOptions & { open?: boolean } = {},
 ): Promise<SeededExampleWorld> {
   const payloads = buildExampleWorld(lang, { include });
-  const world = await createTestWorld(page, exampleWorldTitle(lang));
+  // world: this helper is how a spec gets the shared world.
+  const world = await createTestWorld(page, title);
 
   const map = await page.request.post(`/api/place-maps?world=${world.id}`, {
     data: { data: readFileSync(HARBOUR_MAP_FILE).toString("base64") },

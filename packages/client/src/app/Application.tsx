@@ -291,6 +291,13 @@ export function App() {
   const serverCapabilities = useCapabilities(overlays.assistantOpen);
   const { instance: capabilities, user: userCapabilities } = serverCapabilities;
   const shell = useShellStatus(serverCapabilities);
+  // Whose the conversations with the assistant are; null while that is not known.
+  const conversationSub = !shell.holder
+    ? null
+    : shell.holder.kind === "user"
+      ? shell.holder.sub
+      : undefined;
+  const signOutOffered = serverCapabilities.known ? capabilities?.signOut : shell.account !== null;
   // Whether a newer version of a family waits for the author's decision (rule 2).
   const isHeld = useCallback(
     (family: DocumentFamily) => pendingLoadsRef.current.includes(family),
@@ -1269,7 +1276,7 @@ export function App() {
               onAssistant={overlays.toggleAssistant}
               onExitWorld={returnToWorldSelection}
               whoami={shell.account}
-              onLogout={capabilities?.signOut ? logout : undefined}
+              onLogout={signOutOffered ? logout : undefined}
               version={shell.version}
               summary={summary}
               notice={
@@ -1446,7 +1453,7 @@ export function App() {
               onCloseOverlay={overlays.close}
               assistantOpen={overlays.assistantOpen}
               assistantEverOpened={overlays.assistantEverOpened}
-              accountSub={shell.account?.sub}
+              accountSub={conversationSub}
               onCloseAssistant={overlays.closeAssistant}
               worldId={session.world.id}
               manuscript={manuscript}

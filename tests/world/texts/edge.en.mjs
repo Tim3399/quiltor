@@ -112,6 +112,10 @@ export const texts = {
   "el.x-wenke.alias": "Quill Wenke",
   "el.x-wenke.notes":
     "Wenke Holm has written down every session of the Harbour Council for twenty years. At the Harbour House they call her Quill Wenke. Under the third board to the left of the fireplace she keeps what does not belong in the minutes.",
+  "el.x-hafen-gedraengt.name": "Crowded Harbour",
+  "el.x-hafen-gedraengt.label": "Harbour",
+  "el.x-hafen-gedraengt.sub": "Ten people have been here.",
+  "el.x-hafen-gedraengt.notes": "A quay where everyone meets.",
   "el.x-hinrik.name": "Hinrik Salm",
   "el.x-hinrik.label": "Former harbourmaster",
   "el.x-hinrik.sub": "Oda's predecessor, now only in files and stories.",

@@ -34,17 +34,27 @@ describe("useCapabilities", () => {
     ["a 404", notFound],
     ["no network", () => Promise.reject(new TypeError("Failed to fetch"))],
     ["an answer that is not v1", () => Promise.resolve(null)],
-  ])("keeps sync, hides signing out and asks nobody else on %s (T-188)", async (_, answer) => {
-    const { result, identity } = render(answer);
-    await waitFor(() =>
-      expect(result.current.instance).toEqual({
-        multiUser: false,
-        signOut: false,
-        deviceSync: true,
-      }),
-    );
+  ])(
+    "offers neither sync nor signing out and asks nobody else on %s (T-188)",
+    async (_, answer) => {
+      const { result, identity } = render(answer);
+      await waitFor(() =>
+        expect(result.current.instance).toEqual({
+          multiUser: false,
+          signOut: false,
+          deviceSync: false,
+        }),
+      );
+      expect(result.current.known).toBe(false);
+      expect(identity).not.toHaveBeenCalled();
+    },
+  );
+
+  it("takes an answer that does not say whether there are accounts as not known (F-N21s1-3)", async () => {
+    const { multiUser: _, ...rest } = hostedFixture.instance;
+    const { result } = render(() => Promise.resolve({ instance: rest, user: { serverAi: true } }));
+    await waitFor(() => expect(result.current.user).toEqual({ serverAi: true }));
     expect(result.current.known).toBe(false);
-    expect(identity).not.toHaveBeenCalled();
   });
 });
 

@@ -9,6 +9,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const NO_ACCOUNTS_NAMED = { instance: { deviceSync: true }, user: {} };
+const refused = (status: number) => new ApplicationGatewayError("refused", "unknown", { status });
+
 describe("useCapabilities asks again after a failed start (D-T-275-F5)", () => {
   it("replaces what stands in by the real answer once the request goes through", async () => {
     vi.useFakeTimers();
@@ -39,16 +42,42 @@ describe("useCapabilities asks again after a failed start (D-T-275-F5)", () => {
     unmount();
   });
 
-  // An answered request may have refreshed the token: asking again on a timer would keep the
-  // session alive (D-722).
+  // Without an answer the page keeps no drafts, so an answered failure is asked again as well.
   it.each([
     ["an answer that is not v1", () => Promise.resolve(null)],
-    ["a server error", () => Promise.reject(new ApplicationGatewayError("boom", "internal"))],
-  ])("does not ask again on a timer after %s", async (_, answer) => {
+    ["an answer that does not name accounts", () => Promise.resolve(NO_ACCOUNTS_NAMED)],
+    ["a 500", () => Promise.reject(refused(500))],
+    ["a 429", () => Promise.reject(refused(429))],
+  ])(
+    "asks again on the timer after %s, until the server has said (F-N21s1-2)",
+    async (_, answer) => {
+      vi.useFakeTimers();
+      const current = vi
+        .spyOn(quiltorClient.application.capabilities, "current")
+        .mockImplementationOnce(answer)
+        .mockImplementationOnce(answer)
+        .mockResolvedValue({ instance: hostedFixture.instance, user: {} });
+      const { result, unmount } = renderHook(() => useCapabilities());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CAPABILITIES_RETRY_MS);
+      });
+      expect(current).toHaveBeenCalledTimes(2);
+      expect(result.current.known).toBe(false);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CAPABILITIES_RETRY_MS * 4);
+      });
+      expect(current).toHaveBeenCalledTimes(3);
+      expect(result.current.known).toBe(true);
+      unmount();
+    },
+  );
+
+  it.each([401, 404])("does not ask again on the timer after a %i", async (status) => {
     vi.useFakeTimers();
+    const code = status === 401 ? "unauthorized" : "not_found";
     const current = vi
       .spyOn(quiltorClient.application.capabilities, "current")
-      .mockImplementation(answer);
+      .mockRejectedValue(new ApplicationGatewayError("refused", code, { status }));
     const { unmount } = renderHook(() => useCapabilities());
     await act(async () => {
       await vi.advanceTimersByTimeAsync(CAPABILITIES_RETRY_MS * 3);

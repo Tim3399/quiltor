@@ -474,7 +474,7 @@ class HeadRequestTests(HostedHarness):
         alice = self.login("alice")
         world = self.create_world(alice)
         self.application.render_pdf = lambda target: b"%PDF"
-        token = self.application.issue_render_token("alice")
+        token = self.application.issue_render_token("alice", world)
         _status, _, _, cookies = self.request("HEAD", f"/?world={world}&renderToken={token}")
         self.assertEqual(cookies, [])
         self.assertEqual(

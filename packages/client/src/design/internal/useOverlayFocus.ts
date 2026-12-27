@@ -117,7 +117,10 @@ export function useOverlayFocus(
         return;
       }
       if (event.key !== "Tab" || !container.current) return;
-      const items = [...container.current.querySelectorAll<HTMLElement>(focusableSelector)];
+      // What is inert cannot take the focus, so the loop must not count on it.
+      const items = [...container.current.querySelectorAll<HTMLElement>(focusableSelector)].filter(
+        (item) => !item.closest("[inert]"),
+      );
       if (!items.length) {
         event.preventDefault();
         container.current.focus();

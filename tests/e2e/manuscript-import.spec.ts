@@ -11,6 +11,7 @@ for (const theme of ["light", "dark"] as const) {
   }, testInfo) => {
     await page.addInitScript((value) => localStorage.setItem("quiltor-theme", value), theme);
     await page.emulateMedia({ reducedMotion: "reduce" });
+    // world: reads no world content, an empty world is enough.
     const existing = await createTestWorld(page, `Unverändert ${crypto.randomUUID()}`);
     const existingBefore = await (
       await page.request.get(`/api/manuscript?world=${existing.id}`)
@@ -42,9 +43,9 @@ for (const theme of ["light", "dark"] as const) {
     expect(originalPreview.chapters[1].marks).toEqual([{ from: 0, to: 15, kind: "italic" }]);
     expect(originalPreview.warnings).toContainEqual({ code: "hyperlinks", count: 1 });
     expect(originalPreview.counts).toEqual({
-      sourceWords: 19,
+      sourceWords: 20,
       sourceParagraphs: 6,
-      importedWords: 19,
+      importedWords: 20,
       importedParagraphs: 6,
     });
     await expect(confirm).toBeDisabled();

@@ -76,6 +76,7 @@ test("keeps a young draft of a gone world, visit after visit", async ({ page }) 
 test("offers an expired draft once when its world opens: closing it lets it go", async ({
   page,
 }) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Nebelhafen");
   await putDraft(page, world.id, "Nebelhafen", LIFETIME + DAY);
   await expect(page.getByText("Ein Entwurf zu „Nebelhafen“ ist älter als 30 Tage.")).toBeVisible();

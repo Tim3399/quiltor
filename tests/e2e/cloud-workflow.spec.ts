@@ -12,6 +12,7 @@ import { createTestWorld, expect, test } from "./support/world-fixture";
 const REAL_ANSWER = { timeout: 20_000 };
 
 test("Unconfigured cloud leaves the actual local writing workflow available", async ({ page }) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, `Ohne Cloud ${crypto.randomUUID()}`);
   await page.goto(`/?world=${world.id}`);
   await expect(page.getByRole("toolbar", { name: "Manuskript", exact: true })).toBeVisible(
@@ -37,6 +38,7 @@ for (const theme of ["light", "dark"] as const) {
   }, testInfo) => {
     // Remote transport is stubbed for deterministic UI states. Independent Python tests
     // exercise real HTTP synchronization against separate local roots and the cloud server.
+    // world: reads no world content, an empty world is enough.
     const world = await createTestWorld(page, `Cloud-Vergleich ${crypto.randomUUID()}`);
     const local = {
       chapters: [
@@ -219,6 +221,7 @@ for (const theme of ["light", "dark"] as const) {
 test("Signing out of the sync endpoint works from the technical details and asks for the sign-in again", async ({
   page,
 }) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, `Abmelden ${crypto.randomUUID()}`);
   let signedIn = true;
   let logouts = 0;

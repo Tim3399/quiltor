@@ -18,6 +18,7 @@ const heading = (to: number, from = 0) => ({
 });
 
 async function seededWorld(page: Page) {
+  // world: overwrites all three documents with exact texts.
   const world = await createTestWorld(page, `Titelzeile ${crypto.randomUUID()}`);
   await putVersioned(page, `/api/manuscript?world=${world.id}`, (revision) =>
     encodeManuscriptV1(

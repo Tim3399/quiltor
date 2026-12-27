@@ -117,7 +117,20 @@ for (const viewport of [
       const box = await node.boundingBox();
       return box ? { x: box.x, y: box.y } : null;
     };
+    // The strip's new height is in the layout from the commit on, but the canvas's offset follows
+    // from a ResizeObserver, which the browser delivers in its next frame, before it paints. A
+    // read between the two sees the node displaced by the strip's whole change (104px for the
+    // detail row), which no one ever sees. Two frames leave that window behind (T-647, D-647-3);
+    // the spec after this one measures the offset inside it.
+    const settled = () =>
+      page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
     const near = async (expected: { x: number; y: number } | null, step: string) => {
+      await settled();
       const now = await position();
       expect(now, step).not.toBeNull();
       expect(Math.abs((now?.x ?? 0) - (expected?.x ?? 0)), step).toBeLessThanOrEqual(1);
@@ -142,6 +155,64 @@ for (const viewport of [
     await toggle.click();
     await expect(strip).toBeVisible();
     await near(start, "after showing it again");
+  });
+}
+
+/**
+ * T-647: the correction lands before the browser paints. A ResizeObserver created after the
+ * product's own is notified after it, in the same frame and before the paint, so the node
+ * has to be back in place when it runs. Without the correction the node is off there by the
+ * strip's whole change, 104px for the detail row.
+ */
+for (const step of ["choosing a moment", "going back to the overview"]) {
+  test(`A node is back in place before the paint after ${step}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const world = await seedExampleWorld(page, { open: false });
+    await page.goto(`/?world=${world.id}`);
+    await page.getByRole("button", { name: "Figuren", exact: true }).click();
+    const strip = page.locator(".timeline-strip");
+    await expect(strip).toBeVisible();
+    const node = page.locator(".story-node").first();
+    await expect(node).toBeVisible();
+    const momentButton = strip.getByRole("button", { name: world.text("moment.t1.title") });
+    if (step === "going back to the overview") {
+      await momentButton.click();
+      await expect(strip.getByRole("button", { name: "Gesamtsicht", exact: true })).toBeVisible();
+    }
+    // Let the board settle: the first fit and the strip's own showing are over.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    const result = await page.evaluate(async (backToOverview) => {
+      const stripElement = document.querySelector(".timeline-strip") as HTMLElement;
+      const nodeElement = document.querySelector(".story-node") as HTMLElement;
+      const buttons = Array.from(stripElement.querySelectorAll("button"));
+      const button = backToOverview
+        ? buttons.find((b) => b.textContent?.trim() === "Gesamtsicht")
+        : stripElement.querySelector(".timeline-moment-button");
+      const before = { y: nodeElement.getBoundingClientRect().y, h: stripElement.offsetHeight };
+      return await new Promise<{
+        before: typeof before;
+        inside: { y: number; h: number };
+      }>((resolve) => {
+        const observer = new ResizeObserver(() => {
+          observer.disconnect();
+          resolve({
+            before,
+            inside: { y: nodeElement.getBoundingClientRect().y, h: stripElement.offsetHeight },
+          });
+        });
+        observer.observe(stripElement);
+        (button as HTMLElement).click();
+      });
+    }, step === "going back to the overview");
+    const where = JSON.stringify(result);
+    // Only meaningful if the strip did change height: then the node is in place anyway.
+    expect(result.inside.h, where).not.toBe(result.before.h);
+    expect(Math.abs(result.inside.y - result.before.y), where).toBeLessThanOrEqual(1);
   });
 }
 

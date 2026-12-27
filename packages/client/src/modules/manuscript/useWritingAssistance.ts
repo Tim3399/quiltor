@@ -112,6 +112,8 @@ export function useWritingAssistance({
     setQuery("");
     setResults([]);
     setGrammarIssues([]);
+    // Its issues are gone, so the last check says nothing about what is shown.
+    setCheckedText(null);
     setSelectedIssue(null);
     setGrammarPause(null);
   }
@@ -364,6 +366,8 @@ export function useWritingAssistance({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `checkGrammar` is recreated every render; the debounced check must restart only when the text, chapter, mode or availability changes
   useEffect(() => {
+    // The print page of an export shows no issues, and its session may not ask (T-555).
+    if (new URLSearchParams(window.location.search).get("bookRender") === "1") return;
     if (manuscript.grammarMode !== "automatic" || !current?.body || !status?.grammar?.available)
       return;
     const timeout = window.setTimeout(checkGrammar, 900);
@@ -400,6 +404,7 @@ export function useWritingAssistance({
     if (current && body !== current.body) {
       setWritingSelection(null);
       setGrammarIssues([]);
+      setCheckedText(null);
       setSelectedIssue(null);
       grammarRequest.current?.abort();
       setGrammarPause(null);

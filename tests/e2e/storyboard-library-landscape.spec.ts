@@ -25,6 +25,7 @@ async function openStoryboard(page: Page, theme: "light" | "dark" = "light") {
 
 /** A world whose storyboard has no card yet. */
 async function openEmptyStoryboard(page: Page) {
+  // world: the rule under test is a board without cards.
   const world = await createTestWorld(page, `Leeres Storyboard ${crypto.randomUUID()}`);
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("button", { name: "Storyboard", exact: true }).click();

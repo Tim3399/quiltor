@@ -164,6 +164,39 @@ describe("useWritingAssistance", () => {
     }
   });
 
+  it("checks by itself in the app, not on the print page of an export", async () => {
+    vi.useFakeTimers();
+    assistance.checkGrammar.mockResolvedValue({ issues: [] });
+    try {
+      for (const [search, calls] of [
+        ["?bookRender=1", 0],
+        ["", 1],
+      ] as const) {
+        window.history.replaceState(null, "", `/${search}`);
+        renderHook(
+          () =>
+            useWritingAssistance({
+              selectionKey: "a",
+              current: chapter("Alt"),
+              manuscript: { ...manuscript, grammarMode: "automatic" },
+              figures,
+              onChange: vi.fn(),
+              onUpdateCurrent: vi.fn(),
+              onInspectorOpen: vi.fn(),
+              onShowWritingAid: vi.fn(),
+              onError: vi.fn(),
+            }),
+          { wrapper },
+        );
+        await act(async () => vi.advanceTimersByTimeAsync(1000));
+        expect(assistance.checkGrammar).toHaveBeenCalledTimes(calls);
+      }
+    } finally {
+      window.history.replaceState(null, "", "/");
+      vi.useRealTimers();
+    }
+  });
+
   it("drops a superseded check silently and never checks again for it", async () => {
     const issue = { id: "i1", from: 0, to: 3, message: "m", replacements: [] };
     assistance.checkGrammar.mockResolvedValueOnce({ issues: [issue] });
@@ -205,6 +238,25 @@ describe("useWritingAssistance", () => {
       expect(result.current.grammarPhase).toBe("pending");
       await act(async () => vi.advanceTimersByTime(900));
       expect(result.current.grammarPhase).toBe("idle");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is pending again when the checked text comes back without its issues (F-N23s1-7)", async () => {
+    vi.useFakeTimers();
+    try {
+      const issue = { id: "i1", from: 0, to: 3, message: "m", replacements: [] };
+      assistance.checkGrammar.mockResolvedValue({ issues: [issue] });
+      const automatic = { ...manuscript, grammarMode: "automatic" as const };
+      const { result, rerender } = setup({ selectionKey: "a", current: chapter("Alt") }, automatic);
+      await act(async () => {});
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(result.current.grammarPhase).toBe("idle");
+
+      rerender({ selectionKey: "b", current: chapter("Alt") });
+      expect(result.current.grammarIssues).toHaveLength(0);
+      expect(result.current.grammarPhase).toBe("pending");
     } finally {
       vi.useRealTimers();
     }

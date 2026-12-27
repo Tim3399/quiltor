@@ -296,6 +296,17 @@ function describeFanOut(api, world) {
       lineStyle: "solid",
     })),
   );
+
+  // A place where ten people have been, enough to make its inspector scroll (T-121).
+  figures.nodes.push(node("x-hafen-gedraengt", "ort", 4640, 885));
+  const crowd = [...FAN_OUT.map((spec) => spec.id), "x-hinrik", "x-jorun"];
+  figures.presence.push(
+    ...crowd.map((elementId, index) => ({
+      id: `x-presence-crowd-${index + 1}`,
+      elementId,
+      placeId: "x-hafen-gedraengt",
+    })),
+  );
 }
 
 /**
@@ -706,6 +717,8 @@ export const PURPOSE = {
     "long chapter, 8,000 to 9,000 words, days 12 to 17 of the Tide Reckoning; checkpoints a-* (T-355)",
   "x-siegel":
     "long chapter, 5,500 to 6,500 words, days 25 to 30 of the Tide Reckoning; checkpoints b-* (T-355)",
+  "x-hafen-gedraengt":
+    "a place where ten people have been, its inspector has to scroll (T-121, T-276)",
   "x-die-acht":
     "organisation with eight outgoing relations of one kind, all on one trunk; their labels must sit on the edges' own parts (T-579)",
   ...Object.fromEntries(

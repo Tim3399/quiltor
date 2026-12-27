@@ -62,6 +62,7 @@ function answering(...answers: (() => Promise<unknown>)[]) {
   return current;
 }
 const ada = () => Promise.resolve({ ok: true, sub: "ada" });
+const local = () => Promise.resolve({ ok: true, sub: "quiltor-internal:local-owner" });
 const offline = () => Promise.reject(new Error("offline"));
 
 describe("shell account", () => {
@@ -75,7 +76,7 @@ describe("shell account", () => {
 
   it.each([
     ["there is only one user", ada, false],
-    ["the server has not said whether there are accounts", ada, null],
+    ["the server has not said it and whoami names the local person", local, null],
     ["whoami fails", offline, true],
   ])("has no account where %s", async (_name, answer, multiUser) => {
     answering(answer);
@@ -85,15 +86,19 @@ describe("shell account", () => {
   });
 });
 
+describe("while the server has not said whether there are accounts", () => {
+  it("names who is signed in, so signing out can be offered, and holds nothing for them", async () => {
+    answering(ada);
+    const { result } = renderHook(() => useShellStatus(server(null)));
+    await waitFor(() => expect(result.current.account?.sub).toBe("ada"));
+    expect(result.current.holder).toBeNull();
+  });
+});
+
 describe("whose work this page holds (T-427)", () => {
   it.each([
     ["an account's", ada, true, { kind: "user", sub: "ada" }],
-    [
-      "the one person's of a local server",
-      () => Promise.resolve({ ok: true, sub: "local" }),
-      false,
-      { kind: "local" },
-    ],
+    ["the one person's of a local server", local, false, { kind: "local" }],
     ["unknown without a session", () => Promise.resolve({ ok: false }), true, null],
     ["unknown without an answer", offline, true, null],
     ["unknown without an answer from a local server", offline, false, null],

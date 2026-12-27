@@ -21,6 +21,7 @@ adding it is a format bump handled at read time.
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -89,6 +90,7 @@ from quiltor.infrastructure.persistence.installing import install_world
 from quiltor.infrastructure.persistence.mirror import is_remembered
 from quiltor.infrastructure.persistence.mirror_adoption import bring_over_refused
 from quiltor.infrastructure.persistence.sqlite.map_image_references import ids_in_copy
+from quiltor.infrastructure.platform import system
 from quiltor.infrastructure.platform.restore_staging import COPY_PREFIX, restore_staging
 
 FORMAT_VERSION = CURRENT_FORMAT_VERSION
@@ -221,10 +223,19 @@ def _assert_no_link_or_reparse(path: Path) -> None:
 
 
 def _make_root(ctx: HistoryContext) -> None:
-    """Create the snapshot folder; no link may stand in for it, before or after."""
+    """Create the snapshot folder; no link may stand in for it, before or after.
+
+    A link put in place of a component between the checks gets nothing where the system makes
+    folders by descriptor (T-642); on Windows the folder is made by path, see the adapter.
+    """
 
     _assert_no_link_or_reparse(ctx.root)
-    ctx.root.mkdir(parents=True, exist_ok=True)
+    try:
+        system.make_directories_no_follow(ctx.root)
+    except OSError as exc:
+        if exc.errno in (errno.ELOOP, errno.ENOTDIR):
+            raise _unsafe_destination() from exc
+        raise
     _assert_no_link_or_reparse(ctx.root)
 
 

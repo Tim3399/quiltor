@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import gzip
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
@@ -42,8 +44,79 @@ class AcceptEncodingTests(unittest.TestCase):
             self.assertLessEqual(files.held, 100)
             first.write_bytes(b"b" * 6000)
             again = files.representation(first, "gzip")
-            self.assertEqual(b"b" * 6000, gzip.decompress(again.body))
+            self.assertEqual(b"b" * 6000, gzip.decompress(again.body or b""))
             self.assertLessEqual(files.held, 100)
+
+
+class CompressedFilesTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+
+    def file(self, name: str, content: bytes) -> Path:
+        path = self.folder / name
+        path.write_bytes(content)
+        return path
+
+    def test_a_held_copy_and_a_304_read_nothing(self) -> None:
+        files = static_compression.CompressedFiles()
+        path = self.file("a.js", b"a" * 5000)
+        first = files.representation(path, "gzip")
+        nothing = AssertionError("the file was read")
+        with (
+            patch.object(Path, "read_bytes", side_effect=nothing),
+            patch.object(Path, "open", side_effect=nothing),
+        ):
+            self.assertEqual(first, files.representation(path, "gzip"))
+            self.assertIsNone(files.representation(path, "").body)
+            unchanged = files.representation(path, "gzip", lambda tag, _: tag == first.etag)
+        self.assertTrue(unchanged.unchanged)
+
+    def test_the_tag_follows_the_content_not_the_time(self) -> None:
+        # Files of an installed package may all carry one time, and index.html keeps its size.
+        path = self.file("a.js", b"a" * 5000)
+        os.utime(path, (0, 0))
+        first = static_compression.CompressedFiles().representation(path, "gzip").etag
+        path.write_bytes(b"b" * 5000)
+        os.utime(path, (0, 0))
+        self.assertNotEqual(
+            first, static_compression.CompressedFiles().representation(path, "gzip").etag
+        )
+
+    def test_the_gzip_tag_is_one_no_proxy_takes_apart(self) -> None:
+        path = self.file("a.js", b"a" * 5000)
+        etag = static_compression.CompressedFiles().representation(path, "gzip").etag
+        self.assertTrue(etag.startswith('"gzip-'), etag)
+        self.assertFalse(etag.endswith('-gzip"'), etag)
+
+    def test_below_the_smallest_size_nothing_is_compressed(self) -> None:
+        files = static_compression.CompressedFiles()
+        small = self.file("a.js", b"a" * (static_compression.MIN_BYTES - 1))
+        large = self.file("b.js", b"b" * static_compression.MIN_BYTES)
+        self.assertEqual("", files.representation(small, "gzip").encoding)
+        self.assertEqual("gzip", files.representation(large, "gzip").encoding)
+
+    def test_a_file_that_is_gone_makes_room(self) -> None:
+        first = self.file("a.js", b"a" * 5000)
+        second = self.file("b.js", b"b" * 5000)
+        length = len(gzip.compress(b"a" * 5000, 6, mtime=0))
+        files = static_compression.CompressedFiles(limit=length + 5)
+        files.representation(first, "gzip")
+        self.assertEqual("", files.representation(second, "gzip").encoding)
+        first.unlink()
+        self.assertEqual("gzip", files.representation(second, "gzip").encoding)
+        self.assertLessEqual(files.held, length + 5)
+
+    def test_one_file_is_one_copy_however_it_is_spelled(self) -> None:
+        files = static_compression.CompressedFiles()
+        path = self.file("a.js", b"a" * 5000)
+        other = self.folder / "b.js"
+        other.hardlink_to(path)  # a second name for one file, as another case is on macOS
+        files.representation(path, "gzip")
+        held = files.held
+        files.representation(other, "gzip")
+        self.assertEqual(held, files.held)
 
 
 class StaticCompressionTests(HostedHarness):
@@ -105,6 +178,27 @@ class StaticCompressionTests(HostedHarness):
         self.assertEqual((status, nothing), (200, b""))
         self.assertEqual(head["content-length"], str(len(body)))
         self.assertEqual(head["etag"], got["etag"])
+
+    def test_head_of_the_root_answers_as_get_does(self) -> None:
+        _, got, _body = self.get("/", Accept_Encoding="gzip")
+        status, head, nothing = self.get("/", "HEAD", Accept_Encoding="gzip")
+        self.assertEqual((status, nothing), (200, b""))
+        for name in ("content-length", "content-encoding", "etag", "vary", "cache-control"):
+            self.assertEqual(head.get(name), got.get(name), name)
+
+    def test_a_name_the_file_system_refuses_is_not_found(self) -> None:
+        for path in (f"/{'a' * 300}.js", "/a%00.js"):
+            for method in ("GET", "HEAD"):
+                with self.subTest(path=path[:8], method=method):
+                    with self.assertNoLogs("quiltor", "ERROR"):
+                        status, _, _ = self.get(path, method)
+                    self.assertEqual(status, 404)
+
+    def test_the_desktop_window_gets_the_file_as_it_is(self) -> None:
+        with patch.object(self.application, "operation_profile", "desktop"):
+            status, headers, _ = self.get(self._script(), Accept_Encoding="gzip")
+        self.assertEqual(status, 200)
+        self.assertNotIn("content-encoding", headers)
 
     def test_a_font_is_not_compressed_again(self) -> None:
         font = next((self.application.public_assets / "assets").glob("*.woff2"))

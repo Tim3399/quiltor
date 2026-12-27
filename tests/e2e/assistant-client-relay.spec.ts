@@ -162,6 +162,7 @@ async function send(drawer: Locator, text: string) {
 }
 
 test("The answer of a browser engine appears in the conversation", async ({ page }) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Eigene Engine antwortet");
   await provider(page, "Ada wohnt am Hafen.");
   const drawer = await openAssistant(page, world.id);
@@ -177,6 +178,7 @@ test("The answer of a browser engine appears in the conversation", async ({ page
 });
 
 test("A second tab with a running client job gets the 429 notice", async ({ page, context }) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Eigene Engine in zwei Tabs");
   const held = await silentProvider(page);
   const first = await openAssistant(page, world.id);
@@ -186,6 +188,7 @@ test("A second tab with a running client job gets the 429 notice", async ({ page
   const other = await context.newPage();
   try {
     // Another world, so the drawer does not pick up the first tab's job: the limit is per user.
+    // world: reads no world content, an empty world is enough.
     const elsewhere = await createTestWorld(page, "Eigene Engine im zweiten Tab");
     const second = await openAssistant(other, elsewhere.id);
     await send(second, "Und Bela?");
@@ -197,6 +200,7 @@ test("A second tab with a running client job gets the 429 notice", async ({ page
 });
 
 test("After a cancel a new job can start at once", async ({ page }) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Eigene Engine abbrechen");
   const held = await silentProvider(page);
   const drawer = await openAssistant(page, world.id);
@@ -219,6 +223,7 @@ test("After a cancel a new job can start at once", async ({ page }) => {
 test("Closing the tab lets the client job fail", async ({ page, request }) => {
   // The job waits for the browser to pick up its call: 60 seconds (DELIVER_SECONDS).
   test.setTimeout(180_000);
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Eigene Engine geschlossen");
   await provider(page, "Kommt nie an.");
   // The tab's relay polls never reach the server, so its call stays undelivered when it closes.
@@ -306,6 +311,7 @@ async function twoParts(page: Page, message: string) {
 }
 
 async function sendAndReachPartTwo(page: Page, title: string) {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, title);
   const parts = await twoParts(page, "Ada wohnt am Hafen.");
   const drawer = await openAssistant(page, world.id);
@@ -375,6 +381,7 @@ test("A second tab leaves a computing tab alone for longer than a minute", async
 }) => {
   // Longer than the minute a ticket waits to be picked up, below the two a cloud call may take.
   test.setTimeout(180_000);
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Zwei Tabs, einer rechnet");
   const held = await silentProvider(page);
   const first = await openAssistant(page, world.id);
@@ -408,6 +415,7 @@ test("A second tab leaves a computing tab alone for longer than a minute", async
 });
 
 test("The second tab takes the job over when the first is gone", async ({ page, context }) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Erster Tab zu");
   const held = await silentProvider(page);
   const first = await context.newPage();

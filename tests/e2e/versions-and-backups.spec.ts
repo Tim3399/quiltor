@@ -47,23 +47,30 @@ async function holdVersion(page: Page, dialog: Locator) {
 }
 
 // On a compact screen the sheet slides up from the bottom edge. A click while it moves can land
-// on an empty row below the target: the macOS run clicked a state at y=840 of 844, which then
-// came to rest near y=670, and nothing was selected. The same way a click meant for the close
-// button left the sheet open (T-366). Every test that clicks in the sheet gets it from here.
+// below the target: the macOS run clicked a state at y=840 of 844, which then came to rest near
+// y=670, and nothing was selected. A click on the close button can miss the same way (T-366, T-647).
+// The sheet itself carries the entry. Waiting for its descendants too failed on macOS: a button
+// enabled meanwhile fades its colours, moves nothing, and a replaced fade rejects `finished` with
+// an AbortError; a spinner there would never finish.
+async function settled(sheet: Locator) {
+  await sheet.evaluate((element) =>
+    Promise.all(element.getAnimations().map((animation) => animation.finished)),
+  );
+  expect(await sheet.evaluate((element) => element.getAnimations().length)).toBe(0);
+}
+
+/** The dialog, open and at rest. Every test that clicks in it gets it from here. */
 async function openedDialog(page: Page) {
   const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
   await expect(dialog).toBeVisible();
-  // The sheet itself carries the entry. What runs inside it moves nothing, and a spinner there
-  // would never finish.
-  await dialog.evaluate((sheet) =>
-    Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
-  );
-  expect(await dialog.evaluate((sheet) => sheet.getAnimations().length)).toBe(0);
+  await settled(dialog);
   return dialog;
 }
 
 async function openFromMenu(page: Page) {
   await page.getByRole("button", { name: "Mehr", exact: true }).click();
+  // The menu is a sheet of its own there and slides up like the dialog.
+  await settled(page.locator(".ui-sheet, .ui-popover").filter({ has: page.getByRole("menu") }));
   await page.getByRole("menuitem", { name: DIALOG, exact: true }).click();
   return openedDialog(page);
 }

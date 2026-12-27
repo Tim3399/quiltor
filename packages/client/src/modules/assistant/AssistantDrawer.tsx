@@ -1,5 +1,5 @@
 import { BookOpenCheck, Plus, Sparkles, X } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import {
   Button,
   ConfirmDialog,
@@ -11,7 +11,7 @@ import {
 } from "../../design";
 import { useI18n } from "../../i18n";
 import type { WorkspaceTarget } from "../../shared";
-import { useUserCapabilities } from "../../shared/capabilities";
+import { useInstanceCapabilities, useUserCapabilities } from "../../shared/capabilities";
 import { type Chapter, isChapterInBook } from "../manuscript";
 import type { FigureState } from "../story-world";
 import { AssistantComposer } from "./AssistantComposer";
@@ -20,7 +20,7 @@ import { AssistantProposalEditor } from "./AssistantProposalEditor";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels, useEngineLabelsKnown } from "./engines/useEngineLabels";
-import { useEngineUnready } from "./engines/useEngineWaiting";
+import { useEngineDownloading, useEngineUnready } from "./engines/useEngineWaiting";
 import { gpuOccasion } from "./engines/webllm/gpuPage";
 import type { AssistantProposal } from "./model";
 import type { AssistantProposalApplyResult } from "./proposals";
@@ -43,8 +43,8 @@ export function AssistantDrawer({
   onClose,
 }: {
   worldId: string;
-  /** The signed-in account on a shared server; binds the assistant history to it (S269-6). */
-  accountSub?: string;
+  /** Whose the history is; undefined without accounts, null while not known (S269-6). */
+  accountSub?: string | null;
   figures: FigureState;
   chapters: Chapter[];
   chapterStatuses?: ReadonlyMap<string, "set_aside" | "deleted">;
@@ -111,26 +111,72 @@ export function AssistantDrawer({
   // Without anything that could answer, the area below the status is veiled and takes no
   // input; the status above says what to do next (T-288). A running job keeps everything.
   const unready = useEngineUnready(engineChoice.slot);
+  const downloading = useEngineDownloading(engineChoice.slot);
+  const instance = useInstanceCapabilities();
+  // Where no step leads to a model the conversation stays readable and only what sends is
+  // locked (D-818): no other engine to switch to, and the server's is the operator's to give.
+  const operatorOnly =
+    status?.available === false &&
+    !status.installed &&
+    !installState?.running &&
+    instance?.assistantInstall === false;
+  const noWay =
+    !engineChoice.available.some((kind) => kind !== engineChoice.engine) &&
+    (engineChoice.engine === "server"
+      ? !serverAi || operatorOnly
+      : engineChoice.unsendable && engineChoice.browserUnsupported);
+  // Nothing to do but wait: the group then does not promise a next step.
+  const waiting = engineChoice.engine === "server" ? Boolean(installState?.running) : downloading;
   const locked =
     !sending &&
+    !noWay &&
     (unready ||
       (engineChoice.engine === "server" && (status?.available === false || !serverAi)) ||
       // Not while the browser is still being checked: that would flash the veil.
       (engineChoice.unsendable && engineChoice.browserUnsupported));
   const nextStepRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open || !locked) return;
+  // Opening it is one occasion to take the focus; the first thing she does ends it.
+  const opening = useRef(false);
+  useLayoutEffect(() => {
+    if (!open) return;
+    opening.current = true;
+    const acted = () => {
+      opening.current = false;
+    };
+    document.addEventListener("pointerdown", acted, true);
+    document.addEventListener("keydown", acted, true);
+    return () => {
+      document.removeEventListener("pointerdown", acted, true);
+      document.removeEventListener("keydown", acted, true);
+    };
+  }, [open]);
+  // A layout effect: the element that just became inert still has the focus here.
+  useLayoutEffect(() => {
+    if (!open) return;
+    if (!locked) {
+      if (engineChoice.engine === "server" && status) opening.current = false;
+      return;
+    }
+    const take = () => nextStepRef.current?.focus({ preventScroll: true });
+    const active = document.activeElement;
+    if (nextStepRef.current?.parentElement?.contains(active) && active?.closest("[inert]")) {
+      take();
+      return;
+    }
+    if (!opening.current) return;
+    // A frame later: an overlay claims the focus for itself when it opens.
     const frame = requestAnimationFrame(() => {
-      const active = document.activeElement;
-      // Never out of a text she is writing in: the status changes by itself.
+      const now = document.activeElement;
+      // Never out of a text she is writing in: the status answers when it answers.
       const writing =
-        active instanceof HTMLElement &&
-        (active.isContentEditable || active.matches("input, textarea")) &&
-        !nextStepRef.current?.parentElement?.contains(active);
-      if (!writing) nextStepRef.current?.focus({ preventScroll: true });
+        now instanceof HTMLElement &&
+        (now.isContentEditable || now.matches("input, textarea")) &&
+        !nextStepRef.current?.parentElement?.contains(now);
+      if (!writing) take();
+      opening.current = false;
     });
     return () => cancelAnimationFrame(frame);
-  }, [open, locked]);
+  }, [open, locked, status, engineChoice.engine]);
 
   // The server engine's usage; unmetered for a single local owner, who sees nothing (T-584).
   const usage = useAssistantUsage(open, sending);
@@ -155,6 +201,9 @@ export function AssistantDrawer({
       setProposalEdit(null);
     }
   }
+
+  // A picker the lock covers is closed for good.
+  if (locked && chapterPickerOpen) setChapterPickerOpen(false);
 
   const openChapterPicker = () => {
     setChapterPickerOpen(true);
@@ -233,7 +282,13 @@ export function AssistantDrawer({
         ref={nextStepRef}
         className="assistant-status"
         // Named and focusable only while everything below waits for it.
-        {...(locked ? { role: "group", "aria-label": t("assistantNextStep"), tabIndex: -1 } : {})}
+        {...(locked
+          ? {
+              role: "group",
+              "aria-label": t(waiting ? "assistantPreparing" : "assistantNextStep"),
+              tabIndex: -1,
+            }
+          : {})}
       >
         <AssistantStatusPanel
           status={status}
@@ -331,7 +386,7 @@ export function AssistantDrawer({
         forcedChapterIds={forcedChapterIds}
         onForcedChapterIdsChange={setForcedChapterIds}
         chapterPickerRef={chapterPickerRef}
-        chapterPickerOpen={chapterPickerOpen && !locked}
+        chapterPickerOpen={chapterPickerOpen}
         onChapterPickerOpenChange={setChapterPickerOpen}
         draft={draft}
         onDraftChange={setDraft}

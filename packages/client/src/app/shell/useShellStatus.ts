@@ -4,6 +4,9 @@ import { loginUrl } from "../../modules/identity";
 import { type IdentityLogoutResult, NetworkFailure, quiltorClient } from "../../platform";
 import type { useCapabilities } from "./useCapabilities";
 
+/** What whoami calls the one person of a server without accounts; no account can have it. */
+const LOCAL_SUB = "quiltor-internal:local-owner";
+
 // `sub` keys the drafts a refused save keeps on this device (T-58 P7b).
 type ShellAccount = { sub?: string; email?: string; name?: string };
 
@@ -50,9 +53,11 @@ export function useShellStatus({
 }: Pick<ReturnType<typeof useCapabilities>, "instance" | "known" | "refresh">) {
   const [who, setWho] = useState<ShellAccount | null>(null);
   const multiUser = known && instance ? instance.multiUser : null;
-  // The account keys drafts (T-58 P7b) and stays tied to a signed-in user of
-  // a shared server, not to whether signing out is offered (F-102-3).
-  const account = multiUser ? who : null;
+  // Who is signed in, for the menu and for signing out; what is kept on this device goes by the
+  // holder. While the server has not said whether there are accounts, whoever whoami names may
+  // sign out: a session on a shared computer must not be stuck open.
+  const named = who?.sub !== undefined && who.sub !== LOCAL_SUB;
+  const account = multiUser || (multiUser === null && named) ? who : null;
   const holder = useMemo(() => holderOf(who, multiUser), [who, multiUser]);
   const [version, setVersion] = useState("");
   const asking = useRef(false);
