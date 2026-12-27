@@ -46,20 +46,26 @@ async function holdVersion(page: Page, dialog: Locator) {
   expect(read?.ok()).toBeTruthy();
 }
 
+// On a compact screen the sheet slides up from the bottom edge. A click while it moves can land
+// on an empty row below the target: the macOS run clicked a state at y=840 of 844, which then
+// came to rest near y=670, and nothing was selected. The same way a click meant for the close
+// button left the sheet open (T-366). Every test that clicks in the sheet gets it from here.
+async function openedDialog(page: Page) {
+  const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
+  await expect(dialog).toBeVisible();
+  // The sheet itself carries the entry. What runs inside it moves nothing, and a spinner there
+  // would never finish.
+  await dialog.evaluate((sheet) =>
+    Promise.all(sheet.getAnimations().map((animation) => animation.finished)),
+  );
+  expect(await dialog.evaluate((sheet) => sheet.getAnimations().length)).toBe(0);
+  return dialog;
+}
+
 async function openFromMenu(page: Page) {
   await page.getByRole("button", { name: "Mehr", exact: true }).click();
   await page.getByRole("menuitem", { name: DIALOG, exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
-  await expect(dialog).toBeVisible();
-  // On a compact screen the sheet slides up from the bottom edge. A click while it moves can land
-  // on an empty row below the target: the macOS run clicked a state at y=840 of 844, which then
-  // came to rest near y=670, and nothing was selected.
-  await dialog.evaluate((sheet) =>
-    Promise.all(sheet.getAnimations({ subtree: true }).map((animation) => animation.finished)),
-  );
-  // The sheet itself carries the entry; colour transitions of a button enabled meanwhile move nothing.
-  expect(await dialog.evaluate((sheet) => sheet.getAnimations().length)).toBe(0);
-  return dialog;
+  return openedDialog(page);
 }
 
 async function openPalette(page: Page) {
@@ -254,7 +260,7 @@ test("Palette entries open their tab and the shortcut lands in the note field", 
       .getByRole("dialog")
       .getByRole("option", { name: new RegExp(command) })
       .click();
-    const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
+    const dialog = await openedDialog(page);
     await expect(dialog.getByRole("tab", { name: tab, exact: true })).toHaveAttribute(
       "aria-selected",
       "true",
@@ -264,7 +270,7 @@ test("Palette entries open their tab and the shortcut lands in the note field", 
   }
   await page.getByLabel("Kapiteltext").click();
   await page.keyboard.press("ControlOrMeta+Shift+KeyS");
-  const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
+  const dialog = await openedDialog(page);
   await expect(dialog.getByRole("tab", { name: "Versionen", exact: true })).toHaveAttribute(
     "aria-selected",
     "true",
@@ -293,7 +299,7 @@ test("The dialog closes while the sync tab is still loading", async ({ page }) =
     .getByRole("dialog")
     .getByRole("option", { name: /Mit anderen Geräten abgleichen/ })
     .click();
-  const dialog = page.getByRole("dialog", { name: DIALOG, exact: true });
+  const dialog = await openedDialog(page);
   await expect(dialog.getByText("Cloud-Stand wird geprüft …")).toBeVisible();
   await expect.poll(() => loading).toBe(true);
   await dialog.getByRole("button", { name: "Dialog schließen", exact: true }).click();
