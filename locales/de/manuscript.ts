@@ -321,6 +321,23 @@ export const manuscript = {
   replaceAllInChapter: "Alle im Kapitel ersetzen ({n})",
   replacedCount: "{n} ersetzt.",
   replaceSkipped: "{n} ausgelassen, weil dort inzwischen ein anderer Text steht.",
+  replaceInBook: "Im ganzen Buch …",
+  replaceInBookTitle: "Im ganzen Buch ersetzen",
+  replaceInBookPair: "„{query}“ wird zu „{replacement}“.",
+  replaceInBookDelete: "„{query}“ wird gelöscht.",
+  replaceInBookScope: "Kapiteltitel, Notizen und der Papierkorb werden nicht durchsucht.",
+  replaceInBookElement:
+    "„{query}“ ist der Name eines Elements. Benennst du das Element um, bleiben die Verknüpfungen im Text erhalten.",
+  replaceInBookCount: "Treffer: {n} · Kapitel: {chapters} · ausgewählt: {chosen}",
+  replaceHitLinked: "Verknüpft",
+  replaceChosen: "Ausgewählte ersetzen ({n})",
+  replaceInBookWayBack:
+    "Rückgängig machen kannst du das nur, solange Quiltor geöffnet ist. Danach führt die Version „{name}“ zurück, die vorher angelegt wird.",
+  replaceInBookNoVersion:
+    "Rückgängig machen kannst du das nur, solange Quiltor geöffnet ist. Die Beispielwelt hält keine Versionen fest.",
+  replaceVersionName: "Vor dem Ersetzen: „{query}“ → „{replacement}“",
+  replaceNotKept: "Es wurde nichts ersetzt, weil die Version vorher nicht angelegt werden konnte.",
+  replaceLeftOut: "Nicht ersetzt, weil sich der Text inzwischen geändert hat: {titles}.",
   dailyWordGoal: "Wörter pro Tag",
   dailyProgress: "Heute geschrieben",
   dailyWordGoalHelp:

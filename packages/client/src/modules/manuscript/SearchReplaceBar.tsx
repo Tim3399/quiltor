@@ -3,6 +3,7 @@ import { type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Button, Checkbox, IconButton, TextField } from "../../design";
 import { useI18n } from "../../i18n";
 import { hasOuterBlank, type TextSearchOptions } from "./search";
+import type { ReplaceOutcome } from "./useManuscriptReplace";
 import "./SearchReplaceBar.css";
 
 export interface SearchReplaceBarProps {
@@ -17,12 +18,14 @@ export interface SearchReplaceBarProps {
   /** The hits of the chapter that "replace all" takes, and those that are linked. */
   freeCount: number;
   linkedCount: number;
-  outcome: { replaced: number; skipped: number } | null;
+  outcome: ReplaceOutcome | null;
   onQuery: (query: string) => void;
   onOptions: (options: TextSearchOptions) => void;
   onNavigate: (offset: number) => void;
   onReplace: (replacement: string) => void;
   onReplaceAll: (replacement: string, includeLinked: boolean) => void;
+  /** Shows the hits of all chapters before anything is replaced. */
+  onReplaceInBook: (replacement: string) => void;
   /** Only while the last replacement is the newest step of the manuscript. */
   onUndo?: () => void;
   onRedo?: () => void;
@@ -45,6 +48,7 @@ export function SearchReplaceBar({
   onNavigate,
   onReplace,
   onReplaceAll,
+  onReplaceInBook,
   onUndo,
   onRedo,
   onClose,
@@ -182,6 +186,17 @@ export function SearchReplaceBar({
         >
           {t("replaceAllInChapter", { n: count })}
         </Button>
+        <Button
+          appearance="secondary"
+          size="compact"
+          disabled={!total}
+          onClick={() => {
+            setSettled({ query, replacement, opened });
+            onReplaceInBook(replacement);
+          }}
+        >
+          {t("replaceInBook")}
+        </Button>
       </div>
       {activeLinked && <p>{t("replaceLinkGoes")}</p>}
       <div className="text-replace-bar__outcome">
@@ -190,6 +205,10 @@ export function SearchReplaceBar({
             [
               t("replacedCount", { n: outcome.replaced }),
               outcome.skipped > 0 && t("replaceSkipped", { n: outcome.skipped }),
+              outcome.leftOut.length > 0 &&
+                t("replaceLeftOut", {
+                  titles: outcome.leftOut.map((title) => title || t("untitled")).join(", "),
+                }),
             ]
               .filter(Boolean)
               .join(" ")}

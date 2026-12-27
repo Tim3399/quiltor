@@ -1,7 +1,7 @@
 import type { FigureNode } from "../story-world";
 import { normalizeMarks } from "./marks";
 import { addDeterministicMentions } from "./mentions";
-import type { Chapter, EntityMention } from "./model";
+import type { Chapter, EntityMention, Manuscript } from "./model";
 
 type Place = { from: number; to: number };
 
@@ -96,5 +96,46 @@ export function replaceHits(
     },
     replaced: changed.length,
     skipped,
+  };
+}
+
+/** The hits to replace in one chapter. */
+export interface ChapterReplacement {
+  chapterId: string;
+  hits: ReplaceHit[];
+  /** The text the author saw them in: a chapter with another text by now is left out. */
+  seen?: { title: string; body: string };
+}
+
+/** Replaces the hits of any number of chapters as one change of the manuscript. */
+export function replaceInManuscript(
+  manuscript: Manuscript,
+  places: ChapterReplacement[],
+  replacement: string,
+  nodes: FigureNode[],
+) {
+  const byChapter = new Map(places.map((place) => [place.chapterId, place]));
+  const leftOut: string[] = [];
+  let replaced = 0;
+  let skipped = 0;
+  const chapters = manuscript.chapters.map((chapter) => {
+    const place = byChapter.get(chapter.id);
+    if (!place || (place.seen && place.seen.body !== chapter.body)) return chapter;
+    byChapter.delete(chapter.id);
+    const result = replaceHits(chapter, place.hits, replacement, nodes);
+    replaced += result.replaced;
+    skipped += result.skipped;
+    return result.chapter;
+  });
+  // What is left has gone or was changed.
+  for (const { seen, hits } of byChapter.values()) {
+    if (seen) leftOut.push(seen.title);
+    else skipped += hits.length;
+  }
+  return {
+    manuscript: replaced ? { ...manuscript, chapters } : manuscript,
+    replaced,
+    skipped,
+    leftOut,
   };
 }

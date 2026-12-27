@@ -36,7 +36,8 @@ import { ManuscriptToolbar } from "./ManuscriptToolbar";
 import { markdownBody } from "./marks";
 import type { Chapter, ManuscriptStructure } from "./model";
 import { PrintPreviewWorkspace } from "./PrintPreviewWorkspace";
-import { splitLinkedHits } from "./replace";
+import { ReplaceInBookDialog } from "./ReplaceInBookDialog";
+import { type ChapterReplacement, splitLinkedHits } from "./replace";
 import { SearchReplaceBar } from "./SearchReplaceBar";
 import { SelectionActions } from "./SelectionActions";
 import { TermsSheet } from "./TermsSheet";
@@ -269,6 +270,15 @@ export function TextWorkspace({
     if (replaceRequest) onReplaceRequestTaken?.();
   }, [replaceRequest, onReplaceRequestTaken]);
   if (search.replacing && history.open) search.reset();
+  /** The new words, while the dialog with the hits of all chapters is open. */
+  const [bookReplacement, setBookReplacement] = useState<string | null>(null);
+  // After the dialog has given the focus back to its button: the text is what the author wants
+  // to see now.
+  const [bookReplaced, setBookReplaced] = useState(0);
+  const { editor } = writing;
+  useEffect(() => {
+    if (bookReplaced) editor.current?.focus();
+  }, [bookReplaced, editor]);
   const chapterHits = useMemo(
     () => splitLinkedHits(search.currentMatches, current?.mentions),
     [search.currentMatches, current?.mentions],
@@ -408,11 +418,19 @@ export function TextWorkspace({
   const replaceMatches = (matches: typeof search.currentMatches, replacement: string) => {
     if (!current || !canReplace) return;
     const { body } = current;
-    replacing.replace(
-      current.id,
-      matches.map(({ from, to }) => ({ from, to, text: body.slice(from, to) })),
-      replacement,
-    );
+    const hits = matches.map(({ from, to }) => ({ from, to, text: body.slice(from, to) }));
+    replacing.replace([{ chapterId: current.id, hits }], replacement);
+  };
+  // The version to go back to once the undo steps are gone.
+  const keepBeforeReplace = async (name: string) => {
+    await onSave?.();
+    await quiltorClient.application.backup.saveSnapshot(name, false, { nameExisting: true });
+  };
+  const replaceInBook = (places: ChapterReplacement[], replacement: string) => {
+    replacing.replace(places, replacement);
+    search.changeQuery(search.query);
+    setBookReplacement(null);
+    setBookReplaced((count) => count + 1);
   };
   // The first press only goes to a hit: the author sees what the next one replaces.
   const replaceActive = (replacement: string) => {
@@ -445,6 +463,7 @@ export function TextWorkspace({
         replaceMatches(includeLinked ? search.currentMatches : chapterHits.free, replacement);
         search.changeQuery(search.query);
       }}
+      onReplaceInBook={setBookReplacement}
       onUndo={replacing.undo}
       onRedo={replacing.redo}
       onClose={search.close}
@@ -777,6 +796,18 @@ ${markdownBody(current.body, current.marks)}
           availableMomentIds={new Set((figures.timeline ?? []).map((moment) => moment.id))}
           onChange={onChange}
           onClose={() => setTrashOpen(false)}
+        />
+      )}
+      {bookReplacement !== null && (
+        <ReplaceInBookDialog
+          manuscript={manuscript}
+          nodes={figures.nodes}
+          query={search.query}
+          options={search.options}
+          replacement={bookReplacement}
+          onKeep={versionsAvailable ? keepBeforeReplace : undefined}
+          onReplace={(places) => replaceInBook(places, bookReplacement)}
+          onClose={() => setBookReplacement(null)}
         />
       )}
       {exportPreset && (

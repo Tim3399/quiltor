@@ -313,6 +313,23 @@ export const manuscript = {
   replaceAllInChapter: "Replace all in the chapter ({n})",
   replacedCount: "{n} replaced.",
   replaceSkipped: "{n} left out, because the text there is a different one by now.",
+  replaceInBook: "In the whole book …",
+  replaceInBookTitle: "Replace in the whole book",
+  replaceInBookPair: "“{query}” becomes “{replacement}”.",
+  replaceInBookDelete: "“{query}” is deleted.",
+  replaceInBookScope: "Chapter titles, notes and the trash are not searched.",
+  replaceInBookElement:
+    "“{query}” is the name of an element. If you rename the element, the links in the text are kept.",
+  replaceInBookCount: "Hits: {n} · Chapters: {chapters} · selected: {chosen}",
+  replaceHitLinked: "Linked",
+  replaceChosen: "Replace selected ({n})",
+  replaceInBookWayBack:
+    "You can only undo this while Quiltor is open. After that, the version “{name}”, which is kept beforehand, is the way back.",
+  replaceInBookNoVersion:
+    "You can only undo this while Quiltor is open. The example world keeps no versions.",
+  replaceVersionName: "Before replacing: “{query}” → “{replacement}”",
+  replaceNotKept: "Nothing was replaced, because the version could not be kept beforehand.",
+  replaceLeftOut: "Not replaced, because the text has changed in the meantime: {titles}.",
   dailyWordGoal: "Words per day",
   dailyProgress: "Written today",
   dailyWordGoalHelp:

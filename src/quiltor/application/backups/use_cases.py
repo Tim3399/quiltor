@@ -127,6 +127,10 @@ class BackupUseCases:
         with self._observer.observe("backup", "commit"):
             return self._history.commit(context, message, push, authorization)
 
+    def name_newest(self, context: WorldBackupContext, name: str) -> None:
+        """For a state that is already kept: `commit` then writes nothing and drops the name."""
+        self._history.name_newest(context, name)
+
     def default_endpoint(self) -> str:
         return self._remote.default_endpoint()
 

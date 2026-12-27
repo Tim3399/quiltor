@@ -111,6 +111,8 @@ SNAPSHOT_KINDS: frozenset[str] = frozenset(get_args(SnapshotKind))
 LABELS_NAME = "labels.jsonl"
 BLOB_STAGING_PREFIX = ".quiltor-blob-"
 _MAX_LABEL_LINE_BYTES = 1024
+# With six bytes for each character the line stays below the size above.
+_MAX_LABEL_NAME = 140
 
 # The name a restore gives the state it is about to replace (D-57 F3). Persisted
 # as written, like every generated name; its label says "before-restore".
@@ -141,6 +143,15 @@ def message_kind(message: str) -> SnapshotKind:
         if pattern.fullmatch(message):
             return kind
     return "manual"
+
+
+def _shown_name(entry: dict[str, Any], label: tuple[str, str] | None) -> str:
+    """The stored name, or the one given later; an author's own name stays before that."""
+    message = str(entry.get("message", ""))
+    later = label[1] if label else ""
+    if not later:
+        return message
+    return f"{message} · {later}" if message_kind(message) == "manual" else later
 
 
 def _named_over(entry: dict[str, Any]) -> bool:
@@ -550,28 +561,36 @@ class SnapshotStore:
     def _labels_path(self, ctx: HistoryContext) -> Path:
         return ctx.root / LABELS_NAME
 
-    def _append_label(self, ctx: BackupContext, snapshot_id: str, kind: SnapshotKind) -> None:
+    def _append_label(
+        self, ctx: BackupContext, snapshot_id: str, kind: SnapshotKind, name: str = ""
+    ) -> None:
         """Record who named a snapshot. Written after its index entry, by the same
         caller under the same lock: an interruption in between leaves the entry
         unlabelled, and reading falls back to its stored name."""
         _assert_contained(ctx.root, self._labels_path(ctx))
+        line = {"id": snapshot_id, "kind": kind, **({"name": name} if name else {})}
+        payload = json.dumps(line, ensure_ascii=False).encode("utf-8", "replace")
         with _held(ctx.root) as root, root.open(LABELS_NAME, "a+b") as labels:
             labels.seek(0, os.SEEK_END)
             if labels.tell():
                 labels.seek(-1, os.SEEK_END)
                 if labels.read(1) not in {b"\n", b"\r"}:
                     labels.write(b"\n")
-            labels.write((json.dumps({"id": snapshot_id, "kind": kind}) + "\n").encode("utf-8"))
+            labels.write(payload + b"\n")
             labels.flush()
             os.fsync(labels.fileno())
 
     def _labels(self, ctx: HistoryContext) -> dict[str, SnapshotKind]:
-        """Kinds by snapshot id. The file only words the display, so a line that is
-        torn, unknown or oversized is skipped rather than failing the history."""
+        """Kinds by snapshot id."""
+        return {snapshot_id: kind for snapshot_id, (kind, _name) in self._label_lines(ctx).items()}
+
+    def _label_lines(self, ctx: HistoryContext) -> dict[str, tuple[SnapshotKind, str]]:
+        """Kind and later name by snapshot id. The file only words the display, so a line that
+        is torn, unknown or oversized is skipped rather than failing the history."""
         path = self._labels_path(ctx)
         if not path.exists():
             return {}
-        found: dict[str, SnapshotKind] = {}
+        found: dict[str, tuple[SnapshotKind, str]] = {}
         for line in path.read_bytes().splitlines():
             if not line.strip() or len(line) > _MAX_LABEL_LINE_BYTES:
                 continue
@@ -583,8 +602,34 @@ class SnapshotStore:
                 continue
             snapshot_id, kind = parsed.get("id"), parsed.get("kind")
             if isinstance(snapshot_id, str) and isinstance(kind, str) and kind in SNAPSHOT_KINDS:
-                found[snapshot_id] = cast(SnapshotKind, kind)
+                name = parsed.get("name")
+                found[snapshot_id] = (
+                    cast(SnapshotKind, kind),
+                    name if isinstance(name, str) else "",
+                )
         return found
+
+    def name_newest(self, ctx: BackupContext, name: str) -> None:
+        """Give the newest version a name after it was written: the present state is already kept,
+        and someone wants to find it again under this name (T-204). The manifest is hashed into
+        the id, so the name goes into the labels. An author's own name stays beside it."""
+        name = name[:_MAX_LABEL_NAME]
+        entries = self.entries(ctx)
+        if not name or not entries:
+            return
+        newest = entries[-1]
+        try:
+            _kind, later = self._label_lines(ctx).get(newest["id"], ("manual", ""))
+            if name not in (later, str(newest.get("message", ""))[:_MAX_LABEL_NAME]):
+                self._append_label(ctx, newest["id"], "manual", name)
+        except (BackupContractError, OSError) as error:
+            self._log_label_failure(error)
+
+    def _log_label_failure(self, error: Exception) -> None:
+        if self._structured_logger is not None:
+            self._structured_logger.event(
+                "warning", "backup.label_failed", error_type=type(error).__name__
+            )
 
     def _transfer_status_path(self, ctx: BackupContext) -> Path:
         path = ctx.root / "remote-transfer.json"
@@ -995,10 +1040,7 @@ class SnapshotStore:
             # words the display, which then falls back to the stored name; a 500 here
             # would make a retry say "already backed up" and skip the upload (T-165).
             # A link in place of the label file is refused and counts the same (T-651).
-            if self._structured_logger is not None:
-                self._structured_logger.event(
-                    "warning", "backup.label_failed", error_type=type(error).__name__
-                )
+            self._log_label_failure(error)
         log.append("Snapshot created.")
 
         warning = None
@@ -1081,11 +1123,13 @@ class SnapshotStore:
         if self._remote_gateway is None:
             return
         try:
-            labels = self._labels(ctx)
+            labels = self._label_lines(ctx)
+            # A later name does not travel. Without it "manual" would show the generated name as
+            # one that a person typed.
             due = [
                 entry["id"]
                 for entry in self.entries(ctx)
-                if labels.get(entry["id"]) == "manual" and _named_over(entry)
+                if labels.get(entry["id"]) == ("manual", "") and _named_over(entry)
             ]
         except (OSError, BackupContractError):
             return
@@ -1139,11 +1183,12 @@ class SnapshotStore:
     def history(self, ctx: HistoryContext, limit: int = 40) -> list[dict[str, Any]]:
         everything = self.entries(ctx)
         by_id = {entry["id"]: entry for entry in everything}
-        labels = self._labels(ctx)
+        labels = self._label_lines(ctx)
         listed = []
         for entry in reversed(everything[-limit:]):
-            message = entry.get("message", "")
-            kind = labels.get(entry["id"]) or message_kind(message)
+            label = labels.get(entry["id"])
+            message = _shown_name(entry, label)
+            kind = label[0] if label else message_kind(message)
             item: dict[str, Any] = {
                 "hash": entry["id"],
                 "shortHash": entry["id"][:8],
@@ -1509,7 +1554,7 @@ class SnapshotStore:
         return ChapterTimelineInputs(
             page=page,
             by_id={entry["id"]: entry for entry in everything},
-            labels=dict(self._labels(ctx)),
+            labels=dict(self._label_lines(ctx)),
             next=page[0]["id"] if start - limit > 0 and page else None,
         )
 
@@ -1528,14 +1573,15 @@ class SnapshotStore:
                 continue
             if change is None:
                 continue
-            message = entry.get("message", "")
+            label = inputs.labels.get(entry["id"])
+            message = _shown_name(entry, label)
             listed.append(
                 {
                     "hash": entry["id"],
                     "shortHash": entry["id"][:8],
                     "date": wire_time(entry["created"]),
                     "subject": message,
-                    "kind": inputs.labels.get(entry["id"]) or message_kind(message),
+                    "kind": label[0] if label else message_kind(message),
                     "change": change,
                 }
             )

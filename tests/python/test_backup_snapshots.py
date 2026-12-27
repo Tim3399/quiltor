@@ -423,6 +423,51 @@ class SnapshotStoreTest(SnapshotStoreCase):
         body = {key: value for key, value in line.items() if key != "id"}
         self.assertEqual(manifest_identifier(body, line["format"]), line["id"])
 
+    # ------------------------------------------- a name given later (T-204)
+
+    def test_a_later_name_takes_the_place_of_a_generated_one(self):
+        ctx = self._world("world-a")
+        self.store.commit(ctx, "", push=False)
+        self.store.name_newest(ctx, "Vor dem Ersetzen: Anna → Johanna")
+        (only,) = self.store.history(ctx)
+        self.assertEqual(only["subject"], "Vor dem Ersetzen: Anna → Johanna")
+        self.assertEqual(only["kind"], "manual")
+        self.assertEqual(self.store.kinds(ctx, self.store.entries(ctx)), ["manual"])
+
+    def test_a_later_name_leaves_the_authors_own_one_in_place(self):
+        ctx = self._world("world-a")
+        self._write_chapter_row(ctx, "chapter-1", "Am Hafen", "Anna ging.", 0)
+        self.store.commit(ctx, "Erster Stand", push=False)
+        self.store.name_newest(ctx, "Vor dem Ersetzen")
+        self.assertEqual(self.store.history(ctx)[0]["subject"], "Erster Stand · Vor dem Ersetzen")
+        timeline = self.store.chapter_timeline(ctx, "chapter-1")
+        self.assertEqual(timeline["entries"][0]["subject"], "Erster Stand · Vor dem Ersetzen")
+
+    def test_a_name_the_version_already_has_is_not_written_again(self):
+        ctx = self._world("world-a")
+        self.store.commit(ctx, "Vor dem Ersetzen", push=False)
+        before = self._labels_file(ctx).read_bytes()
+        self.store.name_newest(ctx, "Vor dem Ersetzen")
+        self.assertEqual(self._labels_file(ctx).read_bytes(), before)
+        self.store.name_newest(ctx, "Noch einmal")
+        once = self._labels_file(ctx).read_bytes()
+        self.store.name_newest(ctx, "Noch einmal")
+        self.assertEqual(self._labels_file(ctx).read_bytes(), once)
+
+    def test_the_longest_later_name_is_still_read(self):
+        """A reader skips a line above its size, so the name is cut before that."""
+        ctx = self._world("world-a")
+        self.store.commit(ctx, "", push=False)
+        self.store.name_newest(ctx, "\x01" * 5000)
+        self.assertEqual(self.store.history(ctx)[0]["subject"], "\x01" * 140)
+
+    def test_a_later_name_that_cannot_be_written_is_no_error(self):
+        ctx = self._world("world-a")
+        self.store.commit(ctx, "Erster Stand", push=False)
+        with patch.object(SnapshotStore, "_append_label", side_effect=OSError(28, "full")):
+            self.store.name_newest(ctx, "Vor dem Ersetzen")
+        self.assertEqual(self.store.history(ctx)[0]["subject"], "Erster Stand")
+
     def test_the_kinds_match_the_history_labels_contract(self):
         schema = json.loads(
             (

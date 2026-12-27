@@ -212,6 +212,34 @@ class HistoryRestoreTest(_HistoryServer):
         ]
         self.assertIn({"id": newest["hash"], "kind": "before-restore"}, labels)
 
+    def test_a_state_that_is_already_kept_gets_the_name_only_where_that_is_asked_for(self):
+        """A replace in the book names the version to go back to (T-204); a version held by hand
+        without a change stays as it is."""
+        self.write_chapter("Anna ging.")
+        self.keep_version("Erster Stand")
+        self.keep_version("Zweiter Name")
+        self.assertEqual([item["subject"] for item in self.commits()], ["Erster Stand"])
+        answer = self.json_of(
+            "POST",
+            "/api/backup",
+            {"worldId": self.world_id, "message": "Vor dem Ersetzen", "nameExisting": True},
+        )
+        self.assertIs(answer["created"], False)
+        self.assertEqual(
+            [item["subject"] for item in self.commits()], ["Erster Stand · Vor dem Ersetzen"]
+        )
+        self.write_chapter("Johanna ging.")
+        answer = self.json_of(
+            "POST",
+            "/api/backup",
+            {"worldId": self.world_id, "message": "Vor dem Zweiten", "nameExisting": True},
+        )
+        self.assertIs(answer["created"], True)
+        self.assertEqual(
+            [item["subject"] for item in self.commits()],
+            ["Vor dem Zweiten", "Erster Stand · Vor dem Ersetzen"],
+        )
+
     def test_a_history_with_every_kind_answers_as_the_contract_says(self):
         """A real /api/history answer: one "changes" entry naming a chapter and a
         profile, and one entry of every other kind, validated against the schema."""

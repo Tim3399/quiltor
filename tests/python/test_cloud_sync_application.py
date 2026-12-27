@@ -448,6 +448,16 @@ class CloudSyncApplicationTest(unittest.TestCase):
         self._sync("a")
         self.assertEqual({snapshot_id: "manual"}, self.remote.labels)
 
+    def test_a_name_given_later_stays_on_this_device(self):
+        """The other device has the generated name only: "manual" would show it as a typed one."""
+        context, service = self.devices["a"]
+        context.manuscripts.mkdir(parents=True, exist_ok=True)
+        (context.manuscripts / "01 - Chapter.md").write_text("Original", encoding="utf-8")
+        service._history.commit(context, "", False)
+        service._history.name_newest(context, "Vor dem Ersetzen")
+        self._sync("a")
+        self.assertEqual({}, self.remote.labels)
+
     def _state_of(self, device):
         context, _ = self.devices[device]
         base = context.database.parent

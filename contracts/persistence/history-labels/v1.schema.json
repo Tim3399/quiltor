@@ -18,6 +18,12 @@
         "before-cloud-sync",
         "cloud-sync-conflict"
       ]
+    },
+    "name": {
+      "description": "A name given after the version was written.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 140
     }
   }
 }
