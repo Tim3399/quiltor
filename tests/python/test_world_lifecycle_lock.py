@@ -133,10 +133,6 @@ NETWORK = {
     "fetch_blob",
     "restore_remote",
 }
-# Named exceptions, rebuilt the same way in T-526: keeping a version with `push` (C) and
-# /api/backup/restore (D) still talk to the server under app.lock.
-NETWORK_UNDER_LOCK_UNTIL_T526 = {"snapshot", "restore_from_endpoint"}
-
 
 def _functions(tree: ast.AST) -> dict[str, ast.FunctionDef]:
     return {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
@@ -202,7 +198,7 @@ def _network_under_a_lock(tree: ast.AST) -> list[str]:
 
     found: list[str] = []
     for function in functions.values():
-        if function.name in NETWORK_UNDER_LOCK_UNTIL_T526 or function.name in helpers:
+        if function.name in helpers:
             continue
         found.extend(
             f"{function.name}:{node.lineno} {_name(node.func)}"
