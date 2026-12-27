@@ -24,11 +24,14 @@ class Held:
     def __init__(self, case: unittest.TestCase, name: str) -> None:
         self.entered = threading.Semaphore(0)
         self.release = threading.Event()
+        #: A held call that went on by itself: whatever waited for it proves nothing then.
+        self.expired = False
         real = getattr(SnapshotStore, name)
 
         def held(*args, **kwargs):
             self.entered.release()
-            self.release.wait(WAIT)
+            if not self.release.wait(WAIT):
+                self.expired = True
             return real(*args, **kwargs)
 
         patcher = patch.object(SnapshotStore, name, held)
@@ -112,6 +115,7 @@ class ComparisonBesideSaves(unittest.TestCase):
         self.assertTrue(self._keep_version("zwei")["created"])
         self._save("Dritte Fassung.", "Bleibt gleich.")
         self.assertEqual([], box, "the comparison is still held")
+        self.assertFalse(held.expired, "the version or the save waited for the comparison")
 
         held.release.set()
         self._join()
@@ -130,6 +134,7 @@ class ComparisonBesideSaves(unittest.TestCase):
 
         self.assertTrue(self._keep_version("zwei")["created"])
         self._save("Dritte Fassung.", "Bleibt gleich.")
+        self.assertFalse(held.expired, "the version or the save waited for a comparison")
 
         held.release.set()
         self._join()
@@ -147,8 +152,19 @@ class ComparisonBesideSaves(unittest.TestCase):
                     _calls.append(kwargs)
                     return real(*args, **kwargs)
 
-                with patch.object(SnapshotStore, "_collect", counted):
+                parsed = []
+                parse = SnapshotStore._parse_index
+
+                def parsing(*args, _parsed=parsed, _parse=parse):
+                    _parsed.append(1)
+                    return _parse(*args)
+
+                with (
+                    patch.object(SnapshotStore, "_collect", counted),
+                    patch.object(SnapshotStore, "_parse_index", parsing),
+                ):
                     answer = self._keep_version("zwei")
+                self.assertEqual(1, len(parsed), "the index was parsed more than once")
                 self.assertEqual(changed, answer["created"])
                 self.assertEqual(1, len(calls))
                 self.assertEqual(0, answer["status"]["changeCount"])
@@ -179,6 +195,34 @@ class ComparisonBesideSaves(unittest.TestCase):
         self.assertEqual(200, box[0], box)
         # The one changed chapter, before and after: not the other one, not the database.
         self.assertEqual(2, len(read), read)
+
+    def test_all_files_line_by_line_go_through_the_two_steps(self) -> None:
+        path = f"/api/history/diff?ref=WORK&all=1&mode=line&world={self.world}"
+        status, answer, _ = self.server.json("GET", path)
+        self.assertEqual(200, status, answer)
+        self.assertEqual("line", answer["mode"])
+        self.assertIn("Binary files a/world.sqlite3", answer["diff"])
+        self.assertIn("@@", answer["diff"])
+
+        self._keep_version("zwei")
+        status, answer, _ = self.server.json("GET", path)
+        self.assertEqual(200, status, answer)
+        self.assertEqual("", answer["diff"])
+
+    def test_a_damaged_version_of_a_world_that_exists_is_no_404(self) -> None:
+        _, history, _ = self.server.json("GET", f"/api/history?world={self.world}")
+        first = history["commits"][0]["hash"]
+        index = next(Path(self.server.application.data_directory).rglob("index.jsonl"))
+        kept = {index.name, "labels.jsonl"}
+        for path in index.parent.rglob("*"):
+            if path.is_file() and path.name not in kept:
+                path.unlink()
+
+        status, answer, _ = self.server.json(
+            "GET", f"/api/history/diff?ref={first}&world={self.world}"
+        )
+
+        self.assertNotIn(status, (200, 404), answer)
 
     def test_a_world_deleted_for_good_meanwhile_is_not_found(self) -> None:
         _, history, _ = self.server.json("GET", f"/api/history?world={self.world}")
