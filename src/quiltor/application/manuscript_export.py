@@ -140,6 +140,7 @@ class ManuscriptExportUseCases:
             "words",
             "activeSymbols",
             "hiddenElements",
+            "grammarGroupsOff",
             "styleGroupsOff",
             "styleThresholds",
             "importSource",

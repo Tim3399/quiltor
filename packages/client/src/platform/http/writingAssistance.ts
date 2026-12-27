@@ -34,8 +34,8 @@ export function createWritingAssistanceHttpGateway(): WritingAssistanceGateway {
         "/api/writing-assistance/grammar/install",
         {},
       ),
-    checkGrammar: async (text, customWords, signal) =>
-      decodeGrammarCheckV1(await postCheck("check", { text, customWords }, signal)),
+    checkGrammar: async (text, customWords, groupsOff, signal) =>
+      decodeGrammarCheckV1(await postCheck("check", { text, customWords, groupsOff }, signal)),
     checkStyle: async (text, { groupsOff, thresholds }, signal) =>
       decodeStyleCheckV1(await postCheck("style", { text, groupsOff, thresholds }, signal)),
   };

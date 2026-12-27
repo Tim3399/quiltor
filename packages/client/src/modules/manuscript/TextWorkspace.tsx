@@ -476,6 +476,9 @@ ${markdownBody(current.body, current.marks)}
       onGrammarMode={(grammarMode) =>
         update((latest) => ({ ...latest, language: "de-DE", grammarMode }))
       }
+      onGrammarGroupsOff={(grammarGroupsOff) =>
+        update((latest) => ({ ...latest, grammarGroupsOff }))
+      }
       onInsertEntity={writing.insertEntity}
       onResolveAmbiguous={writing.resolveAmbiguous}
       onManageTerms={() => writing.setTermsOpen(true)}

@@ -49,6 +49,7 @@ export function WritingAidInspector({
   onSelectIssue,
   onApplyIssue,
   onGrammarMode,
+  onGrammarGroupsOff,
   onInsertEntity,
   onResolveAmbiguous,
   onManageTerms,
@@ -119,6 +120,7 @@ export function WritingAidInspector({
               onSelectIssue={onSelectIssue}
               onApplyIssue={onApplyIssue}
               onGrammarMode={onGrammarMode}
+              onGroupsOff={onGrammarGroupsOff}
             />
           ) : activeMode === "style" ? (
             <StyleInspectorPanel

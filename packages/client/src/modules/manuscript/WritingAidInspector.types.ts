@@ -61,6 +61,7 @@ export interface WritingAidInspectorProps {
   onSelectIssue: (issue: WritingIssue | null) => void;
   onApplyIssue: (issue: WritingIssue, replacement: string) => void;
   onGrammarMode: (mode: Manuscript["grammarMode"]) => void;
+  onGrammarGroupsOff: (groups: string[]) => void;
   onInsertEntity: (entity: FigureNode) => void;
   onResolveAmbiguous: (candidate: AmbiguousMention, entity: FigureNode) => void;
   onManageTerms: () => void;

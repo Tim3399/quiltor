@@ -93,6 +93,7 @@ export interface WritingAssistanceGateway {
   checkGrammar(
     text: string,
     customWords: string[],
+    groupsOff: string[],
     signal?: AbortSignal,
   ): Promise<{ ok: boolean; locale: "de-DE"; issues: WritingIssue[] }>;
   /** The style run: a run of its own with LanguageTool's style rules. The `category` of an issue

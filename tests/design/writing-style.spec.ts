@@ -18,7 +18,9 @@ for (const theme of themes) {
     await panel.getByRole("button", { name: "Eben", exact: true }).click();
     await expect(panel.getByText("Dieses Füllwort lässt sich oft streichen.")).toBeVisible();
 
-    for (const part of ["findings", "missing"]) {
+    await page.locator('[data-scene-part="grammar"]').getByText("Regeln", { exact: true }).click();
+
+    for (const part of ["findings", "missing", "grammar"]) {
       const wide = await page
         .locator(`[data-scene-part="${part}"]`)
         .evaluate((element) => element.scrollWidth - element.clientWidth);

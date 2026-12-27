@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Button, ProgressBar, SelectableRow } from "../../design";
+import { Button, Disclosure, ProgressBar, SelectableRow } from "../../design";
 import "./WritingCheck.css";
 
 interface WritingCheckProps {
@@ -44,6 +44,15 @@ export function WritingCheck({
       {busy && <ProgressBar label={busyLabel} />}
       {children}
     </div>
+  );
+}
+
+/** The rules of a check, folded away: they are set once and then left alone. */
+export function WritingRules({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <Disclosure summary={label}>
+      <div className="writing-rules">{children}</div>
+    </Disclosure>
   );
 }
 

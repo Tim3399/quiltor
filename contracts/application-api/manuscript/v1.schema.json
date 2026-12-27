@@ -55,6 +55,7 @@
           "type": "array",
           "items": { "type": "string" }
         },
+        "grammarGroupsOff": { "$ref": "#/$defs/writingGroups" },
         "styleGroupsOff": { "$ref": "#/$defs/writingGroups" },
         "styleThresholds": {
           "type": "object",

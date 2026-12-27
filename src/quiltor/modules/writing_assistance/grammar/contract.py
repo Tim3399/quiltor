@@ -6,7 +6,7 @@ preference -- see this package's __init__.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Protocol, runtime_checkable
 
 LANGUAGETOOL_VERSION = "6.6"
@@ -28,15 +28,18 @@ class GrammarBackend(Protocol):
         """Set the backend up, or raise explaining why that is not possible."""
         ...
 
-    def check(self, language: str, text: str, custom_words: list[str]) -> dict:
-        """Proofread `text`, or raise."""
+    def check(
+        self, language: str, text: str, custom_words: list[str], groups_off: Collection[object] = ()
+    ) -> dict:
+        """Proofread `text` without the rules of `groups_off`, keys of `GRAMMAR_GROUPS`, or
+        raise."""
         ...
 
     def check_style(
         self,
         language: str,
         text: str,
-        groups_off: list[object],
+        groups_off: Collection[object],
         thresholds: Mapping[str, object],
     ) -> dict:
         """Look at the style of `text` in a run of its own, or raise. The `category` of an issue

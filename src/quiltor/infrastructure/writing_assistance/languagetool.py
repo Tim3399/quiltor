@@ -15,7 +15,7 @@ import time
 import urllib.parse
 import urllib.request
 import zipfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from pathlib import Path
 from typing import cast
 
@@ -34,6 +34,11 @@ from quiltor.modules.writing_assistance.grammar.contract import (
     LANGUAGETOOL_SHA256,
     LANGUAGETOOL_URL,
     LANGUAGETOOL_VERSION,
+)
+from quiltor.modules.writing_assistance.grammar.groups import (
+    GRAMMAR_GROUPS,
+    categories_of,
+    grammar_group,
 )
 from quiltor.modules.writing_assistance.grammar.style import (
     style_category,
@@ -249,14 +254,22 @@ class LanguageToolManager:
             self.close()
             raise GrammarStartFailed()
 
-    def check(self, language: str, text: str, custom_words: list[str]) -> dict:
+    def check(
+        self, language: str, text: str, custom_words: list[str], groups_off: Collection[object] = ()
+    ) -> dict:
         url = self._check_url(language, text)
         own = {word.casefold() for word in custom_words if isinstance(word, str)}
+        if all(group in groups_off for group in GRAMMAR_GROUPS):
+            return {"ok": True, "language": language, "issues": []}
+        # Told to LanguageTool, because a finding of one group can hide one of another, and looked
+        # at again in the answer: a category this version cannot name goes with the grammar group.
+        off = categories_of(groups_off)
+        parameters = {"disabledCategories": ",".join(off)} if off else {}
         issues = []
-        for issue, found, rule in self._issues(url, language, text, {}):
-            if found.casefold() in own:
-                continue
+        for issue, found, rule in self._issues(url, language, text, parameters):
             category = rule.get("category") or {}
+            if found.casefold() in own or grammar_group(str(category.get("id", ""))) in groups_off:
+                continue
             issues.append({**issue, "category": str(category.get("name", ""))})
         return {"ok": True, "language": language, "issues": issues}
 
@@ -264,7 +277,7 @@ class LanguageToolManager:
         self,
         language: str,
         text: str,
-        groups_off: list[object],
+        groups_off: Collection[object],
         thresholds: Mapping[str, object],
     ) -> dict:
         url = self._check_url(language, text)

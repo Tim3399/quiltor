@@ -143,6 +143,41 @@ test("rules and thresholds stay stored with the world and reach LanguageTool", a
   expect(tool.checks.at(-1)?.enabledRules).not.toContain("PASSIVE");
 });
 
+test("a rule group switched off stays off, also after a reload", async ({ page, tool }) => {
+  await world(page);
+  await page.getByRole("radio", { name: "Schreibhilfe", exact: true }).click();
+  await page.getByRole("tab", { name: "Grammatik", exact: true }).click();
+  await page.getByRole("button", { name: "Text prüfen", exact: true }).click();
+  await expect(marks(page)).toHaveText(["geöfnet"]);
+  const saved = page.waitForResponse(
+    (response) =>
+      response.request().method() === "PUT" &&
+      (response.request().postData() ?? "").includes('"grammarGroupsOff":["spelling"]') &&
+      response.ok(),
+  );
+  await page.getByText("Regeln", { exact: true }).click();
+  await page.getByRole("checkbox", { name: "Rechtschreibung", exact: true }).uncheck();
+  // It counts from the next run.
+  await expect(marks(page)).toHaveText(["geöfnet"]);
+  await page.getByRole("button", { name: "Text prüfen", exact: true }).click();
+  await expect(page.getByText("Keine offenen Grammatikhinweise.")).toBeVisible();
+  await expect(marks(page)).toHaveCount(0);
+  expect(tool.checks.at(-1)?.disabledCategories?.split(",")).toContain("TYPOS");
+  await saved;
+
+  await page.reload();
+  await expect(chapterText(page)).toHaveText(body);
+  await page.getByRole("radio", { name: "Schreibhilfe", exact: true }).click();
+  await page.getByRole("tab", { name: "Grammatik", exact: true }).click();
+  await page.getByText("Regeln", { exact: true }).click();
+  await expect(
+    page.getByRole("checkbox", { name: "Rechtschreibung", exact: true }),
+  ).not.toBeChecked();
+  await page.getByRole("checkbox", { name: "Rechtschreibung", exact: true }).check();
+  await page.getByRole("button", { name: "Text prüfen", exact: true }).click();
+  await expect(marks(page)).toHaveText(["geöfnet"]);
+});
+
 test("on a phone the way to a finding uncovers the text", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await world(page);

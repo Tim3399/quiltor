@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { I18nProvider } from "../../i18n";
 import type { WritingAssistanceStatus } from "../../platform";
+import { GrammarInspectorPanel } from "./GrammarInspectorPanel";
 import type { Chapter, Manuscript, WritingIssue } from "./model";
 import { StyleInspectorPanel } from "./StyleInspectorPanel";
 import type { StyleCheck } from "./useStyleCheck";
@@ -8,7 +9,8 @@ import "./WritingAidInspector.css";
 
 /**
  * The style tab for the design suite, in the width of the control column: findings beside their
- * marks in the text, with the rules open, and the same tab without LanguageTool.
+ * marks in the text, with the rules open, the same tab without LanguageTool, and the grammar tab
+ * with its rule groups.
  * `apps/design-gallery` opens it with `/?scene=writing-style&theme=dark`.
  */
 const WIDTH = 294;
@@ -99,6 +101,31 @@ function Panel({ available }: { available: boolean }) {
   );
 }
 
+function Grammar() {
+  const [manuscript, setManuscript] = useState<Manuscript>({
+    chapters: [current],
+    grammarGroupsOff: ["punctuation"],
+  });
+  return (
+    <div data-scene-part="grammar" style={{ width: WIDTH }}>
+      <GrammarInspectorPanel
+        current={current}
+        manuscript={manuscript}
+        status={status(true)}
+        issues={[]}
+        selectedIssue={null}
+        phase="idle"
+        onCheck={() => {}}
+        onInstall={() => {}}
+        onSelectIssue={() => {}}
+        onApplyIssue={() => {}}
+        onGrammarMode={(grammarMode) => setManuscript({ ...manuscript, grammarMode })}
+        onGroupsOff={(grammarGroupsOff) => setManuscript({ ...manuscript, grammarGroupsOff })}
+      />
+    </div>
+  );
+}
+
 export default function WritingStyleScene({ theme }: { theme: "light" | "dark" }) {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -118,6 +145,7 @@ export default function WritingStyleScene({ theme }: { theme: "light" | "dark" }
         <div style={{ display: "flex", flexWrap: "wrap", gap: 32, alignItems: "start" }}>
           <Panel available />
           <Panel available={false} />
+          <Grammar />
         </div>
       </main>
     </I18nProvider>

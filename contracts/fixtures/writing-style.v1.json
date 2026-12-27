@@ -1,6 +1,7 @@
 {
   "contract": "quiltor.writing-style",
   "version": 1,
+  "grammarGroups": ["grammar", "spelling", "punctuation", "style"],
   "categories": [
     {
       "name": "longSentence",

@@ -35,3 +35,11 @@
   color: var(--muted);
   font-size: var(--font-size-body-compact);
 }
+.writing-rules {
+  display: grid;
+  gap: var(--space-10);
+}
+.grammar-rules__note {
+  margin: 0;
+  font-size: var(--font-size-body-compact);
+}

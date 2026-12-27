@@ -15,6 +15,12 @@
       "null": "reject"
     },
     {
+      "id": "grammar-groups-off",
+      "path": "/payload/grammarGroupsOff",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
       "id": "style-groups-off",
       "path": "/payload/styleGroupsOff",
       "absent": "accept",
@@ -794,6 +800,27 @@
       "operation": "set",
       "path": "/payload/trash/0/chapter/storyTime",
       "value": { "startMomentId": "\ufeffarrival" },
+      "expect": "reject"
+    },
+    {
+      "id": "grammar-group-of-a-later-version",
+      "operation": "set",
+      "path": "/payload/grammarGroupsOff",
+      "value": ["spelling", "dialogue"],
+      "expect": "accept"
+    },
+    {
+      "id": "grammar-group-not-a-string",
+      "operation": "set",
+      "path": "/payload/grammarGroupsOff",
+      "value": [null],
+      "expect": "reject"
+    },
+    {
+      "id": "grammar-groups-above-max",
+      "operation": "set",
+      "path": "/payload/grammarGroupsOff",
+      "value": { "$special": "list", "of": "a", "count": 51 },
       "expect": "reject"
     },
     {

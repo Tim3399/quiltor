@@ -307,6 +307,7 @@ describe("TextWorkspace writing aid", () => {
       expect(writingAssistanceApi.checkGrammar).toHaveBeenCalledWith(
         "Hallo Welt",
         ["Testfigur"],
+        [],
         expect.any(AbortSignal),
       ),
     );

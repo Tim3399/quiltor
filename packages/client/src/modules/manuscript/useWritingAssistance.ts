@@ -298,7 +298,7 @@ export function useWritingAssistance({
     setGrammarPhase("checking");
     setSelectedIssue(null);
     void quiltorClient.application.writingAssistance
-      .checkGrammar(revision, projectWords(), request.signal)
+      .checkGrammar(revision, projectWords(), manuscript.grammarGroupsOff ?? [], request.signal)
       .then((result) => {
         if (
           grammarRequest.current === request &&
@@ -365,7 +365,7 @@ export function useWritingAssistance({
     setSelectedIssue(null);
   };
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `checkGrammar` is recreated every render; the debounced check must restart only when the text, chapter, mode or availability changes
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `checkGrammar` is recreated every render; the debounced check must restart only when the text, chapter, mode, rule groups or availability changes
   useEffect(() => {
     // The print page of an export shows no issues, and its session may not ask (T-555).
     if (new URLSearchParams(window.location.search).get("bookRender") === "1") return;
@@ -376,7 +376,13 @@ export function useWritingAssistance({
       window.clearTimeout(timeout);
       grammarRequest.current?.abort();
     };
-  }, [current?.id, current?.body, manuscript.grammarMode, status?.grammar?.available]);
+  }, [
+    current?.id,
+    current?.body,
+    manuscript.grammarMode,
+    manuscript.grammarGroupsOff?.join("\n"),
+    status?.grammar?.available,
+  ]);
 
   // A live selection fills the query, also when the same text is selected somewhere else, so the
   // key carries the position. Handled during render: the query is part of the commit that shows

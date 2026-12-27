@@ -199,9 +199,12 @@ def _superseded(handler) -> None:
 
 def _grammar(app, language: str, text: str, payload: dict) -> dict:
     words = payload.get("customWords", [])
+    groups_off = payload.get("groupsOff", [])
     if not isinstance(words, list):
         raise RequestInvalid("invalid project dictionary")
-    return app.writing_assistance.check(language, text, words[:5000])
+    if not isinstance(groups_off, list):
+        raise RequestInvalid("invalid grammar check")
+    return app.writing_assistance.check(language, text, words[:5000], groups_off)
 
 
 def _style(app, language: str, text: str, payload: dict) -> dict:

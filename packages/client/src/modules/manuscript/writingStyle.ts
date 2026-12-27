@@ -11,6 +11,9 @@ export const STYLE_CATEGORIES = [
   "other",
 ] as const;
 
+/** The rule groups of the grammar check (`grammar/groups.py`). */
+export const GRAMMAR_GROUPS = ["grammar", "spelling", "punctuation", "style"] as const;
+
 export type StyleCategory = (typeof STYLE_CATEGORIES)[number];
 
 /** Only where LanguageTool takes a number, with its range and its preset. */

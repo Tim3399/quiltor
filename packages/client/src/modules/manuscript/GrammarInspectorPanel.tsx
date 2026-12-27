@@ -1,10 +1,18 @@
-import { Alert, ChipAction, ChipList, ListboxSelect } from "../../design";
-import { useI18n } from "../../i18n";
+import { Alert, Checkbox, ChipAction, ChipList, ListboxSelect } from "../../design";
+import { type MessageKey, useI18n } from "../../i18n";
 import type { WritingAssistanceStatus } from "../../platform";
 import { GrammarAttribution, GrammarMissing } from "./GrammarAvailability";
 import type { Chapter, Manuscript, WritingIssue } from "./model";
 import type { GrammarPhase } from "./WritingAidInspector.types";
-import { WritingCheck, WritingFinding, WritingFindings } from "./WritingCheck";
+import { WritingCheck, WritingFinding, WritingFindings, WritingRules } from "./WritingCheck";
+import { GRAMMAR_GROUPS, withGroup } from "./writingStyle";
+
+const GROUP_LABELS: Record<(typeof GRAMMAR_GROUPS)[number], MessageKey> = {
+  grammar: "grammar",
+  spelling: "grammarGroupSpelling",
+  punctuation: "grammarGroupPunctuation",
+  style: "grammarGroupStyle",
+};
 
 export interface GrammarInspectorPanelProps {
   current: Chapter;
@@ -20,6 +28,7 @@ export interface GrammarInspectorPanelProps {
   onSelectIssue: (issue: WritingIssue | null) => void;
   onApplyIssue: (issue: WritingIssue, replacement: string) => void;
   onGrammarMode: (mode: Manuscript["grammarMode"]) => void;
+  onGroupsOff: (groups: string[]) => void;
 }
 
 export function GrammarInspectorPanel({
@@ -35,6 +44,7 @@ export function GrammarInspectorPanel({
   onSelectIssue,
   onApplyIssue,
   onGrammarMode,
+  onGroupsOff,
 }: GrammarInspectorPanelProps) {
   const { t } = useI18n();
   const grammar = status?.grammar;
@@ -101,6 +111,21 @@ export function GrammarInspectorPanel({
         ]}
         onChange={onGrammarMode}
       />
+      {grammar?.available && (
+        <WritingRules label={t("writingRules")}>
+          {GRAMMAR_GROUPS.map((group) => (
+            <Checkbox
+              key={group}
+              label={t(GROUP_LABELS[group])}
+              checked={!manuscript.grammarGroupsOff?.includes(group)}
+              onChange={(event) =>
+                onGroupsOff(withGroup(manuscript.grammarGroupsOff, group, event.target.checked))
+              }
+            />
+          ))}
+          <p className="grammar-rules__note muted">{t("grammarRulesNextRun")}</p>
+        </WritingRules>
+      )}
       <GrammarAttribution status={status} />
     </WritingCheck>
   );

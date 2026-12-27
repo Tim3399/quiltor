@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Button, Checkbox, CollapsibleGroup, Disclosure } from "../../design";
+import { Alert, Button, Checkbox, CollapsibleGroup } from "../../design";
 import { type MessageKey, useI18n } from "../../i18n";
 import type { WritingAssistanceStatus } from "../../platform";
 import { GrammarAttribution, GrammarMissing } from "./GrammarAvailability";
@@ -7,7 +7,7 @@ import type { Chapter, Manuscript, WritingIssue } from "./model";
 import { NumberSetting } from "./NumberSetting";
 import type { StyleCheck } from "./useStyleCheck";
 import type { GrammarPhase } from "./WritingAidInspector.types";
-import { WritingCheck, WritingFinding, WritingFindings } from "./WritingCheck";
+import { WritingCheck, WritingFinding, WritingFindings, WritingRules } from "./WritingCheck";
 import {
   STYLE_CATEGORIES,
   STYLE_THRESHOLDS,
@@ -162,18 +162,16 @@ export function StyleInspectorPanel({
           );
         })}
       </div>
-      <Disclosure summary={t("styleRules")}>
-        <div className="style-rules">
-          {STYLE_CATEGORIES.map((category) => (
-            <StyleRule
-              key={category}
-              category={category}
-              manuscript={manuscript}
-              onSettings={onSettings}
-            />
-          ))}
-        </div>
-      </Disclosure>
+      <WritingRules label={t("writingRules")}>
+        {STYLE_CATEGORIES.map((category) => (
+          <StyleRule
+            key={category}
+            category={category}
+            manuscript={manuscript}
+            onSettings={onSettings}
+          />
+        ))}
+      </WritingRules>
       <GrammarAttribution status={status} />
     </WritingCheck>
   );

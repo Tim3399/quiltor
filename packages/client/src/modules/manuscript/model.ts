@@ -139,6 +139,8 @@ export interface Manuscript {
   activeSymbols?: string[];
   /** World elements the insert panel does not offer. */
   hiddenElements?: string[];
+  /** Rule groups of the grammar check the author switched off. */
+  grammarGroupsOff?: string[];
   /** Rule groups of the style run the author switched off. */
   styleGroupsOff?: string[];
   /** The author's thresholds of the style run, by rule group. */

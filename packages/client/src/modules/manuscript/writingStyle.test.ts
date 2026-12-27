@@ -3,6 +3,7 @@ import fixture from "../../../../../contracts/fixtures/writing-style.v1.json";
 import type { WritingIssue } from "./model";
 import {
   carryFindings,
+  GRAMMAR_GROUPS,
   STYLE_CATEGORIES,
   STYLE_THRESHOLDS,
   styleCategory,
@@ -28,6 +29,10 @@ describe("the categories of the style run", () => {
       expect(known && { min: known.min, max: known.max }, name).toEqual(threshold);
       if (known) expect(known.preset).toBeGreaterThanOrEqual(known.min);
     }
+  });
+
+  it("stand beside the groups of the grammar check", () => {
+    expect(GRAMMAR_GROUPS).toEqual(fixture.grammarGroups);
   });
 
   it("take in a category of a later server among the others", () => {

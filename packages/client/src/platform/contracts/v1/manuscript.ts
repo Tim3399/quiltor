@@ -145,6 +145,8 @@ interface ManuscriptPayloadWireV1 {
    * setting was made should show up, not have to be unlocked first.
    */
   hiddenElements?: string[];
+  /** Rule groups of the grammar check the author switched off. */
+  grammarGroupsOff?: string[];
   /** Rule groups of the style run the author switched off. */
   styleGroupsOff?: string[];
   /** The author's thresholds of the style run, by rule group. */
@@ -157,6 +159,7 @@ export type ManuscriptWireV1 = DocumentEnvelopeWireV1<ManuscriptPayloadWireV1>;
 /** The most entries and the most characters of one, for the lists the author sets for the checks.
  * A name from a later version is kept, so an older one can hold the world. */
 const writingLists = {
+  grammarGroupsOff: { most: 50, longest: 100 },
   styleGroupsOff: { most: 50, longest: 100 },
 };
 

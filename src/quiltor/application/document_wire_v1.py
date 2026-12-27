@@ -427,7 +427,7 @@ def _manuscript_wire_failure(payload: JsonObject, *, stored: bool = False) -> st
 
 # What the author sets for the checks: the most entries of a list and the most characters of one.
 # A name from a later version is kept, so an older one can hold the world.
-_WRITING_LISTS = {"styleGroupsOff": (50, 100)}
+_WRITING_LISTS = {"grammarGroupsOff": (50, 100), "styleGroupsOff": (50, 100)}
 
 
 def _valid_texts(value: object, most: int, longest: int) -> bool:

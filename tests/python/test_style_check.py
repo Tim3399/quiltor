@@ -1,4 +1,5 @@
-"""The style run (T-199): LanguageTool's style rules, asked for by name in a run of its own."""
+"""The style run (T-199): LanguageTool's style rules, asked for by name in a run of its own, and
+the rule groups an author switches off in the grammar check (T-201)."""
 
 from __future__ import annotations
 
@@ -17,6 +18,7 @@ import _isolation  # noqa: F401
 from quiltor.infrastructure.writing_assistance import LanguageToolManager
 from quiltor.infrastructure.writing_assistance.languagetool import GRAMMAR_SECTION_LIMIT
 from quiltor.modules.writing_assistance.errors import GrammarUnavailable
+from quiltor.modules.writing_assistance.grammar.groups import GRAMMAR_GROUPS, categories_of
 from quiltor.modules.writing_assistance.grammar.style import (
     STYLE_RULES,
     STYLE_THRESHOLDS,
@@ -72,11 +74,12 @@ class StubLanguageTool:
         self._server.server_close()
 
 
-def match(offset: int, length: int, rule: str) -> dict:
-    return {"offset": offset, "length": length, "message": rule, "rule": {"id": rule}}
+def match(offset: int, length: int, rule: str, category: str = "") -> dict:
+    found = {"id": rule, "category": {"id": category, "name": category.title()}}
+    return {"offset": offset, "length": length, "message": rule, "rule": found}
 
 
-class StyleRunTests(unittest.TestCase):
+class StubbedTests(unittest.TestCase):
     def setUp(self) -> None:
         self.stub = StubLanguageTool()
         self.addCleanup(self.stub.close)
@@ -94,6 +97,56 @@ class StyleRunTests(unittest.TestCase):
         self.manager = LanguageToolManager(Path(temporary.name))
         self.addCleanup(self.manager.close)
 
+
+class GrammarGroupTests(StubbedTests):
+    def groups(self, off: list[object]) -> list[str]:
+        self.stub.matches = [
+            match(0, 2, "COMMA_RULE", "PUNCTUATION"),
+            match(0, 2, "SPELLER", "TYPOS"),
+            match(0, 2, "KONGRUENZ", "GRAMMAR"),
+            match(0, 2, "DOPPELT", "REDUNDANCY"),
+            match(0, 2, "LATER", "A_LATER_CATEGORY"),
+        ]
+        result = self.manager.check("de-DE", "Es war eben so.", [], off)
+        return [issue["ruleId"] for issue in result["issues"]]
+
+    def test_the_groups_are_those_the_client_knows(self) -> None:
+        fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
+        self.assertEqual(fixture["grammarGroups"], list(GRAMMAR_GROUPS))
+
+    def test_no_category_stands_in_two_groups(self) -> None:
+        names = categories_of(GRAMMAR_GROUPS)
+        self.assertEqual(len(names), len(set(names)))
+
+    def test_all_groups_are_on_unless_switched_off(self) -> None:
+        everything = ["COMMA_RULE", "SPELLER", "KONGRUENZ", "DOPPELT", "LATER"]
+        self.assertEqual(self.groups([]), everything)
+        self.assertEqual(self.groups(["dialogue", 7, None]), everything)
+        for asked in self.stub.checks:
+            self.assertNotIn("disabledCategories", asked)
+
+    def test_a_group_switched_off_is_neither_asked_for_nor_shown(self) -> None:
+        # This stub answers with every category all the same, as an older server may.
+        for group, left in (
+            ("punctuation", ["SPELLER", "KONGRUENZ", "DOPPELT", "LATER"]),
+            ("spelling", ["COMMA_RULE", "KONGRUENZ", "DOPPELT", "LATER"]),
+            ("style", ["COMMA_RULE", "SPELLER", "KONGRUENZ", "LATER"]),
+            # What this version cannot name goes with the grammar group.
+            ("grammar", ["COMMA_RULE", "SPELLER", "DOPPELT"]),
+        ):
+            with self.subTest(group):
+                self.assertEqual(self.groups([group]), left)
+                self.assertEqual(
+                    self.stub.checks[-1]["disabledCategories"].split(","),
+                    list(GRAMMAR_GROUPS[group]),
+                )
+
+    def test_with_every_group_off_nothing_is_sent(self) -> None:
+        self.assertEqual(self.groups(list(GRAMMAR_GROUPS)), [])
+        self.assertEqual(self.stub.checks, [])
+
+
+class StyleRunTests(StubbedTests):
     def style(self, text: str = "Es war eben so.", off=(), thresholds=None) -> dict:
         return self.manager.check_style("de-DE", text, list(off), thresholds or {})
 

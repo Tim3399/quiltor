@@ -2,10 +2,6 @@
   margin: 0;
   font-size: var(--font-size-body-compact);
 }
-.style-rules {
-  display: grid;
-  gap: var(--space-10);
-}
 .style-rule {
   display: grid;
   gap: var(--space-5);

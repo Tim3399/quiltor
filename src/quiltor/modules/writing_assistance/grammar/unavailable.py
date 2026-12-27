@@ -14,7 +14,7 @@ ignores `status()` gets a clear error rather than a confusing one.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 
 from quiltor.modules.writing_assistance.grammar.contract import (
@@ -64,14 +64,16 @@ class UnavailableGrammar:
     def install(self) -> dict:
         raise PermissionError(_ERROR)
 
-    def check(self, language: str, text: str, custom_words: list[str]) -> dict:
+    def check(
+        self, language: str, text: str, custom_words: list[str], groups_off: Collection[object] = ()
+    ) -> dict:
         raise PermissionError(_ERROR)
 
     def check_style(
         self,
         language: str,
         text: str,
-        groups_off: list[object],
+        groups_off: Collection[object],
         thresholds: Mapping[str, object],
     ) -> dict:
         raise PermissionError(_ERROR)

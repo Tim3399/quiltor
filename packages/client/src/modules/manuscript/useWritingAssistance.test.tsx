@@ -102,7 +102,7 @@ describe("useWritingAssistance", () => {
     const { result, rerender } = setup({ selectionKey: "a", current: chapter("Alt") });
     await act(async () => {});
     act(() => result.current.checkGrammar());
-    const signal = assistance.checkGrammar.mock.calls[0][2] as AbortSignal;
+    const signal = assistance.checkGrammar.mock.calls[0][3] as AbortSignal;
     expect(signal.aborted).toBe(false);
 
     rerender({ selectionKey: "b", current: chapter("Alt") });
@@ -292,5 +292,40 @@ describe("useWritingAssistance", () => {
     expect(result.current.activeMode).toBe("check");
     expect(result.current.markedIssues).toEqual([at]);
     expect(result.current.selectedIssue).toEqual(at);
+  });
+
+  it("asks without the groups switched off, and an automatic check asks again", async () => {
+    vi.useFakeTimers();
+    try {
+      assistance.checkGrammar.mockResolvedValue({ issues: [] });
+      const current = chapter("Alt");
+      const { rerender } = renderHook(
+        ({ off }: { off?: string[] }) =>
+          useWritingAssistance({
+            selectionKey: "a",
+            current,
+            manuscript: { chapters: [], grammarMode: "automatic", grammarGroupsOff: off },
+            figures,
+            onChange: vi.fn(),
+            onUpdateCurrent: vi.fn(),
+            onInspectorOpen: vi.fn(),
+            onShowWritingAid: vi.fn(),
+            onError: vi.fn(),
+          }),
+        { wrapper, initialProps: {} },
+      );
+      await act(async () => {});
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(assistance.checkGrammar.mock.lastCall?.[2]).toEqual([]);
+      rerender({ off: ["spelling"] });
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(assistance.checkGrammar.mock.lastCall?.[2]).toEqual(["spelling"]);
+      // The same list again is no new question.
+      rerender({ off: ["spelling"] });
+      await act(async () => vi.advanceTimersByTime(5000));
+      expect(assistance.checkGrammar).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

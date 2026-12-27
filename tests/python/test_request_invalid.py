@@ -531,6 +531,10 @@ class LiveTests(unittest.TestCase):
                 "request.invalid",
             ),
             (
+                ("POST", "/api/writing-assistance/check", {"text": "a", "groupsOff": "x"}),
+                "request.invalid",
+            ),
+            (
                 ("POST", "/api/writing-assistance/style", {"text": "a", "groupsOff": "x"}),
                 "request.invalid",
             ),
