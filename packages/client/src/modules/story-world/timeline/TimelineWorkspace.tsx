@@ -358,7 +358,7 @@ export function TimelineWorkspace({
             title: deleteMoment.title,
             count: countMomentChanges(state, deleteMoment.id),
           })}
-          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", t) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("deleteMoment")}

@@ -97,7 +97,7 @@ export function TextWorkspace({
   onInspectorWidth,
   versionsAvailable = true,
 }: TextWorkspaceProps) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [localCurrentId, setLocalCurrentId] = useState(
     () => targetId ?? currentChapterId ?? sessionState?.chapterId ?? "",
   );
@@ -696,7 +696,7 @@ ${markdownBody(current.body, current.marks)}
           title={t("deleteChapter")}
           description={t("deleteChapterDescription", { title: current.title || t("untitled") })}
           confirmLabel={t("deleteChapter")}
-          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", t) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           onConfirm={removeChapter}

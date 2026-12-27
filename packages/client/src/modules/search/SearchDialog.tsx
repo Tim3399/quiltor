@@ -41,7 +41,7 @@ export function SearchDialog({
   /** Offers the ways into the versions dialog; an example preview is neither synced nor versioned. */
   versionsAvailable?: boolean;
 }) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [query, setQuery] = useState("");
   const items = useMemo<CommandPaletteItem[]>(() => {
     // The second line used to carry the same word "Befehl" for every entry -- the same
@@ -62,7 +62,7 @@ export function SearchDialog({
         ...(versionsAvailable
           ? ([
               ["history", t("openVersions"), "action"],
-              ["snapshot", t("openVersionSave"), "action", shortcut("S", locale, { shift: true })],
+              ["snapshot", t("openVersionSave"), "action", shortcut("S", t, { shift: true })],
               ["backups", t("openAutoBackups"), "action"],
               ...(syncAvailable ? ([["sync", t("openSync"), "action"]] as const) : []),
             ] as const)
@@ -135,7 +135,6 @@ export function SearchDialog({
     onSelect,
     query,
     t,
-    locale,
     syncAvailable,
     versionsAvailable,
   ]);

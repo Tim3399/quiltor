@@ -78,6 +78,8 @@ export const shared = {
   holdToConfirm: "{label}\u00a0· press and hold",
   keepHolding: "Keep holding …",
   undoHint: "Can be undone with {shortcut}.",
+  keyControl: "Ctrl",
+  keyShift: "Shift",
   unsaved: "Unsaved",
   saving: "Saving …",
   saved: "Saved",
