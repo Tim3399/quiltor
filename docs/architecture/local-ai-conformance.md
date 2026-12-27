@@ -84,13 +84,13 @@ without fetching or starting anything.
 The `b12360` column and its answers were recorded in a throw-away container on linux-arm64
 (T-273), not in CI.
 
-C01 is not deterministic: its request carries no seed and no temperature. On `b12360` it ended
-with `finish_reason: length` instead of `stop` in 2 of 5 suite runs, and in 9 of 40 identical
-requests. A run that is red only on C01 is this; C01 is not on the list of known deviations.
+C01 sends `seed` and `temperature: 0`. Without them it was not deterministic: on `b12360` it
+ended with `finish_reason: length` instead of `stop` in 2 of 5 suite runs, and in 9 of 40
+identical requests. The recorded answers are from before this change.
 
 | Case | `b10218`    | `b12183`    | `b12360` (the product's pin) | What the server answered                                                                              | Contract code       |
 | ---- | ----------- | ----------- | ---------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------- |
-| C01  | pass        | pass        | pass, see below              | 200, `finish_reason: stop`                                                                            |                     |
+| C01  | pass        | pass        | pass                         | 200, `finish_reason: stop`                                                                            |                     |
 | C02  | fail, known | fail, known | fail, known                  | 200 and an answer to a request without `model` (400 expected)                                         | N22                 |
 | C03  | fail, known | fail, known | fail, known                  | 200 and an answer to the role `robot` (400 expected)                                                  | N23                 |
 | C17  | pass        | pass        | pass                         | 200, `finish_reason: length` after one token                                                          |                     |
