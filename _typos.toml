@@ -77,6 +77,8 @@ extend-ignore-re = [
 
   # What the interface says of proposals that were left (proposalCards.test.tsx).
   "Noch offen: ",
+  # The German words a sentence opens with after an abbreviation (manuscript/readability.ts).
+  "\\(\\?:Der\\|[^)]*\\)",
   # The plural forms the count test looks for (i18n/plurals.test.ts).
   "\\|Tage\\|",
 
