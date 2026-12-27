@@ -83,6 +83,11 @@ export function Popover({
     return () => observer.disconnect();
   }, [anchorRef, compact, open, updatePosition]);
 
+  // A surface whose trigger has been made inert belongs to nothing she can use any more.
+  useEffect(() => {
+    if (open && anchorRef.current?.closest("[inert]")) closeRef.current();
+  });
+
   useEffect(() => {
     if (!open || compact) return;
     const trigger = anchorRef.current;
@@ -118,7 +123,7 @@ export function Popover({
       trigger?.removeEventListener("keydown", key);
       window.removeEventListener("resize", resize);
       window.removeEventListener("scroll", scroll, true);
-      if (trigger?.isConnected) trigger.focus();
+      if (trigger?.isConnected && !trigger.closest("[inert]")) trigger.focus();
     };
   }, [open, compact, anchorRef, updatePosition]);
 

@@ -150,7 +150,6 @@ export const manuscript = {
   untitledFolder: "Unbenannter Ordner",
   folderName: "Ordnername",
   renameFolder: "Ordner umbenennen",
-  deleteFolder: "Ordner löschen",
   deleteFolderKeepsContents: "Ordner löschen; Inhalte bleiben erhalten",
   expandFolder: "Ordner ausklappen",
   collapseFolder: "Ordner einklappen",
