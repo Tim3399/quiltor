@@ -162,16 +162,25 @@ export function createModelStore(
       };
       alive();
       let failure: ModelState | undefined;
-      const nowOnDevice = () => {
-        const news = !onDevice;
-        onDevice = true;
-        // The answer may come after the load has failed: that failure lies on the device, too.
+      let complete = false;
+      const found = (there: boolean) => {
+        const news = onDevice !== there;
+        onDevice = there;
+        // The answer may come after the load has failed: it tells of that failure, too.
         const own = over ? state === failure : state.phase === "downloading";
-        if (news && own && !given.signal.aborted) set({ ...state, ...here() });
+        if (news && own && !given.signal.aborted) set({ ...state, onDevice: there } as ModelState);
         alive();
       };
+      const nowOnDevice = () => {
+        complete = true;
+        found(true);
+      };
       void runtime.isCached().then(
-        (cached) => cached && nowOnDevice(),
+        // "No" takes back what the page thought it knew: then this is a download.
+        (cached) => {
+          if (cached) nowOnDevice();
+          else if (!complete) found(false);
+        },
         () => {},
       );
       try {
@@ -216,13 +225,15 @@ export function createModelStore(
       const asked = moves;
       try {
         const cached = await runtime.isCached();
-        if (asked === moves && state.phase !== ("waiting" as ModelState["phase"]))
-          if (cached)
-            // Why a load failed stays said until the model is found to be there.
-            set({ phase: "cached", quiet: quiet() });
-          else if (state.phase !== ("error" as ModelState["phase"])) set({ phase: "absent" });
+        if (asked !== moves || state.phase === ("waiting" as ModelState["phase"])) return;
+        const now = state as ModelState;
+        // Why something failed stays said; only whether the model is there may change.
+        if (now.phase === "error")
+          set({ phase: "error", message: now.message, ...(cached ? { onDevice: true } : {}) });
+        else set(cached ? { phase: "cached", quiet: quiet() } : { phase: "absent" });
       } catch (error) {
-        if (asked === moves) set({ phase: "error", message: message(error) });
+        if (asked === moves && state.phase !== "error")
+          set({ phase: "error", message: message(error) });
       }
     },
     async download() {

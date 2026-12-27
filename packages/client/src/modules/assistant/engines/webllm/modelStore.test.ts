@@ -303,7 +303,7 @@ describe("replacing an engine (T-676)", () => {
     await settle();
     const next = store.engine();
     const download = store.download();
-    expect(store.getState()).toEqual({ phase: "downloading", progress: 0 });
+    expect(store.getState()).toEqual({ phase: "downloading", progress: 0, onDevice: true });
     await settle();
     expect(old.unload).toHaveBeenCalledTimes(1);
     expect(runtime.load).toHaveBeenCalledTimes(1);
@@ -371,6 +371,65 @@ describe("lacksModel (T-288)", () => {
     expect(lacksModel(store.getState())).toBe(true);
     there = true;
     await store.refresh();
+    expect(lacksModel(store.getState())).toBe(false);
+  });
+
+  it("is so again once a model that failed to load is gone", async () => {
+    let there = true;
+    const store = createModelStore({ ...runtime(true), isCached: async () => there }, undefined);
+    await expect(store.engine()).rejects.toThrow("no GPU");
+    expect(lacksModel(store.getState())).toBe(false);
+    there = false;
+    await store.refresh();
+    expect(store.getState()).toEqual({ phase: "error", message: "no GPU" });
+    expect(lacksModel(store.getState())).toBe(true);
+  });
+
+  it("gives a second try the download's time once the model is gone", async () => {
+    vi.useFakeTimers();
+    let there = true;
+    const store = createModelStore(
+      {
+        ...runtime(true),
+        load: vi.fn(() => new Promise<never>(() => {})),
+        isCached: async () => there,
+      },
+      undefined,
+    );
+    await store.refresh();
+    there = false;
+    const second = store.download().catch(() => {});
+    await vi.advanceTimersByTimeAsync(5 * 60_000);
+    expect(store.getState().phase).toBe("downloading");
+    expect(lacksModel(store.getState())).toBe(true);
+    await vi.advanceTimersByTimeAsync(16 * 60_000);
+    await second;
+    vi.useRealTimers();
+  });
+
+  it("keeps the reason of a failure when the model is found", async () => {
+    let there = false;
+    const store = createModelStore({ ...runtime(false), isCached: async () => there }, undefined);
+    await expect(store.download()).rejects.toThrow("no GPU");
+    there = true;
+    await store.refresh();
+    expect(store.getState()).toEqual({ phase: "error", message: "no GPU", onDevice: true });
+  });
+
+  it("is not while a failed load of a model on this device is tried again", async () => {
+    let loads = 0;
+    const store = createModelStore(
+      {
+        ...runtime(true),
+        load: vi.fn(() =>
+          ++loads === 1 ? Promise.reject(new Error("no GPU")) : new Promise<never>(() => {}),
+        ),
+      },
+      undefined,
+    );
+    await expect(store.engine()).rejects.toThrow("no GPU");
+    void store.download();
+    expect(store.getState()).toMatchObject({ phase: "downloading", onDevice: true });
     expect(lacksModel(store.getState())).toBe(false);
   });
 
