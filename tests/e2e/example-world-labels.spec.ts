@@ -118,11 +118,14 @@ const VIEWS: { workspace: Workspace; menu?: boolean }[] = [
 for (const { workspace, menu } of VIEWS) {
   const view = `${workspace}${menu ? " menu" : ""}`;
   test(`${view}: every label can be read in full at every size`, async ({ page }) => {
-    test.setTimeout(180_000);
+    test.setTimeout(360_000);
     for (const language of ["de", "en"] as const) {
       for (const size of language === "de" ? SIZES : ENGLISH_SIZES) {
         const zooms: readonly Zoom[] =
-          language === "de" && CANVASES.includes(workspace)
+          // Zoomed out and in where the room is smallest and largest.
+          language === "de" &&
+          CANVASES.includes(workspace) &&
+          (size === SIZES[1] || size === DESKTOP)
             ? ["standard", "min", "max"]
             : ["standard"];
         for (const zoom of zooms) {

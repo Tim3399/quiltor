@@ -122,6 +122,19 @@ export async function labelFindings(
         .replace(/\s+/g, " ")
         .trim();
 
+    // Under a dialog, or a drawer that floats over the page -- a full-screen sheet on a phone,
+    // the assistant beside the work -- it is not in view. A column of the layout is no drawer,
+    // and the backdrop of a dialog is part of it.
+    const coverAt = (x: number, y: number) => {
+      const hit = document.elementFromPoint(x, y);
+      const dialog = hit?.closest(
+        "[role='dialog'], [role='alertdialog'], .ui-sheet-backdrop, .ui-dialog-backdrop",
+      );
+      let drawer = hit?.closest("[role='complementary'], aside") ?? null;
+      if (drawer && !/fixed|absolute/.test(getComputedStyle(drawer).position)) drawer = null;
+      return dialog ?? drawer;
+    };
+
     const labels: { element: Element; text: string; box: DOMRect }[] = [];
     for (const element of document.querySelectorAll("body *")) {
       if (typing(element) || element.closest("script, style, title, [inert]")) continue;
@@ -129,16 +142,7 @@ export async function labelFindings(
       if (!text) continue;
       const box = textBox(element);
       if (!box || !shown(element)) continue;
-      // Under a dialog, or a drawer that floats over the page -- a full-screen sheet on a phone,
-      // the assistant beside the work -- it is not in view. A column of the layout is no drawer.
-      const hit = document.elementFromPoint((box.left + box.right) / 2, (box.top + box.bottom) / 2);
-      // The backdrop of a dialog is part of it.
-      const dialog = hit?.closest(
-        "[role='dialog'], [role='alertdialog'], .ui-sheet-backdrop, .ui-dialog-backdrop",
-      );
-      let drawer = hit?.closest("[role='complementary'], aside") ?? null;
-      if (drawer && !/fixed|absolute/.test(getComputedStyle(drawer).position)) drawer = null;
-      const cover = dialog ?? drawer;
+      const cover = coverAt((box.left + box.right) / 2, (box.top + box.bottom) / 2);
       if (cover && !cover.contains(element)) continue;
       // Above or below the window: the page or a box scrolls there.
       if (box.bottom <= 0 || box.top >= innerHeight) continue;
@@ -156,6 +160,8 @@ export async function labelFindings(
       ".ui-sheet-backdrop",
       ".ui-dialog-backdrop",
       "[data-radix-popper-content-wrapper]",
+      // A card's connection points are translucent and belong to the card under them.
+      ".react-flow__handle",
       ...(panels ? [] : [".react-flow__panel"]),
     ].join(", ");
     const layer = (element: Element) => element.closest(layers);
@@ -299,6 +305,7 @@ export async function labelFindings(
         if (layer(hit) && layer(hit) !== layer(element)) continue;
         // What is faded out, as a format bar at rest, hides nothing although it takes the pointer.
         if (faded(hit)) continue;
+        if (coverAt(x, y) && !coverAt(x, y)?.contains(element)) continue;
         const card = element.closest(".react-flow__node");
         const other = hit.closest(".react-flow__node");
         if (pile && card && other && card !== other) continue;

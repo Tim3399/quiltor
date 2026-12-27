@@ -38,5 +38,6 @@
 
   .storyboard-board-current {
     width: 100%;
+    min-width: 0;
   }
 }

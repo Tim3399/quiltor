@@ -176,11 +176,15 @@ export function cornerFit(
   const centred = (at: number) => {
     const boxes = cards.map((card) => drawn.box(card, at));
     const bounds = boundsOf(boxes);
-    const view: View = {
-      x: canvas.width / 2 - (bounds.x + bounds.width / 2) * at,
-      y: canvas.height / 2 - (bounds.y + bounds.height / 2) * at,
-      zoom: at,
-    };
+    // A padding given side by side places the board off the middle; React Flow knows where.
+    const view: View =
+      typeof around === "object"
+        ? getViewportForBounds(bounds, canvas.width, canvas.height, at, at, around)
+        : {
+            x: canvas.width / 2 - (bounds.x + bounds.width / 2) * at,
+            y: canvas.height / 2 - (bounds.y + bounds.height / 2) * at,
+            zoom: at,
+          };
     const named = drawn.labelled?.(at) === false ? [] : labels.map((box) => onCanvas(box, view));
     return { view, board: boxes.map((box) => onCanvas(box, view)), named };
   };
@@ -200,7 +204,10 @@ export function cornerFit(
     const seen = named.filter((label) => label.x + label.width > 0 && label.y + label.height > 0);
     const room = (side: "x" | "y") => {
       const shown = seen.map((label) => label[side]);
-      return Math.max(0, Math.min(...board.map((card) => card[side]), ...shown) - EDGE);
+      // A side given its own padding keeps it: something floats over the board there.
+      const asked =
+        typeof around === "object" ? parseFloat(String(around[side === "x" ? "left" : "top"])) : 0;
+      return Math.max(0, Math.min(...board.map((card) => card[side]), ...shown) - (asked || EDGE));
     };
     return { left: room("x"), up: room("y") };
   };
