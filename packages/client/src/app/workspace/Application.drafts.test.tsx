@@ -5,6 +5,9 @@ import { I18nProvider } from "../../i18n";
 import { DEFAULT_BOOK_LAYOUT, type Manuscript } from "../../modules/manuscript";
 import type { FigureState } from "../../modules/story-world";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
+import { SAVE_INVALID_CODE } from "../../platform/application/errors";
+import { encodeManuscriptV1 } from "../../platform/contracts/v1/manuscript";
+import { WireContractError } from "../../platform/contracts/v1/validation";
 import { App } from "../Application";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
 import {
@@ -218,6 +221,31 @@ afterEach(() => {
   localStorage.clear();
 });
 
+/**
+ * Saves of the manuscript that write the document down with the real contract, as the HTTP gateway
+ * does before it sends anything; that the gateway refuses in these words is held by
+ * documents.test.ts. Returns the documents that would have gone out.
+ */
+function checkedSaves() {
+  const sent: ReturnType<typeof encodeManuscriptV1>[] = [];
+  const save = async (data: Manuscript, revision?: number) => {
+    try {
+      sent.push(encodeManuscriptV1(data, revision));
+    } catch (reason) {
+      if (!(reason instanceof WireContractError)) throw reason;
+      throw new ApplicationGatewayError("refused", SAVE_INVALID_CODE, {
+        category: "invalid_request",
+        params: { path: reason.path },
+      });
+    }
+    return saved;
+  };
+  const { manuscript } = quiltorClient.application;
+  vi.spyOn(manuscript, "save").mockImplementation((data) => save(data));
+  vi.spyOn(manuscript, "saveExpected").mockImplementation(save);
+  return sent;
+}
+
 const textOf = (blob: Blob) =>
   new Promise<string>((resolve) => {
     const reader = new FileReader();
@@ -240,13 +268,13 @@ describe("a text this version cannot send", () => {
   };
 
   it("is kept as a draft right after the failed save, and offered at the next visit", async () => {
-    const sent = vi.spyOn(globalThis, "fetch");
+    const sent = checkedSaves();
     renderApp();
     await screen.findByRole("button", { name: "Anfang" });
     const bookLayout = await open();
     await type("Beginn");
     await waitFor(() => expect(drafts()).toHaveLength(1), { timeout: 3000 });
-    expect(sent.mock.calls.filter(([, init]) => init?.method === "PUT")).toEqual([]);
+    expect(sent).toEqual([]);
     expect(drafts()[0].value).toMatchObject({ chapters: [{ body: "Beginn+" }], bookLayout });
 
     const status = document.querySelector(".app-save-status");
@@ -278,6 +306,7 @@ describe("a text this version cannot send", () => {
   });
 
   it("asks for the window to stay open where no draft can be kept", async () => {
+    checkedSaves();
     vi.spyOn(localStorage, "setItem").mockImplementation(() => {
       throw new DOMException("", "SecurityError");
     });
@@ -435,17 +464,14 @@ describe("taking a draft over", () => {
       { value, baseRevision: 3 },
       { isAlive: () => false },
     );
-    // The real save, down to the request: it is the encoding that refused the layout.
-    const sent = vi
-      .spyOn(globalThis, "fetch")
-      .mockImplementation(async () => new Response(JSON.stringify(saved), { status: 200 }));
+    // It is the encoding that refused the layout.
+    const sent = checkedSaves();
     renderApp();
     await adopt();
     await screen.findByRole("button", { name: "Entwurf" });
     await waitFor(() => expect(draftKeys()).toEqual([]));
-    const puts = sent.mock.calls.filter(([, init]) => init?.method === "PUT");
-    expect(puts).toHaveLength(1);
-    const request = JSON.parse(String(puts[0][1]?.body));
+    expect(sent).toHaveLength(1);
+    const [request] = sent;
     expect(request.payload.chapters).toEqual([expect.objectContaining(DRAFT.chapters[0])]);
     expect(request.payload.bookLayout).toEqual({ ...value.bookLayout, widows: 5 });
   });
