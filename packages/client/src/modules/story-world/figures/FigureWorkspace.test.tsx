@@ -303,12 +303,10 @@ describe("FigureWorkspace relationships", () => {
     expect(screen.getByLabelText("Gespeicherte Beziehungen")).toHaveTextContent("3");
     expect(screen.getAllByTestId("rendered-relationship")).toHaveLength(3);
 
-    fireEvent.click(screen.getByRole("button", { name: "Ansicht" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Beziehungen ausblenden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Beziehungen" }));
     expect(screen.queryAllByTestId("rendered-relationship")).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "Ansicht" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Beziehungen einblenden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Beziehungen" }));
     expect(screen.getAllByTestId("rendered-relationship")).toHaveLength(3);
   });
 
@@ -466,8 +464,7 @@ describe("FigureWorkspace relationships", () => {
     it("shows the relationships again when they were hidden", () => {
       const entry = open();
       fireEvent.keyDown(entry, { key: "Escape" });
-      fireEvent.click(screen.getByRole("button", { name: "Ansicht" }));
-      fireEvent.click(screen.getByRole("menuitem", { name: "Beziehungen ausblenden" }));
+      fireEvent.click(screen.getByRole("button", { name: "Beziehungen" }));
       expect(screen.queryByRole("button", { name: "Kante bond" })).not.toBeInTheDocument();
       fireEvent.click(entry);
       expect(screen.getByRole("button", { name: "Kante bond" })).toBeInTheDocument();

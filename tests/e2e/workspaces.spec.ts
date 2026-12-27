@@ -51,14 +51,9 @@ function waitForSuccessfulStoryWorldWrite(page: Page, payloadMarker: string) {
   );
 }
 
-/** Opens the figure board's view controls: the toolbar's view menu, or "Verwalten" at phone
- *  width, where they stand as a section of their own (T-328, D-262). */
+/** Opens "Verwalten", where the figure board keeps its grid and arrange items (T-258: no view
+ *  menu any more). */
 async function openFigureViewMenu(page: Page) {
-  const view = page.getByRole("button", { name: "Ansicht", exact: true });
-  if (await view.isVisible()) {
-    await view.click();
-    return;
-  }
   await page.getByRole("button", { name: "Verwalten", exact: true }).click();
 }
 
@@ -283,13 +278,9 @@ test("Menus and submenus hold the shared keyboard, focus and viewport contract",
 
       await page.getByRole("button", { name: "Figuren", exact: true }).click();
       await expectKeyboardMenuContract(page, "Element", "Element erstellen");
-      if (viewport.width > 429) {
-        await expectKeyboardMenuContract(page, "Ansicht");
-      } else {
-        // At phone width "Zeit" takes the view menu's place and the view menu moves into
-        // "Verwalten" as a submenu (T-328).
-        await expect(page.getByRole("button", { name: "Ansicht", exact: true })).toHaveCount(0);
-      }
+      // The view menu is gone (T-258): relationships and paths are toggles in the row.
+      await expect(page.getByRole("button", { name: "Ansicht", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Beziehungen", exact: true })).toBeVisible();
       await expectKeyboardMenuContract(page, "Verwalten");
 
       await page.getByRole("button", { name: "Timeline", exact: true }).click();
@@ -2652,7 +2643,7 @@ test("The minimap tells element kinds apart and the grid can be released", async
     .poll(() => page.locator(".react-flow__node").first().getAttribute("style"))
     .toContain("translate(96px, 96px)");
   await openFigureViewMenu(page);
-  await page.getByRole("menuitem", { name: "Raster ausblenden", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Raster", exact: true }).click();
   await expect(page.locator(".react-flow__background")).toHaveCount(0);
 
   const flowArea = page.locator(".figure-workspace .flow-area");
