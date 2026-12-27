@@ -378,7 +378,8 @@ CACHE_REVALIDATE = "no-cache"
 CACHE_IMMUTABLE = "public, max-age=31536000, immutable"
 # The worker that loads the model. A worker from a network address takes its policy from its own
 # answer, not from the page, so without one `connect-src` would not bind the download (T-287).
-MODEL_WORKER = re.compile(r"(?:^|/)webllm\.worker-[^/]*\.js$")
+# Not named webllm.worker: v3.26.3 sent that address to be kept for a year, without a policy.
+MODEL_WORKER = re.compile(r"(?:^|/)browserAi\.worker-[^/]*\.js$")
 
 
 def static_cache_control(path: str) -> str:
@@ -844,7 +845,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self) -> None:
         try:
             # Every HTML answer carries the policy, whichever path wrote it: the client,
-            # the backup callback page, an error page. Not static assets or JSON (T-61).
+            # the backup callback page, an error page. So does the script of the model's
+            # worker (T-287). No other static asset and no JSON (T-61).
             policy = getattr(self.application, "content_security_policy", None)
             html = is_html(getattr(self, "_content_type", ""))
             if policy is not None and (html or self._under_policy):

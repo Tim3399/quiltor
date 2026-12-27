@@ -338,7 +338,8 @@ def content_security_policy(
     test_hooks: bool = False,
     client_ai: bool = True,
 ) -> tuple[str, str] | None:
-    """The header name and value every HTML answer carries, or None when switched off.
+    """The header name and value every HTML answer and the model's worker carry, or None when
+    switched off.
 
     No report-uri: violations are seen in the browser console and by the product suite.
     """
@@ -431,7 +432,8 @@ class WebApplication:
     assistant_client_ai: bool = True
     # Reverse proxies whose X-Forwarded-For is believed (QUILTOR_TRUSTED_PROXIES, S268-2).
     trusted_proxies: frozenset[str] = frozenset()
-    # Header for every text/html answer (QUILTOR_CSP, T-61); None sends none.
+    # Header for every text/html answer and the model's worker (QUILTOR_CSP, T-61, T-287);
+    # None sends none.
     content_security_policy: tuple[str, str] | None = None
     # QUILTOR_TEST_HOOKS=1, read from the environment only, never from a request (T-61).
     test_hooks: bool = False
