@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { GardenState } from "../../modules/garden";
-import { loadGarden, SmallGarden } from "./gardenParts";
+import { gardenLoaded, loadGarden, SmallGarden } from "./gardenParts";
 import "./GardenSlot.css";
 
 /** A server on this computer answers without any network, for example on a train. */
@@ -20,13 +20,12 @@ export function GardenSlot({
   textReady: boolean;
   onOpen: () => void;
 }) {
-  const [loaded, setLoaded] = useState(SmallGarden.isLoaded);
+  const [loaded, setLoaded] = useState(gardenLoaded);
   // Without its files it takes no place.
   const [missing, setMissing] = useState(false);
   useEffect(() => {
     if (!textReady || loaded) return;
     let left = false;
-    let frame = 0;
     let timer = 0;
     const load = async () => {
       // Not without a connection: a browser may remember a failed file (F-204s17-3).
@@ -35,21 +34,14 @@ export function GardenSlot({
       setLoaded(arrived);
       setMissing(!arrived);
     };
-    const loadAfterPaint = () => {
-      cancelAnimationFrame(frame);
-      window.clearTimeout(timer);
-      // The task after the next frame: the text is painted by then.
-      frame = requestAnimationFrame(() => {
-        timer = window.setTimeout(load);
-      });
-    };
-    loadAfterPaint();
-    window.addEventListener("online", loadAfterPaint);
+    // The task after the next frame: the text is painted by then.
+    const frame = requestAnimationFrame(() => {
+      timer = window.setTimeout(load);
+    });
     return () => {
       left = true;
       cancelAnimationFrame(frame);
       window.clearTimeout(timer);
-      window.removeEventListener("online", loadAfterPaint);
     };
   }, [textReady, loaded]);
 

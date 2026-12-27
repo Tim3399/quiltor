@@ -5,6 +5,7 @@ import type { WritingAssistanceStatus } from "../../platform";
 import { GrammarAttribution, GrammarMissing } from "./GrammarAvailability";
 import type { Chapter, Manuscript, WritingIssue } from "./model";
 import { NumberSetting } from "./NumberSetting";
+import { READABILITY_WORDS } from "./readability";
 import { StyleWordList } from "./StyleWordList";
 import type { StyleCheck } from "./useStyleCheck";
 import type { GrammarPhase } from "./WritingAidInspector.types";
@@ -21,6 +22,7 @@ import {
   withGroup,
   withStyleWord,
 } from "./writingStyle";
+import "./readabilityForms.css";
 import "./StyleInspectorPanel.css";
 
 /** So many findings of a category at once; a long chapter has hundreds. */
@@ -124,7 +126,7 @@ export function StyleInspectorPanel({
           : checking || !style.checked
             ? ""
             : issues.length
-              ? t("grammarIssueCount").replace("{count}", String(issues.length))
+              ? t("grammarIssueCount", { count: issues.length })
               : t("styleNothingFound")
       }
     >
@@ -220,6 +222,18 @@ export function StyleInspectorPanel({
             </CollapsibleGroup>
           );
         })}
+      </div>
+      {/* What the three lines beside the text mean, also without a pointer to read a title. */}
+      <div className="style-readability">
+        <p className="style-note muted">{t("readabilityLegend")}</p>
+        <ul>
+          {Object.entries(READABILITY_WORDS).map(([step, word]) => (
+            <li key={step}>
+              <span className={`readability-form is-${step}`} aria-hidden="true" />
+              {t(word)}
+            </li>
+          ))}
+        </ul>
       </div>
       <WritingRules label={t("styleWordLists")}>
         <p className="style-note muted">{t("styleWordsHint")}</p>

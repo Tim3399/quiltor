@@ -59,5 +59,5 @@ export const storyboard = {
   storyboardDeleteNode: "Element löschen",
   storyboardResizeNode: "Element skalieren",
   storyboardPlaceReference: "{name} auf dem Storyboard platzieren",
-  storyboardNodeCount: "{count} Elemente",
+  storyboardNodeCount: "{count} {count|Element|Elemente}",
 } as const;

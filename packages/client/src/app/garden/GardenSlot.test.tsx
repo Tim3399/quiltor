@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { GardenSlot } from "./GardenSlot";
@@ -10,10 +10,7 @@ vi.mock("../../modules/garden", async (original) => {
   return { ...garden, loadSmallGarden: loadSmallGarden.mockImplementation(garden.loadSmallGarden) };
 });
 
-afterEach(() => {
-  cleanup();
-  vi.unstubAllGlobals();
-});
+afterEach(cleanup);
 // Read ahead: how long the test runner takes for the files is not what is tested here.
 beforeAll(async () => {
   const garden =
@@ -35,37 +32,6 @@ const slot = (more: Partial<typeof garden> = {}, textReady = true) => (
   </I18nProvider>
 );
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
-
-// A part is loaded once per page: what is said of the time before comes first.
-it("gives its place back when its files do not come, and tries again with a connection", async () => {
-  vi.stubGlobal("location", { hostname: "quiltor.example" });
-  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-  const view = render(slot());
-  await waitFor(() => expect(view.container).toBeEmptyDOMElement());
-  expect(loadSmallGarden).not.toHaveBeenCalled();
-
-  online.mockRestore();
-  loadSmallGarden.mockRejectedValueOnce(new Error("offline"));
-  fireEvent.online(window);
-  await waitFor(() => expect(loadSmallGarden).toHaveBeenCalledOnce());
-  await settle();
-  expect(view.container).toBeEmptyDOMElement();
-  loadSmallGarden.mockClear();
-});
-
-it.each(["localhost", "127.0.0.1", "[::1]"])(
-  "asks a server at %s without a network",
-  async (hostname) => {
-    vi.stubGlobal("location", { hostname });
-    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
-    loadSmallGarden.mockRejectedValueOnce(new Error("not yet"));
-    render(slot());
-    await waitFor(() => expect(loadSmallGarden).toHaveBeenCalledOnce());
-    await settle();
-    online.mockRestore();
-    loadSmallGarden.mockClear();
-  },
-);
 
 it("keeps the place of the small garden and asks for nothing before the text stands", async () => {
   const view = render(slot({}, false));

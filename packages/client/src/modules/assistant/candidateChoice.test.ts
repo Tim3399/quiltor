@@ -4,6 +4,7 @@ import type { FigureState } from "../story-world";
 import { CREATE_NEW, proposalChoices } from "./candidateChoice";
 import type { AssistantProposal, AssistantReply } from "./model";
 import { applyAssistantProposalsWithResult, proposalId } from "./proposals";
+import { ticked } from "./proposalTicks.testSupport";
 
 const AMBIGUOUS: AssistantProposal = {
   kind: "create_element",
@@ -194,8 +195,13 @@ describe("what the world has already (T-346, D-838)", () => {
     const own = applied(edited, { proposalEdits: { 0: edited } });
     // The label is written already: theirs stays until the author ticks "replace".
     expect(own.state.nodes[0].label).toBe("Wirtin");
-    const ticked = { ...edited, replace: ["label"] } as AssistantProposal;
-    expect(applied(ticked, { proposalEdits: { 0: ticked } }).state.nodes[0].label).toBe(
+    const chosen = proposalChoices({ ...plain, proposalEdits: { 0: edited } }, WORLD).change(
+      0,
+      edited,
+    ) as AssistantProposal;
+    const { replace } = ticked(WORLD, chosen, "label") as { replace?: Record<string, string> };
+    const withTick = { ...edited, replace } as AssistantProposal;
+    expect(applied(withTick, { proposalEdits: { 0: withTick } }).state.nodes[0].label).toBe(
       "Wirtin im Krug",
     );
   });
@@ -444,13 +450,16 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
         timeline: [moment],
       },
       [
-        {
-          kind: "create_timeline_moment",
-          tempId: "new:moment:entry:1",
-          moment: { title: "Der Markt", note: "Es regnet stark" },
-          into: { id: "fair" },
-          replace: ["note"],
-        },
+        ticked(
+          { nodes: [], edges: [], timeline: [moment] },
+          {
+            kind: "create_timeline_moment",
+            tempId: "new:moment:entry:1",
+            moment: { title: "Der Markt", note: "Es regnet stark" },
+            into: { id: "fair" },
+          },
+          "note",
+        ),
       ],
       (key) => key,
     ).state;

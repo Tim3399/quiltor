@@ -128,7 +128,7 @@ export function WritingInsertPanel({
       )}
       {orphanedMentions > 0 && (
         <Alert tone="warning" role="status">
-          {t("orphanedMentionsRemoved").replace("{count}", String(orphanedMentions))}
+          {t("orphanedMentionsRemoved", { count: orphanedMentions })}
         </Alert>
       )}
       <section>

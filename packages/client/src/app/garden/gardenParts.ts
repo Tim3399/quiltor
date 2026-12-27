@@ -5,7 +5,15 @@ import { preloadable } from "../overlays/preloadable";
 export const SmallGarden = preloadable(loadSmallGarden);
 export const GardenDialog = preloadable(loadGardenDialog);
 
+// A second try after a failed one can bring the drawing without its styles: Vite asks for a style
+// file only once. So there is none before the page starts again (F-489s6-1).
+let failed = false;
+
+export const gardenLoaded = () => !failed && SmallGarden.isLoaded();
+
 export async function loadGarden() {
-  await Promise.allSettled([SmallGarden.preload(), GardenDialog.preload()]);
-  return SmallGarden.isLoaded();
+  if (failed) return false;
+  const parts = await Promise.allSettled([SmallGarden.preload(), GardenDialog.preload()]);
+  failed ||= parts.some(({ status }) => status === "rejected");
+  return gardenLoaded();
 }

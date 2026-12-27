@@ -424,6 +424,11 @@ class ContractCompletenessTests(unittest.TestCase):
         with patch.dict(sys.modules, modules):
             macos.take_page_messages(window, taken.append)
             (hook,) = window.events.before_show
+            # A pywebview that names its windows otherwise: the window opens, and our log says why.
+            with self.assertLogs("quiltor", "ERROR") as log:
+                hook()
+            self.assertEqual(len(log.output), 1)
+            self.assertIn("could not be replaced (KeyError)", log.output[0])
             # pywebview builds the window's view only now, before it calls the hook.
             cocoa.BrowserView.instances["master"] = SimpleNamespace(webview=view)
             hook()

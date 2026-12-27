@@ -1,0 +1,11 @@
+/* The three steps differ in line form, not in colour, so they stay apart without it and in
+   forced colours. The bar at a paragraph's edge and the legend share them. */
+.readability-form {
+  border-inline-start: var(--space-2) solid var(--muted);
+}
+.readability-form.is-medium {
+  border-inline-start: var(--space-4) dashed var(--muted);
+}
+.readability-form.is-hard {
+  border-inline-start: var(--space-6) double var(--muted);
+}

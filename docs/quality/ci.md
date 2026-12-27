@@ -346,8 +346,8 @@ Why this cut:
 windows-2025"), runs `npm run test:tools` (T-669). Linux runs the same tests inside
 `npm run check`; this is the only CI run on the two other systems.
 
-- **Not hidden by a red step.** Its condition is `!cancelled()`, the one step condition outside
-  the uploads that uses a status function.
+- **Not hidden by a red step.** Its condition is `!cancelled()`, as for every step after the
+  desktop window.
 - **Setup first.** The job sets up Node and runs `npm ci` before the desktop steps, so a red
   one cannot leave them out.
 - **Contract.** `validate_tools_tests` in `workflow_contract.py` holds the step word for word,
@@ -419,7 +419,8 @@ test.yml:
   never loads is red. Before the window, the same packages run the desktop bridge's dispatcher
   tests (`tests/python/test_desktop_bridge_page.py`, T-644) with `QUILTOR_TEST_REQUIRE_PYWEBVIEW=1`,
   so they fail instead of skipping; the backend suite has no pywebview and skips them. The desktop
-  steps run only when the plan selects the `desktop` group (desktop host, PDF renderers, sign-in,
+  steps run only when the plan selects the `desktop` group (desktop host, the platform port with its
+  macOS and Windows adapters, PDF renderers, sign-in,
   the content policy, the client's side of the bridge, the book's pagination, `package-lock.json`,
   the bridge's test module); `dist/` alone does not
   select it. The book PDF must come out with one page for each sheet of the book on every system, in

@@ -42,7 +42,7 @@ const close = (shown: HTMLElement) =>
 
 it("shows the goal of the book in the status line and gives the focus back", async () => {
   renderApp();
-  expect(await screen.findByText("1 Wörter gesamt")).toBeInTheDocument();
+  expect(await screen.findByText("1 Wort gesamt")).toBeInTheDocument();
   const button = screen.getByRole("button", { name: "goals" });
   button.focus();
   fireEvent.click(button);
@@ -50,7 +50,7 @@ it("shows the goal of the book in the status line and gives the focus back", asy
   fireEvent.change(within(shown).getByRole("textbox", { name: "Wortziel des Buches" }), {
     target: { value: "80.000" },
   });
-  expect(screen.getByText("1 Wörter gesamt")).toBeInTheDocument();
+  expect(screen.getByText("1 Wort gesamt")).toBeInTheDocument();
   // Closed with the cursor still in the field.
   close(shown);
   expect(await screen.findByText("1 von 80.000 Wörtern")).toBeInTheDocument();

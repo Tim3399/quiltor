@@ -73,7 +73,7 @@ export const figures = {
   deleteElementDescription: "„{name}“ und alle Beziehungen dorthin werden entfernt.",
   importDiagram: "Figurenboard importieren",
   importDiagramDescription:
-    "{nodes} Elemente und {edges} Beziehungen ersetzen den aktuellen Stand. Vorher wird automatisch gesichert.",
+    "{nodes} {nodes|Element|Elemente} und {edges} {edges|Beziehung|Beziehungen} ersetzen den aktuellen Stand. Vorher wird automatisch gesichert.",
   importAction: "Importieren",
   unmarkImportant: "Favorit entfernen",
   markImportant: "Figur favorisieren",
@@ -119,7 +119,7 @@ export const figures = {
   durationUnknown: "Dauer unbekannt",
   durationSameDay: "am selben Tag",
   durationOneDay: "1 Tag",
-  durationDays: "{days} Tage",
+  durationDays: "{days} {days|Tag|Tage}",
   durationTimesOutOfOrder: "Zeitfolge unstimmig",
   durationDatesOutOfOrder: "Datumsfolge unstimmig",
   unchanged: "Unverändert",
