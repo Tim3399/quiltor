@@ -266,6 +266,8 @@ const barLooks = (page: Page) =>
     .evaluateAll((bars) =>
       bars.map((bar) => {
         const { borderInlineStartStyle, borderInlineStartColor } = getComputedStyle(bar);
+        // Into the middle: on a small screen a later paragraph lies below the status bar.
+        bar.scrollIntoView({ block: "center" });
         const box = bar.getBoundingClientRect();
         return {
           label: bar.getAttribute("title"),
