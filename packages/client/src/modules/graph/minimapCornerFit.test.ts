@@ -161,6 +161,32 @@ describe("the fit that keeps clear of the minimap's corner (T-684, D-811)", () =
     expect(cornerFit([], canvas, minimapOn(canvas), ZOOM, 0.1)).toEqual(PLAIN);
   });
 
+  describe("a name of a relationship above the cards", () => {
+    // The two lines of graph-edge-presentation.spec.ts: one of their names stands above the row.
+    const cards = [card(0, 0), card(520, 0), card(310, 0), card(0, 300), card(520, 300)];
+    const wide = { width: 1160, height: 780 };
+    const at = (label: Box, drawn = asMeasured) => {
+      const fit = cornerFit(cards, wide, minimapOn(wide), ZOOM, 0.1, drawn, [label]);
+      const found = view(cards, wide, fit);
+      return { ...found, label: label.y * found.zoom + found.y };
+    };
+    const above: Box = { x: 220, y: -32, width: 80, height: 24 };
+
+    it("stays on the canvas, and the cards stay clear of the minimap", () => {
+      const free = fitted(cards, wide);
+      expect(above.y * free.zoom + free.y).toBeLessThan(0);
+      const found = at(above);
+      expect(found.label).toBeGreaterThanOrEqual(0);
+      expect(found.under).toBe(0);
+    });
+
+    it("does not count where it is not drawn", () => {
+      const free = fitted(cards, wide);
+      const unnamed = at(above, { ...asMeasured, labelled: () => false });
+      expect([unnamed.y, unnamed.zoom]).toEqual([free.y, free.zoom]);
+    });
+  });
+
   it("is the plain fit without a minimap", () => {
     expect(cornerFit([card(0, 0), card(600, 500)], canvas, null, ZOOM, 0.1)).toEqual(PLAIN);
   });
