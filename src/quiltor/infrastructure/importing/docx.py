@@ -15,15 +15,21 @@ from quiltor.application.manuscript_import import (
     ManuscriptLimitExceeded,
     ParsedManuscript,
     ParsedUnitManuscript,
+    TrackedChangesManuscriptContent,
     TrackedMoveManuscriptContent,
     UnsupportedManuscriptContent,
 )
 from quiltor.domain.text_offsets import utf16_length
 from quiltor.domain.white_space import trimmed_name
 from quiltor.infrastructure.importing.archive_members import safe_member
+from quiltor.infrastructure.importing.tracked_changes import (
+    accept_tracked_changes,
+    has_unsettled_changes,
+)
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_STRUCTURES = frozenset(f"{W}{name}" for name in ("tbl", "altChunk", "customXml", "txbxContent"))
 MAX_MEMBERS = 256
 MAX_EXPANDED_BYTES = 32 * 1024 * 1024
 MAX_XML_BYTES = 16 * 1024 * 1024
@@ -42,6 +48,7 @@ def parse_docx(file_name: str, payload: bytes) -> ParsedManuscript:
 
 def parse_docx_units(file_name: str, payload: bytes) -> ParsedUnitManuscript:
     document, styles, warnings, package_title = _docx_parts(payload)
+    tracked_changes = _accept_changes(document)
     parsed, title = _paragraph_units(file_name, document, styles, warnings, package_title)
     units = tuple(
         ImportUnit(index, text, marks, heading)
@@ -59,7 +66,22 @@ def parse_docx_units(file_name: str, payload: bytes) -> ParsedUnitManuscript:
         warnings=tuple(
             {"code": code, "count": count} for code, count in sorted(warnings.items()) if count
         ),
+        tracked_changes=tracked_changes,
     )
+
+
+def _accept_changes(document: ET.Element) -> int:
+    """How many tracked changes were accepted. Only the units reader (contract v2) can tell the
+    author, so `parse_docx` (v1) goes on refusing them (T-202)."""
+
+    body = document.find(f"{W}body")
+    if body is None:
+        return 0
+    number = accept_tracked_changes(body)
+    # A table or a text box is refused as such below, whatever was changed in it.
+    if has_unsettled_changes(body) and not {part.tag for part in body.iter()} & _STRUCTURES:
+        raise TrackedChangesManuscriptContent("The DOCX contains changes that cannot be settled.")
+    return number
 
 
 def _docx_parts(payload: bytes):
@@ -446,14 +468,7 @@ def _paragraph_units(
     if body is None:
         raise InvalidManuscriptFile("The DOCX has no document body.")
     moves = {f"{W}moveFrom", f"{W}moveTo"}
-    forbidden = {
-        f"{W}tbl",
-        f"{W}altChunk",
-        f"{W}customXml",
-        f"{W}ins",
-        f"{W}del",
-        f"{W}txbxContent",
-    }
+    forbidden = {*_STRUCTURES, f"{W}ins", f"{W}del"}
     tags = {element.tag for element in body.iter()}
     if tags & forbidden:
         raise UnsupportedManuscriptContent("The DOCX contains unsupported body structures.")

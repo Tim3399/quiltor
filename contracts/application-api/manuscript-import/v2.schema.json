@@ -158,7 +158,8 @@
               "items": { "$ref": "#/$defs/previewChapter" }
             },
             "counts": { "$ref": "#/$defs/counts" },
-            "warnings": { "type": "array", "items": { "$ref": "#/$defs/warning" } }
+            "warnings": { "type": "array", "items": { "$ref": "#/$defs/warning" } },
+            "trackedChanges": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 }
           }
         }
       }

@@ -157,7 +157,11 @@ chapters. Publication validates the staged folder structure as well as text,
 marks and provenance. Its request fingerprint includes the protocol version.
 V2 imports record `importSource.version: 2` and format `docx`, `markdown` or
 `txt`; existing version 1 DOCX records remain valid. The original unversioned
-v1 routes keep their frozen chapter-index behavior. See
+v1 routes keep their frozen chapter-index behavior. A v2 preview of a Word file
+with tracked changes holds their accepted form and says how many there were in
+the optional `trackedChanges`. It is absent without any, and it is no warning:
+the finite warning codes also stand in stored manuscripts, where an older
+version would refuse a new one. The v1 routes refuse such a file. See
 [S14](../../docs/plans/roadmap-followup-sprints.md#s14-contract-and-acceptance)
 for encoding, parsing and review boundaries.
 
