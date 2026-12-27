@@ -165,7 +165,6 @@ export const assistant = {
     "This affects all {chapterCount} chapters. A single request would get either too little context or too little room to answer. I can read the chapters part by part instead, locally an estimated {minMinutes}\u2060\u2013\u2060{maxMinutes} minutes. Pick individual chapters, or let me read all chapters in parts.",
   proseRefusal:
     "I don't write or complete novel prose. But I can analyse the planned scene against your world, find contradictions, sort out the characters and relationships involved, or prepare its consequences as notes.",
-  proposalPreparedGeneric: "I've prepared the requested change as a reviewable proposal.",
   unsourcedManuscriptNote:
     "Note: This manuscript-related statement is unsupported without a valid citation.",
   taskIncompleteMissing:

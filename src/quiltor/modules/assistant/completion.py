@@ -922,6 +922,33 @@ def _note_part(
         on_estimate(1 if complete else max(2, estimate))
 
 
+def _say_it_exists(parsed: dict[str, Any], decisions: list[Any], language: str) -> None:
+    """Nothing is proposed because the world has it already: name it where it is an element."""
+    resolved = next(
+        (
+            item
+            for item in reversed(decisions)
+            if item.outcome in {"existing", "unchanged", "update"}
+        ),
+        None,
+    )
+    if resolved and resolved.operation == "element" and resolved.canonical:
+        name = str(resolved.canonical.get("name") or resolved.proof.mention)
+        parsed["message"] = (
+            f"„{name}“ existiert bereits. Deshalb habe ich kein doppeltes Element vorgeschlagen."
+            if language != "en"
+            else f"“{name}” already exists, so I did not propose a duplicate element."
+        )
+        set_deterministic_message(parsed, "duplicateElementExists", {"name": name})
+    else:
+        parsed["message"] = (
+            "Ein passender Eintrag existiert bereits. Deshalb habe ich keine doppelte "
+            "Änderung vorgeschlagen."
+            if language != "en"
+            else "A matching entry already exists, so I did not propose a duplicate change."
+        )
+
+
 def _reply_without_model(
     question: str,
     manuscript: dict[str, Any],
@@ -1531,55 +1558,14 @@ def _complete_once(
         proposal_decisions = forced_resolution.proposal_decisions
         discarded_proposals += forced_resolution.discarded
         trace.extend(decision_trace(item) for item in forced_resolution.decisions)
-        if parsed["proposals"] and not parsed.get("message"):
-            parsed["message"] = (
-                "Ich habe die gewünschte Änderung als prüfbaren Vorschlag vorbereitet."
-            )
-            set_deterministic_message(parsed, "proposalPreparedGeneric")
     verification = verify_task_contract(
         contract,
         parsed["proposals"],
         figures,
         satisfied_kinds=satisfied_kinds,
     )
-    if parsed["proposals"]:
-        parsed["message"] = re.sub(
-            r"\b(?:wurde|wird|ist)(?: als [^.!\n]+)? (?:hinzugefügt|angelegt|erstellt|aufgenommen)\b",
-            "ist als Vorschlag vorbereitet",
-            str(parsed.get("message", "")),
-            flags=re.IGNORECASE,
-        )
-        parsed["message"] = re.sub(
-            r"\b(hinzugefügt|angelegt|erstellt|aufgenommen)\b",
-            "als Vorschlag vorbereitet",
-            parsed["message"],
-            flags=re.IGNORECASE,
-        )
-    elif satisfied_kinds:
-        resolved = next(
-            (
-                item
-                for item in reversed(resolution_decisions)
-                if item.outcome in {"existing", "unchanged", "update"}
-            ),
-            None,
-        )
-        if resolved and resolved.operation == "element" and resolved.canonical:
-            name = str(resolved.canonical.get("name") or resolved.proof.mention)
-            parsed["message"] = (
-                f"„{name}“ existiert bereits. Deshalb habe ich kein doppeltes Element "
-                "vorgeschlagen."
-                if language != "en"
-                else f"“{name}” already exists, so I did not propose a duplicate element."
-            )
-            set_deterministic_message(parsed, "duplicateElementExists", {"name": name})
-        else:
-            parsed["message"] = (
-                "Ein passender Eintrag existiert bereits. Deshalb habe ich keine doppelte "
-                "Änderung vorgeschlagen."
-                if language != "en"
-                else "A matching entry already exists, so I did not propose a duplicate change."
-            )
+    if satisfied_kinds and not parsed["proposals"]:
+        _say_it_exists(parsed, resolution_decisions, language)
     known = {chunk.id: chunk.public() for chunk in context}
     citations_value = parsed.get("citations")
     raw_citations = citations_value if isinstance(citations_value, list) else []
