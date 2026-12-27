@@ -245,7 +245,10 @@ EVENTS: dict[str, frozenset[str]] = {
     # for 30 days, or could not tell and kept them all: a count, the exception's type (D-781).
     "storage.map_images_removed": frozenset({"world_id", "removed"}),
     "storage.map_images_kept": frozenset({"world_id", "error_type"}),
-    # The same, when the images are gone but the synchronization could not take note of it: the
+    # map_image_keepers.py, when the note of what keeps an image cannot be read or written: the
+    # versions and backups are read instead, and nothing is removed because of it (T-631).
+    "storage.map_image_note_failed": frozenset({"world_id", "error_type"}),
+    # map_image_sweeps.py again, when the images are gone but the synchronization could not take note of it: the
     # world then counts as changed on this device (T-631).
     "sync.baseline_not_saved": frozenset({"world_id", "error_type"}),
     # The limits file of the server engine (T-584): the variable is unset (once at start); the

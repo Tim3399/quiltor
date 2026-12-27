@@ -87,7 +87,8 @@ class SQLiteBackupRepository:
 
     def noted_images(self, backups: Path) -> set[str]:
         """The map images an earlier `map_images` found in a backup that is still there."""
-        return set(map_image_keepers.noted(backups, set(self._rotation(backups))))
+        names = set(self._rotation(backups))
+        return set(map_image_keepers.noted(backups, names, self._structured_logger))
 
     def map_images(self, backups: Path, wanted: set[str], stopped: Callable[[], bool]) -> set[str]:
         """Those of `wanted` any backup in the rotation refers to, noted for the next start;
@@ -109,7 +110,7 @@ class SQLiteBackupRepository:
         finally:
             if keepers:
                 earlier = map_image_keepers.noted(backups, set(names))
-                map_image_keepers.note(backups, earlier | keepers)
+                map_image_keepers.note(backups, earlier | keepers, self._structured_logger)
         return set(keepers)
 
     def preview_local(self, name: str, backups: Path) -> dict[str, Any]:

@@ -9,31 +9,35 @@ as a use of the image, and it would travel into every version.
 
 from __future__ import annotations
 
-import contextlib
 import json
 import os
 import tempfile
 from pathlib import Path
 
+from quiltor.application.observability import StructuredLogger
+
 NOTE_NAME = "map-image-keepers.json"
 
 
-def noted(folder: Path, copies: set[str]) -> dict[str, str]:
+def noted(folder: Path, copies: set[str], logger: StructuredLogger | None = None) -> dict[str, str]:
     """The images noted in `folder` whose copy is still one of `copies`, each with that copy."""
 
     try:
         note = json.loads((folder / NOTE_NAME).read_bytes())
-    except (OSError, ValueError):
+        if not isinstance(note, dict):
+            raise ValueError("The note is no JSON object.")
+    except FileNotFoundError:
         return {}
-    if not isinstance(note, dict):
+    except (OSError, ValueError, RecursionError) as error:
+        _report(folder, error, logger)
         return {}
     return {image: copy for image, copy in note.items() if isinstance(copy, str) and copy in copies}
 
 
-def note(folder: Path, keepers: dict[str, str]) -> None:
+def note(folder: Path, keepers: dict[str, str], logger: StructuredLogger | None = None) -> None:
     """Replace the note. One that cannot be written is only missing at the next start."""
 
-    with contextlib.suppress(OSError):
+    try:
         descriptor, raw = tempfile.mkstemp(prefix=".map-image-keepers-", dir=folder)
         staged = Path(raw)
         try:
@@ -42,6 +46,19 @@ def note(folder: Path, keepers: dict[str, str]) -> None:
             staged.replace(folder / NOTE_NAME)
         finally:
             staged.unlink(missing_ok=True)
+    except OSError as error:
+        _report(folder, error, logger)
+
+
+def _report(folder: Path, error: Exception, logger: StructuredLogger | None) -> None:
+    if logger is not None:
+        # Both kinds of copies lie in a folder named after their world.
+        logger.event(
+            "warning",
+            "storage.map_image_note_failed",
+            world_id=folder.name,
+            error_type=type(error).__name__,
+        )
 
 
 __all__ = ["NOTE_NAME", "note", "noted"]

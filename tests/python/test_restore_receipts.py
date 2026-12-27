@@ -11,6 +11,7 @@ import unittest
 import urllib.error
 import urllib.request
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -110,6 +111,21 @@ class ReceiptCase(prepare.RestoreCase):
             return len(self.local.list_local(self.location.backups))
         kinds = [entry.get("kind") for entry in self.history.entries(self.context)]
         return kinds.count("before-restore")
+
+
+class RestoredTimeTests(ReceiptCase):
+    def test_every_restore_by_the_user_starts_the_time_of_unused_map_images_anew(self):
+        """An older state comes back, whichever way (D-803); no way says so itself."""
+        for way in WAYS:
+            with self.subTest(way):
+                self.write("neu")
+                self.set_meta("last_restore_at", "2026-01-01T00:00:00+00:00")
+                before = datetime.now(UTC)
+                self.ask(way, f"{KEY}-{way}")
+                self.assertEqual(self.text(), "alt")
+                restored = self.meta("last_restore_at")
+                assert restored is not None, "the restore left no time"
+                self.assertGreaterEqual(datetime.fromisoformat(restored), before)
 
 
 class RepeatTests(ReceiptCase):
