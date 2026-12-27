@@ -1928,6 +1928,10 @@ GATE_TAIL = (
     "          else\n"
     "            verdict=reduced-success\n"
     "          fi\n"
+    "          # The attempt belongs to the evidence: a rerun of red jobs reaches a verdict too"
+    " (T-345).\n"
+    '          echo "- Verdict: \\`$verdict\\`, run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT"'
+    ' >> "$GITHUB_STEP_SUMMARY"\n'
     '          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"\n'
 )
 
@@ -2071,6 +2075,25 @@ def validate_full_matrix_verdict(sources: dict[Path, str]) -> None:
         )
     if aggregator.count("GITHUB_OUTPUT") != 1 or aggregator.count("full-success") != 1:
         raise WorkflowContractError("browser-e2e may write its verdict in exactly one place")
+
+
+# A dispatch's inputs can be read nowhere later but in the run's name (T-345).
+TEST_RUN_NAME = (
+    "\nrun-name: >-\n"
+    "  ${{ github.event_name == 'workflow_dispatch' && format('Test of {0}: {1}', "
+    "github.ref_name,\n"
+    "  !inputs.full_matrix && 'reduced matrix' || inputs.design_on_every_system && 'full matrix'\n"
+    "  || 'full matrix, design on Linux only') || '' }}\n"
+)
+
+
+def validate_test_run_name(sources: dict[Path, str]) -> None:
+    """The run list says which matrix a manual run of test.yml was asked for."""
+
+    if TEST_RUN_NAME not in sources[WORKFLOW_ROOT / "test.yml"].partition("\njobs:")[0]:
+        raise WorkflowContractError(
+            "test.yml must name a manual run after its inputs:" + TEST_RUN_NAME
+        )
 
 
 def validate_test_triggers(sources: dict[Path, str]) -> None:
@@ -3613,6 +3636,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_test_caches(sources)
         validate_full_matrix_coverage(sources)
         validate_full_matrix_verdict(sources)
+        validate_test_run_name(sources)
         validate_test_triggers(sources)
         validate_test_concurrency(sources)
         validate_no_attempt_dependent_tests()

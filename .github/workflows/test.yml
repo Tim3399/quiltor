@@ -1,4 +1,10 @@
 name: Test
+# What a manual run was asked for, in the run list and in the API's display_title: GitHub gives a
+# run's inputs back nowhere else (T-345). Every other event keeps GitHub's own title.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && format('Test of {0}: {1}', github.ref_name,
+  !inputs.full_matrix && 'reduced matrix' || inputs.design_on_every_system && 'full matrix'
+  || 'full matrix, design on Linux only') || '' }}
 
 permissions:
   contents: read
@@ -754,6 +760,8 @@ jobs:
           else
             verdict=reduced-success
           fi
+          # The attempt belongs to the evidence: a rerun of red jobs reaches a verdict too (T-345).
+          echo "- Verdict: \`$verdict\`, run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
 
   # When a platform has no baseline set, visual-baseline.spec.ts skips itself there -- and

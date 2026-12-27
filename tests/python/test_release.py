@@ -4186,7 +4186,13 @@ def run_gate_script(workflow, values):
         output = Path(directory) / "output"
         output.write_bytes(b"")
         # bash on Windows reads a POSIX path; as_posix() keeps C:/... which Git Bash accepts.
-        assignments = {**values, "GITHUB_OUTPUT": output.as_posix()}
+        assignments = {
+            **values,
+            "GITHUB_OUTPUT": output.as_posix(),
+            "GITHUB_STEP_SUMMARY": (Path(directory) / "summary").as_posix(),
+            "GITHUB_RUN_ID": "7",
+            "_".join(("GITHUB", "RUN", "ATTEMPT")): "2",
+        }
         preamble = "".join(f"{key}={shlex.quote(value)}\n" for key, value in assignments.items())
         # Bytes, not text: text mode on Windows would write \r\n, which bash rejects.
         completed = subprocess.run(
@@ -4505,6 +4511,15 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         code, output, written = run_gate_script(self.workflow, values)
         self.assertEqual(code, 1, output)
         self.assertEqual(written, "")
+
+    def test_a_manual_run_is_named_after_its_inputs(self):
+        """T-345: the run list is the only place a run's inputs can be read later."""
+        validate = workflow_contract.validate_test_run_name
+        validate(self.sources)
+        self.assert_mutation_fails(
+            validate, "|| 'full matrix, design on Linux only')", "|| 'full matrix')", "its inputs"
+        )
+        self.assert_mutation_fails(validate, "run-name: >-\n", "x-name: >-\n", "its inputs")
 
     def test_c7_no_push_trigger(self):
         self.assert_mutation_fails(

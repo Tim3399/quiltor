@@ -275,6 +275,11 @@ even without it: `test-shards.mjs plan` on the suites of v3.27.0 gives 3.1 minut
 unit tests on every Windows slot and 7.6 on every macOS slot, with 1.2 and 3.4 minutes of design
 tests on top when they run.
 
+**Reading a run afterwards** (T-345). GitHub gives the inputs of a manual run back nowhere, so its
+name carries them: `Test of <branch>: full matrix`, `full matrix, design on Linux only` or
+`reduced matrix` (`display_title` in the API). `browser-e2e` writes the verdict into the summary
+with the run and its attempt.
+
 No job but `plan` reads `github.event_name`. `workflow_contract.py` checks both inputs (boolean,
 default true), the expression and that rule. `test_release.py` evaluates the expression from
 test.yml with GitHub's comparison rules for these cases:
