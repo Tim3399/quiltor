@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useRef } from "react";
 import { TextField } from "../../design";
 import { useI18n } from "../../i18n";
 import type { DuePlan } from "./dueDate";
+import { useSettledEntry } from "./useSettledEntry";
 
 /** The day the book has to be done, and what that asks of today. */
 export function DueDateField({
@@ -15,33 +16,38 @@ export function DueDateField({
   onChange: (dueDate: string | undefined) => void;
 }) {
   const { t, locale } = useI18n();
-  const [field, setField] = useState({ draft: value, saved: value });
-  // Undo: the field follows.
-  if (field.saved !== value) setField({ draft: value, saved: value });
-  const number = (words: number) => words.toLocaleString(locale);
+  const input = useRef<HTMLInputElement>(null);
+  const entry = useSettledEntry({
+    saved: value,
+    // A date that is half typed reads as empty; it must not take the due date away.
+    read: (draft) => (draft === "" && input.current?.validity.badInput ? null : draft),
+    onSettle: (dueDate) => onChange(dueDate || undefined),
+  });
+  const text = (key: "duePast" | "dueToday" | "dueOpen", words: number, days = 0) =>
+    t(words === 1 ? (`${key}One` as const) : key, {
+      words: words.toLocaleString(locale),
+      days: days.toLocaleString(locale),
+    });
 
   return (
     <div>
       <TextField
+        ref={input}
         label={t("dueDate")}
         type="date"
         max="9999-12-31"
-        value={field.draft}
-        onChange={({ target: input }) => {
-          // A date that is half typed reads as empty; it must not take the due date away.
-          const keeps = input.value === "" && input.validity.badInput;
-          setField({ draft: input.value, saved: keeps ? value : input.value });
-          if (!keeps) onChange(input.value || undefined);
-        }}
+        value={entry.draft}
+        error={entry.refused ? t("dueDateIncomplete") : undefined}
+        onChange={(event) => entry.onDraft(event.target.value)}
+        onBlur={entry.onBlur}
+        onKeyDown={entry.onKeyDown}
       />
       <p role="status">
         {plan?.state === "noGoal" && t("dueWithoutGoal")}
         {plan?.state === "reached" && t("dueReached")}
-        {plan?.state === "past" && t("duePast", { words: number(plan.missing) })}
+        {plan?.state === "past" && text("duePast", plan.missing)}
         {plan?.state === "open" &&
-          (plan.days === 1
-            ? t("dueToday", { words: number(plan.perDay) })
-            : t("dueOpen", { days: number(plan.days), words: number(plan.perDay) }))}
+          text(plan.days === 1 ? "dueToday" : "dueOpen", plan.perDay, plan.days)}
       </p>
     </div>
   );

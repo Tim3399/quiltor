@@ -117,6 +117,67 @@ test("Keys one after another leave the goal alone until the field is left", asyn
   await expect.poll(() => stored(page, world.id)).toMatchObject({ book: { wordTarget: 90_000 } });
 });
 
+test("A due date is typed, kept while it is half typed, and taken away", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "The keys do not depend on the window.");
+  const world = await seedManuscriptWorld(page, "Schreibziele", {
+    ...BOOK,
+    writingGoal: { wordTarget: 80_000 },
+  });
+  const trigger = await openToolbarOverflow(page, "Manuskript", "Schreibziele");
+  const date = goals(page).getByLabel("Fertig bis");
+  const said = goals(page).getByRole("status");
+  const book = async () => (await stored(page, world.id)).book;
+  // The page language decides the order of the parts, so they are typed by their names.
+  const part = async (name: "day" | "month" | "year") => {
+    const parts = await page.evaluate(() =>
+      new Intl.DateTimeFormat(navigator.language)
+        .formatToParts()
+        .map(({ type }) => type)
+        .filter((type) => type !== "literal"),
+    );
+    // From the start of the field, whatever part had the focus before.
+    await goals(page).getByLabel("Wörter pro Tag").focus();
+    for (let step = 0; step <= parts.indexOf(name); step += 1) await page.keyboard.press("Tab");
+    await expect(date).toBeFocused();
+  };
+  await part("day");
+  await page.keyboard.type("31");
+  await part("month");
+  await page.keyboard.type("12");
+  await part("year");
+  await page.keyboard.type("2099");
+  await expect(date).toHaveValue("2099-12-31");
+  // Not announced before the field is left.
+  await expect(said).toBeEmpty();
+  await date.press("Enter");
+  await expect(said).toHaveText(/Nötig sind .* Wörter pro/);
+  const set = { wordTarget: 80_000, dueDate: "2099-12-31" };
+  await expect.poll(book).toEqual(set);
+
+  await part("day");
+  await page.keyboard.press("Backspace");
+  await date.press("Enter");
+  await expect(goals(page).getByText("Das Datum ist nicht vollständig.")).toBeVisible();
+  await expect(said).toHaveText(/Nötig sind .* Wörter pro/);
+  await closeInto(page, trigger);
+  await page.reload();
+  await expect.poll(book).toEqual(set);
+
+  const again = await openToolbarOverflow(page, "Manuskript", "Schreibziele");
+  await expect(date).toHaveValue("2099-12-31");
+  for (const name of ["day", "month", "year"] as const) {
+    await part(name);
+    await page.keyboard.press("Backspace");
+  }
+  await closeInto(page, again);
+  await expect.poll(book).toEqual({ wordTarget: 80_000 });
+  await page.reload();
+  await openToolbarOverflow(page, "Manuskript", "Schreibziele");
+  await expect(date).toHaveValue("");
+});
+
 test("A chapter with a goal keeps its story time and its state in the list", async ({
   page,
 }, testInfo) => {

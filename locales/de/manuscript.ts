@@ -342,11 +342,17 @@ export const manuscript = {
   dailyWordGoalHelp:
     "Gezählt wird, was du heute im Text schreibst, abzüglich dessen, was du löschst. Ersetzen, Import und zurückgestellte Kapitel zählen nicht.",
   todayWords: "Heute {words} Wörter",
+  todayWordsOne: "Heute 1 Wort",
   todayWordsOfTarget: "Heute {words} von {target} Wörtern",
+  todayWordsOfOne: "Heute {words} von 1 Wort",
   dueDate: "Fertig bis",
+  dueDateIncomplete: "Das Datum ist nicht vollständig.",
   dueWithoutGoal: "Setze ein Wortziel des Buches, dann siehst du hier, was pro Tag nötig ist.",
   dueReached: "Das Wortziel des Buches ist erreicht.",
-  duePast: "Der Tag ist vorbei. Bis zum Wortziel des Buches fehlen noch {words} Wörter.",
+  duePast: "Der Abgabetag ist vorbei. Bis zum Wortziel des Buches fehlen noch {words} Wörter.",
+  duePastOne: "Der Abgabetag ist vorbei. Bis zum Wortziel des Buches fehlt noch 1 Wort.",
   dueToday: "Heute ist der letzte Tag. Nötig sind heute {words} Wörter.",
+  dueTodayOne: "Heute ist der letzte Tag. Nötig ist heute 1 Wort.",
   dueOpen: "Noch {days} Tage, heute mitgezählt. Nötig sind {words} Wörter pro Tag.",
+  dueOpenOne: "Noch {days} Tage, heute mitgezählt. Nötig ist 1 Wort pro Tag.",
 } as const;

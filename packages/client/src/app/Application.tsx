@@ -161,8 +161,9 @@ export function App() {
   const [currentChapterId, setCurrentChapterId] = useState("");
   const [recoveryFamily, setRecoveryFamily] = useState<DocumentFamily | null>(null);
   const [chapterFilter, setChapterFilter] = useState<"all" | "in-book" | "set-aside">("all");
+  // Asked for by the palette or the shortcut; both are 0 again once the manuscript has taken it.
   const [openChapterTrashToken, setOpenChapterTrashToken] = useState(0);
-  // Asked for by the shortcut or the palette; 0 again once the manuscript has taken it.
+  const chapterTrashOpened = useCallback(() => setOpenChapterTrashToken(0), []);
   const [replaceRequest, setReplaceRequest] = useState(0);
   const openReplace = useCallback(() => setReplaceRequest((request) => request + 1), []);
   const replaceRequestTaken = useCallback(() => setReplaceRequest(0), []);
@@ -884,8 +885,10 @@ export function App() {
       const todayEntry = showsToday && (
         <StatusBarItem essential={dailyTarget !== undefined}>
           {dailyTarget === undefined
-            ? t("todayWords", { words: wordsToday.toLocaleString(locale) })
-            : t("todayWordsOfTarget", {
+            ? t(wordsToday === 1 ? "todayWordsOne" : "todayWords", {
+                words: wordsToday.toLocaleString(locale),
+              })
+            : t(dailyTarget === 1 ? "todayWordsOfOne" : "todayWordsOfTarget", {
                 words: wordsToday.toLocaleString(locale),
                 target: dailyTarget.toLocaleString(locale),
               })}
@@ -1419,6 +1422,7 @@ export function App() {
                   currentChapterId={currentChapterId}
                   onCurrentChapterId={setCurrentChapterId}
                   openChapterTrashToken={openChapterTrashToken}
+                  onChapterTrashOpened={chapterTrashOpened}
                   replaceRequest={replaceRequest}
                   onReplaceRequestTaken={replaceRequestTaken}
                   chapterFilter={chapterFilter}

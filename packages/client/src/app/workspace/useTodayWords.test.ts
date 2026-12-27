@@ -1,4 +1,4 @@
-import { cleanup, renderHook } from "@testing-library/react";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Manuscript } from "../../modules/manuscript";
 import { useTodayWords } from "./useTodayWords";
@@ -48,4 +48,32 @@ it("stays for the day once it was shown, in this world only", () => {
   expect(result.current).toMatchObject({ shown: true, words: 0 });
   rerender({ manuscript: book(), worldId: "b" });
   expect(result.current.shown).toBe(false);
+});
+
+it("keeps the share of the day when the book reaches its goal", () => {
+  const words = (count: number, written: number) =>
+    book({
+      chapters: [{ id: "c1", title: "", body: "wort ".repeat(count), note: "" }],
+      writingGoal: { wordTarget: 100, dueDate: "2026-03-30" },
+      writingDays: { "2026-03-29": written },
+    });
+  const { result, rerender } = open(words(60, 40));
+  expect(result.current).toMatchObject({ shown: true, words: 40, target: 40 });
+  rerender({ manuscript: words(120, 100), worldId: "a" });
+  expect(result.current).toMatchObject({ shown: true, words: 100, target: 40 });
+});
+
+it.each([
+  [undefined, false],
+  [500, true],
+])("begins the new day at midnight, with a goal of %s", (dailyWords, shown) => {
+  const { result } = open(
+    book({
+      writingDays: { "2026-03-29": 3 },
+      ...(dailyWords && { writingGoal: { dailyWords } }),
+    }),
+  );
+  expect(result.current).toMatchObject({ today: "2026-03-29", words: 3, shown: true });
+  act(() => vi.advanceTimersByTime(12 * 3_600_000));
+  expect(result.current).toMatchObject({ today: "2026-03-30", words: 0, shown });
 });

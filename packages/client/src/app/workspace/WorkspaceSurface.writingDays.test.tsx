@@ -3,12 +3,14 @@ import { Suspense, useEffect, useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import {
+  bookWordCount,
+  duePlan,
   loadTextWorkspace,
   type Manuscript,
   replaceEntityMentions,
 } from "../../modules/manuscript";
 import { createDefaultStoryboardState } from "../../modules/storyboard";
-import { calendarDay } from "../../shared/calendarDay";
+import { useToday } from "../../shared/hooks/useToday";
 import { editorViewOf } from "../../test/editorViewOf";
 import { useHistoryState } from "./useHistoryState";
 import { WorkspaceSurface } from "./WorkspaceSurface";
@@ -44,23 +46,38 @@ beforeAll(async () => {
   window.innerWidth = 1400;
   await loadTextWorkspace();
 });
-afterEach(cleanup);
+// 00:30 in Berlin, where it is Sunday already; in UTC it is still Saturday.
+const today = "2026-03-29";
+const zone = process.env.TZ;
+beforeEach(() => {
+  process.env.TZ = "Europe/Berlin";
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime("2026-03-28T23:30:00Z");
+});
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+  if (zone === undefined) delete process.env.TZ;
+  else process.env.TZ = zone;
+});
 
 let history: ReturnType<typeof useHistoryState<Manuscript>>;
 const taken = vi.fn();
 beforeEach(() => taken.mockReset());
 
-function Harness({ request = 0 }: { request?: number }) {
+function Harness({ request = 0, book = start }: { request?: number; book?: Manuscript }) {
+  const shownDay = useToday();
   const manuscriptHistory = useHistoryState<Manuscript>();
   const [chapter, setChapter] = useState("c1");
   const { load } = manuscriptHistory;
-  useEffect(() => load(start), [load]);
+  useEffect(() => load(book), [load, book]);
   useEffect(() => {
     history = manuscriptHistory;
   });
   if (!manuscriptHistory.value) return null;
   return (
     <I18nProvider>
+      <output aria-label="Tag">{shownDay}</output>
       <Suspense fallback={null}>
         <WorkspaceSurface
           worldId="welt"
@@ -112,7 +129,6 @@ const type = (text: Awaited<ReturnType<typeof textView>>, insert: string, from?:
     userEvent: "input.type",
   });
 
-const today = calendarDay(new Date());
 const days = () => history.value?.writingDays;
 const paste = (text: Awaited<ReturnType<typeof textView>>, insert: string) =>
   text.dispatch({
@@ -132,6 +148,47 @@ describe("what counts as written today", () => {
       text.dispatch({ changes: { from: 0, to: "Anna ging. ".length }, userEvent: "delete" }),
     );
     expect(days()).toEqual({ [today]: 5 });
+  });
+
+  it("shows the day it counts into, also when the computer slept over midnight", async () => {
+    render(<Harness />);
+    const text = await textView();
+    act(() => type(text, " Neu"));
+    vi.setSystemTime("2026-03-30T06:00:00Z");
+    expect(screen.getByLabelText("Tag")).toHaveTextContent(today);
+    act(() => type(text, " und mehr"));
+    expect(days()).toEqual({ [today]: 1, "2026-03-30": 2 });
+    expect(screen.getByLabelText("Tag")).toHaveTextContent("2026-03-30");
+  });
+
+  // Budget B1: a book of 500,000 words must not be counted again with every letter.
+  it("reads the text of one chapter for one key press", async () => {
+    const read = new Set<string>();
+    const book: Manuscript = {
+      chapters: Array.from({ length: 5 }, (_, at) => ({
+        id: `c${at + 1}`,
+        title: `Kapitel ${at + 1}`,
+        get body() {
+          read.add(this.id);
+          return "Anna ging.";
+        },
+        note: "",
+      })),
+      writingGoal: { wordTarget: 1000, dueDate: "2026-04-30" },
+    };
+    // What the status line shows with every change.
+    const count = () => {
+      const latest = history.value as Manuscript;
+      return [bookWordCount(latest), duePlan(latest, today)?.state];
+    };
+    render(<Harness book={book} />);
+    const text = await textView();
+    expect(count()).toEqual([10, "open"]);
+    expect([...read].sort()).toEqual(["c1", "c2", "c3", "c4", "c5"]);
+    read.clear();
+    act(() => type(text, " Neu"));
+    expect(count()).toEqual([11, "open"]);
+    expect([...read]).toEqual(["c1"]);
   });
 
   it("takes the count back with the words, and brings both again", async () => {

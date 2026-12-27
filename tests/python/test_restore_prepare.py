@@ -248,8 +248,16 @@ class WritingDaysTests(RestoreCase):
         self.bring_back(first)
         self.bring_back(second)
         self.assertEqual(self.text(), "zweite")
-        # The second of March comes from the first version: it was the present one by then.
-        self.assertEqual(self.days(), {"2026-03-01": 100, "2026-03-02": 10, "2026-03-03": 30})
+        # The second of March was written on after the first version.
+        self.assertEqual(self.days(), {"2026-03-01": 100, "2026-03-02": 20, "2026-03-03": 30})
+
+    def test_words_that_come_back_with_the_text_count_again(self):
+        self.write_days("mit 1200 Wörtern von heute", {"2026-03-01": 1200, "2026-03-02": -10})
+        entry = self.version()
+        # Then 5,000 words were deleted by mistake.
+        self.write_days("fast leer", {"2026-03-01": -3800, "2026-03-02": -40})
+        self.bring_back(entry)
+        self.assertEqual(self.days(), {"2026-03-01": 1200, "2026-03-02": -10})
 
     def test_a_sync_pull_takes_the_days_of_the_cloud(self):
         self.write_days("Wolke", {"2026-03-01": 5})

@@ -10,7 +10,7 @@ import {
   saveTextFile,
 } from "../../platform";
 import { currentViewportMode, shortcut } from "../../shared";
-import { calendarDay } from "../../shared/calendarDay";
+import { lookAtToday } from "../../shared/hooks/useToday";
 import { uid } from "../../shared/id";
 import { BookDocument } from "./BookDocument";
 import { BookLayoutInspector } from "./BookLayoutInspector";
@@ -85,6 +85,7 @@ export function TextWorkspace({
   textSearch,
   passage,
   openChapterTrashToken = 0,
+  onChapterTrashOpened,
   replaceRequest = 0,
   onReplaceRequestTaken,
   chapterFilter: controlledChapterFilter,
@@ -173,6 +174,10 @@ export function TextWorkspace({
     setSeenTrashToken(openChapterTrashToken);
     if (openChapterTrashToken > 0) setTrashOpen(true);
   }
+  // Given back: a manuscript that is shown again later must not open the trash once more.
+  useEffect(() => {
+    if (openChapterTrashToken) onChapterTrashOpened?.();
+  }, [openChapterTrashToken, onChapterTrashOpened]);
   // The undo notice goes once its chapter has left the trash (restored or emptied elsewhere).
   if (lastDeletedId && !manuscript.trash?.some((entry) => entry.chapter.id === lastDeletedId)) {
     setLastDeletedId("");
@@ -200,7 +205,7 @@ export function TextWorkspace({
   const patchCurrent = (patch: Partial<Chapter>, again = false) => {
     if (!current) return;
     const { id } = current;
-    const day = calendarDay(new Date());
+    const day = lookAtToday();
     update(
       (latest) => {
         const chapter = latest.chapters.find((candidate) => candidate.id === id);

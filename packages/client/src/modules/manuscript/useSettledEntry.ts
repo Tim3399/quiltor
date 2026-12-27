@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useState } from "react";
+import { type KeyboardEvent, useLayoutEffect, useState } from "react";
 import { useLatest } from "../../shared/hooks/useLatest";
 
 /**
@@ -22,13 +22,13 @@ export function useSettledEntry({
   if (field.saved !== saved) setField({ draft: saved, saved, refused: false });
 
   const settle = () => {
-    if (field.draft === saved) return;
     const entry = read(field.draft);
     setField({ draft: entry ?? field.draft, saved, refused: entry === null });
     if (entry !== null && entry !== saved) onSettle(entry);
   };
   const settleRef = useLatest(settle);
-  useEffect(() => () => settleRef.current(), []);
+  // Before the field leaves the page: `read` may still ask it what stands in it.
+  useLayoutEffect(() => () => settleRef.current(), []);
 
   return {
     draft: field.draft,
