@@ -51,7 +51,7 @@
     "check:platform": "node --test tools/quality/platform_boundaries.test.mjs && node tools/quality/check_platform_boundaries.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:tools": "node --test tools/audit/*.test.mjs tools/dev/*.test.mjs tools/documentation/*.test.mjs tests/world/*.test.mjs tools/quality/visual_baseline_reach.test.mjs tools/quality/scrollbar_ownership.test.mjs",
+    "test:tools": "node --test tools/audit/*.test.mjs tools/dev/*.test.mjs tools/documentation/*.test.mjs tools/release/*.test.mjs tests/world/*.test.mjs tools/quality/visual_baseline_reach.test.mjs tools/quality/scrollbar_ownership.test.mjs",
     "test:audit-rules": "playwright test --config playwright.audit.config.ts --project rules",
     "test:e2e": "playwright test && npm run test:design",
     "design:gallery": "vite --config vite.design.config.ts",
