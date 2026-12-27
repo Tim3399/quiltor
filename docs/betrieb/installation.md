@@ -348,7 +348,7 @@ Rest wiederherstellen (bei gestopptem Container).
 | `QUILTOR_MAX_PDF_RENDERS`             | Gleichzeitig erzeugte Buch-PDFs, je Konto höchstens eines; Standard `1` (ab 3.27)                                                                 |
 | `QUILTOR_MIN_FREE_BYTES`              | Freier Platz, unter dem nichts Neues angenommen wird, auch keine Karte und kein festgehaltener Stand (Speichern geht); Standard 512 MiB (ab 3.27) |
 | `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT` | Speicher aller Welten eines Kontos in Byte; Standard 2 GiB                                                                                        |
-| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Gleichzeitige Grammatikprüfungen je Konto; Standard `2`                                                                                           |
+| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Gleichzeitige Grammatikprüfungen je Konto; Standard `2`. Eine Stilprüfung zählt als eine Prüfung und schickt zwei Anfragen zugleich               |
 | `QUILTOR_GRAMMAR_MAX_PER_MINUTE`      | Grammatikprüfungen je Konto und Minute; Standard `30`                                                                                             |
 | `QUILTOR_MAX_HANDLER_THREADS`         | Anfrage-Threads des Web-Servers; Standard `128`                                                                                                   |
 | `QUILTOR_ASSISTANT_CLIENT_JOBS`       | Gleichzeitige Assistenten-Aufträge mit Browser-KI; Standard `8`, höchstens `16` sinnvoll                                                          |

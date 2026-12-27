@@ -62,7 +62,8 @@ GRAMMAR_SECTION_TIMEOUT = 20
 # a server gives up after 60 s by default; what is found by then has to be on its way.
 STYLE_RUN_LIMIT = 50
 # Two, unlike the grammar check (`_issues`): the author waits for this run, and it is asked for
-# once and not after every pause in typing.
+# once and not after every pause in typing. So a style run, which counts as one check against the
+# limit of an account, puts two requests at once on LanguageTool (F-199s2-3).
 STYLE_REQUESTS_AT_ONCE = 2
 
 _SENTENCE_END = re.compile(r"[.!?…][\"'»«“”)]*\s")
@@ -330,9 +331,11 @@ class LanguageToolManager:
             base += utf16_length(section)
         # What a request found or why it failed, by section; None from each thread that is through.
         answers: queue.SimpleQueue[tuple[int, list[dict] | Exception] | None] = queue.SimpleQueue()
+        # Set when the run is over, however it ends: the two threads send nothing more (F-199s2-1).
+        over = threading.Event()
 
         def ask() -> None:
-            while waiting and not stopped() and time.monotonic() < until:
+            while waiting and not over.is_set() and not stopped() and time.monotonic() < until:
                 try:
                     index, base, parameters = waiting.popleft()
                 except IndexError:
@@ -367,24 +370,32 @@ class LanguageToolManager:
         left = [len(requests)] * len(sections)
         issues: list[dict] = []
         answered = False
+        failed = 0
         asking = STYLE_REQUESTS_AT_ONCE
-        while asking:
-            try:
-                answer = answers.get(timeout=max(0, until - time.monotonic()))
-            except queue.Empty:
-                break
-            if answer is None:
-                asking -= 1
-                continue
-            index, found = answer
-            # What the other requests find is still worth its place.
-            if isinstance(found, GrammarUnavailable):
-                continue
-            if isinstance(found, Exception):
-                raise found
-            issues += found
-            answered = True
-            left[index] -= 1
+        try:
+            while asking:
+                try:
+                    answer = answers.get(timeout=max(0, until - time.monotonic()))
+                except queue.Empty:
+                    break
+                if answer is None:
+                    asking -= 1
+                    continue
+                index, found = answer
+                # What the other requests find is still worth its place.
+                if isinstance(found, GrammarUnavailable):
+                    failed += 1
+                    continue
+                if isinstance(found, Exception):
+                    raise found
+                issues += found
+                answered = True
+                left[index] -= 1
+        finally:
+            over.set()
+        if failed:
+            # Only the number: the exception text may echo the request (F-199s2-2).
+            _log.warning("%d of the style run's requests to LanguageTool got no answer", failed)
         if requests and not answered and not stopped():
             raise GrammarUnavailable()
         issues.sort(key=lambda issue: (issue["from"], issue["to"], issue["ruleId"]))
@@ -458,6 +469,8 @@ class LanguageToolManager:
         the rule as LanguageTool gives it."""
         matches = self._check_section(url, language, section, parameters, seconds)
         for index, match in enumerate(matches):
+            if not isinstance(match, dict):
+                raise GrammarUnavailable()
             start, length = int(match.get("offset", -1)), int(match.get("length", 0))
             # LanguageTool counts UTF-16 code units (Java chars), and so
             # does the client (JavaScript strings); Python str does not.
@@ -496,9 +509,10 @@ class LanguageToolManager:
         try:
             with urllib.request.urlopen(request, timeout=seconds) as response:
                 result = json.load(response)
-        except (OSError, ValueError) as exc:
+        except (OSError, ValueError, http.client.HTTPException) as exc:
             # OSError covers unreachable, HTTPError (4xx/5xx) and timeouts;
-            # ValueError a reply that is not JSON. The exception text may echo
+            # ValueError a reply that is not JSON, HTTPException one cut short
+            # (IncompleteRead) or with a broken status line. The exception text may echo
             # the request, so only the code leaves this method.
             raise GrammarUnavailable() from exc
         if not isinstance(result, dict):
