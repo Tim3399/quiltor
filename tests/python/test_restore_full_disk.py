@@ -139,6 +139,13 @@ class RestoreOnAFullDiskTests(unittest.TestCase):
                 inner = f'mount -t tmpfs -o size={SIZE_MB}m none "$1" && exec "$2" "$3" "$1"'
                 done = subprocess.run(
                     [unshare, "-rm", "sh", "-c", inner, "sh", folder, sys.executable, __file__],
+                    # As a script the file has only its own folder on the path.
+                    env={
+                        **os.environ,
+                        "PYTHONPATH": os.pathsep.join(
+                            [str(ROOT), *filter(None, [os.environ.get("PYTHONPATH")])]
+                        ),
+                    },
                     capture_output=True,
                     text=True,
                     timeout=300,
