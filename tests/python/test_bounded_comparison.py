@@ -98,9 +98,9 @@ class ComparisonWork(unittest.TestCase):
     def test_all_files_of_a_comparison_share_one_limit(self) -> None:
         with patch.object(comparison, "WORD_CHARACTERS", 10):
             words = WordComparison()
-            words("abc", "abd")
+            words("abc", "abx")
             with self.assertRaises(TooMuchWork):
-                words("abc", "abd")
+                words("abc", "abx")
 
     def test_the_opcodes_turn_the_old_text_into_the_new_one(self) -> None:
         pick = random.Random(7)

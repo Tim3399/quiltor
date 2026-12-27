@@ -27,7 +27,7 @@ class DocumentedProfileTests(unittest.TestCase):
         self.assertTrue(english.startswith("abi <abi/4.0>,\n"))
         self.assertTrue(english.endswith("\n}\n"))
         self.assertIn("\n  userns,\n", english)
-        self.assertIn(" /home/writer/.cache/ms-playwright/", proof.for_user(english, "writer"))
+        self.assertIn(" /home/<name>/.cache/ms-playwright/", proof.for_user(english, "<name>"))
 
     def test_a_guide_without_the_profile_is_refused(self):
         with self.assertRaisesRegex(proof.ProfileError, "holds 0"):
