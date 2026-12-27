@@ -1583,26 +1583,13 @@ def _complete_once(
         and not parsed["citations"]
         and not satisfied_kinds
         and any(chunk.kind in {"chapter", "chapter-note"} for chunk in context)
-        and not PROSE_REQUEST.search(question)
     ):
         parsed["message"] = (
             str(parsed.get("message", "")).rstrip()
             + "\n\nHinweis: Diese manuskriptbezogene Aussage ist ohne gültige Quellenangabe unbelegt."
         )
         parsed["messageNoteKey"] = "unsourcedManuscriptNote"
-    if contract["audit"]:
-        audit = validate_world(figures)
-        parsed.update(audit_reply(audit, contract))
-        parsed["proposals"] = []
-        parsed["citations"] = [chunk.id for chunk in context if chunk.kind == "relationship"][:12]
-        parsed["sources"] = [known[source] for source in parsed["citations"] if source in known]
-        verification = {
-            "complete": True,
-            "missing": [],
-            "issues": audit["issues"],
-            "inspected": audit["inspected"],
-        }
-    elif not verification["complete"]:
+    if not verification["complete"]:
         parsed["message"] = (
             "Ich konnte die Aufgabe noch nicht vollständig als sicheren Vorschlag vorbereiten. Es fehlen: "
             + ", ".join(verification["missing"])
