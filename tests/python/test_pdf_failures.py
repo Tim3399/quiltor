@@ -235,7 +235,7 @@ class SandboxSwitchTests(unittest.TestCase):
 
                 chromium = SimpleNamespace(launch=launch)
                 playwright = ModuleType("playwright.sync_api")
-                playwright.sync_playwright = lambda engine=chromium: nullcontext(  # type: ignore[attr-defined]
+                playwright.sync_playwright = lambda engine=chromium: nullcontext(  # pyright: ignore[reportAttributeAccessIssue]
                     SimpleNamespace(chromium=engine)
                 )
                 modules = {"playwright": ModuleType("playwright"), playwright.__name__: playwright}

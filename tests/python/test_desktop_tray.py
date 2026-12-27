@@ -23,7 +23,7 @@ class PystrayWithoutAppIndicator:
         self.asked = 0
 
     def find_spec(self, name: str, _path: object, _target: object = None) -> ModuleSpec | None:
-        return ModuleSpec(name, self) if name == "pystray" else None  # type: ignore[arg-type]
+        return ModuleSpec(name, self) if name == "pystray" else None  # pyright: ignore[reportArgumentType]
 
     def create_module(self, _spec: ModuleSpec) -> None:
         return None
