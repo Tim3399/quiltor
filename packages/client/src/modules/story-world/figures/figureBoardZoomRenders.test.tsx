@@ -312,13 +312,17 @@ describe("what a zoom step renders on the figure board", () => {
 describe("what a choice on the figure board renders (F-393s6-1)", () => {
   it("draws no edge for a figure, and for a relationship only the one", () => {
     const { board, drawnBy, ringed } = openBoard();
+    // The labels are placed again for a new list of edges only.
+    const { edges } = board.controller;
 
     expect(drawnBy(() => board.chooseFigure("n1"))).toEqual([]);
     expect(ringed()).toEqual(["n1"]);
+    expect(board.controller.edges).toBe(edges);
     expect(drawnBy(() => board.chooseFigure(null))).toEqual([]);
 
     expect(drawnBy(() => board.chooseEdge("e1"))).toEqual(["e1"]);
     expect(drawnBy(() => board.chooseEdge("e2")).sort()).toEqual(["e1", "e2"]);
+    expect(board.controller.edges).toBe(edges);
     expect(drawnBy(() => board.chooseEdge(null))).toEqual(["e2"]);
   });
 });

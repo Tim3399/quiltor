@@ -8,6 +8,7 @@ import {
   belongsOnFigureBoard,
   combineFigureFlowEdges,
   createFigureFlowNodes,
+  createJourneyFlowEdges,
   createRelationshipFlowEdges,
 } from "./figureCanvasModel";
 
@@ -90,6 +91,21 @@ describe("figure canvas model", () => {
     expect(relationships[0].selected).toBe(false);
     expect(combineFigureFlowEdges(relationships, [], false)).toEqual([]);
     expect(combineFigureFlowEdges(relationships, [], true)).toHaveLength(3);
+  });
+
+  it("gives one empty list for every figure without a journey (F-393s6-1)", () => {
+    const journeyOf = (selected: FigureState["nodes"][number]) =>
+      createJourneyFlowEdges({
+        state,
+        selected,
+        timeline: [],
+        presence: [],
+        activeMomentId: null,
+        journeyOverlayOpen: true,
+        t,
+      });
+    expect(journeyOf(state.nodes[0])).toEqual([]);
+    expect(journeyOf(state.nodes[1])).toBe(journeyOf(state.nodes[0]));
   });
 
   it("reads legacy gold style as color only until an explicit color is stored", () => {
