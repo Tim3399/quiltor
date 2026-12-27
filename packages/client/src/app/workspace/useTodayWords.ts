@@ -10,7 +10,8 @@ export function useTodayWords(manuscript: Manuscript | null | undefined, worldId
   const target =
     manuscript?.writingGoal?.dailyWords ??
     (due?.state === "open" || due?.state === "reached" ? due.share : undefined);
-  const written = manuscript?.writingDays?.[today] !== undefined;
+  // A day at 0 has been written on, but no word came or went: nothing to say yet.
+  const written = Boolean(manuscript?.writingDays?.[today]);
   // Once shown it stays for the day, at 0 too: an undo must not make the line jump.
   const [shownFor, setShownFor] = useState("");
   const thisDay = `${worldId} ${today}`;

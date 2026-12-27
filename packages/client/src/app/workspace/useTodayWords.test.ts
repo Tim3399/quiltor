@@ -24,6 +24,16 @@ it("shows nothing new without a goal and without a word", () => {
   expect(open(book({ writingGoal: { wordTarget: 9 } })).result.current.shown).toBe(false);
 });
 
+it("shows nothing for a day on which only a typo was mended", () => {
+  const { result, rerender } = open(book({ writingDays: { "2026-03-29": 0 } }));
+  expect(result.current.shown).toBe(false);
+  // Cut more than written, as before the garden.
+  rerender({ manuscript: book({ writingDays: { "2026-03-29": -4 } }), worldId: "a" });
+  expect(result.current).toMatchObject({ shown: true, words: 0 });
+  rerender({ manuscript: book({ writingDays: { "2026-03-29": 0 } }), worldId: "a" });
+  expect(result.current.shown).toBe(true);
+});
+
 it("shows the goal of the day before the first word", () => {
   const { result } = open(book({ writingGoal: { dailyWords: 500 } }));
   expect(result.current).toMatchObject({ shown: true, words: 0, target: 500 });

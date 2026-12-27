@@ -1,11 +1,14 @@
 import { MAX_WRITING_DAYS } from "../../platform";
 import type { Manuscript } from "./model";
 
+/** All the garden is made of. */
+export type WritingRecord = Pick<Manuscript, "writingDays" | "writingGarden">;
+
 /** Words a day needs to count until the author sets a minimum. */
 export const DEFAULT_GARDEN_MINIMUM = 100;
 
 /** The words a day needs to count (T-489): the minimum that held on that very day. */
-export function minimumOn(manuscript: Manuscript, day: string): number {
+export function minimumOn(manuscript: WritingRecord, day: string): number {
   const holds = manuscript.writingGarden?.minimums?.filter(({ from }) => from <= day).at(-1);
   return holds?.words ?? DEFAULT_GARDEN_MINIMUM;
 }
@@ -16,7 +19,7 @@ export function minimumOn(manuscript: Manuscript, day: string): number {
  * The server counts the same way when a version comes back (`counted_days`);
  * contracts/fixtures/writing-garden.v1.json holds both.
  */
-export function countedDays(manuscript: Manuscript): Set<string> {
+export function countedDays(manuscript: WritingRecord): Set<string> {
   const { writingDays = {}, writingGarden } = manuscript;
   const minimums = writingGarden?.minimums ?? [];
   const counted = new Set(writingGarden?.keptDays);

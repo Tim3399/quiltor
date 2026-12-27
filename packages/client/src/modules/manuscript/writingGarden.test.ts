@@ -65,6 +65,15 @@ describe("a day that has counted stays", () => {
   });
 });
 
+describe("the kept days", () => {
+  it("are at most 4,000, and the oldest goes first", () => {
+    const keptDays = Array.from({ length: 4_000 }, (_, at) => dayAfter("2010-01-01", at));
+    const next = write(book({ [TODAY]: 100 }, { keptDays }), -50).writingGarden?.keptDays;
+    // Both validators refuse one more, and the manuscript could not be saved.
+    expect(next).toEqual([...keptDays.slice(1), TODAY]);
+  });
+});
+
 describe("the minimum", () => {
   it("is 100 until the author sets another", () => {
     expect(gardenMinimum(book({}))).toBe(100);

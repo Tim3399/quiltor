@@ -45,7 +45,8 @@ def _kept(garden: JsonObject) -> set[str]:
 def counted_days(days: object, garden: object) -> set[str]:
     """The days the garden has grown on: at the minimum of their own day, or kept (T-489).
 
-    `writingGarden.ts` counts the same way; contracts/fixtures/writing-garden.v1.json holds both.
+    `countedDays` in `gardenDays.ts` counts the same way; contracts/fixtures/writing-garden.v1.json
+    holds both.
     """
     written = as_object(days)
     valid = _garden(garden) or {}
