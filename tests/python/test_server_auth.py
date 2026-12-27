@@ -1427,7 +1427,7 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
             )
             for route, body in (
                 (f"/api/place-maps?world={world_id}", {"data": "aGFsbG8="}),
-                (f"/api/backup?world={world_id}", {"message": "Stand"}),
+                (f"/api/backup?world={world_id}", {"worldId": world_id, "message": "Stand"}),
             ):
                 status, _, refused, _ = self._request("POST", route, body=body, cookies=cookies)
                 self.assertEqual(
