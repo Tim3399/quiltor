@@ -75,6 +75,9 @@ extend-ignore-re = [
   # The German words the interface check looks for in the client (tools/quality/german_literals.mjs).
   '"(?:aus|mit|Anfang|Figuren|Notizen|Stimme|Welten)\|[^"]*"',
 
+  # The German words that open a sentence, for the readability value (manuscript/readability.ts).
+  '\(\?:Der\|Die\|Das\|[^)]*\)',
+
   # The German half of the bilingual SECURITY.md, up to its English heading.
   "(?s)\n## Deutsch\n.*?\n## English\n",
   # Commit hashes quoted in documents ("13dbe50" reads as "dbe").

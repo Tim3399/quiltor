@@ -63,13 +63,13 @@ async function openStyle(page: Page) {
   await page.getByRole("tab", { name: "Stil", exact: true }).click();
 }
 
-async function world(page: Page) {
+async function world(page: Page, text = body) {
   await seedManuscriptWorld(page, `Stil ${crypto.randomUUID()}`, {
-    chapters: [{ id: "c1", title: "Ankunft", note: "", body }],
+    chapters: [{ id: "c1", title: "Ankunft", note: "", body: text }],
     // Every rule is on; filler words and passive are off at first.
     styleGroupsOff: [],
   });
-  await expect(chapterText(page)).toHaveText(body);
+  await expect(chapterText(page).locator(".cm-line").first()).toHaveText(text.split("\n")[0]);
 }
 
 test("a style run lists its findings by category and leads to the place", async ({
@@ -265,4 +265,101 @@ test("on a phone a marked sentence can be revised", async ({ page }) => {
   await expect(chapterText(page)).toBeFocused();
   await passive.click();
   await expect(styleTab).toBeHidden();
+});
+
+// One paragraph of each step, and one too short to say anything about.
+const steps = [
+  "Der alte Hund läuft heute sehr langsam durch den Wald.",
+  "Am Abend wartete die Fährfrau wieder am Ufer, obwohl niemand mehr über den dunklen Fluss hinüberfahren wollte.",
+  "Die Verwaltungsangestellten überprüfen regelmäßig sämtliche Genehmigungsunterlagen hinsichtlich ihrer Vollständigkeit und Ordnungsmäßigkeit.",
+  "Sie ging.",
+].join("\n");
+
+/** The bars as the page paints them. */
+const barLooks = (page: Page) =>
+  chapterText(page)
+    .locator(".readability-bar")
+    .evaluateAll((bars) =>
+      bars.map((bar) => {
+        bar.scrollIntoView({ block: "center" });
+        const look = getComputedStyle(bar);
+        const box = bar.getBoundingClientRect();
+        const line = Number.parseFloat(look.borderInlineStartWidth);
+        const text = document.createRange();
+        text.selectNodeContents(bar.parentElement as Element);
+        text.setStartAfter(bar);
+        return {
+          label: bar.getAttribute("title"),
+          form: look.borderInlineStartStyle,
+          coloured: look.borderInlineStartColor !== "rgba(0, 0, 0, 0)",
+          // The page shows the bar itself at both edges of its line. A box that an ancestor clips
+          // away has a place too, but nothing is hit there.
+          seen: [0.5, line - 0.5].every(
+            (x) => document.elementFromPoint(box.left + x, box.top + box.height / 2) === bar,
+          ),
+          besideTheText: box.left + line < text.getBoundingClientRect().left,
+        };
+      }),
+    );
+
+for (const colorScheme of ["light", "dark"] as const)
+  for (const forcedColors of ["none", "active"] as const)
+    test(`the readability bars are seen on every size, ${colorScheme}, forced colours ${forcedColors}`, async ({
+      page,
+    }, testInfo) => {
+      await page.emulateMedia({ colorScheme, forcedColors });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await world(page, steps);
+      const bars = chapterText(page).locator(".readability-bar");
+      await expect(bars).toHaveCount(0);
+      await openStyle(page);
+      for (const width of [1440, 900, 390, 320]) {
+        await page.setViewportSize({ width, height: width < 720 ? 844 : 900 });
+        // The sheet of a small screen lies over the text; closed, "Stil" is still what was chosen.
+        if (width === 390) await page.keyboard.press("Escape");
+        // Of two open panels the middle size keeps one, the chapters.
+        if (width === 900) await page.getByRole("button", { name: "Details", exact: true }).click();
+        await expect(bars).toHaveCount(3);
+        const painted = { coloured: true, seen: true, besideTheText: true };
+        await expect(async () =>
+          expect(await barLooks(page), `${width} px`).toEqual([
+            { label: "Lesbarkeit: leicht zu lesen", form: "solid", ...painted },
+            { label: "Lesbarkeit: mittelschwer zu lesen", form: "dotted", ...painted },
+            { label: "Lesbarkeit: schwer zu lesen", form: "double", ...painted },
+          ]),
+        ).toPass({ timeout: 5_000 });
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+        ).toBeLessThanOrEqual(0);
+        await testInfo.attach(`bars-${colorScheme}-${forcedColors}-${width}`, {
+          body: await page.screenshot(),
+          contentType: "image/png",
+        });
+      }
+    });
+
+test("the readability bars follow the text while it is typed, and back", async ({ page }) => {
+  await world(page, steps);
+  await openStyle(page);
+  const bars = chapterText(page).locator(".readability-bar");
+  await expect(bars).toHaveCount(3);
+  await chapterText(page).locator(".cm-line").last().click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(" Er ging und sie kam und er blieb noch da.");
+  await expect(bars).toHaveCount(4);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(bars).toHaveCount(3);
+});
+
+test("a phone says in the style tab what the three lines mean", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await world(page, steps);
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await openStyle(page);
+  for (const step of ["leicht zu lesen", "mittelschwer zu lesen", "schwer zu lesen"]) {
+    const meaning = page.getByRole("listitem").filter({ hasText: new RegExp(`^${step}$`) });
+    await meaning.scrollIntoViewIfNeeded();
+    await expect(meaning).toBeInViewport({ ratio: 1 });
+    expect((await meaning.locator(".readability-form").boundingBox())?.height).toBeGreaterThan(8);
+  }
 });

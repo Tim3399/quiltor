@@ -234,6 +234,8 @@ export function TextWorkspace({
   // lose what the author typed without a word (T-180).
   const updateCurrent = (patch: Partial<Chapter>, again = false) =>
     !history.open && patchCurrent(patch, again);
+  const writingAidShown =
+    !focus && inspectorRegister === "writingAid" && (viewportMode === "compact" || inspectorOpen);
   const writing = useWritingAssistance({
     selectionKey: currentId,
     current,
@@ -250,8 +252,7 @@ export function TextWorkspace({
     coversText: viewportMode === "compact",
     // On a small screen the sheet may be closed with the marks standing; "Kapitel" takes them
     // away there too, or a tapped finding would not be what the sheet opens with.
-    writingAidShown:
-      !focus && inspectorRegister === "writingAid" && (viewportMode === "compact" || inspectorOpen),
+    writingAidShown,
     onError: setExportError,
   });
   const search = useManuscriptSearch({
@@ -729,6 +730,7 @@ ${markdownBody(current.body, current.marks)}
                 figures={figures}
                 vocabulary={writing.vocabulary}
                 issues={writing.markedIssues}
+                readabilityShown={writingAidShown && writing.activeMode === "style"}
                 held={
                   writing.heldSelection
                     ? { from: writing.heldSelection.from, to: writing.heldSelection.to }

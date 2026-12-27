@@ -7,6 +7,7 @@ import type { TimelineMoment, TimeSystem } from "../story-world";
 import type { ChapterActionsMenuProps } from "./ChapterActionsMenu";
 import { ChapterStoryTimeFields } from "./ChapterStoryTimeFields";
 import type { Chapter } from "./model";
+import { chapterReadability, READABILITY_WORDS } from "./readability";
 import { WordGoal } from "./WordGoal";
 import { chapterWords, standardPages } from "./wordCount";
 import "./ChapterInspector.css";
@@ -38,6 +39,7 @@ export function ChapterInspector({
 }: ChapterInspectorProps) {
   const { t, locale } = useI18n();
   const words = chapterWords(current);
+  const read = chapterReadability(current.body);
 
   return (
     <SidePanelBody className="chapter-inspector">
@@ -54,7 +56,16 @@ export function ChapterInspector({
           <dt>{t("standardPages")}</dt>
           <dd>{standardPages(words, locale)}</dd>
         </div>
+        {read && (
+          <div>
+            <dt>{t("readability")}</dt>
+            <dd>
+              {read.value} · {t(READABILITY_WORDS[read.step])}
+            </dd>
+          </div>
+        )}
       </dl>
+      {read && <p className="chapter-inspector__explained">{t("readabilityExplained")}</p>}
 
       <WordGoal
         key={`${current.id}-goal`}
