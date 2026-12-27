@@ -10,6 +10,7 @@ import {
   saveTextFile,
 } from "../../platform";
 import { currentViewportMode, shortcut } from "../../shared";
+import { useLatest } from "../../shared/hooks/useLatest";
 import { lookAtToday } from "../../shared/hooks/useToday";
 import { uid } from "../../shared/id";
 import { BookDocument } from "./BookDocument";
@@ -271,16 +272,19 @@ export function TextWorkspace({
   // The bar stands in the editor: not in the print preview, not beside an old version, and not
   // without a chapter.
   const canReplace = documentsReady && !preview && !history.open && Boolean(current);
-  const openReplace = () => canReplace && search.openReplace(writing.liveSelection?.text);
-  // A request of the application, taken during render like the trash token, and then given back:
-  // the next mount of the workspace must not take it again.
-  const [seenReplaceRequest, setSeenReplaceRequest] = useState(0);
-  if (seenReplaceRequest !== replaceRequest) {
-    setSeenReplaceRequest(replaceRequest);
-    if (replaceRequest) openReplace();
-  }
+  const openReplace = () => {
+    if (canReplace) search.openReplace(writing.editor.current?.selectedText());
+  };
+  // A request of the application, taken once and then given back: the next mount of the workspace
+  // must not take it again. In an effect, because the editor is asked for its selection.
+  const openReplaceRef = useLatest(openReplace);
+  const seenReplaceRequest = useRef(0);
   useEffect(() => {
-    if (replaceRequest) onReplaceRequestTaken?.();
+    if (seenReplaceRequest.current === replaceRequest) return;
+    seenReplaceRequest.current = replaceRequest;
+    if (!replaceRequest) return;
+    openReplaceRef.current();
+    onReplaceRequestTaken?.();
   }, [replaceRequest, onReplaceRequestTaken]);
   if (search.replacing && history.open) search.reset();
   /** The new words, while the dialog with the hits of all chapters is open. */
@@ -685,6 +689,7 @@ ${markdownBody(current.body, current.marks)}
         onPreview={setPrintPreview}
         onInsertSceneBreak={() => writing.insert("\n\n⁂\n\n")}
         onOpenWritingGoals={onOpenWritingGoals}
+        canReplace={canReplace}
         onOpenReplace={openReplace}
       />
       <WorkspaceLayout

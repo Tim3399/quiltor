@@ -1,16 +1,17 @@
 import { Dialog } from "../../design";
 import { useI18n } from "../../i18n";
+import { MAX_BOOK_WORDS, MAX_DAILY_WORDS } from "../../platform";
 import { DueDateField } from "./DueDateField";
 import { duePlan } from "./dueDate";
 import type { Manuscript } from "./model";
 import { WordGoal } from "./WordGoal";
 import { wordsWrittenOn } from "./writingDays";
-import { bookWordCount, MAX_BOOK_WORDS, MAX_DAILY_WORDS, withWritingGoal } from "./writingGoals";
+import { bookWordCount, withWritingGoal } from "./writingGoals";
 import "./WritingGoalsDialog.css";
 
 /**
  * The goals of the whole book (T-204). They are set rarely and belong to no chapter, so they
- * have a dialog. Like everything in the manuscript they are kept as they are typed.
+ * have a dialog. Each is taken over when its field is left, with Enter, or when the dialog goes.
  */
 export function WritingGoalsDialog({
   manuscript,

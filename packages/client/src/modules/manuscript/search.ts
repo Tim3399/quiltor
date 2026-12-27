@@ -35,7 +35,10 @@ export interface TextSearchOptions {
 
 export const hasOuterBlank = (query: string) => query !== query.trim();
 
-/** Literal ranges in document coordinates, case-insensitive unless asked otherwise. */
+/**
+ * Literal ranges in document coordinates, case-insensitive unless asked otherwise. An umlaut is
+ * found in either spelling, by every search alike.
+ */
 export function textSearchRanges(
   value: string,
   query: string,
@@ -44,10 +47,7 @@ export function textSearchRanges(
   const needle = exact ? query : query.trim();
   if (!needle) return [];
   const words = wholeWord && !hasOuterBlank(needle);
-  const expression = new RegExp(
-    exact ? eitherSpelling(needle) : escapedExpression(needle),
-    matchCase ? "gu" : "giu",
-  );
+  const expression = new RegExp(eitherSpelling(needle), matchCase ? "gu" : "giu");
   const ranges: Array<{ from: number; to: number }> = [];
   for (let match = expression.exec(value); match; match = expression.exec(value)) {
     const from = match.index;
@@ -64,6 +64,8 @@ export function manuscriptSearchMatches(
   query: string,
   options?: TextSearchOptions,
 ) {
+  // Asked with every key press, also while nothing is searched for: no chapter is read then.
+  if (!query) return [];
   return chapters.flatMap<ManuscriptSearchMatch>((chapter) =>
     textSearchRanges(chapter.body, query, options).map((range) => ({
       chapterId: chapter.id,

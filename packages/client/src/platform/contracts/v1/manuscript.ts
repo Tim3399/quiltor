@@ -274,8 +274,13 @@ function cloneImportSource(
 }
 
 // As in domain/story_world/validation.py.
-const MAX_WRITING_DAYS = 4_000;
-const MAX_DAY_WORDS = 10_000_000;
+export const MAX_CHAPTER_WORDS = 1_000_000;
+export const MAX_BOOK_WORDS = 10_000_000;
+export const MAX_DAILY_WORDS = 100_000;
+/** Eleven years. */
+export const MAX_WRITING_DAYS = 4_000;
+/** Added or removed on one day. */
+export const MAX_DAY_WORDS = 10_000_000;
 
 const wordsUpTo = (max: number) => (value: unknown, path: string) =>
   wireInteger(value, path, { min: 1, max });
@@ -285,8 +290,8 @@ function validateWritingGoals(payload: Record<string, unknown>, path: string): v
   if (payload.writingGoal !== undefined) {
     const goalPath = `${path}.writingGoal`;
     const goal = wireRecord(payload.writingGoal, goalPath);
-    optional(goal, "wordTarget", wordsUpTo(10_000_000), goalPath);
-    optional(goal, "dailyWords", wordsUpTo(100_000), goalPath);
+    optional(goal, "wordTarget", wordsUpTo(MAX_BOOK_WORDS), goalPath);
+    optional(goal, "dailyWords", wordsUpTo(MAX_DAILY_WORDS), goalPath);
     optional(goal, "dueDate", wireCalendarDate, goalPath);
   }
   if (payload.writingDays !== undefined) {
@@ -317,7 +322,7 @@ function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV
     if (chapterIds.has(id)) throw new WireContractError(`${chapterPath}.id`);
     chapterIds.add(id);
     optional(chapter, "inBook", wireBoolean, chapterPath);
-    optional(chapter, "wordTarget", wordsUpTo(1_000_000), chapterPath);
+    optional(chapter, "wordTarget", wordsUpTo(MAX_CHAPTER_WORDS), chapterPath);
     optional(
       chapter,
       "title",

@@ -85,7 +85,7 @@ test("Search and replace by keyboard alone, and the server takes the result", as
   await expect(
     bar(page).getByRole("button", { name: "Alle im Kapitel ersetzen (0)" }),
   ).toBeDisabled();
-  await expect(bar(page).locator(":focus")).toHaveCount(1);
+  await expect(searchField(page)).toBeFocused();
   await expect(text(page)).toHaveText("Kern ging. Lau und  Tor kamen.");
   await searchField(page).fill("  ");
   await replaceField(page).fill(" ");
@@ -207,12 +207,8 @@ test("Every button of the bar can be reached in a window of 320 x 256", async ({
 
 test("The hit is seen between the bar and the keyboard of a phone", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "compact", "Only a phone has such a keyboard.");
-  // A keyboard covers the page and leaves its size alone; only the visual viewport shrinks.
-  const keyboard = 336;
-  await page.addInitScript((height) => {
-    const viewport = window.visualViewport as VisualViewport;
-    Object.defineProperty(viewport, "height", { get: () => window.innerHeight - height });
-  }, keyboard);
+  // So high that a line in the center of the editor lies behind it.
+  const keyboard = 400;
   const lines = Array.from({ length: 60 }, (_, at) =>
     at === 40 ? "Hier steht das Tor." : `Zeile ${at}.`,
   );
@@ -221,6 +217,14 @@ test("The hit is seen between the bar and the keyboard of a phone", async ({ pag
   });
   await text(page).click();
   await pressReplace(page);
+  await expect(searchField(page)).toBeFocused();
+  // It comes up once the field has the focus. It covers the page and leaves its size alone; only
+  // the visual viewport shrinks.
+  await page.evaluate((height) => {
+    const viewport = window.visualViewport as VisualViewport;
+    Object.defineProperty(viewport, "height", { get: () => window.innerHeight - height });
+    viewport.dispatchEvent(new Event("resize"));
+  }, keyboard);
   await searchField(page).fill("Tor");
   await searchField(page).press("Enter");
   const hit = page.locator(".text-search-match").first();

@@ -115,7 +115,9 @@ describe("the replace in the whole book", () => {
       "Anna am Tor → Tür.",
       "Noch ein Tor → Tür.",
     ]);
-    expect(dialog().getByRole("heading", { name: "Skizze · Zurückgestellt" })).toBeVisible();
+    expect(dialog().getByRole("heading", { name: /^Skizze/ })).toHaveTextContent(
+      "Skizze · Zurückgestellt",
+    );
     expect(dialog().getByRole("heading", { name: "Prolog" })).toBeVisible();
     expect(dialog().getByText(/Kapiteltitel, Notizen und der Papierkorb/)).toBeVisible();
     expect(dialog().getByText("Treffer: 4 · Kapitel: 3 · ausgewählt: 4")).toBeVisible();
@@ -139,6 +141,17 @@ describe("the replace in the whole book", () => {
     expect(text.state.doc.toString()).toBe(DONE[0]);
     expect(text.hasFocus).toBe(true);
     expect(screen.getByText("4 ersetzt.")).toBeInTheDocument();
+    act(() => history.undo());
+    expect(bodies()).toEqual(START);
+  });
+
+  it("deletes the words in all chapters, and one undo brings them back", async () => {
+    await openDialog(" Tor", "");
+    expect(dialog().getByText(/wird gelöscht\./)).toHaveTextContent("„ Tor“ wird gelöscht.");
+    expect(document.querySelector("ins")).toBeNull();
+    fireEvent.click(confirm());
+    await closed();
+    expect(bodies()).toEqual(["Tor und.", "Anna am.", "Noch ein."]);
     act(() => history.undo());
     expect(bodies()).toEqual(START);
   });
