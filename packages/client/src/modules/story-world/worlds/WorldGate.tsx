@@ -1,14 +1,4 @@
-import {
-  BookOpen,
-  ChevronRight,
-  CircleHelp,
-  FileText,
-  Plus,
-  RotateCcw,
-  Trash2,
-  Upload,
-  X,
-} from "lucide-react";
+import { BookOpen, ChevronRight, CircleHelp, Plus, Trash2, Upload } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { BrandMark } from "../../../config/BrandMark";
 import { PRODUCT_NAME } from "../../../config/branding";
@@ -16,7 +6,6 @@ import {
   Alert,
   Button,
   ConfirmDialog,
-  Dialog,
   DropdownMenu,
   IconButton,
   IRREVERSIBLE_HOLD_MS,
@@ -24,7 +13,6 @@ import {
   ScrollArea,
   SegmentedControl,
   SelectionCard,
-  Sheet,
   TextField,
 } from "../../../design";
 import { availableLocales, useI18n } from "../../../i18n";
@@ -33,6 +21,12 @@ import { ManuscriptImportDialog } from "../../manuscript-import";
 import { ProjectImportDialog } from "../../project-transfer";
 import type { WorldInfo } from "../model";
 import { type DamagedWorldActions, DamagedWorldEntry } from "./DamagedWorldEntry";
+import {
+  ImportChoiceDialog,
+  type TrashedWorld,
+  WorldCreateSheet,
+  WorldTrashSheet,
+} from "./WorldGateSheets";
 import "./WorldGate.css";
 
 export function WorldGate({
@@ -62,7 +56,7 @@ export function WorldGate({
   onOpenExample?: (lang: string) => Promise<void>;
   onCreate: (title: string, backupUrl: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
-  trash?: (WorldInfo & { deletedAt: string })[] | null;
+  trash?: TrashedWorld[] | null;
   trashError?: string;
   onLoadTrash?: () => Promise<void>;
   /** Resolves with `purgeInterrupted` when the restore took a begun permanent removal back. */
@@ -355,100 +349,32 @@ export function WorldGate({
         </div>
       </section>
       {createOpen && (
-        <Sheet open label={t("newWorld")} onClose={() => setCreateOpen(false)}>
-          <form
-            className="world-create-sheet"
-            onSubmit={(event) => {
-              event.preventDefault();
-              if (title.trim())
-                void run(async () => {
-                  await onCreate(title.trim(), syncAvailable ? backupUrl.trim() : "");
-                  setCreateOpen(false);
-                });
-            }}
-          >
-            <header className="world-create-header">
-              <h2>{t("newWorld")}</h2>
-              <IconButton
-                label={t("close")}
-                icon={<X />}
-                size="regular"
-                onClick={() => setCreateOpen(false)}
-              />
-            </header>
-            <p>{t("newWorldIntro")}</p>
-            <TextField
-              id="world-title"
-              data-autofocus
-              label={t("worldTitle")}
-              value={title}
-              maxLength={100}
-              onChange={(event) => setTitle(event.target.value)}
-              placeholder={t("worldExample")}
-            />
-            {syncAvailable && (
-              <TextField
-                id="world-backup-endpoint"
-                label={t("backupEndpoint")}
-                value={backupUrl}
-                onChange={(event) => setBackupUrl(event.target.value)}
-                placeholder={t("backupExample")}
-                hint={t("backupRecommended")}
-              />
-            )}
-            <div className="world-create-actions">
-              <Button
-                type="submit"
-                appearance="primary"
-                icon={<Plus />}
-                loading={busy}
-                loadingLabel={t("createWorld")}
-                disabled={!title.trim()}
-              >
-                {t("createWorld")}
-              </Button>
-            </div>
-          </form>
-        </Sheet>
+        <WorldCreateSheet
+          title={title}
+          onTitle={setTitle}
+          backupUrl={syncAvailable ? { value: backupUrl, onChange: setBackupUrl } : undefined}
+          busy={busy}
+          onCreate={() =>
+            void run(async () => {
+              await onCreate(title.trim(), syncAvailable ? backupUrl.trim() : "");
+              setCreateOpen(false);
+            })
+          }
+          onClose={() => setCreateOpen(false)}
+        />
       )}
       {importChoiceOpen && onProjectImported && (
-        <Dialog
-          open
-          title={t("importChoiceTitle")}
-          closeLabel={t("closeDialog")}
+        <ImportChoiceDialog
+          onManuscript={() => {
+            setImportChoiceOpen(false);
+            setManuscriptImportOpen(true);
+          }}
+          onProject={() => {
+            setImportChoiceOpen(false);
+            setImportOpen(true);
+          }}
           onClose={() => setImportChoiceOpen(false)}
-        >
-          <ul className="world-import-choice">
-            <li>
-              <SelectionCard
-                label={t("importChoiceManuscript")}
-                title={t("importChoiceManuscript")}
-                description={t("importChoiceManuscriptHelp")}
-                descriptionLayout="wrap"
-                leading={<FileText />}
-                indicator={<ChevronRight />}
-                onSelect={() => {
-                  setImportChoiceOpen(false);
-                  setManuscriptImportOpen(true);
-                }}
-              />
-            </li>
-            <li>
-              <SelectionCard
-                label={t("importChoiceProject")}
-                title={t("importChoiceProject")}
-                description={t("importChoiceProjectHelp")}
-                descriptionLayout="wrap"
-                leading={<Upload />}
-                indicator={<ChevronRight />}
-                onSelect={() => {
-                  setImportChoiceOpen(false);
-                  setImportOpen(true);
-                }}
-              />
-            </li>
-          </ul>
-        </Dialog>
+        />
       )}
       {importOpen && onProjectImported && (
         <ProjectImportDialog onImported={onProjectImported} onClose={() => setImportOpen(false)} />
@@ -460,78 +386,15 @@ export function WorldGate({
         />
       )}
       {trashOpen && onLoadTrash && onRestore && onPurge && (
-        <Sheet open label={t("trashTitle")} onClose={() => setTrashOpen(false)}>
-          <section className="world-trash-sheet">
-            <header className="world-create-header">
-              <h2>{t("trashTitle")}</h2>
-              <IconButton
-                label={t("close")}
-                icon={<X />}
-                size="regular"
-                onClick={() => setTrashOpen(false)}
-              />
-            </header>
-            {trashError && (
-              <Alert
-                tone="danger"
-                action={
-                  <Button disabled={busy} onClick={() => void run(onLoadTrash)}>
-                    {t("retryTrash")}
-                  </Button>
-                }
-              >
-                {trashError}
-              </Alert>
-            )}
-            {trash === null && (
-              <p className="world-list-empty" role="status">
-                {t("trashLoading")}
-              </p>
-            )}
-            {trash !== undefined && trash !== null && !trash.length && !trashError && (
-              <p className="world-list-empty">{t("trashEmpty")}</p>
-            )}
-            {trash && trash.length > 0 && (
-              <ScrollArea as="ul" axis="y" surface="panel" className="world-list world-trash-list">
-                {trash.map((world) => (
-                  <li key={world.id} className="world-trash-item">
-                    <div>
-                      <h3 className="world-trash-title">{world.title}</h3>
-                      <p className="world-trash-meta">
-                        {t("deletedAt")} {new Date(world.deletedAt).toLocaleString(locale)}
-                      </p>
-                      {world.purgeStarted && (
-                        <p className="world-trash-meta world-trash-interrupted">
-                          {t("trashPurgeInterrupted")}
-                        </p>
-                      )}
-                      {world.held && <p className="world-trash-meta">{t("heldWorldLabel")}</p>}
-                    </div>
-                    <div className="world-trash-actions">
-                      <Button
-                        icon={<RotateCcw />}
-                        disabled={busy || world.held}
-                        onClick={() => {
-                          void restore(world.id);
-                        }}
-                      >
-                        {t("restoreWorld")}
-                      </Button>
-                      <Button
-                        icon={<Trash2 />}
-                        tone="danger"
-                        disabled={busy || world.held}
-                        onClick={() => setPurgeTarget(world)}
-                      >
-                        {t("purgeWorld")}
-                      </Button>
-                    </div>
-                  </li>
-                ))}
-              </ScrollArea>
-            )}
-          </section>
-        </Sheet>
+        <WorldTrashSheet
+          trash={trash}
+          error={trashError}
+          busy={busy}
+          onRetry={() => void run(onLoadTrash)}
+          onRestore={(world) => void restore(world.id)}
+          onPurge={setPurgeTarget}
+          onClose={() => setTrashOpen(false)}
+        />
       )}
       {deleteTarget && (
         <ConfirmDialog
