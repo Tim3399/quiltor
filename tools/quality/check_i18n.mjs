@@ -42,10 +42,16 @@ const allowedGerman = [
   { file: "modules/story-world/figures/figureLabel.ts", text: "new Set([" },
   // The field names the server writes for old profiles (domain/story_world/profile.py).
   { file: "shared/profileNormalization.ts", text: "Rolle in der Geschichte" },
+  { file: "shared/profileNormalization.ts", text: 'aussehen: "Aussehen"' },
+  { file: "shared/profileNormalization.ts", text: "Herkunft & Vorgeschichte" },
+  { file: "shared/profileNormalization.ts", text: "Stimme & Sprechweise" },
   // The file names in the contract of the export; http/documents.ts turns them into the names
   // the author gets.
-  { file: "platform/application/documents.ts", text: "Quiltor-" },
-  { file: "platform/http/documents.ts", text: "Quiltor-" },
+  ...["platform/application/documents.ts", "platform/http/documents.ts"].flatMap((file) => [
+    { file, text: '"Quiltor-Manuskript.docx"' },
+    { file, text: '"Quiltor-Normseite.docx"' },
+    { file, text: '"Quiltor-Manuskript.epub"' },
+  ]),
   // Scenes of the design gallery, not of the product.
   { file: "modules/story-world/StoryNodeFavouritesScene.tsx", text: "" },
   { file: "modules/manuscript/WritingStyleScene.tsx", text: "" },

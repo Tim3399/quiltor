@@ -64,6 +64,12 @@ export function withinBookLayoutLimits<T extends Record<string, unknown>>(layout
     const total = side.taken.reduce((sum, key) => sum + numbers[key], 0);
     const share = (numbers[side.page] - MIN_TEXT_AREA_MM) / total;
     for (const key of side.taken) numbers[key] = Math.floor(numbers[key] * share * 10) / 10;
+    // Tenths have no exact binary value: 80 - 10.2 - 20.1 - 19.7 comes out just under 30, here
+    // and on the server. One more tenth off the largest settles it.
+    while (!leavesTextArea(numbers, side)) {
+      const largest = side.taken.reduce((a, b) => (numbers[b] > numbers[a] ? b : a));
+      numbers[largest] = Math.round(numbers[largest] * 10 - 1) / 10;
+    }
   }
   return Object.keys(next).some((key) => next[key] !== layout[key]) ? (next as T) : layout;
 }

@@ -784,7 +784,7 @@ function PlacesWorkspaceInner({
         <ConfirmDialog
           title={t("deletePlace")}
           description={t("deletePlaceDescription", { name: deletePlace.name })}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", t) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("deletePlace")}

@@ -77,7 +77,7 @@ import {
   forgetAccountOnDevice,
   type SaveMark,
 } from "./workspace/draftStore";
-import { isSessionEnded, useAutosave } from "./workspace/useAutosave";
+import { isSaveInvalid, isSessionEnded, useAutosave } from "./workspace/useAutosave";
 import { allSaved, useConnectionLost } from "./workspace/useConnectionLost";
 import { type DraftOffer, type ServerVersions, useDrafts } from "./workspace/useDrafts";
 import { type HistoryChangeOptions, useHistoryState } from "./workspace/useHistoryState";
@@ -1300,7 +1300,9 @@ export function App() {
                   ? t(draftKept ? "saveUnreachable" : "saveUnreachableNotKept")
                   : isSaveTimeout(activeSave.failure)
                     ? t(draftKept ? "saveSlow" : "saveSlowNotKept")
-                    : activeSave.error
+                    : isSaveInvalid(activeSave.failure)
+                      ? t(draftKept ? "saveInvalidKept" : "saveInvalidNotKept")
+                      : activeSave.error
               }
               errorId={activeSave.errorId}
               warning={mirrorWarnings[activeSaveFamily] ? t("backupMirrorFailed") : undefined}

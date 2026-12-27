@@ -100,7 +100,33 @@ describe("VersionsPanel", () => {
     expect(screen.queryByText(note)).not.toBeInTheDocument();
   });
 
-  it("says so when lines that did not change may stand there as changed (T-692)", async () => {
+  it("does not speak of lines where nothing could be compared (T-692)", async () => {
+    const path = "manuscripts/01 - Anfang.md";
+    const { loadDiff } = renderDialog();
+    loadDiff.mockResolvedValue({
+      ok: true,
+      diff: `diff --git a/${path} b/${path}\nFiles a/${path} and b/${path} are too large to compare`,
+      newFiles: [],
+      mode: "line",
+    });
+    expect(
+      await screen.findByText("Geändert. Diese Version ist zu groß für einen Vergleich."),
+    ).toBeVisible();
+    expect(screen.queryByText(/zeilenweise/)).not.toBeInTheDocument();
+  });
+
+  it("marks and counts line ends that came or went (T-692)", async () => {
+    const path = "manuscripts/01 - Anfang.md";
+    const lines = ["Eins.[-¶-]", "", "[-¶-]", "", "{+ +}Zwei.{+ Drei.¶+}", "", "Vier¶"];
+    renderDialog({ diff: [`diff --git a/${path} b/${path}`, "@@", ...lines].join("\n") });
+    expect(await screen.findByText("+1 / -0 Wörter, +1 / -2 Umbrüche")).toBeVisible();
+    const marks = (tag: string) =>
+      [...document.querySelectorAll(`.diff-content ${tag}`)].map((mark) => mark.textContent);
+    expect(marks("del")).toEqual(["¶", "¶"]);
+    expect(marks("ins")).toEqual([" ", " Drei.¶"]);
+  });
+
+  it("says so when what did not change may stand there as changed (T-692)", async () => {
     const { loadDiff } = renderDialog();
     loadDiff.mockResolvedValue({
       ok: true,
@@ -110,7 +136,9 @@ describe("VersionsPanel", () => {
       rough: true,
     });
     expect(
-      await screen.findByText(/Auch unveränderte Zeilen können als geändert erscheinen\.$/),
+      await screen.findByText(
+        /an zu vielen Stellen .* Auch Unverändertes kann als geändert erscheinen\.$/,
+      ),
     ).toBeVisible();
   });
 

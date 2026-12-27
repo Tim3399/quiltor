@@ -69,7 +69,7 @@ for try in 1 2 3; do
     exit 1
   fi
   if ! git diff --quiet "$made_from" "$head" -- "${inputs[@]}"; then
-    echo "::notice::$branch changed what the pictures are made from; the run of that push makes them."
+    echo "::notice::$branch changed what the pictures are made from; the run of that push makes them. If the push only moved the branch to commits pushed before, it has no run: dispatch this workflow for the branch."
     exit 0
   fi
   commit=$(on_top_of "$head")

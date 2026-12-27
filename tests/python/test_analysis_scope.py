@@ -17,6 +17,12 @@ class _Progress:
     def finish(self, *_args, **_kwargs):
         pass
 
+    def forget(self, *_args, **_kwargs):
+        pass
+
+    def prune(self):
+        pass
+
     def read(self, *_args, **_kwargs):
         return None
 

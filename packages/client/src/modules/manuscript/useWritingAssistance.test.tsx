@@ -47,7 +47,8 @@ function wrapper({ children }: { children: ReactNode }) {
 
 function setup(
   initial: { selectionKey: string; current: Chapter },
-  withManuscript: typeof manuscript = manuscript,
+  withManuscript: Manuscript = manuscript,
+  place: { coversText?: boolean; writingAidShown?: boolean; onShowWritingAid?: () => void } = {},
 ) {
   return renderHook(
     (props: { selectionKey: string; current: Chapter }) =>
@@ -59,6 +60,7 @@ function setup(
         onUpdateCurrent: vi.fn(),
         onInspectorOpen: vi.fn(),
         onShowWritingAid: vi.fn(),
+        ...place,
         onError: vi.fn(),
       }),
     { wrapper, initialProps: initial },
@@ -126,7 +128,8 @@ describe("useWritingAssistance", () => {
     rerender({ selectionKey: "a", current: chapter("Neu") });
     await act(async () => resolveCheck({ issues: [] }));
 
-    expect(result.current.grammarPhase).toBe("checking");
+    expect(result.current.grammarPhase).toBe("idle");
+    expect(result.current.grammarChecked).toBe(false);
   });
 
   describe("a grammar suggestion after its text has moved (F-204s7-1)", () => {
@@ -185,6 +188,32 @@ describe("useWritingAssistance", () => {
       expect(text()).toBe(moved);
     });
 
+    it("leaves the list and the text alone when the earlier text was checked and a redo follows", async () => {
+      const { result, text, body } = await checked();
+      const earlier = "Kern hat ein Fahrad.";
+      body(earlier);
+      assistance.checkGrammar.mockResolvedValue({ issues: [{ ...issue, from: 13, to: 19 }] });
+      await act(async () => result.current.checkGrammar());
+      const [found] = result.current.grammarIssues;
+      expect(found.words).toBe("Fahrad");
+      act(() => result.current.setSelectedIssue(found));
+
+      body(typed);
+      expect(result.current.grammarIssues).toEqual([]);
+      expect(result.current.selectedIssue).toBeNull();
+      act(() => result.current.applyIssue(found, "Fahrrad"));
+      expect(text()).toBe(typed);
+    });
+
+    it("counts as checked only with the text that was (F-706s1-3)", async () => {
+      const { result, body } = await checked();
+      expect(result.current.grammarChecked).toBe(true);
+      body("Neu");
+      expect(result.current.grammarChecked).toBe(false);
+      body(typed);
+      expect(result.current.grammarChecked).toBe(true);
+    });
+
     it("is back with its words after the redo", async () => {
       const { result, text, body } = await checked();
       body("Kern hat ein Fahrad. Und Lau auch.");
@@ -204,7 +233,7 @@ describe("useWritingAssistance", () => {
 
     it("stops the running check of the old text and frees the button", async () => {
       assistance.checkGrammar.mockImplementation(
-        (_text: string, _words: string[], _groupsOff: string[], signal: AbortSignal) =>
+        (_text: string, _words: string[], _off: string[], signal: AbortSignal) =>
           new Promise((_, reject) =>
             signal.addEventListener("abort", () =>
               reject(new DOMException("aborted", "AbortError")),
@@ -217,6 +246,7 @@ describe("useWritingAssistance", () => {
       expect(result.current.grammarPhase).toBe("checking");
       await act(async () => rerender({ selectionKey: "a", current: chapter("Neu") }));
       expect(result.current.grammarPhase).toBe("idle");
+      expect(result.current.grammarChecked).toBe(false);
     });
   });
 
@@ -291,6 +321,53 @@ describe("useWritingAssistance", () => {
       }
     } finally {
       window.history.replaceState(null, "", "/");
+      vi.useRealTimers();
+    }
+  });
+
+  const busy = (retryAfter: number) =>
+    new ApplicationGatewayError("busy", "writing_assistance.rate_limited", {
+      retryable: true,
+      params: { retryAfter },
+    });
+
+  it("forgets the pause of a 429 with an edit, also when an undo brings the text back (F-706s1-4)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { result, rerender } = setup({ selectionKey: "a", current: chapter("Alt") });
+      await act(async () => {});
+      assistance.checkGrammar.mockRejectedValueOnce(busy(2));
+      await act(async () => result.current.checkGrammar());
+      rerender({ selectionKey: "a", current: chapter("Neu") });
+      rerender({ selectionKey: "a", current: chapter("Alt") });
+      await act(async () => vi.advanceTimersByTime(60_000));
+      expect(assistance.checkGrammar).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("checks an edited text by itself only once the pause of a 429 is over", async () => {
+    vi.useFakeTimers();
+    try {
+      const { rerender } = setup(
+        { selectionKey: "a", current: chapter("Alt") },
+        { ...manuscript, grammarMode: "automatic" },
+      );
+      await act(async () => {});
+      assistance.checkGrammar.mockRejectedValueOnce(busy(5));
+      await act(async () => vi.advanceTimersByTime(900));
+      expect(assistance.checkGrammar).toHaveBeenCalledTimes(1);
+      assistance.checkGrammar.mockResolvedValue({ issues: [] });
+      rerender({ selectionKey: "a", current: chapter("Neu") });
+      await act(async () => vi.advanceTimersByTime(4999));
+      expect(assistance.checkGrammar).toHaveBeenCalledTimes(1);
+      await act(async () => vi.advanceTimersByTime(1));
+      expect(assistance.checkGrammar).toHaveBeenCalledTimes(2);
+      expect(assistance.checkGrammar.mock.calls[1][0]).toBe("Neu");
+      await act(async () => vi.advanceTimersByTime(60_000));
+      expect(assistance.checkGrammar).toHaveBeenCalledTimes(2);
+    } finally {
       vi.useRealTimers();
     }
   });
@@ -370,8 +447,8 @@ describe("useWritingAssistance", () => {
       message: "",
       replacements: [],
     };
-    // A finding of the check is held together with the words it was made for.
-    const checked = { ...at, words: "Alt" };
+    // The hook keeps the words a finding was made for with it (T-706).
+    const kept = { ...at, words: "Alt" };
     const found = { ...at, id: "style-1", category: "fillerWord", style: true };
     assistance.checkGrammar.mockResolvedValue({ issues: [at] });
     assistance.checkStyle.mockResolvedValue({ issues: [found] });
@@ -379,7 +456,7 @@ describe("useWritingAssistance", () => {
     await act(async () => {});
     await act(async () => result.current.checkGrammar());
     await act(async () => result.current.style.check());
-    expect(result.current.markedIssues).toEqual([checked]);
+    expect(result.current.markedIssues).toEqual([kept]);
 
     act(() => result.current.onIssue(found));
     expect(result.current.activeMode).toBe("style");
@@ -387,10 +464,41 @@ describe("useWritingAssistance", () => {
     expect(result.current.style.selected).toEqual(found);
     expect(result.current.selectedIssue).toBeNull();
 
-    act(() => result.current.onIssue(checked));
+    act(() => result.current.onIssue(kept));
     expect(result.current.activeMode).toBe("check");
-    expect(result.current.markedIssues).toEqual([checked]);
-    expect(result.current.selectedIssue).toEqual(checked);
+    expect(result.current.markedIssues).toEqual([kept]);
+    expect(result.current.selectedIssue).toEqual(kept);
+  });
+
+  it("does not cover the text when a style mark in it is tapped", async () => {
+    const onShowWritingAid = vi.fn();
+    const at = { from: 0, to: 3, ruleId: "R", category: "", message: "", replacements: [] };
+    const found = { ...at, id: "style-1", category: "longSentence", style: true };
+    assistance.checkStyle.mockResolvedValue({ issues: [found] });
+    const place = { coversText: true, onShowWritingAid };
+    const { result } = setup({ selectionKey: "a", current: chapter("Alt") }, manuscript, place);
+    await act(async () => {});
+    await act(async () => result.current.style.check());
+    act(() => result.current.onIssue(found));
+    expect(onShowWritingAid).not.toHaveBeenCalled();
+    // The finding is open once the author calls the writing aid.
+    expect(result.current.activeMode).toBe("style");
+    expect(result.current.style.selected).toEqual(found);
+
+    // A grammar mark is a single word with its correction in the panel.
+    act(() => result.current.onIssue({ ...at, id: "i1" }));
+    expect(onShowWritingAid).toHaveBeenCalledOnce();
+  });
+
+  it("marks no style finding while the writing aid is closed", async () => {
+    const own = { chapters: [], styleWords: ["Alt"] };
+    const hidden = setup({ selectionKey: "a", current: chapter("Alt") }, own, {
+      writingAidShown: false,
+    });
+    await act(async () => {});
+    act(() => hidden.result.current.setHelperMode("style"));
+    expect(hidden.result.current.style.issues).toHaveLength(1);
+    expect(hidden.result.current.markedIssues).toEqual([]);
   });
 
   it("asks without the groups switched off, and an automatic check asks again", async () => {

@@ -264,6 +264,10 @@ describe("assistant job lifecycle", () => {
     expect(progress).toHaveAttribute("aria-valuenow", "1");
     expect(progress).toHaveAttribute("aria-valuemax", "2");
     await act(async () => resolveBatch(reply()));
+    // The answer stands below; the earlier one stays, and only a world update is a new run.
+    expect(document.querySelectorAll(".assistant-answer")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "Alle Kapitel in Teilen lesen" })).toBeVisible();
+    expect(screen.queryByText(/^Neuer Durchgang/)).toBeNull();
   });
 
   it("keeps the bar moving without a value while no part is finished (T-530)", async () => {

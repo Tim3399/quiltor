@@ -48,8 +48,9 @@ def part_key(
 class KeptParts:
     """The kept parts of one job. ``state`` is what an earlier run left, ``save`` stores it.
 
-    ``earlier`` is the other job ``state`` comes from. It has its parts until this one ends with
-    parts to go on from; then they are this one's alone (D-838)."""
+    ``earlier`` is the other job ``state`` comes from. Where its parts were
+    taken, it has them until this one ends with parts to go on from; then they are this one's
+    alone (D-838)."""
 
     def __init__(
         self,
@@ -69,7 +70,8 @@ class KeptParts:
         )
         #: The part a later run begins with: the first one without an answer.
         self._next = int(state.get("next") or 1) if state is not None and same else 1
-        self._from = earlier or str((state or {}).get("from") or "")
+        #: Only where its parts were taken: else they stay where they are.
+        self._from = (earlier or str(state.get("from") or "")) if state is not None and same else ""
         self._number = 0
         self.gap = False
         if earlier:

@@ -227,7 +227,7 @@ export function PlaceCanvas({
           onNodesChange: controller.onNodesChange,
           onNodeDragStart: (event, node) => controller.onNodeDragStart(event, node),
           onNodeDrag: (event, node) => controller.onNodeDrag(event, node),
-          onNodeDragStop: (event, node) => controller.onNodeDragStop(event, node),
+          onNodeDragStop: (event, node, dragged) => controller.onNodeDragStop(event, node, dragged),
         }}
         minimapProps={{
           // A laid-out map is the ground, and everything worth finding in the

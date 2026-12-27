@@ -6,7 +6,7 @@ import json
 import sqlite3
 import time
 from collections.abc import Callable
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,9 @@ class SQLiteAssistantProgressStore:
         self._ttl = ttl_seconds
         path.parent.mkdir(parents=True, exist_ok=True)
         retry_colliding_start(self._create)
+        # A held file must not stop the start; the daily prune of the job worker tries again.
+        with suppress(sqlite3.Error):
+            self.prune()
 
     def _create(self) -> None:
         with self._connection() as conn:
@@ -59,6 +62,11 @@ class SQLiteAssistantProgressStore:
 
     def _prune(self, conn: sqlite3.Connection, now: float) -> None:
         conn.execute("DELETE FROM assistant_progress WHERE updated_at < ?", (now - self._ttl,))
+
+    def prune(self) -> None:
+        """Remove the expired entries of every account and world, also while nobody asks."""
+        with self._connection() as connection:
+            self._prune(connection, self._clock())
 
     def start(self, owner_sub: str, world_id: str, progress_id: str, total: int) -> None:
         self._scope(owner_sub, world_id, progress_id)
@@ -114,6 +122,15 @@ class SQLiteAssistantProgressStore:
                 WHERE owner_sub=? AND world_id=? AND progress_id=?
                 """,
                 (self._clock(), owner_sub, world_id, progress_id),
+            )
+
+    def forget(self, owner_sub: str, world_id: str, progress_id: str | None = None) -> None:
+        """Remove one entry, or every one of this account and world (T-705)."""
+        with self._connection() as connection:
+            connection.execute(
+                "DELETE FROM assistant_progress "
+                "WHERE owner_sub=? AND world_id=? AND progress_id=COALESCE(?, progress_id)",
+                (owner_sub, world_id, progress_id),
             )
 
     def read(self, owner_sub: str, world_id: str, progress_id: str) -> dict[str, Any] | None:

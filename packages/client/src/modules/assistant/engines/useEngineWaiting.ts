@@ -36,3 +36,13 @@ export function useEngineDownloading(slot: ClientEngineSlot | null): boolean {
   );
   return useSyncExternalStore(subscribe, () => downloading?.get() ?? false);
 }
+
+/** Whether the engine's model is being removed right now (F-676s5-3). */
+export function useEngineRemoving(slot: ClientEngineSlot | null): boolean {
+  const removing = slot?.removing;
+  const subscribe = useCallback(
+    (listener: () => void) => removing?.subscribe(listener) ?? (() => {}),
+    [removing],
+  );
+  return useSyncExternalStore(subscribe, () => removing?.get() ?? false);
+}

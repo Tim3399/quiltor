@@ -75,7 +75,7 @@ function FigureWorkspaceInner({
   canRedo = false,
   manuscript,
 }: FigureWorkspaceProps) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   // The entry of the figure's list that opened a relationship: the relationship's panel takes the
@@ -490,7 +490,7 @@ function FigureWorkspaceInner({
         <ConfirmDialog
           title={t("deleteElement")}
           description={t("deleteElementDescription", { name: selected.name })}
-          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", t) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("deleteElement")}
@@ -502,7 +502,7 @@ function FigureWorkspaceInner({
         <ConfirmDialog
           title={t("deleteMoment")}
           description={t("deleteTimeMomentDescription", { title: deleteMoment.title })}
-          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", t) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("deleteMoment")}

@@ -3,16 +3,18 @@ import type { AssistantEngineKind } from "./engines/types";
 /**
  * What the assistant can do right now (T-288, D-824). Worked out here and nowhere else:
  * `ready` answers; `checking` is still asking the browser; `working` installs or loads a model
- * and there is nothing to do but wait; `step` has a next step here; `none` has no way here.
- * Everything that sends is locked in all but `ready`; `working` and `step` veil.
+ * and there is nothing to do but wait; `removing` deletes it, and its panel alone says so;
+ * `step` has a next step here; `none` has no way here.
+ * Everything that sends is locked in all but `ready`; `working`, `removing` and `step` veil.
  */
-export type AssistantState = "ready" | "checking" | "working" | "step" | "none";
+export type AssistantState = "ready" | "checking" | "working" | "removing" | "step" | "none";
 
 /** What each state does to the drawer. A new state has to say it here. */
 export const STATE_LOCKS: Record<AssistantState, { veil: boolean; send: boolean }> = {
   ready: { veil: false, send: false },
   checking: { veil: false, send: true },
   working: { veil: true, send: true },
+  removing: { veil: true, send: true },
   step: { veil: true, send: true },
   none: { veil: false, send: true },
 };
@@ -33,6 +35,7 @@ export interface AssistantFacts {
   /** The chosen browser engine has no model on this device. */
   modelUnready: boolean;
   downloading: boolean;
+  removing: boolean;
   installing: boolean;
   /** Only the server's operator can give it a model; null while the server has not said. */
   operatorInstalls: boolean | null;
@@ -64,6 +67,9 @@ export function assistantState(facts: AssistantFacts): AssistantState {
     if (facts.probing || !facts.browserUnsupported) return "checking";
     return available.includes("server") && serverCanCome ? "step" : "none";
   }
-  if (facts.modelUnready) return facts.downloading ? "working" : "step";
+  if (facts.modelUnready) {
+    if (facts.downloading) return "working";
+    return facts.removing ? "removing" : "step";
+  }
   return "ready";
 }

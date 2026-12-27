@@ -198,14 +198,18 @@ describe("useFigureCanvas", () => {
       expect(ringed(result.current.nodes)).toEqual(ring);
     });
 
-    it("the ring goes back where a second finger ends the drag (F-393s4-1)", () => {
+    it.each([
+      ["a drag", [true, false]],
+      ["one that moved its card by less than a grid step (F-706s2-1)", [false]],
+    ])("the ring goes back where a second finger ends %s (F-393s4-1)", (_name, reports) => {
       const result = dragBela(ada);
       // React Flow reports the end of such a drag as a change alone.
-      act(() =>
-        result.current.onNodesChange([
-          { id: "b", type: "position", position: { x: 30, y: 40 }, dragging: false },
-        ]),
-      );
+      for (const dragging of reports)
+        act(() =>
+          result.current.onNodesChange([
+            { id: "b", type: "position", position: { x: 30, y: 40 }, dragging },
+          ]),
+        );
       expect(ringed(result.current.nodes)).toEqual(["a"]);
     });
 
@@ -268,7 +272,7 @@ describe("useFigureCanvas", () => {
       const { result } = setup(onChange);
       act(() => {
         for (const x of [16, 32, 48]) {
-          fireEvent.keyDown(window, { key: "ArrowRight" });
+          fireEvent.keyDown(window, { key: "ArrowRight", repeat: x > 16 });
           result.current.onNodesChange([moves("a", x, 0)]);
         }
       });
@@ -328,10 +332,11 @@ describe("useFigureCanvas", () => {
       expect(onChange).toHaveBeenCalledOnce();
     });
 
-    it("leaves the end of a drag as it was, for every card of the selection", () => {
+    it("saves every card of a dragged selection, in one change", () => {
       const onChange = vi.fn();
       const { result } = setup(onChange);
       act(() => {
+        result.current.onNodesChange([moves("a", 10, 20, true), moves("b", 110, 20, true)]);
         result.current.onNodesChange([moves("a", 10, 20), moves("b", 110, 20)]);
         result.current.onNodeDragStop(dragEnd("a", 10, 20));
       });
@@ -342,7 +347,15 @@ describe("useFigureCanvas", () => {
       ]);
     });
 
-    it("changes nothing where no card moved", () => {
+    it("leaves a card where it is at the end of a drag that never began (F-393s5-3)", () => {
+      const onChange = vi.fn();
+      const { result } = setup(onChange);
+      act(() => result.current.onNodesChange([moves("a", 48, 0)]));
+      expect(onChange).not.toHaveBeenCalled();
+      expect(result.current.nodes[0].position).toEqual({ x: 0, y: 0 });
+    });
+
+    it("changes nothing while a drag is still running", () => {
       const onChange = vi.fn();
       const { result } = setup(onChange);
       act(() => {

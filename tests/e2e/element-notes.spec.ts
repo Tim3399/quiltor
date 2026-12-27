@@ -1,5 +1,6 @@
 import type { Locator, Page } from "@playwright/test";
-import { seedExampleWorld, type SeededExampleWorld } from "./support/example-world";
+import { type SeededExampleWorld, seedExampleWorld } from "./support/example-world";
+import { openPlaceLevel } from "./support/expanded-map-fixture";
 import { cardNote } from "./support/storyboard-notes";
 import { expect, test } from "./support/world-fixture";
 
@@ -161,7 +162,11 @@ test("a place's note is the same in the place inspector and on its Storyboard ca
 
   // The archive stands inside Nordhafen; its level has to be opened first.
   await page.getByRole("button", { name: "Orte", exact: true }).click();
-  await page.getByRole("button", { name: `${world.text("el.nordhafen.name")} öffnen` }).click();
+  await openPlaceLevel(
+    page,
+    world.ids.figures.nordhafen,
+    `${world.text("el.nordhafen.name")} öffnen`,
+  );
   await page
     .locator(`.react-flow__node[data-id="${world.ids.figures.archive}"] .story-node`)
     .click({ position: { x: 12, y: 12 } });

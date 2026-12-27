@@ -236,7 +236,7 @@ export const assistant = {
   extractionResumeStale:
     "While the AI was reading, something in the manuscript, the world or the storyboard was changed. The new result no longer fits.",
   extractionStandsBelow:
-    "New run. The earlier proposals are above, unchanged. If one is in both lists, applying it once is enough.",
+    "New run. The earlier proposals are above, unchanged. What you applied there, you ignore here or add to. What depends on it then belongs to the entry you already have.",
   extractionReasonTimeout: "the AI took too long",
   extractionReasonValidation: "the answer could not be read",
   extractionReasonEngine: "the AI could not be reached",

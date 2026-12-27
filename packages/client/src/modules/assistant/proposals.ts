@@ -76,10 +76,10 @@ export function applyAssistantProposalsWithResult(
         node.id === into.id
           ? {
               ...node,
-              label: added(node.label, element.label, into.read.label).slice(0, 160),
-              sub: added(node.sub, element.sub, into.read.sub).slice(0, 1000),
-              profile: addedProfile(node, element.profile),
-              aliases: addedAliases(node.aliases, element.aliases),
+              label: filled(node.label, element.label, into.read.label, 160),
+              sub: filled(node.sub, element.sub, into.read.sub, 1000),
+              profile: filledProfile(node, element.profile),
+              aliases: filledAliases(node.aliases, element.aliases),
             }
           : node,
       );
@@ -134,8 +134,8 @@ export function applyAssistantProposalsWithResult(
       references.set(proposal.tempId, into.id);
       next.timeline = next.timeline.map((item) => {
         if (item.id !== into.id) return item;
-        const date = added(item.date, moment.date, into.read.date).slice(0, 20);
-        const note = added(item.note, moment.note, into.read.note).slice(0, 1000);
+        const date = filled(item.date, moment.date, into.read.date, 20);
+        const note = filled(item.note, moment.note, into.read.note, 1000);
         return { ...item, ...(date ? { date } : {}), ...(note ? { note } : {}) };
       });
     } else if (proposal.kind === "create_timeline_moment") {
@@ -282,37 +282,55 @@ export function elementType(type: string | undefined): FigureNode["type"] {
   return known ? (type as FigureNode["type"]) : "person";
 }
 
-/** A value of what is there, after a proposal was added: the author's own words win, the AI's
- * only fill a gap. */
-function added(current: string | undefined, proposed: string | undefined, read?: string): string {
-  const own = Boolean(proposed) && proposed !== read;
-  return String((own ? proposed : current || proposed) || "");
+/** What makes two names of one kind the same for the author; empty without a name. */
+export function nameKey(name = "", kind = ""): string {
+  const plain = name.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+  return plain && `${kind}:${plain}`;
 }
 
-/** Notes go below the ones that are there, whose references and marks stay in their places. */
-function addedProfile(node: FigureNode, proposed: Profile | undefined): FigureNode["profile"] {
+type Named = { id?: string; key: string };
+
+/** Whether two things are the same: one id, or one kind and name (`nameKey`). Holds for elements,
+ * places, moments, profile fields and other names. */
+export function isSame(left: Named, right: Named): boolean {
+  return (left.id !== undefined && left.id === right.id) || (!!left.key && left.key === right.key);
+}
+
+/** A value after a proposal was added to it. What is there stays whole; only an empty place takes
+ * what the AI wrote, up to `limit`. What the author wrote into the proposal, so what differs from
+ * `read`, goes in as it is. */
+function filled(
+  current: string | undefined,
+  proposed: string | undefined,
+  read: string | undefined,
+  limit: number,
+): string {
+  if (proposed && proposed !== read) return proposed;
+  return current || String(proposed || "").slice(0, limit);
+}
+
+function filledProfile(node: FigureNode, proposed: Profile | undefined): FigureNode["profile"] {
   const patch = sanitizeProfilePatch(proposed, node.id);
   const current = normalizeProfile(node.profile || {}, node.id);
-  const key = (field: ProfileField) => field.key.trim().toLocaleLowerCase();
-  const known = new Set((current.fields || []).map(key));
-  const notes = current.notes || "";
-  return {
-    ...current,
-    fields: [
-      ...(current.fields || []),
-      ...(patch.fields || []).filter((field) => !known.has(key(field))),
-    ],
-    notes:
-      patch.notes && !notes.includes(patch.notes)
-        ? [notes, patch.notes].filter(Boolean).join("\n\n")
-        : current.notes,
-  };
+  const fields = [...(current.fields || [])];
+  const named = ({ id, key }: ProfileField) => ({ id, key: nameKey(key) });
+  for (const field of patch.fields || []) {
+    const at = fields.findIndex((there) => isSame(named(there), named(field)));
+    if (at < 0) fields.push(field);
+    else
+      fields[at] = {
+        ...fields[at],
+        value: filled(fields[at].value, field.value, field.value, 4000),
+      };
+  }
+  const notes = filled(current.notes, patch.notes, patch.notes, 4000);
+  return { ...current, fields, ...(notes ? { notes } : {}) };
 }
 
-function addedAliases(current: FigureNode["aliases"], proposed: FigureNode["aliases"]) {
-  const known = new Set((current || []).map(({ alias }) => alias.trim().toLocaleLowerCase()));
-  const more = sanitizeAliases(proposed) || [];
-  return [...(current || []), ...more.filter(({ alias }) => !known.has(alias.toLocaleLowerCase()))];
+function filledAliases(current: FigureNode["aliases"] = [], proposed: FigureNode["aliases"]) {
+  const known = ({ alias }: { alias: string }) =>
+    current.some((there) => isSame({ key: nameKey(there.alias) }, { key: nameKey(alias) }));
+  return [...current, ...(sanitizeAliases(proposed) || []).filter((item) => !known(item))];
 }
 
 export function proposalId(value: string, prefix: "n" | "t") {

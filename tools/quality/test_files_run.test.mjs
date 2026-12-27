@@ -32,7 +32,9 @@ function nodeTestPatterns(scripts, links) {
 
 /** Where a Playwright config looks, and the patterns its projects narrow that to. */
 function playwrightSuite(path, source) {
-  const directory = /testDir: "([^"]+)"/.exec(source)?.[1] ?? ".";
+  const directory = /testDir: (?:resolve\(import\.meta\.dirname, )?"([^"]+)"/.exec(source)?.[1];
+  // Guessing a folder would count every test in it as run.
+  if (!directory) throw new Error(`${path}: its testDir cannot be read`);
   return {
     directory: posix.join(posix.dirname(path), directory),
     only: [...source.matchAll(/testMatch: \/(.+)\/,/g)].map((match) => new RegExp(match[1])),
@@ -91,6 +93,10 @@ test("a test file outside every runner's reach is named", () => {
       "playwright.audit.config.ts",
       'testDir: "./tests/audit",\n testMatch: /rules\\.spec\\.ts$/,',
     ),
+    playwrightSuite(
+      "tools/release/playwright.stage.config.ts",
+      'testDir: resolve(import.meta.dirname, "../../tests/stage"),',
+    ),
   ];
   const run = [
     "tools/a/one.test.mjs",
@@ -98,6 +104,7 @@ test("a test file outside every runner's reach is named", () => {
     "tests/e2e/one.spec.ts",
     "tools/probe/probe.spec.ts",
     "tests/audit/rules.spec.ts",
+    "tests/stage/one.spec.ts",
     "tests/python/test_one.py",
     "packages/client/src/one.test.tsx",
     "tools/a/check.mjs",
@@ -107,9 +114,18 @@ test("a test file outside every runner's reach is named", () => {
     "tools/hand.test.mjs",
     "tests/other/one.spec.ts",
     "tests/audit/new.spec.ts",
+    "tools/release/one.spec.ts",
     "tests/python/deeper/test_one.py",
     "tools/test_one.py",
     "packages/client/src/one.spec.tsx",
   ];
   assert.deepEqual(silentTests([...run, ...silent], { nodeTests, suites }), silent);
+});
+
+test("a Playwright config whose folder cannot be read is an error, not a guess", () => {
+  for (const source of ["testDir: specs,", "testDir: resolve(root, specs),", "retries: 1,"])
+    assert.throws(
+      () => playwrightSuite("tools/x/playwright.config.ts", source),
+      /tools\/x\/playwright\.config\.ts: its testDir cannot be read/,
+    );
 });

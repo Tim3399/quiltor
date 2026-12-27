@@ -108,7 +108,7 @@ export function TextWorkspace({
   onInspectorWidth,
   versionsAvailable = true,
 }: TextWorkspaceProps) {
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const [localCurrentId, setLocalCurrentId] = useState(
     () => targetId ?? currentChapterId ?? sessionState?.chapterId ?? "",
   );
@@ -244,6 +244,11 @@ export function TextWorkspace({
       setInspectorOpen(true);
       setInspectorRegister("writingAid");
     },
+    // On a small screen the control column would lie over the text.
+    coversText: viewportMode === "compact",
+    writingAidShown:
+      !focus &&
+      (viewportMode === "compact" || (inspectorOpen && inspectorRegister === "writingAid")),
     onError: setExportError,
   });
   const search = useManuscriptSearch({
@@ -580,13 +585,23 @@ ${markdownBody(current.body, current.marks)}
       grammarIssues={writing.grammarIssues}
       selectedIssue={writing.selectedIssue}
       grammarPhase={writing.grammarPhase}
+      grammarChecked={writing.grammarChecked}
       grammarError={writing.grammarError}
       style={writing.style}
-      onRevealIssue={({ from, to }) => {
-        // On a small screen the control column lies over the text.
-        if (viewportMode === "compact") setInspectorOpen(false);
-        requestAnimationFrame(() => writing.editor.current?.reveal(from, to));
-      }}
+      onRevealIssue={
+        // An old version is shown in place of the text the findings belong to.
+        history.open
+          ? undefined
+          : ({ from, to }, enter) => {
+              // On a small screen the control column lies over the text, so it is left only on
+              // request: the message of the finding stands in it.
+              if (viewportMode === "compact") {
+                if (!enter) return;
+                setInspectorOpen(false);
+              }
+              requestAnimationFrame(() => writing.editor.current?.reveal(from, to, enter));
+            }
+      }
       onStyleSettings={(patch) => update((latest) => ({ ...latest, ...patch }))}
       ambiguousMentions={writing.ambiguousMentions}
       symbolPicker={writing.symbolPicker}
@@ -817,7 +832,7 @@ ${markdownBody(current.body, current.marks)}
           title={t("deleteChapter")}
           description={t("deleteChapterDescription", { title: current.title || t("untitled") })}
           confirmLabel={t("deleteChapter")}
-          supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
+          supportingText={t("undoHint", { shortcut: shortcut("Z", t) })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           onConfirm={removeChapter}

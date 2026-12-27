@@ -16,10 +16,15 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.application.history import HistoryComparisonBusy
-from quiltor.application.history.comparison_slots import WAIT_SECONDS, ComparisonSlots
+from quiltor.application.history.comparison_slots import (
+    COMPARISONS_AT_ONCE,
+    WAIT_SECONDS,
+    ComparisonSlots,
+)
 from quiltor.application.history.types import DiffFile, DiffInputs, HistoryContext
 from quiltor.infrastructure.backup import comparison
 from quiltor.infrastructure.backup.comparison import (
+    Effort,
     LineComparison,
     TooMuchWork,
     WordComparison,
@@ -45,6 +50,18 @@ def numbers(seed: int, lines: int) -> str:
     return "\n".join(random.Random(seed).choices([f"z{n}" for n in range(300)], k=lines))
 
 
+def many_words(seed: int) -> str:
+    """About 95,000 different words, close to the most that fits for two such texts."""
+    first = 16**6 * seed
+    words = random.Random(seed).choices(range(first, first + 95_000), k=CHAPTER // 8)
+    return " ".join(f"{word:x}" for word in words)
+
+
+def many_lines(seed: str) -> str:
+    """Close to the most lines that fit for two texts, all different."""
+    return "\n".join(f"{seed}{number:040} {seed}{number:043}" for number in range(99_000))
+
+
 def exactly(old: str, new: str) -> int:
     """How many words and blanks `difflib` marks without any limit."""
     texts = [re.findall(r"\S+|\n|[^\S\n]+", text) for text in (old, new)]
@@ -55,12 +72,21 @@ def exactly(old: str, new: str) -> int:
 class ComparisonWork(unittest.TestCase):
     def compare(self, old: str, new: str) -> dict:
         """The answer for one chapter, as the store renders it."""
-        blobs = {"old": old.encode(), "new": new.encode()}
+        return self.compare_all([(old, new)])
+
+    def compare_all(self, texts: list[tuple[str, str]], *, word_diff: bool = True) -> dict:
+        blobs: dict[str, bytes] = {}
+        files = []
+        for number, (old, new) in enumerate(texts, 1):
+            blobs[f"old {number}"], blobs[f"new {number}"] = old.encode(), new.encode()
+            path = f"manuscripts/{number:02} - A.md"
+            files.append(DiffFile(path, f"old {number}", f"new {number}", None))
         with patch.object(SnapshotStore, "_read_blob", lambda _store, _ctx, name: blobs[name]):
             return SnapshotStore.render_diff(
                 SnapshotStore.__new__(SnapshotStore),
                 cast(HistoryContext, None),
-                DiffInputs((DiffFile("manuscripts/01 - A.md", "old", "new", None),)),
+                DiffInputs(tuple(files)),
+                word_diff,
             )
 
     def marks(self, diff: str) -> list[str]:
@@ -96,45 +122,130 @@ class ComparisonWork(unittest.TestCase):
                 else:
                     new[at : at + pick.randrange(3)] = pick.choices(old, k=pick.randrange(3))
             texts = " ".join(old), " ".join(new)
-            with patch.object(comparison, "SEARCH_TOKENS", 0):
-                marked = "\n".join(comparison.WordComparison()("x", *texts))
-            shown = [mark[2:-2] for mark in self.marks(marked)]
+            marked = WordComparison()("x", *texts)
+            shown = [mark[2:-2].replace("¶", "\n") for mark in self.marks(marked)]
             count = sum(len(re.findall(r"\S+|\s+", text)) for text in shown)
             self.assertLessEqual(count, exactly(*texts), seed)
 
     def test_two_chapters_of_8_mib_stay_below_30_seconds_and_200_mb(self) -> None:
         half = CHAPTER // 2
         few = prose(1, CHAPTER // 6)[:CHAPTER]
+        # What is expected: by words or by lines, roughly or exactly, or not compared at all.
         texts = {
             "few changes": (few, f"„Lena“ {few[:half]} Mara {few[half:-20]} Karl", "word"),
-            "all rewritten": (few, prose(2, CHAPTER // 6)[:CHAPTER], "line"),
+            "all rewritten": (few, prose(2, CHAPTER // 6)[:CHAPTER], "word, rough"),
+            "many different words": (*(many_words(seed) for seed in (1, 2)), "word, rough"),
+            "added, one letter a line": ("", "a\n" * 2_900_000, "word"),
+            "removed, one letter a line": ("a\n" * 2_900_000, "", "word"),
+            "added empty lines": ("", "\n" * 5_900_000, "word"),
             "empty lines": ("\n" * CHAPTER, "\n" * half + "a" + "\n" * half, "word"),
+            "many different lines": (*(many_lines(seed) for seed in "ab"), "line, rough"),
+            "one letter a word": ("a b " * (half // 2), "b a c " * (CHAPTER // 6), "line"),
             "empty lines, changed at both ends": (
                 "a" + "\n" * CHAPTER,
                 "\n" * half + "a" + "\n" * half + "b",
-                "line",
+                "too large",
             ),
-            "one letter a line": ("a\n" * half, "b\na\n" * (half // 2), "line"),
-            "one letter a word": ("a b " * (half // 2), "b a c " * (CHAPTER // 6), "line"),
-            "short lines": (*(numbers(seed, 2_000_000) for seed in (1, 2)), "line"),
+            "one letter a line": ("a\n" * half, "b\na\n" * (half // 2), "too large"),
+            "short lines": (*(numbers(seed, 2_000_000) for seed in (1, 2)), "too large"),
+            "one emoji": (
+                f"😀{few[4:]}",
+                f"😀{prose(2, CHAPTER // 6)[: CHAPTER - 4]}",
+                "too large",
+            ),
         }
-        for name, (old, new, mode) in texts.items():
+        for name, (old, new, expected) in texts.items():
             with self.subTest(name):
-                self.assertGreater(min(len(old), len(new)), 0.9 * CHAPTER)
+                self.assertGreater(max(len(old), len(new)), 0.65 * CHAPTER)
                 started = time.monotonic()
                 answer = self.compare(old, new)
                 took = time.monotonic() - started
-                self.assertEqual(mode, answer["mode"])
-                self.assertIn("diff --git", answer["diff"])
+                kind = answer["mode"] + (", rough" if answer["rough"] else "")
+                if answer["diff"].endswith(" are too large to compare"):
+                    kind = "too large"
+                self.assertEqual(expected, kind)
                 self.assertLess(took, WAIT_SECONDS)
                 del answer
-                tracemalloc.start()
-                self.addCleanup(tracemalloc.stop)
-                self.compare(old, new)
-                peak = tracemalloc.get_traced_memory()[1]
-                tracemalloc.stop()
+                # A traced search is some ten times slower. It is cut short here, and what it
+                # would keep at most, four bytes a step, is added.
+                kept = 4 * max(comparison.WORD_STEPS // 2, comparison.LINE_STEPS)
+                with (
+                    patch.object(comparison, "WORD_STEPS", comparison.WORD_STEPS // 20),
+                    patch.object(comparison, "LINE_STEPS", comparison.LINE_STEPS // 20),
+                ):
+                    tracemalloc.start()
+                    self.addCleanup(tracemalloc.stop)
+                    self.compare(old, new)
+                    peak = kept + tracemalloc.get_traced_memory()[1]
+                    tracemalloc.stop()
                 print(f"{name}: {took:.1f} s, {peak / 1e6:.0f} MB")
                 self.assertLess(peak, 200e6)
+
+    def test_ordinary_chapters_with_a_few_changes_are_all_compared_by_words(self) -> None:
+        texts = []
+        for number in range(6):
+            words = [f"wort{at}" for at in range(2000)]
+            texts.append((" ".join(words), " ".join(["Lena", *words[1:-1], f"Mara{number}"])))
+        answer = self.compare_all(texts)
+        self.assertEqual(("word", False), (answer["mode"], answer["rough"]))
+        expected = [
+            ["[-wort0-]", "{+Lena+}", "[-wort1999-]", f"{{+Mara{number}+}}"] for number in range(6)
+        ]
+        self.assertEqual([mark for marks in expected for mark in marks], self.marks(answer["diff"]))
+
+    def test_no_file_uses_up_the_steps_of_the_others(self) -> None:
+        rewritten = [(prose(seed, 300), prose(seed + 50, 300)) for seed in range(6)]
+        few = "eins zwei drei vier", "eins ZWEI drei vier"
+        for word_diff, limit in ((True, "WORD_STEPS"), (False, "LINE_STEPS")):
+            changed = ("[-zwei-]{+ZWEI+}",) if word_diff else ("\n+c",)
+            last = few if word_diff else ("a\nb", "a\nc")
+            lines = [(old.replace(" ", "\n"), new.replace(" ", "\n")) for old, new in rewritten]
+            with self.subTest(limit), patch.object(comparison, limit, 3000):
+                answer = self.compare_all(
+                    [*(rewritten if word_diff else lines), last], word_diff=word_diff
+                )
+                self.assertTrue(answer["rough"])
+                self.assertEqual("word" if word_diff else "line", answer["mode"])
+                shown = answer["diff"].rsplit("diff --git", 1)[1]
+                for mark in changed:
+                    self.assertIn(mark, shown)
+                self.assertNotIn("-a\n", shown)
+
+    def test_too_many_changes_are_searched_line_by_line(self) -> None:
+        old, new, marks = [], [], []
+        for number in range(40):
+            words = [f"wort{number}x{at}" for at in range(8)]
+            old += [" ".join(words), "gleich"]
+            new += [" ".join(["neu", words[1]] * 4), "gleich"]
+            for at in range(0, 8, 2):
+                marks += [f"[-{words[at]}-]", "{+neu+}"]
+                words[at + 1] = words[1]
+            old[-2] = " ".join(words)
+        texts = "\n".join(old), "\n".join(new)
+        # At once these are 320 changes, more than 50,000 steps; by lines 80 changes come first.
+        for steps in (200_000, 40_000):
+            with self.subTest(steps=steps), patch.object(comparison, "WORD_STEPS", steps):
+                answer = self.compare(*texts)
+                self.assertEqual(("word", False), (answer["mode"], answer["rough"]))
+                self.assertEqual(marks, self.marks(answer["diff"]))
+        with (
+            patch.object(comparison, "WORD_STEPS", 40_000),
+            patch.object(comparison, "LINES", 100),
+        ):
+            answer = self.compare(*texts)
+        self.assertEqual(("word", True), (answer["mode"], answer["rough"]))
+        self.assertIn("[-gleich¶-]", answer["diff"])
+
+    def test_every_round_of_a_search_is_paid(self) -> None:
+        # Rounds of one, two and three ways, and 600 equal letters on one of them.
+        old, new = "a" * 600 + "b", "c" + "a" * 600
+        steps = Effort(1000)
+        comparison._opcodes(old, new, steps)
+        self.assertEqual(1000 - 1 - 2 - 600 - 3, steps.left)
+        steps = Effort(500)
+        with self.assertRaises(TooMuchWork):
+            comparison._opcodes(old, new, steps)
+        self.assertEqual(0, steps.left)
 
     def test_only_the_lines_between_equal_ends_are_cut_into_words(self) -> None:
         lines = [f"zeile {number}" for number in range(1000)]
@@ -162,63 +273,108 @@ class ComparisonWork(unittest.TestCase):
         self.assertEqual("word", answer["mode"])
         self.assertIn("{+anders+}", answer["diff"])
 
-    def test_out_of_steps_it_is_compared_by_lines_and_then_roughly(self) -> None:
+    def test_out_of_steps_everything_is_shown_as_changed(self) -> None:
         old = "eins zwei drei vier fünf\ngleich\nsechs"
         new = "null zwei DREI vier sechs\ngleich\nsieben"
-        self.assertEqual("word", self.compare(old, new)["mode"])
+        self.assertFalse(self.compare(old, new)["rough"])
         with patch.object(comparison, "WORD_STEPS", 0):
             answer = self.compare(old, new)
-            self.assertEqual(("line", False), (answer["mode"], answer["rough"]))
-            self.assertIn("\n gleich\n-sechs\n+sieben", answer["diff"])
-            with patch.object(comparison, "LINE_STEPS", 0):
-                answer = self.compare(old, new)
+        self.assertEqual(("word", True), (answer["mode"], answer["rough"]))
+        self.assertIn("[-gleich¶-]", answer["diff"])
+        answer = self.compare_all([(old, new)], word_diff=False)
+        self.assertEqual(("line", False), (answer["mode"], answer["rough"]))
+        self.assertIn("\n gleich\n-sechs\n+sieben", answer["diff"])
+        with patch.object(comparison, "LINE_STEPS", 0):
+            answer = self.compare_all([(old, new)], word_diff=False)
         self.assertEqual(("line", True), (answer["mode"], answer["rough"]))
         self.assertIn("\n-gleich\n", answer["diff"])
 
-    def test_all_files_of_a_comparison_share_one_limit(self) -> None:
-        limits = {"TOKENS": 3, "WORD_STEPS": 1, "TEXT_BYTES": 2 * sys.getsizeof("abc")}
-        for name, limit in limits.items():
+    def test_texts_too_long_for_words_are_compared_by_lines(self) -> None:
+        for name, limit in {"TOKENS": 5, "DIFFERENT_TOKENS": 3}.items():
             with self.subTest(name), patch.object(comparison, name, limit):
-                words = WordComparison()
-                words("x", "abc", "xyz")
-                with self.assertRaises(TooMuchWork):
-                    words("x", "abc", "xyz")
+                answer = self.compare("eins zwei drei", "vier fünf sechs")
+                self.assertEqual("line", answer["mode"])
+                self.assertIn("\n-eins zwei drei\n+vier fünf sechs", answer["diff"])
+
+    def test_all_files_of_a_comparison_share_one_limit(self) -> None:
+        old, new = "a b\nc", "d e\nf"
+        size = sys.getsizeof(old) + sys.getsizeof(new)
+        for name, limit in {"TOKENS": 10, "TEXT_BYTES": size}.items():
+            with self.subTest(name, by="words"), patch.object(comparison, name, limit):
+                self.assertEqual("word", self.compare(old, new)["mode"])
+                self.assertEqual("line", self.compare_all([(old, new)] * 2)["mode"])
+        for name, limit in {"LINES": 4, "TEXT_BYTES": size}.items():
+            with self.subTest(name, by="lines"), patch.object(comparison, name, limit):
+                diff = self.compare_all([(old, new)] * 2, word_diff=False)["diff"]
+                self.assertIn("\n-a b\n-c\n+d e\n+f\n", diff)
+                self.assertEqual(1, diff.count("too large to compare"))
 
     def test_a_mark_ends_with_its_line(self) -> None:
         self.assertEqual(
-            ["@@", "eins\n", "{+zwei+}\n", "\n", "{+drei+}\n", "vier"],
+            "@@\neins\n\n{+zwei¶+}\n\n{+¶+}\n\n{+drei¶+}\n\nvier",
             WordComparison()("x", "eins\nvier", "eins\nzwei\n\ndrei\nvier"),
         )
+
+    def test_joined_and_split_paragraphs_can_be_told_apart(self) -> None:
+        two, one = "Erster Absatz.\n\nZweiter Absatz.", "Erster Absatz. Zweiter Absatz."
+        self.assertEqual(
+            "@@\nErster Absatz.[-¶-]\n\n[-¶-]\n\n{+ +}Zweiter Absatz.",
+            WordComparison()("x", two, one),
+        )
+        self.assertEqual(
+            "@@\nErster Absatz.[- -]{+¶+}\n\n{+¶+}\n\nZweiter Absatz.",
+            WordComparison()("x", one, two),
+        )
+
+    def test_one_line_stands_around_the_changes(self) -> None:
+        old = [f"z{number}" for number in range(12)]
+        new = [{2: "b", 4: "c", 9: "d"}.get(at, line) for at, line in enumerate(old)]
+        self.assertEqual(
+            "@@\nz1\n\n[-z2-]{+b+}\n\nz3\n\n[-z4-]{+c+}\n\nz5\n\n@@\nz8\n\n[-z9-]{+d+}\n\nz10\n",
+            WordComparison()("x", "\n".join(old), "\n".join(new)),
+        )
+
+    def test_the_answer_holds_both_texts(self) -> None:
+        pick = random.Random(3)
+        for _ in range(3000):
+            old, new = ("".join(pick.choices("ab \n", k=pick.randrange(9))) for _ in range(2))
+            steps = pick.choice((comparison.WORD_STEPS, pick.randrange(60)))
+            with patch.object(comparison, "WORD_STEPS", steps):
+                shown = WordComparison()("x", old, new) if old != new else "@@\n"
+            if shown.count("@@") > 1:
+                continue
+            shown = shown.removeprefix("@@\n").replace("\n\n", "\n")
+            kept = re.sub(r"\{\+[^¶+]*¶\+\}\n|\{\+.*?\+\}", "", shown)
+            self.assertIn(re.sub(r"\[-|¶?-\]", "", kept), old)
+            came = re.sub(r"\[-[^¶-]*¶-\]\n|\[-.*?-\]", "", shown)
+            self.assertIn(re.sub(r"\{\+|¶?\+\}", "", came), new)
 
     def test_the_opcodes_turn_the_old_text_into_the_new_one(self) -> None:
         pick = random.Random(7)
         for _ in range(300):
             old, new = (pick.choices("abc", k=pick.randrange(9)) for _ in range(2))
-            for tokens in (0, comparison.SEARCH_TOKENS):
-                built: list[str] = []
-                at = 0
-                with patch.object(comparison, "SEARCH_TOKENS", tokens):
-                    opcodes = comparison._opcodes(old, new, comparison.Effort(10_000))
-                for tag, i1, i2, j1, j2 in opcodes:
-                    self.assertEqual((at, len(built)), (i1, j1))
-                    if tag == "equal":
-                        self.assertEqual(old[i1:i2], new[j1:j2])
-                    built += new[j1:j2]
-                    at = i2
-                self.assertEqual((new, len(old)), (built, at))
+            built: list[str] = []
+            at = 0
+            for tag, i1, i2, j1, j2 in comparison._opcodes(old, new, Effort(10_000)):
+                self.assertEqual((at, len(built)), (i1, j1))
+                if tag == "equal":
+                    self.assertEqual(old[i1:i2], new[j1:j2])
+                built += new[j1:j2]
+                at = i2
+            self.assertEqual((new, len(old)), (built, at))
 
     def test_lines_are_grouped_as_a_unified_diff(self) -> None:
         old = "\n".join(str(number) for number in range(1, 21))
         new = old.replace("\n3\n", "\ndrei\n").replace("\n20", "")
         self.assertEqual(
-            LineComparison()("x", old, new),
+            LineComparison()("x", old, new).split("\n"),
             [
                 *("--- a/x", "+++ b/x"),
                 *("@@ -1,6 +1,6 @@", " 1", " 2", "-3", "+drei", " 4", " 5", " 6"),
                 *("@@ -17,4 +17,3 @@", " 17", " 18", " 19", "-20"),
             ],
         )
-        self.assertEqual(LineComparison()("x", "a", "a"), [])
+        self.assertEqual(LineComparison()("x", "a", "a"), "")
 
 
 class ComparisonPlaces(unittest.TestCase):
@@ -260,9 +416,10 @@ class ComparisonPlaces(unittest.TestCase):
         slots, order = ComparisonSlots(limit=1), []
         first, leave = self.start(slots, "ada", order)
         self.assertTrue(first.wait(WAIT))
-        _, leave_again = self.start(slots, "ada", order)
-        self.waiting(slots, 1)
+        # Bela asks before ada asks again: the newest request goes first within an account only.
         other, leave_other = self.start(slots, "bela", order)
+        self.waiting(slots, 1)
+        _, leave_again = self.start(slots, "ada", order)
         self.waiting(slots, 2)
         leave.set()
         self.assertTrue(other.wait(WAIT))
@@ -301,9 +458,9 @@ class ComparisonPlaces(unittest.TestCase):
             pass
 
 
-class ComparisonOfTwoAccounts(HostedHarness):
+class ComparisonOfSeveralAccounts(HostedHarness):
     def test_a_second_account_is_not_blocked_by_the_first(self) -> None:
-        sessions = {name: self.login(name) for name in ("alice", "bob")}
+        sessions = {name: self.login(name) for name in ("alice", "bob", "carol")}
         paths = {
             name: f"/api/history/diff?ref=WORK&world={self.create_world(session)}"
             for name, session in sessions.items()
@@ -331,10 +488,14 @@ class ComparisonOfTwoAccounts(HostedHarness):
             threads.append(threading.Thread(target=ask, args=("bob",)))
             threads[-1].start()
             self.assertTrue(entered.acquire(timeout=WAIT / 2), "bob waited for alice")
+            self.assertEqual(2, COMPARISONS_AT_ONCE)
+            threads.append(threading.Thread(target=ask, args=("carol",)))
+            threads[-1].start()
+            self.assertFalse(entered.acquire(timeout=1), "three comparisons ran at once")
             release.set()
             for thread in threads:
                 thread.join(WAIT)
-        self.assertEqual(sorted(answers), [("alice", 200)] * 3 + [("bob", 200)])
+        self.assertEqual(sorted(answers), [("alice", 200)] * 3 + [("bob", 200), ("carol", 200)])
 
 
 if __name__ == "__main__":

@@ -133,6 +133,82 @@ describe("useStyleCheck", () => {
     expect(result.current.issues).toHaveLength(1);
   });
 
+  it("leaves the findings of a chapter alone when the answer for another one arrives", async () => {
+    assistance.checkStyle.mockResolvedValueOnce({ issues: [finding(0, 2, "fillerWord")] });
+    const { result, rerender } = setup({ current: chapter("Er kam.", "b") });
+    await act(async () => result.current.check());
+
+    rerender({ current: chapter("Es war so.", "a") });
+    const held = heldAnswer();
+    act(() => result.current.check());
+    rerender({ current: chapter("Er kam.", "b") });
+    expect(result.current).toMatchObject({ checked: true, phase: "idle" });
+    await held.answer([finding(3, 6, "passive")]);
+    expect(result.current.checked).toBe(true);
+    expect(result.current.issues.map(({ category }) => category)).toEqual(["fillerWord"]);
+    rerender({ current: chapter("Es war so.", "a") });
+    expect(result.current.issues.map(({ category }) => category)).toEqual(["passive"]);
+  });
+
+  it("opens a finding in its own chapter only", async () => {
+    // Both chapters begin alike, so the finding of each has the same id.
+    assistance.checkStyle.mockResolvedValue({ issues: [finding(0, 2, "fillerWord")] });
+    const { result, rerender } = setup({ current: chapter("Er ging.", "a") });
+    await act(async () => result.current.check());
+    rerender({ current: chapter("Er kam.", "b") });
+    await act(async () => result.current.check());
+    act(() => result.current.select(result.current.issues[0] ?? null));
+    expect(result.current.selected).not.toBeNull();
+    rerender({ current: chapter("Er ging.", "a") });
+    expect(result.current.selected).toBeNull();
+  });
+
+  it("keeps the open finding open while the text before it changes", async () => {
+    const manuscript = { styleWords: ["eben"] };
+    const { result, rerender } = setup({ current: chapter("Es war eben so."), manuscript });
+    act(() => result.current.select(result.current.issues[0] ?? null));
+    expect(result.current.selected).toMatchObject({ from: 7, category: "ownWord" });
+
+    rerender({ current: chapter("Ja, es war eben so."), manuscript });
+    expect(result.current.selected).toMatchObject({ from: 11 });
+    // Another own word at a place of its own does not take over.
+    rerender({ current: chapter("Eben, ja, es war eben so."), manuscript });
+    expect(result.current.selected).toMatchObject({ from: 17 });
+    rerender({ current: chapter("Eben, ja, es war so."), manuscript });
+    expect(result.current.issues).toHaveLength(1);
+    expect(result.current.selected).toBeNull();
+  });
+
+  it.each([
+    [
+      "writing_assistance.grammar_unavailable",
+      "Die Stilprüfung antwortet gerade nicht. Versuche es gleich erneut.",
+    ],
+    ["request.invalid", "Die Stilprüfung konnte nicht ausgeführt werden."],
+  ])("names the style check when it fails with %s", async (code, sentence) => {
+    const held = heldAnswer();
+    const { result } = setup({ current: chapter("Es war so.") });
+    act(() => result.current.check());
+    await held.fail(refused(code));
+    expect(result.current).toMatchObject({ phase: "error", error: sentence });
+  });
+
+  it("says that a chapter is too long instead of asking", async () => {
+    assistance.checkStyle.mockResolvedValue({ issues: [] });
+    const { result, rerender } = setup({ current: chapter("a".repeat(200_001)) });
+    act(() => result.current.check());
+    expect(result.current).toMatchObject({
+      phase: "error",
+      error: "Das Kapitel ist für die Stilprüfung zu lang. Teile es in kleinere Kapitel auf.",
+    });
+    expect(assistance.checkStyle).not.toHaveBeenCalled();
+    // The server counts an emoji as one character.
+    rerender({ current: chapter(`👍${"a".repeat(199_999)}`) });
+    await act(async () => result.current.check());
+    expect(assistance.checkStyle).toHaveBeenCalledOnce();
+    expect(result.current).toMatchObject({ phase: "idle", checked: true });
+  });
+
   it("hides a group at once when it is switched off, and names the changed rules", async () => {
     assistance.checkStyle.mockResolvedValue({
       issues: [finding(0, 2, "fillerWord"), finding(3, 6, "passive")],
