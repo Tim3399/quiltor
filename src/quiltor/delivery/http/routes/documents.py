@@ -12,7 +12,6 @@ from functools import partial
 
 from quiltor.application import (
     MAX_SAFE_REVISION,
-    InvalidDocumentState,
     InvalidDocumentWireV1,
     PdfRendererError,
     RevisionConflict,
@@ -185,10 +184,6 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
                 expected=conflict.params.get("expected"),
                 actual=conflict.params.get("actual"),
             )
-            raise
-        except InvalidDocumentState:
-            # Expected application failures are serialized exactly once by the
-            # host's central exception mapper.
             raise
 
     updated_revision = saved.revision
