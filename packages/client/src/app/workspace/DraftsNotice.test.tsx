@@ -329,6 +329,8 @@ describe("a draft the notice has shown", () => {
     visibility = "hidden";
     show();
     await notice();
+    // The mark waits in an effect that may run after the notice is in the document.
+    await settle();
     expect(wasSeen(ADA, key)).toBe(false);
     visibility = "visible";
     act(() => {
