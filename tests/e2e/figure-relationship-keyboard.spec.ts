@@ -10,6 +10,7 @@ import { expect, test } from "./support/transient-network";
  *
  * Only the zoom is set with the wheel. From there on every step is a key.
  */
+const OPENS = "Beziehung im Board öffnen";
 const flowOf = (page: Page) => page.locator(".figure-stage .react-flow");
 
 const zoomOf = (flow: Locator) =>
@@ -45,7 +46,7 @@ async function openFigures(page: Page) {
   const mara = text("el.mara.name");
   return {
     mara,
-    entryName: `${mara} ↔ ${text("el.lumen.name")}`,
+    ends: `${mara} ↔ ${text("el.lumen.name")}`,
     card: flowOf(page).locator(`.react-flow__node[data-id="${ids.figures.mara}"]`),
     edge: flowOf(page).locator(`.react-flow__edge[data-id="${ids.relationships.e5}"]`),
   };
@@ -64,7 +65,7 @@ async function openList(page: Page) {
 for (const zoom of [0.5, 1]) {
   test(`At zoom ${zoom} a relationship is opened and left by keyboard alone`, async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    const { mara, entryName, edge } = await openFigures(page);
+    const { mara, ends, edge } = await openFigures(page);
     await zoomTo(page, zoom);
 
     const overview = page.locator(".world-overview");
@@ -75,15 +76,16 @@ for (const zoom of [0.5, 1]) {
     );
     await page.keyboard.press("Enter");
     await openList(page);
-    const entry = page.getByRole("button", { name: entryName, exact: true });
+    const entry = page.getByRole("button", { name: `${ends}, ${OPENS}`, exact: true });
     await tabTo(page, entry, "the entry of the relationship");
+    await expect(page.getByRole("tooltip").filter({ hasText: OPENS })).toBeVisible();
 
     const boardPanel = page.locator(".graph-edge-inspector-panel .graph-edge-inspector");
     for (const key of ["Enter", "Space"]) {
       await expect(boardPanel, `before ${key}`).toHaveCount(0);
       await page.keyboard.press(key);
       await expect(boardPanel, `after ${key}`).toBeFocused();
-      await expect(boardPanel).toContainText(entryName);
+      await expect(boardPanel).toContainText(ends);
       await expect(edge).toHaveClass(/\bselected\b/);
       await page.keyboard.press("Tab");
       await expect(boardPanel.getByRole("textbox", { name: "Beziehung benennen" })).toBeFocused();
@@ -105,11 +107,11 @@ test("Where the figure's panel lies over the canvas it steps aside for the relat
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const { card, entryName } = await openFigures(page);
+  const { card, ends } = await openFigures(page);
   // The overview is not shown at this width: the card on the board is the way to the figure.
   await card.click();
   await openList(page);
-  const entry = page.getByRole("button", { name: entryName, exact: true });
+  const entry = page.getByRole("button", { name: `${ends}, ${OPENS}`, exact: true });
   await tabTo(page, entry, "the entry of the relationship");
   await page.keyboard.press("Enter");
 
