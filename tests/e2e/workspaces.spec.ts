@@ -2724,7 +2724,7 @@ test("Moving preserves every element across autosave and a reload", async ({ pag
   // The test covers seeding, delayed autosave and a full reload across three viewports. The
   // extra budget replaces no waiting: the persistence step stays tied to the PUT response.
   test.setTimeout(45_000);
-  // world: a grid of twelve figures, so that every position is compared.
+  // world: exactly twelve figures and eleven relationships, counted after the move and the reload.
   const world = await createTestWorld(page, `Drag Regression ${crypto.randomUUID()}`);
   // Both calls name the world, exactly as the focused platform/http adapters do for every request:
   // creating a world no longer makes it the process's "active" one, so a request

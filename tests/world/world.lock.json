@@ -2067,6 +2067,13 @@
       },
       "title": "⟦ch.c5.title⟧"
     },
+    "world.manuscript.chapters[x-aside]": {
+      "body": "⟦ch.x-aside.body⟧",
+      "id": "x-aside",
+      "inBook": false,
+      "note": "⟦ch.x-aside.note⟧",
+      "title": "⟦ch.x-aside.title⟧"
+    },
     "world.manuscript.chapters[x-chronicle]": {
       "body": "⟦ch.x-chronicle.body-3⟧",
       "id": "x-chronicle",
@@ -2187,6 +2194,13 @@
       "parentFolderId": "act-two",
       "position": 0
     },
+    "world.manuscript.structure.items[item-x-aside]": {
+      "chapterId": "x-aside",
+      "id": "item-x-aside",
+      "kind": "chapter",
+      "parentFolderId": "act-two",
+      "position": 6
+    },
     "world.manuscript.structure.items[item-x-chronicle]": {
       "chapterId": "x-chronicle",
       "id": "item-x-chronicle",
@@ -2206,28 +2220,28 @@
       "id": "item-x-kai",
       "kind": "chapter",
       "parentFolderId": "act-two",
-      "position": 9
+      "position": 10
     },
     "world.manuscript.structure.items[item-x-kettenwache]": {
       "chapterId": "x-kettenwache",
       "id": "item-x-kettenwache",
       "kind": "chapter",
       "parentFolderId": "act-two",
-      "position": 6
+      "position": 7
     },
     "world.manuscript.structure.items[item-x-long-title]": {
       "chapterId": "x-long-title",
       "id": "item-x-long-title",
       "kind": "chapter",
       "parentFolderId": "act-two",
-      "position": 8
+      "position": 9
     },
     "world.manuscript.structure.items[item-x-siegel]": {
       "chapterId": "x-siegel",
       "id": "item-x-siegel",
       "kind": "chapter",
       "parentFolderId": "act-two",
-      "position": 7
+      "position": 8
     },
     "world.manuscript.trash[c-prologue]": {
       "chapter": {
@@ -3003,6 +3017,21 @@
       "de": "Prolog: Was der Atlas wusste",
       "en": "Prologue: What the Atlas Knew",
       "translatedFrom": "372ee6c3d8791e65"
+    },
+    "ch.x-aside.body": {
+      "de": "Diese Fassung der Ankunft bleibt vorerst draußen.",
+      "en": "This version of the arrival stays out for now.",
+      "translatedFrom": "73e8c5bc2cfcb8f3"
+    },
+    "ch.x-aside.note": {
+      "de": "Vielleicht doch noch einmal ansehen.",
+      "en": "Maybe worth another look.",
+      "translatedFrom": "2c02442864b6d7c0"
+    },
+    "ch.x-aside.title": {
+      "de": "Beiseitegelegt",
+      "en": "Set Aside",
+      "translatedFrom": "dd0414abbba4edee"
     },
     "ch.x-chronicle.body-1": {
       "de": "Die Chronik beginnt mit dem ersten Schiff im Nebel.",

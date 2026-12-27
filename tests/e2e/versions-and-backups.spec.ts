@@ -19,6 +19,10 @@ async function storedBodies(page: Page, worldId: string): Promise<string[]> {
   return stored.payload.chapters.map((chapter: { body: string }) => chapter.body);
 }
 
+// Holding a version is a save, a snapshot and a fresh read of the list, in that order; the
+// notice only follows the read. All of it takes as long as the world is big and the runner is
+// slow, so the test waits for the server's answers instead of a fixed 5 s window and then expects
+// the notice straight away (D-CI-49641840292-1, T-243).
 async function holdVersion(page: Page, dialog: Locator) {
   const snapshot = page.waitForResponse(
     (response) =>
@@ -97,7 +101,6 @@ test("A held version restores the exact earlier text and keeps the state it repl
 }) => {
   const changed = "Am Abend war der Hafen leer.";
   const world = await openWorld(page, "Versionen");
-  const opening = world.original.split("\n")[0];
   const dialog = await openFromMenu(page);
   await expect(dialog.getByRole("tab", { name: "Versionen", exact: true })).toHaveAttribute(
     "aria-selected",
@@ -152,8 +155,8 @@ test("A held version restores the exact earlier text and keeps the state it repl
   expect(await storedBodies(page, world.id)).toEqual(world.chapters);
 
   await dialog.getByRole("button", { name: "Quiltor neu laden", exact: true }).click();
-  await expect(editor).toContainText(opening);
-  await expect(editor).not.toContainText(changed);
+  // One line of the editor per line of the chapter, and no text between them.
+  await expect(editor).toHaveText(world.original.replaceAll("\n", ""));
   const again = await openFromMenu(page);
   await expect(again.getByRole("navigation", { name: "Stände" }).getByRole("button")).toHaveCount(
     3,

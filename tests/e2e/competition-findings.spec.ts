@@ -1,9 +1,8 @@
 import type { Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { readFile } from "node:fs/promises";
-import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
 import { seedExampleWorld, type SeededExampleWorld } from "./support/example-world";
-import { createTestWorld, expect, registerTestWorld, test } from "./support/world-fixture";
+import { expect, registerTestWorld, test } from "./support/world-fixture";
 
 /** The opening line of the first chapter, as the test world has it. */
 const firstLine = (world: SeededExampleWorld) => world.text("ch.c1.body").split("\n")[0];
@@ -275,45 +274,18 @@ for (const theme of ["light", "dark"] as const) {
     page,
   }, testInfo) => {
     await page.addInitScript((value) => localStorage.setItem("quiltor-theme", value), theme);
-    // world: a set-aside chapter and a bin entry, and the shared world has no set-aside chapter.
-    const world = await createTestWorld(page, `Transfer ${crypto.randomUUID()}`);
-    const original = {
-      chapters: [
-        { id: "opening", title: "Anfang", body: "Erste Fassung.", note: "Notiz." },
-        {
-          id: "draft",
-          title: "Alternative",
-          body: "Aufgehobener Entwurf.",
-          note: "",
-          inBook: false,
-        },
-      ],
-      trash: [
-        {
-          chapter: {
-            id: "deleted",
-            title: "Gelöschte Idee",
-            body: "Weiterhin rettbar.",
-            note: "Randnotiz.",
-          },
-          deletedAt: "2026-09-19T08:00:00Z",
-          originalFolderPath: [],
-          treeItem: {
-            id: "tree-deleted",
-            kind: "chapter" as const,
-            chapterId: "deleted",
-            position: 2,
-          },
-        },
-      ],
-    };
-    const seeded = await page.request.put(`/api/manuscript?world=${world.id}`, {
-      headers: { "If-Match": '"0"' },
-      data: encodeManuscriptV1(original, 0),
+    const world = await seedExampleWorld(page, {
+      include: ["base", "edge"],
+      title: `Transfer ${crypto.randomUUID()}`,
     });
-    expect(seeded.ok(), await seeded.text()).toBeTruthy();
-    await page.goto(`/?world=${world.id}`);
-    await expect(page.getByLabel("Kapiteltext")).toContainText("Erste Fassung.");
+    const documentOf = async (id: string) =>
+      (await (await page.request.get(`/api/manuscript?world=${id}`)).json()).payload;
+    const seeded = await documentOf(world.id);
+    // What the copy is compared with holds a chapter set aside and an entry in the bin.
+    expect(seeded.chapters.map((chapter: { inBook?: boolean }) => chapter.inBook)).toContain(false);
+    expect(seeded.trash.length).toBeGreaterThan(0);
+    const opening: string = seeded.chapters[0].body.split("\n")[0];
+    await expect(page.getByLabel("Kapiteltext")).toContainText(opening);
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     await page.getByRole("button", { name: "Mehr", exact: true }).click();
     await page.getByRole("menuitem", { name: "Erste Schritte", exact: true }).click();
@@ -410,11 +382,7 @@ for (const theme of ["light", "dark"] as const) {
     const imported = await (await importedResponse).json();
     registerTestWorld(page, imported.world.id);
     expect(imported.world.id).not.toBe(world.id);
-    await expect(page.getByLabel("Kapiteltext")).toContainText("Erste Fassung.");
-    const [source, copy] = await Promise.all([
-      page.request.get(`/api/manuscript?world=${world.id}`),
-      page.request.get(`/api/manuscript?world=${imported.world.id}`),
-    ]);
-    expect((await copy.json()).payload).toEqual((await source.json()).payload);
+    await expect(page.getByLabel("Kapiteltext")).toContainText(opening);
+    expect(await documentOf(imported.world.id)).toEqual(await documentOf(world.id));
   });
 }
