@@ -38,6 +38,14 @@ class SharesTests(unittest.TestCase):
         with shares.held("", 3) as three, shares.held("") as fourth:
             self.assertEqual((three, fourth), (True, False))
 
+    def test_two_holders_of_nothing_under_one_key_may_overlap(self) -> None:
+        shares = Shares(each=1, total=1)
+        first, second = shares.held("a", 0), shares.held("a", 0)
+        self.assertTrue(first.__enter__() and second.__enter__())
+        first.__exit__(None, None, None)
+        second.__exit__(None, None, None)
+        self.assertEqual(shares._held, {})
+
     def test_an_error_in_the_block_gives_back(self) -> None:
         shares = Shares(each=1)
         with self.assertRaises(ValueError), shares.held("a"):
@@ -219,6 +227,29 @@ class ShareOfOneClientTests(LimitedServer):
     def test_a_proxy_nobody_named_is_not_taken_for_one_client(self) -> None:
         port = self.held_by_two_accounts(frozenset())
         self.assertEqual(self.get(port, "/api/version")[0], 200)
+
+
+class OverlappingSmallRequestTests(LimitedServer):
+    def test_a_stale_save_overlapped_by_a_read_still_conflicts(self) -> None:
+        port = self.limited()
+        alice = self.login("alice")
+        world = self.create_world(alice)
+        cookie = {"Cookie": f"{SESSION_COOKIE}={alice}"}
+        status, raw = self.get(port, f"/api/state?world={world}", cookie)
+        self.assertEqual(status, 200)
+        body = json.dumps(json.loads(raw)).encode()
+        head = self.head_of_save(alice, world, len(body))
+        for expected in (200, 409):
+            with self.subTest(expected=expected):
+                saving = self.connect(port, head + body[:1])
+                self.eventually(
+                    lambda: bool(self.limited_server.account_requests._held), "not being read"
+                )
+                self.assertEqual(self.get(port, "/api/worlds", cookie)[0], 200)
+                saving.sendall(body[1:])
+                response = http.client.HTTPResponse(saving)
+                response.begin()
+                self.assertEqual(response.status, expected, response.read())
 
 
 class BodyBudgetTests(LimitedServer):

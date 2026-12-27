@@ -26,6 +26,10 @@ class Shares:
     @contextmanager
     def held(self, key: str, amount: int = 1) -> Iterator[bool]:
         """Hold `amount` for the block; False, holding nothing, where it does not fit."""
+        if not amount:
+            # Nothing to count: a key's entry must not go while another such block runs.
+            yield True
+            return
         admitted = self._take(key, amount)
         try:
             yield admitted
