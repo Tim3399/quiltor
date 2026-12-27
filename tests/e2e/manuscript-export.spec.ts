@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { expectReflowAtDoubledText, expectTabStaysIn } from "./support/dialog-reflow";
 import { exampleExportBook } from "./support/example-world";
 import { seedManuscriptWorld } from "./support/seed";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
@@ -143,36 +144,13 @@ test("DOCX review reflows with doubled text at 320 pixels", async ({ page }, tes
   await page.emulateMedia({ reducedMotion: "reduce" });
   await seed(page);
   const { dialog } = await openExport(page, "normseite");
-  await dialog.evaluate((root) => {
-    const elements = [root, ...root.querySelectorAll<HTMLElement>("*")];
-    const sizes = elements.map((element) => Number.parseFloat(getComputedStyle(element).fontSize));
-    elements.forEach((element, index) => {
-      (element as HTMLElement).style.transition = "none";
-      (element as HTMLElement).style.fontSize = `${sizes[index] * 2}px`;
-    });
-  });
-  const overflow = await dialog.evaluate((root) =>
-    [
-      root,
-      ...root.querySelectorAll<HTMLElement>(".dialog-content, .manuscript-export-dialog, button"),
-    ]
-      .map((element) => ({
-        className: element.className,
-        scroll: element.scrollWidth,
-        client: element.clientWidth,
-      }))
-      .filter((element) => element.scroll > element.client + 1),
-  );
-  expect(overflow).toEqual([]);
+  await expectReflowAtDoubledText(dialog, ".dialog-content, .manuscript-export-dialog, button");
   await dialog.getByRole("checkbox").check();
   await expect(
     dialog.getByRole("button", { name: "DOCX herunterladen", exact: true }),
   ).toBeEnabled();
   await page.screenshot({ path: testInfo.outputPath("docx-export-reflow.png") });
-  for (let index = 0; index < 15; index += 1) {
-    await page.keyboard.press("Tab");
-    expect(await dialog.evaluate((root) => root.contains(document.activeElement))).toBe(true);
-  }
+  await expectTabStaysIn(dialog);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 });
