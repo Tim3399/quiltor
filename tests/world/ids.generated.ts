@@ -126,6 +126,11 @@ export const WORLD = {
     actOne: "act-one",
     actTwo: "act-two",
   },
+  exportBook: {
+    xExportDeparture: "x-export-departure",
+    xExportArrival: "x-export-arrival",
+    xExportAside: "x-export-aside",
+  },
   boards: {
     mainStoryboard: "main-storyboard",
     secondBoard: "second-board",
