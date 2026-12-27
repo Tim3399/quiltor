@@ -17,9 +17,10 @@ function narrowed(around: Around): Around {
  * The places' fit with the size a card has at the zoom it arrives at (T-373, D-869): a place
  * card keeps a size on the screen below the detail tier, so it grows on the board as the zoom
  * falls, and a fit reckoned with the size measured before leaves it past the edge. Where the
- * cards would lose their names, it is reckoned once more with narrow sides (D-811); where that
- * does not keep them either, the first one stands, so that every fit ends in the same view. From
- * the detail tier up the cards are the measured ones, and React Flow's own fit stands.
+ * cards would lose their names, it is reckoned once more with narrow sides (D-811). Where that
+ * does not keep them either, the markers stand where the full cards would fit, so that every fit
+ * ends in the same view and the markers stay apart. From the detail tier up the cards are the
+ * measured ones, and React Flow's own fit stands.
  */
 export function placesFit(
   cards: readonly FitCard[],
@@ -28,11 +29,12 @@ export function placesFit(
   around: Around,
   drawn: CardsAtZoom,
 ) {
-  const reckoned = (padding: Around) =>
-    cornerFit(cards, canvas, null, { min: minZoom, max: 1 }, padding, drawn);
+  const reckoned = (padding: Around, as = drawn) =>
+    cornerFit(cards, canvas, null, { min: minZoom, max: 1 }, padding, as);
   const first = reckoned(around);
   if (first.maxZoom >= DETAIL) return { padding: around, minZoom, maxZoom: 1 };
   if (first.maxZoom >= COMPACT) return first;
   const narrow = reckoned(narrowed(around));
-  return narrow.maxZoom >= COMPACT ? narrow : first;
+  if (narrow.maxZoom >= COMPACT) return narrow;
+  return reckoned(around, { tiers: [0], box: (card) => drawn.box(card, 1) });
 }

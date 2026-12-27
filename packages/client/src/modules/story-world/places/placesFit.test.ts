@@ -73,6 +73,14 @@ describe("placesFit", () => {
     expect(first.sides[1][1]).toBeLessThanOrEqual(phone.width);
   });
 
+  it("does not push the markers together on a low canvas under the minimap's strip", () => {
+    const low = { width: 844, height: 235 };
+    const strip = { x: 0.12, top: 0.12, bottom: "174px" } as const;
+    const fit = placesFit(places(560), low, 0.08, strip, drawn);
+    // The zoom at which the full cards, 296px high in all, fit what the strip leaves.
+    expect(fit.maxZoom).toBeCloseTo((235 - 12 - 174) / 296, 2);
+  });
+
   it("keeps the side of the dock when it narrows the others", () => {
     const around = { top: "20px", right: "40px", bottom: "20px", left: "76px" } as const;
     const canvas = { width: 390, height: 300 };
