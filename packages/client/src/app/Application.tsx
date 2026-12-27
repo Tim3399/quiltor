@@ -447,11 +447,14 @@ export function App() {
     async <R extends { warnings?: readonly string[]; world?: WorldInfo }>(
       family: DocumentFamily,
       save: () => Promise<R>,
+      /** The author's answer to a conflict: it may save where a newer load is waiting. */
+      decision = false,
     ) => {
       beginSave(family);
+      const saved = bound(family, () => sendSave(family, save, decision), decision);
       return rememberMirrorWarning(
         family,
-        await bound(family, () => sendSave(family, save)).catch(noteVanishedPreview),
+        await (decision ? saved : saved.catch(noteVanishedPreview)),
       );
     },
     [beginSave, bound, noteVanishedPreview, rememberMirrorWarning, sendSave],
@@ -492,19 +495,6 @@ export function App() {
     saveStoryboards,
     undefined,
     drafts.options.storyboards,
-  );
-  const saveDecision = useCallback(
-    async <R extends { warnings?: readonly string[]; world?: WorldInfo }>(
-      family: DocumentFamily,
-      save: () => Promise<R>,
-    ) => {
-      beginSave(family);
-      return rememberMirrorWarning(
-        family,
-        await bound(family, () => sendSave(family, save, true), true),
-      );
-    },
-    [beginSave, bound, rememberMirrorWarning, sendSave],
   );
   const { isDirty: isManuscriptDirty, discard: discardManuscript } = manuscriptSave;
   const { isDirty: isFiguresDirty, discard: discardFigures } = figureSave;
@@ -592,8 +582,11 @@ export function App() {
     const family = recoveryFamily;
     if (!family) return;
     await saveOf(family).resolve(local[family], (snapshot) =>
-      saveDecision(family, () =>
-        documentGateway(family).saveExpected(snapshot, persisted[family].revision).then(goingOn),
+      saveDocument(
+        family,
+        () =>
+          documentGateway(family).saveExpected(snapshot, persisted[family].revision).then(goingOn),
+        true,
       ),
     );
     settlePendingLoad(family);
