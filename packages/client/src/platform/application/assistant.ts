@@ -99,7 +99,8 @@ export interface AssistantGateway extends AssistantRelayGateway, AssistantProvid
     errorCode?: string;
   }>;
   jobStatus(id: string, signal?: AbortSignal): Promise<AssistantJobState>;
-  cancelJob(id: string): Promise<AssistantJobState>;
+  /** `worldId`: the job's world, where another one may be open by now. */
+  cancelJob(id: string, worldId?: string): Promise<AssistantJobState>;
   wait(
     id: string,
     signal?: AbortSignal,
@@ -112,6 +113,7 @@ export interface AssistantGateway extends AssistantRelayGateway, AssistantProvid
     chapterIds?: string[],
     batch?: AssistantBatchRequest,
     idempotencyKey?: string,
+    /** Called as well when the answer that names the job comes after an abort. */
     onJobCreated?: (job: AssistantJobState) => void,
     /** A browser engine for this job (T-61); absent means the server's own model. */
     engine?: AssistantEngineWire,

@@ -61,6 +61,8 @@ export function useAssistantConversation({
   const [jobWait, setJobWait] = useState<AssistantJobWait>(null);
   const abortRef = useRef<AbortController | null>(null);
   const activeJobRef = useRef<string | null>(null);
+  // Sends the author cancelled, as against those only left with their world.
+  const cancelledRef = useRef(new WeakSet<AbortController>());
   // The wait for a persisted job, which ends when the conversation does (T-503).
   const resumedWaitRef = useRef<AbortController | null>(null);
   // The wait of a fresh send, which ends with the conversation as well (T-503-2).
@@ -350,6 +352,13 @@ export function useAssistantConversation({
           batch,
           idempotencyKey,
           (job) => {
+            // Named only now, after the wait for it ended: a cancelled job is cancelled here, in
+            // its own world, and one that was left stays as it is (T-576).
+            if (controller.signal.aborted) {
+              if (cancelledRef.current.has(controller))
+                void quiltorClient.application.assistant.cancelJob(job.id, worldId).catch(() => {});
+              return;
+            }
             activeJobRef.current = job.id;
             ownJobsRef.current.add(job.id);
             const currentProgressId = job.progressId || batch?.progressId || undefined;
@@ -414,6 +423,7 @@ export function useAssistantConversation({
       watchBatchProgress,
       currentEngine,
       relayLoop,
+      worldId,
     ],
   );
 
@@ -421,6 +431,7 @@ export function useAssistantConversation({
     const jobId = activeJobRef.current;
     // A client job: stop the engine and answer its open call with `cancelled` (F-61-5).
     void relayLoop.cancel();
+    if (abortRef.current) cancelledRef.current.add(abortRef.current);
     abortRef.current?.abort();
     if (jobId) void quiltorClient.application.assistant.cancelJob(jobId).catch(() => {});
   }, [relayLoop]);

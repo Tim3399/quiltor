@@ -52,6 +52,17 @@ function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortError();
 }
 
+/** What `work` gives; on an abort the caller is let go, and the work goes on. */
+function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return work;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(abortError());
+    signal.addEventListener("abort", abort, { once: true });
+    if (signal.aborted) abort();
+    void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}
+
 function delay(ms: number, signal?: AbortSignal): Promise<void> {
   throwIfAborted(signal);
   return new Promise((resolve, reject) => {
@@ -100,7 +111,6 @@ async function createJob(
           ...(engine ? { engine: engineWire, engineModel } : {}),
         }),
       ),
-      signal,
     });
     return {
       ...wire,
@@ -131,11 +141,15 @@ async function getJob(
   return decodeAssistantJobV1(response.job, applicationCodeForHttpStatus(response.job.httpStatus));
 }
 
-async function cancelJob(state: HttpApplicationState, id: string): Promise<AssistantJobState> {
+async function cancelJob(
+  state: HttpApplicationState,
+  id: string,
+  worldId?: string,
+): Promise<AssistantJobState> {
   const response = await requestJson<{ ok: boolean; job: AssistantJobWireV1 }>(CANCEL_PATH, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(withWorldBody(state, { id })),
+    body: JSON.stringify(worldId ? { id, worldId } : withWorldBody(state, { id })),
   });
   return decodeAssistantJobV1(response.job, applicationCodeForHttpStatus(response.job.httpStatus));
 }
@@ -231,7 +245,7 @@ async function waitForJob(
 export function createAssistantJobsHttpGateway(state: HttpApplicationState): AssistantJobMethods {
   return {
     jobStatus: (id, signal) => getJob(state, id, signal),
-    cancelJob: (id) => cancelJob(state, id),
+    cancelJob: (id, worldId) => cancelJob(state, id, worldId),
     wait: (id, signal, onWait) => waitForJob(state, id, signal, onWait),
     chat: async (
       question,
@@ -244,7 +258,10 @@ export function createAssistantJobsHttpGateway(state: HttpApplicationState): Ass
       engine,
       onWait,
     ) => {
-      const created = await createJob(
+      throwIfAborted(signal);
+      // An abort does not cut this request off: the server may have the job already, and only
+      // the answer names it (T-576).
+      const creating = createJob(
         state,
         question,
         history,
@@ -253,8 +270,11 @@ export function createAssistantJobsHttpGateway(state: HttpApplicationState): Ass
         batch,
         idempotencyKey,
         engine,
-      );
-      onJobCreated?.(created.job);
+      ).then((created) => {
+        onJobCreated?.(created.job);
+        return created;
+      });
+      const created = await untilAborted(creating, signal);
       if (
         created.job.status === "completed" ||
         created.job.status === "failed" ||
