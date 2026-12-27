@@ -353,6 +353,10 @@ class SharedThreadsTests(LimitedServer):
         self.assertEqual(self.get(port, "/api/version")[0], 200, "the health check")
         self.assertNotEqual(self.get(port, "/login")[0], 503, "a sign-in")
 
+    def test_an_account_has_at_least_24_from_32_threads_on(self) -> None:
+        self.limited(MAX_HANDLER_THREADS=32)
+        self.assertEqual(self.limited_server.account_requests._each, 24)
+
     def test_at_8_threads(self) -> None:
         self.hold_files()
         port = self.limited(MAX_HANDLER_THREADS=8)
