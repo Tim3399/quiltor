@@ -185,6 +185,7 @@ describe("the product's browser engine on a hosted server (D-T-275-F1)", () => {
   });
 
   it("without the premium role and without WebGPU says why neither engine can run", async () => {
+    vi.stubGlobal("isSecureContext", true);
     slots.product = true;
     vi.stubGlobal("navigator", {});
     renderPanel({ clientAi: true, multiUser: true }, false);
