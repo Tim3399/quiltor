@@ -89,15 +89,11 @@ class ContractCompletenessTests(unittest.TestCase):
 
     def test_what_the_system_says_about_making_folders_is_what_this_python_can_do(self):
         """Folders are made by descriptor only where Python offers `dir_fd` and `O_NOFOLLOW`
-        (T-642); Windows has neither, so there the claim is False."""
+        (T-642); Windows has neither, so there the claim is False. The flag to open a folder for
+        search only is no part of the claim: without it the folder is opened for reading."""
         import os
 
-        search = getattr(system.make_directories_no_follow, "search", "")
-        can = (
-            {os.open, os.mkdir} <= os.supports_dir_fd
-            and hasattr(os, "O_NOFOLLOW")
-            and hasattr(os, search)
-        )
+        can = {os.open, os.mkdir} <= os.supports_dir_fd and hasattr(os, "O_NOFOLLOW")
         self.assertEqual(system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS, can)
         self.assertFalse(windows.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS)
         self.assertTrue(linux.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS)
@@ -126,6 +122,32 @@ class ContractCompletenessTests(unittest.TestCase):
                     with self.assertRaises(OSError) as refused:
                         system.make_directories_no_follow(path)
                     self.assertIn(refused.exception.errno, (errno.ELOOP, errno.ENOTDIR))
+            self.assertEqual(list(outside.iterdir()), [])
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS, "folders are made by path here"
+    )
+    def test_a_python_without_the_search_flag_still_follows_no_link(self):
+        """CPython names `O_SEARCH` only where the macOS SDK it was built with has it; the walk
+        then ended every backup in an AttributeError (F-642s4-1)."""
+        import errno
+        import os
+        import tempfile
+
+        search = getattr(system.make_directories_no_follow, "search", "")
+        if hasattr(os, search):
+            self.addCleanup(setattr, os, search, getattr(os, search))
+            delattr(os, search)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            system.make_directories_no_follow(root / "a" / "b")
+            self.assertTrue((root / "a" / "b").is_dir())
+            outside, link = root / "outside", root / "link"
+            outside.mkdir()
+            link.symlink_to(outside, target_is_directory=True)
+            with self.assertRaises(OSError) as refused:
+                system.make_directories_no_follow(link / "c")
+            self.assertIn(refused.exception.errno, (errno.ELOOP, errno.ENOTDIR))
             self.assertEqual(list(outside.iterdir()), [])
 
     def test_each_system_makes_folders_the_way_it_claims(self):

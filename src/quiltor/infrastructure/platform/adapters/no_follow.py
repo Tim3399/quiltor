@@ -29,8 +29,9 @@ class DescriptorFolders:
 
     `search` names the `os` flag that opens a folder one may only pass through, without the right
     to read it: `O_PATH` on Linux, `O_SEARCH` (`O_EXEC | O_DIRECTORY`, macOS SDK `sys/fcntl.h`) on
-    macOS. `O_RDONLY` would need the right to read every folder from the root down, which mkdir by
-    path never needed (F-642s1-1).
+    macOS. `O_RDONLY` needs the right to read every folder from the root down, which mkdir by path
+    never needed (F-642s1-1), so it only stands in where this Python was built without the flag
+    (F-642s4-1). A link is refused either way.
 
     A link (or anything that is not a folder) at any component, from the root down, raises
     OSError with errno ELOOP or ENOTDIR, and nothing is made behind it.
@@ -40,7 +41,7 @@ class DescriptorFolders:
 
     def __call__(self, path: Path) -> None:
         flags = (
-            getattr(os, self.search)
+            getattr(os, self.search, os.O_RDONLY)
             | getattr(os, "O_DIRECTORY", 0)
             | getattr(os, "O_NOFOLLOW", 0)
             | getattr(os, "O_CLOEXEC", 0)
