@@ -2305,9 +2305,11 @@ require("node:module").syncBuiltinESMExports();
         env.NODE_OPTIONS = `--require ${noProc}`;
         writeFileSync(
           join(bin, "ps"),
+          // One process, as the real ps is: a `sleep` the shell starts just after the signal would
+          // outlive it and hold the answer open.
           `#!/bin/sh
 case "$*" in
-  *" ${process.pid}") echo look >> "$FAKE_DOCKER_DIR/calls.log"; sleep ${HUNG_MS / 1000}; echo later ;;
+  *" ${process.pid}") echo look >> "$FAKE_DOCKER_DIR/calls.log"; exec sleep ${HUNG_MS / 1000} ;;
   *) echo mine ;;
 esac
 `,
