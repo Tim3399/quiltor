@@ -23,6 +23,7 @@ from quiltor.modules.assistant.batch import (
     broad_scope_reply,
     estimate_batch_seconds,
     open_choice_ids,
+    reads_in_groups,
     without_open_candidates,
 )
 from quiltor.modules.assistant.budget import (
@@ -981,7 +982,7 @@ def _complete_once(
                 "estimateSeconds": estimate_batch_seconds(chapter_count),
             },
         }
-    if run_batches and (not chapter_ids or extraction_mode):
+    if reads_in_groups(run_batches, chapter_ids, mode):
         return runtime._run_batches(
             question,
             manuscript,

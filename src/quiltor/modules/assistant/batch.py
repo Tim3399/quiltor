@@ -26,6 +26,12 @@ from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, UNTITL
 BATCH_GROUP_TOKEN_BUDGET = 3500
 
 
+def reads_in_groups(run_batches: bool, chapter_ids: list[str] | None, mode: str) -> bool:
+    """Whether a request is taken group by group. Naming chapters makes a chat one call, also
+    with `runBatches`; an extraction is always taken in parts."""
+    return run_batches and (not chapter_ids or mode == "world_extraction")
+
+
 def estimate_batch_seconds(chapter_count: int, factor: float = 1.0) -> float:
     """Rough estimate only, deliberately conservative and presented as a range, not a
     false-precision number: group_count * (a typical group's max_tokens / a slow-end

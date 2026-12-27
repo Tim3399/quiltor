@@ -9,6 +9,7 @@ from contextlib import contextmanager, suppress
 from typing import Any
 
 from quiltor.application.observability import Metrics, StructuredLogger
+from quiltor.modules.assistant.batch import reads_in_groups
 from quiltor.modules.assistant.engines import SERVER, ClientEngineFailure
 from quiltor.modules.assistant.ports import (
     AssistantInteractionLogger,
@@ -53,11 +54,14 @@ SERVER_JOB_SECONDS = 10 * 60.0
 
 
 def runs_in_parts(payload: dict[str, Any]) -> bool:
-    """Whether a job reads the manuscript part by part (`runBatches`): such a job may take
-    the long limit passed in by the composition root (the relay's JOB_TOTAL_SECONDS),
-    whatever its mode (D-T-399-3f-B2). The assistant route stores `runBatches` true for
-    every extraction (routes/assistant.py), and it is the only way a job is created."""
-    return bool(payload.get("runBatches"))
+    """Whether a job reads the manuscript part by part: only such a job may take the long limit
+    passed in by the composition root (the relay's JOB_TOTAL_SECONDS, D-T-399-3f-B2). The
+    completion asks the same question, so `runBatches` alone does not lengthen a job (T-568)."""
+    return reads_in_groups(
+        bool(payload.get("runBatches")),
+        payload.get("chapterIds") or [],
+        str(payload.get("mode") or "chat"),
+    )
 
 
 PRUNE_EVERY_SECONDS = 24 * 60 * 60
