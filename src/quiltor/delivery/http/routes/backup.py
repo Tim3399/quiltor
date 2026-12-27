@@ -214,6 +214,7 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
         authorization = app.backup_authorization(endpoint, request.session, retry_now=True)
     except (PermissionError, RuntimeError) as exc:
         return _send_unauthorized(handler, exc, "restore_remote")
+    restored = []
     try:
         with app.lock:
             result = app.backups.restore_remote(
@@ -223,7 +224,10 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
                 endpoint,
                 authorization,
                 parse_request_key(handler.headers.get("Idempotency-Key")),
+                restored=restored,
             )
+        for context, entry in restored:
+            app.backups.adopt_remote_label(context, entry, authorization, app.lock)
         app.forget_world_damage(world_id)
         handler.send_json(result)
     except BackupServerRefusedSignIn:

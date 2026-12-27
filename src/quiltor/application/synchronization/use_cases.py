@@ -575,7 +575,7 @@ class SynchronizationUseCases:
         _documents, cached_blobs, target_fingerprint = self._validated_remote_documents(
             context, entry, authorization
         )
-        kind = remote_stock.remote_kind(self._remote, context, entry, authorization)
+        kind = remote_stock.remote_kind(self._remote, self._history, context, entry, authorization)
         # Recheck before any local mutation. A newer remote head must be surfaced,
         # while the selected immutable snapshot remains available for preview.
         current_head = self._remote.sync_head(context, authorization)

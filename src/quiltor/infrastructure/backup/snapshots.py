@@ -63,7 +63,11 @@ from quiltor.application.backups import (
     RemoteBackupGateway,
 )
 from quiltor.application.backups import WorldBackupContext as BackupContext
-from quiltor.application.backups.errors import BackupServerAnswer, BackupServerFailed
+from quiltor.application.backups.errors import (
+    BackupServerAnswer,
+    BackupServerFailed,
+    BackupServerRefusedSignIn,
+)
 from quiltor.application.backups.ports import SnapshotKind
 from quiltor.application.backups.types import CopyCheck
 from quiltor.application.errors import ApplicationGatewayError, WorldDamaged
@@ -153,6 +157,9 @@ def _named_over(entry: dict[str, Any]) -> bool:
 # single value to the maximum size of its already-validated database blob before
 # asking SQLite to materialize it. A tighter limit would reject valid v1 extension
 # fields, whose target IDs and future keys are intentionally unbounded.
+# The endpoint's own "no" about one label (D-814). Every other failure leaves the label due.
+_LABEL_REFUSALS = frozenset({"sync.label_unknown_version", "sync.label_refused"})
+
 _MAX_CHAPTER_EXTRA_BYTES = MAX_BLOB_BYTES
 _MAX_TEXT_MARKS = 10_000
 _MAX_TRANSFER_STATUS_BYTES = 16 * 1024
@@ -1071,8 +1078,9 @@ class SnapshotStore:
         reads like a generated one. Best effort, the versions are up without them. Every push of
         the world takes along those still outstanding, also of versions pushed by a Quiltor
         without labels: the one just pushed, and each other one until the endpoint has answered
-        for it once in this process. An endpoint that cannot be reached is asked again next time.
-        The gateway logs what does not travel.
+        about it once in this process: stored, kept from before, or refused by name. An endpoint
+        that is not reached or refuses the sign-in ends the round. The gateway logs what does
+        not travel.
         """
         if self._remote_gateway is None:
             return
@@ -1091,11 +1099,18 @@ class SnapshotStore:
                 continue
             try:
                 self._remote_gateway.put_label(ctx, snapshot_id, "manual", authorization)
-            except SyncGatewayFailure:
-                return  # not reached: no use in trying the others, each could wait 15 s
+            except SyncGatewayFailure as failure:
+                if failure.code not in _LABEL_REFUSALS:
+                    return  # not reached: no use in trying the others, each could wait 15 s
+            except BackupServerRefusedSignIn:
+                return
             except (BackupServerAnswer, BackupServerFailed, BackupContractError):
-                pass  # no place for labels, or this version was never pushed
+                continue  # no answer about this label: it stays due
             self._labels_answered.add(key)
+
+    def takes_label(self, entry: dict[str, Any]) -> bool:
+        """Whether an endpoint's label could say more about this version than its name."""
+        return _named_over(entry)
 
     def adopt_label(self, ctx: BackupContext, entry: dict[str, Any], kind: str) -> None:
         """Take over what another device recorded: only that a person typed a name which reads

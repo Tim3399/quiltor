@@ -12,12 +12,17 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import cast
-from unittest.mock import MagicMock, patch
+from unittest.mock import ANY, MagicMock, patch
 
 import _isolation  # noqa: F401
 
 from quiltor.application.backups import BackupAuthorization, CopyCheck, WorldBackupContext
-from quiltor.application.backups.errors import BackupServerAnswer, RestoreTargetChanged
+from quiltor.application.backups.errors import (
+    BackupServerAnswer,
+    BackupServerFailed,
+    BackupServerRefusedSignIn,
+    RestoreTargetChanged,
+)
 from quiltor.application.errors import WorldDamaged
 from quiltor.application.place_maps import UNREFERENCED_GRACE
 from quiltor.application.synchronization import (
@@ -423,6 +428,10 @@ class CloudSyncApplicationTest(unittest.TestCase):
         before = service._history._labels_path(context).read_bytes()
         service._history.adopt_label(context, entry, "manual")
         self.assertEqual(before, service._history._labels_path(context).read_bytes())
+        # A different label of this device's own stays as well.
+        service._history._append_label(context, snapshot_id, "automatic")
+        service._history.adopt_label(context, entry, "manual")
+        self.assertEqual("automatic", service._history._labels(context).get(snapshot_id))
 
     def test_an_outstanding_label_goes_with_the_next_push(self):
         # As after a push by a Quiltor without labels, or with the endpoint gone for a moment.
@@ -430,10 +439,71 @@ class CloudSyncApplicationTest(unittest.TestCase):
         with patch.object(self.remote, "put_label", side_effect=unreachable):
             snapshot_id = self._push_a_labelled_version()
         self.assertEqual({}, self.remote.labels)
-        context, _ = self.devices["a"]
-        (context.manuscripts / "01 - Chapter.md").write_text("Weiter", encoding="utf-8")
+        self._save("a", "Weiter")
         self._sync("a")
         self.assertEqual({snapshot_id: "manual"}, self.remote.labels)
+
+    def test_a_label_stays_due_until_the_endpoint_answers_about_it(self):
+        failures = {
+            "not reached": SyncGatewayFailure("sync.unavailable", status=502),
+            "sign-in": BackupServerRefusedSignIn("401"),
+            "429, 503 or no code": BackupServerFailed(params={"operation": "label"}),
+        }
+        snapshot_id = None
+        for number, (kind, failure) in enumerate(failures.items()):
+            with (
+                self.subTest(kind=kind),
+                patch.object(self.remote, "put_label", side_effect=failure) as sent,
+            ):
+                if snapshot_id is None:
+                    snapshot_id = self._push_a_labelled_version()
+                self._save("a", f"Stand {number}")
+                self._sync("a")
+                sent.assert_any_call(ANY, snapshot_id, "manual", ANY)
+        self._save("a", "Zuletzt")
+        self._sync("a")
+        assert snapshot_id is not None
+        self.assertEqual("manual", self.remote.labels[snapshot_id])
+
+    def test_an_unreached_endpoint_or_a_refused_sign_in_ends_the_round(self):
+        context, service = self.devices["a"]
+        context.manuscripts.mkdir(parents=True, exist_ok=True)
+        for failure in (
+            SyncGatewayFailure("sync.unavailable", status=502),
+            BackupServerRefusedSignIn("401"),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+                with patch.object(self.remote, "put_label", side_effect=failure) as sent:
+                    for number in (1, 2):
+                        chapter = context.manuscripts / "01 - Chapter.md"
+                        chapter.write_text(f"{type(failure).__name__} {number}", encoding="utf-8")
+                        service._history.commit(context, 'Chapter "Chapter" edited', False)
+                    self._save("a", type(failure).__name__)
+                    self._sync("a")
+                self.assertEqual(1, sent.call_count)
+
+    def test_a_refusal_by_name_is_not_asked_about_again(self):
+        for code in ("sync.label_unknown_version", "sync.label_refused"):
+            with self.subTest(code=code):
+                refusal = SyncGatewayFailure(code, status=404)
+                with patch.object(self.remote, "put_label", side_effect=refusal):
+                    snapshot_id = self._push_a_labelled_version()
+                self._save("a", f"Nach {code}")
+                with patch.object(self.remote, "put_label") as sent:
+                    self._sync("a")
+                self.assertNotIn(snapshot_id, [call.args[1] for call in sent.call_args_list])
+                self.tearDown()
+                self.setUp()
+
+    def test_no_label_is_asked_for_where_the_name_says_who_typed_it(self):
+        context, service = self.devices["a"]
+        context.manuscripts.mkdir(parents=True, exist_ok=True)
+        service._history.commit(context, "Fassung 2", False)
+        self._sync("a")
+        with patch.object(self.remote, "label") as asked:
+            self._pull_on_b()
+        for call in asked.call_args_list:
+            self.assertNotEqual(service._history.entries(context)[0]["id"], call.args[1])
 
     def _state_of(self, device):
         context, _ = self.devices[device]

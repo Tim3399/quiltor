@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import uuid
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
@@ -150,13 +151,22 @@ class BackupUseCases:
         request_key: str | None = None,
         *,
         stock: RemoteStock | None = None,
+        restored: list[tuple[WorldBackupContext, dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
         """`stock` (from `prepare_remote`) restores without the network; without it the list
-        and the files are fetched here, and `authorization` is needed."""
+        and the files are fetched here, and `authorization` is needed. `restored` is then told
+        which version was taken over, for `adopt_remote_label`."""
         with self._observer.observe("backup", "restore_remote"):
             try:
                 return self._restore_remote(
-                    world_id, owner_sub, snapshot_id, endpoint, authorization, request_key, stock
+                    world_id,
+                    owner_sub,
+                    snapshot_id,
+                    endpoint,
+                    authorization,
+                    request_key,
+                    stock,
+                    restored,
                 )
             except RestoreAlreadyDone as done:
                 return self._remote_answer(world_id, owner_sub, done.receipt)
@@ -177,6 +187,7 @@ class BackupUseCases:
         authorization: BackupAuthorization | None,
         request_key: str | None,
         stock: RemoteStock | None = None,
+        restored: list[tuple[WorldBackupContext, dict[str, Any]]] | None = None,
     ) -> dict[str, Any]:
         database = self._worlds.paths_for(world_id).documents.database
         what = restore_what("server", snapshot_id)
@@ -220,10 +231,25 @@ class BackupUseCases:
                 ),
             )
         self._history.adopt_label(context, entry, kind)
+        if stock is None and restored is not None:
+            restored.append((context, entry))
         # Derived files; what fails here is written when the world is opened.
         with contextlib.suppress(Exception):  # the authoritative restore already committed
             self._worlds.refresh_mirrors(world_id)
         return {**answer, "title": entry.get("title", "")}
+
+    def adopt_remote_label(
+        self,
+        context: WorldBackupContext,
+        entry: dict[str, Any],
+        authorization: BackupAuthorization,
+        locked: AbstractContextManager[Any],
+    ) -> None:
+        """Ask who named a restored version and record it. It waits for the endpoint, so the
+        caller holds no lock; `locked` is taken for the writing alone (T-163)."""
+        kind = self._versions.kind(context, entry, authorization)
+        with locked:
+            self._history.adopt_label(context, entry, kind)
 
     def prepare_remote(
         self, context: WorldBackupContext, snapshot_id: str, authorization: BackupAuthorization
