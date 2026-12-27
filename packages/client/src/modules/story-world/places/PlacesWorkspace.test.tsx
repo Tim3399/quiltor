@@ -376,7 +376,12 @@ describe("PlacesWorkspace map overlays", () => {
   it("keeps compact measurement on the map and opens the last place after measuring", () => {
     vi.stubGlobal(
       "matchMedia",
-      vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+      // Compact, but wider than the phone row that hands the measuring toggle to the menu.
+      vi.fn((query: string) => ({
+        matches: query !== "(max-width: 380px)",
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
     );
     render(
       <I18nProvider>
