@@ -185,7 +185,10 @@ for (const { workspace, menu } of VIEWS) {
             await expect(page.getByRole("menu")).toBeVisible();
           }
           await check(page, id, zoom);
-          if (workspace === "Orte" && zoom !== "min" && zoom !== "max") {
+          // On a phone lying down the minimap's strip leaves a low canvas, and the places are
+          // markers there, as they were before (T-373).
+          const low = size.height < 500;
+          if (workspace === "Orte" && !low && zoom !== "min" && zoom !== "max") {
             await expectPlacesNamed(page, id);
           }
         }

@@ -208,15 +208,9 @@ test.describe("The map-edge hint on an upright phone", () => {
   test("stands above the dock and leaves all five buttons free", async ({ page }) => {
     const world = await openBoard(page, "Orte");
     const city = world.text("el.nordhafen.name");
-    // A marker of the overview has no commands: nearer to it until its card offers to open it.
-    const node = page.locator('.react-flow__node[data-id="nordhafen"]');
-    const open = page.getByRole("button", { name: `${city} öffnen`, exact: true });
-    for (let step = 0; step < 20 && !(await open.isVisible()); step += 1) {
-      await node.hover();
-      await page.mouse.wheel(0, -200);
-      await page.waitForTimeout(300);
-    }
-    await open.click();
+    // On a phone a selected place opens its sheet, and the sheet offers to open it.
+    await page.locator('.react-flow__node[data-id="nordhafen"]').click();
+    await page.getByRole("button", { name: `${city} öffnen`, exact: true }).click();
     await expect(page.locator(".place-level-trail")).toContainText(city);
     await page.waitForTimeout(500);
     const hint = page.locator(".place-map-edge-hint");
