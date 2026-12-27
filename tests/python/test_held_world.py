@@ -835,6 +835,53 @@ class HeldWorldTests(_World, unittest.TestCase):
         self.assertFalse(aside.exists())
         self._assert_sound(TEXT)
 
+    def test_an_empty_log_at_either_place_does_not_keep_a_sound_file_aside(self) -> None:
+        """T-604: Apple's SQLite leaves an empty log after a clean close, and it is no log. The
+        log with the text is found and stays with its file, at whichever place it lies."""
+        self._leave_text_in_the_log()
+        file, log = self.database.read_bytes(), Path(f"{self.database}-wal").read_bytes()
+        folder = self.backups / "damaged"
+        folder.mkdir(parents=True, exist_ok=True)
+        aside = folder / "world-20260101-000000-000000.sqlite3"
+        for name, at_place, at_aside in (
+            ("the text beside the file put aside", b"", log),
+            ("the text at the place of the world", log, b""),
+        ):
+            with self.subTest(name), patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0):
+                world_catalog._remove_database_files(self.database)
+                aside.write_bytes(file)
+                Path(f"{self.database}-wal").write_bytes(at_place)
+                Path(f"{aside}-wal").write_bytes(at_aside)
+                self._assert_sound(LOGGED)
+                self.assertFalse(Path(f"{aside}-wal").exists())
+
+    def test_two_logs_with_content_keep_a_sound_file_aside(self) -> None:
+        """T-604, neighbour: neither log may be replaced by the other."""
+        self._leave_text_in_the_log()
+        folder = self.backups / "damaged"
+        folder.mkdir(parents=True, exist_ok=True)
+        aside = folder / "world-20260101-000000-000000.sqlite3"
+        shutil.move(self.database, aside)
+        log = Path(f"{self.database}-wal").read_bytes()
+        Path(f"{aside}-wal").write_bytes(log)
+        stray = b"Y: another log. " * 40
+        Path(f"{self.database}-wal").write_bytes(stray)
+        self.assertEqual(set_aside.aside_state(self.world, self.paths), "held")
+        self.assertEqual(Path(f"{self.database}-wal").read_bytes(), stray)
+        self.assertEqual(Path(f"{aside}-wal").read_bytes(), log)
+
+    def test_an_empty_log_put_aside_never_replaces_the_one_at_the_place(self) -> None:
+        self._leave_text_in_the_log()
+        log = Path(f"{self.database}-wal").read_bytes()
+        self.backups.mkdir(parents=True, exist_ok=True)
+        aside = self.backups / "aside.sqlite3"
+        shutil.move(self.database, aside)
+        Path(f"{aside}-wal").write_bytes(b"")
+        set_aside._put_back(aside, self.database)
+        self.assertEqual(Path(f"{self.database}-wal").read_bytes(), log)
+        self.assertFalse(Path(f"{aside}-wal").exists())
+        self._assert_sound(LOGGED)
+
     def test_a_file_without_a_world_that_holds_anything_is_kept_not_removed(self) -> None:
         """F-522-7: only an empty file goes; one with a table or an open journal is set aside."""
         journal = b"J: an open rollback journal. " * 40

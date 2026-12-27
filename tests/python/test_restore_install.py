@@ -20,6 +20,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from database_files import names_without_leftovers
 
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.errors import RestoreTargetChanged
@@ -76,7 +77,7 @@ class InstallCase(unittest.TestCase):
         self.staged = make(self.root / "staged.sqlite3", "neu", rows=ROWS * 2)
 
     def names(self) -> list[str]:
-        return sorted(path.name for path in self.worlds.iterdir())
+        return names_without_leftovers(self.worlds)
 
     def child(self, body: str) -> subprocess.Popen[str]:
         """A process that runs `body` and stops where it calls stop(); see `end`."""
@@ -262,9 +263,7 @@ class WriteIntoTests(InstallCase):
         make(self.target, "alt", page_size=8192)
         install_world(self.staged, self.target)
         self.assertEqual(text_of(self.target), "neu")
-        self.assertEqual(
-            sorted(path.name for path in self.root.iterdir()), ["staged.sqlite3", "worlds"]
-        )
+        self.assertEqual(names_without_leftovers(self.root), ["staged.sqlite3", "worlds"])
 
     def test_the_guard_speaks_before_anything_is_written(self):
         asked: list[Path] = []
@@ -444,8 +443,9 @@ class ConfirmUnderTheLockTests(InstallCase):
 class PublishTests(InstallCase):
     def test_a_missing_world_is_there_whole(self):
         install_world(self.staged, self.target, guard=self.fail)
+        # Looked at before the world is opened: opening may leave files of its own (T-604).
+        self.assertEqual(sorted(path.name for path in self.worlds.iterdir()), ["world.sqlite3"])
         self.assertEqual(text_of(self.target), "neu")
-        self.assertEqual(self.names(), ["world.sqlite3"])
 
     def test_what_is_only_in_the_staged_wal_is_published_as_well(self):
         self.ended_at_its_stop(
@@ -555,8 +555,9 @@ class PublishTests(InstallCase):
         Path(f"{self.target}-wal").write_bytes(b"")
         Path(f"{self.target}-shm").write_bytes(b"x")
         install_world(self.staged, self.target)
+        # Looked at before the world is opened: opening may leave files of its own (T-604).
+        self.assertEqual(sorted(path.name for path in self.worlds.iterdir()), ["world.sqlite3"])
         self.assertEqual(text_of(self.target), "neu")
-        self.assertEqual(self.names(), ["world.sqlite3"])
 
     def test_a_wal_that_cannot_be_moved_stops_the_restore(self):
         orphan = Path(f"{self.target}-wal")
