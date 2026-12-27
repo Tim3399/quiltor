@@ -135,6 +135,19 @@ async function viewportTopLine(scroller: Locator) {
   });
 }
 
+/**
+ * The editor draws only the lines near the view and estimates the height of the others, so its
+ * end moves down while they are measured: one jump can stop short of the last line.
+ */
+async function scrollToLastLine(scroller: Locator, lastLine: Locator) {
+  await expect(async () => {
+    await scroller.evaluate((element) => {
+      element.scrollTop = element.scrollHeight;
+    });
+    await expect(lastLine).toBeInViewport({ timeout: 500 });
+  }).toPass({ timeout: 15_000 });
+}
+
 async function pressRepeatedly(page: Page, key: string, count: number) {
   for (let index = 0; index < count; index += 1) {
     await page.keyboard.press(key, { delay: 20 });
@@ -181,10 +194,8 @@ async function expectReturnToTextRestoresSession(page: Page, scrollRatio: number
 
   const editor = page.getByLabel("Kapiteltext");
   const scroller = page.locator(".editor-scroll");
-  await scroller.evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
-  });
   const lastLine = editor.locator(".cm-line").filter({ hasText: "Am Ende wartet der Zielpunkt." });
+  await scrollToLastLine(scroller, lastLine);
   const caretOffset = "Am Ende wartet der Zielpunkt.".length - "punkt.".length;
   const caret = await establishKeyboardSelection(
     lastLine,
@@ -233,10 +244,10 @@ async function expectReturnToTextRestoresSession(page: Page, scrollRatio: number
     .toEqual({ text: savedTopLine?.text, offsetWithinTwoPixels: true });
 
   await page.keyboard.type("Y");
-  await scroller.evaluate((element) => {
-    element.scrollTop = element.scrollHeight;
-  });
-  await expect.poll(() => editorText(editor)).toContain("Am Ende wartet der ZielXYpunkt.");
+  await scrollToLastLine(
+    scroller,
+    editor.locator(".cm-line").filter({ hasText: "Am Ende wartet der ZielXYpunkt." }),
+  );
   await openChapterDetails(page);
 }
 
