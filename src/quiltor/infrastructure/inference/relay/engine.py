@@ -30,6 +30,7 @@ from quiltor.infrastructure.inference.relay.tickets import (
     RelayTicketStore,
 )
 from quiltor.infrastructure.inference.shared.contract import json_object_fallback
+from quiltor.modules.assistant.budget import prompt_text
 from quiltor.modules.assistant.engines import CLIENT_ERROR_CODES, ClientEngineFailure
 from quiltor.modules.assistant.ports import (
     IncompleteInferenceResponse,
@@ -54,14 +55,6 @@ SMOOTHING = 0.5
 # Qwen3 in WebLLM: llama counted 6333 tokens where the raw estimate (chars / 3, before the
 # safety margin) said 7095, a ratio of 0.89. Other client engines start at 1.0.
 INITIAL_CALIBRATION = {"webllm": 0.9}
-
-
-def _prompt_text(payload: dict[str, Any]) -> str:
-    parts = []
-    for message in payload.get("messages") or []:
-        if isinstance(message, dict) and isinstance(message.get("content"), str):
-            parts.append(message["content"])
-    return "\n".join(parts)
 
 
 class RelayInferenceEngine:
@@ -141,7 +134,7 @@ class RelayInferenceEngine:
         if not isinstance(usage, dict):
             return
         reported = usage.get("promptTokens")
-        estimated = self._estimate(_prompt_text(payload))
+        estimated = self._estimate(prompt_text(payload))
         if not isinstance(reported, int) or isinstance(reported, bool):
             return
         if reported <= 0 or estimated <= 0:
