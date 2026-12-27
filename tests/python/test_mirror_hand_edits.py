@@ -545,6 +545,16 @@ class UpdateFromEarlierNames(MirrorCase):
                     ["01 - ab.md", "02 - M\u00fcde.md", "03 - 1002e.md"], sorted(self.files())
                 )
 
+    def test_an_earlier_name_too_long_for_the_file_system_is_no_error(self) -> None:
+        # 70 characters of 4 bytes: the name up to v3.26.3 is longer than a file name may be.
+        title = "\U0001d538" * 70
+        self.save(chapter("a", title, "Text"))
+        mirror.ledger_path(self.folder).unlink()
+
+        result = self.save(chapter("a", title, "Mehr"))
+
+        self.assertEqual((), result.warnings)
+
     def test_a_changed_old_mirror_is_set_aside_not_deleted(self) -> None:
         for ledger in (False, True):
             with self.subTest(ledger=ledger):
