@@ -4,12 +4,19 @@ import { useLatest } from "../../shared/hooks/useLatest";
 
 export type CardPlaces = ReadonlyMap<string, { x: number; y: number }>;
 
+interface CardMoves<NodeType extends Node> {
+  changes: NodeChange<NodeType>[];
+  byKeys?: CardPlaces;
+}
+
 /**
  * Where cards came to rest. `dragging` is false for a move with the keys, and at the end of a
  * drag: there for every card of the selection, while onNodeDragStop names the one under the
  * pointer.
  */
-export function settledPlaces(changes: readonly NodeChange<Node>[]): CardPlaces {
+export function settledPlaces<NodeType extends Node>(
+  changes: readonly NodeChange<NodeType>[],
+): CardPlaces {
   const settled = new Map<string, { x: number; y: number }>();
   for (const change of changes) {
     if (change.type === "position" && change.dragging === false && change.position)
@@ -24,13 +31,14 @@ export function settledPlaces(changes: readonly NodeChange<Node>[]): CardPlaces 
  * go, so that a held key is one change to save and to undo (T-698). Presses that follow each
  * other quickly share a step of undo, as quick drags do: that is the history's own window.
  *
- * The answer takes every change of the nodes. While an arrow key is held it gives the places of
- * all the cards moved so far, otherwise undefined.
+ * The answer takes every change of the nodes. `byKeys` are the places of all the cards moved so
+ * far while an arrow key is held, otherwise undefined. `changes` are the ones to follow: without
+ * the end of a drag that never began. React Flow reports one when a second finger lands on a card
+ * held still, with the places where the last drag of that card ended, which may be long undone.
  */
-export function useArrowKeyMoves(
-  onSettled: (places: CardPlaces) => void,
-): (changes: readonly NodeChange<Node>[]) => CardPlaces | undefined {
+export function useArrowKeyMoves(onSettled: (places: CardPlaces) => void) {
   const heldArrows = useRef(new Set<string>());
+  const dragged = useRef(new Set<string>());
   const movedMeanwhile = useRef(new Map<string, { x: number; y: number }>());
   const settleRef = useLatest(() => {
     const moved = movedMeanwhile.current;
@@ -67,11 +75,21 @@ export function useArrowKeyMoves(
       release();
     };
   }, []);
-  return useCallback((changes) => {
-    if (heldArrows.current.size === 0) return undefined;
-    for (const [id, place] of settledPlaces(changes)) movedMeanwhile.current.set(id, place);
-    return movedMeanwhile.current;
-  }, []);
+  return useCallback(
+    <NodeType extends Node>(changes: NodeChange<NodeType>[]): CardMoves<NodeType> => {
+      const byKeys = heldArrows.current.size > 0;
+      const followed = changes.filter((change) => {
+        if (change.type !== "position" || change.dragging === undefined) return true;
+        if (change.dragging) dragged.current.add(change.id);
+        else return dragged.current.delete(change.id) || byKeys;
+        return true;
+      });
+      if (!byKeys) return { changes: followed };
+      for (const [id, place] of settledPlaces(followed)) movedMeanwhile.current.set(id, place);
+      return { changes: followed, byKeys: movedMeanwhile.current };
+    },
+    [],
+  );
 }
 
 /**

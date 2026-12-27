@@ -19,6 +19,7 @@ import {
   minimapFitReserve,
   NO_MEASURED_SIZES,
   rememberMeasured,
+  settledPlaces,
   useArrowKeyMoves,
   withMeasured,
 } from "../../graph";
@@ -762,13 +763,35 @@ export function usePlaceCanvas({
     [onChange, updateNodeInternals],
   );
   // A place moved with the arrow keys has come to rest like a dropped one, only without a pointer.
-  const trackArrowKeys = useArrowKeyMoves((moved) => {
-    movedByKeys.current = new Set(moved.keys());
+  // A map and a place on one stay: the flow does not hold them in its own list.
+  const trackArrowKeys = useArrowKeyMoves((places) => {
+    const moved = [...places].filter(([id]) =>
+      latestFlowNodesRef.current.some((node) => node.id === id),
+    );
+    if (moved.length === 0) return;
+    const ids = moved.map(([id]) => id);
+    movedByKeys.current = new Set(ids);
     let next = latestStateRef.current;
     for (const [id, position] of moved)
       next = placeDropped(next, { id, position, measured: measured.get(id) });
-    commitPlaces(next, [...moved.keys()]);
+    commitPlaces(next, ids);
   });
+  // A second finger ends a drag without onNodeDragStop, which stores it: the places go back to
+  // where they are stored. A drag that was let go reports both, one right after the other.
+  const dragStopAwaited = useRef(false);
+  const awaitDragStop = () => {
+    dragStopAwaited.current = true;
+    queueMicrotask(() => {
+      if (!dragStopAwaited.current) return;
+      dragStopAwaited.current = false;
+      dragSession.current = null;
+      setDragPreview(null);
+      setLivePositions(NOTHING_DRAGGED);
+      setFlowNodes((shown) =>
+        keepMovedCards(latestDerivedNodesRef.current, shown, new Set(shown.map((node) => node.id))),
+      );
+    });
+  };
 
   const previewForDrag = useCallback((event: MouseEvent | TouchEvent, node: PlaceFlowNode) => {
     const item = latestStateRef.current.nodes.find((place) => place.id === node.id);
@@ -900,7 +923,9 @@ export function usePlaceCanvas({
     minZoom,
     onSurfaceResize: setSurface,
     toFlowPosition: (client) => flow.current?.screenToFlowPosition(client),
-    onNodesChange: (changes) => {
+    onNodesChange: (reported) => {
+      const { changes, byKeys } = trackArrowKeys(reported);
+      if (!byKeys && settledPlaces(reported).size > 0) awaitDragStop();
       const current = latestFlowNodesRef.current;
       const session = dragSession.current;
       const acceptedChanges = changes.filter(
@@ -927,9 +952,6 @@ export function usePlaceCanvas({
         });
       }
       const isHeld = (id: string) => !current.some((node) => node.id === id);
-      trackArrowKeys(
-        acceptedChanges.filter((change) => change.type === "position" && !isHeld(change.id)),
-      );
       if (
         acceptedChanges.some(
           (change) =>
@@ -953,6 +975,7 @@ export function usePlaceCanvas({
     onNodeDragStart: startPlaceDrag,
     onNodeDrag: movePlaceDrag,
     onNodeDragStop: (event, node, dragged = []) => {
+      dragStopAwaited.current = false;
       const session = dragSession.current;
       const cancelledEvent = event.type === "touchcancel" || event.type === "pointercancel";
       if (cancelledEvent && session) session.cancelled = true;

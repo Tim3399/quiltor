@@ -629,7 +629,8 @@ function StoryboardWorkspaceInner({
   );
   const trackArrowKeys = useArrowKeyMoves(commitMoves);
   const onNodesChange = useCallback(
-    (changes: NodeChange<StoryboardFlowNode>[]) => {
+    (reported: NodeChange<StoryboardFlowNode>[]) => {
+      const { changes, byKeys } = trackArrowKeys(reported);
       setFlowNodes((current) => applyNodeChanges(changes, current));
       const picked = changes.filter((change) => change.type === "select");
       if (picked.length > 0) {
@@ -644,9 +645,8 @@ function StoryboardWorkspaceInner({
         });
         if (picked.some((change) => change.selected)) setSelectedEdgeId(null);
       }
-      const moving = trackArrowKeys(changes);
-      if (moving?.size) previewMoves(moving);
-      else if (!moving) commitMoves(settledPlaces(changes));
+      if (byKeys?.size) previewMoves(byKeys);
+      else if (!byKeys) commitMoves(settledPlaces(changes));
     },
     [commitMoves, previewMoves, trackArrowKeys],
   );

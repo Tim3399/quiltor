@@ -149,6 +149,7 @@ describe("useFigureCanvas", () => {
       const onChange = vi.fn();
       const { result } = setup(onChange);
       act(() => {
+        result.current.onNodesChange([moves("a", 10, 20, true), moves("b", 110, 20, true)]);
         result.current.onNodesChange([moves("a", 10, 20), moves("b", 110, 20)]);
         result.current.onNodeDragStop(dragEnd("a", 10, 20));
       });
@@ -157,6 +158,14 @@ describe("useFigureCanvas", () => {
         ["a", 10, 20],
         ["b", 110, 20],
       ]);
+    });
+
+    it("leaves a card where it is at the end of a drag that never began (F-393s5-3)", () => {
+      const onChange = vi.fn();
+      const { result } = setup(onChange);
+      act(() => result.current.onNodesChange([moves("a", 48, 0)]));
+      expect(onChange).not.toHaveBeenCalled();
+      expect(result.current.nodes[0].position).toEqual({ x: 0, y: 0 });
     });
 
     it("changes nothing while a drag is still running", () => {

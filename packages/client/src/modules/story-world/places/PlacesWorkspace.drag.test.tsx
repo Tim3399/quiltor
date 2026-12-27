@@ -199,14 +199,37 @@ describe("places that come to rest (T-698)", () => {
   it("are no change where a place comes back to where it was", () => {
     const onChange = vi.fn();
     render(content(places(["a", "b"]), onChange));
-    act(() => step("a", 40));
+    move("a", 40);
     act(() => {
+      step("a", 40);
       const event = { clientX: Number.NaN, clientY: Number.NaN } as MouseEvent;
       const node = { id: "a", position: { x: 0, y: 0 } };
       props().onNodeDragStop(event, node, [node]);
     });
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.getByTestId("node-a")).toHaveTextContent(/^0$/);
+  });
+
+  it("stay where they are at the end of a drag that never began (F-393s5-3)", () => {
+    const onChange = vi.fn();
+    render(content(places(["a", "b"]), onChange));
+    act(() => step("a", 40));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId("node-a")).toHaveTextContent(/^0$/);
+  });
+
+  it("go back to where they are stored when a second finger ends their drag", async () => {
+    const onChange = vi.fn();
+    render(content(places(["a", "b"]), onChange));
+    const node = { id: "a", position: { x: 0, y: 0 } };
+    act(() => props().onNodeDragStart(pointer, node));
+    move("a", 40);
+    expect(screen.getByTestId("node-a")).toHaveTextContent(/^40$/);
+    // No onNodeDragStop: React Flow gave the drag up.
+    await act(async () => step("a", 40));
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId("node-a")).toHaveTextContent(/^0$/);
+    expect(document.querySelector(".place-drag-preview")).toBeNull();
   });
 
   /** An opened-out map with a place in its middle, and the cards beside it. */
@@ -273,20 +296,20 @@ describe("places that come to rest (T-698)", () => {
     expect(stored).toMatchObject({ mapX: 192, mapY: 96 });
   });
 
-  it("follow the pointer together, a map and a place on it (F-698s7-2)", () => {
+  it("follow the pointer together, a map and a place on it (F-698s7-2)", async () => {
     render(content(mapped()));
     const report = (by: number, dragging: boolean) =>
-      act(() =>
+      act(async () =>
         props().onNodesChange([
           { type: "position", id: "map", position: { x: by, y: 0 }, dragging },
           { type: "position", id: "pin", position: { x: 240 + by, y: 240 }, dragging },
         ]),
       );
-    report(30, true);
-    report(60, true);
+    await report(30, true);
+    await report(60, true);
     expect(shown("map").position).toEqual({ x: 60, y: 0 });
     expect(shown("pin").position).toEqual({ x: 300, y: 240 });
-    report(60, false);
+    await report(60, false);
     expect(shown("map").position).toEqual({ x: 0, y: 0 });
     expect(shown("pin").position).toEqual({ x: 240, y: 240 });
   });

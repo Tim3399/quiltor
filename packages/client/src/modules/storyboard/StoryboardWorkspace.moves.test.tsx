@@ -106,11 +106,11 @@ const selected = () =>
     .map((node) => node.id);
 const stored = (state: StoryboardState) =>
   Object.fromEntries(state.nodes.map(({ id, x }) => [id, x]));
-const to = (id: string, x: number): NodeChange => ({
+const to = (id: string, x: number, dragging = false): NodeChange => ({
   id,
   type: "position",
   position: { x, y: 100 },
-  dragging: false,
+  dragging,
 });
 const select = (...changes: [id: string, selected: boolean][]) =>
   act(() =>
@@ -125,11 +125,19 @@ describe("cards of the storyboard that React Flow moves and selects (T-698)", ()
   it("are all stored at the end of a dragged selection, in one change", () => {
     const latest = open();
     act(() => {
+      props().onNodesChange([to("a", 460, true), to("b", 660, true)]);
       props().onNodesChange([to("a", 460), to("b", 660)]);
       props().onNodeDragStop(null, { id: "a", position: { x: 460, y: 100 } });
     });
     expect(stored(latest.state)).toEqual({ group: 0, inside: 40, a: 460, b: 660 });
     expect(latest.changes).toBe(1);
+  });
+
+  it("stay where they are at the end of a drag that never began (F-393s5-3)", () => {
+    const latest = open();
+    act(() => props().onNodesChange([to("a", 460)]));
+    expect(latest.changes).toBe(0);
+    expect(shown("a").position).toEqual({ x: 400, y: 100 });
   });
 
   it("follow their group while the arrow key is still held", () => {
