@@ -122,7 +122,8 @@ test("a chapter note keeps every character typed through late renders", async ({
 
 /**
  * T-711: the editor reads a moved caret with `selectionchange`, with its next frame or at an
- * ordinary key press. The first two come late here, as they do on a busy machine.
+ * ordinary key press. The first two come late here, as they do on a busy machine: the frame later
+ * than any test takes, or a slow run would read the caret in time and prove nothing.
  */
 async function readCaretsLate(page: Page) {
   await page.evaluate(() => {
@@ -130,7 +131,7 @@ async function readCaretsLate(page: Page) {
     window.addEventListener("selectionchange", stop, { capture: true });
     const frame = window.requestAnimationFrame.bind(window);
     window.requestAnimationFrame = (callback) =>
-      window.setTimeout(() => frame(callback), 1500) as unknown as number;
+      window.setTimeout(() => frame(callback), 30_000) as unknown as number;
   });
 }
 
