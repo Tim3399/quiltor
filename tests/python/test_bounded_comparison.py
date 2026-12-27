@@ -441,6 +441,12 @@ class ComparisonPlaces(unittest.TestCase):
         leave_newer.set()
         self.assertTrue(older.wait(WAIT))
 
+    def test_two_accounts_compare_at_once_and_a_third_waits(self) -> None:
+        slots = ComparisonSlots(wait=0.05)
+        with slots.taking("ada"), slots.taking("bela"):
+            with self.assertRaises(HistoryComparisonBusy), slots.taking("cy"):
+                self.fail("a third comparison ran at once")
+
     def test_the_wait_ends_and_leaves_nothing_behind(self) -> None:
         slots = ComparisonSlots(limit=1, wait=0.05)
         with slots.taking("ada"):
