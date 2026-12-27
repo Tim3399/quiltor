@@ -107,7 +107,6 @@ BACKUP_FAILURES = frozenset(
         "backup.preview_failed",
         "backup.remote_worlds_failed",
         "backup.snapshot_failed",
-        "backup.remote_restore_failed",
         "backup.local_restore_request_invalid",
         "backup.local_restore_failed",
         "backup.login_start_failed",
@@ -472,7 +471,6 @@ class _PrivacyServer(_LiveServer):
             self.request("GET", f"/api/backups/preview?world={world}&name={path}")
             self.request("GET", "/api/backup/remote")
             self.request("POST", "/api/backup", {"worldId": world, "message": CANARIES["prose"]})
-            self.request("POST", "/api/backup/restore", {"worldId": world, "snapshotId": path})
             self.request("POST", "/api/backups/restore", f'{{"{CANARIES["body_raw"]}": '.encode())
             self.request("POST", "/api/backups/restore", {"worldId": world, "name": path})
             self.request("POST", f"/api/backup/login?world={world}", {})
