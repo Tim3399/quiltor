@@ -67,7 +67,7 @@ class StaticCacheControlTests(HostedHarness):
     def test_a_conditional_request_still_answers_304_with_the_policy(self) -> None:
         _, first, _, _ = self.request("GET", "/index.html")
         status, headers, body, _ = self.request(
-            "GET", "/index.html", headers={"If-Modified-Since": first["last-modified"]}
+            "GET", "/index.html", headers={"If-None-Match": first["etag"]}
         )
         self.assertEqual(status, 304)
         self.assertEqual(body, b"")
@@ -130,7 +130,7 @@ class StaticCacheControlPolicyTests(unittest.TestCase):
             server.static_cache_control("/assets/AssistantDrawer-IXUU_VB_.js"), IMMUTABLE
         )
         self.assertEqual(
-            server.static_cache_control("/assets/webllm.worker-CJHkWsJw.js"), "no-cache"
+            server.static_cache_control("/assets/browserAi.worker-CJHkWsJw.js"), "no-cache"
         )
         self.assertEqual(server.static_cache_control("/index.html"), "no-cache")
         self.assertEqual(server.static_cache_control("/assets/logo.svg"), "no-cache")

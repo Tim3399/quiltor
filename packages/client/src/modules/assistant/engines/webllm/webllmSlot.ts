@@ -15,7 +15,7 @@ function loaded(): Promise<WebllmRuntime> {
   runtime ??= import("@mlc-ai/web-llm").then((webllm) =>
     createWebllmRuntime(
       webllm as unknown as WebllmPackage,
-      () => new Worker(new URL("./webllm.worker.ts", import.meta.url), { type: "module" }),
+      () => new Worker(new URL("./browserAi.worker.ts", import.meta.url), { type: "module" }),
     ),
   );
   return runtime;

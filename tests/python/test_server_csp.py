@@ -224,14 +224,19 @@ class CachedPageTests(unittest.TestCase):
 
     def test_the_model_worker_is_under_the_page_s_policy(self):
         server_ = LiveServer(self, {"QUILTOR_CSP": "enforce"})
-        worker = next((server_.app.public_assets / "assets").glob("webllm.worker-*.js"))
+        assets = server_.app.public_assets / "assets"
+        # The address of v3.26.3 is gone: a browser may still keep that one without a policy.
+        self.assertEqual([], list(assets.glob("webllm.worker-*.js")))
+        worker = next(assets.glob("browserAi.worker-*.js"))
+        self.assertIsNotNone(server.MODEL_WORKER.search(f"/assets/{worker.name}"))
         path = f"/assets/{worker.name}"
         policy = server_.get("/").getheader(ENFORCE)
         for coding in ("identity", "gzip"):
             with self.subTest(coding=coding):
                 first = server_.get(path, {"Accept-Encoding": coding})
                 self.assertEqual(first.getheader(ENFORCE), policy)
-                self.assertEqual(first.getheader("Cache-Control"), "no-cache")
+                # `private` too where the answer signs its reader in (T-384).
+                self.assertIn(first.getheader("Cache-Control"), ("no-cache", "private, no-cache"))
                 again = server_.get(
                     path,
                     {"Accept-Encoding": coding, "If-None-Match": first.getheader("ETag") or ""},
