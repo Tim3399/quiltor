@@ -9,6 +9,12 @@ import {
   fulfillRevisionConflict,
   fulfillStoryWorld,
 } from "./support/application-api";
+import {
+  askAssistant,
+  mockAssistantStatus,
+  mockCompletedJob,
+  openAssistantDrawer,
+} from "./support/assistant";
 import { ifMatch, revisionFromEtag } from "./support/etag";
 import { drawnFigures, exampleWorldDocuments, seedExampleWorld } from "./support/example-world";
 import { clickVisibleGraphEdge } from "./support/graph-interaction";
@@ -256,9 +262,7 @@ test("Menus and submenus hold the shared keyboard, focus and viewport contract",
   test.setTimeout(90_000);
 
   // The chapter context can only be chosen while something can answer (T-288).
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 0 } }),
-  );
+  await mockAssistantStatus(page);
 
   // The world opens at the first size, so only the later sizes need a fresh load of their own.
   await page.setViewportSize({ width: 1280, height: 800 });
@@ -1922,65 +1926,46 @@ test("Shortcuts tell saving and backing up apart", async ({ page }, testInfo) =>
 test("The local assistant applies world edits only once confirmed, and as one undo step", async ({
   page,
 }) => {
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 7 } }),
-  );
-  await page.route("**/api/assistant/jobs", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        created: true,
-        job: {
-          id: "job-e2e",
-          status: "completed",
-          error: "",
-          errorType: "",
-          cancelRequested: false,
-          createdAt: "2026-08-21T12:00:00Z",
-          result: {
-            ok: true,
-            message: "Ich habe Ada, Bela und ihre Beziehung als Vorschläge vorbereitet.",
-            sources: [
-              {
-                id: "chapter:c1:0",
-                kind: "chapter",
-                title: "Erstes Kapitel",
-                text: "Ada begegnet Bela.",
-                target: { workspace: "text", id: "c1" },
-              },
-            ],
-            proposals: [
-              {
-                kind: "create_element",
-                tempId: "new:ada",
-                element: { type: "person", name: "Ada", label: "Archivarin" },
-              },
-              {
-                kind: "create_element",
-                tempId: "new:bela",
-                element: { type: "person", name: "Bela", label: "Regent" },
-              },
-              {
-                kind: "create_relationship",
-                relationship: {
-                  from: "new:ada",
-                  to: "new:bela",
-                  label: "Misstrauen",
-                  directed: false,
-                },
-              },
-            ],
+  await mockAssistantStatus(page, { chunks: 7 });
+  await mockCompletedJob(page, {
+    id: "job-e2e",
+    createdAt: "2026-08-21T12:00:00Z",
+    result: {
+      message: "Ich habe Ada, Bela und ihre Beziehung als Vorschläge vorbereitet.",
+      sources: [
+        {
+          id: "chapter:c1:0",
+          kind: "chapter",
+          title: "Erstes Kapitel",
+          text: "Ada begegnet Bela.",
+          target: { workspace: "text", id: "c1" },
+        },
+      ],
+      proposals: [
+        {
+          kind: "create_element",
+          tempId: "new:ada",
+          element: { type: "person", name: "Ada", label: "Archivarin" },
+        },
+        {
+          kind: "create_element",
+          tempId: "new:bela",
+          element: { type: "person", name: "Bela", label: "Regent" },
+        },
+        {
+          kind: "create_relationship",
+          relationship: {
+            from: "new:ada",
+            to: "new:bela",
+            label: "Misstrauen",
+            directed: false,
           },
         },
-      },
-    }),
-  );
+      ],
+    },
+  });
   await openBlankWorld(page);
-  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
-  const drawer =
-    (page.viewportSize()?.width || 0) < 720
-      ? page.getByRole("dialog", { name: "Lokaler Assistent" })
-      : page.getByRole("complementary", { name: "Lokaler Assistent" });
+  const drawer = await openAssistantDrawer(page);
   await expect(drawer).toContainText("7 Quellen indexiert");
   const assistantPanel =
     (page.viewportSize()?.width || 0) < 720 ? drawer.locator(".assistant-drawer") : drawer;
@@ -1995,10 +1980,7 @@ test("The local assistant applies world edits only once confirmed, and as one un
         : false;
     })
     .toBe(true);
-  await drawer
-    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
-    .fill("Lege Ada und Bela mit ihrer Beziehung an.");
-  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await askAssistant(drawer, "Lege Ada und Bela mit ihrer Beziehung an.");
   await expect(drawer).toContainText("Erstes Kapitel");
   await drawer.getByRole("button", { name: "Alle übernehmen" }).click();
   await expect(page.locator(".story-node")).toHaveCount(2);
@@ -2014,44 +1996,26 @@ test("A real dialog over the compact assistant sheet still keeps undo from the w
     testInfo.project.name !== "compact",
     "The assistant is a modal sheet only when compact.",
   );
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 7 } }),
-  );
-  await page.route("**/api/assistant/jobs", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        created: true,
-        job: {
-          id: "job-e2e-485",
-          status: "completed",
-          error: "",
-          errorType: "",
-          cancelRequested: false,
-          createdAt: "2026-12-06T12:00:00Z",
-          result: {
-            ok: true,
-            message: "Ich habe Ada als Vorschlag vorbereitet.",
-            sources: [],
-            proposals: [
-              {
-                kind: "create_element",
-                tempId: "new:ada",
-                element: { type: "person", name: "Ada", label: "Archivarin" },
-              },
-            ],
-          },
+  await mockAssistantStatus(page, { chunks: 7 });
+  await mockCompletedJob(page, {
+    id: "job-e2e-485",
+    createdAt: "2026-12-06T12:00:00Z",
+    result: {
+      message: "Ich habe Ada als Vorschlag vorbereitet.",
+      sources: [],
+      proposals: [
+        {
+          kind: "create_element",
+          tempId: "new:ada",
+          element: { type: "person", name: "Ada", label: "Archivarin" },
         },
-      },
-    }),
-  );
+      ],
+    },
+  });
   await openBlankWorld(page);
   await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
   const drawer = page.getByRole("dialog", { name: "Lokaler Assistent" });
-  await drawer
-    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
-    .fill("Lege Ada an.");
-  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await askAssistant(drawer, "Lege Ada an.");
   await drawer.getByRole("button", { name: "Alle übernehmen" }).click();
   await expect(page.locator(".story-node")).toHaveCount(1);
   // The confirmation is a real modal dialog (D-507, D-508): undo stays shut off behind it.
@@ -3415,33 +3379,16 @@ test("The new-chat confirmation over the compact assistant sheet takes real clic
     testInfo.project.name !== "compact",
     "The assistant is a modal sheet only when compact.",
   );
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 7 } }),
-  );
-  await page.route("**/api/assistant/jobs", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        created: true,
-        job: {
-          id: "job-e2e-492",
-          status: "completed",
-          error: "",
-          errorType: "",
-          cancelRequested: false,
-          createdAt: "2026-12-06T12:00:00Z",
-          result: { ok: true, message: "Ada ist die Archivarin.", sources: [], proposals: [] },
-        },
-      },
-    }),
-  );
+  await mockAssistantStatus(page, { chunks: 7 });
+  await mockCompletedJob(page, {
+    id: "job-e2e-492",
+    createdAt: "2026-12-06T12:00:00Z",
+    result: { message: "Ada ist die Archivarin.", sources: [], proposals: [] },
+  });
   await openBlankWorld(page);
   await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
   const drawer = page.getByRole("dialog", { name: "Lokaler Assistent" });
-  await drawer
-    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
-    .fill("Wer ist Ada?");
-  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await askAssistant(drawer, "Wer ist Ada?");
   await expect(drawer.getByText("Ada ist die Archivarin.")).toBeVisible();
 
   // Without force: Playwright refuses to click an element that does not receive the pointer.

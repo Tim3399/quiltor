@@ -51,11 +51,11 @@
   gap: var(--spacing-optical-wide);
 }
 
+/* A map shown small leaves its header little width: name and context wrap rather than end in
+   "...", and the header, which the overlay measures, grows with them (T-373). */
 .place-map-chrome__name,
 .place-map-chrome__context {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .place-map-chrome__name {

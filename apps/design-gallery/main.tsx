@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import "@xyflow/react/dist/style.css";
 import "../../packages/client/src/design/index.css";
 import { DesignGallery } from "../../packages/client/src/design/testing/gallery/DesignGallery";
+import { loadGardenScene } from "../../packages/client/src/modules/garden";
 import { loadWritingStyleScene } from "../../packages/client/src/modules/manuscript";
 import { StoryNodeFavouritesScene } from "../../packages/client/src/modules/story-world";
 import {
@@ -26,7 +27,13 @@ configureQuiltorClient(
 const params = new URLSearchParams(window.location.search);
 const theme = params.get("theme") === "dark" ? "dark" : "light";
 const WritingStyleScene = lazy(loadWritingStyleScene);
+const GardenScene = lazy(loadGardenScene);
 const scenes: Record<string, () => ReactNode> = {
+  garden: () => (
+    <Suspense>
+      <GardenScene theme={theme} />
+    </Suspense>
+  ),
   "story-node-favourites": () => <StoryNodeFavouritesScene theme={theme} />,
   "writing-style": () => (
     <Suspense>

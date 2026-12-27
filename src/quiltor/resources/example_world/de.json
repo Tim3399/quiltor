@@ -1082,25 +1082,25 @@
     "nodes": [
       {
         "boardId": "main-storyboard",
-        "height": 620,
+        "height": 1000,
         "id": "group-act-one",
         "kind": "group",
         "label": "I · Nordhafen",
         "text": "Vom ersten Hinweis zum gemeinsamen Aufbruch.",
-        "width": 760,
+        "width": 860,
         "x": 30,
         "y": 30,
         "zIndex": 0
       },
       {
         "boardId": "main-storyboard",
-        "height": 620,
+        "height": 1000,
         "id": "group-act-two",
         "kind": "group",
         "label": "II · Kartennebel",
         "text": "Hinaus über das Wasser, wo die Karten enden.",
         "width": 650,
-        "x": 830,
+        "x": 930,
         "y": 30,
         "zIndex": 0
       },
@@ -1148,7 +1148,7 @@
           "id": "mara",
           "kind": "entity"
         },
-        "width": 260,
+        "width": 380,
         "x": 460,
         "y": 190,
         "zIndex": 1
@@ -1177,7 +1177,7 @@
         },
         "width": 260,
         "x": 460,
-        "y": 430,
+        "y": 790,
         "zIndex": 1
       },
       {
@@ -1188,7 +1188,7 @@
         "label": "Wendepunkt",
         "text": "Die Gilde sperrt den Hafen.\n\nAus einer Suche nach Antworten wird die Entscheidung, gemeinsam aufzubrechen.",
         "width": 330,
-        "x": 870,
+        "x": 970,
         "y": 190,
         "zIndex": 1
       },
@@ -1203,7 +1203,7 @@
           "kind": "chapter"
         },
         "width": 240,
-        "x": 870,
+        "x": 970,
         "y": 430,
         "zIndex": 1
       },
@@ -1219,7 +1219,7 @@
         },
         "text": "Aufbruch ins Unbekannte.",
         "width": 250,
-        "x": 1190,
+        "x": 1290,
         "y": 430,
         "zIndex": 1
       },

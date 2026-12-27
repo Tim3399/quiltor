@@ -10,9 +10,8 @@ to get a thread that drives the page, and nothing else.
      the page on 8843 is told its store is kept, the page on the other port that it is not
      (T-476: on every platform, macOS included, where the store outlives the window but the port
      does not)
-  E  a book of two chapters comes out as a PDF of several pages (Windows and Linux; reported
-     only on macOS until a runner has printed), and 95 s later -- longer than a render session lives --
-     the page still saves
+  E  a book of two chapters comes out as a PDF of several pages, and 95 s later -- longer than a
+     render session lives -- the page still saves
 
   F  after the window lost its session (the cookie is gone and the process no longer knows it),
      the page asks the native bridge for a fresh open code, spends it on its own origin, and the
@@ -53,10 +52,10 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
-from quiltor.infrastructure.platform import system  # noqa: E402 -- the checkout's own sources
+from quiltor.infrastructure.pdf.read_page import read_page  # noqa: E402 -- the checkout's own
+from quiltor.infrastructure.platform import system  # noqa: E402
 
 WINDOWS = system.os_name() == "windows"
-LINUX = system.os_name() == "linux"
 USUAL_PORT = 8843
 KEY = "quiltor-window-smoke"
 VALUE = "kept"
@@ -90,20 +89,16 @@ class Page:
         self.window = window
         self.calls = 0
 
-    def evaluate(self, script: str) -> Any:
-        value = self.window.evaluate_js(script)
-        if isinstance(value, str):
-            with suppress(ValueError):
-                return json.loads(value)
-        return value
+    def evaluate(self, expression: str) -> Any:
+        return read_page(self.window, expression)
 
-    def wait_for(self, script: str, seconds: float) -> Any:
+    def wait_for(self, expression: str, seconds: float) -> Any:
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             value = None
             # The page is still loading; asked again.
             with suppress(Exception):
-                value = self.evaluate(script)
+                value = self.evaluate(expression)
             if value:
                 return value
             time.sleep(0.4)
@@ -133,9 +128,9 @@ class Page:
             "}).catch(function (e) {"
             f"window.__smoke[{name}] = {{ error: String(e) }}; }}); return true; }})()"
         )
-        answer = self.wait_for(
-            f"JSON.stringify((window.__smoke || {{}})[{name}] || null)", seconds
-        ) or {"error": f"no answer within {seconds:.0f} s"}
+        answer = self.wait_for(f"(window.__smoke || {{}})[{name}] || null", seconds) or {
+            "error": f"no answer within {seconds:.0f} s"
+        }
         text = answer.pop("text", None)
         file = answer.pop("file", None)
         pages = pdf_pages(base64.b64decode(file)) if file else 0
@@ -161,9 +156,9 @@ class Page:
             f"window.__smoke[{name}] = r; }}).catch(function (e) {{"
             f"window.__smoke[{name}] = {{ error: String(e) }}; }}); return true; }})()"
         )
-        return self.wait_for(
-            f"JSON.stringify((window.__smoke || {{}})[{name}] || null)", seconds
-        ) or {"error": f"no answer within {seconds:.0f} s"}
+        return self.wait_for(f"(window.__smoke || {{}})[{name}] || null", seconds) or {
+            "error": f"no answer within {seconds:.0f} s"
+        }
 
 
 #: The identity the window's app runs with, taken from the call that builds the window's address.
@@ -274,7 +269,7 @@ def look(page: Page, result: dict[str, Any], store: bool) -> None:
     result["kept"] = instance.get("windowStoreKept")
     result["value"] = page.evaluate(f"localStorage.getItem({json.dumps(KEY)}) || ''")
     if store:
-        page.evaluate(f"localStorage.setItem({json.dumps(KEY)}, {json.dumps(VALUE)}); true")
+        page.evaluate(f"(localStorage.setItem({json.dumps(KEY)}, {json.dumps(VALUE)}), true)")
         result["stored"] = page.evaluate(f"localStorage.getItem({json.dumps(KEY)})")
         time.sleep(SETTLE_SECONDS)
 
@@ -537,11 +532,7 @@ def run(watch_seconds: float) -> int:
         f"the PDF answered {exported.get('pdf')}, {exported.get('pdfBytes')} bytes,"
         f" {exported.get('pdfPages')} pages"
     )
-    if WINDOWS or LINUX:
-        check(failures, pdf, f"E: the book comes out as a PDF of several pages ({summary})")
-    else:
-        # Until a macOS runner has printed: then the PDF of the Mac app is a documented limit.
-        print(f"note  {summary}")
+    check(failures, pdf, f"E: the book comes out as a PDF of several pages ({summary})")
     return 1 if failures else 0
 
 

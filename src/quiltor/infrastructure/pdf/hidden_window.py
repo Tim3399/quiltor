@@ -18,6 +18,7 @@ import time
 from contextlib import contextmanager, suppress
 
 from quiltor.infrastructure.pdf.book_document import RENDER_STATE_JS, render_state
+from quiltor.infrastructure.pdf.read_page import NoAnswerError, read_page
 
 POLL_INTERVAL_SECONDS = 0.25
 
@@ -51,28 +52,34 @@ def printable_window(url: str, timeout: int):
             window.destroy()
 
 
-def _wait_until_rendered(window, timeout: int) -> None:
+def _wait_until_rendered(window, timeout: float) -> None:
     """Poll the DOM until the book is on the page.
 
     Four times a second, not as fast as possible: hammering the web view with
-    evaluate_js starves the content process, and the app then never gets far
+    questions starves the content process, and the app then never gets far
     enough to render -- a mistake already made once against WKWebView.
     """
     deadline = time.monotonic() + timeout
+    answered = True
     while time.monotonic() < deadline:
         state = "waiting"
         try:
-            state = render_state(window.evaluate_js(RENDER_STATE_JS))
+            state = render_state(read_page(window, RENDER_STATE_JS))
+            answered = True
             if state == "ready":
                 return
             if state == "error":
                 raise RuntimeError("The book view reported a pagination error.")
+        except NoAnswerError:
+            # Usual while the page is still loading; said below if it stays that way.
+            answered = False
         except Exception:
-            # Broad on purpose: evaluate_js raises whatever the platform web view raises
+            # Broad on purpose: run_js raises whatever the platform web view raises
             # (pywebview, WKWebView, WebView2, GTK) while the page is still loading, and
             # none of it matters -- the next poll asks again. Only the pagination error
             # raised above is real and is re-raised.
             if state == "error":
                 raise
         time.sleep(POLL_INTERVAL_SECONDS)
-    raise RuntimeError(f"The book view was not ready after {timeout}s.")
+    silent = "" if answered else " It did not answer the last question."
+    raise RuntimeError(f"The book view was not ready after {timeout}s.{silent}")

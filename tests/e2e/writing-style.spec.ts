@@ -85,6 +85,8 @@ test("a style run lists its findings by category and leads to the place", async 
   // The list opens the finding and shows its place; the focus stays until the author goes there.
   await page.getByRole("button", { name: "eben", exact: true }).nth(1).click();
   await expect(page.getByText("Ein Füllwort.")).toBeVisible();
+  // The place is shown in the next frame; asked earlier, the check would pass whatever it does.
+  await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => resolve(null))));
   await expect(chapterText(page)).not.toBeFocused();
   await page.getByRole("button", { name: "Im Text zeigen", exact: true }).click();
   await expect(chapterText(page)).toBeFocused();

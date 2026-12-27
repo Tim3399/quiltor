@@ -1,15 +1,11 @@
 import type { CardKind } from "../graph";
+import { FIGURE_KINDS } from "../story-world";
 import type { WorldReferenceCandidate } from "../world-references";
 
 /** The order of the kinds in the element library: the manuscript first, then the world. */
 const LIBRARY_KIND_ORDER: readonly CardKind[] = [
   "chapter",
-  "person",
-  "tier",
-  "ort",
-  "organisation",
-  "objekt",
-  "konzept",
+  ...FIGURE_KINDS,
   "timeline",
   "storyboard",
 ];

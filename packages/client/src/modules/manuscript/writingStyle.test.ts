@@ -85,8 +85,8 @@ describe("carryFindings", () => {
     ["behind it", "Es war eben, so.", 7],
     ["before it", "Es war «eben so.", 8],
   ])("keeps a finding when only a sign comes %s", (_, after, from) => {
-    const kept = carryFindings([finding(7, 11)], "Es war eben so.", after);
-    expect(kept).toEqual([finding(from, from + 4)]);
+    const moved = { ...finding(7, 11), from, to: from + 4 };
+    expect(carryFindings([finding(7, 11)], "Es war eben so.", after)).toEqual([moved]);
   });
 
   it("keeps the place of a repeated letter typed again", () => {

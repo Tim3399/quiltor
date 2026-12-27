@@ -1,4 +1,6 @@
 import type { Locator, Page, TestInfo } from "@playwright/test";
+import { mockAssistantStatus } from "./support/assistant";
+import { overrideCapabilities } from "./support/capabilities";
 import { editor, hang, openEditor, type } from "./support/lost-answers";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
@@ -40,23 +42,11 @@ async function adapter(page: Page, limits: Limits | null) {
 /** A hosted server, and the list of jobs the page asked it to create. */
 async function hosted(page: Page, serverAi: boolean): Promise<string[]> {
   await page.addInitScript(() => localStorage.setItem("quiltor-assistant-engine", "webllm"));
-  await page.route("**/api/capabilities", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    await route.fulfill({
-      response,
-      json: {
-        ...body,
-        instance: { ...body.instance, assistantInstall: false, clientAi: true, testHooks: false },
-        user: { ...body.user, serverAi },
-      },
-    });
+  await overrideCapabilities(page, {
+    instance: { assistantInstall: false, clientAi: true, testHooks: false },
+    user: { serverAi },
   });
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({
-      json: { ok: true, available: true, mode: "local", reason: "", chunks: 0, premium: serverAi },
-    }),
-  );
+  await mockAssistantStatus(page, { premium: serverAi });
   const jobs: string[] = [];
   await page.route("**/api/assistant/jobs", (route) => {
     jobs.push(route.request().postData() ?? "");

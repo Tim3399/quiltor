@@ -1,4 +1,10 @@
 import type { Locator, Page } from "@playwright/test";
+import {
+  askAssistant,
+  mockAssistantStatus,
+  mockCompletedJob,
+  openAssistantDrawer,
+} from "./support/assistant";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 const desktop = { width: 1440, height: 900 };
@@ -14,11 +20,7 @@ async function expectNoHorizontalOverflow(locator: Locator) {
 }
 
 async function openAssistant(page: Page) {
-  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
-  const drawer =
-    (page.viewportSize()?.width ?? 0) < 720
-      ? page.getByRole("dialog", { name: "Lokaler Assistent" })
-      : page.getByRole("complementary", { name: "Lokaler Assistent" });
+  const drawer = await openAssistantDrawer(page);
   await expect(drawer).toBeVisible();
   return drawer;
 }
@@ -48,57 +50,40 @@ for (const theme of ["light", "dark"] as const) {
         "One project supplies the explicit viewport matrix.",
       );
       await page.setViewportSize(viewport);
-      await page.route("**/api/assistant/status*", (route) =>
-        route.fulfill({
-          json: { ok: true, available: true, mode: "local", reason: "", chunks: 0 },
-        }),
-      );
-      await page.route("**/api/assistant/jobs", (route) =>
-        route.fulfill({
-          json: {
-            ok: true,
-            created: true,
-            job: {
-              id: `job-output-${theme}-${viewport.width}`,
-              status: "completed",
-              error: "",
-              errorType: "",
-              cancelRequested: false,
-              createdAt: "2026-09-12T12:00:00Z",
-              result: {
-                ok: true,
-                message: "Ich habe den Fund als prüfbaren Vorschlag vorbereitet.",
-                sources: [],
-                proposals: [
-                  {
-                    kind: "create_element",
-                    tempId: "new:long-output",
-                    element: { type: "person", name: `Mara-${longSegment}` },
-                  },
-                ],
-                proposalGroups: [{ id: "elements", proposalIndexes: [0] }],
-                proposalEnvelopes: [
-                  {
-                    proposal: {
-                      kind: "create_element",
-                      tempId: "new:long-output",
-                      element: { type: "person", name: `Mara-${longSegment}` },
-                    },
-                    evidence: [],
-                    resolution: {
-                      operation: "create",
-                      outcome: "Im Manuskript eindeutig belegt und vor dem Übernehmen zu prüfen.",
-                      status: "resolved",
-                      candidateIds: [],
-                    },
-                  },
-                ],
-                agentTrace: [{ step: "collect", detail: `chapters/${longSegment}/evidence.json` }],
+      await mockAssistantStatus(page);
+      await mockCompletedJob(page, {
+        id: `job-output-${theme}-${viewport.width}`,
+        createdAt: "2026-09-12T12:00:00Z",
+        result: {
+          message: "Ich habe den Fund als prüfbaren Vorschlag vorbereitet.",
+          sources: [],
+          proposals: [
+            {
+              kind: "create_element",
+              tempId: "new:long-output",
+              element: { type: "person", name: `Mara-${longSegment}` },
+            },
+          ],
+          proposalGroups: [{ id: "elements", proposalIndexes: [0] }],
+          proposalEnvelopes: [
+            {
+              proposal: {
+                kind: "create_element",
+                tempId: "new:long-output",
+                element: { type: "person", name: `Mara-${longSegment}` },
+              },
+              evidence: [],
+              resolution: {
+                operation: "create",
+                outcome: "Im Manuskript eindeutig belegt und vor dem Übernehmen zu prüfen.",
+                status: "resolved",
+                candidateIds: [],
               },
             },
-          },
-        }),
-      );
+          ],
+          agentTrace: [{ step: "collect", detail: `chapters/${longSegment}/evidence.json` }],
+        },
+      });
 
       const status = {
         ok: true,
@@ -141,10 +126,7 @@ for (const theme of ["light", "dark"] as const) {
         .evaluate((root, selected) => root.setAttribute("data-theme", selected), theme);
 
       const drawer = await openAssistant(page);
-      await drawer
-        .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
-        .fill("Prüfe den Fund.");
-      await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+      await askAssistant(drawer, "Prüfe den Fund.");
       const proposal = drawer.locator(".assistant-proposal");
       await expect(proposal).toBeVisible();
       await expect(proposal).toHaveCSS("font-size", "14px");
