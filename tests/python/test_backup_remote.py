@@ -680,6 +680,21 @@ class RefusalBodyTests(unittest.TestCase):
                 self.assertEqual(answer, document)
 
 
+class BlobLimitTests(unittest.TestCase):
+    def test_a_file_has_the_time_and_the_size_of_a_blob_not_of_a_list(self):
+        endpoint = "https://backup.example.test"
+        login = BackupAuthorization(endpoint=endpoint, bearer_token="secret")
+        context = MagicMock(endpoint_url=endpoint)
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value = io.BytesIO(b"a database")
+        with (
+            patch.object(remote, "MAX_LIST_BYTES", 4),
+            patch.object(remote.urllib.request, "build_opener", return_value=opener),
+        ):
+            self.assertEqual(remote.fetch_blob(context, "a" * 64, login), b"a database")
+        self.assertEqual(opener.open.call_args.kwargs, {"timeout": remote.TIMEOUT_BLOB})
+
+
 class ResponseIntegerLimitTests(unittest.TestCase):
     """The largest integer JSON readers hold exactly is the last one a server may answer with."""
 
@@ -702,6 +717,19 @@ class ResponseIntegerLimitTests(unittest.TestCase):
                 self.assertEqual(read_account(**{key: self.LARGEST})[key], self.LARGEST)
                 with self.assertRaises(SyncGatewayFailure):
                     read_account(**{key: self.LARGEST + 1})
+
+    def test_an_access_that_is_no_word_is_an_invalid_answer(self):
+        answer = {"accountId": ACCOUNT, "usedBytes": 0, "limitBytes": None, "deleteAfter": None}
+        for access in ([], {}, ["read-write"], None, "owner"):
+            with (
+                self.subTest(access=access),
+                patch.object(
+                    remote, "_sync_json_request", return_value=answer | {"access": access}
+                ),
+                self.assertRaises(SyncGatewayFailure) as caught,
+            ):
+                remote.account("https://backup.example.test", MagicMock())
+            self.assertEqual(caught.exception.code, "sync.invalid_response")
 
     def test_a_generation_beyond_the_safe_integers_is_refused(self):
         def read_generation(generation):

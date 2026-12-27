@@ -300,7 +300,7 @@ def account(base_url: str, authorization: BackupAuthorization) -> RemoteAccount:
     value = _sync_json_request("GET", base_url, "/v1/account", authorization)
     if not (
         {"accountId", "access", "usedBytes", "limitBytes", "deleteAfter"} <= value.keys()
-        and value["access"] in {"read-write", "read-only"}
+        and value["access"] in ("read-write", "read-only")
         and _is_count(value["usedBytes"])
         and (value["limitBytes"] is None or _is_count(value["limitBytes"]))
         and isinstance(value["accountId"], str)
