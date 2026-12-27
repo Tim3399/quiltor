@@ -10,8 +10,8 @@ to get a thread that drives the page, and nothing else.
      the page on 8843 is told its store is kept, the page on the other port that it is not
      (T-476: on every platform, macOS included, where the store outlives the window but the port
      does not)
-  E  a book of two chapters in A5 comes out as a PDF of several pages, one for each sheet, and 95 s later -- longer than a
-     render session lives -- the page still saves
+  E  a book of two chapters in A5 comes out as a PDF of several pages, one for each sheet, and
+     95 s later -- longer than a render session lives -- the page still saves
 
   F  after the window lost its session (the cookie is gone and the process no longer knows it),
      the page asks the native bridge for a fresh open code, spends it on its own origin, and the
