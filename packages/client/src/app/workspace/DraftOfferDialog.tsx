@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { Alert, Button, Dialog } from "../../design";
 import { type MessageKey, useI18n } from "../../i18n";
+import { FileSaveError } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
 import { downloadDraft } from "./draftDownload";
 import type { DocumentFamily, PageDraft } from "./draftStore";
@@ -55,17 +56,20 @@ export function DraftOfferDialog({
   useEffect(() => whenVisible(() => seenRef.current?.()), []);
   const { t, locale } = useI18n();
   const descriptionId = useId();
-  const [downloadFailed, setDownloadFailed] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
   const familyLabel = t(DRAFT_FAMILY_LABELS[family]);
   const named = items.slice(0, NAMED_ITEMS).join(", ") || familyLabel;
   const rest = items.length - NAMED_ITEMS;
   const affected = rest > 0 ? `${named} ${t("draftOfferMore", { n: rest })}` : named;
   const time = new Date(draft.savedAt).toLocaleString(locale);
   const download = () => {
-    setDownloadFailed(false);
-    downloadDraft(family, draft).catch(() => setDownloadFailed(true));
+    setDownloadError("");
+    const fallback = t("recoveryExportFailed");
+    downloadDraft(family, draft, fallback).catch((reason) =>
+      setDownloadError(reason instanceof FileSaveError ? reason.message : fallback),
+    );
   };
-  const message = error || (downloadFailed ? t("recoveryExportFailed") : "");
+  const message = error || downloadError;
   return (
     <Dialog
       title={`${t("draftOfferTitle")}: ${familyLabel}`}

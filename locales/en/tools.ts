@@ -78,12 +78,17 @@ export const tools = {
   backupSignIn: "Sign in for backups",
   backupSignInHint:
     "The target is configured, but not signed in yet. Uploading needs a sign-in in the browser.",
+  backupSignInNotOpened: "The sign-in page could not be opened in the browser. Try again.",
   noConfirmedTransfer: "No confirmed transfer yet",
   comparison: "Comparison",
   byWord: "By word",
   byLine: "By line",
   tooLongForWords:
     "The texts are too long to compare word by word. The changes are shown line by line.",
+  roughComparison:
+    "The texts differ in too many places for an exact comparison. Unchanged lines may be shown as changed too.",
+  tooLargeToCompare: "Changed. This version is too large to compare.",
+  compareAgain: "Try again",
   allFiles: "All files",
   textOnly: "Text only",
   states: "States",

@@ -4,6 +4,7 @@ import type {
   AssistantJobState,
   AssistantReply,
 } from "../../modules/assistant";
+import { sleep } from "../../shared/sleep";
 import {
   ApplicationGatewayError,
   type AssistantBatchRequest,
@@ -64,19 +65,8 @@ function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
   });
 }
 
-function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  throwIfAborted(signal);
-  return new Promise((resolve, reject) => {
-    const timer = globalThis.setTimeout(() => {
-      signal?.removeEventListener("abort", abort);
-      resolve();
-    }, ms);
-    const abort = () => {
-      globalThis.clearTimeout(timer);
-      reject(abortError());
-    };
-    signal?.addEventListener("abort", abort, { once: true });
-  });
+async function delay(ms: number, signal?: AbortSignal): Promise<void> {
+  if (!(await sleep(ms, signal))) throw abortError();
 }
 
 async function createJob(

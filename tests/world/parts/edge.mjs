@@ -312,9 +312,10 @@ function describeFanOut(api, world) {
 
 /**
  * A small book of its own for the export specs (T-223): a folder in a folder, chapters stored in
- * another order than the book's, a chapter left out of the book, a planning note, and marks behind
- * a letter of two UTF-16 units, one of them from a line break on. It stands beside the manuscript, not in it: the exports count and
- * compare a whole book, and the lists of the other specs stay as they are.
+ * another order than the book's, a chapter left out of the book, a planning note, and two marks
+ * around a letter of two UTF-16 units: bold begins on it, italic stands behind it and begins on a
+ * line break. It stands beside the manuscript, not in it: the exports count and compare a whole
+ * book, and the lists of the other specs stay as they are.
  */
 function describeExportBook(api, world) {
   const { t, mark } = api;
@@ -715,7 +716,7 @@ export const PURPOSE = {
   "x-long-title":
     "chapter without text whose title is long and holds one long compound word; lists wrap it, never scroll sideways (T-540)",
   "x-export-arrival":
-    "export book, first in reading order, stored second; bold and italic behind a letter of two UTF-16 units (T-223)",
+    "export book, first in reading order, stored second; bold begins on a letter of two UTF-16 units, italic stands behind it (T-223)",
   "x-export-departure": "export book, second in reading order; a scene break and a planning note",
   "x-export-aside": "export book, chapter that is left out of the book (T-223)",
   "x-kai":

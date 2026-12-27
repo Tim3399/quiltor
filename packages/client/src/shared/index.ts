@@ -1,4 +1,11 @@
 export {
+  BOOK_LAYOUT_LIMITS,
+  BOOK_PAGE_SIDES,
+  type BookLayoutNumber,
+  leavesTextArea,
+  withinBookLayoutLimits,
+} from "./bookLayoutLimits";
+export {
   ENTITY_ALIAS_NORMALIZATION_V1,
   normalizeEntityAliasV1,
 } from "./entityAliasNormalizationV1";
@@ -25,12 +32,13 @@ export { relativeTime } from "./relativeTime";
 export type { SavePhase } from "./save";
 export { shortcut } from "./shortcut";
 export type { Theme, ThemePreference } from "./theme";
-export type {
-  TextSearchTarget,
-  ViewportMode,
-  Workspace,
-  WorkspaceLayout,
-  WorkspaceTarget,
+export {
+  currentViewportMode,
+  type TextSearchTarget,
+  type ViewportMode,
+  type Workspace,
+  type WorkspaceLayout,
+  type WorkspaceTarget,
 } from "./workspace";
 export type { NoteReference, WorldReferenceTarget } from "./worldReference";
 export {

@@ -369,4 +369,43 @@ describe("TextWorkspace chapter binder", () => {
       }),
     );
   });
+
+  it.each([
+    { name: "a second chapter", chapters: manuscript.chapters, button: "Neues Kapitel" },
+    { name: "the first chapter", chapters: [], button: "Erstes Kapitel anlegen" },
+  ])("gives $name an empty title and puts the focus in the title field", ({ chapters, button }) => {
+    let latest: Manuscript = { chapters };
+    function Stateful() {
+      const [value, setValue] = useState<Manuscript>(latest);
+      latest = value;
+      return (
+        <TextWorkspace
+          manuscript={value}
+          figures={figures}
+          onChange={setValue}
+          focus={false}
+          onFocus={vi.fn()}
+          viewportMode="wide"
+          binderOpen
+          inspectorOpen
+        />
+      );
+    }
+    const view = render(
+      <TestProviders>
+        <Stateful />
+      </TestProviders>,
+    );
+    const rendered = within(view.container);
+    fireEvent.click(rendered.getByRole("button", { name: button }));
+
+    expect(latest.chapters).toHaveLength(chapters.length + 1);
+    expect(latest.chapters.at(-1)?.title).toBe("");
+    const title = rendered.getByLabelText("Kapiteltitel");
+    expect(title).toHaveValue("");
+    expect(title).toHaveFocus();
+    const binder = within(rendered.getByRole("complementary", { name: "Kapitel" }));
+    expect(binder.getByText("Ohne Titel")).toBeInTheDocument();
+    expect(view.container).not.toHaveTextContent(/Kapitel \d/);
+  });
 });

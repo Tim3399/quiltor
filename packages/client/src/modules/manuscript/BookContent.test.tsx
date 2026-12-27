@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { BookContent, chapterNumber, isSceneBreak } from "./BookContent";
-import { DEFAULT_BOOK_LAYOUT } from "./bookLayout";
+import { BOOK_LAYOUT_PRESETS, DEFAULT_BOOK_LAYOUT, resolveBookLayout } from "./bookLayout";
 import { annotateBookPages, bookPageMargins, bookPageNumber, bookStyles } from "./bookPagination";
 
 describe("Shared book typesetting", () => {
@@ -21,6 +21,35 @@ describe("Shared book typesetting", () => {
     expect(screen.getByText("Im Buch")).toBeVisible();
     expect(screen.queryByText("Entwurf")).not.toBeInTheDocument();
     expect(screen.queryByText("Nicht drucken")).not.toBeInTheDocument();
+  });
+
+  const ownNumbering = {
+    chapters: [
+      { id: "c1", title: "Prolog", body: "Eins", note: "" },
+      { id: "c2", title: "Kapitel 1 Achtsamkeit", body: "Zwei", note: "" },
+    ],
+  };
+
+  it.each(Object.values(BOOK_LAYOUT_PRESETS))(
+    "prints only the chapter titles with the preset $preset",
+    (preset) => {
+      const { container } = render(
+        <BookContent date="" settings={preset} manuscript={ownNumbering} />,
+      );
+      expect(
+        [...container.querySelectorAll(".book-chapter__heading")].map((head) => head.textContent),
+      ).toEqual(["Prolog", "Kapitel 1 Achtsamkeit"]);
+    },
+  );
+
+  it("keeps the chapter number of a book whose stored settings have it on", () => {
+    const stored = { ...BOOK_LAYOUT_PRESETS["quiltor-novel"], chapterNumber: true };
+    const { container } = render(
+      <BookContent date="" settings={resolveBookLayout(stored)} manuscript={ownNumbering} />,
+    );
+    expect(
+      [...container.querySelectorAll(".book-chapter__number")].map((item) => item.textContent),
+    ).toEqual(["01", "02"]);
   });
 
   it("preserves semantic marks, first paragraph and scene separators without interpreting markup", () => {

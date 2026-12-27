@@ -83,7 +83,7 @@ describe("typing after the session ended", () => {
       .mockResolvedValue(saved);
     const open = vi
       .spyOn(quiltorClient.platform.externalNavigation, "open")
-      .mockImplementation(() => undefined);
+      .mockResolvedValue(true);
     renderApp();
 
     fireEvent.click(await screen.findByRole("button", { name: "Anfang" }));
@@ -118,7 +118,7 @@ describe("typing after the session ended", () => {
     vi.spyOn(quiltorClient.application.manuscript, "save").mockRejectedValueOnce(ended());
     const open = vi
       .spyOn(quiltorClient.platform.externalNavigation, "open")
-      .mockImplementation(() => undefined);
+      .mockResolvedValue(true);
     vi.spyOn(quiltorClient.platform.session, "openCode").mockResolvedValue("code-1");
     vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
     vi.spyOn(quiltorClient.application.identity, "reopen").mockRejectedValue(ended());
@@ -138,7 +138,7 @@ describe("typing after the session ended", () => {
       .mockResolvedValue(saved);
     const open = vi
       .spyOn(quiltorClient.platform.externalNavigation, "open")
-      .mockImplementation(() => undefined);
+      .mockResolvedValue(true);
     vi.spyOn(quiltorClient.platform.session, "openCode").mockResolvedValue("code-1");
     vi.spyOn(quiltorClient.platform.session, "reopensInPlace").mockReturnValue(true);
     // The cookie is back only when the server has answered: the code is held until released.

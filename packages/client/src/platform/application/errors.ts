@@ -75,6 +75,11 @@ export class NetworkFailure extends TypeError {
   }
 }
 
+/** Whether a comparison of versions found no place, though it was asked for more than once (T-692). */
+export function isComparisonBusy(error: unknown): boolean {
+  return error instanceof ApplicationGatewayError && error.code === "history.comparison_busy";
+}
+
 export function applicationErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }

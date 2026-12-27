@@ -16,6 +16,10 @@ export type WorkspaceTarget = {
 
 export type ViewportMode = "wide" | "regular" | "compact";
 
+/** The mode of the window as wide as it is now. */
+export const currentViewportMode = (): ViewportMode =>
+  innerWidth < 720 ? "compact" : innerWidth < 1100 ? "regular" : "wide";
+
 export type WorkspaceLayout = {
   navigationOpen: boolean;
   inspectorOpen: boolean;

@@ -2,7 +2,7 @@ import { AlertTriangle, ClipboardCopy, Download, FileJson, GitCompareArrows } fr
 import { useId, useState } from "react";
 import { Alert, Button, Dialog } from "../../design";
 import { useI18n } from "../../i18n";
-import { quiltorClient } from "../../platform";
+import { FileSaveError, quiltorClient, saveFailureMessage } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
 import type { Manuscript } from "../manuscript";
 import type { FigureState } from "../story-world";
@@ -76,6 +76,11 @@ export function RecoveryDialog({
     setAuthorized(null);
   }
 
+  const reportFailure = (error: unknown) => {
+    const text = error instanceof FileSaveError ? error.message : t("recoveryExportFailed");
+    setMessage({ tone: "danger", text });
+  };
+
   const run = async (
     action: RecoveryAction,
     successMessage: string,
@@ -86,8 +91,8 @@ export function RecoveryDialog({
     try {
       const outcome = await task();
       if (outcome === "completed") setMessage({ tone: "success", text: successMessage });
-    } catch {
-      setMessage({ tone: "danger", text: t("recoveryExportFailed") });
+    } catch (error) {
+      reportFailure(error);
     } finally {
       setPending(null);
     }
@@ -101,7 +106,8 @@ export function RecoveryDialog({
     type: string,
   ): Promise<RecoveryOutcome> => {
     const result = await quiltorClient.platform.files.save(name, new Blob([content], { type }));
-    if (result.status === "failed") throw new Error(result.error || t("recoveryExportFailed"));
+    if (result.status === "failed")
+      throw new FileSaveError(saveFailureMessage(result, t("recoveryExportFailed")));
     return result.status === "cancelled" ? "cancelled" : "completed";
   };
 
@@ -253,7 +259,7 @@ export function RecoveryDialog({
                           }
                         }
                       })
-                      .catch(() => setMessage({ tone: "danger", text: t("recoveryExportFailed") }))
+                      .catch(reportFailure)
                       .finally(() => setPending(null));
                   }}
                 >

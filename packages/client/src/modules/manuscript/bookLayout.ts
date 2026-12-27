@@ -1,3 +1,5 @@
+import { withinBookLayoutLimits } from "../../shared";
+
 export type BookLayoutPresetId = "quiltor-novel" | "classic-paperback" | "a5-manuscript";
 
 export interface BookLayoutSettings {
@@ -74,7 +76,7 @@ export const DEFAULT_BOOK_LAYOUT: BookLayoutSettings = {
   orphans: 3,
   chapterStart: "right-page",
   chapterTopMm: 22.352,
-  chapterNumber: true,
+  chapterNumber: false,
   chapterNumberStyle: "padded",
   chapterTitle: true,
   chapterAlignment: "center",
@@ -132,7 +134,7 @@ export const BOOK_LAYOUT_PRESETS: Readonly<Record<BookLayoutPresetId, BookLayout
 };
 
 export function resolveBookLayout(value?: BookLayoutSettings): BookLayoutSettings {
-  return { ...DEFAULT_BOOK_LAYOUT, ...value };
+  return withinBookLayoutLimits({ ...DEFAULT_BOOK_LAYOUT, ...value });
 }
 
 const METADATA_FIELDS = new Set<keyof BookLayoutSettings>([

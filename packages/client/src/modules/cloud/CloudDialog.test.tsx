@@ -129,6 +129,9 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const NOT_OPENED =
+  "Die Anmeldeseite konnte nicht im Browser geöffnet werden. Versuche es noch einmal.";
+
 beforeEach(() => {
   vi.spyOn(quiltorClient.application.backup, "loginStatus").mockResolvedValue({
     ok: true,
@@ -150,7 +153,7 @@ beforeEach(() => {
     status: cloudStatus({ state: "synced", baseGeneration: 2 }),
     reloadRequired: false,
   });
-  vi.spyOn(quiltorClient.platform.externalNavigation, "open").mockImplementation(() => undefined);
+  vi.spyOn(quiltorClient.platform.externalNavigation, "open").mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -446,6 +449,71 @@ describe("CloudDialog", () => {
     );
     expect(quiltorClient.application.synchronization.status).not.toHaveBeenCalled();
     expect(quiltorClient.application.synchronization.synchronize).not.toHaveBeenCalled();
+    expect(screen.queryByText(NOT_OPENED)).toBeNull();
+  });
+
+  it("says that the sign-in page could not be opened, until a click opens it", async () => {
+    vi.mocked(quiltorClient.application.backup.loginStatus).mockResolvedValue({
+      ok: true,
+      configured: true,
+      endpoint: "https://cloud.example.test",
+      signedIn: false,
+    });
+    vi.mocked(quiltorClient.platform.externalNavigation.open).mockResolvedValueOnce(false);
+    renderDialog();
+    const signIn = await screen.findByRole("button", { name: "Bei der Sicherung anmelden" });
+
+    fireEvent.click(signIn);
+    // One alert of its own, in the tone of a failure, and not inside the hint's box.
+    const failure = (await screen.findByText(NOT_OPENED)).closest('[role="alert"]');
+    expect(failure?.getAttribute("data-tone")).toBe("danger");
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts.filter((alert) => alert.textContent?.includes(NOT_OPENED))).toEqual([failure]);
+    expect(failure?.querySelector('[role="alert"]')).toBeNull();
+
+    await waitFor(() => expect((signIn as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(signIn);
+    await waitFor(() => expect(screen.queryByText(NOT_OPENED)).toBeNull());
+    expect(quiltorClient.platform.externalNavigation.open).toHaveBeenCalledTimes(2);
+  });
+
+  it("presents the standing sign-in hint as a note, not as an alert", async () => {
+    vi.mocked(quiltorClient.application.backup.loginStatus).mockResolvedValue({
+      ok: true,
+      configured: true,
+      endpoint: "https://cloud.example.test",
+      signedIn: false,
+    });
+    renderDialog();
+
+    const note = await screen.findByRole("note");
+
+    expect(note.textContent).toContain("noch nicht angemeldet");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("takes the sentence away at the next click, also when that one fails earlier", async () => {
+    vi.mocked(quiltorClient.application.backup.loginStatus).mockResolvedValue({
+      ok: true,
+      configured: true,
+      endpoint: "https://cloud.example.test",
+      signedIn: false,
+    });
+    vi.mocked(quiltorClient.platform.externalNavigation.open).mockResolvedValueOnce(false);
+    renderDialog();
+    const signIn = await screen.findByRole("button", { name: "Bei der Sicherung anmelden" });
+    fireEvent.click(signIn);
+    await screen.findByText(NOT_OPENED);
+    await waitFor(() => expect((signIn as HTMLButtonElement).disabled).toBe(false));
+
+    vi.mocked(quiltorClient.application.backup.beginLogin).mockRejectedValueOnce(
+      new Error("Anmeldung nicht begonnen"),
+    );
+    fireEvent.click(signIn);
+
+    await screen.findByText("Anmeldung nicht begonnen");
+    expect(screen.queryByText(NOT_OPENED)).toBeNull();
+    expect(quiltorClient.platform.externalNavigation.open).toHaveBeenCalledTimes(1);
   });
 
   describe("signing out", () => {
@@ -562,6 +630,21 @@ describe("CloudDialog", () => {
         expectedLocalFingerprint: LOCAL_FINGERPRINT,
       }),
     );
+  });
+
+  it("lists a chapter without a title by that name, also in the trash", async () => {
+    const [chapter] = localManuscript.chapters;
+    const [trashed] = localManuscript.trash ?? [];
+    renderDialog({
+      manuscript: {
+        chapters: [{ ...chapter, title: "" }],
+        trash: [{ ...trashed, chapter: { ...trashed.chapter, title: "" } }],
+      },
+    });
+    await inspectConflict();
+
+    expect(screen.getByText("Ohne Titel")).toBeInTheDocument();
+    expect(screen.getByText("Ohne Titel · Im Papierkorb")).toBeInTheDocument();
   });
 
   it("invalidates a loaded preview when status is refreshed", async () => {

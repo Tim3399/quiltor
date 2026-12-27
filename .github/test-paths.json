@@ -242,6 +242,12 @@
       "reason": "What hadolint, shellcheck and osv-scanner read, wherever it lies: every Dockerfile and its hadolint configuration, every shell script, every lock the lock contract names, the pins of the CI steps for the schema check, the brand tools and the lint tools, and those of the browser measurement. workflow_contract.py derives these files from tools/dev/lint-tool.mjs and requires lint for each."
     },
     {
+      "name": "platform-branch-scripts",
+      "patterns": ["**/*.sh", "**/*.bash"],
+      "groups": ["checks"],
+      "reason": "npm run check:platform reads every shell script of the tree for platform branches (T-281)."
+    },
+    {
       "name": "lint-config",
       "patterns": [
         "osv-scanner.toml",
@@ -292,6 +298,12 @@
       ],
       "groups": ["checks", "python"],
       "reason": "Documents the backend suite reads: the architecture views, ci.md, the READMEs and THIRD-PARTY-NOTICES.md."
+    },
+    {
+      "name": "docs-read-by-backend",
+      "patterns": ["docs/operations/installation.md", "docs/betrieb/installation.md"],
+      "groups": ["checks", "python"],
+      "reason": "test_pdf_sandbox_profile.py compares the AppArmor profile of the two language guides."
     },
     {
       "name": "docs",

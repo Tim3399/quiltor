@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from quiltor.application.worlds.types import PublicWorld
+
 MAX_DOCX_BYTES = 8 * 1024 * 1024
 MAX_IMPORT_BYTES = MAX_DOCX_BYTES
 WARNING_CODES = frozenset(
@@ -71,7 +73,7 @@ class ManuscriptImportRepository(Protocol):
         acknowledged_warnings: Any,
         request_id: str,
         owner_sub: str,
-    ) -> dict[str, str]: ...
+    ) -> PublicWorld: ...
 
     def exists(self, request_id: str, owner_sub: str) -> bool: ...
 
@@ -89,7 +91,7 @@ class ManuscriptImportRepository(Protocol):
         acknowledged_warnings: Any,
         request_id: str,
         owner_sub: str,
-    ) -> dict[str, str]: ...
+    ) -> PublicWorld: ...
 
 
 __all__ = [

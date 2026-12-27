@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "browser-open-9",
+  "operation": "browser.open",
+  "payload": { "url": "https://quiltor.app/login?ui_locales=de" }
+}

@@ -49,6 +49,8 @@ export const assistantClientAi = {
     "Die Antwort hat zu lange gedauert, die Anfrage wurde nicht beantwortet. Das Modell bleibt geladen. Stelle sie noch einmal oder verlange weniger auf einmal.",
   assistantEngineErrorLoadSilent:
     "Der Browser hat beim Laden des Modells nicht mehr reagiert, die Anfrage wurde nicht beantwortet. Stelle sie noch einmal, dann lädt Quiltor das Modell neu. Hilft das nicht, starte den Browser neu.",
+  assistantEngineErrorDownloadSilent:
+    "Der Download des Modells kommt nicht voran, die Anfrage wurde nicht beantwortet. Prüfe die Internetverbindung und lade das Modell oben noch einmal herunter. Fertige Teile bleiben gespeichert.",
   assistantEngineErrorGpuNoAnswer:
     "Der Browser hat nicht geantwortet, ob die Grafikkarte bereit ist, die Anfrage wurde nicht beantwortet. Lade die Seite neu und stelle sie noch einmal. Hilft das nicht, starte den Browser neu.",
   assistantEngineErrorGpuSilent:
@@ -87,5 +89,9 @@ export const assistantClientAi = {
     "Die Seite wurde unerwartet beendet, während das Modell geladen oder gerechnet hat. Quiltor lädt es deshalb nicht von selbst neu.",
   webllmLoadSilent:
     "Der Browser hat beim Laden des Modells nicht mehr reagiert. Lade es noch einmal. Hilft das nicht, starte den Browser neu.",
+  webllmDownloadSilent:
+    "Der Download des Modells kommt nicht voran. Prüfe die Internetverbindung und lade es noch einmal herunter. Fertige Teile bleiben gespeichert, der Download macht dort weiter.",
+  webllmRemoveSilent:
+    "Das Modell ließ sich nicht entfernen, weil der Browser damit nicht fertig wurde. Prüfe die Internetverbindung und versuche es noch einmal. Hilft das nicht, starte den Browser neu.",
   webllmError: "Das Modell ließ sich nicht laden: {error}",
 };

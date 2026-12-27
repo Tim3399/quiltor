@@ -89,11 +89,11 @@ for the README and ships as the example world; the edge part (ids `x-...`) never
 
 A book of its own beside the manuscript, for the export specs (`exportBook`).
 
-| Id                   | Title          | Purpose                                                                                                         |
-| -------------------- | -------------- | --------------------------------------------------------------------------------------------------------------- |
-| `x-export-departure` | 2. Aufbruch    | export book, second in reading order; a scene break and a planning note                                         |
-| `x-export-arrival`   | 1. Ankunft     | export book, first in reading order, stored second; bold and italic behind a letter of two UTF-16 units (T-223) |
-| `x-export-aside`     | Reservekapitel | export book, chapter that is left out of the book (T-223)                                                       |
+| Id                   | Title          | Purpose                                                                                                                          |
+| -------------------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `x-export-departure` | 2. Aufbruch    | export book, second in reading order; a scene break and a planning note                                                          |
+| `x-export-arrival`   | 1. Ankunft     | export book, first in reading order, stored second; bold begins on a letter of two UTF-16 units, italic stands behind it (T-223) |
+| `x-export-aside`     | Reservekapitel | export book, chapter that is left out of the book (T-223)                                                                        |
 
 ## Moments
 

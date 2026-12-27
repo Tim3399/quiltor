@@ -234,4 +234,25 @@ describe("useOverlayFocus and inert areas (F-N23s1-2)", () => {
     fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "header" }));
   });
+
+  it("leaves a Tab that is handled, and editable text, alone (F-N25s2-4)", () => {
+    render(
+      <Sheet open label="Note" onClose={() => {}}>
+        <button type="button">before</button>
+        {/* As an editor is: reached by Tab without a tabindex of its own. */}
+        <div data-testid="editor" contentEditable suppressContentEditableWarning>
+          text
+        </div>
+        <input aria-label="chooses" onKeyDown={(event) => event.preventDefault()} />
+      </Sheet>,
+    );
+    const editor = screen.getByTestId("editor");
+    editor.focus();
+    expect(fireEvent.keyDown(editor, { key: "Tab" })).toBe(true);
+    expect(document.activeElement).toBe(editor);
+    const chooses = screen.getByRole("textbox", { name: "chooses" });
+    chooses.focus();
+    fireEvent.keyDown(chooses, { key: "Tab" });
+    expect(document.activeElement).toBe(chooses);
+  });
 });

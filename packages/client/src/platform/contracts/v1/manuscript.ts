@@ -1,6 +1,11 @@
 import type { Manuscript } from "../../../modules/manuscript";
 import { isUtf16Boundary } from "../../../shared/utf16";
-import { type BookLayoutWireV1, cloneBookLayoutV1, validateBookLayoutV1 } from "./bookLayout";
+import {
+  type BookLayoutWireV1,
+  cloneBookLayoutV1,
+  encodeBookLayoutV1,
+  validateBookLayoutV1,
+} from "./bookLayout";
 import {
   type DecodedDocumentV1,
   type DocumentEnvelopeWireV1,
@@ -677,7 +682,7 @@ export function encodeManuscriptV1(model: Manuscript, revision?: number): Manusc
   const payload = {
     ...model,
     importSource: cloneImportSource(model.importSource),
-    bookLayout: cloneBookLayoutV1(model.bookLayout),
+    bookLayout: encodeBookLayoutV1(model.bookLayout),
     chapters: model.chapters.map(encodeChapter),
     ...(model.trash === undefined
       ? {}

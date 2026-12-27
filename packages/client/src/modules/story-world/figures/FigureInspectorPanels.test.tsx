@@ -166,6 +166,32 @@ describe("FigureInspector panels", () => {
     expect(onPatch).toHaveBeenCalledWith({ name: "Ada Lovelace" });
   });
 
+  it.each([
+    { active: false, usable: false },
+    { active: true, usable: true },
+  ])(
+    "leads to the board where the relationship is active: $active (T-261)",
+    ({ active, usable }) => {
+      const onOpenEdge = vi.fn();
+      render(
+        <I18nProvider>
+          <FigureRelationshipsPanel
+            figure={state.nodes[0]}
+            state={{ ...state, edges: [{ ...state.edges[0], active }] }}
+            activeMomentId={null}
+            onState={vi.fn()}
+            onRequestDelete={vi.fn()}
+            onOpenEdge={onOpenEdge}
+          />
+        </I18nProvider>,
+      );
+      const entry = screen.getByRole<HTMLButtonElement>("button", { name: /^Ada ↔ Bela/ });
+      expect(!entry.disabled).toBe(usable);
+      fireEvent.click(entry);
+      expect(onOpenEdge).toHaveBeenCalledTimes(usable ? 1 : 0);
+    },
+  );
+
   describe("Escape in an alias field (T-513)", () => {
     const aliases = [
       { alias: "Möwe", source: "manual" as const },
