@@ -7,7 +7,7 @@ import {
   ListboxSelect,
   Sheet,
   SidePanel,
-  useMediaMatch,
+  useCompactLayout,
 } from "../../design";
 import { useI18n } from "../../i18n";
 import type { WorkspaceTarget } from "../../shared";
@@ -70,7 +70,7 @@ export function AssistantDrawer({
     index: number;
     draft: AssistantProposal;
   } | null>(null);
-  const compact = useMediaMatch("(max-width: 719px)");
+  const compact = useCompactLayout();
   const endRef = useRef<HTMLDivElement>(null);
   const chapterPickerRef = useRef<HTMLButtonElement>(null);
   const { status, installState, checkStatus, startInstall } = useAssistantAvailability(open);
