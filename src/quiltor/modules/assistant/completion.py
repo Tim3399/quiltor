@@ -36,6 +36,7 @@ from quiltor.modules.assistant.config import RUNTIME_CONFIG
 from quiltor.modules.assistant.context import pack_chunks
 from quiltor.modules.assistant.contract import (
     COMPLETE_WORLD_HEADER,
+    FittedWorld,
     complete_compound_proposals,
     creation_target_resolution,
     existing_creation_target,
@@ -396,6 +397,7 @@ def relevant_ids(
 # the manuscript, and a chapter that would need more than MAX_EXTRACTION_PARTS parts is refused
 # before the first call. 9,000 words take 5 to 10 parts with the example world, about 20 at the
 # minimum share.
+MANUSCRIPT_KINDS = frozenset({"chapter", "chapter-note"})
 MIN_MANUSCRIPT_SHARE = 1024
 MAX_EXTRACTION_PARTS = 24
 _CHAPTER_CHUNK = re.compile(r"^chapter:(?P<chapter>.+):(?P<index>\d+)$")
@@ -874,6 +876,52 @@ def _metrics_step(
     }
 
 
+def _serialized(chunks: list[Any]) -> str:
+    return json.dumps([chunk.public() for chunk in chunks], ensure_ascii=False)
+
+
+def _note_part(
+    runtime: CompletionRuntime,
+    context: list[Any],
+    world: FittedWorld,
+    chosen: list[Any],
+    count: Callable[[str], int],
+    on_estimate: Callable[[int], None] | None,
+) -> None:
+    """Keep for complete_request what this extraction call carries of the ``chosen`` chapters,
+    and refuse chapters that take more parts than are left before the model is asked."""
+    # complete_request sends the rest of the manuscript (T-330).
+    runtime._extraction_context = list(context)
+    # What of a selected world it wrote out, and what it left out (T-344).
+    runtime._extraction_world = (
+        {
+            "written": [str(item.get("id")) for item in world.state.get("elements") or []],
+            "omitted": dict(world.state.get("omitted") or {}),
+        }
+        if world.state.get("selected")
+        else None
+    )
+    parts_left = getattr(runtime, "_extraction_parts_left", None)
+    if parts_left is None:
+        return
+    carrying = [chunk for chunk in context if chunk.kind in MANUSCRIPT_KINDS]
+    carried = count(_serialized(carrying)) if carrying else 0
+    # Counted as the prompt carries them: each chunk as its JSON (F-330 r2).
+    needed = sum(count(json.dumps(chunk.public(), ensure_ascii=False) + ", ") for chunk in chosen)
+    if needed and not carried:
+        raise ExtractionIncompleteError("No part of the chapter fits into this call.")
+    estimate = _parts_needed(needed, carried)
+    if estimate > parts_left:
+        raise ChapterTooLongError(
+            f"The chapter needs about {estimate} parts; at most {parts_left} are left."
+        )
+    if on_estimate is not None:
+        # The rounded estimate says two when the call carries all that is left.
+        sent_texts = {(chunk.id, chunk.text) for chunk in carrying}
+        complete = all((chunk.id, chunk.text) in sent_texts for chunk in chosen)
+        on_estimate(1 if complete else max(2, estimate))
+
+
 def _reply_without_model(
     question: str,
     manuscript: dict[str, Any],
@@ -1033,13 +1081,14 @@ def _complete_once(
         {"step": "initial_search", "query": question, "sources": [item.id for item in context]}
     ]
     trace.append({"step": "contract", **contract})
-    forced = [
+    chosen = [
         chunk
         for chunk in chunks
         if chapter_ids
-        and chunk.kind in {"chapter", "chapter-note"}
+        and chunk.kind in MANUSCRIPT_KINDS
         and chunk.target.get("id") in set(chapter_ids)
     ]
+    forced = chosen
     if forced and mode != WORLD_EXTRACTION_MODE:
         forced_by_id = {chunk.id: chunk for chunk in forced}
         ranked_ids = [chunk.id for chunk in context if chunk.id in forced_by_id]
@@ -1178,9 +1227,6 @@ def _complete_once(
             trace if record else None,
         )
 
-    def serialized(chunks_: list[Any]) -> str:
-        return json.dumps([chunk.public() for chunk in chunks_], ensure_ascii=False)
-
     def too_large() -> InferenceContextTooLargeError:
         # Never the chapters: they were cut down to nothing before this is raised (T-317).
         return InferenceContextTooLargeError(
@@ -1203,7 +1249,7 @@ def _complete_once(
     if extraction_mode:
         # Extraction reads the manuscript first; the world keeps every name and id.
         context = pack(budget.cap, True)
-        used = count(serialized(context))
+        used = count(_serialized(context))
         world = fit_world_state(
             figures,
             contract,
@@ -1218,7 +1264,7 @@ def _complete_once(
             # exactly that text -- every element by name, what the text mentions written out.
             # Nothing is refused: the resolver, which reads the whole world, stops duplicates.
             context = pack(budget.free // 2, True)
-            used = count(serialized(context))
+            used = count(_serialized(context))
             # Everything this call carries counts: the chapter and the excerpts beside it.
             carried_text = "\n".join(chunk.text for chunk in context)
             world = select_world_state(
@@ -1244,7 +1290,7 @@ def _complete_once(
         if world is None:
             raise too_large()
         context = pack(budget.free - world.tokens, True)
-        used = count(serialized(context))
+        used = count(_serialized(context))
         if world.shortened and budget.free - used - world.tokens > 0:
             # What RAG left goes back to the world state, once.
             regrown = fit_world_state(
@@ -1257,20 +1303,20 @@ def _complete_once(
             **budget.trace(),
             "cap": budget.cap,
             "worldTokens": world.tokens,
-            "ragTokens": count(serialized(context)),
+            "ragTokens": count(_serialized(context)),
             "shortened": world.state.get("shortened", {}),
             "truncated": world.state.get("truncated", {}),
         }
     )
     world_json = json.dumps(world.state, ensure_ascii=False)
-    context_json = serialized(context)
+    context_json = _serialized(context)
     user_content, prompt_tokens, headroom = prompt_for(world_json, world.header, context_json)
     # Token sums are not exactly additive; the last word belongs to the real prompt.
     for reduced_budget in (4096, 3072, 2048, 1024, 512, 0):
         if headroom >= budget.answer:
             break
         context = pack(min(reduced_budget, count(context_json)), False)
-        context_json = serialized(context)
+        context_json = _serialized(context)
         user_content, prompt_tokens, headroom = prompt_for(world_json, world.header, context_json)
         trace.append(
             {
@@ -1283,46 +1329,7 @@ def _complete_once(
     if headroom < RUNTIME_CONFIG.minimum_output_tokens:
         raise too_large()
     if extraction_mode:
-        # What of the manuscript this call carries; complete_request sends the rest (T-330).
-        runtime._extraction_context = list(context)
-        # What of a selected world it wrote out, and what it left out (T-344).
-        runtime._extraction_world = (
-            {
-                "written": [str(item.get("id")) for item in world.state.get("elements") or []],
-                "omitted": dict(world.state.get("omitted") or {}),
-            }
-            if world.state.get("selected")
-            else None
-        )
-        parts_left = getattr(runtime, "_extraction_parts_left", None)
-        if parts_left is not None:
-            manuscript_kinds = {"chapter", "chapter-note"}
-            carrying = [chunk for chunk in context if chunk.kind in manuscript_kinds]
-            carried = count(serialized(carrying)) if carrying else 0
-            # Counted as the prompt carries them: each chunk as its JSON (F-330 r2).
-            needed = sum(
-                count(json.dumps(chunk.public(), ensure_ascii=False) + ", ")
-                for chunk in chunks
-                if chunk.kind in manuscript_kinds
-                and chunk.target.get("id") in set(chapter_ids or [])
-            )
-            if needed and not carried:
-                raise ExtractionIncompleteError("No part of the chapter fits into this call.")
-            estimate = _parts_needed(needed, carried)
-            if estimate > parts_left:
-                raise ChapterTooLongError(
-                    f"The chapter needs about {estimate} parts; at most {parts_left} are left."
-                )
-            if on_estimate is not None:
-                # The rounded estimate says two when the call carries all that is left.
-                sent_texts = {(chunk.id, chunk.text) for chunk in carrying}
-                complete = all(
-                    (chunk.id, chunk.text) in sent_texts
-                    for chunk in chunks
-                    if chunk.kind in manuscript_kinds
-                    and chunk.target.get("id") in set(chapter_ids or [])
-                )
-                on_estimate(1 if complete else max(2, estimate))
+        _note_part(runtime, context, world, chosen, count, on_estimate)
     max_tokens = min(budget.answer, headroom)
     payload = {
         "model": "local",
@@ -1602,7 +1609,7 @@ def _complete_once(
         not parsed["proposals"]
         and not parsed["citations"]
         and not satisfied_kinds
-        and any(chunk.kind in {"chapter", "chapter-note"} for chunk in context)
+        and any(chunk.kind in MANUSCRIPT_KINDS for chunk in context)
     ):
         parsed["message"] = (
             str(parsed.get("message", "")).rstrip()
