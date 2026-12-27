@@ -2,23 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { Translate } from "../../i18n";
 import { type AssistantJobWait, quiltorClient } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
-import {
-  candidateBlock,
-  chosenElements,
-  resolvedToExisting,
-  withChosenElements,
-} from "./candidateChoice";
+import type { FigureState } from "../story-world";
+import { proposalChoices } from "./candidateChoice";
 import type { AssistantEntry, AssistantSendOptions } from "./conversationTypes";
 import { assistantErrorMessage } from "./engineErrors";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import {
-  outdatedMessage,
-  placeOfAnswer,
-  replyRestored,
-  replySetAside,
+  isOutdated,
   resumeAfterOutdated,
   resumeOfFailure,
-  withEarlierIds,
+  resumeOffered,
 } from "./extractionResume";
 import { replyReferences, resolveAssistantMessage } from "./formatting";
 import { openJob, readAssistantHistory, writeAssistantHistory } from "./historyStore";
@@ -51,15 +44,14 @@ function isLeftBeforeJob(entry: AssistantEntry): boolean {
  */
 function markLeft(entries: AssistantEntry[], t: Translate): AssistantEntry[] {
   return entries.map((entry) =>
-    isLeftBeforeJob(entry)
-      ? { ...replyRestored(entry), error: t("assistantLeftBeforeAnswer") }
-      : entry,
+    isLeftBeforeJob(entry) ? { ...entry, error: t("assistantLeftBeforeAnswer") } : entry,
   );
 }
 
 export function useAssistantConversation({
   worldId,
   accountSub,
+  figures,
   forcedChapterIds,
   onApply,
   onBeforeSend,
@@ -72,6 +64,8 @@ export function useAssistantConversation({
    * conversation then stays in memory, and joins the stored one once it is known (F-N21s2-1).
    */
   accountSub?: string | null;
+  /** The world the proposals are applied to. */
+  figures: FigureState;
   forcedChapterIds: string[];
   onApply: (proposals: AssistantProposal[]) => AssistantProposalApplyResult;
   onBeforeSend: () => Promise<void>;
@@ -100,6 +94,7 @@ export function useAssistantConversation({
   const { current: currentEngine, available } = useEngineChoice();
   // Read when a request fails, which is after the offer was probed (T-584).
   const browserOfferedRef = useLatest(available.includes("webllm"));
+  const figuresRef = useLatest(figures);
   const relayLoop = useRelayLoop(quiltorClient.application.assistant);
 
   const persistEntries = useCallback(
@@ -128,97 +123,51 @@ export function useAssistantConversation({
 
   const storeReply = useCallback(
     (entryId: string, { resume, ...response }: AssistantReply) => {
-      persistEntries((current) => {
-        const entry = current.find((item) => item.id === entryId);
-        if (!entry) return current;
-        // Answers to one extraction count their new elements each from 1, so a later one gets a
-        // scope of its own.
-        const scoped = scopeAssistantProposals(
-          response.proposals || [],
-          entry.before ? crypto.randomUUID() : entryId,
-        );
-        const first = entry.follows ?? entryId;
-        const beside = current
-          .filter((item) => item.id === first || item.follows === first)
-          .map((item) => (item.reply ?? item.before)?.proposals ?? []);
-        const place = placeOfAnswer(entry, { ...response, proposals: scoped });
-        // An answer that replaces another one has nothing to share with it.
-        const replaced = place === "replace" ? entry.before?.proposals : undefined;
-        const proposals = withEarlierIds(
-          scoped,
-          beside.filter((earlier) => earlier !== replaced),
-        );
-        const reply = {
-          ...response,
-          proposals,
-          proposalEnvelopes: response.proposalEnvelopes?.map((envelope, index) => ({
-            ...envelope,
-            proposal: proposals[index] ?? envelope.proposal,
-          })),
-        };
-        const ended = {
-          error: undefined,
-          requestId: undefined,
-          jobId: undefined,
-          progressId: undefined,
-          jobNotice: undefined,
-        };
-        const asked = { history: undefined, chapterIds: undefined, runBatches: undefined };
-        const answer = {
-          reply,
-          resume: resume && { ...resume, chapterIds: entry.chapterIds },
-          applied: [],
-          dismissed: [],
-          proposalEdits: {},
-          claimStatuses: Object.fromEntries(
-            (reply.proposalEnvelopes || []).map((envelope, index) => [
-              index,
-              envelope.claimStatus || "unresolved",
-            ]),
-          ),
-        };
-        return current.flatMap((item): AssistantEntry[] => {
-          if (item.id !== entryId) return [item];
-          if (place === "outdated")
-            return [
-              {
-                ...replyRestored(entry),
-                ...ended,
-                resume: resumeAfterOutdated(entry, response),
-                error: t(outdatedMessage(entry)),
-              },
-            ];
-          if (place === "below")
-            return [
-              {
-                ...replyRestored(entry),
-                ...ended,
-                ...asked,
-                // The newer job knows at least as much; a complete answer leaves nothing to go on to.
-                resume:
-                  resume || response.extraction?.complete !== false ? undefined : entry.resume,
-              },
-              {
-                id: crypto.randomUUID(),
-                follows: first,
-                question: entry.question,
-                mode: entry.mode,
-                ...answer,
-              },
-            ];
-          return [
-            {
+      const ended = {
+        requestId: undefined,
+        jobId: undefined,
+        progressId: undefined,
+        jobNotice: undefined,
+      };
+      persistEntries((current) =>
+        current.map((entry): AssistantEntry => {
+          if (entry.id !== entryId) return entry;
+          const goOn = resume && { ...resume, chapterIds: entry.chapterIds };
+          if (isOutdated(entry, response))
+            return {
               ...entry,
               ...ended,
-              ...asked,
-              ...answer,
-              before: undefined,
-              candidateChoices: undefined,
-              proposalErrors: undefined,
-            },
-          ];
-        });
-      });
+              resume: resumeAfterOutdated(entry, response, goOn),
+              error: t("extractionResumeStale"),
+            };
+          // The entry is the same in every page that waits for its job, and so are the ids.
+          const proposals = scopeAssistantProposals(response.proposals || [], entryId);
+          const reply = {
+            ...response,
+            proposals,
+            proposalEnvelopes: response.proposalEnvelopes?.map((envelope, index) => ({
+              ...envelope,
+              proposal: proposals[index] ?? envelope.proposal,
+            })),
+          };
+          return {
+            ...entry,
+            ...ended,
+            reply,
+            resume: goOn,
+            error: undefined,
+            history: undefined,
+            chapterIds: undefined,
+            runBatches: undefined,
+            claimStatuses: Object.fromEntries(
+              (reply.proposalEnvelopes || []).map((envelope, index) => [
+                index,
+                envelope.claimStatus || "unresolved",
+              ]),
+            ),
+          };
+        }),
+      );
     },
     [persistEntries, t],
   );
@@ -256,7 +205,7 @@ export function useAssistantConversation({
           current.map((entry) =>
             entry.id === pending.id
               ? {
-                  ...replyRestored(entry),
+                  ...entry,
                   resume: resumeAfter(entry, error),
                   error: message,
                   requestId: undefined,
@@ -338,16 +287,18 @@ export function useAssistantConversation({
       sendLockRef.current = true;
       const controller = new AbortController();
       let progressInterval: number | undefined;
-      let id = retryId ?? "";
+      const asked = retryId ? entries.find((entry) => entry.id === retryId) : undefined;
+      // An answered entry stays as it is: whatever asks it again waits below it (D-838).
+      const previous = asked?.reply ? undefined : asked;
+      let id = previous?.id ?? "";
       // From here on whatever throws frees the lock, or no later request would go out (N10).
       try {
         id ||= crypto.randomUUID();
-        const previous = retryId ? entries.find((entry) => entry.id === retryId) : undefined;
         const idempotencyKey = previous?.requestId ?? crypto.randomUUID();
         const history =
           previous?.history ??
           entries
-            .filter((entry) => entry.id !== id)
+            .filter((entry) => entry.id !== retryId)
             .flatMap((entry) => [
               { role: "user" as const, content: entry.question },
               ...(entry.reply
@@ -360,13 +311,13 @@ export function useAssistantConversation({
                   ]
                 : []),
             ]);
-        const resume = options?.resume ? previous?.resume : undefined;
+        const resume = asked && resumeOffered(asked) ? asked.resume : undefined;
         const chapterIds =
           previous?.chapterIds ??
           resume?.chapterIds ??
           options?.chapterIds ??
           (forcedChapterIds.length ? [...forcedChapterIds] : undefined);
-        const mode = previous?.mode ?? options?.mode ?? "chat";
+        const mode = asked?.mode ?? options?.mode ?? "chat";
         const runBatches =
           previous?.runBatches ?? (mode === "world_extraction" || Boolean(options?.batch));
         const progressId = runBatches ? (previous?.progressId ?? crypto.randomUUID()) : undefined;
@@ -375,46 +326,32 @@ export function useAssistantConversation({
             ? { runBatches: true, progressId, mode, resumeFrom: resume?.jobId }
             : undefined;
 
-        if (retryId) {
-          persistEntries((current) =>
-            current.map((entry) =>
-              entry.id === id
-                ? {
-                    // Every way to ask again sets a reply with proposals aside, or the answer
-                    // would take the author's marks on it for its own (D-827).
-                    ...(resume || entry.reply?.proposals?.length ? replySetAside(entry) : entry),
-                    resume,
-                    error: undefined,
-                    requestId: idempotencyKey,
-                    jobId: undefined,
-                    history,
-                    chapterIds,
-                    runBatches,
-                    progressId,
-                    mode,
-                  }
-                : entry,
-            ),
-          );
-        } else {
-          // Persist the idempotency key before the request can reach the server.
-          persistEntries((current) => [
-            ...current,
-            {
-              id,
-              question,
-              applied: [],
-              requestId: idempotencyKey,
-              history,
-              chapterIds,
-              runBatches,
-              progressId,
-              mode,
-              dismissed: [],
-              proposalEdits: {},
-            },
-          ]);
-        }
+        const request = {
+          requestId: idempotencyKey,
+          resume,
+          history,
+          chapterIds,
+          runBatches,
+          progressId,
+          mode,
+        };
+        const fresh: AssistantEntry = {
+          id,
+          question,
+          applied: [],
+          dismissed: [],
+          proposalEdits: {},
+          ...request,
+        };
+        // Persist the idempotency key before the request can reach the server.
+        persistEntries((current) => {
+          if (!asked) return [...current, fresh];
+          return current.flatMap((entry) => {
+            if (entry.id !== asked.id) return [entry];
+            if (!previous) return [entry, { ...fresh, follows: asked.id }];
+            return [{ ...entry, error: undefined, jobId: undefined, ...request }];
+          });
+        });
 
         setSending(true);
         abortRef.current = controller;
@@ -466,12 +403,16 @@ export function useAssistantConversation({
         const message = controller.signal.aborted
           ? t("requestAborted")
           : assistantErrorMessage(error, t, browserOfferedRef.current);
-        const keepRequestId = !controller.signal.aborted && !activeJobRef.current;
+        // The key is for this very request: one the server knows for another is of no use.
+        const keepRequestId =
+          !controller.signal.aborted &&
+          !activeJobRef.current &&
+          (error as { code?: string } | null)?.code !== "assistant.idempotency_conflict";
         persistEntries((current) =>
           current.map((entry) =>
             entry.id === id
               ? {
-                  ...replyRestored(entry),
+                  ...entry,
                   resume: resumeAfter(entry, error),
                   error: message,
                   requestId: keepRequestId ? entry.requestId : undefined,
@@ -519,31 +460,28 @@ export function useAssistantConversation({
   const apply = useCallback(
     (entryId: string, proposals: AssistantProposal[], indices: number[]) => {
       const entry = entriesRef.current.find((item) => item.id === entryId);
-      const choices = entry?.candidateChoices || {};
+      if (!entry?.reply) return;
+      const choices = proposalChoices(entry, figuresRef.current);
       const accepted = proposals
         .map((proposal, offset) => ({ proposal, index: indices[offset] }))
         .filter(
-          ({ index, proposal }) =>
+          ({ index }) =>
             index !== undefined &&
-            entry !== undefined &&
             !entry.applied.includes(index) &&
             !entry.dismissed?.includes(index) &&
-            (entry?.mode !== "world_extraction" ||
+            (entry.mode !== "world_extraction" ||
               entry.claimStatuses?.[index] === "objective_fact") &&
-            // An ambiguous element waits for the author's choice, and so does what hangs on it.
-            !(entry.reply && candidateBlock(entry.reply, choices, index, proposal)),
+            // What may be in the world already waits for the author, and so does what hangs on it.
+            !choices.block(index),
         );
       if (!accepted.length) return;
-      // A candidate chosen: nothing is created, and what hangs on the proposal points at it.
-      const chosen = entry?.reply
-        ? chosenElements(entry.reply, choices)
-        : new Map<string, string>();
-      const existing = accepted.filter(
-        ({ index }) => !!entry?.reply && resolvedToExisting(entry.reply, choices, index),
-      );
-      const sent = accepted.filter((item) => !existing.includes(item));
+      const existing = accepted.filter(({ index, proposal }) => !choices.change(index, proposal));
+      const sent = accepted.flatMap(({ index, proposal }) => {
+        const change = choices.change(index, proposal);
+        return change ? [{ index, change }] : [];
+      });
       const result = sent.length
-        ? onApply(sent.map(({ proposal }) => withChosenElements(proposal, chosen)))
+        ? onApply(sent.map(({ change }) => change))
         : { appliedIndices: [], skipped: [] };
       const acceptedIndices = [
         ...result.appliedIndices.map((offset) => sent[offset].index),
@@ -556,9 +494,14 @@ export function useAssistantConversation({
           for (const { index } of accepted) delete proposalErrors[index];
           for (const { index, reason } of result.skipped)
             proposalErrors[sent[index].index] = reason;
+          // What hangs on an applied proposal follows its choice, so a moot one goes.
+          const candidateChoices = { ...entry.candidateChoices };
+          for (const index of acceptedIndices)
+            if (!choices.chosen(index)) delete candidateChoices[index];
           return {
             ...entry,
             applied: [...new Set([...entry.applied, ...acceptedIndices])],
+            candidateChoices,
             proposalErrors,
           };
         }),

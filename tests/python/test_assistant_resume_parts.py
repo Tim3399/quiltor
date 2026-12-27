@@ -15,10 +15,12 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
+from quiltor.modules.assistant import kept_parts
 from quiltor.modules.assistant.engines import SERVER, WEBLLM
 from quiltor.modules.assistant.jobs import AssistantJobRunner
 from quiltor.modules.assistant.kept_parts import KeptParts
@@ -343,7 +345,7 @@ class RestartTests(ResumeTestCase):
 
 
 class StoredTests(ResumeTestCase):
-    def test_what_stays_is_no_manuscript(self):
+    def test_what_stays_is_the_answers_and_not_the_text_that_was_sent(self):
         job = self.run_job(Engine({"C": late}), request())
         stored = self.stored_request(job["id"])
         self.assertEqual(set(stored), {"kept"})
@@ -359,10 +361,96 @@ class StoredTests(ResumeTestCase):
         steps = [{"step": "metrics", "promptTokens": 7}, {"step": "budget"}]
         result = {"proposals": [person("Ada")], "agentTrace": steps}
         part = {"key": "k", "result": result, "sent": [], "world": None, "ahead": 1}
-        kept = KeptParts("x", {"of": "x", "next": 2, "parts": [part]}, states.append)
-        kept.adopt()
-        self.assertEqual(states[-1]["parts"][0]["result"]["agentTrace"], [{"step": "budget"}])
+        state = {"of": "x", "next": 2, "parts": [part]}
+        for earlier, kept_steps in (("job-1", steps[1:]), ("", steps)):
+            with self.subTest(earlier=earlier):
+                kept = KeptParts("x", state, states.append, earlier=earlier)
+                kept.lost(again=True)
+                self.assertEqual(states[-1]["parts"][0]["result"]["agentTrace"], kept_steps)
+                self.assertEqual(states[-1].get("from", ""), earlier)
+
+    def test_parts_beyond_the_bound_are_asked_again(self):
+        states: list[dict[str, Any]] = []
+        kept = KeptParts("x", None, states.append)
+        answer = {"proposals": [], "message": "x" * 600}
+        with patch.object(kept_parts, "MAX_KEPT_BYTES", 1000):
+            for key in ("a", "b", "c"):
+                kept.keep(key, answer, [], None, 0)
+            kept.keep("d", {"proposals": []}, [], None, 0)
+            kept.lost(again=True)
+        self.assertTrue(kept.gap)
+        self.assertEqual([part["key"] for part in states[-1]["parts"]], ["a"])
+        # The first part that is not there, not the one that failed later.
         self.assertEqual(states[-1]["next"], 2)
+
+
+class MovedTests(ResumeTestCase):
+    """The parts are kept once: with the job that can be gone on from (D-838)."""
+
+    def kept_by(self, job: dict[str, Any]) -> int:
+        return len(self.stored_request(job["id"]).get("kept", {}).get("parts", []))
+
+    def test_they_move_to_the_job_that_went_on_and_ended_with_parts(self):
+        first = self.run_job(Engine({"C": late}), request())
+        before = self.kept_by(first)
+        self.assertGreater(before, 0)
+        second = self.run_job(Engine({"D": late}), request(resumeFrom=first["id"]))
+        self.assertEqual(self.stored_request(first["id"]), {})
+        self.assertGreater(self.kept_by(second), 0)
+        store = AssistantJobStore(self.path)
+        self.assertNotIn("resumePart", present(store.get(first["id"], "alice", WORLD_ID)))
+        third = self.run_job(Engine({"E": late}), request(resumeFrom=second["id"]))
+        self.assertEqual(self.stored_request(second["id"]), {})
+        self.assertEqual(third["resumePart"], 5)
+
+    def test_a_whole_run_and_one_without_parts_leave_them(self):
+        first = self.run_job(Engine({"C": late}), request())
+        before = self.stored_request(first["id"])
+        self.run_job(Engine(), request(resumeFrom=first["id"]))
+        self.assertEqual(self.stored_request(first["id"]), before)
+        # Another question: nothing of the first job fits, and the first part fails.
+        other = request(resumeFrom=first["id"], language="en")
+        self.assertNotIn("resumePart", self.run_job(Engine({"A": late}), other))
+        self.assertEqual(self.stored_request(first["id"]), before)
+
+    def _going_on(self) -> tuple[AssistantJobStore, str, str]:
+        """A browser's job that went on from an ended one and has stored their parts."""
+        first = self.run_job(Engine({"C": late}), request())
+        store = AssistantJobStore(self.path)
+        job, _ = store.submit(
+            owner_sub="alice",
+            world_id=WORLD_ID,
+            idempotency_key="later",
+            intent={},
+            execution=request(resumeFrom=first["id"]),
+            engine_kind=WEBLLM,
+        )
+        present(store.claim_next_client())
+        store.keep_parts(job["id"], {"of": "x", "next": 4, "parts": [], "from": first["id"]})
+        return store, first["id"], job["id"]
+
+    def test_a_cancelled_run_leaves_them(self):
+        store, first, later = self._going_on()
+        before = self.stored_request(first)
+        store.cancel(later, "alice", WORLD_ID)
+        store.keep_parts(later, {"of": "x", "next": 9, "parts": [], "from": first})
+        self.assertEqual(self.stored_request(later)["kept"]["next"], 4)
+        store.finish_failure(later, "", "timeout", 504)
+        self.assertEqual(self.stored_request(first), before)
+        self.assertEqual(self.stored_request(later), {})
+
+    def test_they_move_too_when_the_process_ended(self):
+        store, first, later = self._going_on()
+        store.recover_interrupted()
+        self.assertEqual(self.stored_request(first), {})
+        self.assertEqual(present(store.get(later, "alice", WORLD_ID))["resumePart"], 4)
+
+    def test_a_world_that_is_gone_gets_no_parts_again(self):
+        store, first, later = self._going_on()
+        self.assertEqual(store.forget_world("alice", WORLD_ID), [later])
+        store.keep_parts(later, {"of": "x", "next": 9, "parts": []})
+        self.assertEqual(self.stored_request(later), {})
+        self.assertIsNone(store.get(first, "alice", WORLD_ID))
 
 
 if __name__ == "__main__":

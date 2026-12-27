@@ -109,6 +109,7 @@ export function AssistantDrawer({
   } = useAssistantConversation({
     worldId,
     accountSub,
+    figures,
     forcedChapterIds,
     onApply,
     onBeforeSend,
@@ -323,7 +324,6 @@ export function AssistantDrawer({
         endRef={endRef}
         onDraftChange={setDraft}
         onRetry={(entryId) => void send(entryId)}
-        onResume={(entryId) => void send(entryId, { resume: true })}
         onSendExplicit={(question) => void send(undefined, undefined, question)}
         onRunBatch={(entryId) => void send(entryId, { batch: true })}
         onOpenChapterPicker={openChapterPicker}

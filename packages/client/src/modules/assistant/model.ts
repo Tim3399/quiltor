@@ -52,6 +52,9 @@ export type AssistantProposal =
         profile?: Profile;
         aliases?: FigureNode["aliases"];
       };
+      /** Not from the server: the author adds it to this element instead (D-838). `read` is what
+       * the AI had written, so what differs from it is the author's. */
+      into?: { id: string; read: Partial<Pick<FigureNode, "label" | "sub">> };
     }
   | {
       kind: "update_element";
@@ -62,6 +65,8 @@ export type AssistantProposal =
       kind: "create_timeline_moment";
       tempId: string;
       moment: Partial<Pick<TimelineMoment, "title" | "date" | "note">>;
+      /** As for an element. */
+      into?: { id: string; read: Partial<Pick<TimelineMoment, "date" | "note">> };
     }
   | {
       kind: "create_relationship";

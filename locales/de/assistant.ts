@@ -101,6 +101,10 @@ export const assistant = {
   candidateCreateNew: "Neu anlegen",
   candidateChoiceHint:
     "Der Name passt zu mehreren Elementen. Wähle, welches gemeint ist; bis dahin wird nichts angelegt.",
+  candidateExistsLabel: "Gibt es schon in der Welt",
+  candidateExistsHint:
+    "Ein Eintrag mit diesem Namen ist schon da. Ergänzen füllt dort nur, was fehlt, und übernimmt, was du an diesem Vorschlag geändert hast.",
+  candidateExtend: "„{name}“ ergänzen",
   candidateDependentHint:
     "Hängt an einem Vorschlag, bei dem noch zu wählen ist, welches Element gemeint ist.",
   claimStatusLabel: "Aussage einordnen",
@@ -238,8 +242,6 @@ export const assistant = {
   extractionResumeHint:
     "„Weiter ab Teil {part}“ behält, was davor gelesen wurde. Haben sich Kapitel, Welt, KI oder Sprache geändert, beginnt die KI von vorn, ebenso nach einem Update oder nach 7 Tagen.",
   extractionResumeStale:
-    "Während die KI las, wurde am Manuskript, an der Welt oder am Storyboard etwas geändert. Das neue Ergebnis passt nicht mehr dazu, deshalb stehen die Vorschläge von vorher wieder da.",
-  extractionResumeStaleEmpty:
     "Während die KI las, wurde am Manuskript, an der Welt oder am Storyboard etwas geändert. Das neue Ergebnis passt nicht mehr dazu.",
   extractionStandsBelow:
     "Neuer Durchgang. Die früheren Vorschläge stehen unverändert darüber. Steht einer in beiden Listen, genügt es, ihn einmal zu übernehmen.",

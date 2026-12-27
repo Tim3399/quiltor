@@ -731,9 +731,7 @@ class AssistantJobRunner:
         state = self.store.kept_parts(
             earlier, str(job.get("_ownerSub") or ""), str(job.get("_worldId") or "")
         )
-        kept = KeptParts(of, state, save)
-        kept.adopt()
-        return kept
+        return KeptParts(of, state, save, earlier=earlier if state is not None else "")
 
     def _execute(self, job: dict[str, Any], assistant: Any) -> None:
         started = time.monotonic()

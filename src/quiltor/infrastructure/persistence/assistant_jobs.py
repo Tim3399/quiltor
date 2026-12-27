@@ -95,6 +95,22 @@ KEPT_PARTS = """CASE
       ELSE '{}' END"""
 
 
+#: The job this one went on from loses its parts once they are this one's: a job that ended with
+#: parts to go on from holds them all. A cancelled or whole run leaves them where they were.
+MOVE_PARTS = """
+UPDATE assistant_jobs SET request_json='{}'
+WHERE status IN ('completed','failed') AND EXISTS (
+  SELECT 1 FROM assistant_jobs AS later
+  WHERE later.finished_at=:now AND later.status IN ('completed','failed')
+    AND later.owner_sub=assistant_jobs.owner_sub AND later.world_id=assistant_jobs.world_id
+    AND later.id!=assistant_jobs.id
+    AND CASE WHEN json_valid(later.request_json)
+      THEN json_extract(later.request_json, '$.kept.from')=assistant_jobs.id
+        AND json_extract(later.request_json, '$.kept.next')>1
+      ELSE 0 END)
+"""
+
+
 def _kept(row: sqlite3.Row) -> dict[str, Any] | None:
     """The parts an ended job left behind."""
     if row["status"] not in ("completed", "failed"):
@@ -376,13 +392,13 @@ class AssistantJobStore:
         self, job_id: str, kept: dict[str, Any], *, claimed_at: str | None = None
     ) -> None:
         """Write the finished parts of a running job beside its request; `claimed_at` as in
-        finish_success."""
+        finish_success. Not of a cancelled one: its world may be gone for good."""
         with self._connection() as conn:
             conn.execute(
                 """
                 UPDATE assistant_jobs
                 SET request_json=json_set(request_json, '$.kept', json(:kept))
-                WHERE id=:id AND status='running'
+                WHERE id=:id AND status='running' AND cancel_requested=0
                   AND (:claimed_at IS NULL OR started_at=:claimed_at)
                 """,
                 {
@@ -597,7 +613,9 @@ class AssistantJobStore:
                     (_now(), job_id),
                 )
             else:
-                conn.execute(update, {**values, "id": job_id, "now": _now()})
+                now = _now()
+                conn.execute(update, {**values, "id": job_id, "now": now})
+                conn.execute(MOVE_PARTS, {"now": now})
             updated = conn.execute(
                 "SELECT * FROM assistant_jobs WHERE id=?",
                 (job_id,),
@@ -666,6 +684,7 @@ class AssistantJobStore:
                 """,  # noqa: S608 - a constant of this module, no input
                 (now, runner),
             ).rowcount
+            conn.execute(MOVE_PARTS, {"now": now})
             released += conn.execute(
                 """
                 UPDATE assistant_jobs
@@ -708,6 +727,7 @@ class AssistantJobStore:
                 """,  # noqa: S608 - a constant of this module, no input
                 (now,),
             )
+            conn.execute(MOVE_PARTS, {"now": now})
             conn.execute(
                 """
                 UPDATE assistant_jobs

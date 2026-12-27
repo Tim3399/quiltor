@@ -1,6 +1,7 @@
 """The finished parts of a world extraction, kept so that a later run goes on from part k (T-346).
 
-A kept part is what the model answered and which text it had carried. The next run goes through
+A kept part is what the model answered, with the paragraphs it cites, and which text it had
+carried. The next run goes through
 the same loop and takes a kept part where it would call the model, so folding, order and
 duplicates are settled by the same code either way. Two hashes decide whether it may: one over
 everything the run reads (`fingerprint`), one over what this part was asked with (`part_key`).
@@ -19,6 +20,8 @@ from quiltor.domain.story_world.knowledge import KnowledgeChunk, build_knowledge
 #: What a run reads beside the chapters. The engine is its kind and provider; a browser names its
 #: model beside it.
 _READ = ("mode", "question", "language", "engine", "engineModel", "figures", "worldRevision")
+#: What the parts of one job may take in the queue file. A part beyond it is asked again.
+MAX_KEPT_BYTES = 8 * 1024 * 1024
 _TEXT_KINDS = frozenset({"chapter", "chapter-note"})
 
 
@@ -43,10 +46,18 @@ def part_key(
 
 
 class KeptParts:
-    """The kept parts of one job. ``state`` is what an earlier run left, ``save`` stores it."""
+    """The kept parts of one job. ``state`` is what an earlier run left, ``save`` stores it.
+
+    ``earlier`` is the other job ``state`` comes from. It has its parts until this one ends with
+    parts to go on from; then they are this one's alone (D-838)."""
 
     def __init__(
-        self, of: str, state: Mapping[str, Any] | None, save: Callable[[dict[str, Any]], None]
+        self,
+        of: str,
+        state: Mapping[str, Any] | None,
+        save: Callable[[dict[str, Any]], None],
+        *,
+        earlier: str = "",
     ) -> None:
         same = state is not None and state.get("of") == of
         self._of = of
@@ -58,21 +69,21 @@ class KeptParts:
         )
         #: The part a later run begins with: the first one without an answer.
         self._next = int(state.get("next") or 1) if state is not None and same else 1
+        self._from = earlier or str((state or {}).get("from") or "")
         self._number = 0
         self.gap = False
+        if earlier:
+            # The calls of another job are counted there, not a second time.
+            for part in self._parts.values():
+                result = part["result"]
+                steps = [step for step in result.get("agentTrace") or [] if not _is_metrics(step)]
+                part["result"] = {**result, "agentTrace": steps}
+        self._bytes = sum(_size(part) for part in self._parts.values())
+        self._full = False
 
     def _store(self) -> None:
-        self._save({"of": self._of, "next": self._next, "parts": list(self._parts.values())})
-
-    def adopt(self) -> None:
-        """Parts of another job become this one's, so they outlive that job. Their metrics stay
-        with it: its calls are not counted a second time."""
-        for part in self._parts.values():
-            result = part["result"]
-            steps = [step for step in result.get("agentTrace") or [] if not _is_metrics(step)]
-            part["result"] = {**result, "agentTrace": steps}
-        if self._parts:
-            self._store()
+        state = {"of": self._of, "next": self._next, "parts": list(self._parts.values())}
+        self._save({**state, "from": self._from} if self._from else state)
 
     def take(
         self, key: str, current: Mapping[str, Any], chapter_ids: Sequence[str]
@@ -102,16 +113,22 @@ class KeptParts:
         world: dict[str, Any] | None,
         ahead: int,
     ) -> None:
-        """The author's text is not stored again: a chunk is its id and how much of it went."""
+        """Keep this answer. The text that was sent is not stored, only the ids of its chunks and
+        how much of each went; the answer itself holds the paragraphs it cites in full."""
         self._number += 1
-        self._advance()
-        self._parts[key] = {
+        part = {
             "key": key,
             "result": result,
             "sent": [[chunk.id, len(chunk.text)] for chunk in sent if chunk.kind in _TEXT_KINDS],
             "world": world,
             "ahead": ahead,
         }
+        self._bytes += _size(part)
+        self._full = self._full or self._bytes > MAX_KEPT_BYTES
+        if self._full:
+            return
+        self._advance()
+        self._parts[key] = part
         self._store()
 
     def lost(self, *, again: bool) -> None:
@@ -119,17 +136,23 @@ class KeptParts:
         not when its text is too much for the model."""
         self._number += 1
         if again and not self.gap:
+            if not self._full:
+                self._next = self._number
             self.gap = True
-            self._next = self._number
             self._store()
 
     def _advance(self) -> None:
-        if not self.gap:
+        if not self.gap and not self._full:
             self._next = max(self._next, self._number + 1)
+
+
+def _size(part: Mapping[str, Any]) -> int:
+    text = json.dumps(part, ensure_ascii=False, separators=(",", ":"))
+    return len(text.encode("utf-8", "surrogatepass"))
 
 
 def _is_metrics(step: object) -> bool:
     return isinstance(step, dict) and step.get("step") == "metrics"
 
 
-__all__ = ["KeptParts", "fingerprint", "part_key"]
+__all__ = ["MAX_KEPT_BYTES", "KeptParts", "fingerprint", "part_key"]
