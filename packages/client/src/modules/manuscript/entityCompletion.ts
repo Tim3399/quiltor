@@ -165,7 +165,7 @@ function closestName(
   const typedSpellings = completionSpellings(prefix);
   const typed = typedSpellings[1];
   if (!typed) return null;
-  // The 80% threshold belongs to what the writer actually entered. A valid `ph` pair may collapse
+  // The edit budget belongs to what the writer actually entered. A valid `ph` pair may collapse
   // for phonetic comparison, but must not make the input look shorter and therefore stricter.
   const budget = editBudget(typedSpellings[0].length);
   if (!budget) return null;
