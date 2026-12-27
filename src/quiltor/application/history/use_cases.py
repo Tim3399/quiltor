@@ -16,7 +16,8 @@ from quiltor.application.history.types import (
     HistoryContext,
 )
 
-# A comparison holds the files it compares in memory and renders them in Python: this many at once.
+# A comparison holds the files it compares in memory and renders them in Python; a chapter's
+# comparison or timeline copies a version's database for each version it reads. This many at once.
 _COMPARISONS_AT_ONCE = 2
 
 
