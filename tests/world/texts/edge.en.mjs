@@ -82,6 +82,9 @@ export const texts = {
   "ch.x-empty.title": "Empty Chapter",
   "ch.x-long-title.title":
     "How the harbourmistress found the tide-archive holdings register again in the fog of the second spring tide and told no one",
+  "ch.x-aside.title": "Set Aside",
+  "ch.x-aside.body": "This version of the arrival stays out for now.",
+  "ch.x-aside.note": "Maybe worth another look.",
   "ch.x-orphan.title": "Discarded Draft",
   "ch.x-orphan.body": "A draft from a folder that no longer exists.",
   "ch.x-kai.title": "On the Quay",

@@ -117,6 +117,7 @@ export const WORLD = {
     cCoast: "c-coast",
     xEmptyChapter: "x-empty-chapter",
     xChronicle: "x-chronicle",
+    xAside: "x-aside",
     xKettenwache: "x-kettenwache",
     xSiegel: "x-siegel",
     xLongTitle: "x-long-title",
