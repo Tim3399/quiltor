@@ -66,6 +66,6 @@ export interface TextWorkspaceProps {
   onInspectorWidth?: (width: number) => void;
 }
 
-export type HelperMode = "lookup" | "check" | "insert";
+export type HelperMode = "lookup" | "check" | "style" | "insert";
 export type WritingTool = "lookup" | "synonyms" | "translate";
 export type WorkspaceSelection = EditorTextSelection & { chapterId: string; revision: string };

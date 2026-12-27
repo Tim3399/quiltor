@@ -137,6 +137,19 @@ describe("writing-assistance HTTP port", () => {
         body: '{"language":"de-DE","text":"Ein Satz.","customWords":[]}',
         signal: undefined,
       },
+      {
+        name: "check style with signal",
+        invoke: (signal?: AbortSignal) =>
+          createWritingAssistanceHttpGateway().checkStyle(
+            "Ein Satz.",
+            { groupsOff: ["passive"], thresholds: { longSentence: 30 } },
+            signal,
+          ),
+        response: { ok: true, language: "de-DE", issues: [] },
+        url: "/api/writing-assistance/style",
+        body: '{"language":"de-DE","text":"Ein Satz.","groupsOff":["passive"],"thresholds":{"longSentence":30}}',
+        signal: true,
+      },
     ];
 
     for (const requestCase of cases) {
@@ -152,7 +165,7 @@ describe("writing-assistance HTTP port", () => {
           {
             cache: "no-store",
             method: "POST",
-            headers: requestCase.url.endsWith("/check")
+            headers: /\/(check|style)$/.test(requestCase.url)
               ? { "Content-Type": "application/json", [GRAMMAR_TAB_HEADER]: grammarTabId }
               : { "Content-Type": "application/json" },
             body: requestCase.body,
@@ -303,6 +316,26 @@ describe("writing-assistance HTTP port", () => {
         }),
       }),
     );
+  });
+
+  it("marks what the style run found, and only that", async () => {
+    const issue = {
+      id: "style-1",
+      from: 0,
+      to: 3,
+      ruleId: "FILLER_WORDS_DE",
+      category: "fillerWord",
+      message: "Füllwort",
+      replacements: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => response({ ok: true, language: "de-DE", issues: [issue] })),
+    );
+    const gateway = createWritingAssistanceHttpGateway();
+    const style = await gateway.checkStyle("Nun ja.", { groupsOff: [], thresholds: {} });
+    expect(style.issues).toEqual([{ ...issue, style: true }]);
+    expect((await gateway.checkGrammar("Nun ja.", [])).issues).toEqual([issue]);
   });
 
   it("names this tab with one id that the server accepts as a key", async () => {

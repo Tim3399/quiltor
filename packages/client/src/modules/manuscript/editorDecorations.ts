@@ -69,7 +69,7 @@ const issueDecorations = decorationField(setIssueDecorations, (issues, length) =
     .filter((issue) => issue.to <= length)
     .map((issue) =>
       Decoration.mark({
-        class: "writing-issue",
+        class: issue.style ? "writing-issue is-style" : "writing-issue",
         attributes: { "data-writing-issue": issue.id },
       }).range(issue.from, issue.to),
     ),

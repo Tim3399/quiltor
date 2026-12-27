@@ -571,6 +571,23 @@ export async function mockAuditWorld(page: Page, options: AuditWorldOptions = {}
       ],
     }),
   );
+  await page.route("**/api/writing-assistance/style*", (route) =>
+    json(route, {
+      ok: true,
+      language: "de-DE",
+      issues: [
+        {
+          id: "style-1",
+          from: 4,
+          to: 10,
+          ruleId: "AUDIT_RULE",
+          category: "fillerWord",
+          message: "Dieses Wort lässt sich oft streichen, ohne dass dem Satz etwas fehlt.",
+          replacements: [],
+        },
+      ],
+    }),
+  );
   await page.route("**/api/manuscript-export/preview*", (route) => {
     const preset = (route.request().postDataJSON() as { preset?: string } | null)?.preset;
     if (preset === "epub") return json(route, exportPreviewEpub);

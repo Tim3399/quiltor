@@ -1,0 +1,182 @@
+import { act, cleanup, renderHook } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { I18nProvider } from "../../i18n";
+import { ApplicationGatewayError, type WritingAssistanceStatus } from "../../platform";
+import type { Chapter, Manuscript, WritingIssue } from "./model";
+
+const assistance = vi.hoisted(() => ({ checkStyle: vi.fn() }));
+
+vi.mock("../../platform", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../../platform")>();
+  return {
+    ...original,
+    quiltorClient: {
+      ...original.quiltorClient,
+      application: { ...original.quiltorClient.application, writingAssistance: assistance },
+    },
+  };
+});
+
+import { useStyleCheck } from "./useStyleCheck";
+
+afterEach(() => {
+  cleanup();
+  vi.clearAllMocks();
+});
+
+const ready = { grammar: { available: true, javaRequired: 17 } } as WritingAssistanceStatus;
+const missing = { grammar: { available: false, javaRequired: 17 } } as WritingAssistanceStatus;
+const chapter = (body: string, id = "c1"): Chapter => ({ id, title: "", body, note: "" });
+const finding = (from: number, to: number, category: string): WritingIssue => ({
+  id: `${category}-${from}`,
+  from,
+  to,
+  ruleId: "RULE",
+  category,
+  message: "",
+  replacements: [],
+  style: true,
+});
+
+type Props = { current: Chapter; manuscript?: Partial<Manuscript>; status?: typeof ready };
+
+function setup(initialProps: Props) {
+  return renderHook(
+    ({ current, manuscript, status = ready }: Props) =>
+      useStyleCheck(current, { chapters: [], ...manuscript }, status),
+    {
+      initialProps,
+      wrapper: ({ children }: { children: ReactNode }) => <I18nProvider>{children}</I18nProvider>,
+    },
+  );
+}
+
+/** A check that is answered by hand. */
+function heldAnswer() {
+  let resolve: (value: { issues: WritingIssue[] }) => void = () => {};
+  let reject: (error: unknown) => void = () => {};
+  assistance.checkStyle.mockReturnValueOnce(
+    new Promise((yes, no) => {
+      resolve = yes;
+      reject = no;
+    }),
+  );
+  return {
+    answer: (issues: WritingIssue[]) => act(async () => resolve({ issues })),
+    fail: (error: unknown) => act(async () => reject(error)),
+  };
+}
+
+const refused = (code: string) => new ApplicationGatewayError(code, code, { status: 429 });
+
+describe("useStyleCheck", () => {
+  it("runs only when asked, with the settings of the world", async () => {
+    assistance.checkStyle.mockResolvedValue({ issues: [finding(0, 2, "fillerWord")] });
+    const { result } = setup({
+      current: chapter("Es war so."),
+      manuscript: { styleGroupsOff: ["passive"], styleThresholds: { longSentence: 30 } },
+    });
+    await act(async () => {});
+    expect(assistance.checkStyle).not.toHaveBeenCalled();
+    expect(result.current.checked).toBe(false);
+
+    await act(async () => result.current.check());
+    expect(assistance.checkStyle).toHaveBeenCalledExactlyOnceWith(
+      "Es war so.",
+      { groupsOff: ["passive"], thresholds: { longSentence: 30 } },
+      expect.any(AbortSignal),
+    );
+    expect(result.current).toMatchObject({ checked: true, outdated: false, phase: "idle" });
+    expect(result.current.issues).toHaveLength(1);
+  });
+
+  it("asks nothing without LanguageTool or without text", async () => {
+    const { result, rerender } = setup({ current: chapter("Es war so."), status: missing });
+    act(() => result.current.check());
+    expect(result.current.checked).toBe(false);
+    rerender({ current: chapter("") });
+    act(() => result.current.check());
+    expect(result.current).toMatchObject({ checked: true, issues: [] });
+    expect(assistance.checkStyle).not.toHaveBeenCalled();
+  });
+
+  it("carries its findings through an edit and says that the text has changed", async () => {
+    assistance.checkStyle.mockResolvedValue({ issues: [finding(7, 11, "fillerWord")] });
+    const { result, rerender } = setup({ current: chapter("Es war eben so.") });
+    await act(async () => result.current.check());
+
+    rerender({ current: chapter("Ja, es war eben so.") });
+    const [issue] = result.current.issues;
+    expect("Ja, es war eben so.".slice(issue?.from, issue?.to)).toBe("eben");
+    expect(result.current.outdated).toBe(true);
+  });
+
+  it("puts the answer to a text that was edited meanwhile at its new places", async () => {
+    const held = heldAnswer();
+    const { result, rerender } = setup({ current: chapter("Es war eben so.") });
+    act(() => result.current.check());
+    expect(result.current.phase).toBe("checking");
+    rerender({ current: chapter("Ja: Es war eben so.") });
+    await held.answer([finding(7, 11, "fillerWord")]);
+    expect(result.current.issues[0]).toMatchObject({ from: 11, to: 15 });
+    expect(result.current).toMatchObject({ outdated: true, phase: "idle" });
+  });
+
+  it("shows the findings of a chapter in that chapter only", async () => {
+    assistance.checkStyle.mockResolvedValue({ issues: [finding(0, 2, "fillerWord")] });
+    const { result, rerender } = setup({ current: chapter("Es war so.") });
+    await act(async () => result.current.check());
+    rerender({ current: chapter("Es war so.", "c2") });
+    expect(result.current).toMatchObject({ checked: false, issues: [] });
+    rerender({ current: chapter("Es war so.") });
+    expect(result.current.issues).toHaveLength(1);
+  });
+
+  it("hides a group at once when it is switched off, and names the changed rules", async () => {
+    assistance.checkStyle.mockResolvedValue({
+      issues: [finding(0, 2, "fillerWord"), finding(3, 6, "passive")],
+    });
+    const current = chapter("Es war so.");
+    const { result, rerender } = setup({ current });
+    await act(async () => result.current.check());
+    rerender({ current, manuscript: { styleGroupsOff: ["passive"] } });
+    expect(result.current.issues.map(({ category }) => category)).toEqual(["fillerWord"]);
+    expect(result.current.outdated).toBe(true);
+  });
+
+  it("drops the answer of a run that a newer one replaced", async () => {
+    const first = heldAnswer();
+    const second = heldAnswer();
+    const { result } = setup({ current: chapter("Es war so.") });
+    act(() => result.current.check());
+    act(() => result.current.check());
+    expect(assistance.checkStyle.mock.calls[0]?.[2].aborted).toBe(true);
+    await first.answer([finding(0, 2, "fillerWord")]);
+    expect(result.current.phase).toBe("checking");
+    await second.answer([]);
+    expect(result.current).toMatchObject({ phase: "idle", issues: [] });
+  });
+
+  it("says what failed and keeps the findings it had", async () => {
+    assistance.checkStyle.mockResolvedValueOnce({ issues: [finding(0, 2, "fillerWord")] });
+    const { result } = setup({ current: chapter("Es war so.") });
+    await act(async () => result.current.check());
+    const held = heldAnswer();
+    act(() => result.current.check());
+    await held.fail(refused("writing_assistance.rate_limited"));
+    expect(result.current.phase).toBe("error");
+    expect(result.current.error).toBe(
+      "Die Schreibhilfe ist gerade ausgelastet. Versuche es gleich erneut.",
+    );
+    expect(result.current.issues).toHaveLength(1);
+  });
+
+  it("stays silent when a newer run of this tab took its place on the server", async () => {
+    const held = heldAnswer();
+    const { result } = setup({ current: chapter("Es war so.") });
+    act(() => result.current.check());
+    await held.fail(refused("writing_assistance.superseded"));
+    expect(result.current).toMatchObject({ phase: "idle", error: "" });
+  });
+});

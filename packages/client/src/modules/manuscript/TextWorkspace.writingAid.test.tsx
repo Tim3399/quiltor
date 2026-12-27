@@ -21,14 +21,14 @@ describe("TextWorkspace writing aid", () => {
     {
       locale: "de",
       sectionLabel: "Bereich der Schreibhilfe",
-      sectionTabs: ["Nachschlagen", "Prüfen", "Einfügen"],
+      sectionTabs: ["Nachschlagen", "Grammatik", "Stil", "Einfügen"],
       lookupLabel: "Nachschlagewerk",
       lookupTabs: ["Wörterbuch", "Synonyme", "Übersetzen"],
     },
     {
       locale: "en",
       sectionLabel: "Writing aid section",
-      sectionTabs: ["Look up", "Check", "Insert"],
+      sectionTabs: ["Look up", "Grammar", "Style", "Insert"],
       lookupLabel: "Reference",
       lookupTabs: ["Dictionary", "Synonyms", "Translate"],
     },
@@ -174,11 +174,11 @@ describe("TextWorkspace writing aid", () => {
     });
     const rendered = within(view.container);
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
-    expect(rendered.getByRole("tab", { name: "Prüfen" })).toHaveClass("helper-mode-tab");
+    expect(rendered.getByRole("tab", { name: "Grammatik" })).toHaveClass("helper-mode-tab");
     expect(rendered.getByLabelText("Suchbegriff")).toBeTruthy();
     expect(rendered.queryByRole("button", { name: "Text prüfen" })).toBeNull();
     expect(rendered.queryByText("Sonderzeichen")).toBeNull();
-    fireEvent.click(rendered.getByRole("tab", { name: "Prüfen" }));
+    fireEvent.click(rendered.getByRole("tab", { name: "Grammatik" }));
     expect(rendered.getByRole("button", { name: "Text prüfen" })).toBeTruthy();
     expect(rendered.queryByLabelText("Suchbegriff")).toBeNull();
     fireEvent.click(rendered.getByRole("tab", { name: "Einfügen" }));
@@ -301,7 +301,7 @@ describe("TextWorkspace writing aid", () => {
     });
     const rendered = within(view.container);
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
-    fireEvent.click(rendered.getByRole("tab", { name: "Prüfen" }));
+    fireEvent.click(rendered.getByRole("tab", { name: "Grammatik" }));
     fireEvent.click(rendered.getByRole("button", { name: "Text prüfen" }));
     await waitFor(() =>
       expect(writingAssistanceApi.checkGrammar).toHaveBeenCalledWith(
@@ -344,7 +344,8 @@ describe("TextWorkspace writing aid", () => {
     const rendered = within(view.container);
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
     expect(rendered.queryByRole("button", { name: "Text prüfen" })).toBeNull();
-    expect(rendered.queryByRole("tab", { name: "Prüfen" })).toBeNull();
+    expect(rendered.queryByRole("tab", { name: "Grammatik" })).toBeNull();
+    expect(rendered.queryByRole("tab", { name: "Stil" })).toBeNull();
     expect(rendered.getByRole("tab", { name: "Wörterbuch" })).toBeTruthy();
     expect(rendered.getByRole("tab", { name: "Einfügen" })).toBeTruthy();
   });

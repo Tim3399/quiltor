@@ -4,6 +4,7 @@ import hashlib
 import http.client
 import io
 import json
+import logging
 import os
 import re
 import shutil
@@ -14,6 +15,7 @@ import time
 import urllib.parse
 import urllib.request
 import zipfile
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import cast
 
@@ -33,6 +35,13 @@ from quiltor.modules.writing_assistance.grammar.contract import (
     LANGUAGETOOL_URL,
     LANGUAGETOOL_VERSION,
 )
+from quiltor.modules.writing_assistance.grammar.style import (
+    style_category,
+    style_rules,
+    style_values,
+)
+
+_log = logging.getLogger(__name__)
 
 # Characters per request to LanguageTool. A 200k chapter took 18 s on a fast
 # machine as a single request, close to the timeout, and a shared host is
@@ -116,6 +125,8 @@ class LanguageToolManager:
         self.process: subprocess.Popen | None = None
         self.port: int | None = None
         self.lock = threading.RLock()
+        # The last server asked for its rules, and what it answered.
+        self._server_rules: tuple[str, frozenset[str]] | None = None
 
     @property
     def server_jar(self) -> Path:
@@ -239,63 +250,120 @@ class LanguageToolManager:
             raise GrammarStartFailed()
 
     def check(self, language: str, text: str, custom_words: list[str]) -> dict:
+        url = self._check_url(language, text)
+        own = {word.casefold() for word in custom_words if isinstance(word, str)}
+        issues = []
+        for issue, found, rule in self._issues(url, language, text, {}):
+            if found.casefold() in own:
+                continue
+            category = rule.get("category") or {}
+            issues.append({**issue, "category": str(category.get("name", ""))})
+        return {"ok": True, "language": language, "issues": issues}
+
+    def check_style(
+        self,
+        language: str,
+        text: str,
+        groups_off: list[object],
+        thresholds: Mapping[str, object],
+    ) -> dict:
+        url = self._check_url(language, text)
+        rules = self._known(url, language, style_rules(groups_off))
+        issues = []
+        # Without a rule to look for, LanguageTool refuses the request; nothing is to be found.
+        if rules:
+            parameters = {"enabledRules": ",".join(rules), "enabledOnly": "true"}
+            values = style_values(rules, thresholds)
+            if values:
+                parameters["ruleValues"] = ",".join(values)
+            issues = [
+                # Its own ids: both runs can find the same place.
+                {**issue, "id": f"style-{issue['id']}", "category": style_category(issue["ruleId"])}
+                for issue, _, _ in self._issues(url, language, text, parameters)
+            ]
+        return {"ok": True, "language": language, "issues": issues}
+
+    def _check_url(self, language: str, text: str) -> str:
+        """Where to send the check of this text, or the reason why it is not sent."""
         if language != "de-DE" or not text or len(text) > 200_000:
             # The author's request, not the grammar server: 400, not "unavailable" (F-538-8).
             raise RequestInvalid("invalid grammar check")
         external_url = os.environ.get("QUILTOR_LANGUAGETOOL_URL", "").strip()
-        if external_url:
-            if os.environ.get("QUILTOR_LANGUAGETOOL_EXTERNAL_OPT_IN") != "1":
-                raise PermissionError("External grammar checking is not enabled")
-            url = external_url.rstrip("/") + "/v2/check"
-        else:
-            url = self._local_url()
+        if not external_url:
+            return self._local_url()
+        if os.environ.get("QUILTOR_LANGUAGETOOL_EXTERNAL_OPT_IN") != "1":
+            raise PermissionError("External grammar checking is not enabled")
+        return external_url.rstrip("/") + "/v2/check"
+
+    def _known(self, url: str, language: str, rules: list[str]) -> list[str]:
+        """The rules this server knows. LanguageTool passes over an unknown name in silence, so
+        it is asked once for its rules, and the log names what is missing. A server that does
+        not answer that question is asked for all of them."""
+        asked = self._server_rules
+        if asked is None or asked[0] != url:
+            query = urllib.parse.urlencode({"language": language})
+            request = urllib.request.Request(
+                f"{url.removesuffix('/check')}/configinfo?{query}",
+                headers={"User-Agent": "Quiltor local grammar"},
+            )
+            try:
+                with urllib.request.urlopen(request, timeout=GRAMMAR_SECTION_TIMEOUT) as response:
+                    listed = json.load(response)["rules"]
+                known = frozenset(str(rule["ruleId"]) for rule in listed)
+            except (OSError, ValueError, KeyError, TypeError):
+                return rules
+            if not known:
+                return rules
+            asked = self._server_rules = (url, known)
+            missing = [rule for rule in style_rules([]) if rule not in known]
+            if missing:
+                _log.warning("LanguageTool does not know these style rules: %s", ", ".join(missing))
+        return [rule for rule in rules if rule in asked[1]]
+
+    def _issues(
+        self, url: str, language: str, text: str, parameters: Mapping[str, str]
+    ) -> Iterator[tuple[dict, str, dict]]:
+        """Each finding as the client gets it but for its category, the text it stands for, and
+        the rule as LanguageTool gives it."""
         # One request per section, one after the other: each gets its own
         # timeout, so a long chapter on a slow host no longer runs into it as
         # a whole. Not in parallel, because LanguageTool is CPU-bound and the
         # shared host gains nothing from two checks fighting for the cores,
         # while memory use would double. Any failed section fails the whole
         # check; a partial list would look like a clean result.
-        own = {word.casefold() for word in custom_words if isinstance(word, str)}
-        issues = []
         index = 0
         base = 0  # UTF-16 offset of the section in the whole text
         for section in _sections(text, GRAMMAR_SECTION_LIMIT):
-            for match in self._check_section(url, language, section):
+            for match in self._check_section(url, language, section, parameters):
                 index += 1
                 start, length = int(match.get("offset", -1)), int(match.get("length", 0))
                 # LanguageTool counts UTF-16 code units (Java chars), and so
                 # does the client (JavaScript strings); Python str does not.
-                if (
-                    start < 0
-                    or length <= 0
-                    or start + length > utf16_length(section)
-                    or _utf16_slice(section, start, length).casefold() in own
-                ):
+                if start < 0 or length <= 0 or start + length > utf16_length(section):
                     continue
+                found = _utf16_slice(section, start, length)
                 start += base
                 rule = match.get("rule") or {}
-                category = rule.get("category") or {}
                 seed = f"{start}:{length}:{rule.get('id', '')}:{index - 1}".encode()
-                issues.append(
-                    {
-                        "id": hashlib.sha1(seed, usedforsecurity=False).hexdigest()[:16],
-                        "from": start,
-                        "to": start + length,
-                        "ruleId": str(rule.get("id", "")),
-                        "category": str(category.get("name", "")),
-                        "message": str(match.get("message", ""))[:1000],
-                        "replacements": [
-                            str(item.get("value", ""))
-                            for item in match.get("replacements", [])[:8]
-                            if item.get("value")
-                        ],
-                    }
-                )
+                issue = {
+                    "id": hashlib.sha1(seed, usedforsecurity=False).hexdigest()[:16],
+                    "from": start,
+                    "to": start + length,
+                    "ruleId": str(rule.get("id", "")),
+                    "message": str(match.get("message", ""))[:1000],
+                    "replacements": [
+                        str(item.get("value", ""))
+                        for item in match.get("replacements", [])[:8]
+                        if item.get("value")
+                    ],
+                }
+                yield issue, found, rule
             base += utf16_length(section)
-        return {"ok": True, "language": language, "issues": issues}
 
-    def _check_section(self, url: str, language: str, text: str) -> list:
-        body = urllib.parse.urlencode({"language": language, "text": text}).encode()
+    def _check_section(
+        self, url: str, language: str, text: str, parameters: Mapping[str, str]
+    ) -> list:
+        body = urllib.parse.urlencode({"language": language, "text": text, **parameters}).encode()
         request = urllib.request.Request(
             url,
             data=body,

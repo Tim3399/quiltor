@@ -530,6 +530,18 @@ class LiveTests(unittest.TestCase):
                 ("POST", "/api/writing-assistance/check", {"text": "a", "customWords": "x"}),
                 "request.invalid",
             ),
+            (
+                ("POST", "/api/writing-assistance/style", {"text": "a", "groupsOff": "x"}),
+                "request.invalid",
+            ),
+            (
+                ("POST", "/api/writing-assistance/style", {"text": "a", "thresholds": []}),
+                "request.invalid",
+            ),
+            (
+                ("POST", "/api/writing-assistance/style", {"language": "de-DE", "text": ""}),
+                "request.invalid",
+            ),
             # F-538-8: what the grammar check itself refuses is the request, not the server.
             (
                 ("POST", "/api/writing-assistance/check", {"language": "de-DE", "text": ""}),

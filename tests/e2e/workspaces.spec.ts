@@ -9,11 +9,11 @@ import {
   fulfillRevisionConflict,
   fulfillStoryWorld,
 } from "./support/application-api";
+import { ifMatch, revisionFromEtag } from "./support/etag";
+import { drawnFigures, exampleWorldDocuments, seedExampleWorld } from "./support/example-world";
 import { clickVisibleGraphEdge } from "./support/graph-interaction";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
-import { drawnFigures, exampleWorldDocuments, seedExampleWorld } from "./support/example-world";
 import { createTestWorld, expect, test } from "./support/world-fixture";
-import { ifMatch, revisionFromEtag } from "./support/etag";
 
 async function openBlankWorld(page: Page, title = "Testwelt", backupUrl = "") {
   // world: each test of this helper puts in the content it measures, or needs none.
@@ -1254,7 +1254,7 @@ test("The writing aid shows every tab title in full in the 294px column", async 
   const tabLists = [
     {
       list: writingAid.getByRole("tablist", { name: "Bereich der Schreibhilfe" }),
-      labels: ["Nachschlagen", "Prüfen", "Einfügen"],
+      labels: ["Nachschlagen", "Grammatik", "Stil", "Einfügen"],
     },
     {
       list: writingAid.getByRole("tablist", { name: "Nachschlagewerk" }),

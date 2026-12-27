@@ -11,6 +11,7 @@ import { writingVocabulary } from "./autocomplete";
 import type { ManuscriptEditorHandle } from "./ManuscriptEditor";
 import { addDeterministicMentions, scanEntityMentions } from "./mentions";
 import type { Chapter, EntityMention, Manuscript, TextMark, WritingIssue } from "./model";
+import { useStyleCheck } from "./useStyleCheck";
 import type { HelperMode, WorkspaceSelection, WritingTool } from "./workspaceTypes";
 import {
   isRateLimited,
@@ -389,9 +390,10 @@ export function useWritingAssistance({
     if (liveSelection?.text) setQuery(liveSelection.text);
   }
 
+  const style = useStyleCheck(current, manuscript, status);
   const grammarSupported = status?.grammar?.supported !== false;
   const helperModes: HelperMode[] = grammarSupported
-    ? ["lookup", "check", "insert"]
+    ? ["lookup", "check", "style", "insert"]
     : ["lookup", "insert"];
   const activeMode: HelperMode = helperModes.includes(helperMode) ? helperMode : "lookup";
 
@@ -454,6 +456,9 @@ export function useWritingAssistance({
     statusFailed,
     retryStatus,
     grammarIssues,
+    // One set of marks at a time, that of the open section: a mark is never both.
+    markedIssues: activeMode === "style" ? style.issues : grammarIssues,
+    style,
     selectedIssue,
     setSelectedIssue,
     grammarPhase: grammarPhase === "idle" && grammarDue ? ("pending" as const) : grammarPhase,
@@ -483,8 +488,9 @@ export function useWritingAssistance({
       setSelectionMenuOpen(true);
     },
     onIssue: (issue: WritingIssue) => {
-      setSelectedIssue(issue);
-      setHelperMode("check");
+      if (issue.style) style.select(issue);
+      else setSelectedIssue(issue);
+      setHelperMode(issue.style ? "style" : "check");
       onShowWritingAid();
     },
   };

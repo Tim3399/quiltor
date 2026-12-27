@@ -113,7 +113,7 @@ describe("TextWorkspace writing aid failures", () => {
     );
     const rendered = render();
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
-    fireEvent.click(await rendered.findByRole("tab", { name: "Prüfen" }));
+    fireEvent.click(await rendered.findByRole("tab", { name: "Grammatik" }));
     fireEvent.click(rendered.getByRole("button", { name: "Text prüfen" }));
     await rendered.findByText("LanguageTool ist installiert, ließ sich aber nicht starten.");
     expect(rendered.queryByText("Die Grammatikprüfung konnte nicht ausgeführt werden.")).toBeNull();
@@ -146,7 +146,7 @@ describe("TextWorkspace writing aid failures", () => {
     );
     const rendered = render();
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
-    fireEvent.click(await rendered.findByRole("tab", { name: "Prüfen" }));
+    fireEvent.click(await rendered.findByRole("tab", { name: "Grammatik" }));
     await rendered.findByText("Für die lokale Grammatikprüfung wird Java 17 oder neuer benötigt.");
     expect(rendered.queryByRole("button", { name: "LanguageTool lokal installieren" })).toBeNull();
   });
@@ -157,7 +157,7 @@ describe("TextWorkspace writing aid failures", () => {
     );
     const rendered = render();
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
-    fireEvent.click(await rendered.findByRole("tab", { name: "Prüfen" }));
+    fireEvent.click(await rendered.findByRole("tab", { name: "Grammatik" }));
     await rendered.findByRole("button", { name: "LanguageTool lokal installieren" });
   });
   it("checks through an enabled external server without Java or an install button", async () => {
@@ -178,7 +178,7 @@ describe("TextWorkspace writing aid failures", () => {
       .mockResolvedValue({ ok: true, locale: "de-DE", issues: [] });
     const rendered = render();
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
-    fireEvent.click(await rendered.findByRole("tab", { name: "Prüfen" }));
+    fireEvent.click(await rendered.findByRole("tab", { name: "Grammatik" }));
     fireEvent.click(rendered.getByRole("button", { name: "Text prüfen" }));
     await waitFor(() => expect(check).toHaveBeenCalled());
     expect(rendered.queryByRole("button", { name: "LanguageTool lokal installieren" })).toBeNull();
@@ -200,7 +200,7 @@ describe("TextWorkspace writing aid failures", () => {
     );
     const rendered = render();
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
-    fireEvent.click(await rendered.findByRole("tab", { name: "Prüfen" }));
+    fireEvent.click(await rendered.findByRole("tab", { name: "Grammatik" }));
     await rendered.findByText(
       "Ein externer Grammatikdienst ist eingetragen, aber nicht freigegeben.",
     );
@@ -225,7 +225,7 @@ describe("TextWorkspace writing aid failures", () => {
     );
     const rendered = render();
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
-    fireEvent.click(await rendered.findByRole("tab", { name: "Prüfen" }));
+    fireEvent.click(await rendered.findByRole("tab", { name: "Grammatik" }));
     await rendered.findByText(
       "Ein externer Grammatikdienst ist eingetragen, aber nicht freigegeben.",
     );

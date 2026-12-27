@@ -166,6 +166,7 @@ export function createApplicationGatewayStub(
       lookup: () => notStubbed("writingAssistance.lookup"),
       installGrammar: () => notStubbed("writingAssistance.installGrammar"),
       checkGrammar: () => notStubbed("writingAssistance.checkGrammar"),
+      checkStyle: () => notStubbed("writingAssistance.checkStyle"),
       ...overrides.writingAssistance,
     },
     documents: {

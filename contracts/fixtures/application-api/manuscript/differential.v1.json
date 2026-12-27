@@ -15,6 +15,18 @@
       "null": "reject"
     },
     {
+      "id": "style-groups-off",
+      "path": "/payload/styleGroupsOff",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "style-thresholds",
+      "path": "/payload/styleThresholds",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
       "id": "word-description",
       "path": "/payload/words/1/d",
       "absent": "accept",
@@ -782,6 +794,83 @@
       "operation": "set",
       "path": "/payload/trash/0/chapter/storyTime",
       "value": { "startMomentId": "\ufeffarrival" },
+      "expect": "reject"
+    },
+    {
+      "id": "style-group-of-a-later-version",
+      "operation": "set",
+      "path": "/payload/styleGroupsOff",
+      "value": ["passive", "rhythm"],
+      "expect": "accept"
+    },
+    {
+      "id": "style-group-empty",
+      "operation": "set",
+      "path": "/payload/styleGroupsOff",
+      "value": [""],
+      "expect": "reject"
+    },
+    {
+      "id": "style-group-not-a-string",
+      "operation": "set",
+      "path": "/payload/styleGroupsOff",
+      "value": [1],
+      "expect": "reject"
+    },
+    {
+      "id": "style-groups-at-max",
+      "operation": "set",
+      "path": "/payload/styleGroupsOff",
+      "value": { "$special": "list", "of": "a", "count": 50 },
+      "expect": "accept"
+    },
+    {
+      "id": "style-groups-above-max",
+      "operation": "set",
+      "path": "/payload/styleGroupsOff",
+      "value": { "$special": "list", "of": "a", "count": 51 },
+      "expect": "reject"
+    },
+    {
+      "id": "style-threshold-of-a-later-version",
+      "operation": "set",
+      "path": "/payload/styleThresholds",
+      "value": { "longSentence": 0, "rhythm": 1000 },
+      "expect": "accept"
+    },
+    {
+      "id": "style-threshold-above-max",
+      "operation": "set",
+      "path": "/payload/styleThresholds/longSentence",
+      "value": 1001,
+      "expect": "reject"
+    },
+    {
+      "id": "style-threshold-below-min",
+      "operation": "set",
+      "path": "/payload/styleThresholds/longSentence",
+      "value": -1,
+      "expect": "reject"
+    },
+    {
+      "id": "style-threshold-not-an-integer",
+      "operation": "set",
+      "path": "/payload/styleThresholds/longSentence",
+      "value": 1.5,
+      "expect": "reject"
+    },
+    {
+      "id": "style-threshold-bool-is-not-integer",
+      "operation": "set",
+      "path": "/payload/styleThresholds/longSentence",
+      "value": true,
+      "expect": "reject"
+    },
+    {
+      "id": "style-thresholds-not-an-object",
+      "operation": "set",
+      "path": "/payload/styleThresholds",
+      "value": [30],
       "expect": "reject"
     },
     {

@@ -281,6 +281,10 @@ def _canonical_chapter_wire_integers(chapter: JsonObject) -> None:
 
 
 def _canonical_manuscript_wire_integers(payload: JsonObject) -> None:
+    thresholds = as_object(payload.get("styleThresholds"))
+    if thresholds is not None:
+        for key in thresholds:
+            _canonical_integer_field(thresholds, key, minimum=0, maximum=1000)
     book_layout = as_object(payload.get("bookLayout"))
     if book_layout is not None:
         _canonical_integer_field(book_layout, "version", minimum=1, maximum=1)
@@ -411,7 +415,28 @@ def _manuscript_wire_failure(payload: JsonObject, *, stored: bool = False) -> st
         value = as_array(payload.get(field))
         if value is None or not all(isinstance(item, str) for item in value):
             return field
+    for field, (most, longest) in _WRITING_LISTS.items():
+        if field in payload and not _valid_texts(payload[field], most, longest):
+            return field
+    if "styleThresholds" in payload:
+        thresholds = as_object(payload["styleThresholds"])
+        if thresholds is None or len(thresholds) > 50:
+            return "styleThresholds"
     return None
+
+
+# What the author sets for the checks: the most entries of a list and the most characters of one.
+# A name from a later version is kept, so an older one can hold the world.
+_WRITING_LISTS = {"styleGroupsOff": (50, 100)}
+
+
+def _valid_texts(value: object, most: int, longest: int) -> bool:
+    texts = as_array(value)
+    return (
+        texts is not None
+        and len(texts) <= most
+        and all(isinstance(text, str) and 0 < len(text) <= longest for text in texts)
+    )
 
 
 _IMPORT_WARNING_CODES = {

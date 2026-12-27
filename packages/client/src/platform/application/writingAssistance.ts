@@ -70,6 +70,9 @@ export type WritingAssistanceStatus = {
   grammar?: GrammarStatus;
 };
 
+/** What an author sets for the style run, by category. */
+type StyleSettings = { groupsOff: string[]; thresholds: Record<string, number> };
+
 export interface WritingAssistanceGateway {
   status(): Promise<WritingAssistanceStatus>;
   installData(): Promise<{ ok: boolean; version: string; entries: number }>;
@@ -90,6 +93,13 @@ export interface WritingAssistanceGateway {
   checkGrammar(
     text: string,
     customWords: string[],
+    signal?: AbortSignal,
+  ): Promise<{ ok: boolean; locale: "de-DE"; issues: WritingIssue[] }>;
+  /** The style run: a run of its own with LanguageTool's style rules. The `category` of an issue
+   * is a Quiltor category, not LanguageTool's. */
+  checkStyle(
+    text: string,
+    settings: StyleSettings,
     signal?: AbortSignal,
   ): Promise<{ ok: boolean; locale: "de-DE"; issues: WritingIssue[] }>;
 }

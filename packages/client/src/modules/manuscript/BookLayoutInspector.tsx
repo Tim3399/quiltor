@@ -1,5 +1,5 @@
 import { RotateCcw, X } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import {
   Button,
   Checkbox,
@@ -24,6 +24,7 @@ import {
   type BookLayoutSettings,
   bookLayoutMatchesPreset,
 } from "./bookLayout";
+import { NumberSetting } from "./NumberSetting";
 import "./BookLayoutInspector.css";
 
 /**
@@ -547,71 +548,4 @@ function Toggle({
       onChange={(event) => onChange(event.target.checked)}
     />
   );
-}
-
-function NumberSetting({
-  label,
-  actions,
-  value,
-  onChange,
-  min,
-  max,
-  step = 0.1,
-  disabled = false,
-}: {
-  label: string;
-  actions?: ReactNode;
-  value: number;
-  onChange: (value: number) => void;
-  min: number;
-  max: number;
-  step?: number;
-  disabled?: boolean;
-}) {
-  const [draft, setDraft] = useState(String(value));
-  const previousValue = useRef(value);
-  useEffect(() => {
-    if (previousValue.current === value) return;
-    previousValue.current = value;
-    setDraft(String(value));
-  }, [value]);
-  return (
-    <TextField
-      label={label}
-      actions={actions}
-      type="number"
-      inputMode="decimal"
-      value={draft}
-      min={min}
-      max={max}
-      step={step}
-      disabled={disabled}
-      error={
-        draft !== "" &&
-        (!Number.isFinite(Number(draft)) ||
-          Number(draft) < min ||
-          Number(draft) > max ||
-          (step === 1 && !Number.isInteger(Number(draft))))
-          ? tNumberRange(min, max)
-          : undefined
-      }
-      onChange={(event) => {
-        const nextDraft = event.target.value;
-        setDraft(nextDraft);
-        const next = Number(nextDraft);
-        if (
-          nextDraft !== "" &&
-          Number.isFinite(next) &&
-          next >= min &&
-          next <= max &&
-          (step !== 1 || Number.isInteger(next))
-        )
-          onChange(next);
-      }}
-    />
-  );
-}
-
-function tNumberRange(min: number, max: number) {
-  return `${min}–${max}`;
 }

@@ -57,7 +57,7 @@ interface EditorSurfaceProps {
   editorRef: MutableRefObject<ManuscriptEditorHandle | null>;
   figures: FigureState;
   vocabulary: string[];
-  grammarIssues: WritingIssue[];
+  issues: WritingIssue[];
   held: { from: number; to: number } | null;
   searchQuery: string;
   searchMatches: ManuscriptSearchMatch[];
@@ -110,7 +110,7 @@ export function EditorSurface({
   editorRef,
   figures,
   vocabulary,
-  grammarIssues,
+  issues,
   held,
   searchQuery,
   searchMatches,
@@ -725,7 +725,7 @@ export function EditorSurface({
                 value={historyOpen && historicalChapter ? historicalChapter.text : current.body}
                 mentions={historyOpen ? NO_MENTIONS : current.mentions}
                 marks={historyOpen && historicalChapter ? historicalChapter.marks : current.marks}
-                issues={historyOpen ? NO_ISSUES : grammarIssues}
+                issues={historyOpen ? NO_ISSUES : issues}
                 searchMatches={historyOpen ? NO_SEARCH_MATCHES : currentSearchMatches}
                 // Asked when the editor creates its view, not while rendering: the restore
                 // target is one-time and is cleared once the restore has run, so a view that is

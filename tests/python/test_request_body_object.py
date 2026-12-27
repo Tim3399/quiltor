@@ -30,6 +30,7 @@ REFUSING = (
     "/api/backups/damaged/restore",
     "/api/writing-assistance/lookup",
     "/api/writing-assistance/check",
+    "/api/writing-assistance/style",
 )
 
 # Read no body, or no JSON; an installation is not started by a test.

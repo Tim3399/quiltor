@@ -8,12 +8,13 @@ backend fail somewhere deep in a subprocess call, that build gets this.
 
 `status()` is what makes it honest: it reports the feature as unsupported with
 a reason, and the frontend hides the grammar section instead of offering a
-button that cannot work. Both other methods refuse loudly, so a caller that
+button that cannot work. The other methods refuse loudly, so a caller that
 ignores `status()` gets a clear error rather than a confusing one.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from quiltor.modules.writing_assistance.grammar.contract import (
@@ -64,6 +65,15 @@ class UnavailableGrammar:
         raise PermissionError(_ERROR)
 
     def check(self, language: str, text: str, custom_words: list[str]) -> dict:
+        raise PermissionError(_ERROR)
+
+    def check_style(
+        self,
+        language: str,
+        text: str,
+        groups_off: list[object],
+        thresholds: Mapping[str, object],
+    ) -> dict:
         raise PermissionError(_ERROR)
 
     def close(self) -> None:

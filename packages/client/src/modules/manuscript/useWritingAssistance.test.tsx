@@ -9,6 +9,7 @@ import type { WorkspaceSelection } from "./workspaceTypes";
 const assistance = vi.hoisted(() => ({
   status: vi.fn(),
   checkGrammar: vi.fn(),
+  checkStyle: vi.fn(),
 }));
 
 vi.mock("../../platform", async (importOriginal) => {
@@ -260,5 +261,36 @@ describe("useWritingAssistance", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("marks the findings of the open section only, and a mark opens its own section", async () => {
+    const at = {
+      id: "i1",
+      from: 0,
+      to: 3,
+      ruleId: "R",
+      category: "",
+      message: "",
+      replacements: [],
+    };
+    const found = { ...at, id: "style-1", category: "fillerWord", style: true };
+    assistance.checkGrammar.mockResolvedValue({ issues: [at] });
+    assistance.checkStyle.mockResolvedValue({ issues: [found] });
+    const { result } = setup({ selectionKey: "a", current: chapter("Alt") });
+    await act(async () => {});
+    await act(async () => result.current.checkGrammar());
+    await act(async () => result.current.style.check());
+    expect(result.current.markedIssues).toEqual([at]);
+
+    act(() => result.current.onIssue(found));
+    expect(result.current.activeMode).toBe("style");
+    expect(result.current.markedIssues).toEqual([found]);
+    expect(result.current.style.selected).toEqual(found);
+    expect(result.current.selectedIssue).toBeNull();
+
+    act(() => result.current.onIssue(at));
+    expect(result.current.activeMode).toBe("check");
+    expect(result.current.markedIssues).toEqual([at]);
+    expect(result.current.selectedIssue).toEqual(at);
   });
 });

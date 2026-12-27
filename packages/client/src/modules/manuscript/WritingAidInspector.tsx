@@ -2,6 +2,7 @@ import { RotateCw } from "lucide-react";
 import { Alert, Button, SidePanelBody, Tab, TabList, TabPanel, Tabs } from "../../design";
 import { useI18n } from "../../i18n";
 import { GrammarInspectorPanel } from "./GrammarInspectorPanel";
+import { StyleInspectorPanel } from "./StyleInspectorPanel";
 import type { WritingAidInspectorProps } from "./WritingAidInspector.types";
 import { WritingInsertPanel } from "./WritingInsertPanel";
 import { WritingLookupPanel } from "./WritingLookupPanel";
@@ -32,6 +33,9 @@ export function WritingAidInspector({
   selectedIssue,
   grammarPhase,
   grammarError,
+  style,
+  onRevealIssue,
+  onStyleSettings,
   ambiguousMentions,
   symbolPicker,
   onSymbolPicker,
@@ -54,7 +58,12 @@ export function WritingAidInspector({
 }: WritingAidInspectorProps) {
   const { t } = useI18n();
   const modeLabel = (mode: HelperMode) =>
-    mode === "lookup" ? t("helperLookup") : mode === "check" ? t("helperCheck") : t("helperInsert");
+    ({
+      lookup: t("helperLookup"),
+      check: t("helperCheck"),
+      style: t("helperStyle"),
+      insert: t("helperInsert"),
+    })[mode];
 
   return (
     <SidePanelBody className="helper-panel">
@@ -110,6 +119,18 @@ export function WritingAidInspector({
               onSelectIssue={onSelectIssue}
               onApplyIssue={onApplyIssue}
               onGrammarMode={onGrammarMode}
+            />
+          ) : activeMode === "style" ? (
+            <StyleInspectorPanel
+              current={current}
+              manuscript={manuscript}
+              status={status}
+              style={style}
+              grammarPhase={grammarPhase}
+              grammarError={grammarError}
+              onInstall={onInstallGrammar}
+              onReveal={onRevealIssue}
+              onSettings={onStyleSettings}
             />
           ) : (
             <WritingInsertPanel

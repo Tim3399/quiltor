@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import lru_cache
 
 from quiltor.application.errors import RequestInvalid
@@ -85,6 +86,15 @@ class WritingAssistanceService:
 
     def check(self, language: str, text: str, custom_words: list[str]) -> dict:
         return self.grammar.check(language, text, custom_words)
+
+    def check_style(
+        self,
+        language: str,
+        text: str,
+        groups_off: list[object],
+        thresholds: Mapping[str, object],
+    ) -> dict:
+        return self.grammar.check_style(language, text, groups_off, thresholds)
 
     def close(self) -> None:
         self.grammar.close()
