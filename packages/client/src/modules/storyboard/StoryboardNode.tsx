@@ -40,13 +40,17 @@ function StoryboardNodeBody({ children }: { children: ReactNode }) {
     // than its content: a note's format bar hangs out over the card's edge, and there is
     // nothing to scroll above it -- a `nowheel` on the body would have swallowed the
     // canvas zoom there.
-    for (const element of body.querySelectorAll<HTMLElement>(".nowheel")) {
+    // Only what was marked here: the written note holds the wheel by its own class.
+    for (const element of body.querySelectorAll<HTMLElement>("[data-scrolls]")) {
       element.classList.remove("nowheel");
+      delete element.dataset.scrolls;
     }
     for (const element of body.querySelectorAll<HTMLElement>("*")) {
       if (!overflows(element)) continue;
       const overflowY = getComputedStyle(element).overflowY;
-      if (overflowY === "auto" || overflowY === "scroll") element.classList.add("nowheel");
+      if (overflowY !== "auto" && overflowY !== "scroll") continue;
+      element.classList.add("nowheel");
+      element.dataset.scrolls = "";
     }
     setScrollable(overflows(body));
   }, []);
