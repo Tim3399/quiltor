@@ -39,6 +39,17 @@ import {
 
 type Position = { x: number; y: number };
 
+/** The nodes with `id` alone selected; the same nodes where it is selected already. */
+function selectOnly(nodes: FigureFlowNode[], id: string | null): FigureFlowNode[] {
+  const settled = id
+    ? nodes.some((node) => node.id === id && node.selected)
+    : !nodes.some((node) => node.selected);
+  if (settled) return nodes;
+  return nodes.map((node) =>
+    !!node.selected === (node.id === id) ? node : { ...node, selected: node.id === id },
+  );
+}
+
 /** The room round the first view: React Flow's own. Round a tidied-up board it is larger. */
 const FIT_PADDING = 0.1;
 const ALIGNED_PADDING = 0.2;
@@ -137,10 +148,6 @@ export function useFigureCanvas({
   // neither a card nor the board (T-372). The tier reaches the cards through the canvas: a new
   // tier keeps these nodes, their measured sizes and the edges between them (T-393).
   const derivedNodes = useMemo(() => createFigureFlowNodes(state.nodes), [state.nodes]);
-  // The cards last moved with the keys: they stay selected and measured when their new place
-  // comes back from the document. Without that React Flow hides them until it has measured them
-  // again, and a hidden card loses the focus the next key press needs.
-  const movedByKeys = useRef<ReadonlySet<string>>(new Set());
   // Read only, by the derivedNodes effect below.
   const nodeContextRef = useLatest({ timeline, activeMomentId, guestsByPlace });
   const [nodes, setFlowNodes] = useState<FigureFlowNode[]>(() =>
@@ -148,10 +155,11 @@ export function useFigureCanvas({
   );
   useEffect(() => {
     const current = nodeContextRef.current;
+    // Selection and measured size belong to the board, not to the document: a change of the
+    // document keeps both. Without the size React Flow hides a card until it has measured it
+    // again, and a hidden card loses the focus the next key press needs (T-698).
     setFlowNodes((shown) => {
-      const kept = new Map(
-        shown.filter((node) => movedByKeys.current.has(node.id)).map((node) => [node.id, node]),
-      );
+      const kept = new Map(shown.map((node) => [node.id, node]));
       return applyFigureNodeContext(
         derivedNodes.map((node) => {
           const before = kept.get(node.id);
@@ -163,6 +171,14 @@ export function useFigureCanvas({
       );
     });
   }, [derivedNodes]);
+  // The ring is React Flow's own `selected`, which a click on a card sets. Whatever else selects a
+  // figure (the lists, the inspector, a link) only says so to the workspace; the ring follows it
+  // here. Cards selected together on the board stay so as long as the figure is among them.
+  const selectedId = selected?.id ?? null;
+  useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- as above: the ring is part of the nodes React Flow writes to, and it has to be laid over the current ones
+    setFlowNodes((current) => selectOnly(current, selectedId));
+  }, [selectedId]);
   // The timeline context is merged into the flow nodes React Flow already holds: onNodesChange
   // writes positions, dimensions and selection into `nodes`, and this update maps over those
   // current nodes. Deriving it during render would have to start from derivedNodes and lose what
@@ -314,7 +330,6 @@ export function useFigureCanvas({
     const moved = movedMeanwhile.current;
     if (moved.size === 0) return;
     movedMeanwhile.current = new Map();
-    movedByKeys.current = new Set(moved.keys());
     commitNodePositions(moved);
   });
   useEffect(() => {
