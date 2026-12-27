@@ -86,6 +86,10 @@ export const designAuditProfiles = {
       keyboard: ["Default", "HoldToConfirm"],
     },
   },
+  DetailPanel: {
+    priority: "P1",
+    coverage: { default: ["Delete"], disabled: ["DeleteBlocked"] },
+  },
   Dialog: {
     priority: "P0",
     coverage: {

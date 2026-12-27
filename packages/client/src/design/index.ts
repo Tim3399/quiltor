@@ -8,6 +8,7 @@
 export * from "./components/AdaptivePanel";
 export * from "./components/Alert";
 export * from "./components/Chip";
+export * from "./components/DetailPanel";
 export * from "./components/Dialog";
 export * from "./components/Disclosure";
 export * from "./components/EmptyState";
