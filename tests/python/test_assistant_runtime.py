@@ -114,6 +114,9 @@ class _Progress:
     def forget(self, *args, **kwargs):
         pass
 
+    def prune(self):
+        pass
+
     def read(self, *args, **kwargs):
         return None
 

@@ -660,6 +660,9 @@ class _PrivacyServer(_LiveServer):
             metrics=MagicMock(),
         )
         runner.forget_world("someone", "a" * 32)
+        # The daily prune meets the same queue: the line names the file and the type only.
+        runner._next_prune = 0
+        runner._prune_when_due()
 
     def scenario_pdf(self):
         # A failed PDF render whose stderr quotes the render URL with its token and the

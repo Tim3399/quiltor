@@ -6,7 +6,7 @@ import json
 import sqlite3
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +28,9 @@ class SQLiteAssistantProgressStore:
         self._ttl = ttl_seconds
         path.parent.mkdir(parents=True, exist_ok=True)
         retry_colliding_start(self._create)
+        # A held file must not stop the start; the daily prune of the job worker tries again.
+        with suppress(sqlite3.Error):
+            self.prune()
 
     def _create(self) -> None:
         with self._connection() as connection:
@@ -73,6 +76,11 @@ class SQLiteAssistantProgressStore:
         connection.execute(
             "DELETE FROM assistant_progress WHERE updated_at < ?", (now - self._ttl,)
         )
+
+    def prune(self) -> None:
+        """Remove the expired entries of every account and world, also while nobody asks."""
+        with self._connection() as connection:
+            self._prune(connection, self._clock())
 
     def start(self, owner_sub: str, world_id: str, progress_id: str, total: int) -> None:
         self._scope(owner_sub, world_id, progress_id)

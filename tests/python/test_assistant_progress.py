@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
@@ -53,6 +56,37 @@ class AssistantProgressStoreTests(unittest.TestCase):
         self.now += 301
         self.assertIsNone(self.store.read("alice", "world-a", "old"))
 
+    def test_expired_entries_leave_the_file_without_a_question_for_them(self) -> None:
+        """By the daily prune and at a start (T-705): chapter titles have a time limit."""
+
+        def reopen() -> None:
+            SQLiteAssistantProgressStore(self.path, clock=lambda: self.now)
+
+        for name, prune in (("daily", self.store.prune), ("start", reopen)):
+            with self.subTest(prune=name):
+                self.store.start("alice", "world-a", "old", 1)
+                self.now += 301
+                self.store.start("bob", "world-b", "fresh", 1)
+                # `start` prunes too, so the old entry is put back as a failure leaves it.
+                with closing(sqlite3.connect(self.path)) as connection, connection:
+                    connection.execute(
+                        "INSERT INTO assistant_progress SELECT 'alice', 'world-a', 'old', total, "
+                        "done, label_key, label_params_json, started_at, ? FROM assistant_progress",
+                        (self.now - 301,),
+                    )
+                prune()
+                with closing(sqlite3.connect(self.path)) as connection:
+                    kept = connection.execute("SELECT progress_id FROM assistant_progress")
+                    self.assertEqual(kept.fetchall(), [("fresh",)])
+
+    def test_a_held_file_does_not_stop_a_start(self) -> None:
+        with patch.object(
+            SQLiteAssistantProgressStore, "prune", side_effect=sqlite3.OperationalError("locked")
+        ):
+            store = SQLiteAssistantProgressStore(self.path, clock=lambda: self.now)
+        store.start("alice", "world-a", "progress", 2)
+        self.assertIsNotNone(store.read("alice", "world-a", "progress"))
+
     def test_an_update_corrects_the_estimated_total(self) -> None:
         self.store.start("alice", "world-a", "progress", 1)
         self.store.update("alice", "world-a", "progress", 1, "chapterGroupPartLabel", {}, 3)
@@ -102,7 +136,8 @@ class AssistantProgressStoreTests(unittest.TestCase):
                         should_stop=lambda gone=gone: gone["now"],
                     )
 
-                self.assertEqual(groups, ["chapterGroupLabel"] * at)
+                # Another group follows, so the report counts parts.
+                self.assertEqual(groups, ["chapterGroupPartLabel"] * at)
                 self.assertIsNone(self.store.read("alice", "world-a", "p"))
 
     def test_a_report_creates_no_entry_for_another_account(self) -> None:

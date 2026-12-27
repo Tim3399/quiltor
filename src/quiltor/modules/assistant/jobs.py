@@ -88,7 +88,7 @@ class PremiumRequiredError(Exception):
     """The account no longer holds a confirmed premium role, so the job is not computed."""
 
 
-#: How often a running server removes the jobs whose retention is over.
+#: How often a running server removes the jobs whose retention is over and expired progress.
 PRUNE_EVERY_SECONDS = 24 * 60 * 60
 
 #: Seconds a worker pauses after the queue itself failed (a locked database, say).
@@ -296,7 +296,7 @@ class AssistantJobRunner:
         self._store: AssistantJobStore | None = None
         self._store_lock = threading.Lock()
         self._wake = threading.Event()
-        # The store prunes when it is opened; a server that runs for weeks does it daily (T-705).
+        # Both stores prune when they open; a server that runs for weeks does it daily (T-705).
         self._next_prune = time.monotonic() + PRUNE_EVERY_SECONDS
         self._client_wake = threading.Event()
         self._stop = threading.Event()
@@ -435,7 +435,8 @@ class AssistantJobRunner:
         end those still running (T-705).
 
         Never raises: the world is gone already. A file that fails is logged. What it keeps then
-        goes with the daily prune, 7 days after a job has ended; the page cannot ask again.
+        goes with the daily prune or at the next start: a job 7 days after it has ended, its
+        progress once it has expired. The page cannot ask again.
         """
         try:
             for job_id in self.store.forget_world(owner_sub, world_id):
@@ -504,9 +505,22 @@ class AssistantJobRunner:
         if time.monotonic() < self._next_prune:
             return
         self._next_prune = time.monotonic() + PRUNE_EVERY_SECONDS
-        # A held or full disk must not end the worker; the next day tries again.
-        with suppress(Exception):
+        # A held or full disk must not end the worker, nor may one file keep the other from its
+        # turn; the next day tries again.
+        try:
             self.store.prune()
+        except Exception as exc:  # noqa: BLE001 - see above
+            self._prune_failed("jobs", exc)
+        try:
+            if self._progress is not None:
+                self._progress.prune()
+        except Exception as exc:  # noqa: BLE001 - see above
+            self._prune_failed("progress", exc)
+
+    def _prune_failed(self, operation: str, exc: Exception) -> None:
+        self.structured_logger.event(
+            "error", "assistant.prune_failed", operation=operation, error_type=type(exc).__name__
+        )
 
     def _run_clients(self) -> None:
         while not self._stop.is_set():

@@ -223,6 +223,9 @@ EVENTS: dict[str, frozenset[str]] = {
     # modules/assistant/jobs.py and routes/worlds.py, when a world was removed for good and its
     # assistant jobs or their progress could not be: the exception's type only (T-705).
     "assistant.world_jobs_kept": frozenset({"request_id", "world_id", "error_type"}),
+    # modules/assistant/jobs.py, when the daily prune fails: which file (jobs or progress) and
+    # the exception's type; the worker keeps running (T-705).
+    "assistant.prune_failed": frozenset({"operation", "error_type"}),
     # bootstrap/web.py, when another start on the same data folder holds the start lock too
     # long: which of the two places waited (build or run); the start goes on (T-437).
     "startup.lock_timeout": frozenset({"operation"}),
