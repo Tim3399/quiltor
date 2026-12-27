@@ -3,16 +3,29 @@ import type { Node, NodeChange } from "@xyflow/react";
 import { describe, expect, it, vi } from "vitest";
 import { keepMovedCards, useArrowKeyMoves } from "./useArrowKeyMoves";
 
-const step = (id: string, x: number): NodeChange<Node>[] => [
-  { id, type: "position", position: { x, y: 0 }, dragging: false },
+const step = (id: string, x: number, dragging = false): NodeChange<Node>[] => [
+  { id, type: "position", position: { x, y: 0 }, dragging },
 ];
 
 describe("useArrowKeyMoves", () => {
   it("tells a move with the keys from the end of a drag", () => {
     const { result } = renderHook(() => useArrowKeyMoves(vi.fn()));
-    expect(result.current(step("a", 16))).toBeUndefined();
+    result.current(step("a", 16, true));
+    expect(result.current(step("a", 16))).toEqual({ changes: step("a", 16) });
     fireEvent.keyDown(window, { key: "ArrowRight" });
-    expect([...(result.current(step("a", 16)) ?? [])]).toEqual([["a", { x: 16, y: 0 }]]);
+    expect(result.current(step("a", 32))).toEqual({
+      changes: step("a", 32),
+      byKeys: new Map([["a", { x: 32, y: 0 }]]),
+    });
+  });
+
+  it("leaves out the end of a drag that never began, and of one already ended", () => {
+    const { result } = renderHook(() => useArrowKeyMoves(vi.fn()));
+    const chosen: NodeChange<Node> = { id: "a", type: "select", selected: true };
+    expect(result.current([chosen, ...step("a", 16)])).toEqual({ changes: [chosen] });
+    result.current(step("a", 16, true));
+    expect(result.current([...step("a", 16), ...step("b", 90)]).changes).toEqual(step("a", 16));
+    expect(result.current(step("a", 16)).changes).toEqual([]);
   });
 
   it.each([

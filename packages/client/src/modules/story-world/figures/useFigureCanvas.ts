@@ -294,9 +294,10 @@ export function useFigureCanvas({
     commitNodePositions(moved);
   });
   const onNodesChange = useCallback(
-    (changes: NodeChange<FigureFlowNode>[]) => {
+    (reported: NodeChange<FigureFlowNode>[]) => {
+      const { changes, byKeys } = trackArrowKeys(reported);
       setFlowNodes((current) => applyNodeChanges(changes, current));
-      if (!trackArrowKeys(changes)) commitNodePositions(settledPlaces(changes));
+      if (!byKeys) commitNodePositions(settledPlaces(changes));
     },
     [commitNodePositions, trackArrowKeys],
   );
