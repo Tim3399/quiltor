@@ -282,37 +282,32 @@ def _sync_json_request(
     return value
 
 
+def _is_count(value: object) -> bool:
+    return type(value) is int and 0 <= value <= MAX_SAFE_INTEGER
+
+
+def _is_utc_time(value: object) -> bool:
+    if not isinstance(value, str) or not value.endswith("Z"):
+        return False
+    try:
+        parsed = datetime.fromisoformat(value.removesuffix("Z") + "+00:00")
+    except ValueError:
+        return False
+    return parsed.utcoffset() is not None
+
+
 def account(base_url: str, authorization: BackupAuthorization) -> RemoteAccount:
     value = _sync_json_request("GET", base_url, "/v1/account", authorization)
-    if not {"accountId", "access", "usedBytes", "limitBytes", "deleteAfter"} <= value.keys():
-        raise SyncGatewayFailure("sync.invalid_response", status=502)
-    access = value.get("access")
-    if access not in {"read-write", "read-only"}:
-        raise SyncGatewayFailure("sync.invalid_response", status=502)
-    if (
-        type(value.get("usedBytes")) is not int
-        or value["usedBytes"] < 0
-        or value["usedBytes"] > MAX_SAFE_INTEGER
+    if not (
+        {"accountId", "access", "usedBytes", "limitBytes", "deleteAfter"} <= value.keys()
+        and value["access"] in {"read-write", "read-only"}
+        and _is_count(value["usedBytes"])
+        and (value["limitBytes"] is None or _is_count(value["limitBytes"]))
+        and isinstance(value["accountId"], str)
+        and value["accountId"]
+        and (value["deleteAfter"] is None or _is_utc_time(value["deleteAfter"]))
     ):
         raise SyncGatewayFailure("sync.invalid_response", status=502)
-    if value.get("limitBytes") is not None and (
-        type(value["limitBytes"]) is not int
-        or value["limitBytes"] < 0
-        or value["limitBytes"] > MAX_SAFE_INTEGER
-    ):
-        raise SyncGatewayFailure("sync.invalid_response", status=502)
-    if not isinstance(value.get("accountId"), str) or not value["accountId"]:
-        raise SyncGatewayFailure("sync.invalid_response", status=502)
-    delete_after = value.get("deleteAfter")
-    if delete_after is not None:
-        try:
-            if not isinstance(delete_after, str) or not delete_after.endswith("Z"):
-                raise ValueError
-            parsed = datetime.fromisoformat(delete_after.removesuffix("Z") + "+00:00")
-            if parsed.utcoffset() is None:
-                raise ValueError
-        except ValueError as exc:
-            raise SyncGatewayFailure("sync.invalid_response", status=502) from exc
     return cast(RemoteAccount, value)
 
 
@@ -342,17 +337,12 @@ def compare_and_set_head(
 
 
 def _validated_head(value: dict[str, Any]) -> SyncHead:
-    generation = value.get("generation")
-    snapshot_id = value.get("snapshotId")
-    if type(generation) is not int or generation < 0 or generation > MAX_SAFE_INTEGER:
+    """The head of a world; only one nobody has written yet, generation 0, names no snapshot."""
+    generation, snapshot_id = value.get("generation"), value.get("snapshotId")
+    named = isinstance(snapshot_id, str) and DIGEST_RE.fullmatch(snapshot_id) is not None
+    if not _is_count(generation) or not (named if generation else snapshot_id is None):
         raise SyncGatewayFailure("sync.invalid_response", status=502)
-    if snapshot_id is not None and (
-        not isinstance(snapshot_id, str) or DIGEST_RE.fullmatch(snapshot_id) is None
-    ):
-        raise SyncGatewayFailure("sync.invalid_response", status=502)
-    if (generation == 0) != (snapshot_id is None):
-        raise SyncGatewayFailure("sync.invalid_response", status=502)
-    return {"generation": generation, "snapshotId": snapshot_id}
+    return cast(SyncHead, {"generation": generation, "snapshotId": snapshot_id})
 
 
 def _base(ctx: Any) -> str:
