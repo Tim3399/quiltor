@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
+import { I18nProvider, uiLocaleStorageKey } from "../../i18n";
 import { quiltorClient } from "../../platform";
 import type { Manuscript } from "../manuscript";
 import type { FigureState } from "../story-world";
@@ -102,6 +102,57 @@ describe("failed-save recovery", () => {
     renderDialog();
     fireEvent.click(screen.getByRole("button", { name: "Manuskripttext herunterladen" }));
     expect(await screen.findByText(/Die Datei konnte nicht geschrieben werden/)).toBeVisible();
+  });
+
+  it.each([
+    [
+      "de",
+      ["Manuskripttext herunterladen", "Dokumentdaten als JSON herunterladen"],
+      ["Gespeicherte Fassung vergleichen", "Beide Fassungen als JSON herunterladen"],
+      [
+        "Quiltor-Manuskript-Rettung.txt",
+        "Quiltor-Dokumente-Rettung.json",
+        "Quiltor-Konflikt-Rettung.json",
+      ],
+    ],
+    [
+      "en",
+      ["Download manuscript text", "Download document data as JSON"],
+      ["Compare with saved version", "Download both versions as JSON"],
+      [
+        "Quiltor-Manuscript-Rescue.txt",
+        "Quiltor-Documents-Rescue.json",
+        "Quiltor-Conflict-Rescue.json",
+      ],
+    ],
+  ])("names the files in the interface language %s (T-299)", async (locale, own, both, names) => {
+    localStorage.setItem(uiLocaleStorageKey, locale);
+    try {
+      const save = vi
+        .spyOn(quiltorClient.platform.files, "save")
+        .mockResolvedValue({ status: "saved" });
+      render(
+        <I18nProvider>
+          <RecoveryDialog
+            manuscript={manuscript("Text")}
+            figures={figures}
+            storyboards={storyboards}
+            onCompare={async () => persisted}
+            onClose={() => undefined}
+          />
+        </I18nProvider>,
+      );
+      for (const [index, name] of [...own, ...both].entries()) {
+        const button = await screen.findByRole("button", { name });
+        await waitFor(() => expect(button).toBeEnabled());
+        fireEvent.click(button);
+        // The third button compares, it saves nothing.
+        await waitFor(() => expect(save).toHaveBeenCalledTimes([1, 2, 2, 3][index]));
+      }
+      expect(save.mock.calls.map(([name]) => name)).toEqual(names);
+    } finally {
+      localStorage.removeItem(uiLocaleStorageKey);
+    }
   });
 
   it("keeps the latest text available after clipboard and file failures", async () => {

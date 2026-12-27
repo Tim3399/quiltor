@@ -1,6 +1,10 @@
 import { useEffect } from "react";
+import { OverlayLabels } from "../../components/Sheet";
 import { designStories } from "./registry";
 import "./DesignGallery.css";
+
+// The stories are German like the product they show.
+const exitLabels = { close: "Schließen", back: "Zurück" };
 
 type GalleryTheme = "light" | "dark";
 
@@ -48,7 +52,9 @@ export function DesignGallery() {
           <a href={storyUrl(story.id, otherTheme)}>{otherTheme}</a>
         </header>
         <div className="design-story-canvas" data-design-story={story.id} data-design-theme={theme}>
-          <Story />
+          <OverlayLabels.Provider value={exitLabels}>
+            <Story />
+          </OverlayLabels.Provider>
         </div>
       </main>
     );

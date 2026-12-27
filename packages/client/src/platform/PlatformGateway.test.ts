@@ -20,6 +20,20 @@ describe("PlatformGateway", () => {
     expect(platform.preferences.get("theme")).toBeNull();
   });
 
+  it.each([
+    ["de", "NUL-Datei.md"],
+    ["en", "NUL-File.md"],
+  ])("renames a Windows device name in the page's language %s (T-299)", async (lang, name) => {
+    const save = vi.fn().mockResolvedValue({ status: "saved" });
+    document.documentElement.lang = lang;
+    try {
+      await createPlatformGateway({ files: { save } }).files.save("NUL.md", new Blob(["Text"]));
+      expect(save).toHaveBeenCalledWith(name, expect.any(Blob));
+    } finally {
+      document.documentElement.lang = "";
+    }
+  });
+
   it("composes a host-selected application transport with platform capabilities", () => {
     const platform = createPlatformGateway();
     const application = createApplicationGatewayStub({

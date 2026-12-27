@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { safeFileName } from "./safeFileName";
+import { safeFileName as fileName } from "./safeFileName";
+
+const safeFileName = (name: string) => fileName(name, (reserved) => `${reserved}-Datei`);
 
 describe("safeFileName", () => {
   it("keeps readable Unicode while replacing platform separators", () => {

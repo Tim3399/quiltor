@@ -395,6 +395,36 @@ describe("document HTTP v1 boundary", () => {
     ).rejects.toMatchObject({ code: "invalid_response" });
   });
 
+  it.each([
+    [
+      "de",
+      ["Quiltor-Manuskript.docx", "Quiltor-Normseite.docx", "Quiltor-Manuskript.epub"],
+      "Quiltor-Buchfassung-",
+    ],
+    [
+      "en",
+      ["Quiltor-Manuscript.docx", "Quiltor-Standard-Page.docx", "Quiltor-Manuscript.epub"],
+      "Quiltor-Book-",
+    ],
+  ])("names the saved files in the interface language %s (T-299)", async (locale, names, book) => {
+    localStorage.setItem("quiltor-interface-language", locale);
+    try {
+      const save = vi.fn().mockResolvedValue({ status: "saved" });
+      application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+      const { documents } = application;
+      const blob = new Blob(["file"]);
+      await documents.saveManuscriptDocx(blob, "Quiltor-Manuskript.docx");
+      await documents.saveManuscriptDocx(blob, "Quiltor-Normseite.docx");
+      await documents.saveManuscriptExport(blob, "Quiltor-Manuskript.epub");
+      await documents.saveBookPdf(blob);
+      const saved = save.mock.calls.map(([name]) => name);
+      expect(saved.slice(0, 3)).toEqual(names);
+      expect(saved[3]).toMatch(new RegExp(`^${book}[0-9-]{10}\\.pdf$`));
+    } finally {
+      localStorage.removeItem("quiltor-interface-language");
+    }
+  });
+
   it("renders and saves a book PDF as separate operations", async () => {
     const fetchMock = vi
       .fn()
