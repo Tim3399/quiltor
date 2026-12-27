@@ -389,49 +389,18 @@ export function createMeasurePointNodes(points: readonly { x: number; y: number 
  * along when the map underneath is moved or resized.
  */
 export function createPinNodes({
-  nodes,
   maps,
-  measuring,
-  measureSelection,
-  onOpenLevel,
-  onExpandMap,
-  onPlaceDisplayChange,
-  sourceUrl,
-  livePosition,
-  zoomTier,
-  viewportZoom,
-  t,
-}: {
-  nodes: FigureNode[];
+  ...options
+}: Omit<Parameters<typeof createPlaceFlowNodes>[0], "places" | "host"> & {
   maps: FigureNode[];
-  measuring: boolean;
-  measureSelection: string[];
-  onOpenLevel: (place: FigureNode) => void;
-  onExpandMap: (place: FigureNode) => void;
-  onPlaceDisplayChange?: (place: FigureNode, display: "card" | "pin") => void;
-  sourceUrl: (imageId: string) => string;
-  livePosition?: { id: string; x: number; y: number } | null;
-  zoomTier: SemanticZoomTier;
-  viewportZoom: number;
-  t: Translate;
 }): PlaceFlowNode[] {
   return maps.flatMap((map) => {
     const host = mapRect(map);
     if (!host) return [];
     return createPlaceFlowNodes({
-      nodes,
-      places: nodes.filter((node) => isPlace(node) && node.parentPlaceId === map.id),
-      measuring,
-      measureSelection,
-      onOpenLevel,
-      onExpandMap,
-      onPlaceDisplayChange,
-      sourceUrl,
+      ...options,
+      places: options.nodes.filter((node) => isPlace(node) && node.parentPlaceId === map.id),
       host,
-      livePosition,
-      zoomTier,
-      viewportZoom,
-      t,
     });
   });
 }
