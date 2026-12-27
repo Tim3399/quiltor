@@ -150,22 +150,31 @@ def _world_command(handler, request: Request, app, command: str) -> None:
         return handler.send_exception(exc)
     world_id = str(payload.get("id", ""))
     handler.names_world(world_id)
-    with app.world_lifecycle.holding(world_id), app.lock:
-        # A permanent removal names the trash entry it was asked for (D-410); "" is no entry.
-        entry = payload.get("deletedAt") if command == "purge" else None
-        extra = (entry,) if isinstance(entry, str) and entry else ()
-        try:
-            changed = getattr(app.worlds, command)(world_id, request.session.sub, *extra)
-        except (FileNotFoundError, PermissionError, RequestInvalid) as exc:
-            return handler.send_exception(exc)
-        except OSError as exc:
-            if exc.errno != errno.EBUSY:
-                raise
-            # Another program holds its file: a state to wait out, not a failure (F-522-2).
-            handler.log_rejection(
-                "world.command_held", operation=command, world_id=world_id or None
-            )
-            return handler.send_exception(exc)
+    changed, refusal = None, None
+    with app.world_lifecycle.holding(world_id):
+        with app.lock:
+            # A permanent removal names the trash entry it was asked for (D-410); "" is no entry.
+            entry = payload.get("deletedAt") if command == "purge" else None
+            extra = (entry,) if isinstance(entry, str) and entry else ()
+            try:
+                changed = getattr(app.worlds, command)(world_id, request.session.sub, *extra)
+            except (FileNotFoundError, PermissionError, RequestInvalid) as exc:
+                refusal = exc
+            except OSError as exc:
+                if exc.errno != errno.EBUSY:
+                    raise
+                # Another program holds its file: a state to wait out, not a failure (F-522-2).
+                handler.log_rejection(
+                    "world.command_held", operation=command, world_id=world_id or None
+                )
+                return handler.send_exception(exc)
+            gone = command in {"purge", "purge_damaged"} and app.worlds.is_gone(world_id)
+        # Also when the world was gone before: an earlier call may have stopped in between.
+        # Outside app.lock, which must not wait for the queue's database (T-705).
+        if gone:
+            app.forget_world_jobs(request.session.sub, world_id)
+    if refusal is not None:
+        return handler.send_exception(refusal)
     # The commands name a goal state, so a repeat whose first answer was lost finds the world
     # already there and says so instead of failing (T-431). `already` appears only then.
     if not changed:

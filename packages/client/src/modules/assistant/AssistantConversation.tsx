@@ -1,5 +1,5 @@
 import { Bot, Check, EyeOff, Pencil, RotateCw } from "lucide-react";
-import type { RefObject } from "react";
+import { type RefObject, useMemo } from "react";
 import {
   Alert,
   Button,
@@ -14,16 +14,16 @@ import { type MessageKey, useI18n } from "../../i18n";
 import type { AssistantJobWait } from "../../platform";
 import type { WorkspaceTarget } from "../../shared";
 import type { FigureState } from "../story-world";
-import { CREATE_NEW, candidateBlock } from "./candidateChoice";
+import { Lockable, useLocked } from "./assistantLock";
+import { CREATE_NEW, proposalChoices } from "./candidateChoice";
 import type { AssistantBatchProgress, AssistantEntry } from "./conversationTypes";
 import {
   ExtractionMissingAnnouncement,
   ExtractionMissingNotice,
   ResumeButton,
 } from "./ExtractionMissingNotice";
-import { resumeOffered } from "./extractionResume";
 import { useEngineWaiting } from "./engines/useEngineWaiting";
-import { Lockable, useLocked } from "./assistantLock";
+import { resumeOffered } from "./extractionResume";
 import { resolveAssistantMessage } from "./formatting";
 import type {
   AssistantClaimStatus,
@@ -60,7 +60,6 @@ export function AssistantConversation({
   endRef,
   onDraftChange,
   onRetry,
-  onResume,
   onSendExplicit,
   onRunBatch,
   onOpenChapterPicker,
@@ -84,8 +83,6 @@ export function AssistantConversation({
   endRef: RefObject<HTMLDivElement | null>;
   onDraftChange: (value: string) => void;
   onRetry: (entryId: string) => void;
-  /** Go on from the finished parts of the entry's extraction (T-346). */
-  onResume: (entryId: string) => void;
   onSendExplicit: (question: string) => void;
   onRunBatch: (entryId: string) => void;
   onOpenChapterPicker: () => void;
@@ -124,12 +121,12 @@ export function AssistantConversation({
         <AssistantExchange
           key={entry.id}
           entry={entry}
+          followed={entries.some(({ follows }) => follows === entry.id)}
           figures={figures}
           chapterStatuses={chapterStatuses}
           sending={sending}
           unsendable={unsendable}
           onRetry={onRetry}
-          onResume={onResume}
           onSendExplicit={onSendExplicit}
           onRunBatch={onRunBatch}
           onOpenChapterPicker={onOpenChapterPicker}
@@ -188,12 +185,12 @@ export function AssistantConversation({
 
 function AssistantExchange({
   entry,
+  followed,
   figures,
   chapterStatuses,
   sending,
   unsendable,
   onRetry,
-  onResume,
   onSendExplicit,
   onRunBatch,
   onOpenChapterPicker,
@@ -205,13 +202,13 @@ function AssistantExchange({
   onChooseCandidate = () => {},
 }: {
   entry: AssistantEntry;
+  /** It was asked again: the entry below is the one to go on from. */
+  followed: boolean;
   figures: FigureState;
   chapterStatuses: ReadonlyMap<string, "set_aside" | "deleted">;
   sending: boolean;
   unsendable: boolean;
   onRetry: (entryId: string) => void;
-  /** Go on from the finished parts of the entry's extraction (T-346). */
-  onResume: (entryId: string) => void;
   onSendExplicit: (question: string) => void;
   onRunBatch: (entryId: string) => void;
   onOpenChapterPicker: () => void;
@@ -224,11 +221,12 @@ function AssistantExchange({
 }) {
   const { t } = useI18n();
   const reply = entry.reply;
-  const resume = resumeOffered(entry)
+  const goesOn = !followed && resumeOffered(entry);
+  const resume = goesOn
     ? {
         part: entry.resume.part,
         disabled: Boolean(sending || unsendable),
-        onResume: () => onResume(entry.id),
+        onResume: () => onRetry(entry.id),
       }
     : undefined;
   return (
@@ -270,7 +268,9 @@ function AssistantExchange({
       )}
       {reply && (
         <div className="assistant-answer">
-          {entry.follows && <p role="note">{t("extractionStandsBelow")}</p>}
+          {entry.follows && reply.mode === "world_extraction" && (
+            <p role="note">{t("extractionStandsBelow")}</p>
+          )}
           {reply.contextClassesUsed?.includes("planning") && (
             <div
               className="assistant-context-notice"
@@ -283,6 +283,7 @@ function AssistantExchange({
           <Lockable>
             <ExtractionMissingNotice
               reply={reply}
+              followed={followed}
               resume={resume && { ...resume, atError: Boolean(entry.error) }}
             />
           </Lockable>
@@ -485,8 +486,12 @@ function ProposalList({
     claimStatuses[index] || reply.proposalEnvelopes?.[index]?.claimStatus || "unresolved";
   const pending = (indices: number[]) =>
     indices.filter((index) => !appliedIndices.includes(index) && !dismissedIndices.includes(index));
-  const blocked = (index: number) =>
-    candidateBlock(reply, candidateChoices, index, proposals[index]);
+  const choices = useMemo(
+    () =>
+      proposalChoices({ reply, applied: appliedIndices, proposalEdits, candidateChoices }, figures),
+    [reply, appliedIndices, proposalEdits, candidateChoices, figures],
+  );
+  const blocked = choices.block;
   const applicable = (indices: number[]) =>
     pending(indices).filter(
       (index) => (!extraction || claimStatus(index) === "objective_fact") && !blocked(index),
@@ -545,7 +550,11 @@ function ProposalList({
               const dismissed = dismissedIndices.includes(index);
               const envelope = reply.proposalEnvelopes?.[index];
               const block = blocked(index);
-              const candidates = envelope?.resolution?.candidates;
+              const offer = choices.offer(index);
+              const chooseHint = t(offer?.inWorld ? "candidateExistsHint" : "candidateChoiceHint");
+              const chooseLabel = t(
+                offer?.inWorld ? "candidateExistsLabel" : "candidateChoiceLabel",
+              );
               const canApply = (!extraction || claimStatus(index) === "objective_fact") && !block;
               return (
                 <div
@@ -580,17 +589,17 @@ function ProposalList({
                         </ChipList>
                       </Disclosure>
                     )}
-                    {extraction && !applied && !dismissed && !!candidates?.length && (
+                    {extraction && !applied && !dismissed && !!offer?.candidates.length && (
                       <div className="assistant-claim-review">
-                        <span>{t("candidateChoiceLabel")}</span>
+                        <span>{chooseLabel}</span>
                         <ListboxSelect
-                          label={t("candidateChoiceLabel")}
-                          value={candidateChoices[index] || ""}
+                          label={chooseLabel}
+                          value={choices.chosen(index) || ""}
                           options={[
                             { value: "", label: t("candidateUnchosen") },
-                            ...candidates.map((candidate) => ({
-                              value: candidate.id,
-                              label: candidate.name,
+                            ...offer.candidates.map(({ id, name }) => ({
+                              value: id,
+                              label: offer.inWorld ? t("candidateExtend", { name }) : name,
                             })),
                             { value: CREATE_NEW, label: t("candidateCreateNew") },
                           ]}
@@ -599,7 +608,7 @@ function ProposalList({
                             if (choice) onChooseCandidate(entryId, index, choice);
                           }}
                         />
-                        {block === "choose" && <small>{t("candidateChoiceHint")}</small>}
+                        {block === "choose" && <small>{chooseHint}</small>}
                       </div>
                     )}
                     {extraction && !applied && !dismissed && block === "dependent" && (
@@ -660,7 +669,7 @@ function ProposalList({
                         disabled={applied || dismissed || grouped || !canApply}
                         title={
                           block === "choose"
-                            ? t("candidateChoiceHint")
+                            ? chooseHint
                             : block === "dependent"
                               ? t("candidateDependentHint")
                               : !canApply

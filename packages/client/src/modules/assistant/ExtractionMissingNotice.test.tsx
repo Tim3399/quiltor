@@ -173,7 +173,7 @@ describe("what a world extraction did not read (T-416)", () => {
     };
     const { rerender } = render(at(["timeout"]));
     const hint =
-      "„Weiter ab Teil 4“ behält, was davor gelesen wurde. Haben sich Kapitel, Welt oder KI seitdem geändert, beginnt die KI von vorn.";
+      "„Weiter ab Teil 4“ behält, was davor gelesen wurde. Haben sich Kapitel, Welt, KI oder Sprache geändert, beginnt die KI von vorn, ebenso nach einem Update oder nach 7 Tagen.";
     expect(last()).toBe(hint);
     fireEvent.click(screen.getByRole("button", { name: "Weiter ab Teil 4" }));
     expect(onResume).toHaveBeenCalledTimes(1);

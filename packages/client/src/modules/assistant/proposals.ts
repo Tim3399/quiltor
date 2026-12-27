@@ -69,7 +69,21 @@ export function applyAssistantProposalsWithResult(
       skipped.push({ index, reason: missing });
       continue;
     }
-    if (proposal.kind === "create_element") {
+    if (proposal.kind === "create_element" && proposal.into) {
+      const { into, element } = proposal;
+      references.set(proposal.tempId, into.id);
+      next.nodes = next.nodes.map((node) =>
+        node.id === into.id
+          ? {
+              ...node,
+              label: added(node.label, element.label, into.read.label).slice(0, 160),
+              sub: added(node.sub, element.sub, into.read.sub).slice(0, 1000),
+              profile: addedProfile(node, element.profile),
+              aliases: addedAliases(node.aliases, element.aliases),
+            }
+          : node,
+      );
+    } else if (proposal.kind === "create_element") {
       const id = proposalId(proposal.tempId, "n");
       references.set(proposal.tempId, id);
       if (next.nodes.some((node) => node.id === id)) {
@@ -81,9 +95,7 @@ export function applyAssistantProposalsWithResult(
       const node: FigureNode = {
         id,
         ...gridPosition(nodeIndex),
-        type: ["ort", "konzept", "tier", "organisation", "objekt"].includes(element.type || "")
-          ? element.type
-          : "person",
+        type: elementType(element.type),
         name: String(element.name || t("defaultElementName")).slice(0, 160),
         label: String(element.label || "").slice(0, 160),
         sub: String(element.sub || "").slice(0, 1000),
@@ -117,6 +129,15 @@ export function applyAssistantProposalsWithResult(
             }
           : node,
       );
+    } else if (proposal.kind === "create_timeline_moment" && proposal.into) {
+      const { into, moment } = proposal;
+      references.set(proposal.tempId, into.id);
+      next.timeline = next.timeline.map((item) => {
+        if (item.id !== into.id) return item;
+        const date = added(item.date, moment.date, into.read.date).slice(0, 20);
+        const note = added(item.note, moment.note, into.read.note).slice(0, 1000);
+        return { ...item, ...(date ? { date } : {}), ...(note ? { note } : {}) };
+      });
     } else if (proposal.kind === "create_timeline_moment") {
       const id = proposalId(proposal.tempId, "t");
       references.set(proposal.tempId, id);
@@ -214,6 +235,14 @@ function missingProposalDependency(
   proposal: AssistantProposal,
   resolve: (id: string, prefix?: "n" | "t") => string,
 ): AssistantProposalSkipReason | null {
+  if (proposal.kind === "create_element" && proposal.into) {
+    const { id } = proposal.into;
+    return state.nodes.some((node) => node.id === id) ? null : "missing_element";
+  }
+  if (proposal.kind === "create_timeline_moment" && proposal.into) {
+    const { id } = proposal.into;
+    return state.timeline?.some((moment) => moment.id === id) ? null : "missing_moment";
+  }
   const hasElement = (id: string) => state.nodes.some((node) => node.id === resolve(id));
   const hasMoment = (id: string) =>
     state.timeline?.some((moment) => moment.id === resolve(id, "t"));
@@ -247,7 +276,46 @@ function missingProposalDependency(
   return null;
 }
 
-function proposalId(value: string, prefix: "n" | "t") {
+/** The kind of element a proposal makes: one the world does not know is a person. */
+export function elementType(type: string | undefined): FigureNode["type"] {
+  const known = ["ort", "konzept", "tier", "organisation", "objekt"].includes(type || "");
+  return known ? (type as FigureNode["type"]) : "person";
+}
+
+/** A value of what is there, after a proposal was added: the author's own words win, the AI's
+ * only fill a gap. */
+function added(current: string | undefined, proposed: string | undefined, read?: string): string {
+  const own = Boolean(proposed) && proposed !== read;
+  return String((own ? proposed : current || proposed) || "");
+}
+
+/** Notes go below the ones that are there, whose references and marks stay in their places. */
+function addedProfile(node: FigureNode, proposed: Profile | undefined): FigureNode["profile"] {
+  const patch = sanitizeProfilePatch(proposed, node.id);
+  const current = normalizeProfile(node.profile || {}, node.id);
+  const key = (field: ProfileField) => field.key.trim().toLocaleLowerCase();
+  const known = new Set((current.fields || []).map(key));
+  const notes = current.notes || "";
+  return {
+    ...current,
+    fields: [
+      ...(current.fields || []),
+      ...(patch.fields || []).filter((field) => !known.has(key(field))),
+    ],
+    notes:
+      patch.notes && !notes.includes(patch.notes)
+        ? [notes, patch.notes].filter(Boolean).join("\n\n")
+        : current.notes,
+  };
+}
+
+function addedAliases(current: FigureNode["aliases"], proposed: FigureNode["aliases"]) {
+  const known = new Set((current || []).map(({ alias }) => alias.trim().toLocaleLowerCase()));
+  const more = sanitizeAliases(proposed) || [];
+  return [...(current || []), ...more.filter(({ alias }) => !known.has(alias.toLocaleLowerCase()))];
+}
+
+export function proposalId(value: string, prefix: "n" | "t") {
   let hash = 2166136261;
   for (const character of value) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
   return `${prefix}ai${(hash >>> 0).toString(16).padStart(8, "0")}`;

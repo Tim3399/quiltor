@@ -18,6 +18,7 @@ describe("sending", () => {
     const { result } = renderHook(() =>
       useAssistantConversation({
         worldId: "world-send",
+        figures: { nodes: [], edges: [] },
         forcedChapterIds: [],
         onApply: () => ({ appliedIndices: [], skipped: [] }),
         onBeforeSend: async () => {},
@@ -60,6 +61,7 @@ describe("assistant proposal acceptance", () => {
     const { result } = renderHook(() =>
       useAssistantConversation({
         worldId: "review-fixture",
+        figures: { nodes: [], edges: [] },
         forcedChapterIds: [],
         onApply: (selected) => {
           const outcome = applyAssistantProposalsWithResult(state, selected, (key) => key);
@@ -107,6 +109,7 @@ describe("assistant proposal acceptance", () => {
     const { result } = renderHook(() =>
       useAssistantConversation({
         worldId: "review-fixture",
+        figures: { nodes: [], edges: [] },
         forcedChapterIds: [],
         onApply,
         onBeforeSend: async () => {},

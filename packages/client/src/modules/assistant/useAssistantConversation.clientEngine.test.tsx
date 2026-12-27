@@ -80,6 +80,7 @@ describe("a job on a browser engine", () => {
       () =>
         useAssistantConversation({
           worldId: "relay-fixture",
+          figures: { nodes: [], edges: [] },
           forcedChapterIds: [],
           onApply: () => ({ appliedIndices: [], skipped: [] }),
           onBeforeSend: async () => {},
@@ -130,6 +131,7 @@ describe("a job that is named only after the wait for it ended (T-576)", () => {
       () =>
         useAssistantConversation({
           worldId: "late-fixture",
+          figures: { nodes: [], edges: [] },
           forcedChapterIds: [],
           onApply: () => ({ appliedIndices: [], skipped: [] }),
           onBeforeSend: async () => {},
@@ -205,6 +207,7 @@ describe("a failed job on a browser engine", () => {
       () =>
         useAssistantConversation({
           worldId: "relay-fixture",
+          figures: { nodes: [], edges: [] },
           forcedChapterIds: [],
           onApply: () => ({ appliedIndices: [], skipped: [] }),
           onBeforeSend: async () => {},

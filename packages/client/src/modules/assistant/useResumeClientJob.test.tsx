@@ -130,6 +130,7 @@ function mount(initial: InstanceCapabilities | null = KNOWN) {
     () =>
       useAssistantConversation({
         worldId: "welt",
+        figures: { nodes: [], edges: [] },
         forcedChapterIds: [],
         onApply: () => ({ appliedIndices: [], skipped: [] }),
         onBeforeSend: async () => {},

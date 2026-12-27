@@ -36,6 +36,7 @@ from quiltor.infrastructure.persistence.sqlite import manuscript as manuscript_s
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.sqlite.purge_mark import PURGE_STARTED_KEY
+from quiltor.infrastructure.persistence.sqlite.set_aside import set_aside_files
 from quiltor.infrastructure.persistence.sqlite.world_state import (
     file_state,
     holds_no_world,
@@ -277,6 +278,15 @@ class SQLiteWorldRepository:
         removed = damaged_worlds.purge_damaged(world_id, owner_sub, self.paths)
         self._last_read.pop(world_id, None)
         return removed
+
+    def is_gone(self, world_id: str) -> bool:
+        # Without the folder itself (its drive is away) nothing is known about the world.
+        return (
+            self.is_valid_id(world_id)
+            and self.paths.worlds.is_dir()
+            and not world_catalog.world_db_path(world_id, paths=self.paths).exists()
+            and not set_aside_files(world_id, self.paths)
+        )
 
     # The way back to a damaged world (T-439-2): by its id, never by opening it.
     def require_damaged_owner(self, world_id: str, owner_sub: str) -> str:

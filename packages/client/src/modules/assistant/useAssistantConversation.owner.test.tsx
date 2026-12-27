@@ -33,6 +33,7 @@ function open() {
       useAssistantConversation({
         worldId: "welt",
         accountSub,
+        figures: { nodes: [], edges: [] },
         forcedChapterIds: [],
         onApply: () => ({ appliedIndices: [], skipped: [] }),
         onBeforeSend: async () => {},
@@ -62,7 +63,7 @@ describe("a conversation before it is known whose it is", () => {
   });
 
   it("names a stored send that was left before its job, and offers it again", async () => {
-    const left = { id: "gesendet", question: "Noch da?", applied: [], requestId: "anfrage-1" };
+    const left = { id: "left", question: "Noch da?", applied: [], requestId: "anfrage-1" };
     stored.set(OF_ADA, JSON.stringify([...EARLIER, left]));
     const { result, rerender } = open();
     rerender({ accountSub: "ada" });
