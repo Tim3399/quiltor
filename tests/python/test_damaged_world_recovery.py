@@ -77,7 +77,7 @@ DAMAGES = {"header": _break_header, "meta": _break_meta, "empty": _empty}
 
 
 SOURCES_SCHEMA = json.loads(
-    (CONTRACT / "application-api/damaged-world-sources/v1.schema.json").read_text(encoding="utf-8")
+    (CONTRACT / "application-api/damaged-world-sources/v2.schema.json").read_text(encoding="utf-8")
 )
 
 
