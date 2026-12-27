@@ -1103,14 +1103,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
         one and is told what is kept, so no device's label replaces another's unseen."""
         label = strict_json_loads(payload, maximum_bytes=MAX_SYNC_BYTES)
         if not _is_label(label, name):
-            return self._reply(400, {"error": "Label failed validation."})
-        if not _safe_storage_path(account, world, "snapshots", f"{name}.json").exists():
-            return self._reply(404, {"error": "Not found."})
-        if target.exists():
-            kept = strict_json_loads(
-                _read_file_limited(target, MAX_SYNC_BYTES), maximum_bytes=MAX_SYNC_BYTES
+            return self._reply(
+                400, {"code": "sync.label_refused", "error": "Label failed validation."}
             )
-            if not _is_label(kept, name):
+        if not _safe_storage_path(account, world, "snapshots", f"{name}.json").exists():
+            return self._reply(404, {"code": "sync.label_unknown_version", "error": "Not found."})
+        if target.exists():
+            try:
+                kept = strict_json_loads(
+                    _read_file_limited(target, MAX_SYNC_BYTES), maximum_bytes=MAX_SYNC_BYTES
+                )
+            except BackupContractError:
+                kept = None  # the store's damage, not the sender's: answered as GET does
+            if kept is None or not _is_label(kept, name):
                 return self._reply(500, {"error": "Stored backup content is corrupt."})
             return self._reply(200, {"ok": True, "stored": False, "kind": kept["kind"]})
         if not _quota_allows(account, target, len(payload)):

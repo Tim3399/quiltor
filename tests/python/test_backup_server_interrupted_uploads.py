@@ -157,7 +157,7 @@ class SweepTests(unittest.TestCase):
         link = self.root / "account-a" / "world-linked"
         make_directory_link(self, link, self.outside / "world-1")
         with patch.object(self.server, "_is_linked", return_value=False):
-            self.assertEqual(self.sweep(), (0, 3))
+            self.assertEqual(self.sweep(), (0, 4))  # one per staging directory
         self.assertTrue(target.exists())
 
     def test_a_file_symlink_stays_and_so_does_its_target(self):

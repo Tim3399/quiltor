@@ -89,11 +89,15 @@ def pick_snapshot(available: list[dict[str, Any]], snapshot_id: str) -> dict[str
 
 def remote_kind(
     remote: RemoteBackupGateway,
+    history: SnapshotHistory,
     context: WorldBackupContext,
     entry: dict[str, Any],
     authorization: BackupAuthorization,
 ) -> str:
-    """Who named this version, as the endpoint has it; "" where it says nothing (T-163)."""
+    """Who named this version, as the endpoint has it; "" where it says nothing (T-163).
+    It is only asked where its answer could be used."""
+    if not history.takes_label(entry):
+        return ""
     try:
         return remote.label(context, str(entry["id"]), authorization)
     except (BackupServerAnswer, BackupServerFailed, BackupContractError, SyncGatewayFailure):
@@ -117,7 +121,15 @@ class RemoteVersions:
             entry,
             lambda digest: self._remote.fetch_blob(context, digest, authorization),
         )
-        return RemoteStock(entry, blobs, remote_kind(self._remote, context, entry, authorization))
+        return RemoteStock(entry, blobs, self.kind(context, entry, authorization))
+
+    def kind(
+        self,
+        context: WorldBackupContext,
+        entry: dict[str, Any],
+        authorization: BackupAuthorization,
+    ) -> str:
+        return remote_kind(self._remote, self._history, context, entry, authorization)
 
     def source(
         self,
@@ -127,7 +139,8 @@ class RemoteVersions:
         stock: RemoteStock | None,
     ) -> tuple[dict[str, Any], Callable[[str], bytes], str]:
         """The version to restore and how to read its files: from `stock` without the
-        network, else from the server."""
+        network, else from the server. Who named it is only known from `stock`: the caller
+        holds the application lock here, so it asks afterwards."""
         if stock is not None:
             return stock.entry, stock.read, stock.kind
         if authorization is None:
@@ -136,5 +149,5 @@ class RemoteVersions:
         return (
             entry,
             lambda digest: self._remote.fetch_blob(context, digest, authorization),
-            remote_kind(self._remote, context, entry, authorization),
+            "",
         )
