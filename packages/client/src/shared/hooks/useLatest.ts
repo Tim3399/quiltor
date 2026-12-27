@@ -1,4 +1,4 @@
-import { type RefObject, useInsertionEffect, useRef } from "react";
+import { type RefObject, useCallback, useInsertionEffect, useRef } from "react";
 
 /**
  * A ref that always holds the value of the latest committed render.
@@ -20,4 +20,20 @@ export function useLatest<T>(value: T): RefObject<T> {
     ref.current = value;
   });
   return ref;
+}
+
+/**
+ * The one way to change a value the owner holds: `change((current) => next)` starts from the
+ * newest value, moves the ref ahead to the result and hands it on. Two changes before the next
+ * commit therefore build on each other instead of the second one dropping the first.
+ */
+export function useChangeAhead<T>(valueRef: RefObject<T>, onChange: (value: T) => void) {
+  return useCallback(
+    (next: (current: T) => T): void => {
+      const value = next(valueRef.current);
+      valueRef.current = value;
+      onChange(value);
+    },
+    [valueRef, onChange],
+  );
 }

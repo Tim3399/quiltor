@@ -11,7 +11,7 @@ import {
 } from "@xyflow/react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
-import { useLatest } from "../../../shared/hooks/useLatest";
+import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
 import {
   keepMovedCards,
@@ -182,9 +182,8 @@ export function usePlaceCanvas({
   const [boundToGround, setBoundToGround] = useState(true);
   const flow = useRef<ReactFlowInstance<PlaceFlowNode, Edge> | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
-  // Written by the drag commit, addPlace and duplicatePlace too: each moves it ahead to the
-  // state it passes on.
   const latestStateRef = useLatest(state);
+  const changeState = useChangeAhead(latestStateRef, onChange);
 
   const level = useMemo(
     () => (levelId ? state.nodes.find((node) => node.id === levelId) : undefined),
@@ -760,11 +759,10 @@ export function usePlaceCanvas({
         setFlowNodes((shown) => keepMovedCards(latestDerivedNodesRef.current, shown, new Set(ids)));
         return;
       }
-      latestStateRef.current = next;
-      onChange(next);
+      changeState(() => next);
       window.requestAnimationFrame(() => updateNodeInternals(ids));
     },
-    [onChange, updateNodeInternals],
+    [changeState, updateNodeInternals],
   );
   // A place moved with the arrow keys has come to rest like a dropped one, only without a pointer.
   // A map and a place on one stay: the flow does not hold them in its own list.
@@ -846,7 +844,6 @@ export function usePlaceCanvas({
     zoomTier,
     dragPreview,
     addPlace: (overrides) => {
-      const current = latestStateRef.current;
       const center = flow.current?.screenToFlowPosition({
         x: window.innerWidth / 2,
         y: window.innerHeight / 2,
@@ -866,13 +863,10 @@ export function usePlaceCanvas({
         profile: { fields: [] },
         ...overrides,
       };
-      const next = { ...current, nodes: [...current.nodes, place] };
-      latestStateRef.current = next;
-      onChange(next);
+      changeState((current) => ({ ...current, nodes: [...current.nodes, place] }));
       return place;
     },
     duplicatePlace: (place) => {
-      const current = latestStateRef.current;
       const copy: FigureNode = {
         ...place,
         id: uid("n"),
@@ -884,9 +878,7 @@ export function usePlaceCanvas({
         // A copy is a sibling, and it does not inherit what the original holds.
         ...(levelId ? { parentPlaceId: levelId } : { parentPlaceId: undefined }),
       };
-      const next = { ...current, nodes: [...current.nodes, copy] };
-      latestStateRef.current = next;
-      onChange(next);
+      changeState((current) => ({ ...current, nodes: [...current.nodes, copy] }));
       return copy;
     },
     centerOnPlace: (place) => {

@@ -4,7 +4,7 @@ import { Button, ConfirmDialog, Sheet, SidePanel, Toast, useMediaMatch } from ".
 import { useI18n } from "../../../i18n";
 import { applicationErrorMessage, quiltorClient, type StoredMapImage } from "../../../platform";
 import type { Workspace } from "../../../shared";
-import { useLatest } from "../../../shared/hooks/useLatest";
+import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { prunePresence } from "../figures/presence";
 import type { FigureNode, FigureState, MapScale } from "../model";
@@ -68,6 +68,23 @@ const mapFrame = (stored: StoredMapImage) => ({
   mapWidth: DEFAULT_MAP_WIDTH,
   mapHeight: Math.max(1, Math.round((DEFAULT_MAP_WIDTH * stored.height) / stored.width)),
 });
+
+/** The world without a place: its relationships go with it, and who was there at which moment. */
+function withoutPlace(state: FigureState, placeId: string): FigureState {
+  const awayFrom = (end: { from?: string; to?: string }) =>
+    end.from !== placeId && end.to !== placeId;
+  const nodes = state.nodes.filter((node) => node.id !== placeId);
+  return {
+    ...state,
+    nodes,
+    edges: state.edges
+      .filter(awayFrom)
+      .map((edge) =>
+        edge.versions ? { ...edge, versions: edge.versions.filter(awayFrom) } : edge,
+      ),
+    presence: prunePresence(state.presence ?? [], nodes, state.timeline ?? []),
+  };
+}
 
 export function PlacesWorkspace(props: PlacesWorkspaceProps) {
   return (
@@ -134,8 +151,8 @@ function PlacesWorkspaceInner({
     childCount: number;
   } | null>(null);
   const compact = useMediaMatch(PLACE_COMPACT_MEDIA_QUERY);
-  // Written by patchPlace and removePlace too: each moves it ahead to the state it passes on.
   const latestStateRef = useLatest(state);
+  const changeState = useChangeAhead(latestStateRef, onChange);
 
   const places = useMemo(() => placesOnLevel(state.nodes, levelId), [state.nodes, levelId]);
   // The places standing on this level's opened-out maps: the level draws them, so the toolbar
@@ -240,16 +257,12 @@ function PlacesWorkspaceInner({
     [],
   );
   const patchPlace = useCallback(
-    (placeId: string, patch: Partial<FigureNode>) => {
-      const current = latestStateRef.current;
-      const next = {
+    (placeId: string, patch: Partial<FigureNode>) =>
+      changeState((current) => ({
         ...current,
         nodes: current.nodes.map((node) => (node.id === placeId ? { ...node, ...patch } : node)),
-      };
-      latestStateRef.current = next;
-      onChange(next);
-    },
-    [onChange],
+      })),
+    [changeState],
   );
   const setPlaceDisplay = useCallback(
     (place: FigureNode, display: "card" | "pin") => patchPlace(place.id, { placeDisplay: display }),
@@ -465,26 +478,14 @@ function PlacesWorkspaceInner({
     setMeasuring(false);
     setMeasureTargets([]);
   };
-  // From the latest state, not the render-time prop: two patches in one batch must both land.
   const patchSelected = (patch: Partial<FigureNode>) => {
-    if (!selected) return;
-    const current = latestStateRef.current;
-    const next = {
-      ...current,
-      nodes: current.nodes.map((node) => (node.id === selected.id ? { ...node, ...patch } : node)),
-    };
-    latestStateRef.current = next;
-    onChange(next);
+    if (selected) patchPlace(selected.id, patch);
   };
-  const patchScale = (patch: Partial<{ unitsPer100px: number; unitLabel: string }>) => {
-    const current = latestStateRef.current;
-    const next = {
+  const patchScale = (patch: Partial<{ unitsPer100px: number; unitLabel: string }>) =>
+    changeState((current) => ({
       ...current,
       mapScale: { unitsPer100px: 1, unitLabel: t("unitsDefault"), ...current.mapScale, ...patch },
-    };
-    latestStateRef.current = next;
-    onChange(next);
-  };
+    }));
   // The unit the stretch's length is typed in: whatever the target already reads in.
   const calibrationUnit = (target: { kind: "map"; id: string } | { kind: "level" }) => {
     const scale =
@@ -519,27 +520,7 @@ function PlacesWorkspaceInner({
   };
   const removePlace = () => {
     if (!deletePlace || blockDeletionWithContents(deletePlace)) return;
-    const current = latestStateRef.current;
-    const remainingNodes = current.nodes.filter((node) => node.id !== deletePlace.id);
-    const next = {
-      ...current,
-      nodes: remainingNodes,
-      edges: current.edges
-        .filter((edge) => edge.from !== deletePlace.id && edge.to !== deletePlace.id)
-        .map((edge) =>
-          edge.versions
-            ? {
-                ...edge,
-                versions: edge.versions.filter(
-                  (version) => version.from !== deletePlace.id && version.to !== deletePlace.id,
-                ),
-              }
-            : edge,
-        ),
-      presence: prunePresence(current.presence ?? [], remainingNodes, current.timeline ?? []),
-    };
-    latestStateRef.current = next;
-    onChange(next);
+    changeState((current) => withoutPlace(current, deletePlace.id));
     setSelectedId(null);
     setDeletePlace(null);
   };
