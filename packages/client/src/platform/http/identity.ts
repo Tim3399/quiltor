@@ -1,3 +1,4 @@
+import { isRecord } from "../../shared/isRecord";
 import {
   ApplicationGatewayError,
   type IdentityGateway,
@@ -5,12 +6,9 @@ import {
 } from "../application";
 import { requestJson } from "./request";
 
-function decodeLogoutResponse(value: unknown): IdentityLogoutResult {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new ApplicationGatewayError("Invalid logout response.", "invalid_response");
-  }
-  const record = value as Record<string, unknown>;
+function decodeLogoutResponse(record: unknown): IdentityLogoutResult {
   if (
+    !isRecord(record) ||
     record.ok !== true ||
     (record.logoutUrl !== undefined && typeof record.logoutUrl !== "string")
   ) {
