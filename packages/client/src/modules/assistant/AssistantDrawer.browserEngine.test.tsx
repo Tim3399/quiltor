@@ -14,6 +14,7 @@ const gpu = vi.hoisted(() => ({ present: false, held: null as Promise<void> | nu
 const model = vi.hoisted(() => ({
   missing: false,
   downloading: false,
+  removing: false,
   listeners: new Set<() => void>(),
 }));
 vi.mock("./engines/registry", () => ({
@@ -38,6 +39,13 @@ vi.mock("./engines/registry", () => ({
               },
               get: () => model.downloading,
             },
+            removing: {
+              subscribe: (listener: () => void) => {
+                model.listeners.add(listener);
+                return () => model.listeners.delete(listener);
+              },
+              get: () => model.removing,
+            },
           },
         }
       : {},
@@ -57,6 +65,7 @@ afterEach(() => {
   forgetGpuPage();
   model.missing = false;
   model.downloading = false;
+  model.removing = false;
   gpu.held = null;
   vi.unstubAllGlobals();
 });
@@ -367,6 +376,28 @@ describe("assistant without a usable model", () => {
       await screen.findByRole("group", { name: "Modell wird vorbereitet" }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("group", { name: "Nächster Schritt" })).toBeNull();
+  });
+
+  it("leaves a removal to its panel, and notes the step when it is over (F-676s5-3)", async () => {
+    renderDrawer({ stored: "webllm", webgpu: true });
+    const composer = await screen.findByPlaceholderText(COMPOSER);
+    await vi.waitFor(() => expect(composer).toBeEnabled());
+    composer.focus();
+    model.removing = true;
+    changeModel(true);
+    await act(() => new Promise((done) => setTimeout(done, 20)));
+    expect(veiled()).toEqual([true, true, true]);
+    const said = () => document.querySelector("p.sr-only[aria-live=polite]");
+    expect(said()).toHaveTextContent(/^$/);
+    expect(screen.queryByRole("group", { name: "Nächster Schritt" })).toBeNull();
+    expect(document.querySelector(".assistant-status")).not.toHaveFocus();
+    // The button that had the focus is gone by the end of the removal.
+    (document.activeElement as HTMLElement | null)?.blur();
+    model.removing = false;
+    changeModel(true);
+    const note = await nextStep();
+    expect(said()).toHaveTextContent("Nächster Schritt");
+    await vi.waitFor(() => expect(note).toHaveFocus());
   });
 
   it("leaves the focus where it is when the lock sets in later (F-N23s1-3)", async () => {

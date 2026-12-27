@@ -22,7 +22,11 @@ import { Lockable, LockProvider } from "./assistantLock";
 import { assistantState, STATE_LOCKS } from "./assistantState";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels, useEngineLabelsKnown } from "./engines/useEngineLabels";
-import { useEngineDownloading, useEngineUnready } from "./engines/useEngineWaiting";
+import {
+  useEngineDownloading,
+  useEngineRemoving,
+  useEngineUnready,
+} from "./engines/useEngineWaiting";
 import { gpuOccasion } from "./engines/webllm/gpuPage";
 import type { AssistantProposal } from "./model";
 import type { AssistantProposalApplyResult } from "./proposals";
@@ -82,6 +86,7 @@ export function AssistantDrawer({
   const serverAi = useUserCapabilities().serverAi ?? status?.premium !== false;
   const unready = useEngineUnready(engineChoice.slot);
   const downloading = useEngineDownloading(engineChoice.slot);
+  const removing = useEngineRemoving(engineChoice.slot);
   const instance = useInstanceCapabilities();
   // The one reading of what the assistant can do; the veil, the locks, the texts and the focus
   // follow it (D-824).
@@ -95,6 +100,7 @@ export function AssistantDrawer({
     serverAi,
     modelUnready: unready,
     downloading,
+    removing,
     installing: Boolean(installState?.running),
     operatorInstalls: instance ? instance.assistantInstall === false : null,
   });
@@ -125,21 +131,25 @@ export function AssistantDrawer({
   // Without anything that could answer yet, the area below the status is veiled and takes no
   // input; the status above says what to do next (T-288). A running job keeps everything.
   const locked = !sending && STATE_LOCKS[state].veil;
+  // A removal the author started is told by the engine's panel alone (F-676s5-3).
+  const noted = locked && state !== "removing";
   // Nothing moves the focus when the lock sets in or goes: the note above is announced (D-830).
   const nextStepRef = useRef<HTMLDivElement>(null);
   const nextStep = t(state === "working" ? "assistantPreparing" : "assistantNextStep");
 
   // Read before the commit: after it a disabled control may have lost the focus already.
-  const [lock, setLock] = useState({ locked: false, hadFocus: false });
-  if (lock.locked !== locked) {
+  // The button that began a removal goes with it, so what it knew holds until the note is there.
+  const [lock, setLock] = useState({ locked: false, noted: false, hadFocus: false });
+  if (lock.locked !== locked || lock.noted !== noted) {
     const at = document.activeElement;
-    setLock({ locked, hadFocus: !!at && at !== document.body });
+    const hadFocus = lock.locked && noted ? lock.hadFocus : !!at && at !== document.body;
+    setLock({ locked, noted, hadFocus });
   }
 
   // A control the lock disables, or a list it closes, leaves the focus nowhere; the note takes
   // it then, and only then. In a timeout: the browser drops the focus after the frame.
   useEffect(() => {
-    if (!lock.locked || !lock.hadFocus) return;
+    if (!lock.noted || !lock.hadFocus) return;
     const timer = window.setTimeout(() => {
       const at = document.activeElement;
       if (!at || at === document.body || at.matches(":disabled")) nextStepRef.current?.focus();
@@ -253,7 +263,7 @@ export function AssistantDrawer({
         // Always focusable: what loses that while it has the focus drops it to the page.
         tabIndex={-1}
         // Named only while everything below waits for it.
-        {...(locked ? { role: "group", "aria-label": nextStep } : {})}
+        {...(noted ? { role: "group", "aria-label": nextStep } : {})}
       >
         <AssistantStatusPanel
           status={status}
@@ -268,7 +278,7 @@ export function AssistantDrawer({
       </div>
       {/* Only the state is read out; the source count and the usage below it are not. */}
       <p className="sr-only" aria-live="polite">
-        {locked ? nextStep : ""}
+        {noted ? nextStep : ""}
       </p>
       <section
         className={locked ? "assistant-world-update material-veiled" : "assistant-world-update"}

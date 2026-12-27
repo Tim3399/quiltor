@@ -150,7 +150,8 @@ describe("removing the model (T-676)", () => {
       expect(store.getState()).toEqual({
         phase: "error",
         message: REMOVE_SILENT,
-        removal: true,
+        failed: "removal",
+        onDevice: true,
       });
 
       // Asked again it is a new removal, and a download that waits for it begins after the limit.
@@ -217,7 +218,11 @@ describe("removing the model (T-676)", () => {
     const remove = vi.fn(() => Promise.reject(new Error("Failed to fetch")));
     const { store } = storeOver({ remove });
     await store.remove();
-    expect(store.getState()).toEqual({ phase: "error", message: "Failed to fetch", removal: true });
+    expect(store.getState()).toEqual({
+      phase: "error",
+      message: "Failed to fetch",
+      failed: "removal",
+    });
   });
 
   it("does not let an old answer of the cache end a download's phase (F-676s3-3)", async () => {
@@ -412,15 +417,44 @@ describe("lacksModel (T-288)", () => {
   });
 
   it.each([
-    ["still there", true, { phase: "error", message: "busy", removal: true, onDevice: true }],
-    ["gone all the same", false, { phase: "absent" }],
-  ] as const)("knows after a failed removal that the model is %s", async (_, there, state) => {
-    const remove = async () => Promise.reject(new Error("busy"));
-    const store = createModelStore({ ...runtime(there), remove }, undefined);
-    await store.remove();
-    await store.refresh();
-    expect(store.getState()).toEqual(state);
-  });
+    ["still there, so it can be asked", true, { onDevice: true }],
+    ["not whole, and does not call it gone", false, {}],
+  ] as const)(
+    "knows by itself after a failed removal that the model is %s (F-676s5-1, -2)",
+    async (_, there, here) => {
+      const remove = async () => Promise.reject(new Error("busy"));
+      const store = createModelStore({ ...runtime(there), remove }, undefined);
+      await store.remove();
+      await settle();
+      const state = { phase: "error", message: "busy", failed: "removal", ...here };
+      expect(store.getState()).toEqual(state);
+      expect(lacksModel(store.getState())).toBe(!there);
+      // The next focus of the window changes nothing about it.
+      await store.refresh();
+      expect(store.getState()).toEqual(state);
+    },
+  );
+
+  it.each([
+    ["cached", true],
+    ["absent", false],
+  ] as const)(
+    "says %s once a question that failed is answered (F-676s5-4)",
+    async (phase, there) => {
+      let fails = true;
+      const isCached = async () => (fails ? Promise.reject(new Error("offline")) : there);
+      const store = createModelStore({ ...runtime(true), isCached }, undefined);
+      await store.refresh();
+      expect(store.getState()).toEqual({ phase: "error", message: "offline", failed: "question" });
+      fails = false;
+      await store.refresh();
+      expect(store.getState().phase).toBe(phase);
+      // From here on a question that fails takes nothing back.
+      fails = true;
+      await store.refresh();
+      expect(store.getState().phase).toBe(phase);
+    },
+  );
 
   it("is so again once a model that failed to load is gone", async () => {
     let there = true;

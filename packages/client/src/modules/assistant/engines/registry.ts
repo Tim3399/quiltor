@@ -20,6 +20,8 @@ export type ClientEngineSlot = {
   unready?: { subscribe(listener: () => void): () => void; get(): boolean };
   /** True while the model is being fetched. */
   downloading?: { subscribe(listener: () => void): () => void; get(): boolean };
+  /** True while the author's removal of the model runs; the engine's panel says so. */
+  removing?: { subscribe(listener: () => void): () => void; get(): boolean };
 };
 
 export type ClientEngineSlots = Partial<Record<ClientEngineKind, ClientEngineSlot>>;
