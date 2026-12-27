@@ -136,11 +136,20 @@ test("the lookup panel copies a word with its line breaks", async ({ page }) => 
     .click();
   await page.getByRole("textbox", { name: "Suchbegriff" }).press("Enter");
   const button = page.getByRole("button", { name: "„Haus“ kopieren" });
+  // A selection of hers in the chapter, made backwards, while the button has the focus: setting
+  // it again after the copy pulls the focus into the editor unless the gateway takes it back.
+  await editor.evaluate((element) => {
+    const text = document.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode() as Text;
+    document.getSelection()?.setBaseAndExtent(text, 10, text, 4);
+  });
   await button.focus();
+  const before = await pageSelection(page);
+  expect(before?.text).toBe(SENTENCE.slice(4, 10));
 
   await page.keyboard.press("Enter");
 
   await expect(button).toBeFocused();
+  expect(await pageSelection(page)).toEqual(before);
   await expect(page.getByText("Kopieren war nicht möglich.")).toBeHidden();
   expect(await pasted(page)).toBe(word);
 });

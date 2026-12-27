@@ -485,9 +485,8 @@ export function useWritingAssistance({
     retryStatus,
     grammarIssues,
     // One set of marks at a time, that of the open section: a mark is never both. Style marks
-    // whole sentences, so they go with the writing aid.
-    markedIssues:
-      activeMode !== "style" ? grammarIssues : writingAidShown ? style.issues : NO_ISSUES,
+    // whole sentences, so they go with the writing aid, and the grammar marks stand again.
+    markedIssues: activeMode === "style" && writingAidShown ? style.issues : grammarIssues,
     style,
     grammarChecked: foundHere !== null,
     selectedIssue,
