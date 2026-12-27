@@ -85,6 +85,71 @@ NOT_FOR_COMPOSE = {
 }
 
 
+# Read in the code, but nothing an operator sets.
+NOT_FOR_OPERATORS = {
+    # Development and tests.
+    "QUILTOR_AI_DEBUG",
+    "QUILTOR_OIDC_ALLOW_INSECURE_LOOPBACK",
+    "QUILTOR_BACKUP_OIDC_ALLOW_INSECURE_LOOPBACK",
+    "QUILTOR_TEST_HOOKS",
+    # The user's own machine.
+    "QUILTOR_AI_RUNTIME",
+    "QUILTOR_BACKUP_TOKEN",
+    "QUILTOR_CREDENTIAL_BACKEND",
+    # Set by the build, a host or for a process of its own.
+    "QUILTOR_BUILD_PROFILE",
+    "QUILTOR_RENDER_DEADLINE_MS",
+    "QUILTOR_RENDER_URL",
+    "QUILTOR_RUNTIME_HOST",
+    "QUILTOR_SIDECAR_KEY",
+}
+# Commented out in the compose file on purpose; the comment there says when to uncomment them.
+COMMENTED_OUT = {"QUILTOR_AI_URL", "QUILTOR_AI_MODEL_NAME"}
+# A published port, a build argument, the default of another variable: no key of a service.
+USED_ELSEWHERE = {
+    "QUILTOR_PORT",
+    "QUILTOR_BACKUP_PORT",
+    "QUILTOR_VERSION",
+    "QUILTOR_BACKUP_CLIENT_ID",
+}
+
+
+def variables_in_the_code() -> set[str]:
+    names: set[str] = set()
+    for folder in ("src", "services", "apps"):
+        for path in (REPO_ROOT / folder).rglob("*.py"):
+            names.update(
+                re.findall(
+                    r"[\"'](QUILTOR_[A-Z0-9_]*[A-Z0-9])[\"']", path.read_text(encoding="utf-8")
+                )
+            )
+    return names
+
+
+def listed_in_env_example() -> set[str]:
+    text = ENV_EXAMPLE.read_text(encoding="utf-8")
+    return set(re.findall(r"^(?:# )?(QUILTOR_\w+)=", text, re.M))
+
+
+def not_handed_on(names: set[str]) -> list[str]:
+    """Those of `names` the service that reads them does not get under their own name."""
+    text = COMPOSE.read_text(encoding="utf-8")
+    active = re.sub(r"^\s*#.*$", "", text, flags=re.M)
+    services = {service: environment(service) for service in ("quiltor", "backup")}
+    missing = []
+    for name in sorted(names):
+        if name in COMMENTED_OUT:
+            found = f"\n      # {name}: ${{{name}}}\n" in service_block("quiltor")
+        elif name in USED_ELSEWHERE:
+            found = f"${{{name}:-" in active
+        else:
+            service = "backup" if name.startswith("QUILTOR_BACKUP_") else "quiltor"
+            found = re.match(rf"\$\{{{name}\b", services[service].get(name, "")) is not None
+        if not found:
+            missing.append(name)
+    return missing
+
+
 def documented_variables() -> set[str]:
     names: set[str] = set()
     for path in OPERATOR_DOCS:
@@ -147,28 +212,21 @@ class DocumentedVariables(unittest.TestCase):
     """T-285 (F-268-27, F-269-16): what the operator docs name can be set in .env."""
 
     def test_compose_hands_each_documented_variable_on(self):
-        text = COMPOSE.read_text(encoding="utf-8")
-        # Two lines are commented out on purpose; their comment says when to uncomment them.
-        handed_on = set(re.findall(r"^      (?:# )?QUILTOR_\w+: .*?\$\{(QUILTOR_\w+)", text, re.M))
-        # A port, a build argument, or the default of another variable.
-        handed_on |= set(re.findall(r"\$\{(QUILTOR_(?:\w*PORT|VERSION|BACKUP_CLIENT_ID))\b", text))
-        missing = documented_variables() - NOT_FOR_COMPOSE - handed_on
-        self.assertEqual(sorted(missing), [], "documented, but docker-compose.yml drops them")
+        missing = not_handed_on(documented_variables() - NOT_FOR_COMPOSE)
+        self.assertEqual(missing, [], "documented, but the container does not get them")
 
     def test_env_example_names_each_documented_variable(self):
-        listed = set(
-            re.findall(r"^(?:# )?(QUILTOR_\w+)=", ENV_EXAMPLE.read_text(encoding="utf-8"), re.M)
-        )
-        missing = documented_variables() - NOT_FOR_COMPOSE - listed
+        missing = documented_variables() - NOT_FOR_COMPOSE - listed_in_env_example()
         self.assertEqual(sorted(missing), [], "documented, but not in .env.example")
 
     def test_compose_hands_on_each_variable_of_env_example(self):
-        compose = COMPOSE.read_text(encoding="utf-8")
-        listed = re.findall(
-            r"^(?:# )?(QUILTOR_\w+)=", ENV_EXAMPLE.read_text(encoding="utf-8"), re.M
-        )
-        missing = [name for name in listed if f"${{{name}" not in compose]
-        self.assertEqual(missing, [], "in .env.example, but without effect in compose")
+        missing = not_handed_on(listed_in_env_example())
+        self.assertEqual(missing, [], "in .env.example, but the container does not get them")
+
+    def test_each_variable_the_code_reads_is_documented_or_left_out_on_purpose(self):
+        missing = variables_in_the_code() - NOT_FOR_OPERATORS - documented_variables()
+        self.assertEqual(sorted(missing), [], "read in the code, but in no operator document")
+        self.assertEqual(sorted(NOT_FOR_OPERATORS - variables_in_the_code()), [])
 
     def test_the_exceptions_are_still_documented(self):
         self.assertEqual(sorted(NOT_FOR_COMPOSE - documented_variables()), [])

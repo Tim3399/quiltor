@@ -165,19 +165,20 @@ Optional kann zusätzlich eine Realm-Rolle verwendet werden, um den Scope nur au
 
 ### Backup-Server-Variablen
 
-| Variable                                        | Zweck                                                                                      |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `QUILTOR_BACKUP_OIDC_ISSUER`                    | Realm-Issuer                                                                               |
-| `QUILTOR_BACKUP_OIDC_CLIENT_ID`                 | Client-ID des Backup-Servers                                                               |
-| `QUILTOR_BACKUP_OIDC_CLIENT_SECRET`             | Client-Secret für Introspection                                                            |
-| `QUILTOR_BACKUP_PUBLIC_URL`                     | Öffentliche URL des Backup-Endpunkts                                                       |
-| `QUILTOR_BACKUP_OIDC_SCOPE`                     | Benötigter Scope; Standard `quiltor.backup`                                                |
-| `QUILTOR_BACKUP_OIDC_ALLOWED_CLIENTS`           | Clients, deren Token schreiben dürfen, durch Kommas getrennt; Standard `quiltor-desktop`   |
-| `QUILTOR_BACKUP_DEFAULT_LIMIT_BYTES`            | Speicher je Konto, wenn das Realm keinen vorgibt, in Byte oder `unlimited`; Standard 1 GiB |
-| `QUILTOR_BACKUP_HEADER_DEADLINE_SECONDS`        | Frist für den Anfragekopf; Standard `20`                                                   |
-| `QUILTOR_BACKUP_BODY_BASE_DEADLINE_SECONDS`     | Grundfrist für den Anfragekörper; Standard `30`                                            |
-| `QUILTOR_BACKUP_BODY_MIN_RATE_BYTES_PER_SECOND` | Mindestrate, mit der die Frist mit der Länge wächst; Standard `65536` (64 KiB/s)           |
-| `QUILTOR_BACKUP_MAX_CONCURRENT_UPLOADS`         | Gleichzeitige Uploads je Konto; Standard `4`                                               |
+| Variable                                        | Zweck                                                                                         |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `QUILTOR_BACKUP_OIDC_ISSUER`                    | Realm-Issuer                                                                                  |
+| `QUILTOR_BACKUP_OIDC_CLIENT_ID`                 | Client-ID des Backup-Servers                                                                  |
+| `QUILTOR_BACKUP_OIDC_CLIENT_SECRET`             | Client-Secret für Introspection                                                               |
+| `QUILTOR_BACKUP_OIDC_TRUSTED_ORIGINS`           | Weitere Origins, durch Kommas getrennt, auf die das Discovery-Dokument des Realms zeigen darf |
+| `QUILTOR_BACKUP_PUBLIC_URL`                     | Öffentliche URL des Backup-Endpunkts                                                          |
+| `QUILTOR_BACKUP_OIDC_SCOPE`                     | Benötigter Scope; Standard `quiltor.backup`                                                   |
+| `QUILTOR_BACKUP_OIDC_ALLOWED_CLIENTS`           | Clients, deren Token schreiben dürfen, durch Kommas getrennt; Standard `quiltor-desktop`      |
+| `QUILTOR_BACKUP_DEFAULT_LIMIT_BYTES`            | Speicher je Konto, wenn das Realm keinen vorgibt, in Byte oder `unlimited`; Standard 1 GiB    |
+| `QUILTOR_BACKUP_HEADER_DEADLINE_SECONDS`        | Frist für den Anfragekopf; Standard `20`                                                      |
+| `QUILTOR_BACKUP_BODY_BASE_DEADLINE_SECONDS`     | Grundfrist für den Anfragekörper; Standard `30`                                               |
+| `QUILTOR_BACKUP_BODY_MIN_RATE_BYTES_PER_SECOND` | Mindestrate, mit der die Frist mit der Länge wächst; Standard `65536` (64 KiB/s)              |
+| `QUILTOR_BACKUP_MAX_CONCURRENT_UPLOADS`         | Gleichzeitige Uploads je Konto; Standard `4`                                                  |
 
 **Das Paar `QUILTOR_BACKUP_CLIENT_ID` und `QUILTOR_BACKUP_OIDC_ALLOWED_CLIENTS`.** Ab 3.26
 nimmt der Backup-Server nur Token der Clients aus `QUILTOR_BACKUP_OIDC_ALLOWED_CLIENTS` an.

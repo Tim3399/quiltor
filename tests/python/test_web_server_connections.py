@@ -1262,7 +1262,8 @@ class StopSignalHoldTests(unittest.TestCase):
             return SimpleNamespace(observability=SimpleNamespace(logger=None))
 
         with (
-            patch.dict(os.environ),
+            # Not the shell's: the start would warn about a sandbox that is off (T-285).
+            patch.dict(os.environ, {"QUILTOR_PDF_SANDBOX": ""}),
             patch.object(server, "build_web_application", build),
             patch.object(server, "run", lambda **_: held.append(start_stop.asked())),
         ):

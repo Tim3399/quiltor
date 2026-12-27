@@ -232,7 +232,7 @@ def main() -> None:
         os.environ.setdefault("QUILTOR_LOG_FILE", str(app_dirs.logs / "quiltor-server.log"))
 
     from quiltor.hosts.web import server
-    from quiltor.infrastructure.pdf import desktop_renderer
+    from quiltor.infrastructure.pdf import desktop_renderer, warn_if_sandbox_disabled
 
     # An installed Chrome/Edge where the edition permits launching one, and
     # WKWebView's own print operation in a sandboxed Mac App Store build.
@@ -242,6 +242,7 @@ def main() -> None:
             render_pdf=desktop_renderer(), app_directories=app_dirs
         ),
     )
+    warn_if_sandbox_disabled(web_application.observability.logger)
 
     import webview  # pyright: ignore[reportMissingImports] -- desktop extra
 

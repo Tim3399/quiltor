@@ -10,7 +10,7 @@ from importlib.abc import Loader
 from importlib.machinery import ModuleSpec
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import _isolation  # noqa: F401
 
@@ -34,8 +34,27 @@ class PystrayWithoutAppIndicator(Loader):
         raise ValueError("Namespace AyatanaAppIndicator3 not available")
 
 
-class DesktopWithoutTrayTests(unittest.TestCase):
+class DesktopStartTests(unittest.TestCase):
     def test_the_app_starts_its_window_without_a_tray_icon(self):
+        application, webview, pystray = self.start_the_app()
+        self.assertEqual(pystray.asked, 1, "the tray never asked for pystray")
+        webview.start.assert_called_once()
+        application.close.assert_called_once_with()
+
+    def test_a_pdf_sandbox_that_is_off_is_warned_about_at_the_start(self):
+        """T-285: with QUILTOR_PDF_RENDERER=system_browser the switch works here too."""
+        for value, expected in (("off", [call("warning", "pdf.sandbox_disabled")]), ("", [])):
+            with (
+                self.subTest(value=value),
+                patch.dict(
+                    os.environ,
+                    {"QUILTOR_PDF_RENDERER": "system_browser", "QUILTOR_PDF_SANDBOX": value},
+                ),
+            ):
+                application, _webview, _pystray = self.start_the_app()
+                self.assertEqual(application.observability.logger.event.mock_calls, expected)
+
+    def start_the_app(self) -> tuple[MagicMock, MagicMock, PystrayWithoutAppIndicator]:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -57,9 +76,7 @@ class DesktopWithoutTrayTests(unittest.TestCase):
         ):
             sys.modules.pop("pystray", None)
             desktop_app.main()
-        self.assertEqual(pystray.asked, 1, "the tray never asked for pystray")
-        webview.start.assert_called_once()
-        application.close.assert_called_once_with()
+        return application, webview, pystray
 
 
 if __name__ == "__main__":

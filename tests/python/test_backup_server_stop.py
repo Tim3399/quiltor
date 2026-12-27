@@ -222,74 +222,55 @@ class StoppedServerTests(unittest.TestCase):
         self.assertEqual([path.read_bytes() == payload for path in stored], [True])
 
 
-class SignalInTheAcceptPathTests(unittest.TestCase):
+class StopSignalTests(unittest.TestCase):
+    """The handler only sets a flag, so where the signal arrives makes no difference."""
+
     def setUp(self) -> None:
         self.server = load_module_from_path("quiltor_backup_signals", REFERENCE_SERVER)
-
-    def accept_with_signal(self, httpd, number: int, opcode: int) -> bool:
-        """Accept one request and raise `number` before that opcode; False if there is none."""
-        client = socket.create_connection(httpd.server_address, timeout=10)
-        self.addCleanup(client.close)
-        seen = 0
-        raised = handler_raised = ended = False
-
-        def trace(frame, event, _argument):
-            nonlocal seen, raised, handler_raised
-            frame.f_trace_opcodes = True
-            if event == "opcode" and not raised:
-                if seen == opcode:
-                    raised = True
-                    try:
-                        signal.raise_signal(number)
-                    except KeyboardInterrupt:
-                        handler_raised = True
-                seen += 1
-            return trace
-
-        httpd.stop.asked = False
-        try:
-            # CPython 3.12 sends opcode events only if a frame asked for them already.
-            sys._getframe().f_trace_opcodes = True
-            sys.settrace(trace)
-            try:
-                httpd._handle_request_noblock()
-            finally:
-                sys.settrace(None)
-            httpd.service_actions()
-        except KeyboardInterrupt:
-            ended = True
-        client.close()
-        self.assertFalse(handler_raised, f"the handler raised before opcode {opcode}")
-        self.assertEqual(ended, raised, f"the signal before opcode {opcode} was lost")
-        return raised
-
-    def test_a_stop_signal_before_any_opcode_of_an_accept_ends_the_server(self):
-        """The weak reference callback that forgets a finished thread included (F-609s1-1)."""
-        start = threading.Thread.start
-
-        def start_and_finish(thread: threading.Thread) -> None:
-            start(thread)
-            thread.join(timeout=10)
-
-        unhandled: list[int] = []
+        self.unhandled: list[int] = []
         for number in STOP_SIGNALS:
             # Below the server's handler; the default action of SIGTERM would end the run.
-            previous = signal.signal(number, lambda received, _frame: unhandled.append(received))
-            try:
+            previous = signal.signal(number, lambda received, _: self.unhandled.append(received))
+            self.addCleanup(signal.signal, number, previous)
+
+    def test_a_stop_signal_while_a_request_is_accepted_ends_the_server_after_it(self):
+        start = threading.Thread.start
+        for number in STOP_SIGNALS:
+            with (
+                self.subTest(signal=number.name),
+                self.server.Server(("127.0.0.1", 0), ProbeHandler) as httpd,
+                self.server._stop_on_signals() as stop,
+            ):
+                httpd.stop = stop
+                started: list[threading.Thread] = []
+
+                def start_and_signal(thread, started=started, number=number) -> None:
+                    signal.raise_signal(number)
+                    start(thread)
+                    started.append(thread)
+
+                httpd.service_actions()
                 with (
-                    self.subTest(signal=number.name),
-                    self.server.Server(("127.0.0.1", 0), ProbeHandler) as httpd,
-                    patch.object(threading.Thread, "start", start_and_finish),
-                    self.server._stop_on_signals() as stop,
+                    socket.create_connection(httpd.server_address, timeout=10),
+                    patch.object(threading.Thread, "start", start_and_signal),
                 ):
-                    httpd.stop = stop
-                    opcode = 0
-                    while self.accept_with_signal(httpd, number, opcode):
-                        opcode += 1
-                    self.assertGreater(opcode, 100, "the accept path was not traced")
-            finally:
-                signal.signal(number, previous)
-        self.assertEqual(unhandled, [], "the server installed no handler for the signal")
+                    # An exception here would leave the accept half done (F-609s1-1).
+                    httpd._handle_request_noblock()
+                self.assertEqual(len(started), 1, "the request was dropped")
+                with self.assertRaises(KeyboardInterrupt):
+                    httpd.service_actions()
+        self.assertEqual(self.unhandled, [], "the server installed no handler for the signal")
+
+    def test_an_ignored_interrupt_stays_ignored(self):
+        """A shell starts a background job with SIGINT ignored."""
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        with self.server._stop_on_signals() as stop:
+            self.assertEqual(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
+            signal.raise_signal(signal.SIGINT)
+            self.assertFalse(stop.asked)
+            signal.raise_signal(signal.SIGTERM)
+            self.assertTrue(stop.asked)
+        self.assertEqual(signal.getsignal(signal.SIGINT), signal.SIG_IGN)
 
 
 if __name__ == "__main__":

@@ -57,6 +57,61 @@ def _render(stderr: str, returncode: int = 1):
         rendered(URL)
 
 
+def _playwright(launch):
+    """An installed `playwright` whose browsers start through `launch`."""
+    api = ModuleType("playwright.sync_api")
+    started = nullcontext(SimpleNamespace(chromium=SimpleNamespace(launch=launch)))
+    vars(api)["sync_playwright"] = lambda: started
+    return patch.dict(sys.modules, {"playwright": ModuleType("playwright"), api.__name__: api})
+
+
+class InstalledBrowserTests(unittest.TestCase):
+    """`quiltor run` with an installed Chrome or Edge (T-285)."""
+
+    NOT_FOUND = "BrowserType.launch: Chromium distribution '{}' is not found at /opt/{}"
+
+    def category(self, launch) -> str:
+        with _playwright(launch), self.assertRaises(PdfRendererError) as caught:
+            system_browser.render(URL)
+        self.assertNotIn(TOKEN, repr(caught.exception))
+        self.assertIsNone(caught.exception.__cause__)
+        self.category_code = caught.exception.code
+        return caught.exception.category
+
+    def test_a_browser_that_cannot_start_its_sandbox_is_not_reported_as_missing(self):
+        for text in (
+            "[FATAL:zygote_host_impl_linux.cc(127)] No usable sandbox!",
+            "Running as root without --no-sandbox is not supported.",
+        ):
+            for broken in system_browser.CHANNELS:
+                with self.subTest(text=text, broken=broken):
+
+                    def launch(*, channel, broken=broken, text=text, **_options):
+                        if channel == broken:
+                            raise RuntimeError(f"BrowserType.launch: {text}")
+                        raise RuntimeError(self.NOT_FOUND.format(channel, channel))
+
+                    self.assertEqual(self.category(launch), "sandbox_unavailable")
+                    self.assertEqual(self.category_code, "pdf.sandbox_unavailable")
+
+    def test_no_installed_browser_is_a_named_failure(self):
+        def launch(*, channel, **_options):
+            raise RuntimeError(self.NOT_FOUND.format(channel, channel))
+
+        self.assertEqual(self.category(launch), "browser_launch_failed")
+
+    def test_a_page_that_fails_is_a_named_failure_without_its_text(self):
+        def goto(_url, **_options):
+            raise RuntimeError(f"Page.goto: net::ERR_CONNECTION_REFUSED at {URL}")
+
+        closed: list[bool] = []
+        browser = SimpleNamespace(
+            new_page=lambda: SimpleNamespace(goto=goto), close=lambda: closed.append(True)
+        )
+        self.assertEqual(self.category(lambda **_options: browser), "page_error")
+        self.assertEqual(closed, [True])
+
+
 class CategoryTests(unittest.TestCase):
     def test_every_category_is_read_from_typical_stderr(self):
         for category, stderr in STDERR_BY_CATEGORY.items():
@@ -232,17 +287,12 @@ class SandboxSwitchTests(unittest.TestCase):
                     seen.append(options)
                     raise RuntimeError("the launch options are what matters")
 
-                chromium = SimpleNamespace(launch=launch)
-                playwright = ModuleType("playwright.sync_api")
-                started = nullcontext(SimpleNamespace(chromium=chromium))
-                vars(playwright)["sync_playwright"] = lambda started=started: started
-                modules = {"playwright": ModuleType("playwright"), playwright.__name__: playwright}
                 with (
-                    patch.dict(sys.modules, modules),
+                    _playwright(launch),
                     patch.dict(os.environ, {"QUILTOR_PDF_SANDBOX": value}),
-                    self.assertRaises(RuntimeError),
+                    self.assertRaises(PdfRendererError),
                 ):
-                    system_browser.render("http://127.0.0.1:8843/")
+                    system_browser.render(URL)
                 self.assertEqual([o["chromium_sandbox"] for o in launched], [expected] * 2)
 
 

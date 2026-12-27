@@ -272,18 +272,20 @@ Realm, roles and session:
 
 Environment variables:
 
-| Variable                          | Purpose                                                    |
-| --------------------------------- | ---------------------------------------------------------- |
-| `QUILTOR_OIDC_ISSUER`             | Realm issuer, e.g. `https://kc.example.com/realms/quiltor` |
-| `QUILTOR_OIDC_CLIENT_ID`          | Client ID                                                  |
-| `QUILTOR_OIDC_CLIENT_SECRET`      | Client secret                                              |
-| `QUILTOR_PUBLIC_URL`              | Public Quiltor URL                                         |
-| `QUILTOR_COOKIE_SECURE`           | `auto` / `0` / `1`                                         |
-| `QUILTOR_HOST`                    | Bind address                                               |
-| `QUILTOR_MASTER_TOKEN`            | Only relevant without OIDC                                 |
-| `QUILTOR_DATA_DIR`                | Data directory inside the container                        |
-| `QUILTOR_PREMIUM_ROLE`            | Role for the AI assistant; default `premium`               |
-| `QUILTOR_ASSISTANT_MAX_OPEN_JOBS` | Open assistant jobs per account (1–100); default `3`       |
+| Variable                                | Purpose                                                                                                                |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `QUILTOR_OIDC_ISSUER`                   | Realm issuer, e.g. `https://kc.example.com/realms/quiltor`                                                             |
+| `QUILTOR_OIDC_CLIENT_ID`                | Client ID                                                                                                              |
+| `QUILTOR_OIDC_CLIENT_SECRET`            | Client secret                                                                                                          |
+| `QUILTOR_OIDC_TRUSTED_ENDPOINT_ORIGINS` | Further origins, comma-separated, the discovery document of the realm may point to; without it only that of the issuer |
+| `QUILTOR_PUBLIC_URL`                    | Public Quiltor URL                                                                                                     |
+| `QUILTOR_COOKIE_SECURE`                 | `auto` / `0` / `1`                                                                                                     |
+| `QUILTOR_HOST`                          | Bind address                                                                                                           |
+| `QUILTOR_MASTER_TOKEN`                  | Only relevant without OIDC                                                                                             |
+| `QUILTOR_DATA_DIR`                      | Data directory inside the container                                                                                    |
+| `QUILTOR_PREMIUM_ROLE`                  | Role for the AI assistant; default `premium`                                                                           |
+| `QUILTOR_ASSISTANT_MAX_OPEN_JOBS`       | Open assistant jobs per account (1–100); default `3`                                                                   |
+| `QUILTOR_AI_TIMEOUT`                    | Seconds one request to the AI may take, at least 30; default `600`                                                     |
 
 ### Usage limits of the server engine (from 3.27)
 

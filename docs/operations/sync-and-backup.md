@@ -166,6 +166,7 @@ A realm role may additionally be used to make the scope available only to select
 | `QUILTOR_BACKUP_OIDC_ISSUER`                    | Realm issuer                                                                                |
 | `QUILTOR_BACKUP_OIDC_CLIENT_ID`                 | Backup-server client ID                                                                     |
 | `QUILTOR_BACKUP_OIDC_CLIENT_SECRET`             | Client secret used for introspection                                                        |
+| `QUILTOR_BACKUP_OIDC_TRUSTED_ORIGINS`           | Further origins, comma-separated, the discovery document of the realm may point to          |
 | `QUILTOR_BACKUP_PUBLIC_URL`                     | Public backup endpoint URL                                                                  |
 | `QUILTOR_BACKUP_OIDC_SCOPE`                     | Required scope; defaults to `quiltor.backup`                                                |
 | `QUILTOR_BACKUP_OIDC_ALLOWED_CLIENTS`           | Clients whose tokens may write, comma-separated; defaults to `quiltor-desktop`              |
