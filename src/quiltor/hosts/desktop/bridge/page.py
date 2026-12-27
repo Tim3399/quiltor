@@ -62,6 +62,7 @@ def create_bridged_window(
     window = create_window(*args, js_api=SealedApi(), **kwargs)
     bridge.attach(window)
     window.expose(*page_functions(bridge))
-    if bridge.origin is not None:
-        open_port(window, bridge, bridge.origin)
+    origin = bridge.origin()
+    if origin is not None:
+        open_port(window, bridge, origin)
     return window

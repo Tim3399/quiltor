@@ -151,7 +151,7 @@ class NativeBridge:
         self._capabilities = capabilities
         self._directory = Path(directory) if directory is not None else default_directory()
 
-    @property
+    @_internal
     def origin(self) -> str | None:
         """The origin of the app's own pages, if the host named one."""
         return self._origin
