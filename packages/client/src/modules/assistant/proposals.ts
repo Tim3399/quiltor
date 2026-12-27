@@ -79,15 +79,7 @@ export function applyAssistantProposalsWithResult(
       const { into, element } = proposal;
       references.set(proposal.tempId, into.id);
       next.nodes = next.nodes.map((node) =>
-        node.id === into.id
-          ? {
-              ...node,
-              label: filled(node.label, element.label, into.read.label, 160),
-              sub: filled(node.sub, element.sub, into.read.sub, 1000),
-              profile: filledProfile(node, element.profile),
-              aliases: filledAliases(node.aliases, element.aliases),
-            }
-          : node,
+        node.id === into.id ? mergeElement(node, element, proposal.replace).after : node,
       );
     } else if (proposal.kind === "create_element") {
       const id = proposalId(proposal.tempId, "n");
@@ -96,60 +88,23 @@ export function applyAssistantProposalsWithResult(
         appliedIndices.push(index);
         continue;
       }
-      const nodeIndex = next.nodes.length;
-      const element = proposal.element;
       const node: FigureNode = {
         id,
-        ...gridPosition(nodeIndex),
-        type: elementType(element.type),
-        name: cut(element.name || t("defaultElementName"), 160),
-        label: cut(element.label || "", 160),
-        sub: cut(element.sub || "", 1000),
-        profile: sanitizeProfile(element.profile, id),
-        aliases: sanitizeAliases(element.aliases),
+        ...gridPosition(next.nodes.length),
+        ...newElement(proposal.element, id, t("defaultElementName")),
       };
       next.nodes.push(node);
     } else if (proposal.kind === "update_element") {
       const id = resolve(proposal.elementId);
       next.nodes = next.nodes.map((node) =>
-        node.id === id
-          ? {
-              ...node,
-              ...(typeof proposal.patch.name === "string"
-                ? { name: cut(proposal.patch.name, 160) }
-                : {}),
-              ...(typeof proposal.patch.label === "string"
-                ? { label: cut(proposal.patch.label, 160) }
-                : {}),
-              ...(typeof proposal.patch.sub === "string"
-                ? { sub: cut(proposal.patch.sub, 1000) }
-                : {}),
-              ...(proposal.patch.profile
-                ? {
-                    profile: applyProfilePatch(node.profile, proposal.patch.profile, node.id),
-                  }
-                : {}),
-              ...(proposal.patch.aliases
-                ? { aliases: sanitizeAliases(proposal.patch.aliases) }
-                : {}),
-            }
-          : node,
+        node.id === id ? mergeElement(node, proposal.patch, proposal.replace).after : node,
       );
     } else if (proposal.kind === "create_timeline_moment" && proposal.into) {
       const { into, moment } = proposal;
       references.set(proposal.tempId, into.id);
-      next.timeline = next.timeline.map((item) => {
-        if (item.id !== into.id) return item;
-        const date = filled(item.date, moment.date, into.read.date, 20);
-        const note = filled(item.note, moment.note, into.read.note, 1000);
-        const after = { ...item, ...(date ? { date } : {}), ...(note ? { note } : {}) };
-        // References and marks are positions in the note: they do not hold in another text.
-        if (note && note !== item.note) {
-          delete after.noteReferences;
-          delete after.noteMarks;
-        }
-        return after;
-      });
+      next.timeline = next.timeline.map((item) =>
+        item.id === into.id ? mergeMoment(item, moment, proposal.replace).after : item,
+      );
     } else if (proposal.kind === "create_timeline_moment") {
       const id = proposalId(proposal.tempId, "t");
       references.set(proposal.tempId, id);
@@ -157,12 +112,7 @@ export function applyAssistantProposalsWithResult(
         appliedIndices.push(index);
         continue;
       }
-      const moment: TimelineMoment = {
-        id,
-        title: cut(proposal.moment.title || t("newMoment"), 160),
-      };
-      if (proposal.moment.date) moment.date = cut(proposal.moment.date, 20);
-      if (proposal.moment.note) moment.note = cut(proposal.moment.note, 1000);
+      const moment = { id, ...newMoment(proposal.moment, t("newMoment")) };
       next.timeline = insertTimelineMoment(next.timeline, moment, next.timeline.length);
     } else if (proposal.kind === "create_relationship") {
       const from = resolve(proposal.relationship.from),
@@ -196,15 +146,13 @@ export function applyAssistantProposalsWithResult(
         momentId = resolve(proposal.momentId, "t");
       next.edges = next.edges.map((edge) => {
         if (edge.id !== relationshipId) return edge;
-        const current = relationshipStateAtMoment(edge, next.timeline || [], momentId);
-        const appearance = applyRelationshipAppearance(current.appearance, proposal.patch);
-        const version = {
+        const version = mergeVersion(
+          edge,
+          next.timeline || [],
           momentId,
-          label: proposal.patch.label ?? current.label,
-          active: proposal.patch.active ?? current.active,
-          directed: proposal.patch.directed ?? current.directed,
-          ...appearance,
-        };
+          proposal.patch,
+          proposal.replace,
+        ).after;
         return {
           ...edge,
           versions: [
@@ -310,37 +258,6 @@ export function isSame(left: Named, right: Named): boolean {
   return (left.id !== undefined && left.id === right.id) || (!!left.key && left.key === right.key);
 }
 
-/** A value after a proposal was added to it. What is there stays whole; only an empty place takes
- * what the AI wrote, up to `limit`. What the author wrote into the proposal, so what differs from
- * `read`, goes in as it is. */
-function filled(
-  current: string | undefined,
-  proposed: string | undefined,
-  read: string | undefined,
-  limit: number,
-): string {
-  if (proposed && proposed !== read) return proposed;
-  return current || cut(proposed || "", limit);
-}
-
-function filledProfile(node: FigureNode, proposed: Profile | undefined): FigureNode["profile"] {
-  const patch = sanitizeProfilePatch(proposed, node.id);
-  const current = normalizeProfile(node.profile || {}, node.id);
-  const fields = [...(current.fields || [])];
-  const named = ({ id, key }: ProfileField) => ({ id, key: nameKey(key) });
-  for (const field of patch.fields || []) {
-    const at = fields.findIndex((there) => isSame(named(there), named(field)));
-    if (at < 0) fields.push(field);
-    else
-      fields[at] = {
-        ...fields[at],
-        value: filled(fields[at].value, field.value, field.value, 4000),
-      };
-  }
-  const notes = filled(current.notes, patch.notes, patch.notes, 4000);
-  return { ...current, fields, ...(notes ? { notes } : {}) };
-}
-
 /** Whether two other names are one: by `nameKey`, or as the contract compares them. */
 function sameAlias(left: string, right: string): boolean {
   return (
@@ -353,6 +270,190 @@ function filledAliases(current: FigureNode["aliases"] = [], proposed: FigureNode
   const known = ({ alias }: { alias: string }) =>
     current.some((there) => sameAlias(there.alias, alias));
   return [...current, ...(sanitizeAliases(proposed) || []).filter((item) => !known(item))];
+}
+
+/** One thing accepting a proposal does, as its card names it. */
+export type ProposalChange = {
+  /** Stable; `replace` of the proposal names it. */
+  key: string;
+  field: MessageKey | { name: string };
+  /** What is there now and would be gone. */
+  before?: string;
+  after: string;
+  /** A written text of the author's: replaced only on the author's tick (D-838, D-850). */
+  choose?: boolean;
+};
+
+type Merged<T> = { after: T; changes: ProposalChange[] };
+
+/** What a proposed text does to the one that is there: an empty one nothing, an empty place is
+ * filled, a different text replaces only where ticked. */
+function text(
+  changes: ProposalChange[],
+  key: string,
+  field: ProposalChange["field"],
+  current: string | undefined,
+  proposed: string | undefined,
+  replace: readonly string[],
+): string | undefined {
+  if (!proposed?.trim() || proposed === current) return current;
+  if (!current?.trim()) {
+    changes.push({ key, field, after: proposed });
+    return proposed;
+  }
+  changes.push({ key, field, before: current, after: proposed, choose: true });
+  return replace.includes(key) ? proposed : current;
+}
+
+type ProposedElement = Partial<Pick<FigureNode, "name" | "label" | "sub" | "aliases">> & {
+  profile?: Record<string, unknown>;
+};
+
+/** An element after a proposal was added to it, and what that changes. What is there stays. */
+export function mergeElement(
+  node: FigureNode,
+  proposed: ProposedElement,
+  replace: readonly string[] = [],
+): Merged<FigureNode> {
+  const changes: ProposalChange[] = [];
+  const after: FigureNode = { ...node };
+  const limits = [
+    ["name", "proposalName", 160],
+    ["label", "proposalLabel", 160],
+    ["sub", "proposalDescription", 1000],
+  ] as const;
+  for (const [key, field, limit] of limits) {
+    const value = text(changes, key, field, node[key], cut(proposed[key] || "", limit), replace);
+    if (value !== node[key]) after[key] = value as string;
+  }
+  const patch = sanitizeProfilePatch(proposed.profile, node.id);
+  if (patch.fields?.length || patch.notes) {
+    const current = normalizeProfile(node.profile || {}, node.id);
+    const fields = [...(current.fields || [])];
+    const named = ({ id, key }: ProfileField) => ({ id, key: nameKey(key) });
+    const before = changes.length;
+    for (const field of patch.fields || []) {
+      const at = fields.findIndex((there) => isSame(named(there), named(field)));
+      const there = fields[at];
+      const value = text(
+        changes,
+        `field:${there?.id ?? field.id}`,
+        { name: there?.key ?? field.key },
+        there?.value,
+        field.value,
+        replace,
+      );
+      if (!there) {
+        if (value) fields.push(field);
+      } else if (value !== there.value) fields[at] = { ...there, value: value as string };
+    }
+    const notes = text(changes, "notes", "proposalNotes", current.notes, patch.notes, replace);
+    if (changes.length > before) {
+      after.profile = { ...current, fields, ...(notes ? { notes } : {}) };
+      // References and marks are positions in the notes: they do not hold in another text.
+      if (notes !== current.notes) {
+        after.profile.noteReferences = [];
+        after.profile.noteMarks = [];
+      }
+    }
+  }
+  const aliases = filledAliases(node.aliases, proposed.aliases);
+  const added = aliases.slice(node.aliases?.length || 0);
+  if (added.length) {
+    after.aliases = aliases;
+    changes.push({
+      key: "aliases",
+      field: "proposalAliases",
+      after: added.map((item) => item.alias).join(", "),
+    });
+  }
+  return { after, changes };
+}
+
+/** As `mergeElement`, for a moment. */
+export function mergeMoment(
+  moment: TimelineMoment,
+  proposed: Partial<Pick<TimelineMoment, "date" | "note">>,
+  replace: readonly string[] = [],
+): Merged<TimelineMoment> {
+  const changes: ProposalChange[] = [];
+  const date = cut(proposed.date || "", 20);
+  const note = cut(proposed.note || "", 1000);
+  const after = { ...moment };
+  const merged = {
+    date: text(changes, "date", "proposalDate", moment.date, date, replace),
+    note: text(changes, "note", "proposalNote", moment.note, note, replace),
+  };
+  if (merged.date !== moment.date) after.date = merged.date;
+  if (merged.note !== moment.note) {
+    after.note = merged.note;
+    delete after.noteReferences;
+    delete after.noteMarks;
+  }
+  return { after, changes };
+}
+
+/** The element a proposal makes, without its place on the board. */
+export function newElement(
+  element: Extract<AssistantProposal, { kind: "create_element" }>["element"],
+  id: string,
+  unnamed: string,
+): Pick<FigureNode, "type" | "name" | "label" | "sub" | "profile" | "aliases"> {
+  return {
+    type: elementType(element.type),
+    name: cut(element.name || unnamed, 160),
+    label: cut(element.label || "", 160),
+    sub: cut(element.sub || "", 1000),
+    profile: sanitizeProfile(element.profile, id),
+    aliases: sanitizeAliases(element.aliases),
+  };
+}
+
+export function newMoment(
+  proposed: Partial<Pick<TimelineMoment, "title" | "date" | "note">>,
+  untitled: string,
+): Omit<TimelineMoment, "id"> {
+  return {
+    title: cut(proposed.title || untitled, 160),
+    ...(proposed.date ? { date: cut(proposed.date, 20) } : {}),
+    ...(proposed.note ? { note: cut(proposed.note, 1000) } : {}),
+  };
+}
+
+type RelationshipPatch = Extract<
+  AssistantProposal,
+  { kind: "set_relationship_at_moment" }
+>["patch"];
+
+/** The version of a relationship at a moment after a proposal. A version that is there is the
+ * base, so what the proposal does not speak of stays, a reversed direction among it. */
+export function mergeVersion(
+  edge: FigureEdge,
+  timeline: TimelineMoment[],
+  momentId: string,
+  patch: RelationshipPatch,
+  replace: readonly string[] = [],
+) {
+  const existing = edge.versions?.find((item) => item.momentId === momentId);
+  const current = relationshipStateAtMoment(edge, timeline, momentId);
+  const changes: ProposalChange[] = [];
+  const label = cut(patch.label || "", 160);
+  // Inherited from an earlier moment it stays there; only this moment's own label is replaced.
+  const own = text(changes, "label", "proposalLabel", existing?.label, label, replace);
+  const version = {
+    ...existing,
+    momentId,
+    label: own || current.label,
+    active: patch.active ?? current.active,
+    directed: patch.directed ?? current.directed,
+    ...applyRelationshipAppearance(current.appearance, patch),
+  };
+  const before = {
+    active: current.active,
+    directed: current.directed,
+    ...current.appearance,
+  };
+  return { after: version, changes, before };
 }
 
 export function proposalId(value: string, prefix: "n" | "t") {
@@ -450,35 +551,6 @@ function sanitizeProfilePatch(
   const fields = normalizeProfileFields(legacy, ownerId);
   if (fields.length) result.fields = fields;
   return result;
-}
-
-function applyProfilePatch(
-  current: FigureNode["profile"],
-  patch: Record<string, unknown>,
-  ownerId: string,
-): NonNullable<FigureNode["profile"]> {
-  const canonicalCurrent = normalizeProfile(current || {}, ownerId);
-  const sanitized = sanitizeProfilePatch(patch, ownerId);
-  const next = { ...canonicalCurrent };
-  if (sanitized.fields) {
-    const incoming = new Map(sanitized.fields.map((field) => [field.id, field]));
-    next.fields = [
-      ...(canonicalCurrent.fields || []).map((field) => {
-        const update = incoming.get(field.id);
-        return update ? { ...field, ...update } : field;
-      }),
-      ...sanitized.fields.filter(
-        (field) =>
-          !(canonicalCurrent.fields || []).some((currentField) => currentField.id === field.id),
-      ),
-    ];
-  }
-  if (typeof sanitized.notes === "string") next.notes = sanitized.notes;
-  if (typeof sanitized.notes === "string" && sanitized.notes !== current?.notes) {
-    next.noteReferences = [];
-    next.noteMarks = [];
-  }
-  return next;
 }
 
 function sanitizeAliases(aliases?: FigureNode["aliases"]): FigureNode["aliases"] {

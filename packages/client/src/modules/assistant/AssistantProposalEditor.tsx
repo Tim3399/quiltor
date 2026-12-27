@@ -37,14 +37,20 @@ export function AssistantProposalEditor({
     label: edge.label || `${edge.from} → ${edge.to}`,
   }));
 
+  // Set while the fields below are built; saving waits until every text fits.
+  let tooLong = false;
   const textField = (
     label: string,
     value: string | undefined,
     onChange: (value: string) => void,
     multiline = false,
-  ) =>
-    multiline ? (
+    limit = multiline ? 1000 : 160,
+  ) => {
+    const error = (value || "").length > limit ? t("proposalTooLong", { limit }) : undefined;
+    tooLong ||= !!error;
+    return multiline ? (
       <TextArea
+        error={error}
         className="assistant-edit-control assistant-edit-control--multiline"
         fieldClassName="assistant-edit-field"
         label={label}
@@ -53,6 +59,7 @@ export function AssistantProposalEditor({
       />
     ) : (
       <TextField
+        error={error}
         className="assistant-edit-control"
         fieldClassName="assistant-edit-field"
         label={label}
@@ -60,19 +67,15 @@ export function AssistantProposalEditor({
         onChange={(event) => onChange(event.target.value)}
       />
     );
+  };
 
-  const aliasField = (
-    aliases: FigureNode["aliases"],
-    onChange: (aliases: FigureNode["aliases"]) => void,
-  ) =>
-    textField(t("proposalAliases"), (aliases || []).map((item) => item.alias).join(", "), (value) =>
-      onChange(
-        value
-          .split(",")
-          .map((alias) => alias.trim())
-          .filter(Boolean)
-          .map((alias) => ({ alias, source: "assistant" })),
-      ),
+  // The text stays as typed and is split when saving: splitting at every key swallowed the space
+  // and the comma just typed.
+  const aliasField = (aliases: FigureNode["aliases"], typed: string | undefined) =>
+    textField(
+      t("proposalAliases"),
+      typed ?? (aliases || []).map((item) => item.alias).join(", "),
+      (aliasText) => setDraft({ ...draft, aliasText } as AssistantProposal),
     );
 
   const elementField = (value: string, onChange: (elementId: string) => void) => (
@@ -120,9 +123,7 @@ export function AssistantProposalEditor({
               (sub) => setDraft({ ...draft, element: { ...draft.element, sub } }),
               true,
             )}
-            {aliasField(draft.element.aliases, (aliases) =>
-              setDraft({ ...draft, element: { ...draft.element, aliases } }),
-            )}
+            {aliasField(draft.element.aliases, draft.aliasText)}
           </>
         )}
         {draft.kind === "update_element" && (
@@ -139,9 +140,7 @@ export function AssistantProposalEditor({
               (sub) => setDraft({ ...draft, patch: { ...draft.patch, sub } }),
               true,
             )}
-            {aliasField(draft.patch.aliases, (aliases) =>
-              setDraft({ ...draft, patch: { ...draft.patch, aliases } }),
-            )}
+            {aliasField(draft.patch.aliases, draft.aliasText)}
           </>
         )}
         {draft.kind === "create_timeline_moment" && (
@@ -149,8 +148,12 @@ export function AssistantProposalEditor({
             {textField(t("proposalTitle"), draft.moment.title, (title) =>
               setDraft({ ...draft, moment: { ...draft.moment, title } }),
             )}
-            {textField(t("proposalDate"), draft.moment.date, (date) =>
-              setDraft({ ...draft, moment: { ...draft.moment, date } }),
+            {textField(
+              t("proposalDate"),
+              draft.moment.date,
+              (date) => setDraft({ ...draft, moment: { ...draft.moment, date } }),
+              false,
+              20,
             )}
             {textField(
               t("proposalNote"),
@@ -224,18 +227,23 @@ export function AssistantProposalEditor({
               options={places}
               onChange={(placeId) => setDraft({ ...draft, placeId })}
             />
-            {!!moments.length &&
-              momentField(draft.momentId || moments[0].value, (momentId) =>
-                setDraft({ ...draft, momentId }),
-              )}
+            {!!moments.length && (
+              <SelectionField
+                label={t("proposalMoment")}
+                value={draft.momentId || ""}
+                options={[{ value: "", label: t("proposalNoMoment") }, ...moments]}
+                onChange={(momentId) => setDraft({ ...draft, momentId: momentId || undefined })}
+              />
+            )}
           </>
         )}
         <div className="assistant-edit-actions">
           <Button onClick={onClose}>{t("cancelProposalEdit")}</Button>
           <Button
             appearance="primary"
+            disabled={tooLong}
             onClick={() => {
-              onSave(draft);
+              onSave(withTypedNames(draft));
               onClose();
             }}
           >
@@ -246,6 +254,21 @@ export function AssistantProposalEditor({
     </Dialog>
   );
   return insideSheet ? createPortal(editor, document.body) : editor;
+}
+
+/** The names as typed, split at the commas. */
+function withTypedNames(draft: AssistantProposal): AssistantProposal {
+  if (draft.kind !== "create_element" && draft.kind !== "update_element") return draft;
+  const { aliasText, ...proposal } = draft;
+  if (aliasText === undefined) return proposal;
+  const aliases = aliasText
+    .split(",")
+    .map((alias) => alias.trim())
+    .filter(Boolean)
+    .map((alias) => ({ alias, source: "assistant" as const }));
+  return proposal.kind === "create_element"
+    ? { ...proposal, element: { ...proposal.element, aliases } }
+    : { ...proposal, patch: { ...proposal.patch, aliases } };
 }
 
 function SelectionField<Value extends string>({
