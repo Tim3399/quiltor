@@ -449,7 +449,7 @@ describe("useWritingAssistance", () => {
     };
     // The hook keeps the words a finding was made for with it (T-706).
     const kept = { ...at, words: "Alt" };
-    const found = { ...at, id: "style-1", category: "fillerWord", style: true };
+    const found = { ...at, id: "style-1", category: "repeatedWord", style: true };
     assistance.checkGrammar.mockResolvedValue({ issues: [at] });
     assistance.checkStyle.mockResolvedValue({ issues: [found] });
     const { result } = setup({ selectionKey: "a", current: chapter("Alt") });

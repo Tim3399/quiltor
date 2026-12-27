@@ -1,13 +1,22 @@
 {
   "version": 1,
   "baseline": {
-    "role": 2,
+    "role": 3,
     "anchor-button": 0,
     "inline-style": 1,
     "portal": 7,
     "fixed-overlay": 11
   },
   "entries": [
+    {
+      "file": "packages/client/src/app/overlays/OverlayWaiting.tsx",
+      "symbol": "OverlayWaiting",
+      "kind": "role",
+      "pattern": "role=\"dialog\"",
+      "count": 1,
+      "reason": "Holds the focus unseen while a dialog's code loads; a library Dialog would flash up empty.",
+      "decision": "custom-by-design"
+    },
     {
       "file": "packages/client/src/modules/assistant/AssistantDrawer.css",
       "symbol": ".assistant-drawer",
@@ -128,8 +137,8 @@
       "task": "future: focus-mode panels as one shared overlay (T-282)"
     },
     {
-      "file": "packages/client/src/modules/notes/ReferenceTextEditor.tsx",
-      "symbol": "ReferenceTextEditor",
+      "file": "packages/client/src/modules/notes/ReferenceEditorParts.tsx",
+      "symbol": "NoteReferenceOptions",
       "kind": "role",
       "pattern": "role=\"listbox\"",
       "count": 1,
@@ -138,8 +147,8 @@
       "task": "future: shared Combobox/Listbox in design/ (T-282)"
     },
     {
-      "file": "packages/client/src/modules/notes/ReferenceTextEditor.tsx",
-      "symbol": "ReferenceTextEditor",
+      "file": "packages/client/src/modules/notes/ReferenceEditorParts.tsx",
+      "symbol": "NoteReferenceOptions",
       "kind": "role",
       "pattern": "role=\"option\"",
       "count": 1,

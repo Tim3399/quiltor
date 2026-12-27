@@ -131,7 +131,25 @@
       "absent": "accept",
       "null": "reject"
     },
-    { "id": "writing-days", "path": "/payload/writingDays", "absent": "accept", "null": "reject" }
+    { "id": "writing-days", "path": "/payload/writingDays", "absent": "accept", "null": "reject" },
+    {
+      "id": "writing-garden",
+      "path": "/payload/writingGarden",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "writing-garden-minimums",
+      "path": "/payload/writingGarden/minimums",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "writing-garden-kept-days",
+      "path": "/payload/writingGarden/keptDays",
+      "absent": "accept",
+      "null": "reject"
+    }
   ],
   "cases": [
     {
@@ -1534,6 +1552,161 @@
       "value": 12.0,
       "expect": "accept",
       "canonical": "integer"
+    },
+    {
+      "id": "writing-garden-empty",
+      "operation": "set",
+      "path": "/payload/writingGarden",
+      "value": {},
+      "expect": "accept"
+    },
+    {
+      "id": "writing-garden-list",
+      "operation": "set",
+      "path": "/payload/writingGarden",
+      "value": [],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-empty-lists",
+      "operation": "set",
+      "path": "/payload/writingGarden",
+      "value": { "minimums": [], "keptDays": [] },
+      "expect": "accept"
+    },
+    {
+      "id": "writing-garden-minimums-at-bounds",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01", "words": 1 }, { "from": "2026-01-02", "words": 100000 }],
+      "expect": "accept"
+    },
+    {
+      "id": "writing-garden-minimum-zero",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01", "words": 0 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-above-max",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01", "words": 100001 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-fraction",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01", "words": 1.5 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-boolean",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01", "words": true }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-integral-float",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums/0/words",
+      "value": 250.0,
+      "expect": "accept",
+      "canonical": "integer"
+    },
+    {
+      "id": "writing-garden-minimum-no-day",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-02-30", "words": 100 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-without-day",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "words": 100 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-without-words",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01" }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-number",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [100],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimums-out-of-order",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-02", "words": 100 }, { "from": "2026-01-01", "words": 200 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimums-same-day",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01", "words": 100 }, { "from": "2026-01-01", "words": 200 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimums-object",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": {},
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-kept-days-ascending",
+      "operation": "set",
+      "path": "/payload/writingGarden/keptDays",
+      "value": ["2024-02-29", "2026-01-01"],
+      "expect": "accept"
+    },
+    {
+      "id": "writing-garden-kept-no-day",
+      "operation": "set",
+      "path": "/payload/writingGarden/keptDays",
+      "value": ["2026-02-29"],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-kept-number",
+      "operation": "set",
+      "path": "/payload/writingGarden/keptDays",
+      "value": [20260101],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-kept-out-of-order",
+      "operation": "set",
+      "path": "/payload/writingGarden/keptDays",
+      "value": ["2026-01-02", "2026-01-01"],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-kept-twice",
+      "operation": "set",
+      "path": "/payload/writingGarden/keptDays",
+      "value": ["2026-01-01", "2026-01-01"],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-kept-object",
+      "operation": "set",
+      "path": "/payload/writingGarden/keptDays",
+      "value": {},
+      "expect": "reject"
     },
     {
       "id": "trash-word-target",

@@ -351,6 +351,7 @@ export function AssistantDrawer({
         }
         onClassifyClaim={classifyClaim}
         onChooseCandidate={chooseCandidate}
+        onEditProposal={edit}
       />
       {proposalEdit && entries.some((entry) => entry.id === proposalEdit.entryId) && (
         <AssistantProposalEditor

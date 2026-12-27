@@ -624,6 +624,19 @@ export function ManuscriptEditor({
     // Leaving the editor is the last such moment: the click that opens another view or a menu
     // takes focus first, and the session saved from the state is what the return restores.
     instance.contentDOM.addEventListener("blur", takeUnreadSelection);
+    // When a script gives the text the focus back, as a closing dialog does, the browser puts the
+    // caret at its start. CodeMirror sets that right with the next selectionchange; until then
+    // every reader of the native selection would take the start for the author's (F-204s15-4).
+    // So at once, whether the browser moves the caret before its focus event or after it.
+    const content = instance.contentDOM;
+    const focusContent = content.focus.bind(content);
+    content.focus = (options) => {
+      const already = instance.root.activeElement === content;
+      focusContent(options);
+      if (already || instance.root.activeElement !== content) return;
+      const native = nativeSelection(instance);
+      if (native?.anchor === 0 && native.head === 0) instance.focus();
+    };
     editorRef.current = {
       focus: () => instance.focus(),
       getPosition: () => {

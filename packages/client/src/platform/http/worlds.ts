@@ -14,6 +14,11 @@ import {
   selectWorld,
 } from "./request";
 
+async function postForWorld(url: string, body: object) {
+  const wire = await postJson<{ ok: boolean; world: WorldInfoWireV1 }>(url, body);
+  return { ...wire, world: decodeWorldInfoV1(wire.world) };
+}
+
 export function createWorldsHttpGateway(state: HttpApplicationState): WorldsGateway {
   return {
     select: (id: string) => {
@@ -32,21 +37,17 @@ export function createWorldsHttpGateway(state: HttpApplicationState): WorldsGate
         worlds: wire.worlds.map(decodeTrashedWorldInfoV1),
       };
     },
-    open: async (id: string) => {
-      const wire = await postJson<{ ok: boolean; world: WorldInfoWireV1 }>("/api/worlds/open", {
+    open: (id: string) =>
+      postForWorld("/api/worlds/open", {
         id,
-      });
-      return { ...wire, world: decodeWorldInfoV1(wire.world) };
-    },
+      }),
     createRequestKey: newRequestKey,
-    create: async (title: string, backupUrl: string, requestKey?: string) => {
-      const wire = await postJson<{ ok: boolean; world: WorldInfoWireV1 }>("/api/worlds/create", {
+    create: (title: string, backupUrl: string, requestKey?: string) =>
+      postForWorld("/api/worlds/create", {
         title,
         backupUrl,
         ...(requestKey ? { requestKey } : {}),
-      });
-      return { ...wire, world: decodeWorldInfoV1(wire.world) };
-    },
+      }),
     delete: (id: string) =>
       postJson<{ ok: boolean; already?: boolean }>("/api/worlds/delete", { id }),
     restore: (id: string) =>
@@ -83,13 +84,7 @@ export function createWorldsHttpGateway(state: HttpApplicationState): WorldsGate
         id,
         ...(deletedAt ? { deletedAt } : {}),
       }),
-    openExample: async (lang: string) => {
-      const wire = await postJson<{ ok: boolean; world: WorldInfoWireV1 }>(
-        "/api/worlds/open-example",
-        { lang },
-      );
-      return { ...wire, world: decodeWorldInfoV1(wire.world) };
-    },
+    openExample: (lang: string) => postForWorld("/api/worlds/open-example", { lang }),
     discardPreview: (id: string) => {
       if (hasPendingUpload(state, id)) return;
       // keepalive, so it still goes out while the page is being left. JSON, because the

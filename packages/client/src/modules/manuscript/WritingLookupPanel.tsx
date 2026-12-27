@@ -130,15 +130,8 @@ export function WritingLookupPanel({
   const stale = status?.stale === true;
   const installLabel = stale ? t("writingDataUpdate") : t("writingDataInstall");
   const installingLabel = stale ? t("writingDataUpdating") : t("writingDataInstalling");
-  const downloadSize = downloadBytes ? (
-    <p className="writing-data-state__note">
-      {t("writingDataSize", { size: formatMegabytes(downloadBytes, locale) })}
-    </p>
-  ) : null;
-  // An installed dictionary of an older layout still answers; offer the update
-  // next to the results instead of hiding them behind the missing-data state.
-  const staleNote = stale && status?.installed && status.data?.available !== false && (
-    <Alert className="writing-coverage" tone="info" title={t("writingDataOutdated")}>
+  const installButton = (
+    <>
       <Button
         onClick={onInstallData}
         loading={phase === "installing"}
@@ -146,7 +139,18 @@ export function WritingLookupPanel({
       >
         {phase === "installing" ? installingLabel : installLabel}
       </Button>
-      {downloadSize}
+      {downloadBytes ? (
+        <p className="writing-data-state__note">
+          {t("writingDataSize", { size: formatMegabytes(downloadBytes, locale) })}
+        </p>
+      ) : null}
+    </>
+  );
+  // An installed dictionary of an older layout still answers; offer the update
+  // next to the results instead of hiding them behind the missing-data state.
+  const staleNote = stale && status?.installed && status.data?.available !== false && (
+    <Alert className="writing-coverage" tone="info" title={t("writingDataOutdated")}>
+      {installButton}
     </Alert>
   );
 
@@ -219,16 +223,7 @@ export function WritingLookupPanel({
                   // No data release yet: an install button could only fail.
                   <p className="writing-data-state__note">{t("writingDataNotPublished")}</p>
                 ) : (
-                  <>
-                    <Button
-                      onClick={onInstallData}
-                      loading={phase === "installing"}
-                      loadingLabel={installingLabel}
-                    >
-                      {phase === "installing" ? installingLabel : installLabel}
-                    </Button>
-                    {downloadSize}
-                  </>
+                  installButton
                 )
               }
             >

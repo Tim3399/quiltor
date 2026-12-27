@@ -58,7 +58,7 @@
     ]
   },
   "baseline": {
-    "os": 65,
+    "os": 66,
     "cpu-arch": 12,
     "webview-engine": 1,
     "desktop-vs-browser": 8
@@ -325,6 +325,14 @@
       "pattern": "platform.machine()",
       "count": 1,
       "reason": "The adapter's answer to Apple Silicon, including under Rosetta; the one place macOS asks."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/no_follow.py",
+      "symbol": "search_flag",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "The Python of the shipped macOS app does not name O_SEARCH, though the macOS kernel knows its value; elsewhere that value means something else."
     },
     {
       "file": "src/quiltor/infrastructure/platform/adapters/process_locks.py",

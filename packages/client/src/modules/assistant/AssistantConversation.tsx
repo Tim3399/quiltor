@@ -31,6 +31,8 @@ import type {
   AssistantReply,
   AssistantSource,
 } from "./model";
+import { ProposalChangeList } from "./ProposalChangeList";
+import { proposalChanges } from "./proposalChanges";
 import { type AssistantProposalSkipReason, proposalLabel } from "./proposals";
 import "./AssistantConversation.css";
 
@@ -69,6 +71,7 @@ export function AssistantConversation({
   onStartEdit,
   onClassifyClaim,
   onChooseCandidate = () => {},
+  onEditProposal = () => {},
 }: {
   entries: AssistantEntry[];
   sending: boolean;
@@ -92,6 +95,7 @@ export function AssistantConversation({
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
   onClassifyClaim: (entryId: string, index: number, claimStatus: AssistantClaimStatus) => void;
   onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
+  onEditProposal?: (entryId: string, index: number, proposal: AssistantProposal) => void;
 }) {
   const { t } = useI18n();
   const waiting = useEngineWaiting();
@@ -136,6 +140,7 @@ export function AssistantConversation({
           onStartEdit={onStartEdit}
           onClassifyClaim={onClassifyClaim}
           onChooseCandidate={onChooseCandidate}
+          onEditProposal={onEditProposal}
         />
       ))}
       {sending && jobWait && (
@@ -200,6 +205,7 @@ function AssistantExchange({
   onStartEdit,
   onClassifyClaim,
   onChooseCandidate = () => {},
+  onEditProposal = () => {},
 }: {
   entry: AssistantEntry;
   /** It was asked again: the entry below is the one to go on from. */
@@ -218,6 +224,7 @@ function AssistantExchange({
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
   onClassifyClaim: (entryId: string, index: number, claimStatus: AssistantClaimStatus) => void;
   onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
+  onEditProposal?: (entryId: string, index: number, proposal: AssistantProposal) => void;
 }) {
   const { t } = useI18n();
   const reply = entry.reply;
@@ -362,6 +369,7 @@ function AssistantExchange({
               onStartEdit={onStartEdit}
               onClassifyClaim={onClassifyClaim}
               onChooseCandidate={onChooseCandidate}
+              onEditProposal={onEditProposal}
             />
           )}
           {!!reply.agentTrace?.length && (
@@ -458,6 +466,7 @@ function ProposalList({
   onStartEdit,
   onClassifyClaim,
   onChooseCandidate = () => {},
+  onEditProposal = () => {},
 }: {
   entryId: string;
   reply: AssistantReply;
@@ -474,6 +483,7 @@ function ProposalList({
   onStartEdit: (entryId: string, index: number, proposal: AssistantProposal) => void;
   onClassifyClaim: (entryId: string, index: number, claimStatus: AssistantClaimStatus) => void;
   onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
+  onEditProposal?: (entryId: string, index: number, proposal: AssistantProposal) => void;
 }) {
   const { t } = useI18n();
   const locked = useLocked();
@@ -502,6 +512,11 @@ function ProposalList({
     [reply, appliedIndices, dismissedIndices, proposalEdits, candidateChoices, figures],
   );
   const blocked = choices.block;
+  // What a choice alone settles changes nothing, so its card names no field.
+  const changesOf = (index: number, proposal: AssistantProposal) => {
+    const change = choices.change(index, proposal);
+    return change ? proposalChanges(figures, change, t) : [];
+  };
   const applicable = (indices: number[]) =>
     pending(indices).filter(
       (index) => (!extraction || claimStatus(index) === "objective_fact") && !blocked(index),
@@ -578,6 +593,19 @@ function ProposalList({
                 >
                   <div className="assistant-proposal-content">
                     <span>{proposalLabel(proposal, figures, t)}</span>
+                    {!applied && !dismissed && (
+                      <ProposalChangeList
+                        changes={changesOf(index, proposal)}
+                        replace={"replace" in proposal ? proposal.replace : undefined}
+                        disabled={locked}
+                        onReplaceChange={(replace) =>
+                          onEditProposal(entryId, index, {
+                            ...proposal,
+                            replace,
+                          } as AssistantProposal)
+                        }
+                      />
+                    )}
                     {!applied && !dismissed && proposalErrors[index] && (
                       <small role="status">
                         {t(PROPOSAL_FAILURE_MESSAGES[proposalErrors[index]])}

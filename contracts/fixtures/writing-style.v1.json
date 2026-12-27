@@ -39,6 +39,27 @@
       }
     },
     {
+      "name": "repeatedBeginning"
+    },
+    {
+      "name": "overusedWord"
+    },
+    {
+      "name": "weakVerb"
+    },
+    {
+      "name": "modalVerb"
+    },
+    {
+      "name": "indefiniteMan"
+    },
+    {
+      "name": "conjunctionBeginning"
+    },
+    {
+      "name": "simpleText"
+    },
+    {
       "name": "other"
     }
   ]

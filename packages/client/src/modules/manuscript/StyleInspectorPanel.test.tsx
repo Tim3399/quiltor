@@ -4,6 +4,7 @@ import type { WritingAssistanceStatus } from "../../platform";
 import type { Chapter, WritingIssue } from "./model";
 import { StyleInspectorPanel, type StyleInspectorPanelProps } from "./StyleInspectorPanel";
 import { TestProviders } from "./TextWorkspace.testSupport";
+import { STYLE_OFF_AT_FIRST } from "./writingStyle";
 
 const body = "Er ging eben. Eben ging er. Es wurde gesagt.";
 const current: Chapter = { id: "chapter", title: "", body, note: "" };
@@ -168,12 +169,27 @@ describe("StyleInspectorPanel", () => {
     expect(field).toBeInvalid();
   });
 
+  it("starts from the presets when the first category is switched on or off", () => {
+    const { props } = panel();
+    fireEvent.click(screen.getByText("Regeln"));
+    const on = screen.getAllByRole("checkbox").filter((box) => (box as HTMLInputElement).checked);
+    expect(on).toHaveLength(4);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Passiv" }));
+    expect(props.onSettings).toHaveBeenLastCalledWith({
+      styleGroupsOff: STYLE_OFF_AT_FIRST.filter((name) => name !== "passive"),
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Phrasen" }));
+    expect(props.onSettings).toHaveBeenLastCalledWith({
+      styleGroupsOff: [...STYLE_OFF_AT_FIRST, "phrase"],
+    });
+  });
+
   it("asks for a number only where LanguageTool takes one", () => {
     panel({ manuscript: { chapters: [current], styleGroupsOff: ["passive"] } });
     fireEvent.click(screen.getByText("Regeln"));
     // Five categories take one; the one that is off does not ask.
     expect(screen.getAllByRole("spinbutton")).toHaveLength(4);
-    expect(screen.getAllByRole("checkbox")).toHaveLength(6);
+    expect(screen.getAllByRole("checkbox")).toHaveLength(13);
   });
 
   it("says why there is no check, in the sentence of the grammar tab", () => {

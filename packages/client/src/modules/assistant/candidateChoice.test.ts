@@ -174,7 +174,7 @@ describe("what the world has already (T-346, D-838)", () => {
     expect(offer(0)).toEqual([{ id: made.id, name: "Adele (Wirtin)", extend: true }]);
   });
 
-  it("adds to it: fills what is missing, and takes over what the author wrote", () => {
+  it("adds to it: fills what is missing, and replaces only what the author ticked", () => {
     const read = element("Ada Quill", { label: "Köchin", sub: "Liest viel" });
     const plain = { reply: answer([read]), applied: [], candidateChoices: { 0: "ada" } };
     const applied = (proposal: AssistantProposal, entry = {}) => {
@@ -192,7 +192,12 @@ describe("what the world has already (T-346, D-838)", () => {
     });
     const edited = element("Ada Quill", { label: "Wirtin im Krug", sub: "Liest viel" });
     const own = applied(edited, { proposalEdits: { 0: edited } });
-    expect(own.state.nodes[0].label).toBe("Wirtin im Krug");
+    // The label is written already: theirs stays until the author ticks "replace".
+    expect(own.state.nodes[0].label).toBe("Wirtin");
+    const ticked = { ...edited, replace: ["label"] } as AssistantProposal;
+    expect(applied(ticked, { proposalEdits: { 0: ticked } }).state.nodes[0].label).toBe(
+      "Wirtin im Krug",
+    );
   });
 
   it("adds a moment to the one that is there", () => {
@@ -338,7 +343,7 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
     kind: "create_element",
     tempId: "new:entry:1",
     element: { type: "person", name: "Ada", ...more },
-    into: { id: "ada", read: { ...more } },
+    into: { id: "ada" },
   });
   const readable = (payload: FigureState) => () =>
     decodeStoryWorldV1({ contract: "quiltor.story-world", version: 1, payload });
@@ -443,7 +448,8 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
           kind: "create_timeline_moment",
           tempId: "new:moment:entry:1",
           moment: { title: "Der Markt", note: "Es regnet stark" },
-          into: { id: "fair", read: { note: "Es regnet" } },
+          into: { id: "fair" },
+          replace: ["note"],
         },
       ],
       (key) => key,
@@ -495,7 +501,7 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
             kind: "create_timeline_moment",
             tempId: "new:moment:entry:1",
             moment: { title: "Der Markt", ...more },
-            into: { id: "fair", read: { ...more } },
+            into: { id: "fair" },
           },
         ],
         (key) => key,

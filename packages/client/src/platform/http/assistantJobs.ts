@@ -18,6 +18,7 @@ import { currentUiLocale } from "./locale";
 import {
   applicationCodeForHttpStatus,
   type HttpApplicationState,
+  postJson,
   requestJson,
   withWorldBody,
   withWorldQuery,
@@ -75,27 +76,23 @@ async function createJob(
   // Beside `engine`, not in it: an older server refuses an engine with a field it does not know.
   const { model: engineModel, ...engineWire } = engine ?? {};
   const request = async () => {
-    const wire = await requestJson<AssistantJobCreateWireV1>(JOBS_PATH, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "Idempotency-Key": idempotencyKey,
-      },
-      body: JSON.stringify(
-        withWorldBody(state, {
-          question,
-          history,
-          chapterIds,
-          runBatches: batch?.runBatches,
-          progressId: batch?.progressId,
-          mode: batch?.mode,
-          resumeFrom: batch?.resumeFrom,
-          language: currentUiLocale(),
-          // Absent for the server's own model, so older servers see the request they know.
-          ...(engine ? { engine: engineWire, engineModel } : {}),
-        }),
-      ),
-    });
+    const wire = await postJson<AssistantJobCreateWireV1>(
+      JOBS_PATH,
+      withWorldBody(state, {
+        question,
+        history,
+        chapterIds,
+        runBatches: batch?.runBatches,
+        progressId: batch?.progressId,
+        mode: batch?.mode,
+        resumeFrom: batch?.resumeFrom,
+        language: currentUiLocale(),
+        // Absent for the server's own model, so older servers see the request they know.
+        ...(engine ? { engine: engineWire, engineModel } : {}),
+      }),
+      undefined,
+      { "Idempotency-Key": idempotencyKey },
+    );
     return {
       ...wire,
       job: decodeAssistantJobV1(wire.job, applicationCodeForHttpStatus(wire.job.httpStatus)),
@@ -130,11 +127,10 @@ async function cancelJob(
   id: string,
   worldId?: string,
 ): Promise<AssistantJobState> {
-  const response = await requestJson<{ ok: boolean; job: AssistantJobWireV1 }>(CANCEL_PATH, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(worldId ? { id, worldId } : withWorldBody(state, { id })),
-  });
+  const response = await postJson<{ ok: boolean; job: AssistantJobWireV1 }>(
+    CANCEL_PATH,
+    worldId ? { id, worldId } : withWorldBody(state, { id }),
+  );
   return decodeAssistantJobV1(response.job, applicationCodeForHttpStatus(response.job.httpStatus));
 }
 

@@ -14,13 +14,14 @@ const manuscript: Manuscript = {
   writingGoal: { wordTarget: 10, dailyWords: 500 },
 };
 
-function open(value: Manuscript = manuscript) {
+function open(value: Manuscript = manuscript, focus?: "gardenMinimum") {
   const onUpdate = vi.fn<(next: (latest: Manuscript) => Manuscript) => void>();
   render(
     <TestProviders>
       <WritingGoalsDialog
         manuscript={value}
         today="2026-03-29"
+        focus={focus}
         onUpdate={onUpdate}
         onClose={vi.fn()}
       />
@@ -152,4 +153,35 @@ it("leaves no empty goal behind", () => {
   expect(change()({ ...manuscript, writingGoal: { wordTarget: 10 } })).not.toHaveProperty(
     "writingGoal",
   );
+});
+
+describe("the minimum of the garden", () => {
+  const NAME = "Tagesminimum für den Garten";
+  const field = () => screen.getByRole("textbox", { name: NAME });
+
+  it("stands at 100, and takes a new one from today on", () => {
+    const { change, enter } = open();
+    expect(field()).toHaveValue("100");
+    enter("1.000", NAME);
+    expect(change()(manuscript)).toEqual({
+      ...manuscript,
+      writingGarden: { minimums: [{ from: "2026-03-29", words: 1000 }] },
+    });
+  });
+
+  it.each(["", "0", "100001", "viele"])("refuses %j with a reason", (input) => {
+    const { enter, onUpdate } = open();
+    enter(input, NAME);
+    expect(onUpdate).not.toHaveBeenCalled();
+    expect(field()).toBeInvalid();
+    expect(field()).toHaveAccessibleDescription("Bitte gib eine ganze Zahl von 1 bis 100.000 ein.");
+  });
+
+  it("has the focus when the author came for it, and only then", () => {
+    open(manuscript, "gardenMinimum");
+    expect(field()).toHaveFocus();
+    cleanup();
+    open();
+    expect(field()).not.toHaveFocus();
+  });
 });

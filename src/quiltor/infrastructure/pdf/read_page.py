@@ -6,7 +6,8 @@ error: a script that throws, one that cannot be parsed and a page that is on its
 back as `None`. So the script here always answers with a JSON text, and `None` means one thing.
 
 It also waits without a limit once the page has loaded, for good if a script of the page never ends.
-So it runs on a thread of its own, which is left behind then; closing the window frees it.
+So it runs on a daemon thread of its own, which is left behind then. Closing the window frees it on
+WebKitGTK; on WebView2 it can wait until the app ends.
 """
 
 from __future__ import annotations

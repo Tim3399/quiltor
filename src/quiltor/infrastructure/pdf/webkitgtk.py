@@ -23,9 +23,11 @@ and pywebview already owns one.
 
 from __future__ import annotations
 
+import math
 import queue
 import time
 from collections.abc import Callable
+from ctypes import c_float
 from pathlib import Path
 
 from quiltor.infrastructure.pdf.book_document import PAPER_GEOMETRY_JS, validate_paper_mm
@@ -66,6 +68,31 @@ def _find_webview(widget):
     return None
 
 
+def _paper_points(paper_mm: tuple[float, float]) -> tuple[int, int]:
+    """The paper told to GTK, in whole points: high enough that every sheet fits its page.
+
+    A sheet is as large as the paper. GTK's PDF has whole points, and WebKit gives the page the
+    width of the sheet in whole pixels and a height in the paper's proportion, cut to a whole
+    pixel. Where that is a fraction less than the sheet, an empty page follows every sheet, as it
+    did for A5 and A4 (T-619). So the width is rounded down, by less than a point (0.35 mm), and
+    the height is the least that leaves room for the sheet, up to about 1.5 mm more than it.
+    """
+    # Rounded first, as 152.4 mm are 432 points and not a trace less.
+    width_px, height_px = (round(side * 96 / 25.4, 3) for side in paper_mm)
+    width = math.floor(round(paper_mm[0] * 72 / 25.4, 3))
+    height = math.ceil(round(math.ceil(height_px) * width / math.floor(width_px), 3))
+    # WebKit counts in 32 bits: where the height comes out exact, it can lose the last pixel.
+    while _page_pixels(math.floor(width_px), width, height) < height_px:
+        height += 1
+    return width, height
+
+
+def _page_pixels(width_px: int, width: int, height: int) -> int:
+    """The height WebKit gives a page of `width_px` on paper of `width` by `height`."""
+    ratio = c_float(height / width).value
+    return math.floor(c_float(width_px * ratio).value)
+
+
 def _print(window, target: Path, timeout: int, paper_mm: tuple[float, float]) -> None:
     import gi
 
@@ -87,8 +114,9 @@ def _print(window, target: Path, timeout: int, paper_mm: tuple[float, float]) ->
         settings.set(Gtk.PRINT_SETTINGS_OUTPUT_URI, target.resolve().as_uri())
         settings.set(Gtk.PRINT_SETTINGS_OUTPUT_FILE_FORMAT, "pdf")
 
+        width, height = _paper_points(paper_mm)
         paper = Gtk.PaperSize.new_custom(
-            "quiltor-book", "Quiltor book", paper_mm[0], paper_mm[1], Gtk.Unit.MM
+            "quiltor-book", "Quiltor book", width, height, Gtk.Unit.POINTS
         )
         setup = Gtk.PageSetup()
         setup.set_paper_size(paper)

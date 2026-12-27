@@ -202,6 +202,7 @@ class ManuscriptExportUseCases:
             "importSource",
             "writingGoal",
             "writingDays",
+            "writingGarden",
         }
         counts: dict[WarningCode, int] = {
             "notes": sum(bool(chapter.get("note")) for chapter in chapters),

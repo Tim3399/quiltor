@@ -200,11 +200,8 @@ export function proposalChoices(entry: Answered, world: FigureState) {
       // A name that fits several is settled by the choice, unless the author has written more.
       const { extend } = offers.get(index)?.find(({ id }) => id === choice) ?? {};
       if (!extend && !proposalEdits[index]) return null;
-      const original = proposals[index];
-      if (proposal.kind === "create_element" && original.kind === "create_element")
-        return { ...proposal, into: { id: choice, read: original.element } };
-      if (proposal.kind === "create_timeline_moment" && original.kind === "create_timeline_moment")
-        return { ...proposal, into: { id: choice, read: original.moment } };
+      if (proposal.kind === "create_element" || proposal.kind === "create_timeline_moment")
+        return { ...proposal, into: { id: choice } };
       return null;
     },
   };

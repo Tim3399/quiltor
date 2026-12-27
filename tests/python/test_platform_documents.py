@@ -27,7 +27,7 @@ from unittest.mock import patch
 
 import _isolation
 
-from quiltor.infrastructure.platform.adapters import documents
+from quiltor.infrastructure.platform.adapters import documents, no_follow
 from quiltor.infrastructure.platform.adapters.documents import write_atomically
 
 AUTHOR, AUTHOR_GROUP = 41001, 41001
@@ -44,6 +44,7 @@ NAMES_OWNERS = hasattr(os, "geteuid")
 _CHILD = """
 import importlib.util, json, os, sys
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(sys.argv[1]))
 spec = importlib.util.spec_from_file_location("documents_under_test", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
@@ -88,6 +89,14 @@ class AtomicWriteTests(unittest.TestCase):
         self.adapter = self.base / "documents_under_test.py"
         shutil.copyfile(documents.__file__, self.adapter)
         self.adapter.chmod(0o644)
+        # The one module it imports, where the author's process finds it without the checkout.
+        folder = self.base
+        for part in no_follow.__name__.split(".")[:-1]:
+            folder /= part
+            folder.mkdir()
+            folder.chmod(0o755)
+        shutil.copyfile(no_follow.__file__, folder / "no_follow.py")
+        (folder / "no_follow.py").chmod(0o644)
         self.home = self._folder("home")
 
     def _clean_up(self):
@@ -228,6 +237,21 @@ class AtomicWriteTests(unittest.TestCase):
                     with self.assertRaises(PermissionError):
                         write_as_owner(chosen, b"NEW EXPORT")
                 self.assertEqual(real.read_bytes(), b"NEW EXPORT" if followed else b"previous")
+
+    @unittest.skipUnless(NAMES_OWNERS, "a folder others may rename in exists only with owners")
+    def test_without_a_descriptor_the_links_folder_is_opened_for_search_only(self):
+        """Following a link by path needs no right to read its folder; so must the export."""
+        real = self._file(self.home / "real.pdf", b"previous")
+        chosen = self._link(self._folder("Export") / "Buch.pdf", str(real))
+
+        with (
+            patch.object(documents, "_O_PATH", None),
+            patch.object(documents, "search_flag", wraps=no_follow.search_flag) as asked,
+        ):
+            write_as_owner(chosen, b"NEW EXPORT")
+
+        asked.assert_called_once_with("O_SEARCH")
+        self.assertEqual(real.read_bytes(), b"NEW EXPORT")
 
     @unittest.skipUnless(NAMES_OWNERS, "a folder others may rename in exists only with owners")
     def test_without_a_descriptor_a_folder_swapped_before_the_reading_changes_nothing(self):

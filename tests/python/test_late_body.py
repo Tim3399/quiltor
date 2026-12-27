@@ -7,6 +7,7 @@ otherwise go on.
 
 from __future__ import annotations
 
+import errno
 import inspect
 import socket
 import threading
@@ -22,6 +23,17 @@ from tests.python.request_timeout import REQUEST_TIMEOUT
 
 SHORT_SECONDS = 0.2
 LATE_SECONDS = 0.6
+
+
+def refused_shutdown(code: int):
+    """Ends the sending as ever, and then reports the error `code`."""
+    real = socket.socket.shutdown
+
+    def shutdown(client: socket.socket, how: int) -> None:
+        real(client, how)
+        raise OSError(code, "refused")
+
+    return patch.object(socket.socket, "shutdown", shutdown)
 
 
 class LateAnswerTests(unittest.TestCase):
@@ -47,6 +59,15 @@ class LateAnswerTests(unittest.TestCase):
             answer = late_body.send(self.port, "POST", "/", body=b"{}")
         self.assertEqual((answer.status, answer.body), (403, b"{}"))
         self.assertGreaterEqual(answer.elapsed, LATE_SECONDS)
+
+    def test_send_reads_the_answer_of_a_server_that_has_closed_already(self) -> None:
+        with refused_shutdown(errno.ENOTCONN):
+            answer = late_body.send(self.port, "POST", "/", body=b"{}")
+        self.assertEqual((answer.status, answer.body), (403, b"{}"))
+
+    def test_send_hides_no_other_error_of_the_shutdown(self) -> None:
+        with refused_shutdown(errno.ECONNRESET), self.assertRaises(ConnectionResetError):
+            late_body.send(self.port, "POST", "/", body=b"{}")
 
     def test_send_still_gives_up_after_the_request_timeout(self) -> None:
         with (

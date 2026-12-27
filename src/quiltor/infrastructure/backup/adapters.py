@@ -50,8 +50,10 @@ class HttpRemoteBackupGateway:
         return remote.canonical_endpoint(configured) if configured else ""
 
     def _request(self, operation: str, call: Callable[[], T]) -> T:
-        """Observe only bounded operation names, never endpoints or credentials."""
+        """Every request to the backup server. Refused where the runtime has no remote backup;
+        observed by bounded operation names only, never endpoints or credentials."""
 
+        self._require_remote_backup()
         started = time.monotonic()
         try:
             result = call()
@@ -105,7 +107,6 @@ class HttpRemoteBackupGateway:
         read_blob,
         authorization: BackupAuthorization,
     ) -> None:
-        self._require_remote_backup()
         self._request("push", lambda: remote.push(context, entry, read_blob, authorization))
 
     def put_label(
@@ -115,7 +116,6 @@ class HttpRemoteBackupGateway:
         kind: str,
         authorization: BackupAuthorization,
     ) -> None:
-        self._require_remote_backup()
         self._request("label", lambda: remote.put_label(context, snapshot_id, kind, authorization))
 
     def label(
@@ -124,17 +124,14 @@ class HttpRemoteBackupGateway:
         snapshot_id: str,
         authorization: BackupAuthorization,
     ) -> str:
-        self._require_remote_backup()
         return self._request("label", lambda: remote.label(context, snapshot_id, authorization))
 
     def worlds(self, endpoint: str, authorization: BackupAuthorization) -> list[RemoteWorld]:
-        self._require_remote_backup()
         return self._request("worlds", lambda: remote.worlds(endpoint, authorization))
 
     def snapshots(
         self, context: WorldBackupContext, authorization: BackupAuthorization
     ) -> list[SnapshotManifest]:
-        self._require_remote_backup()
         return self._request("snapshots", lambda: remote.snapshots(context, authorization))
 
     def fetch_blob(
@@ -143,19 +140,16 @@ class HttpRemoteBackupGateway:
         digest: str,
         authorization: BackupAuthorization,
     ) -> bytes:
-        self._require_remote_backup()
         return self._request(
             "fetch_blob", lambda: remote.fetch_blob(context, digest, authorization)
         )
 
     def account(self, endpoint: str, authorization: BackupAuthorization) -> RemoteAccount:
-        self._require_remote_backup()
         return self._request("account", lambda: remote.account(endpoint, authorization))
 
     def sync_head(
         self, context: WorldBackupContext, authorization: BackupAuthorization
     ) -> SyncHead:
-        self._require_remote_backup()
         return self._request("sync_head", lambda: remote.sync_head(context, authorization))
 
     def compare_and_set_head(
@@ -165,7 +159,6 @@ class HttpRemoteBackupGateway:
         snapshot_id: str,
         authorization: BackupAuthorization,
     ) -> SyncHead:
-        self._require_remote_backup()
         return self._request(
             "compare_and_set_head",
             lambda: remote.compare_and_set_head(

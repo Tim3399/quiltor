@@ -256,6 +256,40 @@ describe("useOverlayFocus and inert areas (F-N23s1-2)", () => {
     expect(stops()).toEqual([]);
   });
 
+  it("goes backward out of a date at the start, and into one at the end from behind", async () => {
+    render(
+      <Sheet open label="Dates" onClose={() => {}}>
+        <input type="date" aria-label="from" />
+        <input aria-label="between" />
+        <input type="date" aria-label="to" />
+      </Sheet>,
+    );
+    const [from, to] = [screen.getByLabelText("from"), screen.getByLabelText("to")];
+    from.focus();
+    expect(fireEvent.keyDown(from, { key: "Tab", shiftKey: true })).toBe(true);
+    const stop = from.previousElementSibling as HTMLElement;
+    stop.focus();
+    expect(stop).toHaveFocus();
+    await waitFor(() => expect(to).toHaveFocus());
+    expect(stop.isConnected).toBe(false);
+  });
+
+  it("enters a date at the end from behind, going backward", async () => {
+    render(
+      <Inner title="Goals">
+        <input type="date" aria-label="due" />
+      </Inner>,
+    );
+    const close = screen.getByRole("button", { name: "close Goals" });
+    const date = screen.getByLabelText("due");
+    close.focus();
+    // The browser goes on from the stop behind the field.
+    expect(fireEvent.keyDown(close, { key: "Tab", shiftKey: true })).toBe(true);
+    expect(document.activeElement?.previousElementSibling?.contains(date)).toBe(true);
+    await waitFor(() => expect(date).toHaveFocus());
+    expect(document.querySelector("span[tabindex]")).toBeNull();
+  });
+
   it("leaves a Tab that is handled, and editable text, alone (F-N25s2-4)", () => {
     render(
       <Sheet open label="Note" onClose={() => {}}>

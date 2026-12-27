@@ -16,8 +16,6 @@ from quiltor.application import (
     ApplicationNotFound,
     ApplicationNotSupported,
     ApplicationUnavailable,
-    PdfExportUnavailable,
-    RevisionConflict,
     WorldDamaged,
 )
 from quiltor.application.errors import is_drive_gone
@@ -39,6 +37,17 @@ _STATUS_CODES = {
     503: "application.unavailable",
     504: "application.gateway_timeout",
 }
+
+#: The status of an application error: the first kind that fits, else 400.
+_APPLICATION_STATUS: tuple[tuple[type[ApplicationError], int], ...] = (
+    (WorldDamaged, 500),
+    (ApplicationConflict, 409),
+    (ApplicationGatewayError, 502),
+    (ApplicationNotSupported, 501),
+    (ApplicationNotFound, 404),
+    (ApplicationForbidden, 403),
+    (ApplicationUnavailable, 503),
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -166,23 +175,8 @@ def _from_exception(error: Exception) -> HttpError:
         # Waiting does not help before resetAt, so none of them is retryable.
         return for_status(error.http_status, code=error.code, params=error.params, retryable=False)
     if isinstance(error, ApplicationError):
-        status = 400
-        if isinstance(error, WorldDamaged):
-            status = 500
-        elif isinstance(error, (RevisionConflict, ApplicationConflict)):
-            status = 409
-        elif isinstance(error, ApplicationGatewayError):
-            status = 502
-        elif isinstance(error, (PdfExportUnavailable, ApplicationNotSupported)):
-            status = 501
-        elif isinstance(error, ApplicationNotFound):
-            status = 404
-        elif isinstance(error, ApplicationForbidden):
-            status = 403
-        elif isinstance(error, ApplicationUnavailable):
-            status = 503
         return for_status(
-            status,
+            next((status for kind, status in _APPLICATION_STATUS if isinstance(error, kind)), 400),
             code=error.code,
             params=error.params,
             retryable=error.retryable,
@@ -248,32 +242,19 @@ def normalize_payload(payload: Any, status: int) -> Any:
         and isinstance(current.get("code"), str)
         and isinstance(current.get("retryable"), bool)
     ):
-        error = {
-            "code": current["code"],
-            "retryable": current["retryable"],
-        }
+        error = {"code": current["code"], "retryable": current["retryable"]}
         if isinstance(current.get("params"), Mapping):
             error["params"] = dict(current["params"])
-        retained = {
-            key: value
-            for key, value in payload.items()
-            if key not in {"fehler", "grund", "code", "errorType", "error"}
-        }
-        return {**retained, "error": error}
-    fallback = for_status(status)
-    code = payload.get("code") or payload.get("errorType") or fallback.code
+    else:
+        fallback = for_status(status)
+        code = payload.get("code") or payload.get("errorType") or fallback.code
+        error = {"code": str(code), "retryable": fallback.retryable}
     retained = {
         key: value
         for key, value in payload.items()
         if key not in {"fehler", "grund", "code", "errorType", "error"}
     }
-    return {
-        **retained,
-        "error": {
-            "code": str(code),
-            "retryable": fallback.retryable,
-        },
-    }
+    return {**retained, "error": error}
 
 
 def normalize_response(payload: Any, status: int) -> tuple[Any, int]:

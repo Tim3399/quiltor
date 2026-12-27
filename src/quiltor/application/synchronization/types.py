@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Literal, NotRequired, TypedDict
 
 from quiltor.application.backup_manifest import SyncHead
@@ -54,7 +55,8 @@ class SyncAnswer(TypedDict):
     state: SyncState
     localFingerprint: str
     baseGeneration: int | None
-    remote: SyncHead
+    # A conflict the server found passes its head on as it came.
+    remote: SyncHead | Mapping[str, object]
     lastSyncedAt: str | None
     account: RemoteAccount
     reloadRequired: NotRequired[bool]

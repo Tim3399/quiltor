@@ -6,7 +6,6 @@ import {
   keymap,
   placeholder as placeholderExtension,
 } from "@codemirror/view";
-import { Bold, Heading, Heading1, Heading2, Heading3, Italic } from "lucide-react";
 import {
   type CSSProperties,
   type ReactNode,
@@ -15,11 +14,10 @@ import {
   useId,
   useInsertionEffect,
   useLayoutEffect,
-  useMemo,
   useRef,
   useState,
 } from "react";
-import { Button, DropdownMenu, Field, IconButton, MenuItem, Popover } from "../../design";
+import { Field, Popover } from "../../design";
 import { useI18n } from "../../i18n";
 import type { NoteHeadingLevel, NoteMark, NoteReference } from "../../shared";
 import { EchoGuard, REPORT_AGAIN_MS } from "../../shared/echoGuard";
@@ -30,7 +28,6 @@ import {
   searchWorldReferences,
   type WorldReferenceCandidate,
   type WorldReferenceTarget,
-  worldReferenceKey,
 } from "../world-references";
 import {
   mapNoteMarks,
@@ -45,6 +42,12 @@ import {
   mapNoteReferences,
   reconcileNoteReferences,
 } from "./noteReferences";
+import {
+  type ActiveNoteFormatting,
+  NoteFormatToolbar,
+  NoteReferenceLinks,
+  NoteReferenceOptions,
+} from "./ReferenceEditorParts";
 
 const controlledUpdate = Annotation.define<boolean>();
 const setReferences = StateEffect.define<readonly NoteReference[]>();
@@ -91,12 +94,6 @@ const referenceState = StateField.define<ReferenceState>({
 type NoteMarkState = {
   marks: readonly NoteMark[];
   decorations: DecorationSet;
-};
-
-type ActiveNoteFormatting = {
-  bold: boolean;
-  italic: boolean;
-  heading: NoteHeadingLevel | null;
 };
 
 function noteMarkDecorations(text: string, marks: readonly NoteMark[]) {
@@ -409,6 +406,14 @@ export function ReferenceTextEditor({
     return true;
   };
 
+  const moveActiveCandidate = (step: 1 | -1) => {
+    const current = completionRef.current;
+    if (!current?.candidates.length) return false;
+    const count = current.candidates.length;
+    setCompletion({ ...current, activeIndex: (current.activeIndex + step + count) % count });
+    return true;
+  };
+
   const chooseActiveCandidate = (view: EditorView) => {
     const state = completionRef.current;
     const candidate = state?.candidates[state.activeIndex];
@@ -473,32 +478,8 @@ export function ReferenceTextEditor({
               preventDefault: true,
               run: (current: EditorView) => applyHeading(level, current),
             })),
-            {
-              key: "ArrowDown",
-              run: () => {
-                const current = completionRef.current;
-                if (!current?.candidates.length) return false;
-                setCompletion({
-                  ...current,
-                  activeIndex: (current.activeIndex + 1) % current.candidates.length,
-                });
-                return true;
-              },
-            },
-            {
-              key: "ArrowUp",
-              run: () => {
-                const current = completionRef.current;
-                if (!current?.candidates.length) return false;
-                setCompletion({
-                  ...current,
-                  activeIndex:
-                    (current.activeIndex - 1 + current.candidates.length) %
-                    current.candidates.length,
-                });
-                return true;
-              },
-            },
+            { key: "ArrowDown", run: () => moveActiveCandidate(1) },
+            { key: "ArrowUp", run: () => moveActiveCandidate(-1) },
             { key: "Enter", run: chooseActiveCandidate },
             { key: "Tab", run: chooseActiveCandidate },
             {
@@ -601,16 +582,6 @@ export function ReferenceTextEditor({
     }
   }, [completion, completionId]);
 
-  const candidateByTarget = useMemo(() => {
-    const index = new Map<string, WorldReferenceCandidate>();
-    for (const candidate of candidates) {
-      index.set(worldReferenceKey(candidate.target), candidate);
-      if (candidate.target.kind === "entity" || candidate.target.kind === "place") {
-        index.set(`story-node:${candidate.target.id}`, candidate);
-      }
-    }
-    return index;
-  }, [candidates]);
   const style = rows ? ({ "--note-editor-rows": rows } as CSSProperties) : undefined;
 
   return (
@@ -620,61 +591,15 @@ export function ReferenceTextEditor({
       className={`note-editor__field ${fieldClassName}`.trim()}
       label={label}
       actions={
-        <div
-          className={`note-format-actions ${formatActionClassName}`.trim()}
-          role="toolbar"
-          aria-label={t("noteFormatting")}
+        <NoteFormatToolbar
+          active={active}
+          className={formatActionClassName}
+          portalContainerRef={popoverPortalRef}
+          onInlineMark={(kind) => applyInlineMark(kind)}
+          onHeading={(level) => applyHeading(level)}
         >
-          <IconButton
-            label={t("noteBold")}
-            icon={<Bold />}
-            aria-pressed={active.bold}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => applyInlineMark("bold")}
-          />
-          <IconButton
-            label={t("noteItalic")}
-            icon={<Italic />}
-            aria-pressed={active.italic}
-            onPointerDown={(event) => event.preventDefault()}
-            onClick={() => applyInlineMark("italic")}
-          />
-          <DropdownMenu
-            label={t("noteHeading")}
-            compactMode="popover"
-            portalContainerRef={popoverPortalRef}
-            renderTrigger={({ ref, ...triggerProps }) => (
-              <IconButton
-                {...triggerProps}
-                ref={ref}
-                label={t("noteHeading")}
-                icon={<Heading />}
-                aria-pressed={active.heading !== null}
-                onPointerDown={(event) => event.preventDefault()}
-              />
-            )}
-          >
-            <MenuItem
-              label={t("noteHeading1")}
-              icon={<Heading1 />}
-              selected={active.heading === 1}
-              onSelect={() => applyHeading(1)}
-            />
-            <MenuItem
-              label={t("noteHeading2")}
-              icon={<Heading2 />}
-              selected={active.heading === 2}
-              onSelect={() => applyHeading(2)}
-            />
-            <MenuItem
-              label={t("noteHeading3")}
-              icon={<Heading3 />}
-              selected={active.heading === 3}
-              onSelect={() => applyHeading(3)}
-            />
-          </DropdownMenu>
           {actions}
-        </div>
+        </NoteFormatToolbar>
       }
       labelHidden={labelHidden}
       onLabelClick={() => viewRef.current?.focus()}
@@ -691,66 +616,23 @@ export function ReferenceTextEditor({
           className="note-reference-popover"
           portalContainerRef={popoverPortalRef}
         >
-          <div
+          <NoteReferenceOptions
             id={completionId}
-            className="note-reference-options"
-            role="listbox"
-            aria-label={t("noteReferencePicker")}
-          >
-            {completion?.candidates.length ? (
-              completion.candidates.map((candidate, index) => (
-                <Button
-                  key={candidate.id}
-                  id={`${completionId}-option-${index}`}
-                  className="note-reference-option"
-                  appearance="ghost"
-                  size="compact"
-                  role="option"
-                  aria-selected={index === completion.activeIndex}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onMouseEnter={() => {
-                    const current = completionRef.current;
-                    if (current) setCompletion({ ...current, activeIndex: index });
-                  }}
-                  onClick={() => chooseCandidate(candidate)}
-                >
-                  <span className="note-reference-option__copy">
-                    <strong>{candidate.label}</strong>
-                    {candidate.detail && <small>{candidate.detail}</small>}
-                  </span>
-                </Button>
-              ))
-            ) : (
-              <p className="note-reference-options__empty">{t("noteReferenceNoResults")}</p>
-            )}
-          </div>
+            candidates={completion?.candidates ?? []}
+            activeIndex={completion?.activeIndex}
+            onActivate={(activeIndex) => {
+              const current = completionRef.current;
+              if (current) setCompletion({ ...current, activeIndex });
+            }}
+            onChoose={(candidate) => chooseCandidate(candidate)}
+          />
         </Popover>
         {renderedReferences.length > 0 && (
-          <fieldset className="note-reference-links">
-            <legend className="sr-only">{t("noteReferenceLinks")}</legend>
-            {renderedReferences.map((reference) => {
-              const candidate =
-                candidateByTarget.get(worldReferenceKey(reference.target)) ??
-                (reference.target.kind === "entity" || reference.target.kind === "place"
-                  ? candidateByTarget.get(`story-node:${reference.target.id}`)
-                  : undefined);
-              const currentLabel = candidate?.label || reference.surface;
-              return (
-                <Button
-                  key={reference.id}
-                  appearance="ghost"
-                  size="compact"
-                  className="note-reference-link"
-                  disabled={!candidate}
-                  onClick={() => openReferenceRef.current(reference.target)}
-                >
-                  {candidate
-                    ? currentLabel
-                    : t("noteReferenceUnavailable", { title: currentLabel })}
-                </Button>
-              );
-            })}
-          </fieldset>
+          <NoteReferenceLinks
+            references={renderedReferences}
+            candidates={candidates}
+            onOpen={(target) => openReferenceRef.current(target)}
+          />
         )}
       </div>
     </Field>

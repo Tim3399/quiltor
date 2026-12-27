@@ -420,8 +420,8 @@ test.yml:
   steps run only when the plan selects the `desktop` group (desktop host, PDF renderers, sign-in,
   the content policy, the client's side of the bridge, the book's pagination, `package-lock.json`,
   the bridge's test module); `dist/` alone does not
-  select it. The book PDF must come out with more than one page on every system, macOS included
-  since T-277.
+  select it. The book PDF, in A5, must come out with one page for each sheet of the book on every
+  system, macOS included since T-277.
 - **The real WKWebView prints run there too, on macOS** (T-616): three tests of
   `test_wkwebview_concurrent_prints.py` that every other run skips for want of pyobjc. They use the
   same locked packages and download nothing. A skip is red. The module's tests that can raise a

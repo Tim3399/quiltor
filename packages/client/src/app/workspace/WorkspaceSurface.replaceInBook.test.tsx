@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { loadTextWorkspace, type Manuscript } from "../../modules/manuscript";
@@ -49,7 +49,8 @@ function Harness({ request = 0, versions = true }: { request?: number; versions?
   const [chapter, setChapter] = useState("c1");
   const { load } = manuscriptHistory;
   useEffect(() => load(start), [load]);
-  useEffect(() => {
+  // In the same commit that takes the dialog away: a test may look right after that.
+  useLayoutEffect(() => {
     history = manuscriptHistory;
   });
   if (!manuscriptHistory.value) return null;
