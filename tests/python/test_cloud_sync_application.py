@@ -85,7 +85,10 @@ class _Worlds:
         request=None,
         *,
         older_state=True,
+        keep_writing_days=False,
     ):
+        # Sync compares the world with the cloud afterwards (T-204).
+        assert not keep_writing_days
         del owner_sub
         revisions.advance_restore_revisions(
             previous_revisions, db_path=staged, older_state=older_state
@@ -230,8 +233,18 @@ class _FailingPrepareWorlds(_Worlds):
         request=None,
         *,
         older_state=True,
+        keep_writing_days=False,
     ):
-        del staged, owner_sub, previous_revisions, restore_id, target, request, older_state
+        del (
+            keep_writing_days,
+            staged,
+            owner_sub,
+            previous_revisions,
+            restore_id,
+            target,
+            request,
+            older_state,
+        )
         raise OSError("prepare failed")
 
 

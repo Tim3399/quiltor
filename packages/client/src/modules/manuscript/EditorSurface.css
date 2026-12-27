@@ -251,7 +251,7 @@
 .prose-editor .entity-mention-host {
   display: contents;
 }
-/* Shared by SearchNavigation and SearchReplaceBar: both stand in the same place above the text. */
+/* Search results and replace bar share this; only one of them is there at a time. */
 .text-search-navigation {
   min-width: 0;
   display: flex;

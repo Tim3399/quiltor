@@ -225,6 +225,7 @@ class BackupUseCases:
                     uuid.uuid4().hex,
                     location.database,
                     request,
+                    keep_writing_days=True,
                 ),
                 guard=lambda database: self._worlds.check_restore_target(
                     database, owner_sub, previous_revisions, request

@@ -53,7 +53,9 @@ class _FreshWorlds:
         request: Any = None,
         *,
         older_state: bool = True,
+        keep_writing_days: bool = False,
     ) -> None:
+        assert keep_writing_days, "what was written stays counted (T-204)"
         assert older_state, "a restore brings an older state back"
         assert restore_id
         self.finalized = (staged.name, owner_sub, previous_revisions)

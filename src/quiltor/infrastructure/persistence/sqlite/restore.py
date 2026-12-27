@@ -20,7 +20,12 @@ from quiltor.application.errors import SchemaNewerThanSupported, is_drive_gone
 from quiltor.application.server_time import wire_timestamp
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
 from quiltor.infrastructure.persistence.installing import set_orphans_aside
-from quiltor.infrastructure.persistence.sqlite import config, restore_receipts, revisions
+from quiltor.infrastructure.persistence.sqlite import (
+    config,
+    restore_receipts,
+    revisions,
+    writing_days,
+)
 from quiltor.infrastructure.persistence.sqlite.connection import (
     connect,
     connection,
@@ -443,6 +448,7 @@ def restore_backup(
         confirm()
         revisions.advance_restore_revisions(previous_revisions, db_path=staged.path)
         restore_receipts.carry_receipts(staged.path, target, request)
+        writing_days.carry_writing_days(staged.path, target)
         # A world whose file was set aside (T-439-2) has nothing to keep: a copy of the missing
         # file would be an empty database, the newest backup (F-439-16).
         if target.is_file():

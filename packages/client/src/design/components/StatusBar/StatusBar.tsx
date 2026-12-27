@@ -40,17 +40,25 @@ export function StatusBar({ label, start, end, className, ...props }: StatusBarP
 export interface StatusBarItemProps extends HTMLAttributes<HTMLSpanElement> {
   icon?: ReactNode;
   tone?: StatusBarTone;
+  /** Stays whole when the line is too narrow; the other items give way. For one item only. */
+  essential?: boolean;
 }
 
 export function StatusBarItem({
   icon,
   tone = "neutral",
+  essential = false,
   className,
   children,
   ...props
 }: StatusBarItemProps) {
   return (
-    <span {...props} className={classNames("status-bar__item", className)} data-tone={tone}>
+    <span
+      {...props}
+      className={classNames("status-bar__item", className)}
+      data-tone={tone}
+      data-essential={essential || undefined}
+    >
       {icon && (
         <span className="status-bar__icon" aria-hidden="true">
           {icon}

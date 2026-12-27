@@ -20,7 +20,7 @@ import { ChapterTreeChapterRow, ChapterTreeEntry, ChapterTreeFolderRow } from ".
 import type { Chapter, Manuscript, ManuscriptStructure, ManuscriptTreeItem } from "./model";
 import { romanNumeral, widestRomanNumeral } from "./romanNumeral";
 import { useChapterTreeDragDrop } from "./useChapterTreeDragDrop";
-import { wordCount } from "./wordCount";
+import { chapterWords } from "./wordCount";
 import type { ManuscriptChapterFilter } from "./workspaceTypes";
 import "./ChapterBinder.css";
 import "./ChapterFolderTree.css";
@@ -183,7 +183,7 @@ export function ChapterTree({
         return null;
       const position = numberById.get(chapter.id) ?? 0;
       const title = chapter.title || t("untitled");
-      const count = wordCount(chapter.body);
+      const count = chapterWords(chapter);
       const words = chapter.wordTarget
         ? t("wordsOfTarget", {
             words: count.toLocaleString(locale),

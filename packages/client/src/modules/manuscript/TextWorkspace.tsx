@@ -10,6 +10,7 @@ import {
   saveTextFile,
 } from "../../platform";
 import { currentViewportMode, shortcut } from "../../shared";
+import { calendarDay } from "../../shared/calendarDay";
 import { uid } from "../../shared/id";
 import { BookDocument } from "./BookDocument";
 import { BookLayoutInspector } from "./BookLayoutInspector";
@@ -50,6 +51,7 @@ import { useWritingAssistance } from "./useWritingAssistance";
 import { WorkspaceLayout } from "./WorkspaceLayout";
 import { WritingAidInspector } from "./WritingAidInspector";
 import type { ManuscriptUpdate, TextWorkspaceProps } from "./workspaceTypes";
+import { withWordsWritten } from "./writingDays";
 import "./TextWorkspace.css";
 
 /** Whether the chapter already holds everything the patch would set. */
@@ -196,18 +198,22 @@ export function TextWorkspace({
   const patchCurrent = (patch: Partial<Chapter>, again = false) => {
     if (!current) return;
     const { id } = current;
+    const day = calendarDay(new Date());
     update(
       (latest) => {
         const chapter = latest.chapters.find((candidate) => candidate.id === id);
         if (!chapter || (again && samePatch(chapter, patch))) return latest;
-        return {
+        const patched = { ...chapter, ...patch };
+        const next = {
           ...latest,
           // As before: in the order of the structure, which names every chapter.
           structure: manuscriptStructure(latest),
           chapters: orderedChapters(latest).map((candidate) =>
-            candidate.id === id ? { ...candidate, ...patch } : candidate,
+            candidate.id === id ? patched : candidate,
           ),
         };
+        // A body comes from the editor only: this is what the author writes.
+        return withWordsWritten(next, chapter, patched, day);
       },
       again ? { onlyInEpoch: epoch } : undefined,
     );

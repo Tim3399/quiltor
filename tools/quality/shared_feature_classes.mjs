@@ -41,6 +41,8 @@ export const SHARED_FEATURE_CLASSES = Object.freeze({
   "neutral-handle": "Undirected connection handle, likewise from the figure board.",
   "focus-side-toggle": "Described in FocusPanels.css, rendered by WorkspaceLayout.",
   "focus-helper-toggle": "Second tab of that same focus strip, the same division.",
+  "text-search-navigation":
+    "Pinned bar above the manuscript: the results of a search, or the replace bar in their place. Both need the same distance for the caret, which searchBarMargin reads by this class.",
   "writing-data-state": "Result display of the writing aid, shared by lookup and checking.",
   "writing-data-state__note":
     "The operator note that replaces an install button, shared by lookup and checking.",

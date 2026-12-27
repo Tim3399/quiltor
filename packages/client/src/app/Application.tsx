@@ -83,6 +83,7 @@ import { type DraftOffer, type ServerVersions, useDrafts } from "./workspace/use
 import { type HistoryChangeOptions, useHistoryState } from "./workspace/useHistoryState";
 import { useSaveRetry } from "./workspace/useSaveRetry";
 import { isSaveTimeout, useSlowSave } from "./workspace/useSlowSave";
+import { useTodayWords } from "./workspace/useTodayWords";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceSurface } from "./workspace/WorkspaceSurface";
 import { linkedDocuments } from "./world/linkedDocuments";
@@ -873,13 +874,26 @@ export function App() {
   }
   // What is open belongs in the status line. The numbers are here anyway; every workspace
   // counts the thing it can give an account of.
+  const { today, ...todayWords } = useTodayWords(manuscript, session.world?.id);
+  const { target: dailyTarget, words: wordsToday, shown: showsToday } = todayWords;
   const summary = useMemo(() => {
     if (workspace.workspace === "text") {
       const bookChapters = manuscript ? chaptersInBook(manuscript) : [];
       const words = manuscript ? bookWordCount(manuscript) : 0;
       const target = manuscript?.writingGoal?.wordTarget;
+      const todayEntry = showsToday && (
+        <StatusBarItem essential={dailyTarget !== undefined}>
+          {dailyTarget === undefined
+            ? t("todayWords", { words: wordsToday.toLocaleString(locale) })
+            : t("todayWordsOfTarget", {
+                words: wordsToday.toLocaleString(locale),
+                target: dailyTarget.toLocaleString(locale),
+              })}
+        </StatusBarItem>
+      );
       return (
         <>
+          {dailyTarget !== undefined && todayEntry}
           <StatusBarItem>{t("nChapters", { n: bookChapters.length })}</StatusBarItem>
           <StatusBarItem>
             {t("nStandardPages", {
@@ -894,6 +908,8 @@ export function App() {
                 })
               : t("nWordsTotal", { n: words.toLocaleString(locale) })}
           </StatusBarItem>
+          {/* Without a goal it stands last, so nothing moves when it appears. */}
+          {dailyTarget === undefined && todayEntry}
         </>
       );
     }
@@ -912,7 +928,17 @@ export function App() {
         <StatusBarItem>{t("nRelationships", { n: figures?.edges.length ?? 0 })}</StatusBarItem>
       </>
     );
-  }, [workspace.workspace, manuscript, figures, storyboards, t, locale]);
+  }, [
+    workspace.workspace,
+    manuscript,
+    figures,
+    storyboards,
+    dailyTarget,
+    wordsToday,
+    showsToday,
+    t,
+    locale,
+  ]);
   const flushAll = useCallback(async () => {
     do {
       await Promise.all([manuscriptSave.flush(), figureSave.flush(), storyboardSave.flush()]);
@@ -1509,6 +1535,7 @@ export function App() {
               pendingRename={pendingRename}
               onManuscriptReplace={replaceManuscriptText}
               onManuscriptUpdate={manuscriptHistory.update}
+              today={today}
               onCloseRename={() => setPendingRename(null)}
               onShowSetAside={() => {
                 overlays.close();

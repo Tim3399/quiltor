@@ -1,14 +1,15 @@
 import { chaptersInBook } from "./binder/manuscriptTree";
 import type { Manuscript, WritingGoal } from "./model";
-import { wordCount } from "./wordCount";
+import { chapterWords } from "./wordCount";
 
 /** The largest goals the contract accepts; see `domain/story_world/validation.py`. */
 export const MAX_CHAPTER_WORDS = 1_000_000;
 export const MAX_BOOK_WORDS = 10_000_000;
+export const MAX_DAILY_WORDS = 100_000;
 
 /** The words of the book: chapters set aside do not count. */
 export const bookWordCount = (manuscript: Manuscript) =>
-  chaptersInBook(manuscript).reduce((sum, chapter) => sum + wordCount(chapter.body), 0);
+  chaptersInBook(manuscript).reduce((sum, chapter) => sum + chapterWords(chapter), 0);
 
 /** The manuscript with these goals changed; a goal set to `undefined` goes. */
 export function withWritingGoal(manuscript: Manuscript, patch: Partial<WritingGoal>): Manuscript {
