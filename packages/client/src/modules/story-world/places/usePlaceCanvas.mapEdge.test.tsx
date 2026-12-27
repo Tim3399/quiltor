@@ -91,7 +91,11 @@ describe("the map edge hint", () => {
   it("keeps the minimap's strip free in a fit only once the view is released from the map (T-572)", () => {
     const matchMedia = window.matchMedia;
     // A desktop-wide canvas with a pointer: the minimap is shown.
-    window.matchMedia = (() => ({ matches: false })) as never;
+    window.matchMedia = (() => ({
+      matches: false,
+      addEventListener: noop,
+      removeEventListener: noop,
+    })) as never;
     try {
       const view = mount();
       expect(view.result.current.fitViewOptions.padding).toBe(0.12);
@@ -101,6 +105,40 @@ describe("the map edge hint", () => {
         top: 0.12,
         bottom: "174px",
       });
+    } finally {
+      window.matchMedia = matchMedia;
+    }
+  });
+
+  it("reserves the strip of the minimap as it stands after the window changed its width (T-407)", () => {
+    const matchMedia = window.matchMedia;
+    let width = 1440;
+    const listeners = new Set<() => void>();
+    window.matchMedia = ((query: string) => ({
+      get matches() {
+        return width <= Number(query.match(/max-width: (\d+)px/)?.[1]);
+      },
+      addEventListener: (_: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_: string, listener: () => void) => listeners.delete(listener),
+    })) as never;
+    const resize = (next: number) =>
+      act(() => {
+        width = next;
+        for (const listener of listeners) listener();
+      });
+    try {
+      const view = mount();
+      act(() => view.result.current.setBoundToGround(false));
+      const wide = { x: 0.12, top: 0.12, bottom: "174px" };
+      expect(view.result.current.fitViewOptions.padding).toEqual(wide);
+      resize(800);
+      expect(view.result.current.fitViewOptions.padding).toEqual({ ...wide, bottom: "129px" });
+      resize(700);
+      expect(view.result.current.fitViewOptions.padding).toBe(0.12);
+      resize(1440);
+      expect(view.result.current.fitViewOptions.padding).toEqual(wide);
+      view.unmount();
+      expect(listeners.size).toBe(0);
     } finally {
       window.matchMedia = matchMedia;
     }

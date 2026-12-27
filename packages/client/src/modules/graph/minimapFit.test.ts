@@ -28,12 +28,15 @@ function media(query: string): string {
   return chrome.slice(start, next < 0 ? undefined : next);
 }
 
-/** What the stylesheet makes the minimap cover, with the gap the other overlays keep. */
+/**
+ * What the stylesheet makes the minimap cover, with the gap the other overlays keep. The block
+ * size is the one on screen, as `--graph-edge-inspector-safe-bottom` uses it.
+ */
 function covered(css: string): number {
-  return Math.ceil(
-    pixels(css, "--graph-minimap-block-size") * pixels(css, "--graph-minimap-scale") +
-      pixels(base, "--graph-viewport-inset") +
-      pixels(base, "--graph-overlay-gap"),
+  return (
+    pixels(css, "--graph-minimap-block-size") +
+    pixels(base, "--graph-viewport-inset") +
+    pixels(base, "--graph-overlay-gap")
   );
 }
 
@@ -44,6 +47,14 @@ describe("the strip a fit keeps clear of the minimap (T-407)", () => {
 
   it("is what it gives the smaller minimap up to 820px", () => {
     expect(minimapFitReserve((query) => query === SMALL)).toBe(covered(media(SMALL)));
+  });
+
+  it("names the block size on screen: React Flow's 150px, scaled", () => {
+    for (const css of [base, media(SMALL)]) {
+      expect(pixels(css, "--graph-minimap-block-size")).toBeCloseTo(
+        150 * pixels(css, "--graph-minimap-scale"),
+      );
+    }
   });
 
   it("is nothing where the stylesheet hides the minimap", () => {
