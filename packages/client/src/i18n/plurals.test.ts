@@ -48,6 +48,22 @@ const COUNTED: [MessageKey, string, string[], string[]][] = [
 const AFTER_ONE =
   /(?<![\d.,])1 (?:verwaiste |eigene |zusammengehörige |own |orphaned |timed |presence |standard )*(?:Zeitpunkte|Beziehungen|Elemente|Änderungen|Wörter|Normseiten|Tage|Quellen|Vorschläge|Schritte|Storyboards|Figuren|Hinweise|Zeitständen|Teilen|Einheiten|Verknüpfungen|Anwesenheits-Einträge|moments|relationships|elements|items|changes|words|pages|days|sources|proposals|steps|storyboards|characters|issues|states|parts|units|links|entries|chapters|matches)(?!\p{L})/u;
 
+/** Keys whose number is never one here, or whose noun belongs to two numbers. */
+const SAID_ELSEWHERE = [
+  // Words added and removed share one noun.
+  "statWords",
+  "chapterTimelineWords",
+  // A target of one word has a key of its own (wordsOfOne and the like).
+  "wordGoalProgress",
+  "wordsOfTarget",
+  "todayWordsOfTarget",
+  // Said for two chapters or more only.
+  "timelineMomentUsedByChapters",
+  "broadScopeMessage",
+  // The length limit of a field, never one character.
+  "proposalTooLong",
+];
+
 describe("counted things", () => {
   it("are singular for one and plural for none and two, in both languages", () => {
     for (const [key, name, de, en] of COUNTED) {
@@ -62,7 +78,9 @@ describe("counted things", () => {
     for (const { manifest, catalog } of localePackages) {
       const wrong = Object.entries(catalog as Record<string, string>)
         // These have a form of their own for one, which the caller picks.
-        .filter(([key]) => !(`${key}One` in catalog) && !/Many(NoDate)?$/.test(key))
+        .filter(([key]) => !(`${key}One` in catalog) && !/(One|Many(NoDate)?)$/.test(key))
+        // Words added and removed share one noun, which belongs to neither number alone.
+        .filter(([key]) => !SAID_ELSEWHERE.includes(key))
         .map(([key, message]) => {
           const names = [...message.matchAll(/\{(\w+)/g)].map((match) => match[1]);
           const one = Object.fromEntries(names.map((name) => [name, 1]));
