@@ -1580,7 +1580,7 @@ def _divide_for_chat(
 
 
 def _payload(frame: _Frame, fitted: _Fitted) -> dict[str, Any]:
-    payload = {
+    return {
         "model": "local",
         "stream": False,
         "temperature": 0.2,
@@ -1588,13 +1588,10 @@ def _payload(frame: _Frame, fitted: _Fitted) -> dict[str, Any]:
         "messages": [
             {"role": "system", "content": frame.prompt},
             *frame.conversation,
-            {"role": "user", "content": fitted.user_content},
+            {"role": "user", "content": fitted.user_content + frame.requirements},
         ],
         "response_format": json_schema_format(frame.schema),
     }
-    if frame.requirements:
-        payload["messages"][1]["content"] += frame.requirements
-    return payload
 
 
 def _repair_payload(
