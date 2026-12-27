@@ -24,7 +24,6 @@ import json
 import logging
 import os
 import tempfile
-import threading
 import time
 import unittest
 import urllib.parse
@@ -47,6 +46,7 @@ from quiltor.infrastructure.identity.runtime import (
 )
 from quiltor.modules.identity.auth import IdentityConfiguration
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.web_support import make_directories
 
 ISSUER = "https://kc.audit.test/realms/quiltor"
@@ -324,15 +324,10 @@ class HostedHarness(unittest.TestCase):
         logging.getLogger("quiltor").addHandler(self.log)
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
     def tearDown(self) -> None:
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
         logging.getLogger("quiltor").removeHandler(self.log)
         self.gateway.clear()
         self.application.close()

@@ -26,6 +26,7 @@ from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway
 from quiltor.infrastructure.platform import system
 from quiltor.modules.identity.service import SESSION_COOKIE, LocalIdentity
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.web_support import make_directories
 
 
@@ -765,13 +766,10 @@ class _WrongCloud:
 
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
     def close(self) -> None:
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
 
 
 class CloudSyncOwnershipRouteTests(_LiveSyncServer):

@@ -16,6 +16,7 @@ import tempfile
 import threading
 import unittest
 import urllib.parse
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,7 @@ import _isolation  # noqa: F401
 
 from tests.python.module_loader import load_module_from_path
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"
 SCOPE = "quiltor.backup"
@@ -63,7 +65,7 @@ class ScriptedIssuer:
         self.discovery_introspection_endpoint: str | None = None
         self.discovery_issuer: str | None = None
         self._httpd: http.server.ThreadingHTTPServer | None = None
-        self._thread: threading.Thread | None = None
+        self._stop: Callable[[], None] | None = None
 
     @property
     def url(self) -> str:
@@ -140,18 +142,12 @@ class ScriptedIssuer:
 
         self._httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self._httpd.daemon_threads = True
-        self._thread = threading.Thread(
-            target=self._httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self._thread.start()
+        self._stop = serve(self._httpd)
         return self
 
     def stop(self) -> None:
-        if self._httpd is not None:
-            self._httpd.shutdown()
-            self._httpd.server_close()
-        if self._thread is not None:
-            self._thread.join(timeout=5)
+        if self._stop is not None:
+            self._stop()
 
 
 class Recorder:

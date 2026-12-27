@@ -24,7 +24,6 @@ import json
 import os
 import socket
 import tempfile
-import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
@@ -60,6 +59,7 @@ from quiltor.modules.assistant.ports import (
 )
 from quiltor.modules.assistant.runtime import AssistantRuntime
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 
 SCHEMA = {
     "type": "object",
@@ -535,9 +535,7 @@ class ClientCheckerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.mock = type("Mock", (_Mock,), {"calls": [], "queue": []})
         server = ThreadingHTTPServer(("127.0.0.1", 0), self.mock)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        self.addCleanup(serve(server))
         self.url = f"http://127.0.0.1:{server.server_address[1]}"
 
     def answer(self, status: int, body: Any) -> None:

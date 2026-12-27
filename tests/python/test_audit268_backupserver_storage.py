@@ -31,6 +31,7 @@ from quiltor.application.backup_manifest import (
     manifest_identifier,
 )
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.test_audit268_backupserver_support import (
     PUBLIC_URL,
     BackupServerCase,
@@ -451,17 +452,7 @@ class SocketTimeoutTest(BackupServerCase):
                 pass
 
         httpd = SpyServer(("127.0.0.1", 0), SpyHandler)
-        thread = threading.Thread(
-            target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        thread.start()
-
-        def stop() -> None:
-            httpd.shutdown()
-            httpd.server_close()
-            thread.join(timeout=5)
-
-        self.addCleanup(stop)
+        self.addCleanup(serve(httpd))
         return httpd, seen, started
 
     # S268-201: neither Handler.timeout nor the Server sets a socket timeout (server.py
