@@ -1,7 +1,6 @@
 import {
   act,
   cleanup,
-  configure,
   createEvent,
   fireEvent,
   render,
@@ -45,10 +44,6 @@ const start: Manuscript = {
     { id: "c2", title: "Am Hafen", body: "Noch ein Tor", note: "" },
   ],
 };
-
-// The whole workspace is drawn for each test: seconds on a busy machine, and nothing measures them.
-vi.setConfig({ testTimeout: 20_000, hookTimeout: 30_000 });
-configure({ asyncUtilTimeout: 10_000 });
 
 beforeAll(async () => {
   window.innerWidth = 1400;

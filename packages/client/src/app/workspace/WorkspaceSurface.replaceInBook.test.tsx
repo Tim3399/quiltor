@@ -1,13 +1,4 @@
-import {
-  act,
-  cleanup,
-  configure,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Suspense, useEffect, useLayoutEffect, useState } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
@@ -17,10 +8,6 @@ import { quiltorClient } from "../../platform";
 import { editorViewOf } from "../../test/editorViewOf";
 import { useHistoryState } from "./useHistoryState";
 import { WorkspaceSurface } from "./WorkspaceSurface";
-
-// The whole workspace is drawn for each test: seconds on a busy machine, and nothing measures them.
-vi.setConfig({ testTimeout: 20_000, hookTimeout: 30_000 });
-configure({ asyncUtilTimeout: 10_000 });
 
 // T-204-6: the replace in the whole book on the real editor and the real history.
 

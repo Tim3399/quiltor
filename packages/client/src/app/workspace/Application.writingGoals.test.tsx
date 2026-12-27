@@ -1,19 +1,7 @@
-import {
-  act,
-  cleanup,
-  configure,
-  fireEvent,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
 import { capabilitiesStub, renderApp, themeStub, useOpenedWorld } from "./Application.testSupport";
-
-// The whole workspace is drawn for each test: seconds on a busy machine, and nothing measures them.
-vi.setConfig({ testTimeout: 20_000, hookTimeout: 30_000 });
-configure({ asyncUtilTimeout: 10_000 });
 
 // T-204: the goals of the book, from the palette and from the workspace, into the status line.
 
