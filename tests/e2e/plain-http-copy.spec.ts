@@ -29,6 +29,7 @@ test.beforeEach(async ({ page, baseURL }) => {
 });
 
 async function openWorld(page: Page) {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Kopieren ohne https");
   await page.goto(`${ORIGIN}/?world=${world.id}`);
   await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();

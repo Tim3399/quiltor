@@ -132,6 +132,7 @@ for (const theme of ["light", "dark"] as const) {
         return route.fulfill({ json: status });
       });
 
+      // world: reads no world content, an empty world is enough.
       const world = await createTestWorld(page, `Typografie ${theme} ${viewportName}`);
       await page.goto(`/?world=${world.id}`);
       await expect(page.getByRole("toolbar", { name: "Manuskript" })).toBeVisible();

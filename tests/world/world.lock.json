@@ -1178,6 +1178,20 @@
       "x": 1980,
       "y": 770
     },
+    "world.figures.nodes[x-hafen-gedraengt]": {
+      "accent": "ink",
+      "id": "x-hafen-gedraengt",
+      "label": "⟦el.x-hafen-gedraengt.label⟧",
+      "name": "⟦el.x-hafen-gedraengt.name⟧",
+      "profile": {
+        "fields": [],
+        "notes": "⟦el.x-hafen-gedraengt.notes⟧"
+      },
+      "sub": "⟦el.x-hafen-gedraengt.sub⟧",
+      "type": "ort",
+      "x": 4640,
+      "y": 885
+    },
     "world.figures.nodes[x-hafenhaus]": {
       "accent": "ink",
       "id": "x-hafenhaus",
@@ -1689,6 +1703,56 @@
       "id": "x-presence-3",
       "momentId": "x-t7",
       "placeId": "archive"
+    },
+    "world.figures.presence[x-presence-crowd-10]": {
+      "elementId": "x-jorun",
+      "id": "x-presence-crowd-10",
+      "placeId": "x-hafen-gedraengt"
+    },
+    "world.figures.presence[x-presence-crowd-1]": {
+      "elementId": "x-krieger-1",
+      "id": "x-presence-crowd-1",
+      "placeId": "x-hafen-gedraengt"
+    },
+    "world.figures.presence[x-presence-crowd-2]": {
+      "elementId": "x-krieger-2",
+      "id": "x-presence-crowd-2",
+      "placeId": "x-hafen-gedraengt"
+    },
+    "world.figures.presence[x-presence-crowd-3]": {
+      "elementId": "x-krieger-3",
+      "id": "x-presence-crowd-3",
+      "placeId": "x-hafen-gedraengt"
+    },
+    "world.figures.presence[x-presence-crowd-4]": {
+      "elementId": "x-krieger-4",
+      "id": "x-presence-crowd-4",
+      "placeId": "x-hafen-gedraengt"
+    },
+    "world.figures.presence[x-presence-crowd-5]": {
+      "elementId": "x-krieger-5",
+      "id": "x-presence-crowd-5",
+      "placeId": "x-hafen-gedraengt"
+    },
+    "world.figures.presence[x-presence-crowd-6]": {
+      "elementId": "x-krieger-6",
+      "id": "x-presence-crowd-6",
+      "placeId": "x-hafen-gedraengt"
+    },
+    "world.figures.presence[x-presence-crowd-7]": {
+      "elementId": "x-krieger-7",
+      "id": "x-presence-crowd-7",
+      "placeId": "x-hafen-gedraengt"
+    },
+    "world.figures.presence[x-presence-crowd-8]": {
+      "elementId": "x-krieger-8",
+      "id": "x-presence-crowd-8",
+      "placeId": "x-hafen-gedraengt"
+    },
+    "world.figures.presence[x-presence-crowd-9]": {
+      "elementId": "x-hinrik",
+      "id": "x-presence-crowd-9",
+      "placeId": "x-hafen-gedraengt"
     },
     "world.figures.timeSystem": {
       "displayFormat": "⟦calendar.format⟧",
@@ -3891,6 +3955,26 @@
       "de": "An der nördlichen Küste.",
       "en": "On the northern coast.",
       "translatedFrom": "70f43b3cbc0dbbfb"
+    },
+    "el.x-hafen-gedraengt.label": {
+      "de": "Hafen",
+      "en": "Harbour",
+      "translatedFrom": "079251db5b490245"
+    },
+    "el.x-hafen-gedraengt.name": {
+      "de": "Gedrängter Hafen",
+      "en": "Crowded Harbour",
+      "translatedFrom": "0daee2d32240b75b"
+    },
+    "el.x-hafen-gedraengt.notes": {
+      "de": "Ein Kai, an dem sich alle treffen.",
+      "en": "A quay where everyone meets.",
+      "translatedFrom": "d96c98bea7787f6e"
+    },
+    "el.x-hafen-gedraengt.sub": {
+      "de": "Hier sind zehn Leute gewesen.",
+      "en": "Ten people have been here.",
+      "translatedFrom": "7c95d968967dfa69"
     },
     "el.x-hafenhaus.label": {
       "de": "Ort",

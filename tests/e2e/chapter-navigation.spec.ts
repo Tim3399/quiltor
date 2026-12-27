@@ -31,6 +31,7 @@ test("On touch devices the chapter switches stand visibly in the text flow", asy
     testInfo.project.name !== "wide",
     "The test sets its own device and does not depend on the project width.",
   );
+  // world: a mocked manuscript with its own chapter names.
   const world = await createTestWorld(page, "Kapitelwechsel");
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();

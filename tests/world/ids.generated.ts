@@ -57,6 +57,7 @@ export const WORLD = {
     xKrieger6: "x-krieger-6",
     xKrieger7: "x-krieger-7",
     xKrieger8: "x-krieger-8",
+    xHafenGedraengt: "x-hafen-gedraengt",
   },
   relationships: {
     e1: "e1",

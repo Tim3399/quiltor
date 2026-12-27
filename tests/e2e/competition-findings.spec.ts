@@ -2,18 +2,11 @@ import type { Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { readFile } from "node:fs/promises";
 import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
+import { seedExampleWorld, type SeededExampleWorld } from "./support/example-world";
 import { createTestWorld, expect, registerTestWorld, test } from "./support/world-fixture";
 
-async function seedManuscript(page: Page, worldId: string) {
-  const response = await page.request.put(`/api/manuscript?world=${worldId}`, {
-    headers: { "If-Match": '"0"' },
-    data: encodeManuscriptV1(
-      { chapters: [{ id: "opening", title: "Anfang", body: "Erste Fassung.", note: "Notiz." }] },
-      0,
-    ),
-  });
-  expect(response.ok(), await response.text()).toBeTruthy();
-}
+/** The opening line of the first chapter, as the test world has it. */
+const firstLine = (world: SeededExampleWorld) => world.text("ch.c1.body").split("\n")[0];
 
 // Clicks, then waits for the manuscript save that click causes and reads the stored
 // state once. Polling instead gave the save only the 5 s expect budget, which a loaded
@@ -40,8 +33,10 @@ async function openBinder(page: Page) {
 test("Backup preview exposes storage and restore preserves the newer saved content", async ({
   page,
 }, testInfo) => {
-  const world = await createTestWorld(page, `Sicherung ${crypto.randomUUID()}`);
-  await seedManuscript(page, world.id);
+  const world = await seedExampleWorld(page, {
+    title: `Sicherung ${crypto.randomUUID()}`,
+    open: false,
+  });
   const before = await (await page.request.get(`/api/manuscript?world=${world.id}`)).json();
   const list = await (await page.request.get(`/api/backups?world=${world.id}`)).json();
   expect(list.backups.length).toBeGreaterThan(0);
@@ -51,7 +46,7 @@ test("Backup preview exposes storage and restore preserves the newer saved conte
     )
   ).json();
   await page.goto(`/?world=${world.id}`);
-  await expect(page.getByLabel("Kapiteltext")).toContainText("Erste Fassung.");
+  await expect(page.getByLabel("Kapiteltext")).toContainText(firstLine(world));
   await page.getByRole("button", { name: "Mehr", exact: true }).click();
   await page.getByRole("menuitem", { name: "Versionen & Sicherungen", exact: true }).click();
   const sheet = page.getByRole("dialog", { name: "Versionen & Sicherungen", exact: true });
@@ -122,21 +117,27 @@ test("Backup preview exposes storage and restore preserves the newer saved conte
 test("Set-aside chapters remain editable and survive trash, reload and restore", async ({
   page,
 }) => {
-  const world = await createTestWorld(page, `Entwurf ${crypto.randomUUID()}`);
-  await seedManuscript(page, world.id);
+  const world = await seedExampleWorld(page, {
+    title: `Entwurf ${crypto.randomUUID()}`,
+    open: false,
+  });
   await page.goto(`/?world=${world.id}`);
-  await expect(page.getByLabel("Kapiteltext")).toContainText("Erste Fassung.");
+  await expect(page.getByLabel("Kapiteltext")).toContainText(firstLine(world));
   await openBinder(page);
-  await page.getByRole("button", { name: "Kapitelaktionen: Anfang", exact: true }).click();
+  await page
+    .getByRole("button", { name: `Kapitelaktionen: ${world.text("ch.c1.title")}`, exact: true })
+    .click();
   const setAside = await savedAfter(page, world.id, () =>
     page.getByRole("menuitem", { name: "Aus dem Buch nehmen", exact: true }).click(),
   );
   expect(setAside.chapters[0].inBook).toBe(false);
   await page.reload();
-  await expect(page.getByLabel("Kapiteltext")).toContainText("Erste Fassung.");
+  await expect(page.getByLabel("Kapiteltext")).toContainText(firstLine(world));
   await openBinder(page);
   await page.getByRole("button", { name: "Zurückgestellt", exact: true }).click();
-  await page.getByRole("button", { name: "Kapitelaktionen: Anfang", exact: true }).click();
+  await page
+    .getByRole("button", { name: `Kapitelaktionen: ${world.text("ch.c1.title")}`, exact: true })
+    .click();
   await page.getByRole("menuitem", { name: "Kapitel löschen", exact: true }).click();
   const deleted = await savedAfter(page, world.id, () =>
     page
@@ -144,27 +145,37 @@ test("Set-aside chapters remain editable and survive trash, reload and restore",
       .getByRole("button", { name: "Kapitel löschen", exact: true })
       .click(),
   );
-  expect(deleted.trash?.length).toBe(1);
+  expect(deleted.trash?.length).toBe(2);
   await page.reload();
   await openBinder(page);
   await page.getByRole("button", { name: "Papierkorb", exact: true }).click();
   const trash = page.getByRole("dialog", { name: "Papierkorb", exact: true });
-  await expect(trash).toContainText("Erste Fassung.");
-  await trash.getByRole("textbox").fill("Erste Fassung");
+  await expect(trash).toContainText(firstLine(world));
+  await trash.getByRole("textbox").fill(firstLine(world));
   const restored = await savedAfter(page, world.id, () =>
     trash.getByRole("button", { name: "Kapitel wiederherstellen", exact: true }).click(),
   );
-  expect({ chapter: restored.chapters[0], trash: restored.trash?.length ?? 0 }).toMatchObject({
-    chapter: { id: "opening", body: "Erste Fassung.", note: "Notiz.", inBook: false },
-    trash: 0,
+  const chapter = restored.chapters.find(
+    (candidate: { id: string }) => candidate.id === world.ids.chapters.cArrival,
+  );
+  expect({ chapter, trash: restored.trash?.length ?? 0 }).toMatchObject({
+    chapter: {
+      id: world.ids.chapters.cArrival,
+      body: world.text("ch.c1.body"),
+      note: world.text("ch.c1.note"),
+      inBook: false,
+    },
+    trash: 1,
   });
 });
 
 test("Project trash remains accessible after reload and restores the same manuscript", async ({
   page,
 }) => {
-  const world = await createTestWorld(page, `Papierkorb ${crypto.randomUUID()}`);
-  await seedManuscript(page, world.id);
+  const world = await seedExampleWorld(page, {
+    title: `Papierkorb ${crypto.randomUUID()}`,
+    open: false,
+  });
   await page.goto("/");
   await page.getByRole("button", { name: `${world.title} – Welt löschen`, exact: true }).click();
   await page
@@ -184,9 +195,9 @@ test("Project trash remains accessible after reload and restores the same manusc
   await expect(item).toHaveCount(0);
   await trash.getByRole("button", { name: "Schließen", exact: true }).click();
   await page.getByRole("button", { name: `${world.title} – Welt öffnen`, exact: true }).click();
-  await expect(page.getByLabel("Kapiteltext")).toContainText("Erste Fassung.");
+  await expect(page.getByLabel("Kapiteltext")).toContainText(firstLine(world));
   const loaded = await page.request.get(`/api/manuscript?world=${world.id}`);
-  expect((await loaded.json()).payload.chapters[0].id).toBe("opening");
+  expect((await loaded.json()).payload.chapters[0].id).toBe(world.ids.chapters.cArrival);
 });
 
 test("Two real sessions preserve both drafts before resolving a stale write", async ({
@@ -197,13 +208,15 @@ test("Two real sessions preserve both drafts before resolving a stale write", as
     testInfo.project.name !== "wide",
     "Revision recovery is exercised with two wide browser pages.",
   );
-  const world = await createTestWorld(page, `Konflikt ${crypto.randomUUID()}`);
-  await seedManuscript(page, world.id);
+  const world = await seedExampleWorld(page, {
+    title: `Konflikt ${crypto.randomUUID()}`,
+    open: false,
+  });
   const second = await context.newPage();
   try {
     await Promise.all([page.goto(`/?world=${world.id}`), second.goto(`/?world=${world.id}`)]);
-    await expect(page.getByLabel("Kapiteltext")).toContainText("Erste Fassung.");
-    await expect(second.getByLabel("Kapiteltext")).toContainText("Erste Fassung.");
+    await expect(page.getByLabel("Kapiteltext")).toContainText(firstLine(world));
+    await expect(second.getByLabel("Kapiteltext")).toContainText(firstLine(world));
     const firstSaved = page.waitForResponse(
       (response) =>
         response.url().includes("/api/manuscript?") &&
@@ -262,6 +275,7 @@ for (const theme of ["light", "dark"] as const) {
     page,
   }, testInfo) => {
     await page.addInitScript((value) => localStorage.setItem("quiltor-theme", value), theme);
+    // world: a set-aside chapter and a bin entry, and the shared world has no set-aside chapter.
     const world = await createTestWorld(page, `Transfer ${crypto.randomUUID()}`);
     const original = {
       chapters: [

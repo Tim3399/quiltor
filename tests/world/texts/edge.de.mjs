@@ -111,6 +111,10 @@ export const texts = {
   "el.x-wenke.alias": "Federwenke",
   "el.x-wenke.notes":
     "Wenke Holm schreibt seit zwanzig Jahren jede Sitzung des Hafenrats nieder. Im Hafenhaus nennt man sie Federwenke. Unter der dritten Diele links vom Kamin bewahrt sie, was nicht ins Protokoll gehört.",
+  "el.x-hafen-gedraengt.name": "Gedrängter Hafen",
+  "el.x-hafen-gedraengt.label": "Hafen",
+  "el.x-hafen-gedraengt.sub": "Hier sind zehn Leute gewesen.",
+  "el.x-hafen-gedraengt.notes": "Ein Kai, an dem sich alle treffen.",
   "el.x-hinrik.name": "Hinrik Salm",
   "el.x-hinrik.label": "Hafenmeister a. D.",
   "el.x-hinrik.sub": "Odas Vorgänger, nur noch in Akten und Erzählungen.",

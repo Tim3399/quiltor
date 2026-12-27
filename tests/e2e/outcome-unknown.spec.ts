@@ -87,6 +87,7 @@ async function payload(page: Page, id: string, path: "manuscript" | "state" | "s
 /** A world with a held version "alt" that now shows the state "jetzt". */
 async function openWorld(page: Page) {
   await page.addInitScript(() => localStorage.setItem("quiltor-interface-language", "de"));
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, `Ausgang ${crypto.randomUUID()}`);
   await write(page, world.id, "alt");
   const held = await page.request.post("/api/backup", {
