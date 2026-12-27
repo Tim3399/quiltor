@@ -1234,79 +1234,104 @@ test("The chapter and details columns can be switched from the toolbar", async (
   }
 });
 
-test("The writing aid shows every tab title in full in the 294px column", async ({
-  page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name !== "wide",
-    "The test sets the reported 1329px viewport itself and only needs one run.",
-  );
-  await page.setViewportSize({ width: 1329, height: 912 });
-  await openBlankWorld(page);
-  await expect(page.getByLabel("Kapiteltext")).toBeVisible();
-
-  const inspector = page.getByRole("complementary", { name: "Details" });
-  await expect(inspector).toBeVisible();
-  const panelWidth = await inspector.evaluate((panel) => panel.getBoundingClientRect().width);
-  expect(panelWidth).toBeCloseTo(294, 0);
-  // The writing aid is a section of this column; the column dictates its width.
-  await inspector
-    .getByRole("radiogroup", { name: "Kapitel oder Schreibhilfe" })
-    .getByRole("radio", { name: "Schreibhilfe" })
-    .click();
-  const writingAid = inspector;
-
-  const tabLists = [
-    {
-      list: writingAid.getByRole("tablist", { name: "Bereich der Schreibhilfe" }),
-      labels: ["Nachschlagen", "Grammatik", "Stil", "Einfügen"],
-    },
-    {
-      list: writingAid.getByRole("tablist", { name: "Nachschlagewerk" }),
-      labels: ["Wörterbuch", "Synonyme", "Übersetzen"],
-    },
-  ];
-
-  for (const { list, labels } of tabLists) {
-    await expect(list).toBeVisible();
-    const geometry = await list.evaluate((tabList) => {
-      const scroller = tabList.parentElement;
-      if (!(scroller instanceof HTMLElement)) throw new Error("Tab scroll area is missing");
-      const scrollerBounds = scroller.getBoundingClientRect();
-      return {
-        scrollerClientWidth: scroller.clientWidth,
-        scrollerWithinPanel: scrollerBounds.width <= 294.5,
-        tabs: [...tabList.querySelectorAll<HTMLElement>("[role='tab']")].map((tab) => {
-          const bounds = tab.getBoundingClientRect();
-          return {
-            label: tab.textContent?.trim(),
-            clientWidth: tab.clientWidth,
-            scrollWidth: tab.scrollWidth,
-            insideScroller:
-              bounds.left >= scrollerBounds.left - 0.5 &&
-              bounds.right <= scrollerBounds.right + 0.5,
-          };
-        }),
-      };
-    });
-
-    expect(geometry.scrollerClientWidth).toBeGreaterThan(0);
-    expect(geometry.scrollerWithinPanel).toBe(true);
-    expect(geometry.tabs.map(({ label }) => label)).toEqual(labels);
-    for (const tab of geometry.tabs) {
-      expect(tab.scrollWidth, `${tab.label} ist horizontal abgeschnitten`).toBeLessThanOrEqual(
-        tab.clientWidth + 1,
+for (const { locale, chapterText, register, writingAidName, tabLists } of [
+  {
+    locale: "de",
+    chapterText: "Kapiteltext",
+    register: "Kapitel oder Schreibhilfe",
+    writingAidName: "Schreibhilfe",
+    tabLists: [
+      {
+        name: "Bereich der Schreibhilfe",
+        labels: ["Nachschlagen", "Grammatik", "Stil", "Einfügen"],
+      },
+      { name: "Nachschlagewerk", labels: ["Wörterbuch", "Synonyme", "Übersetzen"] },
+    ],
+  },
+  {
+    locale: "en",
+    chapterText: "Chapter text",
+    register: "Chapter or writing aid",
+    writingAidName: "Writing aid",
+    tabLists: [
+      { name: "Writing aid section", labels: ["Look up", "Grammar", "Style", "Insert"] },
+      { name: "Reference", labels: ["Dictionary", "Synonyms", "Translate"] },
+    ],
+  },
+]) {
+  test(`The writing aid shows every tab title in full in the 294px column (${locale})`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(
+      testInfo.project.name !== "wide",
+      "The test sets the reported 1329px viewport itself and only needs one run.",
+    );
+    await page.setViewportSize({ width: 1329, height: 912 });
+    await openBlankWorld(page);
+    if (locale !== "de") {
+      await page.evaluate(
+        (chosen) => localStorage.setItem("quiltor-interface-language", chosen),
+        locale,
       );
-      expect(tab.insideScroller, `${tab.label} is not visible in the reported viewport`).toBe(true);
+      await page.reload();
     }
-  }
+    await expect(page.getByLabel(chapterText)).toBeVisible();
 
-  const documentWidth = await page.locator("html").evaluate((root) => ({
-    client: root.clientWidth,
-    scroll: root.scrollWidth,
-  }));
-  expect(documentWidth.scroll).toBeLessThanOrEqual(documentWidth.client + 1);
-});
+    const inspector = page.getByRole("complementary", { name: "Details" });
+    await expect(inspector).toBeVisible();
+    const panelWidth = await inspector.evaluate((panel) => panel.getBoundingClientRect().width);
+    expect(panelWidth).toBeCloseTo(294, 0);
+    // The writing aid is a section of this column; the column dictates its width.
+    await inspector
+      .getByRole("radiogroup", { name: register })
+      .getByRole("radio", { name: writingAidName })
+      .click();
+    const writingAid = inspector;
+
+    for (const { name, labels } of tabLists) {
+      const list = writingAid.getByRole("tablist", { name });
+      await expect(list).toBeVisible();
+      const geometry = await list.evaluate((tabList) => {
+        const scroller = tabList.parentElement;
+        if (!(scroller instanceof HTMLElement)) throw new Error("Tab scroll area is missing");
+        const scrollerBounds = scroller.getBoundingClientRect();
+        return {
+          scrollerClientWidth: scroller.clientWidth,
+          scrollerWithinPanel: scrollerBounds.width <= 294.5,
+          tabs: [...tabList.querySelectorAll<HTMLElement>("[role='tab']")].map((tab) => {
+            const bounds = tab.getBoundingClientRect();
+            return {
+              label: tab.textContent?.trim(),
+              clientWidth: tab.clientWidth,
+              scrollWidth: tab.scrollWidth,
+              insideScroller:
+                bounds.left >= scrollerBounds.left - 0.5 &&
+                bounds.right <= scrollerBounds.right + 0.5,
+            };
+          }),
+        };
+      });
+
+      expect(geometry.scrollerClientWidth).toBeGreaterThan(0);
+      expect(geometry.scrollerWithinPanel).toBe(true);
+      expect(geometry.tabs.map(({ label }) => label)).toEqual(labels);
+      for (const tab of geometry.tabs) {
+        expect(tab.scrollWidth, `${tab.label} ist horizontal abgeschnitten`).toBeLessThanOrEqual(
+          tab.clientWidth + 1,
+        );
+        expect(tab.insideScroller, `${tab.label} is not visible in the reported viewport`).toBe(
+          true,
+        );
+      }
+    }
+
+    const documentWidth = await page.locator("html").evaluate((root) => ({
+      client: root.clientWidth,
+      scroll: root.scrollWidth,
+    }));
+    expect(documentWidth.scroll).toBeLessThanOrEqual(documentWidth.client + 1);
+  });
+}
 
 /*
  * Where a chapter's properties live.
