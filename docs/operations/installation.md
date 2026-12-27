@@ -367,6 +367,10 @@ spend limits at the provider bound the overspend. Where you can, keep the curren
   the proxy, and the limit on sign-in attempts per client address does not work. Networks and
   names are not allowed. The bundled Caddy has a changing address in the Docker network; give
   the container a fixed one or set your proxy's address.
+- **Shares of one client:** of the request threads, one account gets at most a quarter for its
+  API requests and one client address at most half. Large request bodies (over 256 KiB) may take
+  80 MiB of memory per account and 128 MiB in all. What goes beyond that gets `503` and may ask
+  again. The share per address needs `QUILTOR_TRUSTED_PROXIES`, too.
 - **`QUILTOR_ASSISTANT_CLIENT_JOBS` above 16:** the server has 16 slots for the relay of the
   in-browser AI. More jobs at once get `503` at the relay, ask again and go round in circles.
 

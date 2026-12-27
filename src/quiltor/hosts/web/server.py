@@ -79,6 +79,7 @@ from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http import routes as api_routes
 from quiltor.delivery.http.login_language import LOGIN_UI_LOCALES, login_ui_locale
 from quiltor.hosts.web import static_compression, stop_signals
+from quiltor.hosts.web.admission import RequestReader, Shares
 from quiltor.infrastructure.identity.runtime import ProviderAnswerInvalid, ProviderUnavailable
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.platform.ports import ProcessLockTimeout
@@ -87,15 +88,32 @@ from quiltor.modules.identity import service as identity
 from quiltor.modules.identity.service import SESSION_COOKIE
 
 MAX_BODY = 16 * 1024 * 1024  # 16 MB limit per save request
+# For the first byte of a request, and once more for its whole header block.
 REQUEST_HEADER_TIMEOUT_SECONDS = 15.0
+# All header lines of a request together; http.server only bounds each line and their number.
+MAX_HEADER_BYTES = 256 * 1024
 # While a body is read, no single recv may wait longer than this, and the whole body must
 # be in within BODY_READ_DEADLINE_SECONDS: the first stops a client that sends the headers
 # and then nothing, the second one that trickles a byte now and then (S268-102).
 BODY_RECV_TIMEOUT_SECONDS = 30.0
 BODY_READ_DEADLINE_SECONDS = 180.0
+# Below that deadline a body gets the time its size needs on a slow line, so that a small one
+# cannot be made to last three minutes.
+BODY_READ_BASE_SECONDS = 30.0
+BODY_MIN_BYTES_PER_SECOND = 32 * 1024
+# Request bodies in memory at once, by their declared length: one account of a hosted server,
+# and all requests together. One account fits a whole project import and a save beside it.
+MAX_BODY_BYTES_PER_ACCOUNT = 80 * 1024 * 1024
+MAX_BODY_BYTES = 128 * 1024 * 1024
+# A smaller body is not counted, so that a save of ordinary size never waits for an import.
+# The handler threads bound these.
+UNCOUNTED_BODY_BYTES = 256 * 1024
 # At most this many handler threads at once; a further connection is answered 503 with
 # Retry-After on the accepting thread. Overridable for an operator who sized the host.
 MAX_HANDLER_THREADS = int(os.environ.get("QUILTOR_MAX_HANDLER_THREADS", "128") or "128")
+# With all of them taken, a connection that has waited this long without a whole request gives
+# its thread to the next one: a client that only holds connections open keeps nobody out.
+MIN_REQUEST_WAIT_SECONDS = 0.5
 # The relay long polls hold a thread for up to 25 s each; they get their own smaller pool
 # out of the total, so they cannot use up the threads everything else needs.
 _DOCUMENT_PATHS = frozenset({"/api/manuscript", "/api/state", "/api/storyboards"})
@@ -115,6 +133,9 @@ SERVER_BUSY_RETRY_AFTER_SECONDS = 5
 # make us wait.
 REFUSED_BODY_DISCARD_LIMIT = 64 * 1024
 REFUSED_BODY_DISCARD_TIMEOUT_SECONDS = 2.0
+# A body refused only because the server is busy is a save that comes again: its client is
+# still sending and has to live to read the 503, so more is thrown away, after the answer.
+BUSY_BODY_DISCARD_TIMEOUT_SECONDS = 5.0
 
 RequestBodyRejectionReason = Literal[
     "missing_length",
@@ -352,6 +373,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             directory=str(server.application.public_assets),
         )
 
+    def setup(self) -> None:
+        super().setup()
+        self._reader = RequestReader(cast(io.BufferedReader, self.rfile).detach(), self.connection)
+        self.rfile = io.BufferedReader(self._reader)
+
     def handle_one_request(self) -> None:
         """Bound idle keep-alive sockets and clear state before every parse."""
         self._pending_cookies = []
@@ -363,11 +389,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._error_code = None
         self._bytes_out = 0
         self.connection.settimeout(REQUEST_HEADER_TIMEOUT_SECONDS)
+        self._reader.expect_request(REQUEST_HEADER_TIMEOUT_SECONDS, MAX_HEADER_BYTES)
+        cast(Server, self.server).waits_for_request(self.connection)
         super().handle_one_request()
 
     def parse_request(self) -> bool:
         parsed = super().parse_request()
         if not parsed:
+            return False
+        self._reader.request_arrived()
+        if not cast(Server, self.server).request_arrived(self.connection):
+            # The server has just given this connection up; nobody would read an answer.
+            self.close_connection = True
             return False
 
         # Never unbounded: a client that sends headers promising a body and then nothing
@@ -582,17 +615,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             raise RequestBodyRejected("invalid_length")
         if length > MAX_BODY:
             raise RequestBodyRejected("too_large")
-        body = self.read_request_body(length)
         media_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
         if media_type != "application/json":
-            # Drain the already bounded request body before sending the error response.
-            # Closing a Windows socket with unread request bytes can reset the connection
-            # and discard the JSON error response before the client receives it.
+            # Before the body is in memory. A small one is still taken off the socket, so
+            # that the answer gets through: see REFUSED_BODY_DISCARD_LIMIT.
+            self._discard_unread_body()
+            self._request_body_read = True
             raise RequestBodyRejected("content_type")
+        body = self.read_request_body(length)
         try:
             decoded = body.decode("utf-8")
         except UnicodeDecodeError as error:
             raise RequestBodyRejected("utf8") from error
+        del body  # not beside the text and the document made of it
         try:
             return json.loads(decoded)
         except (ValueError, RecursionError) as error:
@@ -675,8 +710,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         """Read the request body. Every route that reads it goes through here, so
         the dispatcher knows afterwards whether a refusal left it unread."""
         self._request_body_read = True
-        deadline = time.monotonic() + BODY_READ_DEADLINE_SECONDS
-        chunks: list[bytes] = []
+        deadline = time.monotonic() + min(
+            BODY_READ_DEADLINE_SECONDS,
+            BODY_READ_BASE_SECONDS + length / BODY_MIN_BYTES_PER_SECOND,
+        )
+        # Not a list of chunks to join, which would hold the body twice.
+        body = io.BytesIO()
         remaining = length
         try:
             while remaining > 0:
@@ -687,14 +726,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 chunk = self.rfile.read1(min(remaining, 1024 * 1024))
                 if not chunk:
                     break
-                chunks.append(chunk)
+                body.write(chunk)
                 remaining -= len(chunk)
         except TimeoutError as error:
             self.close_connection = True
             raise RequestBodyRejected("timeout") from error
-        return b"".join(chunks)
+        return body.getvalue()
 
-    def _discard_unread_body(self) -> None:
+    def _content_length(self) -> int:
+        """The declared length of the body; 0 where there is none or it is not a number."""
+        try:
+            return max(0, int((self.headers.get("Content-Length") or "").strip()))
+        except ValueError:
+            return 0
+
+    def _discard_unread_body(
+        self, limit: int = REFUSED_BODY_DISCARD_LIMIT, seconds: float | None = None
+    ) -> None:
         """Read and drop a small body that no route has read, so the close does not
         reset the connection; see REFUSED_BODY_DISCARD_LIMIT. Anything unbounded,
         invalid or slow is left unread. Called for refusals before a route runs, and
@@ -703,15 +751,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         and waiting for it again would stall until the deadline."""
         if self.headers.get("Transfer-Encoding"):
             return
-        try:
-            length = int((self.headers.get("Content-Length") or "").strip())
-        except ValueError:
-            return
-        if length <= 0 or length > REFUSED_BODY_DISCARD_LIMIT:
+        length = self._content_length()
+        if length <= 0 or length > limit:
             return
         # One deadline for the whole body: a timeout per recv would let a client that
         # trickles a byte now and then hold this thread for as long as it likes.
-        deadline = time.monotonic() + REFUSED_BODY_DISCARD_TIMEOUT_SECONDS
+        deadline = time.monotonic() + (
+            REFUSED_BODY_DISCARD_TIMEOUT_SECONDS if seconds is None else seconds
+        )
         remaining = length
         try:
             while remaining > 0:
@@ -719,7 +766,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if rest <= 0:
                     return
                 self.connection.settimeout(rest)
-                chunk = self.rfile.read1(remaining)
+                chunk = self.rfile.read1(min(remaining, 64 * 1024))
                 if not chunk:
                     return
                 remaining -= len(chunk)
@@ -864,7 +911,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.wfile.write(body)
 
     def login_client_address(self) -> str:
-        """The address a login start is counted under, or "" when it cannot be told (S268-2).
+        """The address a login start, or a request, is counted under; "" when it cannot be
+        told (S268-2, T-691).
 
         Behind a trusted proxy that is the last X-Forwarded-For entry (the one the proxy
         appended). Without QUILTOR_TRUSTED_PROXIES the server cannot know whether a proxy
@@ -1333,10 +1381,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 code=self._error_code,
                 **who,
             )
-        try:
-            bytes_in = max(0, int((self.headers.get("Content-Length") or "0").strip()))
-        except ValueError:
-            bytes_in = 0
         quiet = context.route == "client_asset" or context.route in log_schema.QUIET_ROUTES
         logger.event(
             "debug" if quiet else "info",
@@ -1345,7 +1389,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             route=context.route,
             status=status,
             duration_ms=round(elapsed * 1000),
-            bytes_in=bytes_in,
+            bytes_in=self._content_length(),
             bytes_out=self._bytes_out,
             request_id_rejected=True if request_id_rejected else None,
             **who,
@@ -1362,6 +1406,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         setattr(self, identity.REDIRECT_ATTR, None)
         if self.reject_foreign_request():
             return
+        # Several people share a hosted server, so none of them may have all of it.
+        address = self.login_client_address() if self.application.identity.multi_user else ""
+        with cast(Server, self.server).address_requests.held(address) as admitted:
+            if not admitted:
+                self._discard_unread_body()
+                return self._refuse_busy()
+            self._dispatch_admitted(table, on_miss=on_miss)
+
+    def _refuse_busy(self) -> None:
+        """503 `server.busy`: the same request is welcome in a moment."""
+        self.send_json(
+            http_errors.for_status(503, code="server.busy", retryable=True).payload(),
+            503,
+            headers={"Retry-After": SERVER_BUSY_RETRY_AFTER_SECONDS},
+        )
+
+    def _dispatch_admitted(self, table: dict, *, on_miss) -> None:
         path = self.path.split("?")[0]
         query = parse_qs(urlparse(self.path).query)
         registration = table.get(path)
@@ -1441,6 +1502,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self._discard_unread_body()
             return self.send_api_error(403, error_code="auth.forbidden", retryable=False)
 
+        httpd = cast(Server, self.server)
+        shared = self.application.identity.multi_user
+        account = session.sub if shared and session is not None else ""
+        with httpd.account_requests.held(account) as admitted:
+            if not admitted:
+                self._discard_unread_body()
+                return self._refuse_busy()
+            length = self._content_length() if table is api_routes.SAVE else 0
+            counted = length if UNCOUNTED_BODY_BYTES < length <= MAX_BODY_BYTES_PER_ACCOUNT else 0
+            with httpd.bodies.held(account, counted) as admitted:
+                if not admitted:
+                    self._refuse_busy()
+                    return self._discard_unread_body(
+                        MAX_BODY_BYTES_PER_ACCOUNT, BUSY_BODY_DISCARD_TIMEOUT_SECONDS
+                    )
+                self._ask_route(table, registration, session, path, query)
+
+    def _ask_route(self, table: dict, registration, session, path: str, query: dict) -> None:
         request = api_routes.Request(path=path, query=query, session=session)
         if registration.world and table is api_routes.SAVE:
             # Announced before the world is looked up, so leaving a preview cannot remove
@@ -1465,11 +1544,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             slots = cast(Server, self.server).relay_poll_slots
             if not slots.acquire(blocking=False):
                 self._discard_unread_body()
-                return self.send_json(
-                    http_errors.for_status(503, code="server.busy", retryable=True).payload(),
-                    503,
-                    headers={"Retry-After": SERVER_BUSY_RETRY_AFTER_SECONDS},
-                )
+                return self._refuse_busy()
             try:
                 registration.handler(self, request, self.application.route_services(path))
             finally:
@@ -1550,6 +1625,14 @@ class Server(socketserver.ThreadingTCPServer):
         # The accepted requests that still hold one of those slots.
         self._slot_holders: set[object] = set()
         self.relay_poll_slots = threading.BoundedSemaphore(MAX_RELAY_POLL_THREADS)
+        # Of the threads, one address of a hosted server gets half and one account a quarter
+        # for its API requests; a page and its files load well within that.
+        self.address_requests = Shares(max(1, MAX_HANDLER_THREADS // 2))
+        self.account_requests = Shares(max(1, MAX_HANDLER_THREADS // 4))
+        self.bodies = Shares(MAX_BODY_BYTES_PER_ACCOUNT, MAX_BODY_BYTES)
+        # Connections with a thread and no whole request yet, and since when.
+        self._waiting: dict[object, float] = {}
+        self._waiting_lock = threading.Lock()
         super().__init__(server_address, handler_class)
 
     def server_bind(self) -> None:
@@ -1569,9 +1652,36 @@ class Server(socketserver.ThreadingTCPServer):
         if self.stop_requested:
             raise KeyboardInterrupt
 
+    def waits_for_request(self, connection) -> None:
+        with self._waiting_lock:
+            self._waiting[connection] = time.monotonic()
+
+    def request_arrived(self, connection) -> bool:
+        """Whether the connection still has its thread, now that its request is complete."""
+        with self._waiting_lock:
+            return self._waiting.pop(connection, None) is not None
+
+    def _slot_of_a_waiting_connection(self) -> bool:
+        """Close the connection that has waited longest for its request and take its slot."""
+        with self._waiting_lock:
+            if not self._waiting:
+                return False
+            connection, since = min(self._waiting.items(), key=lambda item: item[1])
+            if time.monotonic() - since < MIN_REQUEST_WAIT_SECONDS:
+                return False
+            del self._waiting[connection]
+        try:
+            # Its thread wakes up as from a client that went away, and gives the slot back.
+            cast(socket.socket, connection).shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+        return self._thread_slots.acquire(timeout=0.25)
+
     def process_request(self, request, client_address) -> None:
         # A full house gets its 503 on the accepting thread instead of one more handler.
-        if not self._thread_slots.acquire(blocking=False):
+        if not self._thread_slots.acquire(blocking=False) and (
+            not self._slot_of_a_waiting_connection()
+        ):
             # A TCP server's request is a socket; the base type also allows a UDP tuple.
             try:
                 if not isinstance(request, socket.socket):
@@ -1606,6 +1716,8 @@ class Server(socketserver.ThreadingTCPServer):
 
     def _release_slot(self, request) -> None:
         """Give back the slot of an accepted request once, whichever thread asks first."""
+        with self._waiting_lock:
+            self._waiting.pop(request, None)
         try:
             self._slot_holders.remove(request)
         except KeyError:

@@ -21,7 +21,7 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
@@ -313,8 +313,12 @@ class BodyContentTypeTests(_LiveLocalServerTestCase):
             "Content-Length": str(len(body)),
         }
         handler.rfile = io.BytesIO(body)
+        handler.connection = MagicMock()
 
-        with self.assertRaisesRegex(ValueError, "Content-Type"):
+        with (
+            patch.object(server.Handler, "read_request_body", side_effect=AssertionError("kept")),
+            self.assertRaisesRegex(ValueError, "Content-Type"),
+        ):
             handler._read_json_body()
 
         self.assertEqual(handler.rfile.read(), b"")

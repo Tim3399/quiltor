@@ -356,6 +356,10 @@ Rest wiederherstellen (bei gestopptem Container).
   Proxys, und die Grenze für Anmeldeversuche je Client-Adresse greift nicht. Netze und Namen
   sind nicht erlaubt. Das mitgelieferte Caddy hat im Docker-Netz eine wechselnde Adresse; gib
   dem Container eine feste oder trag die Adresse deines Proxys ein.
+- **Anteile eines Clients:** Von den Anfrage-Threads bekommt ein Konto höchstens ein Viertel für
+  seine API-Anfragen, eine Client-Adresse höchstens die Hälfte. Große Anfragen (über 256 KiB)
+  dürfen je Konto 80 MiB und zusammen 128 MiB Arbeitsspeicher belegen. Was darüber liegt, bekommt
+  `503` und darf erneut fragen. Auch der Anteil je Adresse braucht `QUILTOR_TRUSTED_PROXIES`.
 - **`QUILTOR_ASSISTANT_CLIENT_JOBS` über 16:** Der Server hat 16 Plätze für das Relay der
   Browser-KI. Mehr gleichzeitige Aufträge bekommen am Relay `503`, fragen erneut und drehen
   sich im Kreis.
