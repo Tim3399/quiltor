@@ -509,7 +509,6 @@ class HeadRequestTests(HostedHarness):
 
 class LoopbackHeadRequestTests(HostedHarness):
     host_binding = "127.0.0.1"
-    public_url = ""
 
     def test_head_passes_the_host_guard_of_a_loopback_bound_server(self) -> None:
         for method in ("GET", "HEAD"):
