@@ -15,7 +15,7 @@ export const storyboard = {
   storyboardBlankNoteHint: "Anklicken oder ziehen",
   storyboardPlaceBlankNote: "Leere Notiz auf dem Storyboard platzieren",
   storyboardSearchLabel: "Welt durchsuchen",
-  storyboardSearchPlaceholder: "Figuren, Orte, Zeitpunkte, Kapitel …",
+  storyboardSearchPlaceholder: "Name oder Titel …",
   storyboardSearchEmpty: "Keine passenden Inhalte gefunden.",
   storyboardSearchHint: "Ziehe einen Treffer auf die Fläche, um ihn zu verknüpfen.",
   storyboardToggleLibrary: "Elementbibliothek ein-/ausblenden",
