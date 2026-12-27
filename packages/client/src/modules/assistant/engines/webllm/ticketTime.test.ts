@@ -321,6 +321,30 @@ describe("a cancelled generation that hangs (F-576s6-2)", () => {
     await vi.advanceTimersByTimeAsync(STOP_LIMIT_MS);
   });
 
+  it("gives up an engine that fails while it stops (F-576s8-2)", async () => {
+    const { hanging, load, executor } = hangingThenFresh();
+    let fail: (error: Error) => void = () => {};
+    hanging.chat.completions.create = vi.fn(
+      () =>
+        new Promise<WebllmCompletion>((_, reject) => {
+          fail = reject;
+        }),
+    );
+    const controller = new AbortController();
+    const cancelled = watched(executor.execute(PAYLOAD, controller.signal));
+    await vi.advanceTimersByTimeAsync(1_000);
+    controller.abort();
+    const retry = watched(executor.execute(PAYLOAD, live()));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(cancelled.at).toBe(1_000 + STOP_LIMIT_MS);
+    expect(hanging.unload).not.toHaveBeenCalled();
+    fail(new Error("The device was lost."));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(hanging.unload).toHaveBeenCalledTimes(1);
+    expect(retry.answer).toEqual(FRESH);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
   it("gets no more time from what it still writes", async () => {
     const { hanging, executor } = hangingThenFresh();
     let text = "";

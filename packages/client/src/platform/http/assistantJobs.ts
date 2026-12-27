@@ -24,7 +24,10 @@ const JOBS_PATH = "/api/assistant/jobs";
 const JOB_PATH = "/api/assistant/job";
 const CANCEL_PATH = "/api/assistant/job/cancel";
 const POLL_MS = 1000;
-/** A poll is answered at once; one that is not says nothing about the job but the connection. */
+/**
+ * A poll is answered at once; one that stays silent this long says nothing about the job but the
+ * connection. A long answer on a slow line may take longer in all, as long as it arrives.
+ */
 const POLL_LIMIT_MS = 20_000;
 /** A job is taken up within a second; one still queued after this waits for others to end. */
 const QUEUED_AFTER_MS = 5_000;
@@ -115,10 +118,12 @@ async function getJob(
   state: HttpApplicationState,
   id: string,
   signal?: AbortSignal,
+  onArriving?: () => void,
 ): Promise<AssistantJobState> {
   const response = await requestJson<{ ok: boolean; job: AssistantJobWireV1 }>(
     withWorldQuery(state, `${JOB_PATH}?id=${encodeURIComponent(id)}`),
     { signal },
+    onArriving,
   );
   return decodeAssistantJobV1(response.job, applicationCodeForHttpStatus(response.job.httpStatus));
 }
@@ -158,7 +163,7 @@ function terminalReply(job: AssistantJobState): AssistantReply {
   throw new Error(`Assistant job ${job.id} is not terminal.`);
 }
 
-/** `getJob`, given up after POLL_LIMIT_MS: a dead connection may leave it open without end. */
+/** `getJob`, given up after POLL_LIMIT_MS of silence: a dead connection may never end it. */
 async function pollJob(
   state: HttpApplicationState,
   id: string,
@@ -168,9 +173,14 @@ async function pollJob(
   const abort = () => poll.abort();
   if (signal?.aborted) abort();
   signal?.addEventListener("abort", abort, { once: true });
-  const timer = globalThis.setTimeout(abort, POLL_LIMIT_MS);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const alive = () => {
+    globalThis.clearTimeout(timer);
+    timer = globalThis.setTimeout(abort, POLL_LIMIT_MS);
+  };
+  alive();
   try {
-    return await getJob(state, id, poll.signal);
+    return await getJob(state, id, poll.signal, alive);
   } finally {
     globalThis.clearTimeout(timer);
     signal?.removeEventListener("abort", abort);
@@ -190,13 +200,11 @@ async function waitForJob(
     try {
       job = await pollJob(state, id, signal);
     } catch (error) {
+      throwIfAborted(signal);
       // A confirmed durable job must survive temporary server/transport outages. Only
       // authoritative client errors are terminal; retrying keeps the same job and
       // idempotency key instead of allowing the UI to create a duplicate job.
-      if (
-        signal?.aborted ||
-        (error instanceof ApplicationGatewayError && error.category !== "unavailable")
-      ) {
+      if (error instanceof ApplicationGatewayError && error.category !== "unavailable") {
         throw error;
       }
       onWait("unreachable");

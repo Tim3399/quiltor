@@ -292,12 +292,83 @@ describe("assistant job API", () => {
     await expect(reply).resolves.toEqual(REPLY);
   });
 
+  const hanging = (_url: string, init?: RequestInit) =>
+    new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    });
+
+  /** An answer whose pieces come `every` ms; without its end it goes silent after them. */
+  const inPieces =
+    (pieces: string[], every: number, ends: boolean) =>
+    async (_url: string, init?: RequestInit): Promise<Response> => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          pieces.forEach((piece, index) => {
+            setTimeout(() => controller.enqueue(encoder.encode(piece)), (index + 1) * every);
+          });
+          if (ends) setTimeout(() => controller.close(), pieces.length * every);
+          init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+        },
+      });
+      return new Response(body, { status: 200 });
+    };
+
+  it("lets a long answer arrive on a slow line (F-576s9-1)", async () => {
+    vi.useFakeTimers();
+    const text = JSON.stringify({ ok: true, job: completedJob() });
+    const size = Math.ceil(text.length / 4);
+    const pieces = [0, 1, 2, 3].map((index) => text.slice(index * size, (index + 1) * size));
+    const fetchMock = vi.fn(inPieces(pieces, 15_000, true));
+    vi.stubGlobal("fetch", fetchMock);
+    const waits: AssistantJobWait[] = [];
+    const reply = application.assistant.wait("job-1", undefined, (wait) => waits.push(wait));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(waits).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await expect(reply).resolves.toEqual(REPLY);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives up an answer that goes silent on its way, and asks again (F-576s9-1)", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn(inPieces(['{"ok":true,'], 15_000, false))
+      .mockImplementationOnce(inPieces(['{"ok":true,'], 15_000, false))
+      .mockImplementationOnce(async () => response({ ok: true, job: completedJob() }));
+    vi.stubGlobal("fetch", fetchMock);
+    const waits: AssistantJobWait[] = [];
+    const reply = application.assistant.wait("job-1", undefined, (wait) => waits.push(wait));
+    await vi.advanceTimersByTimeAsync(34_999);
+    expect(waits).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(waits).toEqual(["unreachable"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(reply).resolves.toEqual(REPLY);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("ends at once when it is left while a poll is open (F-576s8-3)", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(hanging);
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    const waits: AssistantJobWait[] = [];
+    const failed = vi.fn();
+    application.assistant
+      .wait("job-1", controller.signal, (wait) => waits.push(wait))
+      .catch(failed);
+    await vi.advanceTimersByTimeAsync(5_000);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "AbortError" }));
+    expect(waits).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("gives up a poll that is never answered, and asks again (T-585)", async () => {
     vi.useFakeTimers();
-    const hanging = (_url: string, init?: RequestInit) =>
-      new Promise<Response>((_, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-      });
     const fetchMock = vi
       .fn(hanging)
       .mockImplementationOnce(hanging)
