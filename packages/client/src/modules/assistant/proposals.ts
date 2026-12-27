@@ -1,4 +1,5 @@
 import type { MessageKey, Translate } from "../../i18n";
+import { normalizeEntityAliasV1 } from "../../shared/entityAliasNormalizationV1";
 import { uid } from "../../shared/id";
 import type {
   FigureEdge,
@@ -31,6 +32,11 @@ export type AssistantProposalApplyResult = {
   appliedIndices: number[];
   skipped: Array<{ index: number; reason: AssistantProposalSkipReason }>;
 };
+
+/** The first `limit` characters. A cut by code units could halve one, and that text cannot be saved. */
+function cut(value: unknown, limit: number): string {
+  return Array.from(String(value)).slice(0, limit).join("");
+}
 
 function gridPosition(index: number): { x: number; y: number } {
   return { x: 96 + (index % 4) * GRID_X, y: 96 + Math.floor(index / 4) * GRID_Y };
@@ -96,9 +102,9 @@ export function applyAssistantProposalsWithResult(
         id,
         ...gridPosition(nodeIndex),
         type: elementType(element.type),
-        name: String(element.name || t("defaultElementName")).slice(0, 160),
-        label: String(element.label || "").slice(0, 160),
-        sub: String(element.sub || "").slice(0, 1000),
+        name: cut(element.name || t("defaultElementName"), 160),
+        label: cut(element.label || "", 160),
+        sub: cut(element.sub || "", 1000),
         profile: sanitizeProfile(element.profile, id),
         aliases: sanitizeAliases(element.aliases),
       };
@@ -110,13 +116,13 @@ export function applyAssistantProposalsWithResult(
           ? {
               ...node,
               ...(typeof proposal.patch.name === "string"
-                ? { name: proposal.patch.name.slice(0, 160) }
+                ? { name: cut(proposal.patch.name, 160) }
                 : {}),
               ...(typeof proposal.patch.label === "string"
-                ? { label: proposal.patch.label.slice(0, 160) }
+                ? { label: cut(proposal.patch.label, 160) }
                 : {}),
               ...(typeof proposal.patch.sub === "string"
-                ? { sub: proposal.patch.sub.slice(0, 1000) }
+                ? { sub: cut(proposal.patch.sub, 1000) }
                 : {}),
               ...(proposal.patch.profile
                 ? {
@@ -136,7 +142,13 @@ export function applyAssistantProposalsWithResult(
         if (item.id !== into.id) return item;
         const date = filled(item.date, moment.date, into.read.date, 20);
         const note = filled(item.note, moment.note, into.read.note, 1000);
-        return { ...item, ...(date ? { date } : {}), ...(note ? { note } : {}) };
+        const after = { ...item, ...(date ? { date } : {}), ...(note ? { note } : {}) };
+        // References and marks are positions in the note: they do not hold in another text.
+        if (note && note !== item.note) {
+          delete after.noteReferences;
+          delete after.noteMarks;
+        }
+        return after;
       });
     } else if (proposal.kind === "create_timeline_moment") {
       const id = proposalId(proposal.tempId, "t");
@@ -147,10 +159,10 @@ export function applyAssistantProposalsWithResult(
       }
       const moment: TimelineMoment = {
         id,
-        title: String(proposal.moment.title || t("newMoment")).slice(0, 160),
+        title: cut(proposal.moment.title || t("newMoment"), 160),
       };
-      if (proposal.moment.date) moment.date = String(proposal.moment.date).slice(0, 20);
-      if (proposal.moment.note) moment.note = String(proposal.moment.note).slice(0, 1000);
+      if (proposal.moment.date) moment.date = cut(proposal.moment.date, 20);
+      if (proposal.moment.note) moment.note = cut(proposal.moment.note, 1000);
       next.timeline = insertTimelineMoment(next.timeline, moment, next.timeline.length);
     } else if (proposal.kind === "create_relationship") {
       const from = resolve(proposal.relationship.from),
@@ -175,7 +187,7 @@ export function applyAssistantProposalsWithResult(
         id: uid("e"),
         from,
         to,
-        label: String(proposal.relationship.label || "").slice(0, 160),
+        label: cut(proposal.relationship.label || "", 160),
         directed: directed,
         ...relationshipAppearance(proposal.relationship),
       });
@@ -266,7 +278,9 @@ function missingProposalDependency(
     proposal.kind === "set_relationship_at_moment" ||
     proposal.kind === "set_presence"
   ) {
-    if (proposal.momentId && !hasMoment(proposal.momentId)) return "missing_moment";
+    // Only a presence may be without a moment.
+    const optional = proposal.kind === "set_presence" && !proposal.momentId;
+    if (!optional && !hasMoment(proposal.momentId ?? "")) return "missing_moment";
   }
   if (
     proposal.kind === "set_presence" &&
@@ -306,7 +320,7 @@ function filled(
   limit: number,
 ): string {
   if (proposed && proposed !== read) return proposed;
-  return current || String(proposed || "").slice(0, limit);
+  return current || cut(proposed || "", limit);
 }
 
 function filledProfile(node: FigureNode, proposed: Profile | undefined): FigureNode["profile"] {
@@ -327,9 +341,17 @@ function filledProfile(node: FigureNode, proposed: Profile | undefined): FigureN
   return { ...current, fields, ...(notes ? { notes } : {}) };
 }
 
+/** Whether two other names are one: by `nameKey`, or as the contract compares them. */
+function sameAlias(left: string, right: string): boolean {
+  return (
+    nameKey(left) === nameKey(right) ||
+    normalizeEntityAliasV1(left) === normalizeEntityAliasV1(right)
+  );
+}
+
 function filledAliases(current: FigureNode["aliases"] = [], proposed: FigureNode["aliases"]) {
   const known = ({ alias }: { alias: string }) =>
-    current.some((there) => isSame({ key: nameKey(there.alias) }, { key: nameKey(alias) }));
+    current.some((there) => sameAlias(there.alias, alias));
   return [...current, ...(sanitizeAliases(proposed) || []).filter((item) => !known(item))];
 }
 
@@ -395,7 +417,7 @@ function sanitizeProfilePatch(
 ): Pick<Profile, "notes" | "fields"> {
   if (!profile) return {};
   const result: Pick<Profile, "notes" | "fields"> = {};
-  if (typeof profile.notes === "string") result.notes = profile.notes.slice(0, 4000);
+  if (typeof profile.notes === "string") result.notes = cut(profile.notes, 4000);
   if (Array.isArray(profile.fields)) {
     const fields: ProfileField[] = [];
     const seenIds = new Set<string>();
@@ -414,8 +436,8 @@ function sanitizeProfilePatch(
       fields.push({
         ...candidate,
         id,
-        key: Array.from(candidate.key).slice(0, 160).join(""),
-        value: Array.from(candidate.value).slice(0, 4000).join(""),
+        key: cut(candidate.key, 160),
+        value: cut(candidate.value, 4000),
       });
     }
     result.fields = fields;
@@ -423,7 +445,7 @@ function sanitizeProfilePatch(
   }
   const legacy: Profile = {};
   for (const key of LEGACY_PROFILE_FIELD_KEYS) {
-    if (typeof profile[key] === "string") legacy[key] = profile[key].slice(0, 4000);
+    if (typeof profile[key] === "string") legacy[key] = cut(profile[key], 4000);
   }
   const fields = normalizeProfileFields(legacy, ownerId);
   if (fields.length) result.fields = fields;
@@ -460,12 +482,12 @@ function applyProfilePatch(
 }
 
 function sanitizeAliases(aliases?: FigureNode["aliases"]): FigureNode["aliases"] {
-  const seen = new Set<string>();
+  const seen: string[] = [];
   return (aliases || []).flatMap((item) => {
-    const alias = typeof item?.alias === "string" ? item.alias.trim().slice(0, 160) : "";
-    const normalized = alias.toLocaleLowerCase().replace(/\s+/g, " ");
-    if (!alias || seen.has(normalized)) return [];
-    seen.add(normalized);
+    const alias = typeof item?.alias === "string" ? cut(item.alias.trim(), 160) : "";
+    // The contract refuses a name of punctuation alone, and two that differ only in it.
+    if (!normalizeEntityAliasV1(alias) || seen.some((there) => sameAlias(there, alias))) return [];
+    seen.push(alias);
     return [{ alias, source: "assistant" as const }];
   });
 }
