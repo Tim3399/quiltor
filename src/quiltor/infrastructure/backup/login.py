@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from quiltor.application.backups import BackupGatewayError
+from quiltor.application.backups.types import LoginStatus
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.identity.runtime import (
     StdlibIdentityGateway,
@@ -278,7 +279,7 @@ class BackupLoginRuntime:
             raise ValueError("The issuer returned an invalid token lifetime.")
         return self._clock() + seconds
 
-    def complete(self, code: str, state: str, redirect_uri: str) -> dict[str, Any]:
+    def complete(self, code: str, state: str, redirect_uri: str) -> LoginStatus:
         pending = self.consume_pending(state)
         if pending is None:
             raise ValueError("Unknown or expired login attempt.")
@@ -449,7 +450,7 @@ class BackupLoginRuntime:
                 self._sign_out(base, only=record)
             return ""
 
-    def status(self, base_url: str) -> dict[str, Any]:
+    def status(self, base_url: str) -> LoginStatus:
         base = remote.canonical_endpoint(base_url)
         record = self._read(base)
         issuer = str(record.get("issuer", "")) if record else ""

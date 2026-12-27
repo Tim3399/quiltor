@@ -11,13 +11,14 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import _isolation  # noqa: F401
 
 from quiltor.application.backup_manifest import (
     BackupContractError,
+    SnapshotManifest,
     build_manifest_files,
     manifest_identifier,
     strict_json_loads,
@@ -278,7 +279,7 @@ class BackupManifestSecurityTests(unittest.TestCase):
         with patch.object(
             snapshots, "_is_link_or_reparse", side_effect=lambda path: path == context.root
         ):
-            warning = store.upload(context, self._manifest(), authorization)
+            warning = store.upload(context, cast(SnapshotManifest, self._manifest()), authorization)
         self.assertEqual(warning, "backup.transfer_status_failed")
         gateway.push.assert_called_once()
         self.assertFalse(context.root.exists())
@@ -525,7 +526,7 @@ class BackupManifestSecurityTests(unittest.TestCase):
             (root / snapshots.LABELS_NAME).symlink_to(elsewhere)
         except OSError:
             self.skipTest("cannot create a symlink on this machine")
-        entry = {"id": "0" * 64, "message": "Cloud sync"}
+        entry = cast(SnapshotManifest, {"id": "0" * 64, "message": "Cloud sync"})
         logger = Mock()
         store = SnapshotStore(self.root / "history", structured_logger=logger)
         store.adopt_label(self.context, entry, "manual")
@@ -536,7 +537,7 @@ class BackupManifestSecurityTests(unittest.TestCase):
 
     def test_a_folder_in_place_of_the_labels_does_not_fail_a_done_restore(self) -> None:
         (self.context.root / snapshots.LABELS_NAME).mkdir(parents=True)
-        entry = {"id": "0" * 64, "message": "Cloud sync"}
+        entry = cast(SnapshotManifest, {"id": "0" * 64, "message": "Cloud sync"})
         logger = Mock()
         SnapshotStore(self.root / "history", structured_logger=logger).adopt_label(
             self.context, entry, "manual"

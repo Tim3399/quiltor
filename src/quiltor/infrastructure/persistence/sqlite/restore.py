@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from quiltor.application.backups.errors import BackupFileUnusable, RestoreTargetChanged
-from quiltor.application.backups.types import CopyCheck, RestoreRequest
+from quiltor.application.backups.types import CopyCheck, LocalBackup, RestoreRequest
 from quiltor.application.errors import SchemaNewerThanSupported, is_drive_gone
 from quiltor.application.server_time import wire_timestamp
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
@@ -247,7 +247,7 @@ def _last_verified(backups_dir: Path) -> Path | None:
         return None
 
 
-def list_backups(backups_dir: Path | None = None) -> list[dict[str, Any]]:
+def list_backups(backups_dir: Path | None = None) -> list[LocalBackup]:
     source_dir = backups_dir or config.BACKUPS
     return [
         {

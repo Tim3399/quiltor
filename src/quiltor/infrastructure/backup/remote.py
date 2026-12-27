@@ -42,14 +42,16 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from quiltor.application.backup_manifest import (
     DIGEST_RE,
     MAX_BLOB_BYTES,
     BackupContractError,
+    SnapshotManifest,
+    SyncHead,
     strict_json_loads,
     validate_manifest,
     verify_blob,
@@ -59,6 +61,7 @@ from quiltor.application.backups import (
     BackupServerAnswer,
     BackupServerRefusedSignIn,
 )
+from quiltor.application.backups.types import RemoteAccount, RemoteWorld
 from quiltor.application.synchronization.errors import SyncGatewayFailure
 from quiltor.domain.json_values import MAX_SAFE_INTEGER
 from quiltor.infrastructure.no_redirect import NoRedirect
@@ -214,7 +217,7 @@ def _request(
                 raise SyncGatewayFailure(
                     code,
                     status=exc.code,
-                    head=head if isinstance(head, dict) else None,
+                    head=cast(SyncHead, head) if isinstance(head, dict) else None,
                 ) from exc
         if absent_ok and exc.code == 404:
             return b""
@@ -270,7 +273,7 @@ def _sync_json_request(
         raise SyncGatewayFailure(
             code,
             status=exc.code,
-            head=head if isinstance(head, dict) else None,
+            head=cast(SyncHead, head) if isinstance(head, dict) else None,
         ) from exc
     except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
         raise SyncGatewayFailure("sync.unavailable", status=502) from exc
@@ -279,7 +282,7 @@ def _sync_json_request(
     return value
 
 
-def account(base_url: str, authorization: BackupAuthorization) -> dict[str, Any]:
+def account(base_url: str, authorization: BackupAuthorization) -> RemoteAccount:
     value = _sync_json_request("GET", base_url, "/v1/account", authorization)
     if not {"accountId", "access", "usedBytes", "limitBytes", "deleteAfter"} <= value.keys():
         raise SyncGatewayFailure("sync.invalid_response", status=502)
@@ -310,10 +313,10 @@ def account(base_url: str, authorization: BackupAuthorization) -> dict[str, Any]
                 raise ValueError
         except ValueError as exc:
             raise SyncGatewayFailure("sync.invalid_response", status=502) from exc
-    return value
+    return cast(RemoteAccount, value)
 
 
-def sync_head(ctx: Any, authorization: BackupAuthorization) -> dict[str, Any]:
+def sync_head(ctx: Any, authorization: BackupAuthorization) -> SyncHead:
     value = _sync_json_request("GET", _base(ctx), f"/v1/worlds/{ctx.root.name}/sync", authorization)
     return _validated_head(value)
 
@@ -323,7 +326,7 @@ def compare_and_set_head(
     expected_generation: int,
     snapshot_id: str,
     authorization: BackupAuthorization,
-) -> dict[str, Any]:
+) -> SyncHead:
     if type(expected_generation) is not int or expected_generation < 0:
         raise ValueError("Expected generation must be a non-negative integer.")
     if DIGEST_RE.fullmatch(snapshot_id) is None:
@@ -338,7 +341,7 @@ def compare_and_set_head(
     return _validated_head(value)
 
 
-def _validated_head(value: dict[str, Any]) -> dict[str, Any]:
+def _validated_head(value: dict[str, Any]) -> SyncHead:
     generation = value.get("generation")
     snapshot_id = value.get("snapshotId")
     if type(generation) is not int or generation < 0 or generation > MAX_SAFE_INTEGER:
@@ -358,7 +361,7 @@ def _base(ctx: Any) -> str:
 
 def push(
     ctx: Any,
-    entry: dict[str, Any],
+    entry: Mapping[str, object],
     read_blob: Callable[[str], bytes],
     authorization: BackupAuthorization,
 ) -> None:
@@ -463,7 +466,7 @@ def existing_blobs(ctx: Any, authorization: BackupAuthorization) -> list[str]:
     return [item for item in blobs if type(item) is str and DIGEST_RE.fullmatch(item)]
 
 
-def worlds(base_url: str, authorization: BackupAuthorization) -> list[dict[str, Any]]:
+def worlds(base_url: str, authorization: BackupAuthorization) -> list[RemoteWorld]:
     """Worlds the endpoint holds backups for, newest activity first.
 
     Takes a bare URL rather than a BackupContext: the caller restoring onto an
@@ -477,10 +480,10 @@ def worlds(base_url: str, authorization: BackupAuthorization) -> list[dict[str, 
         or type(parsed["worlds"]) is not list
     ):
         raise BackupServerAnswer("Backup endpoint returned an invalid response.")
-    return list(parsed["worlds"])
+    return cast(list[RemoteWorld], list(parsed["worlds"]))
 
 
-def snapshots(ctx: Any, authorization: BackupAuthorization) -> list[dict[str, Any]]:
+def snapshots(ctx: Any, authorization: BackupAuthorization) -> list[SnapshotManifest]:
     """Manifests stored at the endpoint, oldest first. Used to restore a world
     onto a machine whose local history is empty."""
     body = _request(

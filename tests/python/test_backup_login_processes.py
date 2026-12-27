@@ -25,6 +25,7 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.application.backups import BackupGatewayError
+from quiltor.application.backups.types import LoginStatus
 from quiltor.infrastructure.backup import login
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.platform import system
@@ -496,7 +497,7 @@ class HeldLockTests(unittest.TestCase):
             if stream is not None:
                 stream.close()
 
-    def _sign_in(self, runtime: BackupLoginRuntime) -> dict[str, Any]:
+    def _sign_in(self, runtime: BackupLoginRuntime) -> LoginStatus:
         code, state = self.issuer.authorize(runtime.begin(self.base, REDIRECT))
         return runtime.complete(code, state, REDIRECT)
 

@@ -16,6 +16,7 @@ from quiltor.application.documents.types import (
 from quiltor.application.errors import InvalidApplicationInput
 from quiltor.application.place_maps import PlaceMapRepository
 from quiltor.application.telemetry import UseCaseObserver
+from quiltor.domain.json_values import JsonObject
 from quiltor.domain.manuscript import story_time_anchor_issue
 from quiltor.domain.story_world.map_dimensions import map_image_ids, with_map_dimensions
 from quiltor.domain.story_world.validation import valid_figures, valid_manuscript
@@ -61,7 +62,7 @@ class DocumentUseCases:
             raise FileNotFoundError("This world does not exist.")
         return self._documents.revision_checkpoint(database)
 
-    def load_pair(self, database: Path) -> tuple[dict[str, Any], dict[str, Any]]:
+    def load_pair(self, database: Path) -> tuple[JsonObject, JsonObject]:
         return (
             self._documents.load("manuscript", database),
             self._sized_maps(self._documents.load("figures", database), database),

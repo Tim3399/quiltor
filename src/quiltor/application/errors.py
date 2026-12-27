@@ -10,6 +10,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, NotRequired, TypedDict
 
+from quiltor.application.backup_manifest import SyncHead
+
 
 class StructuredError(TypedDict):
     """An application failure as every host serializes it."""
@@ -122,7 +124,7 @@ class SyncGatewayFailure(ApplicationGatewayError):
         code: str = "sync.unavailable",
         *,
         status: int = 502,
-        head: dict[str, Any] | None = None,
+        head: SyncHead | None = None,
     ) -> None:
         super().__init__(code, params={"status": status, **({"head": head} if head else {})})
         self.code = code

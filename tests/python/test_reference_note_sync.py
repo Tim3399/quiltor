@@ -15,9 +15,11 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backup_manifest import SnapshotManifest
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.document_wire_v1 import DocumentKind
 from quiltor.application.synchronization import SynchronizationUseCases
+from quiltor.application.synchronization.types import SyncAnswer
 from quiltor.application.worlds import WorldRepository
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.backup.sync_state import JsonSyncStateStore
@@ -118,7 +120,7 @@ class ReferenceNotePullTests(unittest.TestCase):
             pushed = service.synchronize(context, "owner", self.authorization, "sync")
         self.assertEqual(pushed["state"], "synced")
 
-    def _pull(self) -> dict[str, Any]:
+    def _pull(self) -> SyncAnswer:
         context, service = self.devices["b"]
         unlinked = service.status(context, "owner", self.authorization)
         return service.synchronize(
@@ -130,7 +132,7 @@ class ReferenceNotePullTests(unittest.TestCase):
             expected_local_fingerprint=unlinked["localFingerprint"],
         )
 
-    def _entry(self) -> dict[str, Any]:
+    def _entry(self) -> SnapshotManifest:
         (entry,) = self.remote.snapshots_by_world[WORLD_ID].values()
         return entry
 

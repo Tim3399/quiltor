@@ -4,14 +4,13 @@ from __future__ import annotations
 
 import threading
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
 
-from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backup_manifest import BackupContractError, SnapshotManifest, SyncHead
 from quiltor.application.backups import (
     BackupAuthorization,
     BackupEndpointNotConfigured,
@@ -21,6 +20,7 @@ from quiltor.application.backups import (
     WorldBackupContext,
 )
 from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES, remote_kind
+from quiltor.application.backups.types import RemoteAccount
 from quiltor.application.document_wire_v1 import (
     DocumentKind,
     InvalidDocumentWireV1,
@@ -34,9 +34,17 @@ from quiltor.application.synchronization.errors import (
     SyncRequestInvalid,
 )
 from quiltor.application.synchronization.ports import SyncStateStore
+from quiltor.application.synchronization.types import (
+    PendingPush,
+    SavedSync,
+    SyncAnswer,
+    SyncPreview,
+    SyncState,
+    SyncWarning,
+)
 from quiltor.application.worlds import WorldRepository
 from quiltor.domain.canonical_json import canonical_digest
-from quiltor.domain.json_values import as_object
+from quiltor.domain.json_values import JsonObject, as_object
 
 # The caller's lock around the active world, such as the HTTP host's `threading.RLock`.
 type LocalLock = AbstractContextManager[object]
@@ -174,7 +182,7 @@ class SynchronizationUseCases:
         return RemovedImages(removed)
 
     @staticmethod
-    def _account_id(account: dict[str, Any], owner_sub: str) -> str:
+    def _account_id(account: Mapping[str, object], owner_sub: str) -> str:
         del owner_sub
         value = account.get("accountId")
         if not isinstance(value, str) or not value:
@@ -183,7 +191,7 @@ class SynchronizationUseCases:
 
     def _remote_context(
         self, context: WorldBackupContext, authorization: BackupAuthorization, owner_sub: str
-    ) -> tuple[dict[str, Any], str, dict[str, Any]]:
+    ) -> tuple[RemoteAccount, str, SyncHead]:
         if not context.endpoint_url:
             raise BackupEndpointNotConfigured()
         account = self._remote.account(context.endpoint_url, authorization)
@@ -195,11 +203,11 @@ class SynchronizationUseCases:
         self,
         context: WorldBackupContext,
         account_id: str,
-        head: dict[str, Any],
-        saved: dict[str, Any] | None,
+        head: SyncHead,
+        saved: SavedSync | None,
         owner_sub: str,
         local_lock: LocalLock | None,
-    ) -> dict[str, Any] | None:
+    ) -> SavedSync | None:
         if not saved:
             return saved
         pending_pull = as_object(saved.get("pendingPull"))
@@ -255,7 +263,7 @@ class SynchronizationUseCases:
         authorization: BackupAuthorization,
         *,
         local_lock: LocalLock | None = None,
-    ) -> dict[str, Any]:
+    ) -> SyncAnswer:
         with self._sync_lock(context.root.name):
             return self._status(context, owner_sub, authorization, local_lock=local_lock)
 
@@ -266,7 +274,7 @@ class SynchronizationUseCases:
         authorization: BackupAuthorization,
         *,
         local_lock: LocalLock | None,
-    ) -> dict[str, Any]:
+    ) -> SyncAnswer:
         context, local, account, _account_id, head, saved, state = self._compared(
             context, owner_sub, authorization, local_lock
         )
@@ -281,11 +289,11 @@ class SynchronizationUseCases:
     ) -> tuple[
         WorldBackupContext,
         str,
-        dict[str, Any],
+        RemoteAccount,
         str,
-        dict[str, Any],
-        dict[str, Any] | None,
-        str,
+        SyncHead,
+        SavedSync | None,
+        SyncState,
     ]:
         """The world beside the server: context, local fingerprint, account, its id, head, what
         was saved of the last sync, and the state. A conflict keeps the local version first."""
@@ -311,7 +319,7 @@ class SynchronizationUseCases:
         return context, local, account, account_id, head, saved, state
 
     @staticmethod
-    def _classify(local: str, head: dict[str, Any], saved: dict[str, Any] | None) -> str:
+    def _classify(local: str, head: SyncHead, saved: SavedSync | None) -> SyncState:
         if saved is None or type(saved.get("baseGeneration")) is not int:
             return "local-pending" if head["snapshotId"] is None else "unlinked"
         local_changed = local != saved.get("baseFingerprint")
@@ -330,15 +338,15 @@ class SynchronizationUseCases:
     def _response(
         context: WorldBackupContext,
         local: str,
-        head: dict[str, Any],
-        saved: dict[str, Any] | None,
-        state: str,
-        account: dict[str, Any],
+        head: SyncHead,
+        saved: SavedSync | None,
+        state: SyncState,
+        account: RemoteAccount,
         *,
         reload_required: bool | None = None,
         local_snapshot_id: str | None = None,
-    ) -> dict[str, Any]:
-        result: dict[str, Any] = {
+    ) -> SyncAnswer:
+        result: SyncAnswer = {
             "ok": True,
             "configured": True,
             "endpoint": context.endpoint_url,
@@ -357,7 +365,7 @@ class SynchronizationUseCases:
         return result
 
     @staticmethod
-    def _baseline(head: dict[str, Any], fingerprint: str, *, last_synced_at: str) -> dict[str, Any]:
+    def _baseline(head: SyncHead, fingerprint: str, *, last_synced_at: str) -> SavedSync:
         return {
             "baseGeneration": head["generation"],
             "baseSnapshotId": head["snapshotId"],
@@ -375,7 +383,7 @@ class SynchronizationUseCases:
         expected_generation: int | None = None,
         expected_local_fingerprint: str = "",
         local_lock: LocalLock | None = None,
-    ) -> dict[str, Any]:
+    ) -> SyncAnswer:
         with self._sync_lock(context.root.name):
             return self._synchronize(
                 context,
@@ -397,7 +405,7 @@ class SynchronizationUseCases:
         expected_generation: int | None,
         expected_local_fingerprint: str,
         local_lock: LocalLock | None,
-    ) -> dict[str, Any]:
+    ) -> SyncAnswer:
         if action not in {"sync", "keep-local", "use-remote"}:
             raise SyncRequestInvalid(params={"field": "action"})
         context, local, account, account_id, head, saved, state = self._compared(
@@ -477,14 +485,14 @@ class SynchronizationUseCases:
         self,
         context: WorldBackupContext,
         authorization: BackupAuthorization,
-        account: dict[str, Any],
+        account: RemoteAccount,
         account_id: str,
-        head: dict[str, Any],
+        head: SyncHead,
         local: str,
         expected_generation: int,
         owner_sub: str,
         local_lock: LocalLock | None,
-    ) -> dict[str, Any]:
+    ) -> SyncAnswer:
         with self._locked(local_lock):
             current = self._current_context(context, owner_sub)
             self._same_endpoint(context, current)
@@ -504,7 +512,7 @@ class SynchronizationUseCases:
             if isinstance(exc.__cause__, SyncGatewayFailure):
                 raise exc.__cause__ from exc
             raise
-        pending = {
+        pending: PendingPush = {
             "expectedGeneration": expected_generation,
             "snapshotId": snapshot_id,
             "fingerprint": local,
@@ -522,7 +530,7 @@ class SynchronizationUseCases:
             context, expected_generation, snapshot_id, authorization
         )
         baseline = self._baseline(updated, local, last_synced_at=_now())
-        warnings: list[str] = []
+        warnings: list[SyncWarning] = []
         if transfer_warning is not None:
             warnings.append("sync.state_not_saved")
         with self._locked(local_lock):
@@ -556,8 +564,8 @@ class SynchronizationUseCases:
         return response
 
     def _head_snapshot(
-        self, context: WorldBackupContext, head: dict[str, Any], authorization: BackupAuthorization
-    ) -> tuple[str, dict[str, Any]]:
+        self, context: WorldBackupContext, head: SyncHead, authorization: BackupAuthorization
+    ) -> tuple[str, SnapshotManifest]:
         """The id and the manifest of the snapshot the server's head names."""
         snapshot_id = head.get("snapshotId")
         if not isinstance(snapshot_id, str):
@@ -573,14 +581,14 @@ class SynchronizationUseCases:
         context: WorldBackupContext,
         owner_sub: str,
         authorization: BackupAuthorization,
-        account: dict[str, Any],
+        account: RemoteAccount,
         account_id: str,
-        head: dict[str, Any],
+        head: SyncHead,
         expected_local: str,
         local_lock: LocalLock | None,
         *,
         clean: bool = False,
-    ) -> dict[str, Any]:
+    ) -> SyncAnswer:
         """`clean`: this device had no change of its own, so nothing older comes back."""
         snapshot_id, entry = self._head_snapshot(context, head, authorization)
         _documents, cached_blobs, target_fingerprint = self._validated_remote_documents(
@@ -599,7 +607,7 @@ class SynchronizationUseCases:
                 raise SyncConflict(params={"reason": "local_changed"})
             context = current
             previous_revisions = self._documents.revision_checkpoint(context.database)
-            safety_entry: dict[str, Any] | None = None
+            safety_entry: SnapshotManifest | None = None
             if self._documents.exists(context.database):
                 self._history.commit(
                     context,
@@ -616,7 +624,7 @@ class SynchronizationUseCases:
                 self._state.load(context.root.name, context.endpoint_url, account_id) or {}
             )
             restore_id = uuid.uuid4().hex
-            pending_state = {
+            pending_state: SavedSync = {
                 **saved_before,
                 "pendingPull": {
                     "restoreId": restore_id,
@@ -720,12 +728,12 @@ class SynchronizationUseCases:
                     )
                 raise
         baseline = self._baseline(head, local, last_synced_at=_now())
-        warnings: list[str] = []
+        warnings: list[SyncWarning] = []
         try:
             with self._locked(local_lock):
                 self._state.save(context.root.name, context.endpoint_url, account_id, baseline)
-            response_state = "synced"
-            response_saved: dict[str, Any] | None = baseline
+            response_state: SyncState = "synced"
+            response_saved: SavedSync | None = baseline
         except OSError:
             warnings.append("sync.state_not_saved")
             response_state = "unlinked"
@@ -754,7 +762,7 @@ class SynchronizationUseCases:
         context: WorldBackupContext,
         owner_sub: str,
         authorization: BackupAuthorization,
-    ) -> dict[str, Any]:
+    ) -> SyncPreview:
         _account, _account_id, head = self._remote_context(context, authorization, owner_sub)
         snapshot_id, entry = self._head_snapshot(context, head, authorization)
         documents, _cached, _target = self._validated_remote_documents(
@@ -773,9 +781,9 @@ class SynchronizationUseCases:
     def _validated_remote_documents(
         self,
         context: WorldBackupContext,
-        entry: dict[str, Any],
+        entry: SnapshotManifest,
         authorization: BackupAuthorization,
-    ) -> tuple[dict[str, Any], dict[str, bytes], str]:
+    ) -> tuple[dict[str, JsonObject], dict[str, bytes], str]:
         """Materialize and validate an untrusted snapshot away from the active world."""
 
         cached_blobs: dict[str, bytes] = {}
@@ -812,7 +820,7 @@ class SynchronizationUseCases:
             # once a step changes document content (F-177-1).
             self._documents.migrate(temporary.database)
             kinds: tuple[DocumentKind, ...] = ("manuscript", "figures", "storyboards")
-            documents: dict[str, dict[str, Any]] = {
+            documents: dict[str, JsonObject] = {
                 kind: self._documents.load(kind, temporary.database) for kind in kinds
             }
             try:
