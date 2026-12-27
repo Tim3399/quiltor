@@ -1,11 +1,13 @@
+import type { Locator } from "@playwright/test";
 import { getViewportForBounds } from "@xyflow/react";
 import { drawnFigures, exampleWorldDocuments, mockExampleWorld } from "./support/example-world";
 import { expect, test } from "./support/transient-network";
 
 /**
- * T-684: in the first view of the figure board no card lies under the minimap, and the cards are
- * no smaller for it than they have to be (D-807). Each size compares the view with React Flow's
- * plain fit of the same cards: where that is already clear, the zoom is the plain fit's.
+ * T-684: in the first view of the figure board, and after its fit button, no card lies under the
+ * minimap. The view gives way by the smallest amount for that and never shows the cards in a
+ * coarser tier (D-811): in all these sizes a move is enough, so the zoom stays that of React
+ * Flow's plain fit.
  *
  * At 900px, the regular width, a low window puts cards under the minimap; on a wide window the
  * test world's lower right corner is empty. At 800px the minimap is the smaller one.
@@ -14,29 +16,38 @@ const SIZES = [
   { width: 900, height: 760 },
   { width: 900, height: 660, plainFitCovers: true },
   { width: 800, height: 660 },
-  // A canvas of 1240x640, whatever the window's bars take: the size D-807 was decided on.
+  // Canvas sizes, whatever the window's bars take: in the first the cards the plain fit ends
+  // with are larger than the ones it was worked out from, the second D-807 was decided on.
+  { width: 900, height: 760, canvas: { width: 680, height: 520 }, plainFitCovers: true },
   { width: 1440, height: 900, canvas: { width: 1240, height: 640 }, plainFitCovers: false },
 ];
+
+/** What the first fit measures: every card in its detail size, whatever tier it ends in. */
+const CARD = { width: 200, height: 96 };
+const FAVOURITE = { width: 240, height: 112 };
 
 type Rect = { left: number; top: number; right: number; bottom: number };
 const overlap = (a: Rect, b: Rect) =>
   a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom;
 
+const tierOf = (area: Locator) =>
+  area.evaluate((element) => [...element.classList].find((name) => name.startsWith("zoom-")));
+
 for (const { width, height, canvas, plainFitCovers } of SIZES) {
   const name = canvas ? `a ${canvas.width}x${canvas.height} canvas` : `${width}x${height}`;
-  test(`At ${name} the first view keeps its cards clear of the minimap and as large as it can`, async ({
+  test(`At ${name} the board keeps its cards clear of the minimap and in their size`, async ({
     page,
   }) => {
     await page.setViewportSize({ width, height });
     await mockExampleWorld(page);
     const flow = page.locator(".figure-stage .react-flow");
+    const area = page.locator(".figure-workspace .flow-area");
+    const figures = drawnFigures(exampleWorldDocuments().storyWorld);
     const open = async () => {
       await page.goto("/?world=example-world");
       await page.getByRole("button", { name: "Figuren", exact: true }).click();
       await expect(page.locator(".figure-stage .react-flow__minimap")).toBeVisible();
-      await expect(page.locator(".figure-stage .react-flow__node")).toHaveCount(
-        drawnFigures(exampleWorldDocuments().storyWorld).length,
-      );
+      await expect(page.locator(".figure-stage .react-flow__node")).toHaveCount(figures.length);
     };
     await open();
     if (canvas) {
@@ -76,31 +87,34 @@ for (const { width, height, canvas, plainFitCovers } of SIZES) {
           })),
         };
       });
-    let last = await measure();
-    await expect
-      .poll(async () => {
-        const before = JSON.stringify(last.view);
-        last = await measure();
-        return JSON.stringify(last.view) === before && last.view.zoom !== 1;
-      })
-      .toBe(true);
+    /** The board once its view stands still. */
+    const settled = async () => {
+      let last = await measure();
+      await expect
+        .poll(async () => {
+          const before = JSON.stringify(last);
+          last = await measure();
+          return JSON.stringify(last) === before && last.view.zoom !== 1;
+        })
+        .toBe(true);
+      return last;
+    };
 
-    const { size, view, minimap, cards } = last;
-    // The cards on the board itself, and from them the fit without any regard to the minimap.
-    const board = cards.map((card) => ({
-      left: (card.left - view.x) / view.zoom,
-      top: (card.top - view.y) / view.zoom,
-      right: (card.right - view.x) / view.zoom,
-      bottom: (card.bottom - view.y) / view.zoom,
+    const { size, view, minimap, cards } = await settled();
+    // The fit without any regard to the minimap, from the cards as the first fit measures them.
+    const boxes = figures.map((figure) => ({
+      x: figure.x,
+      y: figure.y,
+      ...(figure.important ? FAVOURITE : CARD),
     }));
-    const x = Math.min(...board.map((card) => card.left));
-    const y = Math.min(...board.map((card) => card.top));
+    const x = Math.min(...boxes.map((card) => card.x));
+    const y = Math.min(...boxes.map((card) => card.y));
     const plain = getViewportForBounds(
       {
         x,
         y,
-        width: Math.max(...board.map((card) => card.right)) - x,
-        height: Math.max(...board.map((card) => card.bottom)) - y,
+        width: Math.max(...boxes.map((card) => card.x + card.width)) - x,
+        height: Math.max(...boxes.map((card) => card.y + card.height)) - y,
       },
       size.width,
       size.height,
@@ -108,6 +122,13 @@ for (const { width, height, canvas, plainFitCovers } of SIZES) {
       2.2,
       0.1,
     );
+    // And what it would cover, with the cards as they are drawn there.
+    const board = cards.map((card) => ({
+      left: (card.left - view.x) / view.zoom,
+      top: (card.top - view.y) / view.zoom,
+      right: (card.right - view.x) / view.zoom,
+      bottom: (card.bottom - view.y) / view.zoom,
+    }));
     const covered = board.some((card) =>
       overlap(
         {
@@ -124,9 +145,21 @@ for (const { width, height, canvas, plainFitCovers } of SIZES) {
       description: `canvas ${Math.round(size.width)}x${Math.round(size.height)}: plain fit ${plain.zoom.toFixed(3)}${covered ? " with cards under the minimap" : ""}, now ${view.zoom.toFixed(3)}`,
     });
 
-    expect(cards.filter((card) => overlap(card, minimap)).map((card) => card.id)).toEqual([]);
+    const under = (of: Awaited<ReturnType<typeof measure>>) =>
+      of.cards.filter((card) => overlap(card, of.minimap)).map((card) => card.id);
+    expect(under({ size, view, minimap, cards }), "under the minimap at first").toEqual([]);
     if (plainFitCovers !== undefined) expect(covered, "the plain fit covers").toBe(plainFitCovers);
-    if (covered) expect(view.zoom).toBeLessThanOrEqual(plain.zoom + 0.002);
-    else expect(view.zoom).toBeCloseTo(plain.zoom, 2);
+    expect(Math.abs(view.zoom - plain.zoom), "the zoom given up").toBeLessThan(0.01);
+    const tier = await tierOf(area);
+    expect(tier).toBe(plain.zoom < 0.68 ? "zoom-compact" : "zoom-detail");
+
+    // The button fits the cards as they are now, and the second press those the first one left.
+    for (const press of ["first", "second"]) {
+      await page.locator(".figure-stage .react-flow__controls-fitview").click();
+      const pressed = await settled();
+      expect(under(pressed), `under the minimap after the ${press} press`).toEqual([]);
+      expect(await tierOf(area), `the tier after the ${press} press`).toBe(tier);
+      expect(Math.abs(pressed.view.zoom - plain.zoom)).toBeLessThan(0.03);
+    }
   });
 }
