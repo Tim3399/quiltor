@@ -115,6 +115,24 @@
     },
     {
       "file": "packages/client/src/shared/shortcut.ts",
+      "symbol": "isReplaceShortcut",
+      "kind": "os",
+      "pattern": "ref:IS_APPLE_OS",
+      "count": 1,
+      "reason": "Command+H hides a program on macOS and Control+H deletes backwards there, so search and replace has a key of its own.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/shared/shortcut.ts",
+      "symbol": "replaceShortcut",
+      "kind": "os",
+      "pattern": "ref:IS_APPLE_OS",
+      "count": 1,
+      "reason": "Names the key of search and replace, which differs on macOS.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/shared/shortcut.ts",
       "symbol": "shortcut",
       "kind": "os",
       "pattern": "ref:IS_APPLE_OS",
