@@ -192,7 +192,7 @@ test("A due date is typed, kept while it is half typed, and taken away", async (
     for (let step = 0; step <= parts.indexOf(name); step += 1) await page.keyboard.press("Tab");
     await expect(date).toBeFocused();
   };
-  // Past its last part the focus goes round inside the dialog, and backward through all of it.
+  // Past its last part the focus goes on in the dialog, and backward through all of it.
   await goals(page).getByLabel("Wörter pro Tag").focus();
   const dateStops = async (key: string) => {
     let stops = 0;
@@ -203,8 +203,7 @@ test("A due date is typed, kept while it is half typed, and taken away", async (
     return stops;
   };
   expect(await dateStops("Tab")).toBeGreaterThanOrEqual(3);
-  const close = goals(page).getByRole("button", { name: "Dialog schließen" });
-  await expect(close).toBeFocused();
+  await expect(goals(page).getByLabel("Tagesminimum für den Garten")).toBeFocused();
   expect(await dateStops("Shift+Tab")).toBeGreaterThanOrEqual(3);
   await expect(goals(page).getByLabel("Wörter pro Tag")).toBeFocused();
 
