@@ -14,6 +14,7 @@ type FlowProps = {
   onNodesChange: (changes: NodeChange[]) => void;
   onNodeClick: (event: unknown, node: ShownNode) => void;
   onNodeDragStop: (event: unknown, node: ShownNode) => void;
+  onEdgeClick: (event: unknown, edge: { id: string }) => void;
 };
 const flow = vi.hoisted(() => ({ props: null as FlowProps | null }));
 
@@ -70,7 +71,7 @@ function open() {
       note("a", 400),
       note("b", 600),
     ],
-    edges: [],
+    edges: [{ id: "edge", boardId, sourceNodeId: "inside", targetNodeId: "a" }],
   };
   const latest = { state: world, changes: 0 };
   function Workspace() {
@@ -169,12 +170,29 @@ describe("cards of the storyboard that React Flow moves and selects (T-698)", ()
     expect(latest.state.nodes.map(({ id }) => id)).toEqual(["group", "inside", "a"]);
   });
 
-  it("stay selected together after a move with the keys", () => {
-    open();
+  // Enter reports one card, the frame several.
+  it.each([
+    ["Enter", ["b"], ["group", "inside", "a"]],
+    ["the frame", ["a", "b"], ["group", "inside", "a", "b"]],
+  ])("let go of the selected connection when they are selected with %s", (_, cards, left) => {
+    const latest = open();
+    act(() => props().onEdgeClick(null, { id: "edge" }));
+    select(...cards.map((id): [string, boolean] => [id, true]));
+    press("Delete");
+    expect(latest.state.edges.map(({ id }) => id)).toEqual(["edge"]);
+    expect(latest.state.nodes.map(({ id }) => id)).toEqual(left);
+  });
+
+  it("stay selected together after a move with the keys, and Delete removes none of them", () => {
+    const latest = open();
     select(["a", true], ["b", true]);
     press("ArrowRight");
     act(() => props().onNodesChange([to("a", 420), to("b", 620)]));
     release("ArrowRight");
     expect(selected()).toEqual(["a", "b"]);
+    const { state, changes } = latest;
+    press("Delete");
+    expect(latest).toEqual({ state, changes });
+    expect(state.nodes).toHaveLength(4);
   });
 });
