@@ -272,6 +272,11 @@ class ExportBookkeepingTests(unittest.TestCase):
         self.drain()
         self.assertEqual(self.alive, {})
 
+    def test_the_print_is_told_a_paper_every_sheet_fits(self):
+        """T-619-F3: told A5 as it is, WebKit printed an empty page after every sheet."""
+        self.export()
+        sys.modules["AppKit"].NSMakeSize.assert_called_once_with(419, 596)
+
     def test_the_print_callback_itself_releases_nothing(self):
         page = self.give_up_at("print")
         self.drain()
