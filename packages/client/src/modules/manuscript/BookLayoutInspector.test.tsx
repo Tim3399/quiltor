@@ -38,9 +38,9 @@ describe("BookLayoutInspector", () => {
     expect(screen.getByRole("option", { name })).toHaveValue("5.5x8.5");
   });
 
-  it("starts with the chapter number off and lets the switch turn it on", () => {
+  it("starts with the chapter number off and lets the box turn it on", () => {
     render(<InspectorHarness />);
-    const toggle = screen.getByRole("switch", { name: "Kapitelnummer anzeigen" });
+    const toggle = screen.getByRole("checkbox", { name: "Kapitelnummer anzeigen" });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
     expect(JSON.parse(screen.getByTestId("settings").textContent || "{}").chapterNumber).toBe(true);
