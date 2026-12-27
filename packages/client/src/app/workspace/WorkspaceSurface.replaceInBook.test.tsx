@@ -115,7 +115,9 @@ describe("the replace in the whole book", () => {
       "Anna am Tor → Tür.",
       "Noch ein Tor → Tür.",
     ]);
-    expect(dialog().getByRole("heading", { name: "Skizze · Zurückgestellt" })).toBeVisible();
+    expect(dialog().getByRole("heading", { name: /^Skizze/ })).toHaveTextContent(
+      "Skizze · Zurückgestellt",
+    );
     expect(dialog().getByRole("heading", { name: "Prolog" })).toBeVisible();
     expect(dialog().getByText(/Kapiteltitel, Notizen und der Papierkorb/)).toBeVisible();
     expect(dialog().getByText("Treffer: 4 · Kapitel: 3 · ausgewählt: 4")).toBeVisible();

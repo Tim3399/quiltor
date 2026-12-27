@@ -1,4 +1,5 @@
-import { type KeyboardEvent, useLayoutEffect, useState } from "react";
+import { type KeyboardEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useLatest } from "../../shared/hooks/useLatest";
 
 /**
@@ -30,11 +31,46 @@ export function useSettledEntry({
   // Before the field leaves the page: `read` may still ask it what stands in it.
   useLayoutEffect(() => () => settleRef.current(), []);
 
+  // A press on a button takes the focus out of the field before it is a click. What the entry
+  // changes would then move the button away under the pointer, and the click would be lost. So
+  // the entry waits for the click, and is taken over before anything else hears of it.
+  const pressed = useRef(false);
+  const waiting = useRef(false);
+  useEffect(() => {
+    let timer = 0;
+    const take = () => {
+      pressed.current = false;
+      if (!waiting.current) return;
+      waiting.current = false;
+      flushSync(() => settleRef.current());
+    };
+    const down = (event: MouseEvent) => {
+      take();
+      pressed.current = event.button === 0;
+    };
+    // No click follows when the pointer was moved away meanwhile.
+    const up = () => {
+      timer = window.setTimeout(take);
+    };
+    window.addEventListener("mousedown", down, true);
+    window.addEventListener("mouseup", up, true);
+    window.addEventListener("click", take, true);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("mousedown", down, true);
+      window.removeEventListener("mouseup", up, true);
+      window.removeEventListener("click", take, true);
+    };
+  }, []);
+
   return {
     draft: field.draft,
     refused: field.refused,
     onDraft: (draft: string) => setField({ draft, saved, refused: false }),
-    onBlur: settle,
+    onBlur: () => {
+      if (pressed.current) waiting.current = true;
+      else settle();
+    },
     onKeyDown: (event: KeyboardEvent) => {
       if (event.key === "Enter") settle();
     },

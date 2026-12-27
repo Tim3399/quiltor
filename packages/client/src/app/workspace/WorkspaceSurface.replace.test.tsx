@@ -439,11 +439,12 @@ it("leaves no grammar suggestion at a place of the old text", async () => {
   fireEvent.click(await screen.findByRole("tab", { name: "Grammatik" }));
   await screen.findByText(/LanguageTool 6\.6/);
   press("Text prüfen");
-  expect(await screen.findByRole("button", { name: /Tor.*Rechtschreibung/ })).toBeVisible();
+  const finding = () => document.querySelector(".grammar-issue-row");
+  await waitFor(() => expect(finding()).toHaveTextContent(/Tor.*Rechtschreibung/));
   fill("Suchen", "Tor");
   fill("Ersetzen durch", "Pforte");
   press("Alle im Kapitel ersetzen (3)");
-  expect(screen.queryByText("Rechtschreibung")).toBeNull();
+  expect(finding()).toBeNull();
 });
 
 describe("undo with the focus in the bar", () => {

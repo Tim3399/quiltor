@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TestProviders } from "./TextWorkspace.testSupport";
@@ -60,6 +60,31 @@ it("says the real numbers above a full goal", () => {
   const bar = screen.getByRole("progressbar");
   expect(bar).toHaveAttribute("aria-valuetext", "800 von 500 Wörtern (160 %)");
   expect(bar).toHaveAttribute("aria-valuenow", "500");
+});
+
+it("moves nothing under the pointer before the click is there, and is taken over by then", () => {
+  const seen = vi.fn();
+  render(<Stateful start={2000} />);
+  const button = screen.getByRole("button", { name: "undo" });
+  button.addEventListener("click", () => seen(onChange.mock.calls.length));
+  type("");
+  fireEvent.mouseDown(button);
+  fireEvent.blur(field());
+  expect(screen.getByRole("progressbar")).toBeInTheDocument();
+  fireEvent.mouseUp(button);
+  expect(onChange).not.toHaveBeenCalled();
+  fireEvent.click(button);
+  expect(onChange).toHaveBeenLastCalledWith(undefined);
+  expect(seen).toHaveBeenCalledWith(1);
+});
+
+it("takes the entry over after a press that became no click", async () => {
+  render(<Stateful start={2000} />);
+  type("");
+  fireEvent.mouseDown(screen.getByRole("button", { name: "undo" }));
+  fireEvent.blur(field());
+  fireEvent.mouseUp(document.body);
+  await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(undefined));
 });
 
 it("says a goal of one word in the singular", () => {

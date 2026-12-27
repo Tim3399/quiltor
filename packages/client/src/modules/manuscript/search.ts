@@ -64,6 +64,8 @@ export function manuscriptSearchMatches(
   query: string,
   options?: TextSearchOptions,
 ) {
+  // Asked with every key press, also while nothing is searched for: no chapter is read then.
+  if (!query) return [];
   return chapters.flatMap<ManuscriptSearchMatch>((chapter) =>
     textSearchRanges(chapter.body, query, options).map((range) => ({
       chapterId: chapter.id,
