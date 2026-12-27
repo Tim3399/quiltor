@@ -65,12 +65,12 @@ describe("placesFit", () => {
     });
   });
 
-  it("gives up where no named view holds the cards", () => {
-    expect(placesFit(places(4000), phone, 0.08, 0.12, drawn)).toEqual({
-      padding: 0.12,
-      minZoom: 0.08,
-      maxZoom: 1,
-    });
+  it("ends in the same view of markers where no named view holds the cards", () => {
+    const first = arrive(places(1500), phone);
+    const again = arrive(places(1500, { width: 44 / first.zoom, height: 44 / first.zoom }), phone);
+    expect(semanticZoomTier(first.zoom)).toBe("overview");
+    expect(again.zoom).toBeCloseTo(first.zoom, 6);
+    expect(first.sides[1][1]).toBeLessThanOrEqual(phone.width);
   });
 
   it("keeps the side of the dock when it narrows the others", () => {
