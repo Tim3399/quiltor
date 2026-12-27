@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TestProviders } from "./TextWorkspace.testSupport";
@@ -76,6 +76,59 @@ it("moves nothing under the pointer before the click is there, and is taken over
   fireEvent.click(button);
   expect(onChange).toHaveBeenLastCalledWith(undefined);
   expect(seen).toHaveBeenCalledWith(1);
+});
+
+it.each(["dragStart", "dragEnd", "pointerCancel", "contextMenu"] as const)(
+  "takes the entry over when the press ends as %s, and the next one at once",
+  async (end) => {
+    render(<Stateful start={2000} />);
+    const button = screen.getByRole("button", { name: "undo" });
+    type("");
+    fireEvent.mouseDown(button);
+    fireEvent.blur(field());
+    fireEvent[end](button);
+    // A drag must find the page as it was when it began.
+    expect(onChange).not.toHaveBeenCalled();
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith(undefined));
+    type("300");
+    fireEvent.blur(field());
+    expect(onChange).toHaveBeenLastCalledWith(300);
+  },
+);
+
+it("takes the entry over when the window goes, and at the latest after a second", () => {
+  vi.useFakeTimers();
+  try {
+    render(<Stateful start={2000} />);
+    const press = (value: string) => {
+      type(value);
+      fireEvent.mouseDown(screen.getByRole("button", { name: "undo" }));
+      fireEvent.blur(field());
+    };
+    press("300");
+    fireEvent(window, new Event("pagehide"));
+    expect(onChange).toHaveBeenLastCalledWith(300);
+    press("400");
+    fireEvent(window, new Event("blur"));
+    act(() => vi.advanceTimersByTime(0));
+    expect(onChange).toHaveBeenLastCalledWith(400);
+    press("500");
+    act(() => vi.advanceTimersByTime(999));
+    expect(onChange).toHaveBeenLastCalledWith(400);
+    act(() => vi.advanceTimersByTime(1));
+    expect(onChange).toHaveBeenLastCalledWith(500);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("takes the entry over at once with Tab, whatever became of a press", () => {
+  render(<Stateful start={2000} />);
+  fireEvent.mouseDown(field());
+  type("300");
+  fireEvent.keyDown(field(), { key: "Tab" });
+  fireEvent.blur(field());
+  expect(onChange).toHaveBeenLastCalledWith(300);
 });
 
 it("takes the entry over after a press that became no click", async () => {

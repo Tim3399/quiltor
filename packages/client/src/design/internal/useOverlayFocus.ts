@@ -14,18 +14,19 @@ const hasTabStopsInside = (element: HTMLElement) =>
   element.matches('input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"])');
 
 /**
- * Leaves Tab to the browser at an end of the overlay, with a stop behind that end: only when the
- * focus arrives there has it left the field, and goes on at the other end.
+ * A stop at an end of the overlay for the Tab the browser is about to carry out. If the focus is
+ * on it afterwards, it goes on to `then`.
  */
-function tabThroughParts(overlay: HTMLElement, backward: boolean, other: HTMLElement) {
+function stopForThisTab(overlay: HTMLElement, atEnd: boolean, then: HTMLElement): HTMLElement {
   const stop = document.createElement("span");
   stop.tabIndex = 0;
-  if (backward) overlay.prepend(stop);
-  else overlay.append(stop);
+  if (atEnd) overlay.append(stop);
+  else overlay.prepend(stop);
   setTimeout(() => {
-    if (document.activeElement === stop) other.focus();
+    if (document.activeElement === stop) then.focus();
     stop.remove();
   });
+  return stop;
 }
 
 /**
@@ -173,15 +174,21 @@ export function useOverlayFocus(
         ((event.shiftKey ? beyond.at(-1) : beyond[0]) ?? (event.shiftKey ? last : first))?.focus();
         return;
       }
-      const edge = event.shiftKey ? first : last;
+      const [edge, other] = event.shiftKey ? [first, last] : [last, first];
       if (at === edge && hasTabStopsInside(edge)) {
-        tabThroughParts(container.current, event.shiftKey, event.shiftKey ? last : first);
+        // Only behind its last part does the focus reach the stop.
+        stopForThisTab(container.current, !event.shiftKey, other);
         return;
       }
       if (
         event.shiftKey &&
         (document.activeElement === first || document.activeElement === container.current)
       ) {
+        if (hasTabStopsInside(last)) {
+          // From behind the field the browser enters its last part; a script only the first.
+          stopForThisTab(container.current, true, last).focus();
+          return;
+        }
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {

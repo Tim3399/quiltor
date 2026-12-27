@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo } from "react";
 import { ConfirmDialog } from "../../design";
 import { useI18n } from "../../i18n";
 import {
@@ -20,12 +20,14 @@ import type { FigureState } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
 import type { OutcomeTracking } from "../../platform";
 import type { Workspace, WorkspaceTarget } from "../../shared";
+import { OverlayWaiting } from "./OverlayWaiting";
+import { preloadable } from "./preloadable";
 import type { Overlay, VersionsRequest } from "./useOverlayController";
 
 const AssistantDrawer = lazy(loadAssistantDrawer);
-const SearchDialog = lazy(loadSearchDialog);
-const VersionsDialog = lazy(loadVersionsDialog);
-const WritingGoalsDialog = lazy(loadWritingGoalsDialog);
+const SearchDialog = preloadable(loadSearchDialog);
+const VersionsDialog = preloadable(loadVersionsDialog);
+const WritingGoalsDialog = preloadable(loadWritingGoalsDialog);
 
 export type PendingEntityRename = {
   id: string;
@@ -43,6 +45,22 @@ function useOpenAssistantJob(accountSub: string | null | undefined, worldId: str
     () => accountSub !== null && openJob(readAssistantHistory(accountSub, worldId)) !== undefined,
     [accountSub, worldId],
   );
+}
+
+/** Loads the dialogs ahead once the page is at rest; without that they load when asked for. */
+function usePreloadedDialogs() {
+  useEffect(() => {
+    const preload = () => {
+      for (const dialog of [SearchDialog, VersionsDialog, WritingGoalsDialog])
+        dialog.preload().catch(() => {});
+    };
+    if (typeof requestIdleCallback === "function") {
+      const idle = requestIdleCallback(preload, { timeout: 5000 });
+      return () => cancelIdleCallback(idle);
+    }
+    const timer = window.setTimeout(preload, 2000);
+    return () => window.clearTimeout(timer);
+  }, []);
 }
 
 export function OverlayHost({
@@ -117,6 +135,7 @@ export function OverlayHost({
   onOpenChapterTrash: () => void;
 }) {
   const { t } = useI18n();
+  usePreloadedDialogs();
   const openAssistantJob = useOpenAssistantJob(accountSub, worldId);
   // Each has a boundary of its own: the one around the application would hide the workspace while
   // a dialog loads, and the element the focus came from with it.
@@ -156,7 +175,7 @@ export function OverlayHost({
         </Suspense>
       )}
       {overlay === "palette" && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<OverlayWaiting onClose={onCloseOverlay} />}>
           <SearchDialog
             manuscript={manuscript}
             figures={figures}
@@ -173,7 +192,7 @@ export function OverlayHost({
         </Suspense>
       )}
       {overlay === "versions" && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<OverlayWaiting onClose={onCloseOverlay} />}>
           <VersionsDialog
             key={versions.id}
             tab={versions.tab}
@@ -188,7 +207,7 @@ export function OverlayHost({
         </Suspense>
       )}
       {overlay === "goals" && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<OverlayWaiting onClose={onCloseOverlay} />}>
           <WritingGoalsDialog
             manuscript={manuscript}
             today={today}

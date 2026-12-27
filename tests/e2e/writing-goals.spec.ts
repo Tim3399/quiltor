@@ -116,6 +116,38 @@ test("Both goals survive a reload, when they are set and when they are taken awa
   await expect(chapterGoal(page)).toHaveValue("");
 });
 
+test("A goal is kept when a chapter is dragged straight from its field", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "Only there list and details stand side by side.");
+  const world = await seedManuscriptWorld(page, "Schreibziele", {
+    chapters: [...BOOK.chapters, { id: "c3", title: "Der Hafen", body: "Zwei Wörter.", note: "" }],
+  });
+  await openDetails(page);
+  await chapterGoal(page).fill("2000");
+  await page
+    .getByRole("button", { name: /^\d+ Der Hafen/ })
+    .dragTo(page.getByRole("button", { name: /^\d+ Die Ankunft/ }), {
+      targetPosition: { x: 20, y: 3 },
+    });
+  await expect(page.getByRole("progressbar", { name: "Fortschritt des Kapitels" })).toBeVisible();
+  await expect
+    .poll(async () => {
+      const answer = await page.request.get(`/api/manuscript?world=${world.id}`);
+      const { chapters } = (await answer.json()).payload;
+      return chapters.map((item: { id: string; wordTarget?: number }) => [
+        item.id,
+        item.wordTarget,
+      ]);
+    })
+    // Moved, so this was a drag, and with its goal.
+    .toEqual([
+      ["c3", undefined],
+      ["c1", 2000],
+      ["c2", undefined],
+    ]);
+});
+
 test("Keys one after another leave the goal alone until the field is left", async ({ page }) => {
   const world = await seedManuscriptWorld(page, "Schreibziele", {
     ...BOOK,
@@ -160,6 +192,22 @@ test("A due date is typed, kept while it is half typed, and taken away", async (
     for (let step = 0; step <= parts.indexOf(name); step += 1) await page.keyboard.press("Tab");
     await expect(date).toBeFocused();
   };
+  // Past its last part the focus goes round inside the dialog, and backward through all of it.
+  await goals(page).getByLabel("Wörter pro Tag").focus();
+  const dateStops = async (key: string) => {
+    let stops = 0;
+    for (; stops < 6; stops += 1) {
+      await page.keyboard.press(key);
+      if (!(await date.evaluate((element) => element === document.activeElement))) break;
+    }
+    return stops;
+  };
+  expect(await dateStops("Tab")).toBeGreaterThanOrEqual(3);
+  const close = goals(page).getByRole("button", { name: "Dialog schließen" });
+  await expect(close).toBeFocused();
+  expect(await dateStops("Shift+Tab")).toBeGreaterThanOrEqual(3);
+  await expect(goals(page).getByLabel("Wörter pro Tag")).toBeFocused();
+
   await part("day");
   await page.keyboard.type("31");
   await part("month");
