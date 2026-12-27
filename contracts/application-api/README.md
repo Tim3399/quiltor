@@ -88,7 +88,9 @@ takes every save that expects the right revision.
 keeps the payload itself unchanged; the HTTP producer wraps after loading and
 the consumer unwraps before validation and storage. `contract`, `version`, and
 `payload` are required; an absent `revision` supports read-only and
-non-concurrent transports. Explicit `null` is not absence and is rejected, as
+non-concurrent transports. HTTP is neither: a `PUT` names the revision it replaces, in
+`If-Match`, in the envelope or in both. One that names none is answered 428
+`document.revision_required` and writes nothing (T-556). Explicit `null` is not absence and is rejected, as
 are explicit nulls for every other non-nullable optional property.
 
 `GET /api/revisions` answers the stored revision of each document of one world, read under one

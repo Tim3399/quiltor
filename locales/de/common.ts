@@ -19,6 +19,8 @@ export const common = {
   errorConflict:
     "Die gespeicherte Fassung hat sich geändert. Bewahre deinen Entwurf auf und vergleiche ihn mit der gespeicherten Fassung.",
   errorInvalidRequest: "Die Anfrage ist ungültig.",
+  errorRevisionRequired:
+    "Dein Text wurde nicht gespeichert, weil unklar ist, welche Fassung er ersetzen soll. Rette ihn mit „Entwurf retten“ und lade danach die Seite neu.",
   errorInvalidResponse: "Quiltor hat eine ungültige Antwort erhalten.",
   errorUnreachable:
     "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",

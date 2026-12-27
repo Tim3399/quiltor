@@ -312,6 +312,26 @@ describe("HTTP application errors", () => {
     });
   });
 
+  it("tells the author how to keep the text of a save the server cannot place (T-556)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(
+            JSON.stringify({ error: { code: "document.revision_required", retryable: false } }),
+            { status: 428, headers: { "Content-Type": "application/json" } },
+          ),
+        ),
+    );
+
+    await expect(requestJson("/api/manuscript")).rejects.toMatchObject({
+      code: "document.revision_required",
+      category: "invalid_request",
+      message: expect.stringMatching(/nicht gespeichert.*„Entwurf retten“/),
+    });
+  });
+
   it.each([
     ["place_map.image_rejected", "Das Bild kann nicht verwendet werden."],
     ["place_map.invalid_encoding", "Das Bild konnte nicht übertragen werden."],
