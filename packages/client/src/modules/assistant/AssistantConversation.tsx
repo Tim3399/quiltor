@@ -32,8 +32,15 @@ import type {
   AssistantSource,
 } from "./model";
 import { ProposalChangeList } from "./ProposalChangeList";
-import { proposalChanges } from "./proposalChanges";
-import { type AssistantProposalSkipReason, proposalLabel } from "./proposals";
+import { cardChanges, proposalChanges } from "./proposalChanges";
+import {
+  type AssistantProposalSkipReason,
+  applyAssistantProposalsWithResult,
+  overLimit,
+  type ProposalChange,
+  proposalLabel,
+  proposedNames,
+} from "./proposals";
 import "./AssistantConversation.css";
 
 const PROPOSAL_FAILURE_MESSAGES: Record<AssistantProposalSkipReason, MessageKey> = {
@@ -512,15 +519,36 @@ function ProposalList({
     [reply, appliedIndices, dismissedIndices, proposalEdits, candidateChoices, figures],
   );
   const blocked = choices.block;
-  // What a choice alone settles changes nothing, so its card names no field.
-  const changesOf = (index: number, proposal: AssistantProposal) => {
-    const change = choices.change(index, proposal);
-    return change ? proposalChanges(figures, change, t) : [];
-  };
   const applicable = (indices: number[]) =>
     pending(indices).filter(
       (index) => (!extraction || claimStatus(index) === "objective_fact") && !blocked(index),
     );
+  // The cards are worked out as "apply all" would go: each meets the world as the ones before it
+  // leave it. What a choice alone settles changes nothing, so its card names no field.
+  const names = proposedNames(proposals.map((_proposal, index) => effective(index)));
+  const open = pending(proposals.map((_proposal, index) => index)).flatMap((index) => {
+    const change = choices.change(index, effective(index));
+    return change ? [{ index, change }] : [];
+  });
+  const accepted = new Set(applicable(proposals.map((_proposal, index) => index)));
+  const listed = new Map<number, ProposalChange[]>();
+  applyAssistantProposalsWithResult(
+    figures,
+    open.map(({ change }) => change),
+    t,
+    (at, world, resolve) => {
+      const { index, change } = open[at] as (typeof open)[number];
+      listed.set(
+        index,
+        cardChanges(
+          proposalChanges(world, change, t, { resolve, names }),
+          proposalChanges(figures, change, t, { names }),
+          overLimit(proposals[index] as AssistantProposal, effective(index)).ai,
+        ),
+      );
+    },
+    (at) => accepted.has((open[at] as (typeof open)[number]).index),
+  );
   const groupTitle = (id: string) => {
     if (id === "elements") return t("proposalGroupElements");
     if (id === "updates") return t("proposalGroupUpdates");
@@ -592,10 +620,10 @@ function ProposalList({
                   key={index}
                 >
                   <div className="assistant-proposal-content">
-                    <span>{proposalLabel(proposal, figures, t)}</span>
+                    <span>{proposalLabel(proposal, figures, t, names)}</span>
                     {!applied && !dismissed && (
                       <ProposalChangeList
-                        changes={changesOf(index, proposal)}
+                        changes={listed.get(index) ?? []}
                         replace={"replace" in proposal ? proposal.replace : undefined}
                         disabled={locked}
                         onReplaceChange={(replace) =>
@@ -660,6 +688,16 @@ function ProposalList({
                     {extraction && !applied && !dismissed && block === "dependent" && (
                       <small>{t("candidateDependentHint")}</small>
                     )}
+                    {!applied &&
+                      !dismissed &&
+                      block === "tooLong" &&
+                      overLimit(proposals[index] as AssistantProposal, proposal).authors.map(
+                        ({ field, limit }) => (
+                          <small key={field}>
+                            {t("proposalShorten", { field: t(field), limit })}
+                          </small>
+                        ),
+                      )}
                     {extraction && !applied && !dismissed && (
                       <div className="assistant-claim-review">
                         <span>{t("claimStatusLabel")}</span>
@@ -718,11 +756,13 @@ function ProposalList({
                             ? chooseHint
                             : block === "dependent"
                               ? t("candidateDependentHint")
-                              : !canApply
-                                ? t("classifyObjectiveBeforeApply")
-                                : grouped
-                                  ? t("packageOnlyTogetherHelp")
-                                  : undefined
+                              : block === "tooLong"
+                                ? t("proposalShortenFirst")
+                                : !canApply
+                                  ? t("classifyObjectiveBeforeApply")
+                                  : grouped
+                                    ? t("packageOnlyTogetherHelp")
+                                    : undefined
                         }
                         onClick={() => onApply(entryId, [proposal], [index])}
                       >

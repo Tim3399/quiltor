@@ -365,7 +365,7 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
     );
     expect(node.profile?.fields).toEqual([
       field(ROLE, "Rolle", "Wirtin"),
-      field("profile-field:ada:legacy:alter", "Alter", "40"),
+      field("profile-field:ada:legacy:alter", "profileAge", "40"),
     ]);
   });
 
@@ -379,7 +379,7 @@ describe("adding to what is there fills only what is empty (T-346, D-838)", () =
       own[0],
       { ...own[1], value: "groß" },
       own[2],
-      field("profile-field:ada:legacy:stimme", "Stimme & Sprechweise", "x".repeat(4000)),
+      field("profile-field:ada:legacy:stimme", "profileVoice", "x".repeat(4000)),
     ]);
   });
 
