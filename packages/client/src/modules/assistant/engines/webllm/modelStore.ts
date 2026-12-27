@@ -19,8 +19,13 @@ export type ModelState =
   | { phase: "ready" }
   /** The GPU is away after a reset; a ticket waits for it before loading again (T-433). */
   | { phase: "waiting"; again: boolean }
-  /** `onDevice`: it was the load of a model that lies there, which may be tried again. */
-  | { phase: "error"; message: string; onDevice?: boolean };
+  /** The author has it removed; a download asked for meanwhile has its own phase (F-676s4-2). */
+  | { phase: "removing" }
+  /**
+   * `onDevice`: it was the load of a model that lies there, which may be tried again.
+   * `removal`: it was the removal that failed, not a load.
+   */
+  | { phase: "error"; message: string; onDevice?: boolean; removal?: boolean };
 
 /** The message of a load given up because it did not answer; the author gets words for it. */
 export const LOAD_SILENT = "the model load did not answer";
@@ -55,11 +60,12 @@ export const REMOVE_LIMIT_MS = 60_000;
 const REMOVED = "model not loaded";
 
 /**
- * No model on this device: not downloaded, or its download runs or failed. A model that lies
- * there and whose load runs or failed can be asked: the request loads it, or tries again (T-288).
+ * No model on this device: not downloaded, being removed, or its download runs or failed. A model
+ * that lies there and whose load runs or failed can be asked: the request loads it, or tries again
+ * (T-288).
  */
 export function lacksModel(state: ModelState): boolean {
-  if (state.phase === "absent") return true;
+  if (state.phase === "absent" || state.phase === "removing") return true;
   return (state.phase === "downloading" || state.phase === "error") && !state.onDevice;
 }
 
@@ -259,7 +265,8 @@ export function createModelStore(
     setWaiting(waiting, again = false) {
       // A ticket may wait for the GPU with the model removed; its end would call it cached.
       if (waiting) {
-        if (state.phase !== "absent") set({ phase: "waiting", again });
+        if (state.phase !== "absent" && state.phase !== "removing")
+          set({ phase: "waiting", again });
       }
       // The model is on disk; a load that began meanwhile has its own phase.
       // `again` at the end: the GPU is still away, and the next ticket waits on (F-433-5).
@@ -281,20 +288,32 @@ export function createModelStore(
         }
         let after: ModelState = { phase: "absent" };
         try {
+          const deletion = runtime.remove().then(() => true);
           const deleted = await within(
-            () => runtime.remove().then(() => true),
+            () => deletion,
             REMOVE_LIMIT_MS,
             false,
             new AbortController().signal,
           );
-          if (!deleted) after = { phase: "error", message: REMOVE_SILENT };
+          if (!deleted) {
+            after = { phase: "error", message: REMOVE_SILENT, removal: true };
+            // It may still end. Then the model is gone, unless a load or another removal began.
+            const given = moves;
+            const gone = () => {
+              if (loading || given !== moves) return;
+              moves += 1;
+              set({ phase: "absent" });
+            };
+            void deletion.then(gone, () => {});
+          }
         } catch (error) {
-          after = { phase: "error", message: message(error) };
+          after = { phase: "error", message: message(error), removal: true };
         }
         removing = null;
         // A download that waited for this has the phase already.
         if (!loading) set(after);
       });
+      set({ phase: "removing" });
       return removing;
     },
   };

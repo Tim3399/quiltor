@@ -59,7 +59,7 @@ describe("removing the model (T-676)", () => {
     expect(order).toEqual(["load ended", "deleted"]);
     expect(await download).toBe("model not loaded");
     // The load that was ended is no failure to show.
-    expect(phases).toEqual(["absent"]);
+    expect(phases).toEqual(["removing", "absent"]);
     expect(runtime.load).toHaveBeenCalledTimes(1);
   });
 
@@ -96,6 +96,12 @@ describe("removing the model (T-676)", () => {
     const removal = store.remove();
     await settle();
     expect(runtime.remove).toHaveBeenCalledTimes(1);
+    // Shown while it runs, also to a panel that opens now and to a ticket that waits for the GPU.
+    await store.refresh();
+    store.setWaiting(true);
+    store.setWaiting(false);
+    expect(store.getState()).toEqual({ phase: "removing" });
+    expect(lacksModel(store.getState())).toBe(true);
     const ticket = store.engine();
     // Asked again, it is the same removal.
     const again = store.remove();
@@ -139,9 +145,13 @@ describe("removing the model (T-676)", () => {
       });
       void store.remove();
       await vi.advanceTimersByTimeAsync(REMOVE_LIMIT_MS - 1);
-      expect(store.getState()).toEqual({ phase: "unknown" });
+      expect(store.getState()).toEqual({ phase: "removing" });
       await vi.advanceTimersByTimeAsync(1);
-      expect(store.getState()).toEqual({ phase: "error", message: REMOVE_SILENT });
+      expect(store.getState()).toEqual({
+        phase: "error",
+        message: REMOVE_SILENT,
+        removal: true,
+      });
 
       // Asked again it is a new removal, and a download that waits for it begins after the limit.
       void store.remove();
@@ -155,6 +165,73 @@ describe("removing the model (T-676)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("says that the model is gone when a removal given up ends after all (F-676s4-1)", async () => {
+    vi.useFakeTimers();
+    try {
+      const deleted = held<void>();
+      const answer = held<boolean>();
+      const isCached = vi.fn(() => answer.promise);
+      const { store } = storeOver({ isCached, remove: vi.fn(() => deleted.promise) });
+      void store.remove();
+      await vi.advanceTimersByTimeAsync(REMOVE_LIMIT_MS);
+      expect(store.getState()).toMatchObject({ phase: "error", message: REMOVE_SILENT });
+      // Asked before the end, answered after it: no longer true.
+      const asked = store.refresh();
+      deleted.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getState()).toEqual({ phase: "absent" });
+      answer.resolve(true);
+      await asked;
+      expect(store.getState()).toEqual({ phase: "absent" });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["a download", "download", "ready"],
+    ["another removal", "remove", "removing"],
+  ] as const)("a late end takes nothing from %s begun since then", async (_, next, phase) => {
+    vi.useFakeTimers();
+    try {
+      const deleted = held<void>();
+      const remove = vi
+        .fn<WebllmRuntime["remove"]>(() => new Promise(() => {}))
+        .mockImplementationOnce(() => deleted.promise);
+      const { store } = storeOver({ remove });
+      void store.remove();
+      await vi.advanceTimersByTimeAsync(REMOVE_LIMIT_MS);
+      void store[next]();
+      await vi.advanceTimersByTimeAsync(0);
+      deleted.resolve();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(store.getState()).toEqual({ phase });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says that the removal failed, not a load (F-676s4-3)", async () => {
+    const remove = vi.fn(() => Promise.reject(new Error("Failed to fetch")));
+    const { store } = storeOver({ remove });
+    await store.remove();
+    expect(store.getState()).toEqual({ phase: "error", message: "Failed to fetch", removal: true });
+  });
+
+  it("does not let an old answer of the cache end a download's phase (F-676s3-3)", async () => {
+    const answer = held<boolean>();
+    const isCached = vi.fn(async () => false).mockImplementationOnce(() => answer.promise);
+    const { store } = storeOver({
+      isCached,
+      load: vi.fn<WebllmRuntime["load"]>(() => new Promise(() => {})),
+    });
+    const asked = store.refresh();
+    void store.download();
+    answer.resolve(false);
+    await asked;
+    expect(store.getState()).toEqual({ phase: "downloading", progress: 0 });
   });
 
   it.each([
@@ -238,8 +315,12 @@ describe("replacing an engine (T-676)", () => {
 
   it("removes the model only after the dropped engine has unloaded", async () => {
     const unloaded = held<void>();
+    const deleted = held<void>();
     const old = engineOf(() => unloaded.promise);
-    const { store, runtime } = storeOver({ load: vi.fn(async () => old) });
+    const { store, runtime } = storeOver({
+      load: vi.fn(async () => old),
+      remove: vi.fn(() => deleted.promise),
+    });
     await store.engine();
     void store.discard(old);
     await settle();
@@ -247,8 +328,16 @@ describe("replacing an engine (T-676)", () => {
     await settle();
     expect(runtime.remove).not.toHaveBeenCalled();
     unloaded.resolve();
-    await removal;
-    expect(store.getState()).toEqual({ phase: "absent" });
+    await settle();
+    expect(runtime.remove).toHaveBeenCalledTimes(1);
+    // The unload is over, the removal is not: a load still waits (F-676s3-1).
+    const download = store.download();
+    await settle();
+    expect(runtime.load).toHaveBeenCalledTimes(1);
+    deleted.resolve();
+    await Promise.all([removal, download]);
+    expect(runtime.load).toHaveBeenCalledTimes(2);
+    expect(store.getState()).toEqual({ phase: "ready" });
   });
 });
 

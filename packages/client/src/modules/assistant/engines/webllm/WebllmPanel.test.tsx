@@ -70,6 +70,25 @@ describe("WebLLM panel (T-61 part 7)", () => {
     expect(store.download).toHaveBeenCalledTimes(1);
   });
 
+  it("shows a removal that runs, politely and without a second button (F-676s4-2)", () => {
+    renderPanel(storeIn({ phase: "removing" }));
+    expect(screen.getByRole("progressbar", { name: "Entferne das Modell …" })).toHaveAttribute(
+      "data-indeterminate",
+      "true",
+    );
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a removal", true, "Das Modell ließ sich nicht entfernen: Failed to fetch"],
+    ["a load", undefined, "Das Modell ließ sich nicht laden: Failed to fetch"],
+  ])("says that %s failed (F-676s4-3)", (_, removal, words) => {
+    renderPanel(storeIn({ phase: "error", message: "Failed to fetch", removal }));
+    expect(screen.getByText(words)).toBeInTheDocument();
+  });
+
   it("says that the page ended at work and loads only on a click (T-585)", () => {
     const guard = {
       check: vi.fn(async () => true),

@@ -79,6 +79,7 @@ export const assistantClientAi = {
   webllmReadyStatus: "Im Browser · geladen",
   webllmModelActions: "Modell-Aktionen",
   webllmRemoveModel: "Modell entfernen",
+  webllmRemoving: "Entferne das Modell …",
   // Nach einem GPU-Reset, solange ein Auftrag auf die Grafikkarte wartet (T-433).
   webllmWaiting:
     "Die Grafikkarte ist gerade nicht verfügbar. Quiltor wartet und macht von selbst weiter, das kann etwas mehr als zwei Minuten dauern. Du kannst die Anfrage abbrechen.",
@@ -93,5 +94,6 @@ export const assistantClientAi = {
     "Der Download des Modells kommt nicht voran. Prüfe die Internetverbindung und lade es noch einmal herunter. Fertige Teile bleiben gespeichert, der Download macht dort weiter.",
   webllmRemoveSilent:
     "Das Modell ließ sich nicht entfernen, weil der Browser damit nicht fertig wurde. Prüfe die Internetverbindung und versuche es noch einmal. Hilft das nicht, starte den Browser neu.",
+  webllmRemoveError: "Das Modell ließ sich nicht entfernen: {error}",
   webllmError: "Das Modell ließ sich nicht laden: {error}",
 };
