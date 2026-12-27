@@ -12,7 +12,7 @@ import {
 } from "../../design";
 import { type MessageKey, useI18n } from "../../i18n";
 import type { AssistantJobWait } from "../../platform";
-import type { Workspace } from "../../shared";
+import type { Workspace, WorkspaceTarget } from "../../shared";
 import type { FigureState } from "../story-world";
 import { CREATE_NEW, candidateBlock } from "./candidateChoice";
 import type { AssistantBatchProgress, AssistantEntry } from "./conversationTypes";
@@ -371,7 +371,7 @@ function AssistantSourceChip({
 }: {
   source: AssistantSource;
   documentStatus?: "set_aside" | "deleted";
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
 }) {
   const { t } = useI18n();
   const planning = source.contextClass === "planning";
@@ -380,7 +380,12 @@ function AssistantSourceChip({
       className={planning ? "assistant-source-chip is-planning" : "assistant-source-chip"}
       title={source.text}
       aria-label={planning ? t("openPlanningSource", { title: source.title }) : source.title}
-      onClick={() => onNavigate(source.target)}
+      // A chapter part is a place in the text; a chapter note stands beside it.
+      onClick={() =>
+        onNavigate(
+          source.kind === "chapter" ? { ...source.target, passage: source.text } : source.target,
+        )
+      }
     >
       <span className="assistant-source-chip__title">{source.title}</span>
       {planning && (

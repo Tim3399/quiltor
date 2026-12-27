@@ -40,6 +40,7 @@ import { TermsSheet } from "./TermsSheet";
 import { moveChapterToTrash, restoreTrashedChapter } from "./trash";
 import { useChapterHistory } from "./useChapterHistory";
 import { useManuscriptSearch } from "./useManuscriptSearch";
+import { usePassageTarget } from "./usePassageTarget";
 import { useWorkspaceSizing } from "./useWorkspaceSizing";
 import { useWritingAssistance } from "./useWritingAssistance";
 import { WorkspaceLayout } from "./WorkspaceLayout";
@@ -74,6 +75,7 @@ export function TextWorkspace({
   targetId,
   targetRequestId,
   textSearch,
+  passage,
   openChapterTrashToken = 0,
   chapterFilter: controlledChapterFilter,
   onChapterFilter,
@@ -234,6 +236,13 @@ export function TextWorkspace({
     textSearch,
     editor: writing.editor,
     onCurrentId: setCurrentId,
+  });
+  const { passageMissing, dismissPassageMissing } = usePassageTarget({
+    passage,
+    targetId,
+    targetRequestId,
+    current,
+    editor: writing.editor,
   });
   const { layoutRef, editorBalance } = useWorkspaceSizing({
     viewportMode,
@@ -690,7 +699,7 @@ ${markdownBody(current.body, current.marks)}
           onClose={() => setExportPreset(null)}
         />
       )}
-      {(pdfState === "error" || exportError || lastDeletedId) && (
+      {(pdfState === "error" || exportError || lastDeletedId || passageMissing) && (
         <ToastRegion label={t("manuscript")}>
           {!!lastDeletedId && (
             <Toast
@@ -728,6 +737,11 @@ ${markdownBody(current.body, current.marks)}
               dismissLabel={t("closeMessage")}
             >
               {t(pdfFailure)}
+            </Toast>
+          )}
+          {passageMissing && (
+            <Toast onDismiss={dismissPassageMissing} dismissLabel={t("closeMessage")}>
+              {t("passageGone")}
             </Toast>
           )}
           {!!exportError && (

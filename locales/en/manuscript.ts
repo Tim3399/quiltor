@@ -257,6 +257,7 @@ export const manuscript = {
   novelLabel: "Novel",
   untitledWorld: "Untitled world",
   manuscriptVersionLabel: "Manuscript version",
+  passageGone: "The cited passage is no longer in the text.",
   deleteChapterDescription: "“{title}” will be moved to trash.",
   bookPdfError: "The book PDF could not be generated.",
   bookPdfBusyError: "Too many book PDFs are being made right now. Try again in a minute.",

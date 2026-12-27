@@ -263,6 +263,7 @@ export const manuscript = {
   novelLabel: "Roman",
   untitledWorld: "Unbenannte Welt",
   manuscriptVersionLabel: "Manuskriptfassung",
+  passageGone: "Die belegte Stelle steht nicht mehr im Text.",
   deleteChapterDescription: "„{title}“ wird in den Papierkorb verschoben.",
   bookPdfError: "Das Buch-PDF konnte nicht erzeugt werden.",
   bookPdfBusyError: "Gerade entstehen zu viele Buch-PDFs. Versuche es in einer Minute noch einmal.",

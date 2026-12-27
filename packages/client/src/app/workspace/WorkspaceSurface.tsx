@@ -162,6 +162,7 @@ export function WorkspaceSurface({
         targetId={target?.workspace === "text" ? target.id : undefined}
         targetRequestId={target?.workspace === "text" ? target.requestId : undefined}
         textSearch={target?.workspace === "text" ? target.textSearch : undefined}
+        passage={target?.workspace === "text" ? target.passage : undefined}
         openChapterTrashToken={openChapterTrashToken}
         chapterFilter={chapterFilter}
         onChapterFilter={onChapterFilter}
