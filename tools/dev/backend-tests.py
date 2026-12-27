@@ -23,7 +23,6 @@ from __future__ import annotations
 import argparse
 import concurrent.futures
 import io
-import itertools
 import json
 import os
 import re
@@ -61,9 +60,8 @@ SPLIT_SECONDS = 30.0
 
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
 SKIPPED = re.compile(r"skipped=(\d+)")
-# A class whose setUpClass raised SkipTest: a line without a test's name, and "Ran" leaves the
-# tests of that class out.
-SKIPPED_CLASS = re.compile(r"^skipped ['\"]", re.MULTILINE)
+# A class whose setUpClass raised SkipTest: "Ran" leaves the tests of that class out.
+SKIPPED_CLASS = re.compile(r"^setUpClass \(.*\.(\w+)\) \.\.\. skipped ", re.MULTILINE)
 
 
 @dataclass
@@ -158,15 +156,6 @@ def plan(modules: dict[str, Counter[str]], durations: dict[str, float]) -> list[
     return sorted(units, key=lambda unit: (-unit.seconds, unit.name))
 
 
-def count_fits(unit: Unit, ran: int, skipped_classes: int) -> bool:
-    """Whether the tests that did not run are exactly those of the skipped classes."""
-    missing = unit.classes.total() - ran
-    return any(
-        sum(counts) == missing
-        for counts in itertools.combinations(unit.classes.values(), skipped_classes)
-    )
-
-
 def run_unit(unit: Unit, start: Path, environment: dict[str, str]) -> Result:
     command = [sys.executable, "-m", "unittest", "discover", "-v"]
     command += ["-s", str(start), "-t", str(start), "-p", unit.file]
@@ -191,9 +180,10 @@ def run_unit(unit: Unit, start: Path, environment: dict[str, str]) -> Result:
     summaries = list(RAN.finditer(output))
     ran = int(summaries[-1][1]) if summaries else 0
     skipped = SKIPPED.search(output, summaries[-1].end()) if summaries else None
+    left_out = sum(unit.classes[name] for name in SKIPPED_CLASS.findall(output))
     if not summaries:
         problems.append("reported no 'Ran N tests' line")
-    elif not count_fits(unit, ran, len(SKIPPED_CLASS.findall(output))):
+    elif ran + left_out != unit.classes.total():
         problems.append(f"ran {ran} tests, {unit.classes.total()} were discovered")
     if not unit.classes:
         problems.append("holds no test")
