@@ -73,3 +73,19 @@
     max-height: none;
   }
 }
+
+/* On the narrowest phones the buttons fill the row, and the select would show its arrow alone:
+   it takes a row of its own (T-373, D-859). */
+@media (max-width: 359px) {
+  .timeline-toolbar-actions {
+    flex-wrap: wrap;
+    row-gap: var(--space-4);
+  }
+
+  .timeline-toolbar-actions > .timeline-time-group {
+    order: 1;
+    flex-basis: 100%;
+    padding-inline: 0;
+    border-inline-start: 0;
+  }
+}

@@ -56,7 +56,7 @@ const ENGLISH_VIEW: Record<Workspace, string> = {
 const CONTENT: Record<Workspace, string> = {
   Text: ".cm-content",
   Figuren: ".react-flow__node",
-  Timeline: ".timeline-workspace",
+  Timeline: ".timeline-workspace h1",
   Orte: ".react-flow__node",
   Storyboard: ".storyboard-flow .react-flow__node",
 };
