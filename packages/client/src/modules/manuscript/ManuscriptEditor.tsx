@@ -864,11 +864,10 @@ export function ManuscriptEditor({
       const change = minimalChange(shown, value, main.head);
       const seen = given?.inSight || isReadable(instance, main.head);
       const atChange = main.head === change.from || main.head === change.to;
-      const caret = given?.position ?? throughChange(main.head, change);
-      const selection = EditorSelection.range(
-        given?.position ?? throughChange(main.anchor, change),
-        caret,
-      );
+      const { anchor: start, head: end } = given
+        ? { anchor: given.position, head: given.position }
+        : throughChange(main, change, shown, value);
+      const selection = EditorSelection.range(start, end);
       instance.dispatch({
         changes: change,
         // Set during a composition it would break it off (T-161); CodeMirror maps it as well.

@@ -146,6 +146,22 @@ describe("the replace in the whole book", () => {
     expect(bodies()).toEqual(START);
   });
 
+  it("leaves the caret at its words, and brings it back to them", async () => {
+    await openDialog("Tor", "Pforte");
+    const text = editorViewOf(await screen.findByLabelText("Kapiteltext"));
+    const at = () => text.state.doc.sliceString(text.state.selection.main.head);
+    act(() => text.dispatch({ selection: { anchor: START[0].indexOf("nd ") } }));
+    const words = at().slice(0, 3);
+    fireEvent.click(confirm());
+    await closed();
+    act(() => text.dispatch({ selection: { anchor: "Pforte u".length } }));
+    act(() => history.undo());
+    expect(text.state.doc.toString()).toBe(START[0]);
+    expect(at().slice(0, 3)).toBe(words);
+    act(() => history.redo());
+    expect(at().slice(0, 3)).toBe(words);
+  });
+
   it("deletes the words in all chapters, and one undo brings them back", async () => {
     await openDialog(" Tor", "");
     expect(dialog().getByText(/wird gelöscht\./)).toHaveTextContent("„ Tor“ wird gelöscht.");

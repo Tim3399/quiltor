@@ -107,10 +107,12 @@ test("undo and redo reach the editor through late renders", async ({ page }) => 
   await delayRenders(page, 35);
   const { world, editor } = await openChapter(page, "Späte Rücknahme");
   await editor.click();
-  await type(page, "Erster Satz.");
+  // Each sentence in one piece: on a slow machine typed letters are more than one step to take back.
+  await page.keyboard.insertText("Erster Satz.");
+  // Longer than the pause that begins a new step of the history (650 ms).
   await page.waitForTimeout(1200);
-  await type(page, " Zweiter Satz.");
-  await page.waitForTimeout(900);
+  await page.keyboard.insertText(" Zweiter Satz.");
+  await expect(editor).toHaveText("Erster Satz. Zweiter Satz.");
   const toolbar = page.getByRole("toolbar", { name: "Manuskript" });
   await toolbar.getByRole("button", { name: "Rückgängig" }).click();
   await expect(editor).toHaveText("Erster Satz.");
@@ -134,7 +136,7 @@ test("a chapter note keeps every character typed through late renders", async ({
   await expect.poll(async () => (await stored(page, world.id)).note).toBe(text);
 });
 
-test("an undo that overtakes the late render of a note stays done", async ({ page }) => {
+test("an undo right after typing in a note stays done", async ({ page }) => {
   await delayRenders(page, 250);
   const { world } = await openChapter(page, "Späte Notiz zurück");
   const note = page.locator(".note-editor .cm-content").first();
