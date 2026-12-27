@@ -40,10 +40,8 @@ export function semanticZoomTier(zoom: number): SemanticZoomTier {
   return "detail";
 }
 
-/** The smallest zoom of the tier that `zoom` shows. */
-export function semanticZoomTierStart(zoom: number): number {
-  return TIER_BEGINS[semanticZoomTier(zoom)];
-}
+/** The same zooms in order, for a fit that has to know the cards of every tier. */
+export const SEMANTIC_ZOOM_TIER_STARTS = Object.values(TIER_BEGINS);
 
 /*
  * A card is 200x96 (see .story-node). Two cards clear each other once they are a card plus
