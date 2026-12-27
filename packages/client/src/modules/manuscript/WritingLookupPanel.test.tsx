@@ -405,7 +405,7 @@ describe("WritingLookupPanel", () => {
     },
   );
 
-  it("says so when a word cannot be copied, until a copy works or new results come (T-685)", async () => {
+  it("says so when a word cannot be copied, until a copy works, or the tool or results change (T-685)", async () => {
     const writeText = vi
       .spyOn(quiltorClient.platform.clipboard, "writeText")
       .mockRejectedValue(new Error("refused"));
@@ -416,10 +416,10 @@ describe("WritingLookupPanel", () => {
       values: [],
       source: "wiktionary",
     };
-    const panel = (results: (typeof house)[]) => (
+    const panel = (results: (typeof house)[], tool: "lookup" | "synonyms" = "lookup") => (
       <TestProviders>
         <WritingLookupPanel
-          selectionTool="lookup"
+          selectionTool={tool}
           writingLocale="de-DE"
           writingQuery="Haus"
           status={{
@@ -441,7 +441,7 @@ describe("WritingLookupPanel", () => {
         />
       </TestProviders>
     );
-    const message = "Kopieren war nicht möglich. Ein Klick auf das Wort setzt es in den Text ein.";
+    const message = "Kopieren war nicht möglich.";
     const results = [house];
     const { rerender } = render(panel(results));
     const copy = () => fireEvent.click(screen.getByRole("button", { name: "„Haus“ kopieren" }));
@@ -454,6 +454,10 @@ describe("WritingLookupPanel", () => {
 
     copy();
     expect(await screen.findByText(message)).toBeVisible();
+    rerender(panel(results, "synonyms"));
+    expect(screen.queryByText(message)).not.toBeInTheDocument();
+    rerender(panel(results));
+    expect(screen.getByText(message)).toBeVisible();
     rerender(panel([house]));
     expect(screen.queryByText(message)).not.toBeInTheDocument();
     writeText.mockRestore();

@@ -13,6 +13,8 @@ export const baselineViewports = {
  * unless it is added here.
  */
 const singleViewportSpecs = [
+  // The clipboard and the https hint at a plain http address: no viewport changes either.
+  "**/plain-http-copy.spec.ts",
   // Every block sets its own viewport and isMobile through test.use, so the three projects
   // ran the very same test three times.
   "**/mobile-workspace-tabs.spec.ts",
