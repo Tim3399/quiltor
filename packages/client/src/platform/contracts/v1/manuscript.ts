@@ -23,6 +23,7 @@ import {
   WireContractError,
   wireArray,
   wireBoolean,
+  wireCalendarDate,
   wireEnum,
   wireInteger,
   wireNumber,
@@ -64,6 +65,7 @@ interface ChapterWireV1 {
   storyTime?: ChapterStoryTimeWireV1;
   mentions?: EntityMentionWireV1[];
   marks?: TextMarkWireV1[];
+  wordTarget?: number;
   [key: string]: unknown;
 }
 
@@ -145,6 +147,13 @@ interface ManuscriptPayloadWireV1 {
    * setting was made should show up, not have to be unlocked first.
    */
   hiddenElements?: string[];
+  writingGoal?: {
+    wordTarget?: number;
+    dailyWords?: number;
+    dueDate?: string;
+    [key: string]: unknown;
+  };
+  writingDays?: Record<string, number>;
   [key: string]: unknown;
 }
 
@@ -246,6 +255,33 @@ function cloneImportSource(
     : undefined;
 }
 
+// As in domain/story_world/validation.py.
+const MAX_WRITING_DAYS = 4_000;
+const MAX_DAY_WORDS = 10_000_000;
+
+const wordsUpTo = (max: number) => (value: unknown, path: string) =>
+  wireInteger(value, path, { min: 1, max });
+
+/** The goals of the book and the words written per day (T-204). */
+function validateWritingGoals(payload: Record<string, unknown>, path: string): void {
+  if (payload.writingGoal !== undefined) {
+    const goalPath = `${path}.writingGoal`;
+    const goal = wireRecord(payload.writingGoal, goalPath);
+    optional(goal, "wordTarget", wordsUpTo(10_000_000), goalPath);
+    optional(goal, "dailyWords", wordsUpTo(100_000), goalPath);
+    optional(goal, "dueDate", wireCalendarDate, goalPath);
+  }
+  if (payload.writingDays !== undefined) {
+    const daysPath = `${path}.writingDays`;
+    const days = Object.entries(wireRecord(payload.writingDays, daysPath));
+    if (days.length > MAX_WRITING_DAYS) throw new WireContractError(daysPath);
+    for (const [day, words] of days) {
+      wireCalendarDate(day, daysPath);
+      wireInteger(words, daysPath, { min: -MAX_DAY_WORDS, max: MAX_DAY_WORDS });
+    }
+  }
+}
+
 /** V1 editor offsets are UTF-16 code units and may not split a surrogate pair. */
 function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV1 {
   const payload = wireRecord(value, path);
@@ -263,6 +299,7 @@ function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV
     if (chapterIds.has(id)) throw new WireContractError(`${chapterPath}.id`);
     chapterIds.add(id);
     optional(chapter, "inBook", wireBoolean, chapterPath);
+    optional(chapter, "wordTarget", wordsUpTo(1_000_000), chapterPath);
     optional(
       chapter,
       "title",
@@ -571,6 +608,7 @@ function manuscriptPayload(value: unknown, path: string): ManuscriptPayloadWireV
     path,
   );
   optional(payload, "bookLayout", validateBookLayoutV1, path);
+  validateWritingGoals(payload, path);
   optional(
     payload,
     "grammarMode",

@@ -71,6 +71,8 @@ export interface Chapter {
   storyTime?: ChapterStoryTime;
   mentions?: EntityMention[];
   marks?: TextMark[];
+  /** How many words the author wants this chapter to have. */
+  wordTarget?: number;
   [key: string]: unknown;
 }
 
@@ -124,6 +126,15 @@ export type WritingIssue = {
   replacements: string[];
 };
 
+/** What the author wants to reach with the whole book (T-204). */
+interface WritingGoal {
+  wordTarget?: number;
+  dailyWords?: number;
+  /** A day of the calendar, YYYY-MM-DD, without a time zone. */
+  dueDate?: string;
+  [key: string]: unknown;
+}
+
 export interface Manuscript {
   chapters: Chapter[];
   importSource?: ManuscriptImportSourceProvenance;
@@ -137,5 +148,8 @@ export interface Manuscript {
   activeSymbols?: string[];
   /** World elements the insert panel does not offer. */
   hiddenElements?: string[];
+  writingGoal?: WritingGoal;
+  /** Words added minus words removed, by local calendar day (YYYY-MM-DD). */
+  writingDays?: Record<string, number>;
   [key: string]: unknown;
 }

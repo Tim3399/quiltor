@@ -129,6 +129,7 @@ class ManuscriptExportUseCases:
             "storyTime",
             "mentions",
             "marks",
+            "wordTarget",
         }
         known_manuscript = {
             "chapters",
@@ -141,6 +142,8 @@ class ManuscriptExportUseCases:
             "activeSymbols",
             "hiddenElements",
             "importSource",
+            "writingGoal",
+            "writingDays",
         }
         counts = {
             "notes": sum(bool(chapter.get("note")) for chapter in chapters),

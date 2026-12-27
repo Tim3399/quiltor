@@ -75,7 +75,33 @@
       "path": "/payload/chapters/0/storyTime/endMomentId",
       "absent": "accept",
       "null": "reject"
-    }
+    },
+    {
+      "id": "chapter-word-target",
+      "path": "/payload/chapters/0/wordTarget",
+      "absent": "accept",
+      "null": "reject"
+    },
+    { "id": "writing-goal", "path": "/payload/writingGoal", "absent": "accept", "null": "reject" },
+    {
+      "id": "writing-goal-words",
+      "path": "/payload/writingGoal/wordTarget",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "writing-goal-daily",
+      "path": "/payload/writingGoal/dailyWords",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "writing-goal-due-date",
+      "path": "/payload/writingGoal/dueDate",
+      "absent": "accept",
+      "null": "reject"
+    },
+    { "id": "writing-days", "path": "/payload/writingDays", "absent": "accept", "null": "reject" }
   ],
   "cases": [
     {
@@ -782,6 +808,374 @@
       "operation": "set",
       "path": "/payload/trash/0/chapter/storyTime",
       "value": { "startMomentId": "\ufeffarrival" },
+      "expect": "reject"
+    },
+    {
+      "id": "chapter-word-target-at-min",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": 1,
+      "expect": "accept"
+    },
+    {
+      "id": "chapter-word-target-at-max",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": 1000000,
+      "expect": "accept"
+    },
+    {
+      "id": "chapter-word-target-zero",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": 0,
+      "expect": "reject"
+    },
+    {
+      "id": "chapter-word-target-above-max",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": 1000001,
+      "expect": "reject"
+    },
+    {
+      "id": "chapter-word-target-fraction",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": 1.5,
+      "expect": "reject"
+    },
+    {
+      "id": "chapter-word-target-bool",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": true,
+      "expect": "reject"
+    },
+    {
+      "id": "chapter-word-target-text",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": "500",
+      "expect": "reject"
+    },
+    {
+      "id": "chapter-word-target-integral-float",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": 1500.0,
+      "expect": "accept",
+      "canonical": "integer"
+    },
+    {
+      "id": "writing-goal-words-at-min",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": 1,
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-words-at-max",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": 10000000,
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-words-zero",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": 0,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-words-above-max",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": 10000001,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-words-fraction",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": 1.5,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-words-bool",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": true,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-words-text",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": "500",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-words-integral-float",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": 1500.0,
+      "expect": "accept",
+      "canonical": "integer"
+    },
+    {
+      "id": "writing-goal-daily-at-min",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": 1,
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-daily-at-max",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": 100000,
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-daily-zero",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": 0,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-daily-above-max",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": 100001,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-daily-fraction",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": 1.5,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-daily-bool",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": true,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-daily-text",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": "500",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-daily-integral-float",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": 1500.0,
+      "expect": "accept",
+      "canonical": "integer"
+    },
+    {
+      "id": "writing-goal-empty",
+      "operation": "set",
+      "path": "/payload/writingGoal",
+      "value": {},
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-list",
+      "operation": "set",
+      "path": "/payload/writingGoal",
+      "value": [],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-leap-day",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2028-02-29",
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-due-date-no-leap-day",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-02-29",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-month-13",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-13-01",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-day-31-of-april",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-04-31",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-day-0",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-04-00",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-year-0",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "0000-01-01",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-first-year",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "0001-01-01",
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-due-date-with-time",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-12-31T00:00:00Z",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-short",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-1-1",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-newline",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-12-31\n",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-other-digits",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "\u0662\u0660\u0662\u0666-12-31",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-number",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": 20261231,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-empty",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": {},
+      "expect": "accept"
+    },
+    {
+      "id": "writing-days-at-bounds",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "2026-01-01": -10000000, "2026-01-02": 10000000, "2026-01-03": 0 },
+      "expect": "accept"
+    },
+    {
+      "id": "writing-days-below-min",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "2026-01-01": -10000001 },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-above-max",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "2026-01-01": 10000001 },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-no-day",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "2026-02-30": 5 },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-other-key",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "today": 5 },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-fraction",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "2026-01-01": 0.5 },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-null",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "2026-01-01": null },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-list",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": [],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-integral-float",
+      "operation": "set",
+      "path": "/payload/writingDays/2026-09-18",
+      "value": 12.0,
+      "expect": "accept",
+      "canonical": "integer"
+    },
+    {
+      "id": "trash-word-target",
+      "operation": "set",
+      "path": "/payload/trash/0/chapter",
+      "value": {
+        "id": "chapter-deleted-draft",
+        "inBook": false,
+        "title": "Verworfener Prolog",
+        "body": "Mara fand die Karte fr\u00fcher.",
+        "note": "",
+        "wordTarget": 900
+      },
+      "expect": "accept"
+    },
+    {
+      "id": "trash-word-target-zero",
+      "operation": "set",
+      "path": "/payload/trash/0/chapter",
+      "value": {
+        "id": "chapter-deleted-draft",
+        "inBook": false,
+        "title": "Verworfener Prolog",
+        "body": "Mara fand die Karte fr\u00fcher.",
+        "note": "",
+        "wordTarget": 0
+      },
       "expect": "reject"
     },
     {

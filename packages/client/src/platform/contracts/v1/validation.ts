@@ -62,6 +62,22 @@ export function wireInteger(
   return number;
 }
 
+/** A day that exists, written YYYY-MM-DD. */
+export function wireCalendarDate(value: unknown, path: string): string {
+  const date = wireString(value, path, { min: 10, max: 10 });
+  const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date) ?? [];
+  const instant = new Date(0);
+  instant.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  if (
+    Number(year) < 1 ||
+    instant.getUTCMonth() !== Number(month) - 1 ||
+    instant.getUTCDate() !== Number(day)
+  ) {
+    throw new WireContractError(path);
+  }
+  return date;
+}
+
 export function wireBoolean(value: unknown, path: string): boolean {
   if (typeof value !== "boolean") throw new WireContractError(path);
   return value;
