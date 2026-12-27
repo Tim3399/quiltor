@@ -1153,7 +1153,7 @@ class ClientDeadlineWiringTests(unittest.TestCase):
             finally:
                 client.close()
 
-    def test_the_number_of_client_jobs_is_read_from_the_environment(self):
+    def test_the_number_of_client_jobs_is_a_whole_number_from_1_to_64(self):
         for configured, expected in (("", 8), ("  ", 8), ("1", 1), (" 64 ", 64)):
             with self.subTest(configured):
                 self.assertEqual(assistant_client_job_slots(configured), expected)

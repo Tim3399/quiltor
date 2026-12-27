@@ -1,7 +1,14 @@
-import { describe, expect, it } from "vitest";
-import type { Translate } from "../../../i18n";
+import { describe, expect, it, vi } from "vitest";
+import { type Translate, translateUiMessage } from "../../../i18n";
+import { quiltorClient } from "../../../platform";
 import type { FigureState } from "../model";
-import { parseFigureState, serializeFigureProfiles, serializeFigureState } from "./figureTransfer";
+import {
+  parseFigureState,
+  saveFigureProfiles,
+  saveFigureState,
+  serializeFigureProfiles,
+  serializeFigureState,
+} from "./figureTransfer";
 
 const state: FigureState = {
   nodes: [
@@ -20,6 +27,20 @@ const state: FigureState = {
 const t = ((key: string) => (key === "untitled" ? "Ohne Titel" : key)) as Translate;
 
 describe("figure transfer", () => {
+  it.each([
+    ["de", ["quiltor-figuren-", "Quiltor-Steckbriefe-"]],
+    ["en", ["quiltor-figures-", "Quiltor-Profiles-"]],
+  ])("names the files in the interface language %s (T-299)", async (locale, names) => {
+    const save = vi
+      .spyOn(quiltorClient.platform.files, "save")
+      .mockResolvedValue({ status: "saved" });
+    const spoken: Translate = (key, params) => translateUiMessage(locale, key, params);
+    await saveFigureState(state, spoken);
+    await saveFigureProfiles(state, spoken);
+    expect(save.mock.calls.map(([name]) => name.replace(/\d.*$/, ""))).toEqual(names);
+    save.mockRestore();
+  });
+
   it.each([
     { nodes: [{ id: "broken" }], edges: [] },
     { nodes: [{ id: "broken", name: 12, x: 0, y: 0 }], edges: [] },

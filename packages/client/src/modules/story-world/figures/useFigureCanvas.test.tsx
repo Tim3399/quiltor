@@ -47,6 +47,7 @@ function setup(
         relationshipsVisible: true,
         selectedEdgeId: null,
         onSelectNode: vi.fn(),
+        onDeselectNode: vi.fn(),
         onSelectEdge: vi.fn(),
         onStopConnecting: vi.fn(),
         onEnsureRelationshipsVisible: vi.fn(),
@@ -166,6 +167,41 @@ describe("useFigureCanvas", () => {
       const { result, rerender } = clicked();
       act(() => result.current.onNodesChange([{ id: "b", type: "select", selected: true }]));
       rerender({ shown: state, selected: bela });
+      expect(ringed(result.current.nodes)).toEqual(["a", "b"]);
+    });
+  });
+
+  describe("a drop chooses no figure (F-393s3-1)", () => {
+    const [ada] = state.nodes;
+    const ringed = (nodes: FigureFlowNode[]) =>
+      nodes.filter((node) => node.selected).map((node) => node.id);
+    /** React Flow selects the card under the pointer alone when its drag begins. */
+    const dragBela = (selected: FigureNode | null) => {
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+      const { result } = setup(vi.fn(), { shown: state, selected });
+      act(() =>
+        result.current.onNodesChange([
+          { id: "a", type: "select", selected: false },
+          { id: "b", type: "select", selected: true },
+        ]),
+      );
+      return result;
+    };
+
+    it.each([
+      ["the one the inspector shows", ada, ["a"]],
+      ["none, where no figure is chosen", null, []],
+    ])("the ring goes back to %s", (_name, selected, ring) => {
+      const result = dragBela(selected);
+      act(() => result.current.onNodeDragStop(dragEnd("b", 30, 40)));
+      expect(ringed(result.current.nodes)).toEqual(ring);
+    });
+
+    it("cards dragged together stay selected", () => {
+      const result = dragBela(ada);
+      act(() => result.current.onNodesChange([{ id: "a", type: "select", selected: true }]));
+      const dragged = [dragEnd("b", 30, 40), dragEnd("a", 10, 20)];
+      act(() => result.current.onNodeDragStop(dragged[0], dragged));
       expect(ringed(result.current.nodes)).toEqual(["a", "b"]);
     });
   });

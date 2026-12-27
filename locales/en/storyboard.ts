@@ -15,7 +15,7 @@ export const storyboard = {
   storyboardBlankNoteHint: "Click or drag",
   storyboardPlaceBlankNote: "Place blank note on the Storyboard",
   storyboardSearchLabel: "Search world",
-  storyboardSearchPlaceholder: "Characters, places, moments, chapters …",
+  storyboardSearchPlaceholder: "Name or title …",
   storyboardSearchEmpty: "No matching content found.",
   storyboardSearchHint: "Drag a result onto the canvas to link it.",
   storyboardToggleLibrary: "Toggle element library",

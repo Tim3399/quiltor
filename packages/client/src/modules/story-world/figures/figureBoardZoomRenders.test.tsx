@@ -159,6 +159,7 @@ function openBoard() {
       relationshipsVisible: true,
       selectedEdgeId: null,
       onSelectNode: noop,
+      onDeselectNode: noop,
       onSelectEdge: noop,
       onStopConnecting: noop,
       onEnsureRelationshipsVisible: noop,
@@ -171,7 +172,6 @@ function openBoard() {
         connecting={false}
         playing={false}
         onCancelConnecting={noop}
-        onSelectNode={noop}
         onSelectEdge={noop}
         onOpenNodeMenu={noop}
         onClearSelection={noop}

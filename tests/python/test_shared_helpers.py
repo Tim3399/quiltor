@@ -15,6 +15,7 @@ import _isolation  # noqa: F401
 from database_files import names_without_leftovers
 
 from quiltor.delivery.http.world_quota import positive_env_int
+from quiltor.domain.canonical_json import canonical_digest
 from quiltor.infrastructure.importing.archive_members import safe_member
 from quiltor.infrastructure.persistence.sqlite import temporal
 from quiltor.infrastructure.persistence.writing_assistance import (
@@ -22,6 +23,22 @@ from quiltor.infrastructure.persistence.writing_assistance import (
     migrate_legacy_directory,
 )
 from quiltor.infrastructure.platform.adapters import linux, macos
+
+
+class CanonicalDigestTests(unittest.TestCase):
+    def test_equal_values_have_the_digest_that_is_stored(self) -> None:
+        stored = "907e1720c1dca277a9cfbbcdf6ed49205c4b6541132d090f0be4470aa5640318"
+        self.assertEqual(
+            canonical_digest({"b": [1, None, True], "a": {"z": "Zoë", "y": "👩"}}), stored
+        )
+        self.assertEqual(
+            canonical_digest({"a": {"y": "👩", "z": "Zoë"}, "b": [1, None, True]}), stored
+        )
+
+    def test_a_lone_surrogate_is_refused_unless_the_caller_lets_it_pass(self) -> None:
+        with self.assertRaises(UnicodeEncodeError):
+            canonical_digest("\ud800")
+        self.assertEqual(len(canonical_digest("\ud800", errors="surrogatepass")), 64)
 
 
 class SharedHelperTests(unittest.TestCase):

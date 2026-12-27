@@ -237,6 +237,7 @@ export const designAuditProfiles = {
     coverage: {
       default: ["Open"],
       variants: ["Closed"],
+      disabled: ["Locked"],
       longContent: ["LongContent"],
     },
   },

@@ -307,7 +307,9 @@ describe("TextWorkspace editor, search and versions", () => {
     fireEvent.change(within(view.container).getByRole("combobox", { name: "Version" }), {
       target: { value: "old" },
     });
-    await waitFor(() => expect(comparison).toHaveBeenCalledWith("old", "c1"));
+    await waitFor(() =>
+      expect(comparison).toHaveBeenCalledWith("old", "c1", expect.any(AbortSignal)),
+    );
     expect(editor.state.doc.toString()).toBe("Neue Fassung");
     await waitFor(() =>
       expect(view.container.querySelector(".version-diff-added, .version-diff-removed")).toBeNull(),

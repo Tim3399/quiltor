@@ -121,8 +121,11 @@ export function ResumeButton({
 export function ExtractionMissingNotice({
   reply,
   resume,
+  followed = false,
 }: {
   reply: AssistantReply;
+  /** It was asked again: what to do about the rest is said in the entry below. */
+  followed?: boolean;
   /** `atError`: the button stands at the error above, and the words here still name it. */
   resume?: { part: number; disabled: boolean; atError?: boolean; onResume: () => void };
 }) {
@@ -165,10 +168,12 @@ export function ExtractionMissingNotice({
           )}
         </>
       )}
-      <p>
-        {reply.proposals.length > 0 && `${t("extractionMissingRest")} `}
-        {advice(missing, t, resume?.part)}
-      </p>
+      {(reply.proposals.length > 0 || !followed) && (
+        <p>
+          {reply.proposals.length > 0 && `${t("extractionMissingRest")} `}
+          {!followed && advice(missing, t, resume?.part)}
+        </p>
+      )}
     </Alert>
   );
 }

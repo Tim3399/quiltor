@@ -1,7 +1,7 @@
 import { quiltorClient } from "../../../../platform";
-import { newPageId } from "../../../../shared/pageLocks";
+import { newRandomId } from "../../../../shared/pageLocks";
 import type { ClientEngineSlot } from "../registry";
-import { createModelStore } from "./modelStore";
+import { createModelStore, lacksModel } from "./modelStore";
 import { createResumeExecutor } from "./resumeExecutor";
 import { createRunGuard, guardedRuntime } from "./runGuard";
 import { createWebllmPanel } from "./WebllmPanel";
@@ -21,7 +21,7 @@ function loaded(): Promise<WebllmRuntime> {
   return runtime;
 }
 
-const guard = createRunGuard(quiltorClient.platform.preferences, newPageId());
+const guard = createRunGuard(quiltorClient.platform.preferences, newRandomId());
 const store = createModelStore(
   guardedRuntime(
     {
@@ -48,9 +48,8 @@ export const WEBLLM_SLOT: ClientEngineSlot = {
     subscribe: (listener) => store.subscribe(listener),
     get: () => store.getState().phase === "downloading",
   },
-  // No model on this device: not downloaded, still downloading, or the load failed.
   unready: {
     subscribe: (listener) => store.subscribe(listener),
-    get: () => ["absent", "downloading", "error"].includes(store.getState().phase),
+    get: () => lacksModel(store.getState()),
   },
 };

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import sqlite3
 import uuid
 from datetime import UTC, datetime
@@ -25,6 +24,7 @@ from quiltor.application.manuscript_import import (
 from quiltor.application.worlds import WorldSummary
 from quiltor.application.worlds.errors import WorldRequestClaimed
 from quiltor.application.worlds.types import PublicWorld
+from quiltor.domain.canonical_json import canonical_digest
 from quiltor.domain.manuscript.tree import flatten_tree, validate_tree
 from quiltor.domain.text_offsets import utf16_length
 from quiltor.domain.white_space import trimmed_name, word_count
@@ -133,7 +133,7 @@ class SQLiteManuscriptImportRepository:
         )
         selected_title = preview["title"]
         acknowledged = _acknowledgments(acknowledged_warnings, preview["warnings"])
-        fingerprint = _fingerprint(
+        fingerprint = canonical_digest(
             {
                 **({"protocolVersion": 2} if protocol_version == 2 else {}),
                 "fileName": file_name,
@@ -660,11 +660,6 @@ def _canonical_marks(marks: list[dict]) -> list[dict]:
         else:
             result.append(dict(mark))
     return result
-
-
-def _fingerprint(value: dict) -> str:
-    canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 __all__ = ["SQLiteManuscriptImportRepository"]

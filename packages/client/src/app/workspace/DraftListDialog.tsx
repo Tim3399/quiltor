@@ -69,9 +69,10 @@ export function DraftListDialog({
   };
   const download = ({ family, draft }: FoundDraft) => {
     setDownloadError("");
-    const fallback = t("recoveryExportFailed");
-    downloadDraft(family, draft, fallback).catch((reason) =>
-      setDownloadError(reason instanceof FileSaveError ? reason.message : fallback),
+    downloadDraft(family, draft, t).catch((reason) =>
+      setDownloadError(
+        reason instanceof FileSaveError ? reason.message : t("recoveryExportFailed"),
+      ),
     );
   };
   return (

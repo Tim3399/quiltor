@@ -1,4 +1,5 @@
 import type { WorldInfo } from "../../modules/story-world";
+import { newRandomId } from "../../shared/pageLocks";
 import type { SaveMark, VersionedDocument, VersionedDocumentGateway } from "../application";
 import { ApplicationGatewayError, SAVE_TIMEOUT_CODE } from "../application";
 import { type DecodedDocumentV1, DOCUMENT_MEDIA_TYPE_V1 } from "../contracts/v1/documentEnvelope";
@@ -67,13 +68,6 @@ function responseRevision(response: Response): number | undefined {
   return revision;
 }
 
-/** A random id of a line of work. `randomUUID` exists on secure origins only, `getRandomValues` always. */
-function writerId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
 /** Saves of one writer, each containing the one before. Only in memory: a reloaded or duplicated
  * tab is another writer, as it has to be. */
 interface Line {
@@ -81,7 +75,7 @@ interface Line {
   last?: SaveMark;
 }
 
-const newLine = (): Line => ({ writer: writerId() });
+const newLine = (): Line => ({ writer: newRandomId() });
 
 function formatMark({ writer, seq }: SaveMark): string {
   return `${writer}:${seq}`;

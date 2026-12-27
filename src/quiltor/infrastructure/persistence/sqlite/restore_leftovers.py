@@ -123,11 +123,8 @@ def _candidates(paths: config.SQLitePaths) -> Iterator[_Leftover]:
 def _content_digest(path: Path, info: os.stat_result) -> str:
     key = _key(path, info)
     if key not in _content_digests:
-        digest = hashlib.sha256()
         with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1 << 20), b""):
-                digest.update(chunk)
-        _content_digests[key] = digest.hexdigest()
+            _content_digests[key] = hashlib.file_digest(handle, "sha256").hexdigest()
     return _content_digests[key]
 
 

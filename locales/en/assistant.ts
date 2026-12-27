@@ -98,6 +98,10 @@ export const assistant = {
   candidateCreateNew: "Create new",
   candidateChoiceHint:
     "The name fits several elements. Choose which one is meant; nothing is created until then.",
+  candidateExistsLabel: "Already in the world",
+  candidateExistsHint:
+    "There is an entry with this name already. Adding to it only fills what is missing there and takes over what you changed in this proposal.",
+  candidateExtend: "Add to “{name}”",
   candidateDependentHint:
     "Depends on a proposal where you still have to choose which element is meant.",
   claimStatusLabel: "Classify statement",
@@ -230,8 +234,6 @@ export const assistant = {
   extractionResumeHint:
     "“Continue from part {part}” keeps what was read before it. If the chapters, the world, the AI or the language have changed, the AI starts from the beginning, as it does after an update or after 7 days.",
   extractionResumeStale:
-    "While the AI was reading, something in the manuscript, the world or the storyboard was changed. The new result no longer fits, so the earlier proposals are back.",
-  extractionResumeStaleEmpty:
     "While the AI was reading, something in the manuscript, the world or the storyboard was changed. The new result no longer fits.",
   extractionStandsBelow:
     "New run. The earlier proposals are above, unchanged. If one is in both lists, applying it once is enough.",

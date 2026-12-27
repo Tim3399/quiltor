@@ -51,6 +51,7 @@ function renderFigureCanvas() {
         relationshipsVisible: true,
         selectedEdgeId: null,
         onSelectNode: vi.fn(),
+        onDeselectNode: vi.fn(),
         onSelectEdge: vi.fn(),
         onStopConnecting: vi.fn(),
         onEnsureRelationshipsVisible: vi.fn(),

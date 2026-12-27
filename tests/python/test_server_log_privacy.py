@@ -282,7 +282,7 @@ class _PrivacyServer(_LiveServer):
         side is faked: only the callback's own logging is under test here."""
         identity = self.application.identity
         sub = "sub-0f3a"
-        session = SimpleNamespace(session_id="login-session", sub=sub, roles=())
+        session = SimpleNamespace(session_id="login-session", sub=sub, roles=(), render_world=None)
         fake = MagicMock()
         fake.consume_pending_login.return_value = {
             "verifier": "v",
@@ -321,6 +321,7 @@ class _PrivacyServer(_LiveServer):
         and everything the request carried must stay out of the one line this writes."""
         identity = self.application.identity
         fake = MagicMock()
+        fake.get_session.return_value.render_world = None
         fake.start_login.side_effect = ProviderUnavailable(
             f"https://{CANARIES['exception']}.example said no"
         )
@@ -721,6 +722,22 @@ class _PrivacyServer(_LiveServer):
         ledger_path(Path(folder.name)).write_text(f"{CANARIES['prose']} " * 100, encoding="utf-8")
         build_usage_meter(Path(folder.name), MagicMock(), self.application.observability)
 
+    def scenario_assistant_world_jobs_kept(self):
+        # The queue fails while a world goes for good (T-705): the line names the world's id and
+        # the exception's type, never its text.
+        from quiltor.modules.assistant import jobs as assistant_jobs
+
+        failure = sqlite3.OperationalError(f"{CANARIES['exception']} {CANARIES['file_path']}.db")
+        runner = assistant_jobs.AssistantJobRunner(
+            MagicMock(),
+            store_factory=MagicMock(side_effect=failure),
+            interaction_logger=MagicMock(),
+            world_access=MagicMock(),
+            structured_logger=self.application.observability.logger,
+            metrics=MagicMock(),
+        )
+        runner.forget_world("someone", "a" * 32)
+
     def scenario_pdf(self):
         # A failed PDF render whose stderr quotes the render URL with its token and the
         # author's text, and the start-up warning of QUILTOR_PDF_SANDBOX=off. Only the
@@ -902,6 +919,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_backup",
         "scenario_backup_remote",
         "scenario_assistant_claim",
+        "scenario_assistant_world_jobs_kept",
         "scenario_assistant_result_discarded",
         "scenario_backup_label",
         "scenario_backup_file_left_out",

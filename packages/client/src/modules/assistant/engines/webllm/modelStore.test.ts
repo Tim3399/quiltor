@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createModelStore, REMOVE_LIMIT_MS, REMOVE_SILENT } from "./modelStore";
+import { createModelStore, lacksModel, REMOVE_LIMIT_MS, REMOVE_SILENT } from "./modelStore";
 import { createWebllmExecutor } from "./webllmExecutor";
 import { createWebllmRuntime } from "./webllmRuntime";
 import type { WebllmCompletion, WebllmEngine, WebllmPackage, WebllmRuntime } from "./webllmTypes";
@@ -249,5 +249,26 @@ describe("replacing an engine (T-676)", () => {
     unloaded.resolve();
     await removal;
     expect(store.getState()).toEqual({ phase: "absent" });
+  });
+});
+
+describe("lacksModel (T-288)", () => {
+  const runtime = (cached: boolean) => ({
+    load: vi.fn(async () => Promise.reject(new Error("no GPU"))),
+    isCached: async () => cached,
+    remove: async () => {},
+  });
+
+  it("is so where the download failed", async () => {
+    const store = createModelStore(runtime(false), undefined);
+    await expect(store.download()).rejects.toThrow("no GPU");
+    expect(lacksModel(store.getState())).toBe(true);
+  });
+
+  it("is not where the load of a model on this device failed, so it can be asked again", async () => {
+    const store = createModelStore(runtime(true), undefined);
+    await expect(store.engine()).rejects.toThrow("no GPU");
+    expect(store.getState()).toMatchObject({ phase: "error", onDevice: true });
+    expect(lacksModel(store.getState())).toBe(false);
   });
 });

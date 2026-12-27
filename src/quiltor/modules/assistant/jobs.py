@@ -413,6 +413,12 @@ class AssistantJobRunner:
         with suppress(Exception):
             self.store.release_unstarted_client_jobs(job_ids)
 
+    def _close_active_runtime(self, job_id: str) -> None:
+        with self._active_lock:
+            runtime = self._active_runtimes.get(job_id)
+        if runtime is not None:
+            self._close_runtime(runtime)
+
     def _close_active_runtimes(self) -> None:
         with self._active_lock:
             runtimes = list(self._active_runtimes.values())
@@ -441,12 +447,28 @@ class AssistantJobRunner:
         # A client job waits for its browser; release that wait now, so the account's one
         # client slot is free at once and not only after the answer deadline (F-61-5).
         if result is not None and result.get("cancelRequested"):
-            with self._active_lock:
-                runtime = self._active_runtimes.get(job_id)
-            if runtime is not None:
-                self._close_runtime(runtime)
+            self._close_active_runtime(job_id)
         self._wake.set()
         return result
+
+    def forget_world(self, owner_sub: str, world_id: str) -> None:
+        """Remove the jobs of a world that is gone for good, and end those still running (T-705).
+
+        Never raises: the world is gone already. A queue that fails is logged; asking for the
+        removal again removes them then.
+        """
+        try:
+            running = self.store.forget_world(owner_sub, world_id)
+        except Exception as exc:  # noqa: BLE001 - a failing queue must not fail the removal
+            self.structured_logger.event(
+                "error",
+                "assistant.world_jobs_kept",
+                world_id=world_id,
+                error_type=type(exc).__name__,
+            )
+            return
+        for job_id in running:
+            self._close_active_runtime(job_id)
 
     def wait(
         self,
@@ -695,9 +717,7 @@ class AssistantJobRunner:
         state = self.store.kept_parts(
             earlier, str(job.get("_ownerSub") or ""), str(job.get("_worldId") or "")
         )
-        kept = KeptParts(of, state, save)
-        kept.adopt()
-        return kept
+        return KeptParts(of, state, save, earlier=earlier if state is not None else "")
 
     def _against_world(
         self, result: dict[str, Any], payload: dict[str, Any], owner_sub: str, world_id: str
@@ -746,6 +766,10 @@ class AssistantJobRunner:
                         reason=str(failure.get("reason")),
                     )
 
+    def _require_world(self, owner_sub: str, world_id: str) -> None:
+        if not self.world_access.exists(owner_sub, world_id):
+            raise FileNotFoundError("The world for this assistant job no longer exists.")
+
     def _execute(self, job: dict[str, Any], assistant: Any) -> None:
         started = time.monotonic()
         job_id = str(job["id"])
@@ -757,8 +781,7 @@ class AssistantJobRunner:
         # kind from the closed list: no model name and no key ever reach the trace.
         engine = str(job.get("engine") or SERVER)
         try:
-            if not self.world_access.exists(owner_sub, world_id):
-                raise FileNotFoundError("The world for this assistant job no longer exists.")
+            self._require_world(owner_sub, world_id)
             assistant.reload()
             kept = self._kept_parts(job, payload, assistant)
             with self._job_deadline(
@@ -786,8 +809,7 @@ class AssistantJobRunner:
                 self.store.finish_success(job_id, {}, "", claimed_at=job.get("startedAt"))
                 return
             result = _with_engine_step(result, engine)
-            if not self.world_access.exists(owner_sub, world_id):
-                raise FileNotFoundError("The world for this assistant job no longer exists.")
+            self._require_world(owner_sub, world_id)
             result = self._against_world(result, payload, owner_sub, world_id)
             interaction_id = self.interaction_logger.record(
                 question,

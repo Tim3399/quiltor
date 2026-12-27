@@ -19,6 +19,7 @@ describe("a send while the capabilities are not loaded (D-T-275-F5)", () => {
       () =>
         useAssistantConversation({
           worldId: "relay-fixture",
+          figures: { nodes: [], edges: [] },
           forcedChapterIds: [],
           onApply: () => ({ appliedIndices: [], skipped: [] }),
           onBeforeSend: async () => {},
@@ -47,6 +48,7 @@ describe("a send where the browser engine cannot run (T-585)", () => {
       () =>
         useAssistantConversation({
           worldId: "relay-fixture",
+          figures: { nodes: [], edges: [] },
           forcedChapterIds: [],
           onApply: () => ({ appliedIndices: [], skipped: [] }),
           onBeforeSend: async () => {},

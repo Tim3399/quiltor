@@ -20,7 +20,7 @@ import {
   storeIsOpen,
   withSaveMark,
 } from "./draftStore";
-import { holdPage, newPageId, openPages, whenClosed } from "./openPages";
+import { holdPage, newRandomId, openPages, whenClosed } from "./openPages";
 import { keepsDraft, type UnsavedCause } from "./useAutosave";
 
 /** Drafts of unsaved work: when they are kept, offered and let go of (T-427). */
@@ -135,7 +135,7 @@ export function useDrafts({
    */
   keeps?: boolean;
 }) {
-  const [page] = useState(newPageId);
+  const [page] = useState(newRandomId);
   const liveRef = useLatest({
     holder,
     worldId,

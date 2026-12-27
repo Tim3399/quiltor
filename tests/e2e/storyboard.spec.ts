@@ -1,4 +1,5 @@
 import type { Locator, Page, Response } from "@playwright/test";
+import { WORLD } from "../world/ids.generated";
 import { encodeStoryWorldDocument } from "./support/application-api";
 import { revisionFromEtag } from "./support/etag";
 import { seedExampleWorld } from "./support/example-world";
@@ -1184,4 +1185,81 @@ test("storyboard edges can be labelled, directed, reversed and reloaded", async 
   await expect(page.locator(".react-flow__edge-path")).toHaveAttribute("marker-end", /url\(['"]?#/);
   const persisted = await loadedStoryboard(page, world.id);
   expect(persisted.payload.edges[0]).toMatchObject(reversedEdge);
+});
+
+test("a dragged group takes its cards along, on the way and in what is saved (T-192)", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "The whole group is in view on the wide canvas.");
+  const { cards } = WORLD;
+  const inside: string[] = [
+    cards.noteArrival,
+    cards.referenceMara,
+    cards.noteRumour,
+    cards.referenceArchive,
+  ];
+  const ids: string[] = [cards.groupActOne, ...inside, cards.noteTurn];
+  type Places = Record<string, { x: number; y: number }>;
+
+  const world = await seedExampleWorld(page);
+  await openStoryboard(page, world.id);
+  const card = (id: string) => page.locator(`.storyboard-flow .react-flow__node[data-id="${id}"]`);
+  await expect(card(cards.groupActOne)).toBeVisible();
+  const stored = async (): Promise<Places> => {
+    const answer = await page.request.get(`/api/storyboards?world=${world.id}`);
+    const { nodes } = ((await answer.json()) as StoryboardWireEnvelope).payload;
+    return Object.fromEntries(
+      nodes.filter(({ id }) => ids.includes(id)).map(({ id, x, y }) => [id, { x, y }]),
+    );
+  };
+  /** Where the board draws the cards, in its own coordinates. */
+  const shown = async (): Promise<Places> =>
+    Object.fromEntries(
+      await Promise.all(
+        ids.map(async (id) => [
+          id,
+          await card(id).evaluate((element) => {
+            const { e, f } = new DOMMatrixReadOnly(element.style.transform);
+            return { x: e, y: f };
+          }),
+        ]),
+      ),
+    );
+  const before = await stored();
+  expect(Object.keys(before).sort()).toEqual([...ids].sort());
+  expect(await shown()).toEqual(before);
+  /** The group at `group`, its cards as far from it as before, and the other group's card at rest. */
+  const together = (group: { x: number; y: number }): Places => {
+    const from = before[cards.groupActOne];
+    const moved = [cards.groupActOne, ...inside].map((id) => [
+      id,
+      { x: before[id].x + group.x - from.x, y: before[id].y + group.y - from.y },
+    ]);
+    return { ...before, ...Object.fromEntries(moved) };
+  };
+
+  // The group's own surface, left of its cards.
+  const box = await card(cards.groupActOne).boundingBox();
+  if (!box) throw new Error("the group has no box");
+  const grab = { x: box.x + box.width * 0.025, y: box.y + box.height * 0.5 };
+  await page.mouse.move(grab.x, grab.y);
+  await page.mouse.down();
+  await page.mouse.move(grab.x + 60, grab.y + 40, { steps: 6 });
+  await expect
+    .poll(async () => (await shown())[cards.groupActOne].x)
+    .toBeGreaterThan(before[cards.groupActOne].x + 20);
+  const onTheWay = await shown();
+  expect(onTheWay).toEqual(together(onTheWay[cards.groupActOne]));
+  expect(await stored()).toEqual(before);
+
+  await page.mouse.up();
+  await expect.poll(stored).not.toEqual(before);
+  const after = await stored();
+  expect(after[cards.groupActOne].x).toBeGreaterThan(before[cards.groupActOne].x + 20);
+  expect(after[cards.groupActOne].y).toBeGreaterThan(before[cards.groupActOne].y);
+  expect(after).toEqual(together(after[cards.groupActOne]));
+
+  await openStoryboard(page, world.id);
+  await expect(card(cards.groupActOne)).toBeVisible();
+  expect(await shown()).toEqual(after);
 });

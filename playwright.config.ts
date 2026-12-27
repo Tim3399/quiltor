@@ -79,6 +79,8 @@ const singleViewportSpecs = [
   // Every test sets its own size and touch (test.use or setViewportSize) to look at the library's
   // starting state at one window size; the project's viewport never reaches it (T-449).
   "**/storyboard-library-landscape.spec.ts",
+  // Sets each window size it measures itself (T-196); the three projects would repeat it.
+  "**/storyboard-library-search.spec.ts",
   // Sets the phone and desktop size it measures itself (T-452).
   "**/overlay-landmarks.spec.ts",
   // The preset writes two stored preferences before the page loads and the theme attribute

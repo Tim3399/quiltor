@@ -97,7 +97,11 @@ describe("a call refused while this window makes a PDF", () => {
         ? forbidden()
         : answer(200, {
             ok: true,
-            job: { id: "j1", status: "completed", result: { ok: true, reply: "Fertig." } },
+            job: {
+              id: "j1",
+              status: "completed",
+              result: { ok: true, message: "Fertig.", proposals: [], sources: [] },
+            },
           }),
     );
     const book = gateway.documents.renderBookPdf();
@@ -107,6 +111,6 @@ describe("a call refused while this window makes a PDF", () => {
     end();
     await book;
     await vi.advanceTimersByTimeAsync(2000);
-    await expect(reply).resolves.toMatchObject({ reply: "Fertig." });
+    await expect(reply).resolves.toMatchObject({ message: "Fertig." });
   });
 });

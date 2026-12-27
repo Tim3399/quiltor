@@ -381,12 +381,12 @@ describe("assistant without a usable model", () => {
   it("moves no focus when the lock sets in (D-830)", async () => {
     renderDrawer({ stored: "webllm", webgpu: true });
     await screen.findByPlaceholderText(COMPOSER);
-    const newChat = screen.getByRole("button", { name: "Schließen" });
-    newChat.focus();
+    const close = screen.getByRole("button", { name: "Assistent schließen" });
+    close.focus();
     changeModel(true);
     await nextStep();
     await new Promise((resolve) => requestAnimationFrame(resolve));
-    expect(newChat).toHaveFocus();
+    expect(close).toHaveFocus();
   });
 
   it("reaches the step with Tab from the note, in the compact sheet (F-N23s4-4)", async () => {
@@ -419,7 +419,9 @@ describe("assistant without a usable model", () => {
       entries: [{ id: "e1", question: "Wer fehlt?", applied: [], reply }],
     });
     await nextStep();
-    const conversation = () => document.querySelector(".assistant-messages")?.innerHTML;
+    // The fieldsets that disable its controls are the lock itself, not part of the conversation.
+    const conversation = () =>
+      document.querySelector(".assistant-messages")?.innerHTML.replaceAll(' disabled=""', "");
     const locked = conversation();
     expect(locked).toContain("Igor");
     const saved = store.get("quiltor-assistant:world-1");

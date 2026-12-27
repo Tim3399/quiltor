@@ -1,6 +1,6 @@
 import { holdPageLock, locks, pagesWithLock } from "../../shared/pageLocks";
 
-export { newPageId } from "../../shared/pageLocks";
+export { newRandomId } from "../../shared/pageLocks";
 
 /**
  * Which pages of Quiltor are open in this browser (T-427). A page holds a lock under its id for

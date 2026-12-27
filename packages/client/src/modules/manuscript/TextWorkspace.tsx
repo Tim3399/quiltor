@@ -336,7 +336,7 @@ export function TextWorkspace({
     runExport(
       saveTextFile(
         quiltorClient.platform,
-        `Quiltor-Manuskript-${new Date().toISOString().slice(0, 10)}.md`,
+        `${t("fileManuscript")}-${new Date().toISOString().slice(0, 10)}.md`,
         bookChapters
           .map(
             (chapter) =>
@@ -681,10 +681,7 @@ ${markdownBody(current.body, current.marks)}
       {deleteOpen && current && (
         <ConfirmDialog
           title={t("deleteChapter")}
-          description={t("deleteChapterDescription").replace(
-            "{title}",
-            current.title || t("untitled"),
-          )}
+          description={t("deleteChapterDescription", { title: current.title || t("untitled") })}
           confirmLabel={t("deleteChapter")}
           supportingText={t("undoHint", { shortcut: shortcut("Z", locale) })}
           closeLabel={t("closeDialog")}

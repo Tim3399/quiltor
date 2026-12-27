@@ -76,11 +76,11 @@ export const manuscript = {
   lineHeightHelp:
     "Abstand zwischen den Zeilen als Vielfaches der Schriftgröße. Ein höherer Wert lockert die Seite, das Buch braucht dann mehr Seiten.",
   textAlignmentHelp:
-    "Blocksatz zieht die Zeilen bis an beide Ränder, nur die letzte eines Absatzes nicht. Die Wortabstände schwanken dabei. Linksbündig hält die Abstände gleich und lässt den rechten Rand ungleich.",
+    "Blocksatz zieht die Zeilen bis an beide Ränder, nur die letzte eines Absatzes nicht; die Wortabstände schwanken dabei. Linksbündig hält die Abstände gleich und lässt den rechten Rand ungleich.",
   hyphenationHelp:
     "Trennt lange Wörter am Zeilenende. Im Blocksatz entstehen so weniger große Lücken zwischen den Wörtern.",
   firstLineIndentHelp:
-    "Rückt die erste Zeile eines Absatzes ein. So ist ein neuer Absatz auch ohne Leerraum zu erkennen. Für den ersten Absatz eines Kapitels gilt „Ersten Absatz einrücken“ unter „Kapitelanfang“.",
+    "Rückt die erste Zeile eines Absatzes ein, so ist er auch ohne Leerraum zu erkennen. Für den ersten Absatz eines Kapitels gilt „Ersten Absatz einrücken“ unter „Kapitelanfang“.",
   firstLineIndentEmHelp:
     "Wie weit die erste Zeile eingerückt wird. 1 em entspricht der Schriftgröße.",
   paragraphSpacingEmHelp:

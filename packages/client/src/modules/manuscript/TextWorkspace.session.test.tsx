@@ -75,7 +75,7 @@ describe("TextWorkspace session", () => {
       </TestProviders>,
     );
     expect(screen.getByLabelText("Kapiteltitel")).toHaveValue("Am Hafen");
-    fireEvent.click(screen.getByRole("button", { name: "Vorheriges Kapitel: Kapitel 1 · Prolog" }));
+    fireEvent.click(screen.getByRole("button", { name: "Vorheriges Kapitel: Prolog" }));
     expect(screen.getByLabelText("Kapiteltitel")).toHaveValue("Prolog");
   });
 
@@ -162,8 +162,8 @@ describe("TextWorkspace session", () => {
   it("does not replay the saved selection after an internal chapter round trip", async () => {
     renderWorkspace({ ...defaults, sessionState: saved });
     await act(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
-    fireEvent.click(screen.getByRole("button", { name: "Vorheriges Kapitel: Kapitel 1 · Prolog" }));
-    fireEvent.click(screen.getByRole("button", { name: "Nächstes Kapitel: Kapitel 2 · Am Hafen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Vorheriges Kapitel: Prolog" }));
+    fireEvent.click(screen.getByRole("button", { name: "Nächstes Kapitel: Am Hafen" }));
     expect(editor().state.selection.main.head).toBe(0);
   });
 

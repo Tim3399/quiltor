@@ -255,6 +255,11 @@ test("Menus and submenus hold the shared keyboard, focus and viewport contract",
   );
   test.setTimeout(90_000);
 
+  // The chapter context can only be chosen while something can answer (T-288).
+  await page.route("**/api/assistant/status*", (route) =>
+    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 0 } }),
+  );
+
   // The world opens at the first size, so only the later sizes need a fresh load of their own.
   await page.setViewportSize({ width: 1280, height: 800 });
   await openBlankWorld(page, "Menü-Vertragswelt");
@@ -2724,7 +2729,7 @@ test("Moving preserves every element across autosave and a reload", async ({ pag
   // The test covers seeding, delayed autosave and a full reload across three viewports. The
   // extra budget replaces no waiting: the persistence step stays tied to the PUT response.
   test.setTimeout(45_000);
-  // world: a grid of twelve figures, so that every position is compared.
+  // world: exactly twelve figures and eleven relationships, counted after the move and the reload.
   const world = await createTestWorld(page, `Drag Regression ${crypto.randomUUID()}`);
   // Both calls name the world, exactly as the focused platform/http adapters do for every request:
   // creating a world no longer makes it the process's "active" one, so a request

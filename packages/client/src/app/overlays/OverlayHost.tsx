@@ -178,9 +178,10 @@ export function OverlayHost({
       {pendingRename && (
         <ConfirmDialog
           title={t("updateEntityMentions")}
-          description={t("updateEntityMentionsDescription")
-            .replace("{from}", pendingRename.from)
-            .replace("{to}", pendingRename.to)}
+          description={t("updateEntityMentionsDescription", {
+            from: pendingRename.from,
+            to: pendingRename.to,
+          })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("updateMentions")}

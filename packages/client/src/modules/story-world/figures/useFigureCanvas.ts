@@ -5,6 +5,7 @@ import {
   type FitViewOptions,
   type NodeChange,
   type ReactFlowInstance,
+  useStoreApi,
   useUpdateNodeInternals,
   type Viewport,
 } from "@xyflow/react";
@@ -65,6 +66,7 @@ export type UseFigureCanvasOptions = {
   relationshipsVisible: boolean;
   selectedEdgeId: string | null;
   onSelectNode: (id: string) => void;
+  onDeselectNode: () => void;
   onSelectEdge: (id: string) => void;
   onStopConnecting: () => void;
   onEnsureRelationshipsVisible: () => void;
@@ -92,7 +94,9 @@ export type FigureCanvasController = {
   onInit: (instance: ReactFlowInstance<FigureFlowNode, Edge>) => void;
   onMove: (viewport: Viewport) => void;
   onNodesChange: (changes: NodeChange<FigureFlowNode>[]) => void;
-  onNodeDragStop: (node: FigureFlowNode) => void;
+  onNodeClick: (node: FigureFlowNode) => void;
+  /** `dragged` are all cards the drag moved, the one under the pointer among them. */
+  onNodeDragStop: (node: FigureFlowNode, dragged?: readonly FigureFlowNode[]) => void;
 };
 
 export function useFigureCanvas({
@@ -106,6 +110,7 @@ export function useFigureCanvas({
   relationshipsVisible,
   selectedEdgeId,
   onSelectNode,
+  onDeselectNode,
   onSelectEdge,
   onStopConnecting,
   onEnsureRelationshipsVisible,
@@ -118,6 +123,7 @@ export function useFigureCanvas({
   const [nodeZoom] = useState(createBoardZoom);
   const flow = useRef<ReactFlowInstance<FigureFlowNode, Edge> | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
+  const store = useStoreApi();
   const cornerFitOptions = useCornerFitOptions(figureCardsAtZoom);
   const fitViewOptions = useMemo(() => cornerFitOptions(FIT_PADDING), [cornerFitOptions]);
   // Writable: commitNodePositions and alignAllNodes move it ahead to the value they hand to
@@ -179,6 +185,17 @@ export function useFigureCanvas({
     // eslint-disable-next-line react-hooks/set-state-in-effect -- as above: the ring is part of the nodes React Flow writes to, and it has to be laid over the current ones
     setFlowNodes((current) => selectOnly(current, selectedId));
   }, [selectedId]);
+  const onNodeClick = (node: FigureFlowNode) => {
+    // `node` is the card as it was before the click. A click with Command or Ctrl on a card that
+    // was selected takes it out, and React Flow has done so already (F-393s3-2).
+    if (!node.selected || !store.getState().multiSelectionActive) {
+      onSelectNode(node.id);
+    } else if (node.id === selectedId) {
+      const left = nodes.filter((other) => other.selected && other.id !== node.id).at(-1);
+      if (left) onSelectNode(left.id);
+      else onDeselectNode();
+    }
+  };
   // The timeline context is merged into the flow nodes React Flow already holds: onNodesChange
   // writes positions, dimensions and selection into `nodes`, and this update maps over those
   // current nodes. Deriving it during render would have to start from derivedNodes and lose what
@@ -452,6 +469,12 @@ export function useFigureCanvas({
       });
     },
     onNodesChange,
-    onNodeDragStop: (node) => commitNodePositions(new Map([[node.id, node.position]])),
+    onNodeClick,
+    onNodeDragStop: (node, dragged = [node]) => {
+      commitNodePositions(new Map([[node.id, node.position]]));
+      // React Flow selects a card when its drag begins, and no click tells the workspace. A move
+      // chooses no figure, so the ring goes back to the one the inspector shows (F-393s3-1).
+      if (dragged.length === 1) setFlowNodes((current) => selectOnly(current, selectedId));
+    },
   };
 }

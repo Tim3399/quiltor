@@ -81,6 +81,9 @@ export const texts = {
   "ch.x-empty.title": "Leeres Kapitel",
   "ch.x-long-title.title":
     "Wie die Hafenmeisterin im Nebel der zweiten Springflut das Gezeitenarchivbestandsverzeichnis wiederfand und niemandem davon erzählte",
+  "ch.x-aside.title": "Beiseitegelegt",
+  "ch.x-aside.body": "Diese Fassung der Ankunft bleibt vorerst draußen.",
+  "ch.x-aside.note": "Vielleicht doch noch einmal ansehen.",
   "ch.x-orphan.title": "Verworfener Entwurf",
   "ch.x-orphan.body": "Ein Entwurf aus einem Ordner, den es nicht mehr gibt.",
   "ch.x-kai.title": "Am Kai",

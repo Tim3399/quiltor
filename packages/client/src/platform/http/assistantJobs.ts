@@ -4,7 +4,7 @@ import type {
   AssistantJobState,
   AssistantReply,
 } from "../../modules/assistant";
-import { sleep } from "../../shared/sleep";
+import { randomId } from "../../shared/id";
 import {
   ApplicationGatewayError,
   type AssistantBatchRequest,
@@ -12,6 +12,7 @@ import {
   type AssistantJobWait,
 } from "../application";
 import { type AssistantJobWireV1, decodeAssistantJobV1 } from "../contracts/v1/assistant";
+import { abortError, delay } from "./abort";
 import { currentUiLocale } from "./locale";
 import {
   applicationCodeForHttpStatus,
@@ -45,10 +46,6 @@ type AssistantJobCreateWireV1 = Omit<AssistantJobCreateResult, "job"> & {
   job: AssistantJobWireV1;
 };
 
-function abortError(): DOMException {
-  return new DOMException("The operation was aborted.", "AbortError");
-}
-
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) throw abortError();
 }
@@ -62,10 +59,6 @@ function untilAborted<T>(work: Promise<T>, signal?: AbortSignal): Promise<T> {
     if (signal.aborted) abort();
     void work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
   });
-}
-
-async function delay(ms: number, signal?: AbortSignal): Promise<void> {
-  if (!(await sleep(ms, signal))) throw abortError();
 }
 
 async function createJob(
@@ -142,6 +135,10 @@ async function cancelJob(
     body: JSON.stringify(worldId ? { id, worldId } : withWorldBody(state, { id })),
   });
   return decodeAssistantJobV1(response.job, applicationCodeForHttpStatus(response.job.httpStatus));
+}
+
+function isOver({ status }: AssistantJobState): boolean {
+  return status === "completed" || status === "failed" || status === "cancelled";
 }
 
 function terminalReply(job: AssistantJobState): AssistantReply {
@@ -222,9 +219,7 @@ async function waitForJob(
       await delay(POLL_MS, signal);
       continue;
     }
-    if (job.status === "completed" || job.status === "failed" || job.status === "cancelled") {
-      return terminalReply(job);
-    }
+    if (isOver(job)) return terminalReply(job);
     queuedSince = job.status === "queued" ? (queuedSince ?? performance.now()) : null;
     const queued = queuedSince !== null && performance.now() - queuedSince >= QUEUED_AFTER_MS;
     onWait(queued ? "queued" : null);
@@ -243,7 +238,7 @@ export function createAssistantJobsHttpGateway(state: HttpApplicationState): Ass
       signal,
       chapterIds,
       batch,
-      idempotencyKey = crypto.randomUUID(),
+      idempotencyKey = randomId(),
       onJobCreated,
       engine,
       onWait,
@@ -265,13 +260,7 @@ export function createAssistantJobsHttpGateway(state: HttpApplicationState): Ass
         return created;
       });
       const created = await untilAborted(creating, signal);
-      if (
-        created.job.status === "completed" ||
-        created.job.status === "failed" ||
-        created.job.status === "cancelled"
-      ) {
-        return terminalReply(created.job);
-      }
+      if (isOver(created.job)) return terminalReply(created.job);
       return waitForJob(state, created.job.id, signal, onWait);
     },
   };
