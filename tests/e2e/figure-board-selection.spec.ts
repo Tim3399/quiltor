@@ -5,6 +5,16 @@ import { expect, test } from "./support/transient-network";
  * T-393: the ring on the figure board stands on the figure the inspector shows, or on none
  * (F-393s3-1), and a click that takes one card out of several leaves the others chosen (F-393s3-2).
  */
+// The device calls itself Windows everywhere, and React Flow takes the key from that name. On a Mac
+// it has to say Mac: there Control+click opens a context menu, and Command is the key.
+test.use({
+  userAgent: async ({ userAgent }, use) => {
+    const mac = process.platform === "darwin";
+    await use(
+      mac ? userAgent?.replace(/\(.*?\)/, "(Macintosh; Intel Mac OS X 10_15_7)") : userAgent,
+    );
+  },
+});
 test.skip(({ viewport }) => (viewport?.width ?? 0) < 1200, "The board fills the wide canvas.");
 
 test("The ring stands where the inspector says, after a drag and after a click with the modifier", async ({
@@ -45,9 +55,8 @@ test("The ring stands where the inspector says, after a drag and after a click w
   await expect.poll(ringed).toEqual([a.id]);
   await shows(a.name);
 
-  // React Flow reads the key from the browser it runs in, not from the machine of the test.
-  const key = await page.evaluate(() => (navigator.userAgent.includes("Mac") ? "Meta" : "Control"));
-  const modifiers: ("Meta" | "Control")[] = [key];
+  const key = "ControlOrMeta";
+  const modifiers: (typeof key)[] = [key];
   await card(b.id).click({ position, modifiers });
   await card(c.id).click({ position, modifiers });
   await expect.poll(ringed).toEqual(several(a, b, c));
@@ -59,7 +68,8 @@ test("The ring stands where the inspector says, after a drag and after a click w
   await expect.poll(ringed).toEqual([a.id]);
   await shows(a.name);
 
-  // The same with a hand that slips: too far for a click (F-393s4-1).
+  // The same with a hand that slips: too far for a click, and the snap to the grid
+  // moves both cards by 16 (F-393s4-1, F-393s7-3).
   await card(b.id).click({ position, modifiers });
   await expect.poll(ringed).toEqual(several(a, b));
   await shows(b.name);
