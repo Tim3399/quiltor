@@ -232,7 +232,8 @@ function kindLabel(kind: PathKind, t: Translate): string | null {
 }
 
 function markWords(line: string) {
-  return withOccurrenceKeys(line.split(/(\[-.*?-\]|\{\+.*?\+\})/g)).map(({ key, value: part }) =>
+  // `s`: a mark may hold a line separator (U+2028) or a carriage return; only \n ends a line here.
+  return withOccurrenceKeys(line.split(/(\[-.*?-\]|\{\+.*?\+\})/gs)).map(({ key, value: part }) =>
     part.startsWith("[-") ? (
       <del key={key}>{part.slice(2, -2)}</del>
     ) : part.startsWith("{+") ? (

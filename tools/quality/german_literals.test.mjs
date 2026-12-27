@@ -37,6 +37,12 @@ test("German strings, file names and JSX text are found", () => {
     'const a = text.replace(/["`]/g, ""); const b = "Datei(en)";',
     "return `#{call({ count })} Datei(en)`;",
     "<p>https://x.test Datei</p>",
+    // After an escape, and after a hyphen in JSX text on a line of its own.
+    'const label = "\\nKapitel fehlen";',
+    'const label = "#{count}\\u00a0Kapitel";',
+    'const label = "\\xa0Kapitel\\u{a0}";',
+    "return `#{count}\\u00a0Kapitel`;",
+    "        EPUB-Datei importieren",
   ])
     assert.deepEqual(found(line), [1], line);
 });
@@ -70,6 +76,8 @@ test("English text, names in the code and comments are left alone", () => {
     'import { Tag } from "lucide-react";',
     'const label = "Tag";',
     "const Tag = as ?? fallback;",
+    // A quote in a regular expression after an arrow opens no template.
+    'const quoted = (s) => /`/.test(s);\n// says "Kapitel" in German\nconst a = 1;',
   ])
     assert.deepEqual(found(line), [], line);
 });

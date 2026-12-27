@@ -465,8 +465,7 @@ def _describe_changes(changes: list[str]) -> str | None:
     return ", ".join(parts) + " edited"
 
 
-#: Path, old text and new text of a file to the lines of its comparison.
-_Compare = Callable[[str, str, str], str]
+_Compare = WordComparison | LineComparison
 _CHAPTER_STATE_CACHE_SIZE = 4096
 
 
@@ -1278,7 +1277,7 @@ class SnapshotStore:
         compared by words are compared by lines, and `mode` says so (T-692). `rough` says that
         what did not change may stand there as changed: finding it took too long."""
         diff, mode = None, "word"
-        compare: WordComparison | LineComparison = WordComparison(len(inputs.files))
+        compare: _Compare = WordComparison(len(inputs.files))
         if word_diff:
             with contextlib.suppress(TooMuchWork):
                 diff = self._rendered(ctx, inputs, compare)
@@ -1288,15 +1287,22 @@ class SnapshotStore:
         return {"ok": True, "diff": diff, "newFiles": [], "mode": mode, "rough": compare.rough}
 
     def _rendered(self, ctx: HistoryContext, inputs: DiffInputs, compare: _Compare) -> str:
-        chunks = []
+        chunks = {file.path: self._rendered_file(ctx, file, compare) for file in inputs.files}
+        again = compare.once_more()
         for file in inputs.files:
-            old_bytes = self._read_blob(ctx, file.old) if file.old else b""
-            new_bytes = file.payload
-            if new_bytes is None:
-                new_bytes = self._read_blob(ctx, file.new) if file.new else b""
-            if old_bytes != new_bytes:
-                chunks.append(self._render(file.path, old_bytes, new_bytes, compare))
-        return "\n".join(chunk for chunk in chunks if chunk)
+            if file.path in again:
+                chunks[file.path] = ""  # not kept beside the new one
+                chunks[file.path] = self._rendered_file(ctx, file, compare)
+        return "\n".join(chunk for chunk in chunks.values() if chunk)
+
+    def _rendered_file(self, ctx: HistoryContext, file: DiffFile, compare: _Compare) -> str:
+        old_bytes = self._read_blob(ctx, file.old) if file.old else b""
+        new_bytes = file.payload
+        if new_bytes is None:
+            new_bytes = self._read_blob(ctx, file.new) if file.new else b""
+        if old_bytes == new_bytes:
+            return ""
+        return self._render(file.path, old_bytes, new_bytes, compare)
 
     def diff(
         self, ctx: HistoryContext, ref: str, text_only: bool = True, word_diff: bool = True
