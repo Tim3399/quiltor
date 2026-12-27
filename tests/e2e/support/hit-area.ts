@@ -9,10 +9,8 @@ export interface HitSize {
 /**
  * The size a pointer really hits, per control: how far `elementFromPoint` keeps answering with
  * the control (its own pseudo-elements included) from its middle, sideways and up and down.
- * What a neighbour covers, or a clipping canvas cuts off, does not count. Each axis is walked
- * along three lines 2px apart and the shortest counts, so a hairline drawn by a pseudo-element
- * adds nothing. Disabled, inert and hidden controls, and those taking no pointer, are
- * left out. `reach` ends each walk, per
+ * What a neighbour covers, or a clipping canvas cuts off, does not count. Disabled, inert and
+ * hidden controls, and those taking no pointer, are left out. `reach` ends each walk, per
  * direction.
  */
 export async function hitSizes(controls: Locator, reach: number): Promise<HitSize[]> {
@@ -62,8 +60,8 @@ export async function hitSizes(controls: Locator, reach: number): Promise<HitSiz
         hits(fromX, fromY)
           ? walk(fromX, fromY, stepX, stepY) + walk(fromX, fromY, -stepX, -stepY)
           : 0;
-      const width = Math.min(...[-2, 0, 2].map((offset) => extent(x, y + offset, 1, 0)));
-      const height = Math.min(...[-2, 0, 2].map((offset) => extent(x + offset, y, 0, 1)));
+      const width = extent(x, y, 1, 0);
+      const height = extent(x, y, 0, 1);
       for (const [element, left, top] of scrolled) {
         element.scrollLeft = left;
         element.scrollTop = top;
