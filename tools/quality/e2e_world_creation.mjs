@@ -13,12 +13,8 @@ const CREATOR = "createTestWorld";
 // The fixture that defines it.
 const DEFINITION = "tests/e2e/support/world-fixture.ts";
 
-/** Specs that open branches hold; they move with the last batch of T-276. */
-export const PENDING = Object.freeze([
-  "tests/e2e/assistant-evidence-jump.spec.ts",
-  "tests/e2e/versions-and-backups.spec.ts",
-  "tests/e2e/workspaces.spec.ts",
-]);
+/** Specs that open branches hold; empty since the last batch of T-276. */
+export const PENDING = Object.freeze([]);
 
 const parser = createSourceParser({
   notParsed: "Could not parse",

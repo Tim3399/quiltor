@@ -84,6 +84,9 @@ export const texts = {
     "How the harbourmistress found the tide-archive holdings register again in the fog of the second spring tide and told no one",
   "ch.x-orphan.title": "Discarded Draft",
   "ch.x-orphan.body": "A draft from a folder that no longer exists.",
+  "ch.x-kai.title": "On the Quay",
+  "ch.x-kai.filler": "Paragraph {n} tells of the harbour.",
+  "ch.x-kai.cited": "Anna waited on the quay for the ship from Lübeck.",
   "ch.x-chronicle.title": "The Harbour Chronicle",
   "ch.x-chronicle.body-1": "The chronicle begins with the first ship in the fog.",
   "ch.x-chronicle.body-2":
