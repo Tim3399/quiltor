@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApplicationGatewayError, type WritingAssistanceStatus } from "../../platform";
@@ -269,6 +269,62 @@ describe("TextWorkspace writing aid failures", () => {
     expect(view.container.querySelectorAll(".writing-issue")).toHaveLength(1);
     fireEvent.click(rendered.getByRole("radio", { name: "Kapitel" }));
     expect(view.container.querySelectorAll(".writing-issue")).toHaveLength(0);
+  });
+
+  it.each([
+    ["a closed column", { inspectorOpen: false, focus: false }],
+    ["focus mode", { inspectorOpen: true, focus: true }],
+  ])("takes the style marks away in %s", async (_name, away) => {
+    vi.spyOn(writingAssistanceApi, "status").mockRejectedValue(new TypeError("Failed to fetch"));
+    let change: (next: typeof away) => void = () => {};
+    function Wide() {
+      const [shown, setShown] = useState({ inspectorOpen: true, focus: false });
+      change = setShown;
+      return (
+        <TextWorkspace
+          manuscript={{ ...manuscript, styleWords: ["welt"] }}
+          figures={figures}
+          onChange={vi.fn()}
+          focus={shown.focus}
+          onFocus={vi.fn()}
+          viewportMode="wide"
+          inspectorOpen={shown.inspectorOpen}
+          onInspectorOpen={vi.fn()}
+        />
+      );
+    }
+    render(<Wide />, { wrapper: TestProviders });
+    fireEvent.click(await screen.findByRole("radio", { name: "Schreibhilfe" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Stil" }));
+    expect(document.querySelectorAll(".writing-issue")).toHaveLength(1);
+
+    act(() => change(away));
+
+    await waitFor(() => expect(document.querySelectorAll(".writing-issue")).toHaveLength(0));
+  });
+
+  it("leaves the focus where it is when a finding is pressed in the list", async () => {
+    vi.spyOn(writingAssistanceApi, "status").mockRejectedValue(new TypeError("Failed to fetch"));
+    const view = renderWritingAid({
+      manuscript: { ...manuscript, styleWords: ["welt"] },
+      figures,
+      onChange: vi.fn(),
+      focus: false,
+      onFocus: vi.fn(),
+      viewportMode: "wide",
+      inspectorOpen: true,
+    });
+    const rendered = within(view.container);
+    fireEvent.click(rendered.getByRole("tab", { name: "Stil" }));
+    const row = rendered.getByRole("button", { name: "Welt" });
+    row.focus();
+
+    fireEvent.click(row);
+    // The place is shown in the next frame.
+    await act(() => new Promise((resolve) => requestAnimationFrame(() => resolve(undefined))));
+
+    expect(document.activeElement).not.toBe(rendered.getByLabelText("Kapiteltext"));
+    expect(document.activeElement).toBe(row);
   });
 
   it("does not lead from a finding into an old version", async () => {
