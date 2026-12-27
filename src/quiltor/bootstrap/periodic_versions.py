@@ -297,11 +297,12 @@ class PeriodicVersions:
             if now_held is not None:
                 view, stamp = now_held
                 gone |= fit([view], sys.maxsize, self.now())[0][job.world_id]
-                self.store.apply_pruning(context, gone - set(view.protected), stamp)
+                self._apply(context, gone - set(view.protected), stamp)
 
     def _versions(self, context: WorldBackupContext) -> tuple[WorldVersions, str] | None:
         """The automatic versions of a world as `fit` reads them, and the stamp of the history."""
-        stamp = self.store.history_stamp(context)
+        referenced = self.sync_states.referenced_versions(context.root.name)
+        stamp = self.store.history_stamp(context, referenced)
         found = self.store.automatic_versions(context)
         if found is None:
             return None
@@ -315,7 +316,6 @@ class PeriodicVersions:
             )
             for entry in automatic
         ]
-        referenced = self.sync_states.referenced_versions(context.root.name)
         view = WorldVersions(context.root.name, versions, sizes, protected | referenced)
         return view, stamp
 
@@ -336,7 +336,11 @@ class PeriodicVersions:
             return
         with self.locks.changing_history(context.root.name) as free:
             if free:
-                self.store.apply_pruning(context, gone, stamp)
+                self._apply(context, gone, stamp)
+
+    def _apply(self, context: WorldBackupContext, gone: set[str], stamp: str) -> None:
+        referenced = self.sync_states.referenced_versions(context.root.name)
+        self.store.apply_pruning(context, gone, stamp, referenced)
 
     def _alive(self, job: _Job) -> bool:
         return any(world["id"] == job.world_id for world in self.worlds().list(job.owner_sub))

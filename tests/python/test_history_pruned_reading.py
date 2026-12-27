@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
+import os
 import unittest
 
 import _isolation  # noqa: F401
 
 from quiltor.application.backup_manifest import SnapshotKind
-from quiltor.application.history import HistoryRevisionNotFound
+from quiltor.application.history import HistoryComparisonUnavailable, HistoryRevisionNotFound
 from tests.python.test_backup_snapshots import SnapshotStoreCase
 
 
@@ -16,13 +18,16 @@ class PrunedReadingTests(SnapshotStoreCase):
         super().setUp()
         self.ctx = self._world("w1")
 
-    def _version(self, text, kind: SnapshotKind = "manual", message=None):
+    def _version(self, text, kind: SnapshotKind = "periodic", message=None):
         self._write_chapter_row(self.ctx, "c", "Kapitel", text, 0)
         self._write(self.ctx, f"# Kapitel\n\n{text}")
         self.store.commit(self.ctx, text if message is None else message, False, kind=kind)
         return self.store.entries(self.ctx)[-1]["id"]
 
     def _prune(self, *gone):
+        for blob in (self.ctx.root / "blobs").rglob("*"):
+            if blob.is_file():
+                os.utime(blob, (0, 0))
         stamp = self.store.history_stamp(self.ctx)
         self.assertTrue(self.store.apply_pruning(self.ctx, set(gone), stamp))
 
@@ -42,7 +47,7 @@ class PrunedReadingTests(SnapshotStoreCase):
     def test_a_chain_thinned_out_to_its_start_is_not_all_new(self):
         first, last = [self._version(text) for text in ("eins", "zwei")]
         self._prune(first)
-        with self.assertRaises(HistoryRevisionNotFound):
+        with self.assertRaises(HistoryComparisonUnavailable):
             self.store.diff(self.ctx, last)
         self.assertFalse(
             self.store.chapter_comparison(self.ctx, last, "c")["previous"]["available"]
@@ -52,6 +57,13 @@ class PrunedReadingTests(SnapshotStoreCase):
 
     def test_the_names_of_changed_chapters_follow_a_pruned_parent(self):
         versions = [self._version(text, message="") for text in ("eins", "zwei", "drei")]
+        # Only a periodic version may be thinned out; the others keep their generated names.
+        labels = self.ctx.root / "labels.jsonl"
+        said = [json.loads(line) for line in labels.read_text().splitlines()]
+        for line in said:
+            if line["id"] == versions[1]:
+                line["kind"] = "periodic"
+        labels.write_text("".join(json.dumps(line) + "\n" for line in said))
         self._prune(versions[1])
         newest = self.store.history(self.ctx)[0]
         changes = newest.get("changes")
@@ -83,7 +95,7 @@ class PrunedReadingTests(SnapshotStoreCase):
                 read()
 
     def test_automatic_versions_never_push_a_kept_one_out_of_the_list(self):
-        named = self._version("benannt")
+        named = self._version("benannt", kind="manual")
         for number in range(45):
             self._version(f"Stand {number}", kind="periodic")
         listed = self.store.history(self.ctx)

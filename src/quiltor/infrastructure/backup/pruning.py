@@ -109,6 +109,11 @@ class _World:
                     self.size -= self.world.sizes.get(blob, 0)
         self.kept = [version for version in self.kept if version.id not in gone]
 
+    def floor(self) -> int:
+        """The bytes left once every unprotected version is gone."""
+        held = set().union(*(v.blobs for v in self.kept if v.id in self.world.protected))
+        return sum(self.world.sizes.get(blob, 0) for blob in held)
+
     def can_give(self) -> bool:
         return any(version.id not in self.world.protected for version in self.kept)
 
@@ -118,9 +123,12 @@ def fit(
 ) -> tuple[dict[str, set[str]], int]:
     """The ids to remove of each world so that all together fit the allowance, and the bytes
     then used. The world that uses the most gives first: one level at a time, then its oldest
-    versions, so a smaller world loses nothing before it is the largest."""
+    versions, so a smaller world loses nothing before it is the largest. Where the protected
+    versions alone are over the allowance, no world goes past the ordinary thinning."""
     states = [_World(world, now) for world in worlds]
-    while sum(state.size for state in states) > allowance:
+    # Where the protected versions alone are over, thinning harder helps nobody (D-867).
+    reachable = sum(state.floor() for state in states) <= allowance
+    while reachable and sum(state.size for state in states) > allowance:
         giving = [state for state in states if state.can_give()]
         if not giving:
             break

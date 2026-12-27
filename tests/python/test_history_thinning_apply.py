@@ -36,7 +36,7 @@ class ApplyTests(SnapshotStoreCase):
         self.ids = []
         for text in ("one", "two", "three"):
             self._write(self.ctx, text)
-            self.store.commit(self.ctx, text, False)
+            self.store.commit(self.ctx, text, False, kind="periodic")
             self.ids.append(self.store.entries(self.ctx)[-1]["id"])
 
     def _blobs(self):
@@ -49,7 +49,14 @@ class ApplyTests(SnapshotStoreCase):
             for digest in _manifest_digests(entry, self.ctx.root.name).values()
         }
 
+    def _age(self):
+        # A prune leaves what is younger than an hour.
+        for blob in (self.ctx.root / "blobs").rglob("*"):
+            if blob.is_file():
+                os.utime(blob, (0, 0))
+
     def _apply(self, *gone):
+        self._age()
         return self.store.apply_pruning(self.ctx, set(gone), self.store.history_stamp(self.ctx))
 
     def test_the_version_its_label_and_its_blobs_go_and_its_parent_is_noted(self):
@@ -77,7 +84,7 @@ class ApplyTests(SnapshotStoreCase):
         ctx, ids = self._world(world), []
         for text in ("one", "two", "three"):
             self._write(ctx, text)
-            self.store.commit(ctx, text, False)
+            self.store.commit(ctx, text, False, kind="periodic")
             ids.append(self.store.entries(ctx)[-1]["id"])
         return ctx, ids
 
@@ -105,7 +112,11 @@ class ApplyTests(SnapshotStoreCase):
                     "_note_pruned",
                     stopping(self.store._note_pruned, done, stop_at, "note"),
                 ),
-                patch.object(Path, "unlink", stopping(Path.unlink, done, stop_at, "blob")),
+                patch.object(
+                    no_follow._Directory,
+                    "remove",
+                    stopping(no_follow._Directory.remove, done, stop_at, "blob"),
+                ),
                 patch.object(
                     no_follow._Directory,
                     "put",
@@ -120,7 +131,7 @@ class ApplyTests(SnapshotStoreCase):
         self.assertEqual(["note", "put", "put", "blob"], stops)
 
     def test_a_blob_the_system_keeps_stays_for_the_next_run(self):
-        with patch.object(Path, "unlink", side_effect=PermissionError("held open")):
+        with patch.object(no_follow._Directory, "remove", side_effect=PermissionError("held open")):
             self.assertTrue(self._apply(self.ids[1]))
         self.assertGreater(len(self._blobs()), len(self._named()))
         self.assertTrue(self._apply(self.ids[0]))

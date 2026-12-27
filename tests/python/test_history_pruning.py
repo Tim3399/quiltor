@@ -3,6 +3,8 @@
 import unittest
 from datetime import datetime, timedelta
 
+import _isolation  # noqa: F401
+
 from quiltor.infrastructure.backup.pruning import Version, WorldVersions, fit, thin
 
 NOW = datetime(2026, 12, 27, 18, 0)
@@ -111,7 +113,7 @@ class AllowanceTests(unittest.TestCase):
         self.assertEqual({"w0", "w2", "w4"}, fit([listed], 30, NOW)[0]["w"])
 
     def test_what_is_protected_stays_over_any_allowance(self):
-        removed, used = fit([world("w", (3, 2, 1), 10, protected={"w2"})], 0, NOW)
+        removed, used = fit([world("w", (3, 2, 1), 10, protected={"w2"})], 10, NOW)
         self.assertEqual({"w0", "w1"}, removed["w"])
         self.assertEqual(10, used)
 

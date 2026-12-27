@@ -29,6 +29,22 @@ class HeldDirectory(Protocol):
         """
         ...
 
+    def names(self) -> list[str]:
+        """The names in it."""
+        ...
+
+    def modified(self, name: str) -> float:
+        """When the content of `name` last changed; a link is not followed."""
+        ...
+
+    def remove(self, name: str) -> None:
+        """Take the file `name` out of it."""
+        ...
+
+    def sync(self) -> None:
+        """Put the folder's list of names on disk, where the system can do that."""
+        ...
+
 
 @runtime_checkable
 class SystemAdapter(Protocol):

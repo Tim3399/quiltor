@@ -235,7 +235,11 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
             )
         for context, entry in restored:
             locked = app.history_lock(context.root.name)
-            app.backups.adopt_remote_label(context, entry, authorization, locked)
+            # The restore is done: a history that stays busy costs the label, not the answer.
+            try:
+                app.backups.adopt_remote_label(context, entry, authorization, locked)
+            except OSError as exc:
+                _observe_failure(app, "backup.label_failed", exc)
         app.forget_world_damage(world_id)
         handler.send_json(result)
 
@@ -324,8 +328,8 @@ def damaged_sources(handler, request: Request, app) -> None:
 @contextmanager
 def _world_locks(app, world_id: str) -> Iterator[None]:
     # Locks in this order only: _sync_lock(world) -> world_lifecycle.holding(world) ->
-    # the world's history -> app.lock, never an earlier one under a later one. Neither of these two is held over the
-    # network (T-525): a slow backup server would stop every save.
+    # the world's history -> app.lock, never an earlier one under a later one. None of those
+    # taken here is held over the network (T-525): a slow backup server would stop every save.
     with app.world_lifecycle.holding(world_id), app.history_lock(world_id):
         yield
 

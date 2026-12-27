@@ -243,13 +243,14 @@ class LimitTests(_Case):
         self._sitting("zwei")
         self.assertEqual(count, len(self._entries()))
 
-    def test_a_full_allowance_thins_and_then_makes_none(self):
+    def test_protected_versions_over_the_allowance_make_none_and_thin_no_further(self):
         for number in range(3):
             self._sitting(f"Stand {number} " * 200)
+        held = self._periodic()
         self.worker.account_allowance = 1
         self._sitting("voll")
         self.assertEqual("space", periodic.stopped(self.history))
-        self.assertEqual([], self._periodic()[:-1])
+        self.assertEqual(held, self._periodic())
 
     def test_no_allowance_turns_them_off(self):
         self.worker.account_allowance = 0

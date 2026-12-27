@@ -1,14 +1,16 @@
-"""Append-only version history for one world.
+"""Version history for one world.
 
 On-disk layout, under data/history/{world_id}/:
 
-    index.jsonl        one JSON object per snapshot, oldest first, append-only
+    index.jsonl        one JSON object per snapshot, oldest first
+    labels.jsonl       who named each snapshot (history-labels/v1.md)
+    pruned.jsonl       the parent of each version that was thinned out
     blobs/ab/cdef...   file contents, zlib-compressed, named by their SHA-256
 
 Content addressing is what makes snapshotting the *whole* world on every commit
 affordable: an untouched chapter is the same blob in all of them and is stored
-once. index.jsonl being append-only means a crash mid-write can only ever cost
-the newest entry, never corrupt the history behind it.
+once. A snapshot is added by appending its line, so a crash mid-write costs that
+entry only; thinning out writes the index anew and renames it into place.
 
 A snapshot's id is the SHA-256 of its manifest, which makes it both a name and a
 checksum: two snapshots with the same id hold the same world. The History dialog
@@ -29,9 +31,10 @@ import re
 import sqlite3
 import stat
 import threading
+import time
 import zlib
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PureWindowsPath
@@ -81,7 +84,7 @@ from quiltor.application.backups.types import (
     VersionOrigin,
 )
 from quiltor.application.errors import ApplicationGatewayError, WorldDamaged
-from quiltor.application.history import HistoryRevisionNotFound
+from quiltor.application.history import HistoryComparisonUnavailable, HistoryRevisionNotFound
 from quiltor.application.history.types import (
     ChangedTitles,
     ChapterChange,
@@ -140,6 +143,8 @@ _MAX_LABEL_LINE_BYTES = 1024
 # How many versions the list of versions shows (T-233 R3).
 _LISTED_VERSIONS = 40
 _LISTED_PERIODIC = 200
+# A prune leaves a blob younger than this, whoever wrote it (D-867).
+_YOUNG_BLOB_SECONDS = 3600
 # Which versions were thinned out, and the parent each one had: {"id", "parent"} per line.
 PRUNED_NAME = "pruned.jsonl"
 HISTORY_STAGING_PREFIX = ".quiltor-history-"
@@ -679,7 +684,7 @@ class SnapshotStore:
         found: dict[str, SnapshotKind] = {}
         kept: set[str] = set()
         for line in path.read_bytes().splitlines():
-            if not line.strip() or len(line) > _MAX_LABEL_LINE_BYTES:
+            if not line.strip():
                 continue
             try:
                 parsed = json.loads(line)
@@ -688,10 +693,14 @@ class SnapshotStore:
             if not isinstance(parsed, dict):
                 continue
             snapshot_id, kind = parsed.get("id"), parsed.get("kind")
-            if isinstance(snapshot_id, str) and isinstance(kind, str):
+            if isinstance(snapshot_id, str):
                 if kind != "periodic":
                     kept.add(snapshot_id)
-                if kind in SNAPSHOT_KINDS:
+                if (
+                    len(line) <= _MAX_LABEL_LINE_BYTES
+                    and isinstance(kind, str)
+                    and kind in SNAPSHOT_KINDS
+                ):
                     found[snapshot_id] = cast(SnapshotKind, kind)
         for snapshot_id in kept:
             if found.get(snapshot_id) == "periodic":
@@ -842,7 +851,10 @@ class SnapshotStore:
         try:
             yield
         except BackupContractError:
-            if {entry["id"] for entry in self.entries(ctx)}.issuperset(filter(None, versions)):
+            # Without an index the whole history is gone, which the caller answers itself.
+            if not self._index_path(ctx).exists() or {
+                entry["id"] for entry in self.entries(ctx)
+            }.issuperset(filter(None, versions)):
                 raise
             raise HistoryRevisionNotFound(params={"operation": operation}) from None
 
@@ -1022,54 +1034,98 @@ class SnapshotStore:
         self._append_label(ctx, entry["id"], "periodic")
         self.recount_periodic_bytes(ctx)
 
-    def history_stamp(self, ctx: HistoryContext) -> str:
-        """Changes when the index or the labels do: what a plan to thin out was made of."""
+    def history_stamp(self, ctx: HistoryContext, referenced: Collection[str] = ()) -> str:
+        """Changes with what a plan to thin out was made of: the index, the labels, the record
+        of transfers and `referenced`, what the sync states name."""
         stamp = hashlib.sha256()
-        for path in (self._index_path(ctx), self._labels_path(ctx)):
+        transfers = ctx.root / "remote-transfer.json"
+        for path in (self._index_path(ctx), self._labels_path(ctx), transfers):
             payload = path.read_bytes() if path.exists() else b""
             stamp.update(len(payload).to_bytes(8, "big") + payload)
+        stamp.update("\n".join(sorted(referenced)).encode("utf-8"))
         return stamp.hexdigest()
 
-    def apply_pruning(self, ctx: BackupContext, gone: set[str], stamp: str) -> bool:
-        """Remove the versions `gone` as planned from `stamp`; False where the history changed
-        since. The caller holds the history exclusively (`changing_history`).
+    def apply_pruning(
+        self, ctx: BackupContext, gone: set[str], stamp: str, referenced: Collection[str] = ()
+    ) -> bool:
+        """Remove the versions `gone` as planned from `stamp`, and finish what an earlier run
+        left. False where no version went: the history changed since, or one of `gone` is not
+        an automatic version or is protected now. The caller holds the history exclusively
+        (`changing_history`) and gives what the sync states name at this moment.
 
         In this order, so that a stop at any step leaves no entry without its blobs: the note
-        of each parent, the new index, the labels, the blobs. A file the system will not give
-        up now stays for the next run."""
-        if not gone or self.history_stamp(ctx) != stamp:
+        of each parent, the new index, the labels, the notes no version leads to any more, the
+        blobs. A file the system will not give up now stays for the next run."""
+        if self.history_stamp(ctx, referenced) != stamp:
             return False
         index = self._index_path(ctx)
         payload = index.read_bytes() if index.exists() else b""
         entries, retained = self._parse_index(ctx, payload)
+        if gone:
+            found = self.automatic_versions(ctx)
+            if found is None:
+                return False
+            automatic, protected = found
+            if not gone <= {entry["id"] for entry in automatic} - protected - set(referenced):
+                return False
         removed = [entry for entry in entries if entry["id"] in gone]
-        if not removed:
+        # A history nothing was ever removed from has nothing left over either.
+        if not removed and not (ctx.root / PRUNED_NAME).exists():
             return False
+        # Unreadable labels end this here: then what only automatic versions hold is unknown.
+        self._labels(ctx)
         kept = [entry for entry in entries if entry["id"] not in gone]
-        lines = [line for line in payload[:retained].splitlines(keepends=True) if line.strip()]
-        remaining = b"".join(
-            line.rstrip(b"\r\n") + b"\n"
-            for line, entry in zip(lines, entries, strict=True)
-            if entry["id"] not in gone
-        )
-        self._note_pruned(ctx, removed)
+        if removed:
+            self._note_pruned(ctx, removed)
         # Never higher than the truth while the history changes: lowered first, counted after.
-        counted = (ctx.root / PERIODIC_BYTES_NAME).exists()
-        if counted:
+        if (ctx.root / PERIODIC_BYTES_NAME).exists():
             only, sizes = self.periodic_holdings(ctx, kept)
             after = sum(sizes.get(digest, 0) for digest in set().union(*only.values()))
             self._write_periodic_bytes(ctx, min(after, periodic_bytes(ctx.root)))
         with _held(ctx.root) as root:
-            root.put(index.name, remaining, prefix=HISTORY_STAGING_PREFIX)
-            labels = self._labels_path(ctx)
-            if labels.exists():
-                said = labels.read_bytes().splitlines(keepends=True)
-                left = [line for line in said if _labelled(line) not in gone]
-                if len(left) != len(said):
-                    root.put(LABELS_NAME, b"".join(left), prefix=HISTORY_STAGING_PREFIX)
+            if removed:
+                lines = [
+                    line for line in payload[:retained].splitlines(keepends=True) if line.strip()
+                ]
+                remaining = b"".join(
+                    line.rstrip(b"\r\n") + b"\n"
+                    for line, entry in zip(lines, entries, strict=True)
+                    if entry["id"] not in gone
+                )
+                root.put(index.name, remaining, prefix=HISTORY_STAGING_PREFIX)
+            # On disk before anything goes that the old index names (T-233 R12).
+            root.sync()
+            self._tidy_notes(ctx, root, kept)
         self._remove_unnamed_blobs(ctx, kept)
         self.recount_periodic_bytes(ctx)
-        return True
+        return bool(removed)
+
+    def _tidy_notes(
+        self, ctx: BackupContext, root: HeldDirectory, kept: list[SnapshotManifest]
+    ) -> None:
+        """Drop the labels of versions that were removed, and the notes of pruned.jsonl that no
+        remaining version leads to."""
+        pruned = self.pruned_parents(ctx)
+        held = {entry["id"] for entry in kept}
+        labels = self._labels_path(ctx)
+        if labels.exists():
+            said = labels.read_bytes().splitlines(keepends=True)
+            left = [
+                line for line in said if (name := _labelled(line)) in held or name not in pruned
+            ]
+            if len(left) != len(said):
+                root.put(LABELS_NAME, b"".join(left), prefix=HISTORY_STAGING_PREFIX)
+        needed: dict[str, str] = {}
+        for entry in kept:
+            version = entry.get("parent", "")
+            while version not in held and version in pruned and version not in needed:
+                needed[version] = pruned[version]
+                version = pruned[version]
+        if len(needed) != len(pruned):
+            notes = "".join(
+                json.dumps({"id": gone, "parent": parent}) + "\n" for gone, parent in needed.items()
+            )
+            root.put(PRUNED_NAME, notes.encode("utf-8"), prefix=HISTORY_STAGING_PREFIX)
 
     def _note_pruned(self, ctx: BackupContext, removed: list[SnapshotManifest]) -> None:
         _assert_contained(ctx.root, ctx.root / PRUNED_NAME)
@@ -1086,17 +1142,20 @@ class SnapshotStore:
             os.fsync(notes.fileno())
 
     def _remove_unnamed_blobs(self, ctx: BackupContext, kept: list[SnapshotManifest]) -> None:
-        """Also what an interrupted write left: every writer holds the history while its blobs
-        have no entry yet."""
+        """Also what an interrupted write left. Not a file younger than an hour: a writer that
+        does not hold the history, as of an older Quiltor on the same folder, may be about to
+        name it."""
         named = {
             digest for entry in kept for digest in _manifest_digests(entry, ctx.root.name).values()
         }
         for shard in (ctx.root / "blobs").glob("[0-9a-f][0-9a-f]"):
             _assert_contained(ctx.root, shard)
-            for blob in shard.iterdir():
-                if _BLOB_REST.fullmatch(blob.name) and shard.name + blob.name not in named:
-                    with contextlib.suppress(OSError):
-                        blob.unlink()
+            with _held(shard) as folder:
+                for name in folder.names():
+                    if _BLOB_REST.fullmatch(name) and shard.name + name not in named:
+                        with contextlib.suppress(OSError):
+                            if time.time() - folder.modified(name) >= _YOUNG_BLOB_SECONDS:
+                                folder.remove(name)
 
     def world_copy_staging(self) -> AbstractContextManager[str]:
         """A temp folder for a copy of a world; the next start removes one a hard end left."""
@@ -1394,10 +1453,9 @@ class SnapshotStore:
         return result
 
     def _is_periodic(self, ctx: BackupContext, snapshot_id: str) -> bool:
-        try:
-            return self._labels(ctx).get(snapshot_id) == "periodic"
-        except OSError:
-            return False  # nothing is thinned out while the labels cannot be read
+        """Raises where the labels cannot be read: a write that keeps a version must not
+        answer that it did (T-233 R7)."""
+        return self._labels(ctx).get(snapshot_id) == "periodic"
 
     def _log_left_out(self, ctx: BackupContext, left_out: list[tuple[str, str]]) -> None:
         """One line per folder and reason; no file name, which is the author's."""
@@ -1603,10 +1661,10 @@ class SnapshotStore:
                 pruned = self.pruned_parents(ctx)
                 by_id = {each["id"]: each for each in entries}
                 parent = _surviving(parent_id, by_id, pruned)
-                # Thinned out with everything before it: nothing to compare with, and never
-                # "all of it is new".
-                if parent is None and parent_id in pruned:
-                    raise HistoryRevisionNotFound(params={"operation": "diff"})
+                # Thinned out with everything before it, or pulled from a device that never
+                # sent it: nothing to compare with, and never "all of it is new".
+                if parent is None:
+                    raise HistoryComparisonUnavailable(params={"operation": "diff"})
             base = self._manifest_of(parent)
             read = tuple(each["id"] for each in (entry, parent) if each)
 
