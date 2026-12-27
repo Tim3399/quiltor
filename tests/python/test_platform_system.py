@@ -209,6 +209,25 @@ class ContractCompletenessTests(unittest.TestCase):
                     self.assertEqual(refused.exception.errno, errno.ELOOP)
                 self.assertEqual(list(outside.rglob("*")), [outside / "b"])
 
+    def test_macos_opens_a_folder_for_search_where_python_has_no_name_for_it(self):
+        """The Python of the shipped macOS app has no `os.O_SEARCH`, but the kernel knows it."""
+        from types import SimpleNamespace
+
+        from quiltor.infrastructure.platform.adapters import no_follow
+
+        names = {"O_RDONLY": 0, "O_DIRECTORY": 0x100000}
+        for platform, more, expected in (
+            ("darwin", {}, 0x40100000),
+            ("darwin", {"O_SEARCH": 7}, 7),
+            ("linux", {}, 0),
+        ):
+            with (
+                self.subTest(platform=platform, more=more),
+                patch.object(no_follow, "os", SimpleNamespace(**names, **more)),
+                patch.object(no_follow, "sys", SimpleNamespace(platform=platform)),
+            ):
+                self.assertEqual(no_follow.search_flag("O_SEARCH"), expected)
+
     def test_each_system_makes_folders_the_way_it_claims(self):
         """Checked on every system, so a wrong macOS wiring fails in the Linux gate too (F-642s3-3).
         A folder one may only pass is opened with O_PATH on Linux and O_SEARCH on macOS."""
@@ -280,6 +299,8 @@ class ContractCompletenessTests(unittest.TestCase):
                     (
                         "import os, sys",
                         "from pathlib import Path",
+                        # As in the Python of the shipped macOS app, which must pass too.
+                        "if hasattr(os, 'O_SEARCH'): del os.O_SEARCH",
                         "from quiltor.infrastructure.platform import system",
                         "try:",
                         "    os.listdir(sys.argv[1])",

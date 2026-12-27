@@ -9,6 +9,7 @@ like this, it happens every time the server forgets to discard the body.
 
 from __future__ import annotations
 
+import errno
 import json
 import select
 import socket
@@ -58,7 +59,13 @@ def send(
         time.sleep(pause)
         if body:
             client.sendall(body)
-        client.shutdown(socket.SHUT_WR)
+        try:
+            client.shutdown(socket.SHUT_WR)
+        except OSError as error:
+            # macOS says so when the server has answered and closed already. The answer is read
+            # below all the same, and one that is cut off is seen there.
+            if error.errno != errno.ENOTCONN:
+                raise
         raw = b""
         while chunk := client.recv(65536):
             raw += chunk
