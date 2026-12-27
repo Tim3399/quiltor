@@ -80,6 +80,7 @@ from quiltor.application.observability import StructuredLogger
 from quiltor.application.place_maps import KeptCopyUnreadable
 from quiltor.application.server_time import wire_time
 from quiltor.application.synchronization.errors import SyncGatewayFailure
+from quiltor.domain.canonical_json import canonical_digest
 from quiltor.domain.text_offsets import utf16_offsets_to_indices
 from quiltor.infrastructure.backup.comparison import (
     LineComparison,
@@ -425,13 +426,8 @@ _CHAPTER_STATE_CACHE_SIZE = 4096
 def _chapter_digest(text: str, marks: list[dict[str, Any]]) -> str:
     """One chapter's text and marks, canonically: equal digests mean the same words
     with the same bold and italic ranges."""
-    canonical = json.dumps(
-        {"text": text, "marks": sorted(marks, key=lambda mark: json.dumps(mark, sort_keys=True))},
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    ordered = sorted(marks, key=lambda mark: json.dumps(mark, sort_keys=True))
+    return canonical_digest({"text": text, "marks": ordered})
 
 
 class SnapshotStore:

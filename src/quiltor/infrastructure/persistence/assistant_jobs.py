@@ -23,7 +23,6 @@ history remain world-owned data.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
 import uuid
@@ -34,6 +33,7 @@ from pathlib import Path
 from typing import Any
 
 from quiltor.application.errors import RequestInvalid
+from quiltor.domain.canonical_json import canonical_digest
 from quiltor.infrastructure.inference.relay.tickets import JOB_TOTAL_SECONDS
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
@@ -124,16 +124,6 @@ def _abandoned_before() -> str:
 def _still_claimed(row: sqlite3.Row, claimed_at: str | None) -> bool:
     """Whether a result may still be written for the claim made at `claimed_at`."""
     return claimed_at is None or (row["status"] == "running" and row["started_at"] == claimed_at)
-
-
-def _request_hash(intent: dict[str, Any]) -> str:
-    canonical = json.dumps(
-        intent,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()
 
 
 class AssistantJobStore:
@@ -260,7 +250,7 @@ class AssistantJobStore:
         if not key or len(key) > 200:
             raise RequestInvalid("Idempotency-Key must contain between 1 and 200 characters.")
 
-        digest = _request_hash(intent)
+        digest = canonical_digest(intent)
         request_json = json.dumps(execution, ensure_ascii=False, separators=(",", ":"))
 
         with self._connection() as conn:

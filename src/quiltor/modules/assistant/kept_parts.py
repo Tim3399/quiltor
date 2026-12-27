@@ -8,12 +8,11 @@ everything the run reads (`fingerprint`), one over what this part was asked with
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
+from quiltor.domain.canonical_json import canonical_digest
 from quiltor.domain.story_world.knowledge import KnowledgeChunk, build_knowledge, scoped_chapters
 
 #: What a run reads beside the chapters. The engine is its kind and provider; a browser names its
@@ -24,8 +23,7 @@ MANUSCRIPT_KINDS = frozenset({"chapter", "chapter-note"})
 
 
 def _digest(value: object) -> str:
-    canonical = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8", "surrogatepass")).hexdigest()
+    return canonical_digest(value, errors="surrogatepass")
 
 
 def fingerprint(payload: Mapping[str, Any], *, model: str, release: str) -> str:
