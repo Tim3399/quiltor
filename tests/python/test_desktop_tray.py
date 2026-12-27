@@ -65,7 +65,10 @@ class DesktopStartTests(unittest.TestCase):
         pystray = PystrayWithoutAppIndicator()
         with (
             patch.dict(os.environ),
-            patch.dict(sys.modules, {"webview": webview}),
+            # The bridge's port is a `State` of pywebview (T-277).
+            patch.dict(
+                sys.modules, {"webview": webview, "webview.state": SimpleNamespace(State=dict)}
+            ),
             patch.object(sys, "meta_path", [pystray, *sys.meta_path]),
             patch.object(desktop_app, "_redirect_null_streams", return_value=False),
             patch.object(desktop_app.directories, "current", return_value=directories),
