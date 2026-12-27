@@ -44,6 +44,14 @@ describe("clearOfFloating (D-859)", () => {
     expect(clearOfFloating(boards, 0.12)).toMatchObject({ top: "74px", left: "63px" });
   });
 
+  it("gives no side more than a fifth of a low canvas", () => {
+    const low = canvas([667, 160], {
+      "react-flow__controls": [14, 94, 240, 52],
+      "storyboard-breadcrumbs": [14, 14, 200, 50],
+    });
+    expect(clearOfFloating(low, 0.12)).toMatchObject({ top: "32px", bottom: "32px" });
+  });
+
   it("leaves a padding per side that already holds them", () => {
     const upright = canvas([390, 700], { "react-flow__controls": [14, 634, 240, 52] });
     const around = { x: 0.12, top: 0.12, bottom: "174px" } as const;

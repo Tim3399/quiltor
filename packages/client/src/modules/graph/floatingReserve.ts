@@ -7,6 +7,10 @@ type Side = "top" | "right" | "bottom" | "left";
 /** A wide canvas below this height has no room for a row of controls under a board (D-859). */
 const LOW_CANVAS = 500;
 
+/** No side gives up more than this share of the canvas: on a low one the board would else fit at
+ * its smallest zoom, and what floats may then lie over a card that panning frees. */
+const MOST = 0.2;
+
 /** The room a padding asks for on one side, in pixels, as React Flow reckons it. */
 function asked(around: Padding, side: Side, size: number): number {
   const value =
@@ -41,6 +45,10 @@ export function clearOfFloating(canvas: HTMLElement | null, around: Padding): Pa
   }
   const size = (side: Side) => (side === "left" || side === "right" ? frame.width : frame.height);
   const sides = ["top", "right", "bottom", "left"] as const;
+  for (const side of sides) {
+    const wanted = taken[side];
+    if (wanted !== undefined) taken[side] = Math.min(wanted, size(side) * MOST);
+  }
   if (sides.every((side) => (taken[side] ?? 0) <= asked(around, side, size(side)))) return around;
   const [top, right, bottom, left] = sides.map(
     (side) =>

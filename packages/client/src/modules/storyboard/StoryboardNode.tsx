@@ -227,13 +227,41 @@ function useOverflowing() {
   return { ref, overflowing };
 }
 
+/**
+ * Scrolls the written note under a finger. The canvas takes the browser's own touch scrolling
+ * (`touch-action: none`), and its gestures stop the event before React hears of it.
+ */
+function useTouchScroll(written: HTMLElement | null) {
+  useEffect(() => {
+    if (!written) return undefined;
+    let finger = 0;
+    const start = (event: TouchEvent) => {
+      finger = event.touches[0].clientY;
+    };
+    const move = (event: TouchEvent) => {
+      const scroller = written.querySelector<HTMLElement>(".cm-scroller");
+      if (!scroller || event.touches.length !== 1) return;
+      const zoom = scroller.getBoundingClientRect().height / scroller.offsetHeight || 1;
+      scroller.scrollTop += (finger - event.touches[0].clientY) / zoom;
+      finger = event.touches[0].clientY;
+    };
+    written.addEventListener("touchstart", start, { passive: true });
+    written.addEventListener("touchmove", move, { passive: true });
+    return () => {
+      written.removeEventListener("touchstart", start);
+      written.removeEventListener("touchmove", move);
+    };
+  }, [written]);
+}
+
 function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   const { t } = useI18n();
   const { item } = data;
   const isNoteCard = item.kind === "note";
   const { ref: noteRef, overflowing } = useOverflowing();
-  const [writing, setWriting] = useState(false);
-  const finger = useRef(0);
+  // The note's wrapper while it is written in.
+  const [written, setWritten] = useState<HTMLElement | null>(null);
+  useTouchScroll(written);
   // A reference or storyboard card is called what its title line says (T-662).
   const name =
     item.kind === "reference" || item.kind === "storyboard"
@@ -276,21 +304,10 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
     <div
       ref={isNoteCard ? undefined : noteRef}
       // While the note is written in, the wheel scrolls its text and not the board.
-      className={writing ? `${className} nowheel` : className}
-      // The canvas takes the browser's own touch scrolling, so the written text is scrolled here.
-      onTouchStart={(event) => {
-        finger.current = event.touches[0].clientY;
-      }}
-      onTouchMove={(event) => {
-        const scroller = event.currentTarget.querySelector<HTMLElement>(".cm-scroller");
-        if (!writing || !scroller || event.touches.length !== 1) return;
-        const zoom = scroller.getBoundingClientRect().height / scroller.offsetHeight || 1;
-        scroller.scrollTop += (finger.current - event.touches[0].clientY) / zoom;
-        finger.current = event.touches[0].clientY;
-      }}
-      onFocus={() => setWriting(true)}
+      className={written ? `${className} nowheel` : className}
+      onFocus={(event) => setWritten(event.currentTarget)}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setWriting(false);
+        if (!event.currentTarget.contains(event.relatedTarget)) setWritten(null);
       }}
       data-title-heading-lines={hiddenLines || undefined}
       data-overflowing={(!isNoteCard && overflowing) || undefined}

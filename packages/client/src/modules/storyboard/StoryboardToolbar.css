@@ -49,8 +49,13 @@
     padding-inline: var(--space-4);
   }
 
-  .storyboard-toolbar .storyboard-toolbar__actions > * {
+  .storyboard-toolbar .storyboard-toolbar__actions fieldset {
     padding-inline: 0;
     border-inline-start: 0;
+  }
+
+  /* Four letters and the ellipsis come before the arrow. */
+  .storyboard-board-select svg {
+    display: none;
   }
 }
