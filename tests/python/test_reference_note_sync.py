@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backup_manifest import SnapshotManifest
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.document_wire_v1 import DocumentKind
 from quiltor.application.synchronization import SynchronizationUseCases
@@ -130,7 +131,7 @@ class ReferenceNotePullTests(unittest.TestCase):
             expected_local_fingerprint=unlinked["localFingerprint"],
         )
 
-    def _entry(self) -> dict[str, Any]:
+    def _entry(self) -> SnapshotManifest:
         (entry,) = self.remote.snapshots_by_world[WORLD_ID].values()
         return entry
 

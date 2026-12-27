@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.backup_manifest import SnapshotManifest
 from quiltor.application.backups.errors import ConflictingRestoreRequest, RestoreTargetChanged
 from quiltor.application.backups.ports import BackupRepository
 from quiltor.application.backups.types import RestoreReceipt
@@ -79,7 +80,7 @@ class RestoreRepeats:
         return found
 
 
-def restore_answer(entry: dict[str, Any], *, dated: bool = False) -> dict[str, Any]:
+def restore_answer(entry: SnapshotManifest, *, dated: bool = False) -> dict[str, Any]:
     """What a restore answers, known before it begins: the receipt is written with the world.
     Dated, it names the version's moment with the server's offset (F-R2-2)."""
 

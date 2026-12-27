@@ -6,10 +6,10 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict, TypeGuard
 
 from quiltor.domain.json_values import JsonObject, as_object
 
@@ -56,12 +56,47 @@ _CONFUSABLE_SEPARATORS = frozenset({"\u2044", "\u2215", "\u29f8", "\ufe68", "\uf
 _UNPORTABLE_CHARACTERS = _CONFUSABLE_SEPARATORS | frozenset('<>:"/\\|?*')
 
 
+# Who named a snapshot (contracts/persistence/history-labels). The store keeps it
+# beside the history; the client words every kind but "manual" itself.
+SnapshotKind = Literal[
+    "manual",
+    "automatic",
+    "changes",
+    "before-restore",
+    "cloud-sync",
+    "before-cloud-sync",
+    "cloud-sync-conflict",
+]
+
+
 class BackupContractError(ValueError):
     """Safe public error for a malformed manifest or corrupt content blob."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+class ManifestFileDescriptor(TypedDict):
+    """One file of a V2 manifest, as it is written into the manifest."""
+
+    sha256: str
+    size: int
+
+
+class SnapshotManifest(TypedDict):
+    """A manifest `validate_manifest` accepted (contracts/backup)."""
+
+    format: int
+    encryption: str
+    created: str
+    world: str
+    title: str
+    message: str
+    parent: str
+    # V1 names the digest alone.
+    files: dict[str, str] | dict[str, ManifestFileDescriptor]
+    id: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,7 +112,7 @@ class ManifestFile:
 
 @dataclass(frozen=True, slots=True)
 class ValidatedBackupManifest:
-    document: dict[str, Any]
+    document: SnapshotManifest
     files: tuple[ManifestFile, ...]
 
     @property
@@ -138,7 +173,9 @@ def strict_json_loads(payload: object, *, maximum_bytes: int) -> Any:
         raise _invalid() from exc
 
 
-def canonical_manifest_bytes(document_without_id: dict[str, Any], format_version: int) -> bytes:
+def canonical_manifest_bytes(
+    document_without_id: Mapping[str, object], format_version: int
+) -> bytes:
     """Canonical bytes used to derive a snapshot identifier.
 
     V1 preserves the historical Python serialization used by released builds.
@@ -159,8 +196,12 @@ def canonical_manifest_bytes(document_without_id: dict[str, Any], format_version
     return encoded.encode("utf-8")
 
 
-def manifest_identifier(document_without_id: dict[str, Any], format_version: int) -> str:
+def manifest_identifier(document_without_id: Mapping[str, object], format_version: int) -> str:
     return hashlib.sha256(canonical_manifest_bytes(document_without_id, format_version)).hexdigest()
+
+
+def _has_manifest_fields(value: JsonObject) -> TypeGuard[SnapshotManifest]:
+    return frozenset(value) == MANIFEST_FIELDS
 
 
 def _exact_object(value: object) -> JsonObject | None:
@@ -259,7 +300,7 @@ def validate_manifest(
     """Validate exact schema, identity, portable paths and declared sizes."""
 
     manifest = _exact_object(document)
-    if manifest is None or frozenset(manifest) != MANIFEST_FIELDS:
+    if manifest is None or not _has_manifest_fields(manifest):
         raise _invalid()
     format_version = manifest.get("format")
     if type(format_version) is not int or format_version not in SUPPORTED_FORMAT_VERSIONS:
@@ -315,7 +356,7 @@ def validate_manifest(
         raise BackupContractError(
             "backup_id_mismatch", "Backup snapshot identifier failed verification."
         )
-    return ValidatedBackupManifest(document=dict(manifest), files=tuple(records))
+    return ValidatedBackupManifest(document=manifest.copy(), files=tuple(records))
 
 
 def verify_blob(record: ManifestFile, payload: object) -> bytes:
@@ -326,13 +367,6 @@ def verify_blob(record: ManifestFile, payload: object) -> bytes:
     if hashlib.sha256(payload).hexdigest() != record.digest:
         raise _integrity()
     return payload
-
-
-class ManifestFileDescriptor(TypedDict):
-    """One file of a V2 manifest, as it is written into the manifest."""
-
-    sha256: str
-    size: int
 
 
 def version_file_paths(directory: str, filenames: Iterable[str]) -> tuple[dict[str, str], int]:
@@ -406,6 +440,8 @@ __all__ = [
     "MAX_TOTAL_BYTES",
     "BackupContractError",
     "ManifestFile",
+    "SnapshotKind",
+    "SnapshotManifest",
     "ValidatedBackupManifest",
     "build_manifest_files",
     "manifest_identifier",

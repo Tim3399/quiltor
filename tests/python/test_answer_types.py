@@ -1,0 +1,181 @@
+"""The types of the application's answers against the contracts that describe them.
+
+A misspelt or missing field in a TypedDict would otherwise only show where an author's client
+reads it. Each pair below is compared field by field in both directions, so neither the schema
+nor the type can change alone.
+"""
+
+from __future__ import annotations
+
+import json
+import types
+import unittest
+from pathlib import Path
+from typing import (
+    Any,
+    Literal,
+    NotRequired,
+    Union,
+    get_args,
+    get_origin,
+    get_type_hints,
+    is_typeddict,
+)
+
+from quiltor.application import backup_manifest
+from quiltor.application.history import types as history
+
+CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
+_SCALARS = {"string": str, "integer": int, "boolean": bool, "null": type(None)}
+
+HISTORY = "application-api/history/v1.schema.json"
+TIMELINE = "application-api/history-chapter-timeline/v1.schema.json"
+MANIFEST_V1 = "backup/v1.schema.json"
+MANIFEST_V2 = "backup/v2.schema.json"
+
+#: The type of an answer, its schema and the place in it.
+PAIRS: tuple[tuple[Any, str, str], ...] = (
+    (list[history.HistoryEntry], HISTORY, "#/$defs/log/properties/commits"),
+    (history.ChapterTimeline, TIMELINE, "#"),
+    (backup_manifest.ManifestFileDescriptor, MANIFEST_V2, "#/$defs/file"),
+)
+
+
+def load(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def resolve(schema: dict[str, Any], path: Path) -> tuple[dict[str, Any], Path]:
+    """What a schema's `$ref` names, with the file it stands in."""
+    while "$ref" in schema:
+        name, _, pointer = schema["$ref"].partition("#")
+        path = (path.parent / name).resolve() if name else path
+        schema = load(path)
+        for part in pointer.split("/")[1:]:
+            schema = schema[part]
+    return schema, path
+
+
+def alternatives(declared: Any) -> set[Any]:
+    """The members of a union, or the type alone; a Literal counts as one member per value."""
+    origin = get_origin(declared)
+    if origin in (Union, types.UnionType):
+        return set().union(*(alternatives(part) for part in get_args(declared)))
+    if origin is Literal:
+        return {("value", value) for value in get_args(declared)}
+    return {declared}
+
+
+def differences(declared: Any, schema: dict[str, Any], path: Path, at: str = "$") -> list[str]:
+    """Where a type and a schema say different things. A schema part this does not know is a
+    difference too, so that no contract outgrows the check unnoticed."""
+    schema, path = resolve(schema, path)
+    branches = schema.get("anyOf") or schema.get("oneOf")
+    if branches and "type" not in schema:
+        null = [branch for branch in branches if branch.get("type") == "null"]
+        others = [branch for branch in branches if branch not in null]
+        if len(null) != 1 or len(others) != 1:
+            return [f"{at}: only `something or null` is understood"]
+        members = alternatives(declared)
+        if type(None) not in members or len(members) != 2:
+            return [f"{at}: the schema allows null and one more, the type is {declared}"]
+        (declared,) = members - {type(None)}
+        return differences(declared, others[0], path, at)
+    if "enum" in schema or "const" in schema:
+        allowed = {("value", value) for value in schema.get("enum", [schema.get("const")])}
+        if alternatives(declared) != allowed:
+            return [
+                f"{at}: the schema allows {schema.get('enum', schema.get('const'))}, "
+                f"the type is {declared}"
+            ]
+        return []
+    kind = schema.get("type")
+    if kind == "object":
+        return object_differences(declared, schema, path, at)
+    if kind == "array":
+        if get_origin(declared) is not list:
+            return [f"{at}: the schema has a list, the type is {declared}"]
+        return differences(get_args(declared)[0], schema["items"], path, f"{at}[]")
+    kinds: list[Any] = kind if isinstance(kind, list) else [kind]
+    if any(name not in _SCALARS for name in kinds):
+        return [f"{at}: a schema of type {kind} is not understood"]
+    if alternatives(declared) != {_SCALARS[name] for name in kinds}:
+        return [f"{at}: the schema has {kind}, the type is {declared}"]
+    return []
+
+
+def object_differences(declared: Any, schema: dict[str, Any], path: Path, at: str) -> list[str]:
+    if schema.get("additionalProperties") is not False or "properties" not in schema:
+        return [f"{at}: an open object is not understood"]
+    if not is_typeddict(declared):
+        return [f"{at}: the schema has an object with fields, the type is {declared}"]
+    # `__required_keys__` does not see a NotRequired in a module with postponed annotations.
+    fields = get_type_hints(declared, include_extras=True)
+    properties, required = schema["properties"], set(schema.get("required", []))
+    found = [f"{at}.{name}: only in the type" for name in sorted(fields.keys() - properties)]
+    for name, described in properties.items():
+        if name not in fields:
+            found.append(f"{at}.{name}: only in the schema")
+            continue
+        field = fields[name]
+        optional = get_origin(field) is NotRequired
+        if optional == (name in required):
+            found.append(f"{at}.{name}: required in one of the two only")
+        if optional:
+            (field,) = get_args(field)
+        found += differences(field, described, path, f"{at}.{name}")
+    return found
+
+
+class AnswerTypes(unittest.TestCase):
+    def test_every_answer_type_says_what_its_contract_says(self) -> None:
+        for declared, name, pointer in PAIRS:
+            path = CONTRACTS / name
+            with self.subTest(contract=name, at=pointer):
+                self.assertEqual(differences(declared, {"$ref": pointer}, path), [])
+
+    def test_a_manifest_has_the_fields_of_both_formats(self) -> None:
+        # The file map is keyed by path, so only the fields themselves can be compared.
+        fields = get_type_hints(backup_manifest.SnapshotManifest).keys()
+        for name in (MANIFEST_V1, MANIFEST_V2):
+            with self.subTest(contract=name):
+                schema = load(CONTRACTS / name)
+                self.assertEqual(set(fields), set(schema["properties"]))
+                self.assertEqual(set(fields), set(schema["required"]))
+                self.assertEqual(set(fields), backup_manifest.MANIFEST_FIELDS)
+
+    def test_a_difference_in_either_direction_is_found(self) -> None:
+        schema: dict[str, Any] = {
+            "type": "object",
+            "additionalProperties": False,
+            "required": ["chapters", "profiles"],
+            "properties": {
+                "chapters": {"type": "array", "items": {"type": "string"}},
+                "profiles": {"type": "array", "items": {"type": "string"}},
+            },
+        }
+        here = Path(__file__)
+        text_list = {"type": "array", "items": {"type": "string"}}
+        cases = {
+            "$.titles: only in the schema": {
+                "properties": {**schema["properties"], "titles": text_list}
+            },
+            "$.profiles: only in the type": {"properties": {"chapters": text_list}},
+            "$.profiles: required in one of the two only": {"required": ["chapters"]},
+            "$.chapters[]: the schema has integer, the type is <class 'str'>": {
+                "properties": {
+                    "chapters": {"type": "array", "items": {"type": "integer"}},
+                    "profiles": text_list,
+                }
+            },
+        }
+        self.assertEqual(differences(history.ChangedTitles, schema, here), [])
+        for expected, change in cases.items():
+            with self.subTest(expected):
+                self.assertEqual(
+                    differences(history.ChangedTitles, {**schema, **change}, here), [expected]
+                )
+
+
+if __name__ == "__main__":
+    unittest.main()

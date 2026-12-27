@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
-from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backup_manifest import BackupContractError, SnapshotManifest
 from quiltor.application.backups.errors import RestoreTargetChanged
 from quiltor.domain.story_world.validation import MAX_WRITING_DAYS
 from quiltor.infrastructure.backup import SnapshotStore
@@ -74,11 +74,11 @@ class RestoreCase(unittest.TestCase):
         with connection(self.location.database) as database:
             database.execute("INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (key, value))
 
-    def version(self) -> dict:
+    def version(self) -> SnapshotManifest:
         self.history.commit(self.context, "Version", push=False, authorization=None)
         return self.history.entries(self.context)[-1]
 
-    def restore(self, entry: dict, restore_id: str = "restore-1") -> None:
+    def restore(self, entry: SnapshotManifest, restore_id: str = "restore-1") -> None:
         before = self.revisions()
         self.history.restore(
             self.context,
@@ -221,7 +221,7 @@ class WritingDaysTests(RestoreCase):
     def days(self) -> dict[str, int] | None:
         return self.documents.load("manuscript", self.location.database).get("writingDays")
 
-    def bring_back(self, entry: dict, *, keep: bool = True) -> None:
+    def bring_back(self, entry: SnapshotManifest, *, keep: bool = True) -> None:
         before = self.documents.revision_checkpoint(self.location.database)
         self.history.restore(
             self.context,

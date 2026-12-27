@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backup_manifest import BackupContractError, SnapshotManifest
 from quiltor.application.backups import (
     BackupAuthorization,
     BackupEndpointNotConfigured,
@@ -557,7 +557,7 @@ class SynchronizationUseCases:
 
     def _head_snapshot(
         self, context: WorldBackupContext, head: dict[str, Any], authorization: BackupAuthorization
-    ) -> tuple[str, dict[str, Any]]:
+    ) -> tuple[str, SnapshotManifest]:
         """The id and the manifest of the snapshot the server's head names."""
         snapshot_id = head.get("snapshotId")
         if not isinstance(snapshot_id, str):
@@ -599,7 +599,7 @@ class SynchronizationUseCases:
                 raise SyncConflict(params={"reason": "local_changed"})
             context = current
             previous_revisions = self._documents.revision_checkpoint(context.database)
-            safety_entry: dict[str, Any] | None = None
+            safety_entry: SnapshotManifest | None = None
             if self._documents.exists(context.database):
                 self._history.commit(
                     context,
@@ -773,7 +773,7 @@ class SynchronizationUseCases:
     def _validated_remote_documents(
         self,
         context: WorldBackupContext,
-        entry: dict[str, Any],
+        entry: SnapshotManifest,
         authorization: BackupAuthorization,
     ) -> tuple[dict[str, Any], dict[str, bytes], str]:
         """Materialize and validate an untrusted snapshot away from the active world."""

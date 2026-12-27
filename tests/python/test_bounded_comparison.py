@@ -21,7 +21,7 @@ from quiltor.application.history.comparison_slots import (
     WAIT_SECONDS,
     ComparisonSlots,
 )
-from quiltor.application.history.types import DiffFile, DiffInputs, HistoryContext
+from quiltor.application.history.types import DiffFile, DiffInputs, HistoryContext, HistoryDiff
 from quiltor.infrastructure.backup import comparison
 from quiltor.infrastructure.backup.comparison import (
     Effort,
@@ -70,11 +70,11 @@ def exactly(old: str, new: str) -> int:
 
 
 class ComparisonWork(unittest.TestCase):
-    def compare(self, old: str, new: str) -> dict:
+    def compare(self, old: str, new: str) -> HistoryDiff:
         """The answer for one chapter, as the store renders it."""
         return self.compare_all([(old, new)])
 
-    def compare_all(self, texts: list[tuple[str, str]], *, word_diff: bool = True) -> dict:
+    def compare_all(self, texts: list[tuple[str, str]], *, word_diff: bool = True) -> HistoryDiff:
         blobs: dict[str, bytes] = {}
         files = []
         for number, (old, new) in enumerate(texts, 1):

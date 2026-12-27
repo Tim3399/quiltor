@@ -42,7 +42,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -50,6 +50,7 @@ from quiltor.application.backup_manifest import (
     DIGEST_RE,
     MAX_BLOB_BYTES,
     BackupContractError,
+    SnapshotManifest,
     strict_json_loads,
     validate_manifest,
     verify_blob,
@@ -358,7 +359,7 @@ def _base(ctx: Any) -> str:
 
 def push(
     ctx: Any,
-    entry: dict[str, Any],
+    entry: Mapping[str, object],
     read_blob: Callable[[str], bytes],
     authorization: BackupAuthorization,
 ) -> None:
@@ -480,7 +481,7 @@ def worlds(base_url: str, authorization: BackupAuthorization) -> list[dict[str, 
     return list(parsed["worlds"])
 
 
-def snapshots(ctx: Any, authorization: BackupAuthorization) -> list[dict[str, Any]]:
+def snapshots(ctx: Any, authorization: BackupAuthorization) -> list[SnapshotManifest]:
     """Manifests stored at the endpoint, oldest first. Used to restore a world
     onto a machine whose local history is empty."""
     body = _request(

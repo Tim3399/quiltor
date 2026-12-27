@@ -8,6 +8,7 @@ from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.backup_manifest import SnapshotManifest
 from quiltor.application.backups.before_restore import adopt_mirrors, keep_before_restore
 from quiltor.application.backups.errors import (
     RestoreAlreadyDone,
@@ -151,7 +152,7 @@ class BackupUseCases:
         request_key: str | None = None,
         *,
         stock: RemoteStock | None = None,
-        restored: list[tuple[WorldBackupContext, dict[str, Any]]] | None = None,
+        restored: list[tuple[WorldBackupContext, SnapshotManifest]] | None = None,
     ) -> dict[str, Any]:
         """`stock` (from `prepare_remote`) restores without the network; without it the list
         and the files are fetched here, and `authorization` is needed. `restored` is then told
@@ -187,7 +188,7 @@ class BackupUseCases:
         authorization: BackupAuthorization | None,
         request_key: str | None,
         stock: RemoteStock | None = None,
-        restored: list[tuple[WorldBackupContext, dict[str, Any]]] | None = None,
+        restored: list[tuple[WorldBackupContext, SnapshotManifest]] | None = None,
     ) -> dict[str, Any]:
         database = self._worlds.paths_for(world_id).documents.database
         what = restore_what("server", snapshot_id)
@@ -242,7 +243,7 @@ class BackupUseCases:
     def adopt_remote_label(
         self,
         context: WorldBackupContext,
-        entry: dict[str, Any],
+        entry: SnapshotManifest,
         authorization: BackupAuthorization,
         locked: AbstractContextManager[Any],
     ) -> None:

@@ -11,6 +11,7 @@ from unittest.mock import MagicMock
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backup_manifest import SnapshotManifest
 from quiltor.application.backups import BackupUseCases, WorldBackupContext
 from quiltor.application.backups.ports import SnapshotHistory
 from quiltor.application.backups.remote_stock import RemoteVersions
@@ -223,7 +224,9 @@ class ApplicationBackupOperationTests(unittest.TestCase):
         )
         documents.exists.return_value = False
 
-        backups.adopt_remote_label(MagicMock(), {"id": "snapshot-1"}, MagicMock(), MagicMock())
+        backups.adopt_remote_label(
+            MagicMock(), cast(SnapshotManifest, {"id": "snapshot-1"}), MagicMock(), MagicMock()
+        )
 
         history.adopt_label.assert_not_called()
 

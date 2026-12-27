@@ -16,6 +16,7 @@ from pathlib import Path
 import _isolation  # noqa: F401
 
 from quiltor.application.story_world.queries import StoryWorldQueries
+from tests.python.narrowing import described_files
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -493,7 +494,7 @@ class ArchitectureContractTests(unittest.TestCase):
         self.assertEqual(consumed.document, produced)
         self.assertEqual(set(produced), set(fixtures[-1]))
         self.assertEqual(set(produced["files"]), set(fixtures[-1]["files"]))
-        for logical_path, descriptor in produced["files"].items():
+        for logical_path, descriptor in described_files(produced).items():
             self.assertEqual(set(descriptor), set(fixtures[-1]["files"][logical_path]))
             self.assertIsInstance(descriptor["sha256"], str)
             self.assertIsInstance(descriptor["size"], int)

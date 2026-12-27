@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import http.client
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any, TypeVar
 
-from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backup_manifest import BackupContractError, SnapshotManifest
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.backups.errors import (
     BackupServerAnswer,
@@ -100,7 +100,7 @@ class HttpRemoteBackupGateway:
     def push(
         self,
         context: WorldBackupContext,
-        entry: dict[str, Any],
+        entry: Mapping[str, object],
         read_blob,
         authorization: BackupAuthorization,
     ) -> None:
@@ -132,7 +132,7 @@ class HttpRemoteBackupGateway:
 
     def snapshots(
         self, context: WorldBackupContext, authorization: BackupAuthorization
-    ) -> list[dict[str, Any]]:
+    ) -> list[SnapshotManifest]:
         self._require_remote_backup()
         return self._request("snapshots", lambda: remote.snapshots(context, authorization))
 

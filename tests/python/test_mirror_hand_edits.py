@@ -15,6 +15,7 @@ import _isolation  # noqa: F401
 
 from quiltor.application.backup_manifest import (
     BackupContractError,
+    SnapshotManifest,
     _validate_logical_path,
     portable_name,
 )
@@ -27,6 +28,7 @@ from quiltor.infrastructure.persistence import mirror
 from quiltor.infrastructure.persistence.sqlite import restore as local_restore
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.platform import system
+from tests.python.narrowing import described_files
 
 HAND = "Von Hand "
 
@@ -667,7 +669,7 @@ class OwnFileUnderARefusedName(MirrorCase):
         self.save(chapter("a", "Anfang", "Eins."))
         self.context = self.services.backups.context(self.world, "", self.location)
 
-    def keep_version(self) -> dict:
+    def keep_version(self) -> SnapshotManifest:
         self.assertTrue(self.services.backups.commit(self.context, "Stand", False)["created"])
         return self.services.backups._history.entries(self.context)[-1]
 
@@ -828,7 +830,7 @@ class OwnFileUnderARefusedName(MirrorCase):
         if (self.folder / self.COMPOSED).read_bytes() != b"zusammengesetzt":
             self.skipTest("this file system takes both forms for one name")
 
-        files = self.keep_version()["files"]
+        files = described_files(self.keep_version())
 
         sizes = {path: record["size"] for path, record in files.items()}
         self.assertEqual(len(b"zusammengesetzt"), sizes[f"manuscripts/{self.COMPOSED}"])

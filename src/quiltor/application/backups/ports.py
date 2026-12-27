@@ -2,29 +2,18 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Protocol
 
+from quiltor.application.backup_manifest import SnapshotKind, SnapshotManifest
 from quiltor.application.backups.types import (
     BackupAuthorization,
     RestoreLookup,
     RestoreRequest,
     WorldBackupContext,
 )
-
-# Who named a snapshot (contracts/persistence/history-labels). The store keeps it
-# beside the history; the client words every kind but "manual" itself.
-SnapshotKind = Literal[
-    "manual",
-    "automatic",
-    "changes",
-    "before-restore",
-    "cloud-sync",
-    "before-cloud-sync",
-    "cloud-sync-conflict",
-]
 
 
 class BackupRepository(Protocol):
@@ -76,13 +65,15 @@ class SnapshotHistory(Protocol):
     # `context` is positional-only: SnapshotStore names it `ctx`, and no caller passes it
     # by keyword.
     def status(self, context: WorldBackupContext, /) -> dict[str, Any]: ...
-    def entries(self, context: WorldBackupContext, /) -> list[dict[str, Any]]: ...
-    def kinds(self, context: WorldBackupContext, /, entries: list[dict[str, Any]]) -> list[str]: ...
+    def entries(self, context: WorldBackupContext, /) -> list[SnapshotManifest]: ...
+    def kinds(
+        self, context: WorldBackupContext, /, entries: list[SnapshotManifest]
+    ) -> list[str]: ...
     def upload(
         self,
         context: WorldBackupContext,
         /,
-        entry: dict[str, Any],
+        entry: SnapshotManifest,
         authorization: BackupAuthorization,
     ) -> str | None: ...
     def commit(
@@ -95,22 +86,22 @@ class SnapshotHistory(Protocol):
         *,
         kind: SnapshotKind = "manual",
     ) -> dict[str, Any]: ...
-    def takes_label(self, entry: dict[str, Any], /) -> bool: ...
+    def takes_label(self, entry: SnapshotManifest, /) -> bool: ...
     def adopt_label(
-        self, context: WorldBackupContext, /, entry: dict[str, Any], kind: str
+        self, context: WorldBackupContext, /, entry: SnapshotManifest, kind: str
     ) -> None: ...
     def gather(
         self,
         context: WorldBackupContext,
         /,
-        entry: dict[str, Any],
+        entry: Mapping[str, object],
         fetch: Callable[[str], bytes],
     ) -> dict[str, bytes]: ...
     def restore(
         self,
         context: WorldBackupContext,
         /,
-        entry: dict[str, Any],
+        entry: Mapping[str, object],
         fetch: Callable[[str], bytes] | None = None,
         *,
         prepare: Callable[[Path], None] | None = None,
@@ -123,7 +114,7 @@ class RemoteBackupGateway(Protocol):
     def push(
         self,
         context: WorldBackupContext,
-        entry: dict[str, Any],
+        entry: Mapping[str, object],
         read_blob: Callable[[str], bytes],
         authorization: BackupAuthorization,
     ) -> None: ...
@@ -143,7 +134,7 @@ class RemoteBackupGateway(Protocol):
     def worlds(self, endpoint: str, authorization: BackupAuthorization) -> list[dict[str, Any]]: ...
     def snapshots(
         self, context: WorldBackupContext, authorization: BackupAuthorization
-    ) -> list[dict[str, Any]]: ...
+    ) -> list[SnapshotManifest]: ...
     def fetch_blob(
         self,
         context: WorldBackupContext,
