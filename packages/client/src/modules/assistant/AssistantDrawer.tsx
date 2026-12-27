@@ -3,11 +3,7 @@ import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
 import { Button, ConfirmDialog, IconButton, ListboxSelect, Sheet, SidePanel } from "../../design";
 import { useI18n } from "../../i18n";
 import type { WorkspaceTarget } from "../../shared";
-import {
-  useUserCapabilities,
-  installAllowed,
-  useInstanceCapabilities,
-} from "../../shared/capabilities";
+import { useInstanceCapabilities, useUserCapabilities } from "../../shared/capabilities";
 import { type Chapter, isChapterInBook } from "../manuscript";
 import type { FigureState } from "../story-world";
 import { AssistantComposer } from "./AssistantComposer";
@@ -117,7 +113,7 @@ export function AssistantDrawer({
     status?.available === false &&
     !status.installed &&
     !installState?.running &&
-    !installAllowed(instance?.assistantInstall, status.installable);
+    instance?.assistantInstall === false;
   const noWay =
     !engineChoice.available.some((kind) => kind !== engineChoice.engine) &&
     (engineChoice.engine === "server"
