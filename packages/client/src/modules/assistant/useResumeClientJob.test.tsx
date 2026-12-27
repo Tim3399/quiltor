@@ -626,7 +626,13 @@ describe("leaving the world during a fresh send (T-503-2)", () => {
     expect(history()[0].error).toBeUndefined();
 
     mount();
-    await waitFor(() => expect(assistant.wait).toHaveBeenCalledWith("job-sent", expect.anything()));
+    await waitFor(() =>
+      expect(assistant.wait).toHaveBeenCalledWith(
+        "job-sent",
+        expect.anything(),
+        expect.any(Function),
+      ),
+    );
   });
 
   it("keeps the request key of a send left before its job was named, and says so", async () => {
