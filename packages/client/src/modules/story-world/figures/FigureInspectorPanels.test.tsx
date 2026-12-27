@@ -177,7 +177,8 @@ describe("FigureInspector panels", () => {
             state={{ ...state, edges: [{ ...state.edges[0], active }] }}
             activeMomentId={null}
             onState={vi.fn()}
-            onOpenEdge={onOpenEdge}
+            onRequestDelete={vi.fn()}
+          onOpenEdge={onOpenEdge}
           />
         </I18nProvider>,
       );
