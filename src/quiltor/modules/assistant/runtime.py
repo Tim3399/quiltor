@@ -21,7 +21,7 @@ from quiltor.modules.assistant.ports import (
 )
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, MODEL_CONTEXT_TOKENS
 from quiltor.modules.assistant.proposals import forced_proposal
-from quiltor.modules.assistant.reply_check import checked_reply, trimmed_reply
+from quiltor.modules.assistant.reply_check import checked_reply, part_limit, trimmed_reply
 from quiltor.modules.assistant.schema_check import leading_proposals
 
 
@@ -67,17 +67,17 @@ class AssistantRuntime:
         the cut (F-369-1). It is asked again with more room first, unless its list is already
         full (T-395); what it wrote stands when the longer answer is no better or never comes.
         """
-        limit = getattr(payload.get("response_format"), "trim_proposals", None)
+        limit = part_limit(payload)
 
         def whole(cut: IncompleteInferenceResponse) -> list[dict[str, Any]]:
-            return leading_proposals(cut.raw_content) if isinstance(limit, int) else []
+            return leading_proposals(cut.raw_content) if limit is not None else []
 
         try:
             return self._invoke(payload)
         except IncompleteInferenceResponse as exc:
             kept = whole(exc)
         headroom = MODEL_CONTEXT_TOKENS - prompt_tokens - RUNTIME_CONFIG.template_reserve
-        full = isinstance(limit, int) and len(kept) >= limit
+        full = limit is not None and len(kept) >= limit
         if headroom > payload["max_tokens"] and not full:
             grown = {**payload, "max_tokens": min(headroom, payload["max_tokens"] * 2)}
             try:

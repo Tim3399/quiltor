@@ -55,7 +55,7 @@ export const assistant = {
   assistantJobErrorRuntimeUnavailable:
     "The language model cannot be reached right now. Try again in a moment.",
   assistantJobErrorContextTooLarge:
-    "The request is too large for the language model. Ask a narrower question or start a new chat.",
+    "That was too much text at once for the language model. Another AI may manage it. For a question in the chat, a narrower question or a new chat helps too.",
   assistantJobErrorTruncated:
     "The answer grew too long and was cut off. Ask a narrower question or choose fewer chapters.",
   assistantJobErrorValidation:
@@ -212,8 +212,10 @@ export const assistant = {
   extractionMissingSplit:
     "Split long chapters into shorter ones and run “Update world” for them once more.",
   extractionMissingOtherAi: "Starting again does not help here, another AI may.",
-  extractionMissingSomeNoRestart: "That does not help with chapters that are too long.",
-  extractionMissingSomeTooMuch: "That does not help where the text was too much for the AI.",
+  extractionMissingSomeNoRestart:
+    "That does not help with chapters that are too long. Split them into shorter ones first.",
+  extractionMissingSomeTooMuch:
+    "That does not help where the text was too much for the AI, but another AI may.",
   extractionMissingAgainOne:
     "To catch up on what is missing, run “Update world” for this chapter once more.",
   extractionMissingAgainMany:

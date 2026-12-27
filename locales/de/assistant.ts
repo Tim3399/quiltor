@@ -57,7 +57,7 @@ export const assistant = {
   assistantJobErrorRuntimeUnavailable:
     "Das Sprachmodell ist gerade nicht erreichbar. Versuche es gleich noch einmal.",
   assistantJobErrorContextTooLarge:
-    "Die Anfrage ist zu groß für das Sprachmodell. Stelle eine engere Frage oder beginne einen neuen Chat.",
+    "Das war zu viel Text auf einmal für das Sprachmodell. Eine andere KI schafft es vielleicht. Bei einer Frage im Chat hilft auch eine engere Frage oder ein neuer Chat.",
   assistantJobErrorTruncated:
     "Die Antwort wurde zu lang und brach ab. Stelle eine engere Frage oder wähle weniger Kapitel.",
   assistantJobErrorValidation:
@@ -218,8 +218,10 @@ export const assistant = {
   extractionMissingSplit:
     "Teile lange Kapitel in kürzere auf und starte „Welt aktualisieren“ dafür noch einmal.",
   extractionMissingOtherAi: "Ein neuer Start hilft hier nicht, eine andere KI vielleicht.",
-  extractionMissingSomeNoRestart: "Bei zu langen Kapiteln hilft das nicht.",
-  extractionMissingSomeTooMuch: "Wo der Text zu viel für die KI war, hilft das nicht.",
+  extractionMissingSomeNoRestart:
+    "Bei zu langen Kapiteln hilft das nicht. Teile sie vorher in kürzere auf.",
+  extractionMissingSomeTooMuch:
+    "Wo der Text zu viel für die KI war, hilft das nicht, eine andere KI vielleicht.",
   extractionMissingAgainOne:
     "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal.",
   extractionMissingAgainMany:

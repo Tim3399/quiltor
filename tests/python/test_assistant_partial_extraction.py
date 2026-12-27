@@ -22,7 +22,7 @@ from unittest import mock
 import _isolation  # noqa: F401
 
 from quiltor.domain.story_world.knowledge import KnowledgeChunk, chapter_parts
-from quiltor.infrastructure.inference.shared.contract import invoke_chat
+from quiltor.infrastructure.inference.shared.contract import count_tokens, invoke_chat
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.modules.assistant import AssistantRuntime, completion
@@ -305,6 +305,35 @@ class PerFailureTests(unittest.TestCase):
         for reason, failure, calls in cases:
             with self.subTest(reason=reason, failure=repr(failure())):
                 self.check(failure, calls, reason, stops=False)
+
+    def test_a_busy_tokenizer_is_asked_once_more_before_the_part_is_missing(self):
+        # As the adapter raises it, before anything of the part went to the model.
+        loading = {"error": {"message": "Loading model"}}
+
+        class BusyBeforeB(Engine):
+            busy = 0
+
+            def count_tokens(self, text: str) -> int:
+                if not self.busy or self.calls != ["A"] or "TASK CONTRACT:" not in text:
+                    return super().count_tokens(text)
+                self.busy -= 1
+                with mock.patch(
+                    "quiltor.infrastructure.inference.shared.contract.urllib.request.urlopen",
+                    side_effect=http_error(503, loading),
+                ):
+                    return count_tokens("http://mock", text)
+
+        for busy, calls, lost in (
+            (1, ["A", "B", "C"], []),
+            (2, ["A", "C"], [("c-B", "chapter", "engine")]),
+        ):
+            with self.subTest(busy=busy):
+                engine = BusyBeforeB()
+                engine.busy = busy
+                result = extract(engine, "ABC")
+                self.assertEqual(engine.busy, 0)
+                self.assertEqual(engine.calls, calls)
+                self.assertEqual(missing(result), lost)
 
     def test_an_answer_its_server_cannot_parse_costs_its_part_after_six_calls(self):
         # T-403: llama-server's 500 for an unparsable answer, as the adapter raises it. All six
