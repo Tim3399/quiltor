@@ -1,13 +1,22 @@
 {
   "version": 1,
   "baseline": {
-    "role": 2,
+    "role": 3,
     "anchor-button": 0,
     "inline-style": 1,
     "portal": 7,
     "fixed-overlay": 11
   },
   "entries": [
+    {
+      "file": "packages/client/src/app/overlays/OverlayWaiting.tsx",
+      "symbol": "OverlayWaiting",
+      "kind": "role",
+      "pattern": "role=\"dialog\"",
+      "count": 1,
+      "reason": "Holds the focus unseen while a dialog's code loads; a library Dialog would flash up empty.",
+      "decision": "custom-by-design"
+    },
     {
       "file": "packages/client/src/modules/assistant/AssistantDrawer.css",
       "symbol": ".assistant-drawer",
