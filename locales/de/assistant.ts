@@ -169,7 +169,6 @@ export const assistant = {
     "Das betrifft alle {chapterCount} Kapitel. Eine einzelne Anfrage bekäme dafür entweder nicht genug Kontext oder nicht genug Antwortraum. Ich kann die Kapitel stattdessen Teil für Teil lesen, lokal geschätzt {minMinutes}\u2060\u2013\u2060{maxMinutes} Minuten. Wähle einzelne Kapitel aus, oder lass mich alle Kapitel in Teilen lesen.",
   proseRefusal:
     "Ich schreibe oder vervollständige keine Romanprosa. Ich kann die geplante Szene aber anhand deiner Welt analysieren, Widersprüche finden, beteiligte Figuren und Beziehungen ordnen oder ihre Konsequenzen als Notizen vorbereiten.",
-  proposalPreparedGeneric: "Ich habe die gewünschte Änderung als prüfbaren Vorschlag vorbereitet.",
   unsourcedManuscriptNote:
     "Hinweis: Diese manuskriptbezogene Aussage ist ohne gültige Quellenangabe unbelegt.",
   taskIncompleteMissing:
