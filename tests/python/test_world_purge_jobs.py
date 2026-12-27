@@ -18,7 +18,9 @@ from unittest.mock import MagicMock, patch
 import _isolation  # noqa: F401
 
 from quiltor.bootstrap.application import AssistantServices
+from quiltor.infrastructure.persistence.adapters.worlds import SQLiteWorldRepository
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
+from quiltor.infrastructure.persistence.assistant_progress import SQLiteAssistantProgressStore
 from quiltor.infrastructure.persistence.sqlite import config, damaged_worlds, world_catalog
 from quiltor.modules.assistant.jobs import AssistantJobRunner
 from tests.python.narrowing import present
@@ -115,15 +117,18 @@ class ForgetWorldTests(unittest.TestCase):
         _finished(self.store, "other-account", owner="bob")
         running = _submit(self.store, "running", world=OTHER_WORLD)
         self.store.claim_next_server()
+        bobs = _submit(self.store, "running", owner="bob", engine="webllm")
+        self.assertEqual(present(self.store.claim_next_client())["id"], bobs)
         before = (_rows(self.path, world=OTHER_WORLD), _rows(self.path, owner="bob"))
 
-        self.store.forget_world(OWNER, WORLD)
+        self.assertEqual(self.store.forget_world(OWNER, WORLD), [])
 
         self.assertEqual(_rows(self.path), [])
         self.assertEqual(
             (_rows(self.path, world=OTHER_WORLD), _rows(self.path, owner="bob")), before
         )
-        self.assertFalse(self.store.cancel_requested(running))
+        for job in (running, bobs):
+            self.assertFalse(self.store.cancel_requested(job))
 
 
 class _Held:
@@ -162,6 +167,7 @@ class PurgeRouteTests(unittest.TestCase):
         self.paths = config.SQLitePaths.from_data_directory(self.root)
         self.path = self.root / "assistant-jobs.sqlite3"
         self.store = AssistantJobStore(self.path)
+        self.progress = SQLiteAssistantProgressStore(self.root / "assistant-progress.sqlite3")
         self.model, self.browser = _Held(), _Held()
         self.logger = MagicMock(wraps=SilentLogger())
         self.jobs = AssistantJobRunner(
@@ -175,6 +181,7 @@ class PurgeRouteTests(unittest.TestCase):
             ),
             structured_logger=self.logger,
             metrics=TestMetrics(),
+            progress=self.progress,
             client_runtime_factory=lambda job, request: self.browser,
         )
         self.addCleanup(self.jobs.close, JOB_WAIT_SECONDS)
@@ -232,7 +239,79 @@ class PurgeRouteTests(unittest.TestCase):
         self._post("delete")
         self.assertFalse(self.browser.closed.is_set())
         self.assertEqual(self._post("purge")[0], 200)
-        self.assertTrue(self.browser.closed.wait(JOB_WAIT_SECONDS))
+        # With the answer: a held runtime gives up by itself later, and would hide a missing release.
+        self.assertTrue(self.browser.closed.is_set())
+
+    def test_the_jobs_go_under_the_worlds_lock_and_outside_the_applications(self) -> None:
+        """A locked queue must not stall the server, and the world must not come back meanwhile."""
+        application = self.server.application
+        forget, seen = AssistantJobStore.forget_world, []
+
+        def observed(store: AssistantJobStore, owner: str, world: str) -> list[str]:
+            free = []
+            other = threading.Thread(target=lambda: free.append(self._lifecycle_is_free()))
+            other.start()
+            other.join(JOB_WAIT_SECONDS)
+            seen.append((application.lock.locked(), free))
+            return forget(store, owner, world)
+
+        self._post("delete")
+        with patch.object(AssistantJobStore, "forget_world", observed):
+            self.assertEqual(self._post("purge")[0], 200)
+        self.assertEqual(seen, [(False, [False])])
+
+    def _lifecycle_is_free(self) -> bool:
+        entry = self.server.application.world_lifecycle._entries.get(self.world)
+        if entry is None:
+            return True
+        taken = entry.lock.acquire(blocking=False)
+        if taken:
+            entry.lock.release()
+        return taken
+
+    def test_without_the_worlds_folder_the_jobs_stay(self) -> None:
+        """Its drive is away: nothing is known about the world."""
+        self._finished()
+        away = self.paths.worlds.with_name("worlds-away")
+        self.paths.worlds.rename(away)
+        self._post("purge")
+        self.assertFalse(self.paths.worlds.exists())
+        self.assertIn(QUOTE, repr(self._mine()))
+        away.rename(self.paths.worlds)
+
+    def test_a_folder_that_refuses_the_question_keeps_the_jobs_and_the_answer(self) -> None:
+        self._finished()
+        self._post("delete")
+        log = self.server.application.observability.logger
+        with (
+            patch.object(SQLiteWorldRepository, "is_gone", side_effect=PermissionError(QUOTE)),
+            patch.object(log, "event", wraps=log.event) as event,
+        ):
+            self.assertEqual(self._post("purge"), (200, {"ok": True}))
+        self.assertIn(QUOTE, repr(self._mine()))
+        event.assert_any_call(
+            "warning",
+            "assistant.world_jobs_kept",
+            world_id=self.world,
+            error_type="PermissionError",
+        )
+
+    def test_the_progress_of_the_world_goes_and_a_late_report_makes_none(self) -> None:
+        mine = (self.owner, self.world, "mine")
+        others = [(self.owner, OTHER_WORLD, "mine"), ("bob", self.world, "mine")]
+        for scope in (mine, *others):
+            self.progress.start(*scope, 2)
+            self.progress.update(*scope, 1, "chapterGroupLabel", {"titles": QUOTE})
+        self._post("delete")
+        self.assertIsNotNone(self.progress.read(*mine))
+        # Also when the queue fails: the two files do not depend on each other.
+        with patch.object(AssistantJobStore, "forget_world", side_effect=sqlite3.OperationalError):
+            self.assertEqual(self._post("purge")[0], 200)
+        self.progress.update(*mine, 2, "chapterGroupLabel", {"titles": QUOTE})
+        self.progress.finish(*mine)
+        self.assertIsNone(self.progress.read(*mine))
+        for scope in others:
+            self.assertIsNotNone(self.progress.read(*scope))
 
     def test_a_removal_that_stops_halfway_keeps_them_and_the_repeat_takes_them(self) -> None:
         self._finished()

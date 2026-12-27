@@ -598,6 +598,7 @@ def build_assistant_services(
         world_access=ApplicationAssistantWorldAccess(assistant, lifecycle),
         structured_logger=observability.logger,
         metrics=observability.metrics,
+        progress=progress,
         extraction_job_seconds=JOB_TOTAL_SECONDS,
         client_runtime_factory=client_runtime_factory(
             base=base,

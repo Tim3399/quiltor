@@ -10,7 +10,8 @@ from quiltor.bootstrap.application import ASSISTANT_PROGRESS_SECONDS, RELAY_DEAD
 from quiltor.infrastructure.persistence.assistant_progress import (
     SQLiteAssistantProgressStore,
 )
-from quiltor.modules.assistant.batch import _PartCount
+from quiltor.modules.assistant.batch import _PartCount, run_batches
+from quiltor.modules.assistant.ports import InferenceUnavailableError
 from tests.python.narrowing import present
 
 
@@ -68,6 +69,41 @@ class AssistantProgressStoreTests(unittest.TestCase):
                 self.now += 301
                 self.store.update("alice", "world-a", name, 1, "chapterGroupLabel", {}, 2)
                 self.assertIsNone(self.store.read("alice", "world-a", name))
+
+    def test_a_job_whose_world_goes_leaves_no_entry(self) -> None:
+        """The removal cancels the job, then forgets the entry (T-705): wherever the job is
+        then, it writes no chapter title again."""
+        for name, at in (("before the first group", 0), ("during a group", 1)):
+            with self.subTest(gone=name):
+                groups: list[str] = []
+                gone = {"now": at == 0}
+
+                def complete(
+                    *_args: object, groups: list[str] = groups, gone: dict = gone, **_kwargs: object
+                ) -> dict:
+                    groups.append(present(self.store.read("alice", "world-a", "p"))["labelKey"])
+                    gone["now"] = True
+                    self.store.forget("alice", "world-a")
+                    return {"message": "", "proposals": []}
+
+                with self.assertRaises(InferenceUnavailableError):
+                    run_batches(
+                        "Frage",
+                        {"chapters": [{"id": c, "title": f"Titel {c}", "body": c} for c in "ab"]},
+                        {"nodes": []},
+                        None,
+                        "p",
+                        owner_sub="alice",
+                        world_id="world-a",
+                        complete=complete,
+                        progress=self.store,
+                        identity="test",
+                        count_tokens=lambda _text: 2_000,
+                        should_stop=lambda gone=gone: gone["now"],
+                    )
+
+                self.assertEqual(groups, ["chapterGroupLabel"] * at)
+                self.assertIsNone(self.store.read("alice", "world-a", "p"))
 
     def test_a_report_creates_no_entry_for_another_account(self) -> None:
         self.store.start("alice", "world-a", "progress", 2)
