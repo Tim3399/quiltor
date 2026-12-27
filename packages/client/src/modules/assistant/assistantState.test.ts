@@ -25,6 +25,11 @@ const STATES: [string, AssistantFacts, AssistantState][] = [
   ["a browser model not loaded", { ...browser, modelUnready: true }, "step"],
   ["a browser model loading", { ...browser, modelUnready: true, downloading: true }, "working"],
   ["no local model, installable here", { ...server, status: down }, "step"],
+  [
+    "no local model, and not said yet who installs",
+    { ...server, status: down, operatorInstalls: null },
+    "checking",
+  ],
   ["an installation running", { ...server, status: down, installing: true }, "working"],
   [
     "a hosted model that is down",

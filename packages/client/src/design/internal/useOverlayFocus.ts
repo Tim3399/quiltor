@@ -55,7 +55,7 @@ function obscuredBy(modal: HTMLElement, earlierModals: HTMLElement[]): HTMLEleme
       hidden.add(earlier);
       continue;
     }
-    for (let node: HTMLElement = modal; node !== earlier && node.parentElement;) {
+    for (let node: HTMLElement = modal; node !== earlier && node.parentElement; ) {
       const parent: HTMLElement = node.parentElement;
       for (const sibling of parent.children) {
         if (sibling !== node && sibling instanceof HTMLElement) hidden.add(sibling);

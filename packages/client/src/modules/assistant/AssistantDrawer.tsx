@@ -1,5 +1,5 @@
 import { BookOpenCheck, Plus, Sparkles, X } from "lucide-react";
-import { useEffect, useLayoutEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Button, ConfirmDialog, IconButton, ListboxSelect, Sheet, SidePanel } from "../../design";
 import { useI18n } from "../../i18n";
 import type { WorkspaceTarget } from "../../shared";
@@ -10,6 +10,7 @@ import { AssistantComposer } from "./AssistantComposer";
 import { AssistantConversation } from "./AssistantConversation";
 import { AssistantProposalEditor } from "./AssistantProposalEditor";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
+import { Lockable, LockProvider } from "./assistantLock";
 import { assistantState } from "./assistantState";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels, useEngineLabelsKnown } from "./engines/useEngineLabels";
@@ -89,7 +90,7 @@ export function AssistantDrawer({
     modelUnready: unready,
     downloading,
     installing: Boolean(installState?.running),
-    operatorInstalls: instance?.assistantInstall === false,
+    operatorInstalls: instance ? instance.assistantInstall === false : null,
   });
   const sendLocked = state !== "ready";
   const {
@@ -117,58 +118,8 @@ export function AssistantDrawer({
   // Without anything that could answer yet, the area below the status is veiled and takes no
   // input; the status above says what to do next (T-288). A running job keeps everything.
   const locked = !sending && (state === "working" || state === "step");
+  // Nothing moves the focus when the lock sets in or goes: the note above is announced (D-830).
   const nextStepRef = useRef<HTMLDivElement>(null);
-  // Opening it is one occasion to take the focus; the first thing she does ends it.
-  const opening = useRef(false);
-  useLayoutEffect(() => {
-    if (!open) return;
-    opening.current = true;
-    const acted = () => {
-      opening.current = false;
-    };
-    document.addEventListener("pointerdown", acted, true);
-    document.addEventListener("keydown", acted, true);
-    return () => {
-      document.removeEventListener("pointerdown", acted, true);
-      document.removeEventListener("keydown", acted, true);
-    };
-  }, [open]);
-  const editingProposal = proposalEdit !== null;
-  const settled = state === "none" || (state === "ready" && engineChoice.engine === "server");
-  // A layout effect: what just became inert still has the focus, and its list is still open.
-  useLayoutEffect(() => {
-    if (!open) return;
-    if (!locked) {
-      // Not while checking: the answer may still bring the veil.
-      if (settled && status) opening.current = false;
-      return;
-    }
-    if (editingProposal) return;
-    const take = () => nextStepRef.current?.focus({ preventScroll: true });
-    const drawer = nextStepRef.current?.parentElement;
-    const stranded =
-      (drawer?.contains(document.activeElement) && document.activeElement?.closest("[inert]")) ||
-      drawer?.querySelector('[inert] [aria-expanded="true"]');
-    if (stranded) {
-      take();
-      // Again once an open list has closed: on a phone it held the drawer inert until then.
-      const again = requestAnimationFrame(take);
-      return () => cancelAnimationFrame(again);
-    }
-    if (!opening.current) return;
-    // A frame later: an overlay claims the focus for itself when it opens.
-    const frame = requestAnimationFrame(() => {
-      const now = document.activeElement;
-      // Never out of a text she is writing in: the status answers when it answers.
-      const writing =
-        now instanceof HTMLElement &&
-        (now.isContentEditable || now.matches("input, textarea")) &&
-        !nextStepRef.current?.parentElement?.contains(now);
-      if (!writing) take();
-      opening.current = false;
-    });
-    return () => cancelAnimationFrame(frame);
-  }, [open, locked, status, settled, editingProposal]);
 
   // The server engine's usage; unmetered for a single local owner, who sees nothing (T-584).
   const usage = useAssistantUsage(open, sending);
@@ -248,7 +199,7 @@ export function AssistantDrawer({
   };
 
   const content = (
-    <>
+    <LockProvider value={locked}>
       {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: a header is not interactive; in the compact sheet it would be a page banner (T-452). */}
       <header role="presentation">
         <div>
@@ -282,6 +233,7 @@ export function AssistantDrawer({
       <div
         ref={nextStepRef}
         className="assistant-status"
+        aria-live="polite"
         // Named and focusable only while everything below waits for it.
         {...(locked
           ? {
@@ -304,38 +256,40 @@ export function AssistantDrawer({
       </div>
       <section
         className={locked ? "assistant-world-update material-veiled" : "assistant-world-update"}
-        inert={locked}
         aria-label={t("updateWorldFromManuscript")}
       >
         <div>
-          <Button
-            className="assistant-world-update-button"
-            appearance="secondary"
-            icon={<BookOpenCheck />}
-            disabled={
-              sending ||
-              sendLocked ||
-              chapters.length === 0 ||
-              (extractionScope === "current" && !currentChapterId)
-            }
-            onClick={updateWorldFromManuscript}
-          >
-            {t("updateWorldFromManuscript")}
-          </Button>
-          <ListboxSelect
-            label={t("worldUpdateScope")}
-            value={extractionScope}
-            options={[
-              {
-                value: "current",
-                label: currentScopeLabel,
-                disabled: !currentChapterId,
-              },
-              { value: "selected", label: t("selectedChaptersScope") },
-              { value: "all", label: t("allChaptersScope") },
-            ]}
-            onChange={setExtractionScope}
-          />
+          <Lockable>
+            <Button
+              className="assistant-world-update-button"
+              appearance="secondary"
+              icon={<BookOpenCheck />}
+              disabled={
+                sending ||
+                sendLocked ||
+                chapters.length === 0 ||
+                (extractionScope === "current" && !currentChapterId)
+              }
+              onClick={updateWorldFromManuscript}
+            >
+              {t("updateWorldFromManuscript")}
+            </Button>
+            <ListboxSelect
+              label={t("worldUpdateScope")}
+              value={extractionScope}
+              options={[
+                {
+                  value: "current",
+                  label: currentScopeLabel,
+                  disabled: !currentChapterId,
+                },
+                { value: "selected", label: t("selectedChaptersScope") },
+                { value: "all", label: t("allChaptersScope") },
+              ]}
+              disabled={locked}
+              onChange={setExtractionScope}
+            />
+          </Lockable>
         </div>
         <small>
           {t("updateWorldFromManuscriptHint", {
@@ -347,7 +301,6 @@ export function AssistantDrawer({
         </small>
       </section>
       <AssistantConversation
-        locked={locked}
         entries={entries}
         sending={sending}
         unsendable={sendLocked}
@@ -379,11 +332,14 @@ export function AssistantDrawer({
           insideSheet={compact}
           onDraftChange={(draft) => setProposalEdit((current) => current && { ...current, draft })}
           onSave={(proposal) => edit(proposalEdit.entryId, proposalEdit.index, proposal)}
-          onClose={() => setProposalEdit(null)}
+          onClose={() => {
+            setProposalEdit(null);
+            // Its button is disabled by now and cannot take the focus back.
+            if (locked) requestAnimationFrame(() => nextStepRef.current?.focus());
+          }}
         />
       )}
       <AssistantComposer
-        locked={locked}
         chapters={chapters}
         forcedChapterIds={forcedChapterIds}
         onForcedChapterIdsChange={setForcedChapterIds}
@@ -408,7 +364,7 @@ export function AssistantDrawer({
           onClose={() => setConfirmNewChat(false)}
         />
       )}
-    </>
+    </LockProvider>
   );
 
   const className = "assistant-drawer";

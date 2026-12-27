@@ -25,8 +25,8 @@ export interface AssistantFacts {
   modelUnready: boolean;
   downloading: boolean;
   installing: boolean;
-  /** Only the server's operator can give it a model. */
-  operatorInstalls: boolean;
+  /** Only the server's operator can give it a model; null while the server has not said. */
+  operatorInstalls: boolean | null;
 }
 
 export function assistantState(facts: AssistantFacts): AssistantState {
@@ -44,6 +44,10 @@ export function assistantState(facts: AssistantFacts): AssistantState {
     if (facts.probing) return "checking";
     if (available.some((kind) => kind !== "server")) return "step";
     if (!serverAi || !serverCanCome) return "none";
+    // Whether there is a step here depends on who installs: not known yet.
+    if (status?.available === false && !status.installed && !installing) {
+      if (facts.operatorInstalls === null) return "checking";
+    }
     return installing ? "working" : "step";
   }
   if (facts.unsendable) {

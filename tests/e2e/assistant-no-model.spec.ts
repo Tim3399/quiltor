@@ -112,7 +112,7 @@ for (const setting of CASES) {
           // No step leads to a model: nothing is veiled, only what sends is locked (D-818).
           await expect(page.getByText(/braucht WebGPU/)).toBeVisible();
           for (const selector of VEILED) {
-            await expect(page.locator(selector)).not.toHaveAttribute("inert", "");
+            await expect(page.locator(selector)).not.toHaveClass(/material-veiled/);
           }
           await expect(page.getByRole("button", { name: "Nachricht senden" })).toBeDisabled();
           await shoot();
@@ -121,12 +121,13 @@ for (const setting of CASES) {
 
         const next = page.getByRole("group", { name: "Nächster Schritt" });
         await expect(next).toBeVisible();
-        await expect(next).toBeFocused();
         for (const selector of VEILED) {
-          await expect(page.locator(selector)).toHaveAttribute("inert", "");
-          await expect(page.locator(selector)).toHaveCSS("filter", "blur(2px)");
+          await expect(page.locator(selector)).toHaveClass(/material-veiled/);
+          await expect(page.locator(selector)).toHaveCSS("opacity", "0.55");
+          await expect(page.locator(selector)).not.toHaveAttribute("inert", "");
         }
-        await expect(next).toHaveCSS("filter", "none");
+        await expect(next).toHaveCSS("opacity", "1");
+        await expect(page.getByRole("button", { name: "Nachricht senden" })).toBeDisabled();
         await shoot();
       });
     }

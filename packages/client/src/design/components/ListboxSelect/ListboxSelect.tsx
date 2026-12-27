@@ -42,6 +42,8 @@ export function ListboxSelect<T extends string>({
   const listRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
   const [open, setOpen] = useState(false);
+  // A list opened before would still take a choice.
+  if (disabled && open) setOpen(false);
   const selected = options.find((option) => option.value === value) ?? options[0];
   const focusOption =
     options.find((option) => option.value === value && !option.disabled) ??

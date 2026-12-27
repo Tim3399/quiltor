@@ -23,6 +23,7 @@ import {
 } from "./ExtractionMissingNotice";
 import { resumeOffered } from "./extractionResume";
 import { useEngineWaiting } from "./engines/useEngineWaiting";
+import { Lockable, useLocked } from "./assistantLock";
 import { resolveAssistantMessage } from "./formatting";
 import type {
   AssistantClaimStatus,
@@ -51,7 +52,6 @@ export function AssistantConversation({
   entries,
   sending,
   unsendable = false,
-  locked = false,
   jobWait = null,
   batchProgress,
   batchProgressId,
@@ -75,8 +75,6 @@ export function AssistantConversation({
   sending: boolean;
   /** Nothing can be sent here (T-585): what would send is disabled, and the panel says why. */
   unsendable?: boolean;
-  /** No model to answer: veiled and without input until the status above is dealt with (T-288). */
-  locked?: boolean;
   /** What the open job waits for beside its answer. */
   jobWait?: AssistantJobWait;
   batchProgress: AssistantBatchProgress | null;
@@ -100,25 +98,23 @@ export function AssistantConversation({
 }) {
   const { t } = useI18n();
   const waiting = useEngineWaiting();
+  const locked = useLocked();
   return (
-    <div
-      className={locked ? "assistant-messages material-veiled" : "assistant-messages"}
-      inert={locked}
-    >
+    <div className={locked ? "assistant-messages material-veiled" : "assistant-messages"}>
       {!entries.length && (
         <EmptyState
           className="assistant-empty"
           icon={<Bot />}
           title={t("assistantGreeting")}
           actions={
-            <>
+            <Lockable>
               <Button onClick={() => onDraftChange(t("findMissingFiguresPrompt"))}>
                 {t("findMissingFigures")}
               </Button>
               <Button onClick={() => onDraftChange(t("checkTimelinePrompt"))}>
                 {t("checkTimeline")}
               </Button>
-            </>
+            </Lockable>
           }
         >
           <p>{t("assistantGreetingBody")}</p>
@@ -250,20 +246,22 @@ function AssistantExchange({
           className="assistant-error"
           tone="danger"
           action={
-            resume ? (
-              <ResumeButton {...resume} tone="danger" />
-            ) : (
-              <Button
-                appearance="ghost"
-                tone="danger"
-                size="compact"
-                disabled={sending || unsendable}
-                icon={<RotateCw />}
-                onClick={() => onRetry(entry.id)}
-              >
-                {t("retry")}
-              </Button>
-            )
+            <Lockable>
+              {resume ? (
+                <ResumeButton {...resume} tone="danger" />
+              ) : (
+                <Button
+                  appearance="ghost"
+                  tone="danger"
+                  size="compact"
+                  disabled={sending || unsendable}
+                  icon={<RotateCw />}
+                  onClick={() => onRetry(entry.id)}
+                >
+                  {t("retry")}
+                </Button>
+              )}
+            </Lockable>
           }
         >
           {entry.error}
@@ -281,56 +279,62 @@ function AssistantExchange({
               {t("planningContextNotice")}
             </div>
           )}
-          <ExtractionMissingNotice
-            reply={reply}
-            resume={resume && { ...resume, atError: Boolean(entry.error) }}
-          />
+          <Lockable>
+            <ExtractionMissingNotice
+              reply={reply}
+              resume={resume && { ...resume, atError: Boolean(entry.error) }}
+            />
+          </Lockable>
           <p>{resolveAssistantMessage(reply, t)}</p>
-          {!!reply.clarification?.candidates.length && (
-            <div className="assistant-broadscope">
-              <div className="assistant-broadscope-actions">
-                {reply.clarification.candidates.map((candidate) => (
+          <Lockable>
+            {!!reply.clarification?.candidates.length && (
+              <div className="assistant-broadscope">
+                <div className="assistant-broadscope-actions">
+                  {reply.clarification.candidates.map((candidate) => (
+                    <Button
+                      className="assistant-broadscope-action"
+                      size="compact"
+                      disabled={sending || unsendable}
+                      key={candidate.id}
+                      aria-label={candidate.name}
+                      onClick={() =>
+                        onSendExplicit(
+                          `${t("whichElementDoYouMean")} ${candidate.name} [${candidate.id}]`,
+                        )
+                      }
+                    >
+                      {t("useExistingElement", { name: candidate.name })}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </Lockable>
+          <Lockable>
+            {reply.broadScope && (
+              <div className="assistant-broadscope">
+                <div className="assistant-broadscope-actions">
                   <Button
                     className="assistant-broadscope-action"
                     size="compact"
-                    disabled={sending || unsendable}
-                    key={candidate.id}
-                    aria-label={candidate.name}
-                    onClick={() =>
-                      onSendExplicit(
-                        `${t("whichElementDoYouMean")} ${candidate.name} [${candidate.id}]`,
-                      )
-                    }
+                    labelOverflow="wrap"
+                    onClick={onOpenChapterPicker}
                   >
-                    {t("useExistingElement", { name: candidate.name })}
+                    {t("pickChaptersIndividually")}
                   </Button>
-                ))}
+                  <Button
+                    className="assistant-broadscope-action"
+                    size="compact"
+                    labelOverflow="wrap"
+                    disabled={sending || unsendable}
+                    onClick={() => onRunBatch(entry.id)}
+                  >
+                    {t("readAllChaptersInParts")}
+                  </Button>
+                </div>
               </div>
-            </div>
-          )}
-          {reply.broadScope && (
-            <div className="assistant-broadscope">
-              <div className="assistant-broadscope-actions">
-                <Button
-                  className="assistant-broadscope-action"
-                  size="compact"
-                  labelOverflow="wrap"
-                  onClick={onOpenChapterPicker}
-                >
-                  {t("pickChaptersIndividually")}
-                </Button>
-                <Button
-                  className="assistant-broadscope-action"
-                  size="compact"
-                  labelOverflow="wrap"
-                  disabled={sending || unsendable}
-                  onClick={() => onRunBatch(entry.id)}
-                >
-                  {t("readAllChaptersInParts")}
-                </Button>
-              </div>
-            </div>
-          )}
+            )}
+          </Lockable>
           {!!reply.sources?.length && (
             <SourceList
               sources={reply.sources}
@@ -469,6 +473,7 @@ function ProposalList({
   onChooseCandidate?: (entryId: string, index: number, choice: string) => void;
 }) {
   const { t } = useI18n();
+  const locked = useLocked();
   const proposals = reply.proposals;
   const groups = reply.proposalGroups?.length
     ? reply.proposalGroups
@@ -500,15 +505,17 @@ function ProposalList({
         <span>
           <strong>{t("nProposals").replace("{n}", String(proposals.length))}</strong>
         </span>
-        <Button
-          appearance="ghost"
-          size="compact"
-          icon={<Check />}
-          disabled={!allPending.length}
-          onClick={() => onApply(entryId, allPending.map(effective), allPending)}
-        >
-          {t("applyAll")}
-        </Button>
+        <Lockable>
+          <Button
+            appearance="ghost"
+            size="compact"
+            icon={<Check />}
+            disabled={!allPending.length}
+            onClick={() => onApply(entryId, allPending.map(effective), allPending)}
+          >
+            {t("applyAll")}
+          </Button>
+        </Lockable>
       </header>
       {groups.map((group) => {
         const groupPending = applicable(group.proposalIndexes);
@@ -517,15 +524,17 @@ function ProposalList({
             {group.id !== "all" && (
               <header>
                 <strong>{groupTitle(group.id)}</strong>
-                <Button
-                  appearance="ghost"
-                  size="compact"
-                  icon={<Check />}
-                  disabled={!groupPending.length}
-                  onClick={() => onApply(entryId, groupPending.map(effective), groupPending)}
-                >
-                  {t("applyGroup")}
-                </Button>
+                <Lockable>
+                  <Button
+                    appearance="ghost"
+                    size="compact"
+                    icon={<Check />}
+                    disabled={!groupPending.length}
+                    onClick={() => onApply(entryId, groupPending.map(effective), groupPending)}
+                  >
+                    {t("applyGroup")}
+                  </Button>
+                </Lockable>
               </header>
             )}
             {group.proposalIndexes.map((index) => {
@@ -584,6 +593,7 @@ function ProposalList({
                             })),
                             { value: CREATE_NEW, label: t("candidateCreateNew") },
                           ]}
+                          disabled={locked}
                           onChange={(choice) => {
                             if (choice) onChooseCandidate(entryId, index, choice);
                           }}
@@ -611,6 +621,7 @@ function ProposalList({
                             },
                             { value: "character_claims", label: t("claimCharacterClaims") },
                           ]}
+                          disabled={locked}
                           onChange={(status) => onClassifyClaim(entryId, index, status)}
                         />
                         {!canApply && claimStatus(index) !== "unresolved" && (
@@ -620,52 +631,54 @@ function ProposalList({
                     )}
                   </div>
                   <div className="assistant-proposal-actions">
-                    {!applied && !dismissed && !grouped && (
-                      <>
-                        <Button
-                          appearance="ghost"
-                          size="compact"
-                          icon={<Pencil />}
-                          onClick={() => onStartEdit(entryId, index, effective(index))}
-                        >
-                          {t("editProposal")}
-                        </Button>
-                        <Button
-                          appearance="ghost"
-                          size="compact"
-                          icon={<EyeOff />}
-                          onClick={() => onDismiss(entryId, index)}
-                        >
-                          {t("ignoreProposal")}
-                        </Button>
-                      </>
-                    )}
-                    <Button
-                      appearance="ghost"
-                      size="compact"
-                      icon={applied ? <Check /> : undefined}
-                      disabled={applied || dismissed || grouped || !canApply}
-                      title={
-                        block === "choose"
-                          ? t("candidateChoiceHint")
-                          : block === "dependent"
-                            ? t("candidateDependentHint")
-                            : !canApply
-                              ? t("classifyObjectiveBeforeApply")
-                              : grouped
-                                ? t("packageOnlyTogetherHelp")
-                                : undefined
-                      }
-                      onClick={() => onApply(entryId, [proposal], [index])}
-                    >
-                      {applied
-                        ? t("applied")
-                        : dismissed
-                          ? t("ignoredProposal")
-                          : grouped
-                            ? t("inPackage")
-                            : t("apply")}
-                    </Button>
+                    <Lockable>
+                      {!applied && !dismissed && !grouped && (
+                        <>
+                          <Button
+                            appearance="ghost"
+                            size="compact"
+                            icon={<Pencil />}
+                            onClick={() => onStartEdit(entryId, index, effective(index))}
+                          >
+                            {t("editProposal")}
+                          </Button>
+                          <Button
+                            appearance="ghost"
+                            size="compact"
+                            icon={<EyeOff />}
+                            onClick={() => onDismiss(entryId, index)}
+                          >
+                            {t("ignoreProposal")}
+                          </Button>
+                        </>
+                      )}
+                      <Button
+                        appearance="ghost"
+                        size="compact"
+                        icon={applied ? <Check /> : undefined}
+                        disabled={applied || dismissed || grouped || !canApply}
+                        title={
+                          block === "choose"
+                            ? t("candidateChoiceHint")
+                            : block === "dependent"
+                              ? t("candidateDependentHint")
+                              : !canApply
+                                ? t("classifyObjectiveBeforeApply")
+                                : grouped
+                                  ? t("packageOnlyTogetherHelp")
+                                  : undefined
+                        }
+                        onClick={() => onApply(entryId, [proposal], [index])}
+                      >
+                        {applied
+                          ? t("applied")
+                          : dismissed
+                            ? t("ignoredProposal")
+                            : grouped
+                              ? t("inPackage")
+                              : t("apply")}
+                      </Button>
+                    </Lockable>
                   </div>
                 </div>
               );
