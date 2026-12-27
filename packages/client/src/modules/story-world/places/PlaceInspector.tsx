@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import {
   Button,
+  type ButtonProps,
   IconButton,
   SidePanelBody,
   SidePanelEmpty,
@@ -116,11 +117,7 @@ export function PlaceInspector({
               onRemove={() => onRemoveMapImage(selected)}
             />
             {isMap ? null : (
-              <Button
-                className="places-display-action"
-                appearance="secondary"
-                // The label carries the place's name, so it wraps instead of being cut (T-124).
-                labelOverflow="wrap"
+              <PlaceAction
                 icon={selected.placeDisplay === "pin" ? <ChevronsUpDown /> : <ChevronsDownUp />}
                 onClick={() =>
                   (onPlaceDisplayChange ?? ((_, display) => onPatch({ placeDisplay: display })))(
@@ -132,33 +129,24 @@ export function PlaceInspector({
                 {selected.placeDisplay === "pin"
                   ? t("placeShowAsCard", { name: selected.name })
                   : t("placeShowAsPin", { name: selected.name })}
-              </Button>
+              </PlaceAction>
             )}
             {/* In the card's order: the display toggle above, then open out, then the level. */}
             {/* Only a map with a size opens out, the same rule as on the card (T-79). */}
             {isMap && selected && hasMapSize(selected) && onExpandMap ? (
-              <Button
-                className="places-display-action"
-                appearance="secondary"
-                labelOverflow="wrap"
-                icon={<ChevronsUpDown />}
-                onClick={() => onExpandMap(selected)}
-              >
+              <PlaceAction icon={<ChevronsUpDown />} onClick={() => onExpandMap(selected)}>
                 {t("placeExpandMap", { name: selected.name })}
-              </Button>
+              </PlaceAction>
             ) : null}
             {onOpenLevel ? (
-              <Button
-                className="places-display-action"
-                appearance="secondary"
-                labelOverflow="wrap"
+              <PlaceAction
                 icon={levelFilled ? <CornerDownRight /> : <Plus />}
                 onClick={() => onOpenLevel(selected)}
               >
                 {levelFilled
                   ? t("placeOpenLevel", { name: selected.name })
                   : t("placeStartLevel", { name: selected.name })}
-              </Button>
+              </PlaceAction>
             ) : null}
             <NoteEditor
               owner={{ kind: "place", id: selected.id }}
@@ -195,5 +183,17 @@ export function PlaceInspector({
         </>
       )}
     </>
+  );
+}
+
+/** A command that names the place, so its label wraps instead of being cut (T-124). */
+function PlaceAction(props: Pick<ButtonProps, "icon" | "onClick" | "children">) {
+  return (
+    <Button
+      className="places-display-action"
+      appearance="secondary"
+      labelOverflow="wrap"
+      {...props}
+    />
   );
 }
