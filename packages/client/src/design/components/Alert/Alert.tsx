@@ -8,7 +8,7 @@ export interface AlertProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"
   title?: ReactNode;
   icon?: ReactNode;
   action?: ReactNode;
-  role?: "alert" | "status";
+  role?: "alert" | "status" | "note";
 }
 
 export function Alert({

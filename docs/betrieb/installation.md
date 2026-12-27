@@ -356,14 +356,15 @@ Rest wiederherstellen (bei gestopptem Container).
   Proxys, und die Grenze für Anmeldeversuche je Client-Adresse greift nicht. Netze und Namen
   sind nicht erlaubt. Das mitgelieferte Caddy hat im Docker-Netz eine wechselnde Adresse; gib
   dem Container eine feste oder trag die Adresse deines Proxys ein.
-- **Anteile eines Clients:** Von den Anfrage-Threads bekommt ein Konto höchstens ein Viertel für
-  seine API-Anfragen und ein Viertel für die Dateien der Oberfläche, eine Client-Adresse höchstens
-  die Hälfte (ein IPv6-Netz /64 zählt als eine Adresse). Alle Anfragen ohne Konto zusammen belegen
-  höchstens die Hälfte, mindestens sind es je Konto vier API-Anfragen. Von großen Anfragen (über
-  256 KiB) dürfen die angekommenen Bytes je Konto 80 MiB und zusammen 128 MiB belegen, von
-  JSON-Anfragen eines Kontos zugleich höchstens 16 MiB. Was darüber liegt, bekommt `503` mit
-  `Retry-After`; einen so abgelehnten Speichervorgang wiederholt die Oberfläche selbst. Auch der
-  Anteil je Adresse braucht `QUILTOR_TRUSTED_PROXIES`.
+- **Was der Server selbst begrenzt:** Ab 32 Anfrage-Threads belegen alle Anfragen ohne Konto
+  zusammen höchstens die Hälfte und ein Konto höchstens ein Viertel, mindestens 24, für API und
+  Dateien zusammen. Anmeldung, Sitzungsabfrage und Zustandsprüfung haben daneben 8 eigene Plätze,
+  höchstens 2 je Client-Adresse. Von großen Anfragen (über 256 KiB) dürfen die angekommenen Bytes
+  je Konto 80 MiB und zusammen 128 MiB belegen, von JSON-Anfragen eines Kontos zugleich höchstens
+  16 MiB. Was darüber liegt, bekommt `503` mit `Retry-After`, und die Verbindung wird geschlossen.
+- **Was der Proxy davor übernehmen muss:** Ein einzelner Client ohne Konto kann die Hälfte für
+  Anfragen ohne Konto allein belegen und so anderen nicht angemeldeten Lesern die Seite
+  nehmen. Grenzen je Client-Adresse für Verbindungen und Anfragen gehören in den Proxy.
 - **`QUILTOR_ASSISTANT_CLIENT_JOBS` über 16:** Der Server hat 16 Plätze für das Relay der
   Browser-KI. Mehr gleichzeitige Aufträge bekommen am Relay `503`, fragen erneut und drehen
   sich im Kreis.

@@ -100,8 +100,10 @@ export const browserClipboard: ClipboardGateway = {
 };
 
 export const browserExternalNavigation: ExternalNavigationGateway = {
-  open(url) {
+  async open(url) {
+    // With "noopener" window.open answers null either way, so there is no failure to report.
     globalThis.window.open(url, "_blank", "noopener,noreferrer");
+    return true;
   },
 };
 

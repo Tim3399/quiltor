@@ -76,7 +76,7 @@ export const DEFAULT_BOOK_LAYOUT: BookLayoutSettings = {
   orphans: 3,
   chapterStart: "right-page",
   chapterTopMm: 22.352,
-  chapterNumber: true,
+  chapterNumber: false,
   chapterNumberStyle: "padded",
   chapterTitle: true,
   chapterAlignment: "center",

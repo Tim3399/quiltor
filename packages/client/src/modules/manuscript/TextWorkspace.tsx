@@ -4,6 +4,7 @@ import { useI18n } from "../../i18n";
 import {
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
+  FileSaveError,
   type ManuscriptExportPreset,
   quiltorClient,
   saveTextFile,
@@ -108,6 +109,7 @@ export function TextWorkspace({
   const [initialSessionState] = useState(() =>
     targetId || textSearch ? null : (sessionState ?? null),
   );
+  const [titleFocusChapterId, setTitleFocusChapterId] = useState("");
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [trashOpen, setTrashOpen] = useState(false);
   const [lastDeletedId, setLastDeletedId] = useState("");
@@ -302,12 +304,13 @@ export function TextWorkspace({
   const addChapter = () => {
     const chapter = {
       id: uid("c"),
-      title: t("newChapterTitle").replace("{n}", String(chapters.length + 1)),
+      title: "",
       body: "",
       note: "",
     };
     commitStructure(addChapterItem(structure, chapter.id, uid("tree")), [chapter]);
     setCurrentId(chapter.id);
+    setTitleFocusChapterId(chapter.id);
   };
   const removeChapter = () => {
     if (!current) return;
@@ -345,11 +348,18 @@ export function TextWorkspace({
     );
   const printBook = async () => {
     setPdfState("loading");
+    setExportError("");
     try {
       await onSave?.();
       await quiltorClient.application.documents.bookPdf();
       setPdfState("idle");
     } catch (error) {
+      // The PDF was made and only its file failed: that reason is already worded.
+      if (error instanceof FileSaveError) {
+        setExportError(error.message);
+        setPdfState("idle");
+        return;
+      }
       const code = (error as { code?: unknown } | null)?.code;
       setPdfFailure(
         code === "pdf.sandbox_unavailable"
@@ -592,7 +602,6 @@ ${markdownBody(current.body, current.marks)}
                   previousChapter
                     ? {
                         id: previousChapter.id,
-                        number: currentPosition,
                         title: previousChapter.title,
                       }
                     : undefined
@@ -601,11 +610,12 @@ ${markdownBody(current.body, current.marks)}
                   nextChapter
                     ? {
                         id: nextChapter.id,
-                        number: currentPosition + 2,
                         title: nextChapter.title,
                       }
                     : undefined
                 }
+                titleFocusChapterId={titleFocusChapterId}
+                onTitleFocused={() => setTitleFocusChapterId("")}
                 onCreateChapter={addChapter}
                 onNavigateChapter={setCurrentId}
                 onUpdateTitle={(title) => updateCurrent({ title })}

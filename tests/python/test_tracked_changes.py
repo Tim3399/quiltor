@@ -194,8 +194,36 @@ class TrackedChangesTests(unittest.TestCase):
             ["Brot", "Salz", "Wein", "Danach.", "Öl"],
             2,
         )
+        # The same with an unchanged paragraph that has properties of its own.
+        between = list_entry("Brot") + block(run("Danach.")) + list_entry("Öl")
+        self.assert_reads(between, ["Brot", "Danach.", "Öl"], 2)
         former = '<w:pPrChange w:id="2" w:author="L"><w:pPr/></w:pPrChange>'
         self.assert_reads(list_entry("Brot", former) + list_entry("Salz"), ["Brot", "Salz"], 1)
+        layout = f"<w:p><w:pPr>{former}</w:pPr>{run('Salz')}</w:p>"
+        self.assert_reads(layout + list_entry("Brot"), ["Salz", "Brot"], 1)
+
+    def test_two_people_on_one_stretch_count_once_each(self):
+        former = '<w:pPrChange w:id="2" w:author="A"><w:pPr/></w:pPrChange>'
+        entries = "".join(list_entry(text, former) for text in ("Brot", "Salz", "Wein"))
+        self.assert_reads(entries, ["Brot", "Salz", "Wein"], 2)
+
+        def look(author: str) -> str:
+            return (
+                f'<w:rPr><w:rPrChange w:id="1" w:author="{author}"><w:rPr/></w:rPrChange></w:rPr>'
+            )
+
+        def bold(text: str, mark: str) -> str:
+            return f"<w:p><w:pPr>{mark}</w:pPr>{run(text, look('A'))}</w:p>"
+
+        for mark, number in ((look("B"), 2), (look("A"), 1), ("", 1)):
+            with self.subTest(mark=mark):
+                self.assert_reads(bold("a", mark) + bold("b", mark), ["a", "b"], number)
+        # What lies between two pieces of one person separates them, on the mark as well.
+        other = block(run("b", look("B")))
+        self.assert_reads(bold("a", look("A")) + other + bold("c", ""), ["a", "b", "c"], 3)
+        self.assert_reads(
+            bold("a", look("B")) + paragraph("b") + bold("c", look("B")), ["a", "b", "c"], 4
+        )
 
     def test_deleted_paragraph_marks_join_paragraphs(self):
         self.assert_reads(block(run("Der "), mark="del") + block(run("Hafen.")), ["Der Hafen."], 1)
@@ -222,6 +250,8 @@ class TrackedChangesTests(unittest.TestCase):
         self.assert_reads(paragraph("A") + block(run("Ende."), mark="del"), ["A", "Ende."], 1)
         gone = paragraph("A") + block(change("del", deleted_run("Ende.")), mark="del")
         self.assert_reads(gone, ["A"], 1)
+        comment = '<w:r><w:commentReference w:id="0"/></w:r>'
+        self.assert_reads(paragraph("A") + block(comment, mark="del"), ["A"], 1)
         # What is left need not be text.
         for content, text, code in (
             ("<w:drawing/>", "", "images"),
@@ -275,6 +305,26 @@ class TrackedChangesTests(unittest.TestCase):
             with self.subTest(kept=kept):
                 parsed = read(block(run("A") + kept), extras=note)
                 self.assertEqual({w["code"] for w in parsed.warnings}, {"footnotes_endnotes"})
+
+    def test_a_deleted_note_is_told_from_the_other_kind_with_the_same_number(self):
+        """Word numbers footnotes and endnotes on their own."""
+        parts = {
+            "word/footnotes.xml": NOTES_WITH_ONE,
+            "word/endnotes.xml": NOTES_WITH_ONE.replace(b"footnote", b"endnote"),
+        }
+        foot, end = (
+            f'<w:r><w:{kind}Reference w:id="1"/></w:r>' for kind in ("footnote", "endnote")
+        )
+        for name, content, count in (
+            ("both kept", foot + end, 2),
+            ("the footnote deleted", change("del", foot) + end, 1),
+            ("the endnote deleted", foot + change("del", end), 1),
+            ("both deleted", change("del", foot + end), 0),
+        ):
+            with self.subTest(name):
+                parsed = read(block(run("A") + content), extras=parts)
+                counts = [w["count"] for w in parsed.warnings if w["code"] == "footnotes_endnotes"]
+                self.assertEqual(sum(counts), count)
 
     def test_a_table_of_contents_is_refused_as_one_whatever_was_changed_in_it(self):
         for inner in (
