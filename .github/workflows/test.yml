@@ -854,8 +854,9 @@ jobs:
       # commands as the release jobs, so the web view's packages are exactly what ships. Not a
       # job of its own: macOS is at the limit of concurrent jobs (docs/quality/ci.md). Only when
       # the desktop group is selected: the window costs minutes, and most changes do not reach it.
+      # Then it opens whatever the steps above say: one red test must not hide what it would show.
       - name: Install the desktop packages
-        if: needs.plan.outputs.run_desktop == 'true'
+        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()
         shell: bash
         env:
           LOCK: distribution/desktop/${{ runner.os == 'Windows' && 'windows' || 'macos' }}/direct/requirements.lock
@@ -867,13 +868,13 @@ jobs:
       # pywebview of the lock above. The backend suite skips these tests, it has no pywebview;
       # here the variable turns a skip into a failure. workflow_contract.py holds this step.
       - name: Desktop bridge dispatcher
-        if: needs.plan.outputs.run_desktop == 'true'
+        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()
         env:
           QUILTOR_TEST_REQUIRE_PYWEBVIEW: "1"
         run: python -m unittest discover -v -s tests/python -t tests/python -p test_desktop_bridge_page.py
 
       - name: Desktop window
-        if: needs.plan.outputs.run_desktop == 'true'
+        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()
         timeout-minutes: 15
         run: python tests/desktop/window_smoke.py
 
@@ -881,7 +882,7 @@ jobs:
       # the backend suite skips it. Here a skip can only mean that broke. The class is named: the
       # module's other classes skip on purpose, two of them because they can raise a system alert.
       - name: Concurrent WKWebView prints
-        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true'
+        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true' && !cancelled()
         timeout-minutes: 20
         shell: bash
         run: |

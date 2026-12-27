@@ -2360,10 +2360,12 @@ APT_CACHE_SAVE_CONDITION = (
 TOOLS_STEP = (
     "      - name: Tools tests\n        if: ${{ !cancelled() }}\n        run: npm run test:tools"
 )
-REAL_PRINTS_CONDITION = "runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true'"
+REAL_PRINTS_CONDITION = (
+    "runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true' && !cancelled()"
+)
 REAL_PRINTS_STEP = (
     "      - name: Concurrent WKWebView prints\n"
-    "        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true'\n"
+    "        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true' && !cancelled()\n"
     "        timeout-minutes: 20\n"
     "        shell: bash\n"
     "        run: |\n"
@@ -2662,7 +2664,8 @@ def validate_desktop_bridge_tests(sources: dict[Path, str]) -> None:
         raise WorkflowContractError(
             "the desktop bridge's dispatcher tests must run after the desktop packages are installed"
         )
-    if not re.search(r"^        if: needs\.plan\.outputs\.run_desktop == 'true'$", step, re.M):
+    condition = "        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()"
+    if condition not in step.splitlines():
         raise WorkflowContractError(
             "the desktop bridge's dispatcher tests must run under the desktop group's condition"
         )

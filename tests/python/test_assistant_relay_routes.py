@@ -297,6 +297,7 @@ class RelayRouteTests(RelayRouteTestCase):
                 self.assertFalse(answer.json()["ok"])
 
     def test_a_foreign_origin_gets_its_whole_403(self):
+        """Refused without waiting for the body (D-836): one that comes at once is still dropped."""
         for attempt in range(30):
             with self.subTest(attempt=attempt):
                 answer = late_body.send(
@@ -309,6 +310,7 @@ class RelayRouteTests(RelayRouteTestCase):
                         "Cookie": f"quiltor_session={self.alice}",
                     },
                     body=b'{"ticket": "x"}',
+                    pause=0,
                 )
                 self.assertEqual(answer.status, 403, answer.body[:200])
                 self.assertEqual(answer.json()["error"]["code"], "request.untrusted_origin")
