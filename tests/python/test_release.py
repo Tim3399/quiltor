@@ -2101,6 +2101,24 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "missing shard evidence",
             ),
             (
+                "the design suite left out whatever the plan says",
+                'if [ "$DESIGN_ON_EVERY_SYSTEM" = false ]; then',
+                "if true; then",
+                "missing shard evidence",
+            ),
+            (
+                "the design suite left out without a word",
+                '              echo "- $left_out" >> "$GITHUB_STEP_SUMMARY"\n',
+                "",
+                "missing shard evidence",
+            ),
+            (
+                "a second way to a zero without a run",
+                "          design_status=1\n",
+                "          design_status=1\n          design_status=0\n",
+                "leave the design suite out only where the plan says so",
+            ),
+            (
                 "discarded design status",
                 "design_status=$?\n",
                 "design_status=0\n",
@@ -2207,6 +2225,28 @@ class WorkflowBoundaryTests(unittest.TestCase):
         # The reason for format(): GitHub coerces a missing input to equal false.
         self.assertTrue(evaluate_github_expression("inputs.full_matrix == false", {}))
 
+    def test_the_design_suite_runs_on_every_system_unless_a_manual_run_leaves_it_out(self):
+        """T-559: evaluated as GitHub does, with the defaults each trigger declares."""
+        plan = workflow_contract._job_body(TEST_WORKFLOW.read_text(encoding="utf-8"), "plan")
+        decision = re.search(r"DESIGN_ON_EVERY_SYSTEM: \$\{\{ (.+) \}\}", plan)
+        assert decision is not None, "the plan job has no DESIGN_ON_EVERY_SYSTEM expression"
+        for name, event, ref, asked, expected in (
+            ("a manual run, default", "workflow_dispatch", "refs/heads/x", False, False),
+            ("a manual run that asks", "workflow_dispatch", "refs/heads/x", True, True),
+            ("the release's push to main", "push", "refs/heads/main", True, True),
+            ("a push to main never leaves it out", "push", "refs/heads/main", False, True),
+            ("a release dry run", "workflow_dispatch", "refs/heads/x", True, True),
+            ("the input is missing", "workflow_dispatch", "refs/heads/x", None, True),
+        ):
+            with self.subTest(name=name):
+                context = {
+                    "github.event_name": event,
+                    "github.ref": ref,
+                    "inputs.design_on_every_system": asked,
+                }
+                value = evaluate_github_expression(decision.group(1), context)
+                self.assertIs(_github_truthy(value), expected)
+
     def test_push_to_main_always_runs_the_full_matrix(self):
         sources = workflow_contract._workflow_sources()
         workflow_contract.validate_full_matrix_switch(sources)
@@ -2234,6 +2274,24 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "a missing input counts as false",
                 "format('{0}', inputs.full_matrix) != 'false'",
                 "inputs.full_matrix != false",
+                "plan job is missing its matrix decision",
+            ),
+            (
+                "a manual run with the design suite everywhere by default",
+                'as a release does"\n        type: boolean\n        default: false',
+                'as a release does"\n        type: boolean\n        default: true',
+                "workflow_dispatch must declare the boolean input design_on_every_system",
+            ),
+            (
+                "a caller without the design suite by default",
+                'leave it out only on purpose"\n        type: boolean\n        default: true',
+                'leave it out only on purpose"\n        type: boolean\n        default: false',
+                "workflow_call must declare the boolean input design_on_every_system",
+            ),
+            (
+                "a missing design input counts as false",
+                "format('{0}', inputs.design_on_every_system) != 'false'",
+                "inputs.design_on_every_system != false",
                 "plan job is missing its matrix decision",
             ),
             (
@@ -2505,6 +2563,33 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ):
                 workflow_contract.validate_repository()
         validator.assert_called_once()
+
+    def test_core_on_macos_runs_the_real_prints_and_tolerates_no_skip(self):
+        """T-616: every other CI run skips them, so this step must stay and must be able to fail."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_real_prints(sources)
+        workflow_contract.validate_required_step_conditions(sources)
+        workflow = sources[TEST_WORKFLOW]
+        step = workflow_contract.REAL_PRINTS_STEP + "\n"
+        install = workflow.index("      - name: Install the desktop packages\n")
+        for name, mutated, error in (
+            ("removed", workflow.replace(step, ""), "once, exactly"),
+            ("a skip tolerated", workflow.replace(" --fail-on-skip", ""), "once, exactly"),
+            (
+                "a red print hidden by the pipe",
+                workflow.replace(step, step.replace("set -euo pipefail", "set -eu")),
+                "once, exactly",
+            ),
+            (
+                "before the packages",
+                workflow[:install] + step + workflow[install:].replace(step, ""),
+                "after the desktop packages",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertNotEqual(mutated, workflow)
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_real_prints({**sources, TEST_WORKFLOW: mutated})
 
     def test_core_on_macos_and_windows_runs_the_tools_tests_after_a_red_step(self):
         """T-669: the only CI run of the tools tests on macos-15 and windows-2025."""
@@ -3804,6 +3889,91 @@ class PathFilterContractTests(unittest.TestCase):
                 ):
                     workflow_contract.validate_path_filter(mutated)
 
+    def test_what_an_optional_job_calls_stays_harmless_and_still_checks(self):
+        """T-284: the six ways past the contract on the call, tried on the called workflow."""
+        sources = workflow_contract._workflow_sources()
+        path = TEST_WORKFLOW.parent / "llama-conformance.yml"
+        source = sources[path]
+        run = '          python tools/ci/llama_conformance.py "${args[@]}"\n'
+        read = "permissions:\n  contents: read\n"
+        for name, original, replacement, error in (
+            ("an option on by default", "default: false", "default: true", "off by default"),
+            ("an option that is no boolean", "type: boolean", "type: string", "off by default"),
+            ("a wider permission", read, read + "  id-token: write\n", "contents: read"),
+            (
+                "a wider permission on the job",
+                "    timeout-minutes: 30\n",
+                "    timeout-minutes: 30\n    permissions:\n      contents: write\n",
+                "contents: read",
+            ),
+            (
+                "a token",
+                "          SPIKE: ${{ inputs.spike }}\n",
+                "          SPIKE: ${{ inputs.spike }}\n          T: ${{ github.token }}\n",
+                "no token",
+            ),
+            (
+                "another upload path",
+                "/llama-answers-${{ matrix.release }}.jsonl",
+                "/**",
+                "may upload exactly",
+            ),
+            ("a check that cannot fail", run, run.rstrip() + " || true\n", "run its check once"),
+            ("no check", run, "          true\n", "run its check once"),
+            (
+                "a check under a condition",
+                "      - name: Run the conformance suite against llama-server "
+                "${{ matrix.release }}\n",
+                "      - name: Run the conformance suite against llama-server "
+                "${{ matrix.release }}\n        if: inputs.spike\n",
+                "run its check once",
+            ),
+            (
+                "one group per branch again",
+                "github.event_name == 'pull_request' && github.ref || github.run_id",
+                "github.ref",
+                "cancelled only by its own pull request",
+            ),
+            (
+                "a cache",
+                '          python-version: "3.12.10"\n',
+                '          python-version: "3.12.10"\n          cache: pip\n',
+                "no cache",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(original, source)
+                mutated = {**sources, path: source.replace(original, replacement, 1)}
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, re.escape(error)
+                ):
+                    workflow_contract.validate_on_request_workflows(mutated)
+
+    def test_the_profile_proof_runs_on_request_and_uploads_nothing(self):
+        """T-303: the second optional job keeps the common form."""
+        sources = workflow_contract._workflow_sources()
+        call = "    if: inputs.pdf_sandbox_profile == true\n"
+        mutated = {**sources, TEST_WORKFLOW: sources[TEST_WORKFLOW].replace(call, "")}
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "on-request call"):
+            workflow_contract.validate_path_filter(mutated)
+        path = TEST_WORKFLOW.parent / "pdf-sandbox-profile.yml"
+        for name, addition, error in (
+            (
+                "an upload",
+                "      - uses: actions/upload-artifact@v7\n        with:\n          path: /etc\n",
+                "may upload exactly:\nnothing",
+            ),
+            (
+                "a second check that may fail",
+                "      - run: true\n        continue-on-error: true\n",
+                "run its check once",
+            ),
+        ):
+            with self.subTest(name=name):
+                changed = {**sources, path: sources[path] + addition}
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_on_request_workflows(changed)
+
     def test_a_red_frontend_fails_the_gate_beside_green_browsers(self):
         """T-46: the browsers no longer wait for frontend; the real gate script still fails."""
         code, output, _ = run_gate_script(self.workflow, gate_values("true"))
@@ -4074,7 +4244,13 @@ def run_gate_script(workflow, values):
         output = Path(directory) / "output"
         output.write_bytes(b"")
         # bash on Windows reads a POSIX path; as_posix() keeps C:/... which Git Bash accepts.
-        assignments = {**values, "GITHUB_OUTPUT": output.as_posix()}
+        assignments = {
+            **values,
+            "GITHUB_OUTPUT": output.as_posix(),
+            "GITHUB_STEP_SUMMARY": (Path(directory) / "summary").as_posix(),
+            "GITHUB_RUN_ID": "7",
+            "_".join(("GITHUB", "RUN", "ATTEMPT")): "2",
+        }
         preamble = "".join(f"{key}={shlex.quote(value)}\n" for key, value in assignments.items())
         # Bytes, not text: text mode on Windows would write \r\n, which bash rejects.
         completed = subprocess.run(
@@ -4091,7 +4267,11 @@ def run_gate_script(workflow, values):
 def gate_values(full_matrix, selected=None, results=None):
     """Gate inputs: every job green and selected as the given mode selects it, with overrides."""
 
-    values = {"PLAN_RESULT": "success", "FULL_MATRIX": full_matrix}
+    values = {
+        "PLAN_RESULT": "success",
+        "FULL_MATRIX": full_matrix,
+        "DESIGN_ON_EVERY_SYSTEM": "true",
+    }
     # Full mode selects everything but the smoke test; reduced mode swaps the full
     # cross-platform matrix for it.
     if full_matrix == "true":
@@ -4106,6 +4286,54 @@ def gate_values(full_matrix, selected=None, results=None):
             name, "success" if chosen == "true" else "skipped"
         )
     return values
+
+
+class BaselineTriggerContractTests(unittest.TestCase):
+    """T-543: the baseline run starts for its inputs and a new commit, not for every push."""
+
+    PATH = TEST_WORKFLOW.parent / "visual-baselines-bootstrap.yml"
+
+    def setUp(self):
+        self.sources = workflow_contract._workflow_sources()
+
+    def test_each_dropped_input_and_each_wider_trigger_is_refused(self):
+        source = self.sources[self.PATH]
+        paths = re.search(r"    paths:\n(?:      - .*\n)+", source)
+        assert paths is not None
+        for name, original, replacement, error in (
+            ("no filter", paths.group(0), "", "push paths"),
+            ("the client", '      - "packages/client/**"\n', "", "packages/client/"),
+            ("the texts", '      - "locales/**"\n', "", "locales/"),
+            ("the world", '      - "tests/world/**"\n', "", "tests/world/"),
+            ("the spec", '      - "tests/e2e/visual-baseline.spec.ts"\n', "", "baseline.spec.ts"),
+            (
+                "the pictures themselves",
+                '      - "tests/e2e/visual-baseline.spec.ts-snapshots/**"\n',
+                "",
+                "spec.ts-snapshots/",
+            ),
+            (
+                "what a program imports",
+                '      - "tools/quality/visual_baseline_reach.mjs"\n',
+                "",
+                "tools/quality/visual_baseline_reach.mjs",
+            ),
+            ("a dead pattern", '"locales/**"', '"locales/**"\n      - "gone/**"', "names no file"),
+            ("an exclusion", '"locales/**"', '"locales/**"\n      - "!locales/de/**"', "quoted"),
+            (
+                "an old commit starts it",
+                workflow_contract.BOOTSTRAP_NEW_COMMIT,
+                "",
+                "without a new commit",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(source.count(original), 1)
+                mutated = {**self.sources, self.PATH: source.replace(original, replacement)}
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, re.escape(error)
+                ):
+                    workflow_contract.validate_bootstrap_triggers(mutated)
 
 
 class FullMatrixVerdictContractTests(unittest.TestCase):
@@ -4138,6 +4366,41 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         with patch.object(workflow_contract, "MACOS_CONCURRENT_LIMIT", 4):
             with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "5 macOS jobs"):
                 validate(self.sources)
+
+    def test_every_macos_job_of_the_workflow_counts_against_the_limit(self):
+        """T-190: read from test.yml, so one more macOS runner anywhere is red."""
+        validate = workflow_contract.validate_full_matrix_coverage
+        reach = "  visual-baseline-reach:\n    needs: plan\n"
+        condition = "    if: needs.plan.outputs.run_browser == 'true'\n"
+        called = TEST_WORKFLOW.parent / "llama-conformance.yml"
+        for name, path, original, replacement, error in (
+            (
+                "a Linux job moved to macOS",
+                TEST_WORKFLOW,
+                reach + condition + "    runs-on: ubuntu-24.04\n",
+                reach + condition + "    runs-on: macos-15\n",
+                "starts 6 macOS jobs",
+            ),
+            (
+                "an optional job's workflow moved to macOS",
+                called,
+                "    runs-on: ubuntu-24.04\n",
+                "    runs-on: macos-15\n",
+                "llama-conformance 1",
+            ),
+            (
+                "a runner the contract cannot read",
+                TEST_WORKFLOW,
+                reach + condition + "    runs-on: ubuntu-24.04\n",
+                reach + condition + "    runs-on: ${{ vars.RUNNER }}\n",
+                "visual-baseline-reach names no runner",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.sources[path].count(original), 1)
+                mutated = {**self.sources, path: self.sources[path].replace(original, replacement)}
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    validate(mutated)
 
     def test_c1_coverage_mutations(self):
         validate = workflow_contract.validate_full_matrix_coverage
@@ -4225,15 +4488,23 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
             ),
             (
                 "full-success without the full-mode test",
-                '          if [ "$FULL_MATRIX" = "true" ]; then\n            verdict=full-success\n',
+                '          if [ "$FULL_MATRIX" = "true" ] && [ "$DESIGN_ON_EVERY_SYSTEM" = "true" ]; '
+                "then\n            verdict=full-success\n",
                 "          if true; then\n            verdict=full-success\n",
+                "must end with the verdict",
+            ),
+            (
+                "full-success without the design suite on every system",
+                '          if [ "$FULL_MATRIX" = "true" ] && [ "$DESIGN_ON_EVERY_SYSTEM" = "true" ]; '
+                "then\n",
+                '          if [ "$FULL_MATRIX" = "true" ]; then\n',
                 "must end with the verdict",
             ),
             (
                 "the verdict written before the status test",
                 '          if [ "$status" -ne 0 ]; then\n            exit 1\n          fi\n'
-                '          if [ "$FULL_MATRIX" = "true" ]; then\n',
-                '          if [ "$FULL_MATRIX" = "true" ]; then\n',
+                '          if [ "$FULL_MATRIX" = "true" ] &&',
+                '          if [ "$FULL_MATRIX" = "true" ] &&',
                 "must end with the verdict",
             ),
             (
@@ -4264,6 +4535,13 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         self.assertEqual(code, 0, output)
         self.assertEqual(written, "verdict=full-success\n")
 
+        # Without the design suite on every system a full matrix is no release evidence (T-559).
+        for chosen in ("false", ""):
+            values = {**gate_values("true"), "DESIGN_ON_EVERY_SYSTEM": chosen}
+            code, output, written = run_gate_script(self.workflow, values)
+            self.assertEqual(code, 0, output)
+            self.assertEqual(written, "verdict=full-matrix-design-on-linux-only\n")
+
         values = gate_values("true", selected={"cross-platform-native": "false"}, results={})
         code, output, written = run_gate_script(self.workflow, values)
         self.assertEqual(code, 1, output)
@@ -4291,6 +4569,15 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         code, output, written = run_gate_script(self.workflow, values)
         self.assertEqual(code, 1, output)
         self.assertEqual(written, "")
+
+    def test_a_manual_run_is_named_after_its_inputs(self):
+        """T-345: the run list is the only place a run's inputs can be read later."""
+        validate = workflow_contract.validate_test_run_name
+        validate(self.sources)
+        self.assert_mutation_fails(
+            validate, "|| 'full matrix, design on Linux only')", "|| 'full matrix')", "its inputs"
+        )
+        self.assert_mutation_fails(validate, "run-name: >-\n", "x-name: >-\n", "its inputs")
 
     def test_c7_no_push_trigger(self):
         self.assert_mutation_fails(
@@ -4611,6 +4898,14 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "full_matrix: true",
             ),
             (
+                "a release without the design suite on every system",
+                w.validate_release_calls_full_matrix,
+                BUILD_WORKFLOW,
+                "      design_on_every_system: true\n",
+                "",
+                "design_on_every_system: true",
+            ),
+            (
                 "tests hang on release-context",
                 w.validate_release_calls_full_matrix,
                 BUILD_WORKFLOW,
@@ -4640,16 +4935,16 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "secrets handed to the tests",
                 w.validate_tests_call_permissions,
                 BUILD_WORKFLOW,
-                "      full_matrix: true\n    permissions:\n",
-                "      full_matrix: true\n    secrets: inherit\n    permissions:\n",
+                "      design_on_every_system: true\n    permissions:\n",
+                "      design_on_every_system: true\n    secrets: inherit\n    permissions:\n",
                 "no secrets",
             ),
             (
                 "tests with write permission",
                 w.validate_tests_call_permissions,
                 BUILD_WORKFLOW,
-                "      full_matrix: true\n    permissions:\n      contents: read\n",
-                "      full_matrix: true\n    permissions:\n      contents: write\n",
+                "      design_on_every_system: true\n    permissions:\n      contents: read\n",
+                "      design_on_every_system: true\n    permissions:\n      contents: write\n",
                 "exactly permissions: contents: read",
             ),
             # C-6
