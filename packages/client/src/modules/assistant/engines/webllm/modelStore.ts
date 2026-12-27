@@ -23,9 +23,9 @@ export type ModelState =
   | { phase: "removing" }
   /**
    * `onDevice`: it was the load of a model that lies there, which may be tried again.
-   * `removal`: it was the removal that failed, not a load.
+   * `failed`: what did, where it was no load: the removal, or the question whether the model is there.
    */
-  | { phase: "error"; message: string; onDevice?: boolean; removal?: boolean };
+  | { phase: "error"; message: string; onDevice?: boolean; failed?: "removal" | "question" };
 
 /** The message of a load given up because it did not answer; the author gets words for it. */
 export const LOAD_SILENT = "the model load did not answer";
@@ -123,13 +123,14 @@ export function createModelStore(
   /** What the cache has just said, while nothing loads or ends. */
   const learn = (cached: boolean) => {
     if (state.phase === "waiting") return;
-    // Why something failed stays said; only whether the model is there may change. A removal that
-    // failed is over once the model is gone all the same.
-    if (state.phase === "error" && (cached || !state.removal))
+    // Why something failed stays said; only whether the model is there may change. A "no" does not
+    // end a failed removal: one missing piece is a "no", and the others may still lie there. A
+    // question that failed is over with the first answer (F-676s5-1, F-676s5-4).
+    if (state.phase === "error" && state.failed !== "question")
       set({
         phase: "error",
         message: state.message,
-        ...(state.removal ? { removal: true } : {}),
+        ...(state.failed ? { failed: state.failed } : {}),
         ...(cached ? { onDevice: true } : {}),
       });
     else set(cached ? { phase: "cached", quiet: quiet() } : { phase: "absent" });
@@ -229,24 +230,26 @@ export function createModelStore(
     return engine;
   };
 
+  const refresh = async () => {
+    if (loading || ending || state.phase === "waiting") return;
+    const asked = moves;
+    try {
+      const cached = await runtime.isCached();
+      if (asked === moves) learn(cached);
+    } catch (error) {
+      // A question that failed takes back nothing the page knows.
+      if (asked === moves && state.phase === "unknown")
+        set({ phase: "error", message: message(error), failed: "question" });
+    }
+  };
+
   return {
     getState: () => state,
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    async refresh() {
-      if (loading || ending || state.phase === "waiting") return;
-      const asked = moves;
-      try {
-        const cached = await runtime.isCached();
-        if (asked === moves) learn(cached);
-      } catch (error) {
-        // A question that failed takes back nothing the page knows.
-        if (asked === moves && state.phase !== "error" && state.phase !== "cached")
-          set({ phase: "error", message: message(error) });
-      }
-    },
+    refresh,
     async download() {
       // "Try again" for a model the page knows to lie there.
       await load(state.phase === "cached" || (state.phase === "error" && !!state.onDevice));
@@ -322,7 +325,7 @@ export function createModelStore(
             new AbortController().signal,
           );
           if (!deleted) {
-            after = { phase: "error", message: REMOVE_SILENT, removal: true };
+            after = { phase: "error", message: REMOVE_SILENT, failed: "removal" };
             // It may still end. Then the model is gone, unless a load or another removal began.
             const given = moves;
             const gone = () => {
@@ -333,13 +336,17 @@ export function createModelStore(
             void deletion.then(gone, () => {});
           }
         } catch (error) {
-          after = { phase: "error", message: message(error), removal: true };
+          after = { phase: "error", message: message(error), failed: "removal" };
         }
         removing = null;
         // A download that waited for this has the phase already.
         if (!loading) set(after);
       });
       set({ phase: "removing" });
+      // What a failed removal has left decides whether the model can still be asked (F-676s5-2).
+      void removing.then(() => {
+        if (state.phase === "error") void refresh();
+      });
       return removing;
     },
   };

@@ -16,6 +16,7 @@ const server: AssistantFacts = {
   serverAi: true,
   modelUnready: false,
   downloading: false,
+  removing: false,
   installing: false,
   operatorInstalls: false,
 };
@@ -29,6 +30,7 @@ const STATES: [string, AssistantFacts, AssistantState][] = [
   ["a browser model on this device", browser, "ready"],
   ["a browser model not loaded", { ...browser, modelUnready: true }, "step"],
   ["a browser model loading", { ...browser, modelUnready: true, downloading: true }, "working"],
+  ["a browser model being removed", { ...browser, modelUnready: true, removing: true }, "removing"],
   ["no local model, installable here", { ...server, status: down }, "step"],
   [
     "no local model, and not said yet who installs",
@@ -105,6 +107,7 @@ const INPUTS: { [Key in keyof AssistantFacts]-?: AssistantFacts[Key][] } = {
   serverAi: bools,
   modelUnready: bools,
   downloading: bools,
+  removing: bools,
   installing: bools,
   operatorInstalls: [null, false, true],
 };
@@ -133,6 +136,7 @@ const RULES: [(f: AssistantFacts) => boolean, AssistantState][] = [
   [(f) => f.unsendable && f.available.includes("server") && !beyondReach(f), "step"],
   [(f) => f.unsendable, "none"],
   [(f) => f.modelUnready && f.downloading, "working"],
+  [(f) => f.modelUnready && f.removing, "removing"],
   [(f) => f.modelUnready, "step"],
   [() => true, "ready"],
 ];
@@ -161,6 +165,7 @@ describe("assistantState over the product of its inputs (F-N23s5-6)", () => {
       ready: { veil: false, send: false },
       checking: { veil: false, send: true },
       working: { veil: true, send: true },
+      removing: { veil: true, send: true },
       step: { veil: true, send: true },
       none: { veil: false, send: true },
     });

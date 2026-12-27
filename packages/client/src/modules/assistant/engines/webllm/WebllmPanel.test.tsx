@@ -86,10 +86,15 @@ describe("WebLLM panel (T-61 part 7)", () => {
   });
 
   it.each([
-    ["a removal", true, "Das Modell ließ sich nicht entfernen: Failed to fetch"],
+    ["a removal", "removal", "Das Modell ließ sich nicht entfernen: Failed to fetch"],
     ["a load", undefined, "Das Modell ließ sich nicht laden: Failed to fetch"],
-  ])("says that %s failed (F-676s4-3)", (_, removal, words) => {
-    renderPanel(storeIn({ phase: "error", message: "Failed to fetch", removal }));
+    [
+      "a question",
+      "question",
+      "Ob das Modell auf diesem Gerät liegt, ließ sich nicht prüfen: Failed to fetch",
+    ],
+  ] as const)("says that %s failed (F-676s4-3, F-676s5-4)", (_, failed, words) => {
+    renderPanel(storeIn({ phase: "error", message: "Failed to fetch", failed }));
     expect(screen.getByText(words)).toBeInTheDocument();
   });
 

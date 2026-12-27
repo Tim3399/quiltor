@@ -95,5 +95,6 @@ export const assistantClientAi = {
   webllmRemoveSilent:
     "Das Modell ließ sich nicht entfernen, weil der Browser damit nicht fertig wurde. Prüfe die Internetverbindung und versuche es noch einmal. Hilft das nicht, starte den Browser neu.",
   webllmRemoveError: "Das Modell ließ sich nicht entfernen: {error}",
+  webllmCheckError: "Ob das Modell auf diesem Gerät liegt, ließ sich nicht prüfen: {error}",
   webllmError: "Das Modell ließ sich nicht laden: {error}",
 };

@@ -53,6 +53,10 @@ export const WEBLLM_SLOT: ClientEngineSlot = {
     subscribe: (listener) => store.subscribe(listener),
     get: () => store.getState().phase === "downloading",
   },
+  removing: {
+    subscribe: (listener) => store.subscribe(listener),
+    get: () => store.getState().phase === "removing",
+  },
   unready: {
     subscribe: (listener) => store.subscribe(listener),
     get: () => lacksModel(store.getState()),
