@@ -2,7 +2,7 @@
   "$comment": "The Content-Security-Policy of every HTML answer and of the script of the browser AI's worker (T-61 part 5, T-287). Read by bootstrap/web.py for the server and by tools/dev/csp.mjs for the design gallery. No wildcards anywhere; operators add connect-src origins through QUILTOR_CSP_CONNECT_EXTRA. No provider origin before T-264, which brings the profiles back with them (T-61 part 8a, D-185).",
   "directives": {
     "default-src": ["'self'"],
-    "script-src": ["'self'", "'wasm-unsafe-eval'"],
+    "script-src": ["'self'"],
     "style-src": ["'self'", "'unsafe-inline'"],
     "img-src": ["'self'", "data:", "blob:"],
     "font-src": ["'self'"],
@@ -13,6 +13,8 @@
     "form-action": ["'self'"],
     "object-src": ["'none'"]
   },
+  "clientAiScriptSrc$comment": "Lets the browser's own AI compile its WebAssembly, in the page and in its worker; sent only where that AI is on (T-277). It allows no eval of text.",
+  "clientAiScriptSrc": ["'wasm-unsafe-eval'"],
   "webllmHosts$comment": "The Hugging Face CDN hosts are regional and change (D-197); *.cdn.hf.co is the only exception to the wildcard ban and the xethub hosts are left out on purpose; model libraries (.wasm) come from raw.githubusercontent.com.",
   "webllmHosts": [
     "https://huggingface.co",
