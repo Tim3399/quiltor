@@ -46,6 +46,8 @@ class _Changes:
         self._found: Counter[str] = Counter()
         self._open: dict[str, tuple[str, str]] = {}
         self._layout_by: set[str] = set()
+        #: No run of the paragraph was met yet: its first one continues the mark before it.
+        self.paragraph_begins = True
 
     def meet(self, aspect: str, kind: str, change: ET.Element, beside: str = "") -> None:
         """`beside` is an aspect whose open piece this change may belong to as well."""
@@ -164,13 +166,14 @@ def _accept_run(run: ET.Element, within: tuple[str, ET.Element] | None, changes:
         if properties is not None:
             properties[:] = [part for part in properties if part.tag not in _FORMER_LOOK]
         return
+    first, changes.paragraph_begins = changes.paragraph_begins, False
     if within is None:
         changes.end("text")
     else:
         changes.meet("text", *within)
     former = _take_former_look(properties) if properties is not None else []
     if former:
-        changes.meet("look", "look", former[0], beside="look of the mark")
+        changes.meet("look", "look", former[0], beside="look of the mark" if first else "")
     else:
         changes.end("look", "look of the mark")
 
@@ -178,6 +181,7 @@ def _accept_run(run: ET.Element, within: tuple[str, ET.Element] | None, changes:
 def _mark_goes(properties: ET.Element | None, changes: _Changes) -> bool:
     """Whether the paragraph mark was deleted or moved away; settles the paragraph's layout."""
 
+    changes.paragraph_begins = True
     if properties is None:
         changes.layout([])
         changes.end("text", "look of the mark")

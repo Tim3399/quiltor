@@ -43,17 +43,16 @@ _FALSE = {"0", "false", "off", "no"}
 
 def parse_docx(file_name: str, payload: bytes) -> ParsedManuscript:
     document, styles, warnings, package_title, notes = _docx_parts(payload)
-    warnings["footnotes_endnotes"] += len(notes)
+    remarks = _remarks(document)
+    _announce_remarks(warnings, notes, remarks, remarks)
     return _parse_document(file_name, document, styles, warnings, package_title)
 
 
 def parse_docx_units(file_name: str, payload: bytes) -> ParsedUnitManuscript:
     document, styles, warnings, package_title, notes = _docx_parts(payload)
-    referenced = _note_references(document)
+    before = _remarks(document)
     tracked_changes = _accept_changes(document)
-    # Word keeps a note whose reference was deleted until the deletion is accepted.
-    gone = referenced - _note_references(document)
-    warnings["footnotes_endnotes"] += sum(note not in gone for note in notes)
+    _announce_remarks(warnings, notes, before, _remarks(document))
     parsed, title = _paragraph_units(file_name, document, styles, warnings, package_title)
     units = tuple(
         ImportUnit(index, text, marks, heading)
@@ -338,7 +337,8 @@ def _package_warnings(names: list[str]) -> Counter:
     warnings["headers_footers"] = sum(
         name.startswith(("word/header", "word/footer")) for name in names
     )
-    warnings["comments"] = sum(name.startswith("word/comments") for name in names)
+    # Which ones, the text says; without a mark in it, that there are any is all there is to say.
+    warnings["comments"] = int(any(name.startswith("word/comments") for name in names))
     return warnings
 
 
@@ -352,12 +352,40 @@ def _real_notes(root: ET.Element, tag: str) -> list[tuple[str, str | None]]:
     ]
 
 
-def _note_references(document: ET.Element) -> set[tuple[str, str | None]]:
+_REMARKS = {
+    f"{W}footnoteReference": "footnote",
+    f"{W}endnoteReference": "endnote",
+    f"{W}commentReference": "comment",
+    # A comment over whole paragraphs starts in w:body, one on a word in its paragraph.
+    f"{W}commentRangeStart": "comment",
+}
+
+
+def _remarks(document: ET.Element) -> set[tuple[str, str | None]]:
+    """The notes and comments the text refers to, each once, by kind and number."""
+
     return {
-        (tag, reference.get(f"{W}id"))
-        for tag in ("footnote", "endnote")
-        for reference in document.iter(f"{W}{tag}Reference")
+        (_REMARKS[element.tag], element.get(f"{W}id"))
+        for element in document.iter()
+        if element.tag in _REMARKS
     }
+
+
+def _announce_remarks(
+    warnings: Counter,
+    notes: list[tuple[str, str | None]],
+    before: set[tuple[str, str | None]],
+    left: set[tuple[str, str | None]],
+) -> None:
+    """Count the notes and comments the author loses, each once. `before` and `left` are the
+    remarks of the text before and after its tracked changes were accepted: Word keeps a note
+    whose reference was deleted until then."""
+
+    gone = before - left
+    comments = {remark for remark in left if remark[0] == "comment"}
+    warnings["footnotes_endnotes"] = len((left - comments) | (set(notes) - gone))
+    if comments or any(kind == "comment" for kind, _ in before):
+        warnings["comments"] = len(comments)
 
 
 # Word's Symbol font places its glyphs at private code points F020-F0FF (ECMA-376
@@ -505,8 +533,6 @@ def _paragraph_units(
         # Moves are the only refused structure here, and Word settles them itself (accept or
         # reject), which the message to the author says (T-413).
         raise TrackedMoveManuscriptContent("The DOCX contains tracked moves.")
-    # A comment over whole paragraphs starts in w:body; it is still a comment the author loses.
-    warnings["comments"] += len(body.findall(f"{W}commentRangeStart"))
     paragraphs = body.findall(f"{W}p")
     if len(paragraphs) > MAX_PARAGRAPHS:
         raise ManuscriptLimitExceeded("The DOCX contains too many paragraphs.")
@@ -554,10 +580,6 @@ def _paragraph(paragraph: ET.Element, styles: _StyleBook, warnings: Counter):
         + paragraph.findall(f".//{W}fldChar")
     )
     warnings["fields"] += len(fields)
-    warnings["comments"] += len(paragraph.findall(f".//{W}commentRangeStart"))
-    warnings["comments"] += len(paragraph.findall(f".//{W}commentReference"))
-    warnings["footnotes_endnotes"] += len(paragraph.findall(f".//{W}footnoteReference"))
-    warnings["footnotes_endnotes"] += len(paragraph.findall(f".//{W}endnoteReference"))
     parts: list[str] = []
     marks: list[dict] = []
     position = 0
