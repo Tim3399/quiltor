@@ -354,12 +354,13 @@ class AnonymousShareTests(LimitedServer):
         self.hold_files()
         port = self.limited(**SMALL)
         httpd = self.limited_server
-        readers = [self.ask(port, "/") for _ in range(16)]
+        # These hold half of the threads before the others ask: of sixteen at once any eight could.
+        holding = [self.ask(port, "/") for _ in range(8)]
         self.eventually(
             lambda: httpd.anonymous_requests._held.get("anonymous") == 8, "not half of them"
         )
         cookie = {"Cookie": f"{SESSION_COOKIE}={self.login('alice')}"}
-        refused = readers[8:]
+        refused = [self.ask(port, "/") for _ in range(8)]
         # The refused ones ask again and again.
         for _ in range(3):
             for reader in refused:
@@ -368,7 +369,7 @@ class AnonymousShareTests(LimitedServer):
             self.assertEqual(self.get(port, "/api/worlds", cookie)[0], 200)
             self.threads_held(8)
             refused = [self.ask(port, "/") for _ in range(8)]
-        self.assertEqual(httpd.anonymous_requests._held.get("anonymous"), 8)
+        self.assertEqual(httpd.anonymous_requests._held.get("anonymous"), len(holding))
 
 
 class SharedThreadsTests(LimitedServer):

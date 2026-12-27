@@ -14,7 +14,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
@@ -174,6 +174,9 @@ class DesktopDefaultTests(_Isolated):
         with (
             patch.object(sys, "stderr", stderr),
             patch.object(desktop_app.directories, "current", return_value=dirs),
+            # The window library is an extra; a system web view is taken as installed.
+            patch.dict(sys.modules, {"webview": ModuleType("webview")}),
+            patch("quiltor.hosts.desktop.web_view.offer_missing_web_view", return_value=False),
             patch("quiltor.hosts.web.server.build_web_application", side_effect=self._Stop),
             contextlib.suppress(self._Stop),
         ):
