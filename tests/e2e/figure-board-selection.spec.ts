@@ -58,4 +58,20 @@ test("The ring stands where the inspector says, after a drag and after a click w
   await card(c.id).click({ position, modifiers });
   await expect.poll(ringed).toEqual([a.id]);
   await shows(a.name);
+
+  // The same with a hand that slips: too far for a click, too little to move a card (F-393s4-1).
+  await card(b.id).click({ position, modifiers });
+  await expect.poll(ringed).toEqual(several(a, b));
+  await shows(b.name);
+  const box = await card(b.id).boundingBox();
+  if (!box) throw new Error("the card is not rendered");
+  await page.keyboard.down(key);
+  await page.mouse.move(box.x + position.x, box.y + position.y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + position.x + 3, box.y + position.y);
+  await expect.poll(ringed).toEqual([a.id]);
+  await page.mouse.up();
+  await page.keyboard.up(key);
+  await expect.poll(ringed).toEqual([a.id]);
+  await shows(a.name);
 });
