@@ -1,4 +1,7 @@
-"""The WebKitGTK renderer prints a page of two sheets into a PDF (T-619).
+"""The WebKitGTK renderer prints a page of two sheets into a PDF of two pages (T-619).
+
+The sheets are as large as the paper, as a book's are, and in A5, whose size is no whole number of
+points: with a paper a trace too small, an empty page follows each sheet.
 
     python tests/desktop/webkitgtk_export.py
 
@@ -30,7 +33,7 @@ PAGE = b"""<!doctype html><meta charset="utf-8"><title>Two sheets</title>
 <style>
 @page { size: 148mm 210mm; margin: 0 }
 body { margin: 0 }
-.pagedjs_page { height: 200mm; break-after: page }
+.pagedjs_page { width: 148mm; height: 210mm; break-after: page }
 .pagedjs_page:last-child { break-after: auto }
 </style>
 <div class="print-document" data-book-ready="true" data-book-width-mm="148"

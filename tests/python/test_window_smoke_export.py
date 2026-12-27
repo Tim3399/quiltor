@@ -156,12 +156,20 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
         for name in PORT:
             with self.subTest(name=name), patch.dict(PORT):
                 del PORT[name]
-                made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3}
+                made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3, "pdfSheets": 3}
                 code, text = self._run("macos", {**made, "saveAfter": 200, "whoamiAfter": 200})
                 self.assertEqual(code, 1, text)
 
+    def test_a_page_more_or_less_than_the_sheets_of_the_book_is_red(self):
+        """T-619: an empty page after every sheet went unseen, as only several were asked for."""
+        kept = {"pdf": 200, "pdfHead": "%PDF-", "saveAfter": 200, "whoamiAfter": 200}
+        for pages, sheets, expected in ((3, 3, 0), (6, 3, 1), (2, 3, 1), (3, None, 1)):
+            with self.subTest(pages=pages, sheets=sheets):
+                code, text = self._run("linux", {**kept, "pdfPages": pages, "pdfSheets": sheets})
+                self.assertEqual(code, expected, text)
+
     def test_a_large_save_accepted_too_late_and_a_step_that_broke_off_are_red(self):
-        made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3}
+        made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3, "pdfSheets": 3}
         healthy = {**made, "saveAfter": 200, "whoamiAfter": 200}
         self.assertEqual(self._run("macos", healthy)[0], 0)
         for wrong in ({"portLargeSeconds": 15.1}, {"broken": {"port": "silent"}}):
@@ -197,7 +205,14 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
         self.assertIn("FAIL  E: saving works long after the PDF", text)
 
     def test_linux_with_a_pdf_checks_the_session_after_it(self):
-        made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3, "saveAfter": 401, "whoamiAfter": 200}
+        made = {
+            "pdf": 200,
+            "pdfHead": "%PDF-",
+            "pdfPages": 3,
+            "pdfSheets": 3,
+            "saveAfter": 401,
+            "whoamiAfter": 200,
+        }
         code, text = self._run("linux", made)
         self.assertEqual(code, 1, text)
         self.assertIn("FAIL  E: saving works long after the PDF", text)

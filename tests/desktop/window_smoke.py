@@ -10,7 +10,7 @@ to get a thread that drives the page, and nothing else.
      the page on 8843 is told its store is kept, the page on the other port that it is not
      (T-476: on every platform, macOS included, where the store outlives the window but the port
      does not)
-  E  a book of two chapters comes out as a PDF of several pages, and 95 s later -- longer than a
+  E  a book of two chapters in A5 comes out as a PDF of several pages, one for each sheet, and 95 s later -- longer than a
      render session lives -- the page still saves
 
   F  after the window lost its session (the cookie is gone and the process no longer knows it),
@@ -545,6 +545,15 @@ def export(page: Page, result: dict[str, Any], watch_seconds: float) -> None:
             start=1,
         )
     ]
+    # A5 is no whole number of points or pixels: a paper a trace too small costs a page per sheet.
+    fixture = ROOT / "contracts/fixtures/application-api/manuscript/wire.v1.json"
+    layout = json.loads(fixture.read_text(encoding="utf-8"))["payload"]["bookLayout"]
+    payload["bookLayout"] = {
+        **layout,
+        "pageFormat": "a5",
+        "pageWidthMm": 148,
+        "pageHeightMm": 210,
+    }
     document["payload"] = payload
 
     def save() -> dict:
@@ -561,6 +570,7 @@ def export(page: Page, result: dict[str, Any], watch_seconds: float) -> None:
     result["pdfBytes"] = answer.get("bytes")
     result["pdfHead"] = answer.get("head")
     result["pdfPages"] = answer.get("pages")
+    result["pdfSheets"] = RUNNING.get("sheets")
     time.sleep(watch_seconds)
     result["saveAfter"] = save().get("status")
     result["whoamiAfter"] = page.status("GET", "/api/whoami")
@@ -589,6 +599,29 @@ def drive(window: Any, step: str, report: Path, watch_seconds: float) -> None:
         watchdog.daemon = True
         watchdog.start()
         window.destroy()
+
+
+def count_the_sheets() -> None:
+    """Note how many sheets the book had when its renderer found it ready. In this process only:
+    the renderers of all three systems ask the page with the same script."""
+    from quiltor.infrastructure.pdf import book_document, hidden_window, wkwebview
+
+    script = (
+        f"(function () {{ var answer = {book_document.RENDER_STATE_JS.strip()};"
+        " if (answer.state === 'ready')"
+        " answer.sheets = document.querySelectorAll('.pagedjs_page').length;"
+        " return answer; })()"
+    )
+
+    def render_state(value: Any) -> str:
+        state = book_document.render_state(value)
+        if state == "ready":
+            RUNNING["sheets"] = int(value.get("sheets"))
+        return state
+
+    for module in (hidden_window, wkwebview):
+        setattr(module, "RENDER_STATE_JS", script)  # noqa: B010 -- a stand-in
+        setattr(module, "render_state", render_state)  # noqa: B010 -- a stand-in
 
 
 def count_what_the_bridge_does(app: Any, folder: Path) -> None:
@@ -649,6 +682,9 @@ def window_main(step: str, report: Path, watch_seconds: float) -> None:
 
         app.owner_url = owner_url
         count_what_the_bridge_does(app, report.parent)
+
+    if step == "export":
+        count_the_sheets()
 
     start = webview.start
 
@@ -878,9 +914,14 @@ def run(watch_seconds: float) -> int:
     )
     summary = (
         f"the PDF answered {exported.get('pdf')}, {exported.get('pdfBytes')} bytes,"
-        f" {exported.get('pdfPages')} pages"
+        f" {exported.get('pdfPages')} pages for {exported.get('pdfSheets')} sheets"
     )
     check(failures, pdf, f"E: the book comes out as a PDF of several pages ({summary})")
+    check(
+        failures,
+        bool(exported.get("pdfPages")) and exported["pdfPages"] == exported.get("pdfSheets"),
+        f"E: with one page for each sheet ({summary})",
+    )
     return 1 if failures else 0
 
 
