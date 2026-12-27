@@ -457,6 +457,20 @@ def _relationship_state_at(
     return state
 
 
+def _picked(source: Mapping[str, Any], *keys: str) -> dict[str, Any]:
+    """What ``source`` holds of ``keys``, in their order."""
+    return {key: source[key] for key in keys if key in source}
+
+
+def _named_patch(arguments: dict[str, Any], canonical: dict[str, Any]) -> dict[str, Any]:
+    """Of the element as it would be, only the fields the caller named."""
+    return {
+        key: value
+        for key, value in _picked(canonical, "label", "sub", "profile").items()
+        if key in arguments
+    }
+
+
 def _proposal(
     arguments: dict[str, Any],
     figures: dict[str, Any],
@@ -464,11 +478,7 @@ def _proposal(
     world_revision: int,
 ) -> dict[str, Any]:
     if kind == "create_element":
-        candidate = {
-            key: arguments[key]
-            for key in ("type", "name", "label", "sub", "profile")
-            if key in arguments
-        }
+        candidate = _picked(arguments, "type", "name", "label", "sub", "profile")
         decision = _checked_decision(
             STORY_WORLD.ensure_element(figures, candidate, world_revision=world_revision)
         )
@@ -476,20 +486,12 @@ def _proposal(
             return _mutation_result(decision)
         canonical = decision["canonical"] or {}
         if decision["outcome"] == "update":
-            patch = {
-                key: canonical[key]
-                for key in ("label", "sub", "profile")
-                if key in arguments and key in canonical
-            }
+            patch = _named_patch(arguments, canonical)
             return _mutation_result(
                 decision,
                 {"kind": "update_element", "elementId": decision["resolvedId"], "patch": patch},
             )
-        element = {
-            key: canonical[key]
-            for key in ("type", "name", "label", "sub", "profile")
-            if key in canonical
-        }
+        element = _picked(canonical, "type", "name", "label", "sub", "profile")
         return _mutation_result(
             decision,
             {
@@ -507,7 +509,7 @@ def _proposal(
         candidate = {
             "name": resolved_id,
             **({"type": existing["type"]} if "type" in existing else {}),
-            **{key: arguments[key] for key in ("label", "sub", "profile") if key in arguments},
+            **_picked(arguments, "label", "sub", "profile"),
         }
         decision = _checked_decision(
             STORY_WORLD.ensure_element(figures, candidate, world_revision=world_revision)
@@ -517,37 +519,28 @@ def _proposal(
         if decision["outcome"] != "update":
             raise ValueError("The resolved element cannot be updated safely.")
         canonical = decision["canonical"] or {}
-        patch = {
-            key: canonical[key]
-            for key in ("label", "sub", "profile")
-            if key in arguments and key in canonical
-        }
+        patch = _named_patch(arguments, canonical)
         return _mutation_result(
             decision,
             {"kind": kind, "elementId": resolved_id, "patch": patch},
         )
 
     if kind == "create_relationship":
-        candidate = {
-            key: arguments[key]
-            for key in (
-                "from",
-                "to",
-                "label",
-                "directed",
-                "lineStyle",
-                "relationshipKind",
-                "color",
-                "style",
-            )
-            if key in arguments
-        }
+        candidate = _picked(
+            arguments,
+            "from",
+            "to",
+            "label",
+            "directed",
+            "lineStyle",
+            "relationshipKind",
+            "color",
+            "style",
+        )
         appearance = normalize_relationship_appearance(candidate, defaults=True)
         if appearance is None:
             raise ValueError("The relationship appearance is invalid.")
-        domain_candidate = {
-            key: candidate[key] for key in ("from", "to", "label", "directed") if key in candidate
-        }
+        domain_candidate = _picked(candidate, "from", "to", "label", "directed")
         domain_candidate["style"] = legacy_domain_style(candidate)
         decision = _checked_decision(
             STORY_WORLD.ensure_relationship(
@@ -559,14 +552,12 @@ def _proposal(
         if decision["outcome"] != "create":
             raise ValueError("The relationship already exists and cannot be updated by this tool.")
         canonical = decision["canonical"] or {}
-        relationship = {
-            key: canonical[key] for key in ("from", "to", "label", "directed") if key in canonical
-        }
+        relationship = _picked(canonical, "from", "to", "label", "directed")
         relationship.update(appearance)
         return _mutation_result(decision, {"kind": kind, "relationship": relationship})
 
     if kind == "create_timeline_moment":
-        candidate = {key: arguments[key] for key in ("title", "date", "note") if key in arguments}
+        candidate = _picked(arguments, "title", "date", "note")
         decision = _checked_decision(
             STORY_WORLD.ensure_timeline_moment(figures, candidate, world_revision=world_revision)
         )
@@ -577,7 +568,7 @@ def _proposal(
                 "The timeline moment already exists and cannot be updated by this tool."
             )
         canonical = decision["canonical"] or {}
-        moment = {key: canonical[key] for key in ("title", "date", "note") if key in canonical}
+        moment = _picked(canonical, "title", "date", "note")
         return _mutation_result(
             decision,
             {
@@ -588,9 +579,7 @@ def _proposal(
         )
 
     if kind == "set_presence":
-        candidate = {
-            key: arguments[key] for key in ("elementId", "placeId", "momentId") if key in arguments
-        }
+        candidate = _picked(arguments, "elementId", "placeId", "momentId")
         decision = _checked_decision(
             STORY_WORLD.ensure_presence(figures, candidate, world_revision=world_revision)
         )
@@ -618,25 +607,20 @@ def _proposal(
         )
         if relationship is None or arguments["momentId"] not in moments:
             raise ValueError("Relationship and moment must already exist by exact ID.")
-        patch = {
-            key: arguments[key]
-            for key in (
-                "label",
-                "active",
-                "directed",
-                "lineStyle",
-                "relationshipKind",
-                "color",
-                "style",
-            )
-            if key in arguments
-        }
+        patch = _picked(
+            arguments,
+            "label",
+            "active",
+            "directed",
+            "lineStyle",
+            "relationshipKind",
+            "color",
+            "style",
+        )
         appearance = normalize_relationship_appearance(patch)
         if appearance is None:
             raise ValueError("The relationship appearance is invalid.")
-        patch = {
-            key: patch[key] for key in ("label", "active", "directed") if key in patch
-        } | appearance
+        patch = _picked(patch, "label", "active", "directed") | appearance
         # Checked against the timeline's moment ids above.
         moment_id = cast(str, arguments["momentId"])
         current = _relationship_state_at(relationship, timeline, moment_id)
