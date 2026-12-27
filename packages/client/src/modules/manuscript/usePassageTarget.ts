@@ -1,6 +1,8 @@
 import { type RefObject, useEffect, useRef, useState } from "react";
 import type { ManuscriptEditorHandle } from "./ManuscriptEditor";
 
+type Range = { from: number; to: number };
+
 /** The most characters of one part (domain/story_world/knowledge.py): longer paragraphs are cut. */
 const PART_LIMIT = 1400;
 
@@ -20,8 +22,9 @@ function paragraphsOf(body: string) {
  *
  * The passage is the text a source carried when it was read: whole paragraphs, trimmed and
  * joined by the server (a paragraph longer than a part arrives in pieces). The place is where
- * the most of them still follow each other, then the longest text. A scene break alone proves
- * nothing, and two places that are equally good are no place.
+ * the most of its text still stands together, then the most paragraphs, then the first such
+ * place (D-819). A scene break alone proves nothing. A leftover of the passage that stands in
+ * several places is no place; the whole passage standing twice is its first one.
  */
 export function passageRange(body: string, passage: string) {
   const cited = paragraphsOf(passage).map((paragraph) => paragraph.text);
@@ -33,7 +36,8 @@ export function passageRange(body: string, passage: string) {
     if (paragraph === wanted) return 0;
     return paragraph.length > PART_LIMIT ? paragraph.indexOf(wanted) : -1;
   };
-  let best = { count: 0, length: 0, from: 0, to: 0, tied: false };
+  // Runs of cited paragraphs that still follow each other, by which of them they are.
+  const runs = new Map<string, { count: number; length: number; places: Range[] }>();
   for (let i = 0; i < cited.length; i++) {
     for (let j = 0; j < chapter.length; j++) {
       const inside = offset(i, j);
@@ -48,13 +52,18 @@ export function passageRange(body: string, passage: string) {
         words ||= /[\p{L}\p{N}]/u.test(text);
       }
       if (!words) continue;
-      if (count > best.count || (count === best.count && length > best.length)) {
-        const from = (chapter[j]?.from ?? 0) + inside;
-        best = { count, length, from, to: from + (cited[i]?.length ?? 0), tied: false };
-      } else if (count === best.count && length === best.length) best.tied = true;
+      const key = `${i}:${count}`;
+      const run = runs.get(key) ?? { count, length, places: [] };
+      const from = (chapter[j]?.from ?? 0) + inside;
+      run.places.push({ from, to: from + (cited[i]?.length ?? 0) });
+      runs.set(key, run);
     }
   }
-  return best.count && !best.tied ? { from: best.from, to: best.to } : null;
+  const found = [...runs.values()]
+    .filter((run) => run.places.length === 1 || run.count === cited.length)
+    .map((run) => ({ ...run, place: run.places[0] as Range }))
+    .sort((a, b) => b.length - a.length || b.count - a.count || a.place.from - b.place.from);
+  return found[0]?.place ?? null;
 }
 
 /**
@@ -104,9 +113,14 @@ export function usePassageTarget({
     if (currentId !== targetId || body === undefined) return;
     const range = passageRange(body, passage);
     setMissingIn(range ? undefined : currentId);
+    // Nothing to jump to: served at once, or leaving within the frame would leave it armed.
+    if (!range) {
+      served.current = request;
+      return;
+    }
     const frame = requestAnimationFrame(() => {
       served.current = request;
-      if (range) editor.current?.reveal(range.from, range.to);
+      editor.current?.reveal(range.from, range.to);
     });
     return () => cancelAnimationFrame(frame);
   }, [passage, targetId, targetRequestId, targetExists, currentId, body, editor]);
