@@ -453,7 +453,7 @@ export function TextWorkspace({
   // The version to go back to once the undo steps are gone.
   const keepBeforeReplace = async (name: string) => {
     await onSave?.();
-    const { created } = await quiltorClient.application.backup.saveSnapshot(name, false);
+    const { created } = await quiltorClient.application.backup.saveSnapshot(name);
     return created;
   };
   const replaceInBook = (
