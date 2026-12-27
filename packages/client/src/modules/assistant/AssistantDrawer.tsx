@@ -145,7 +145,8 @@ export function AssistantDrawer({
 
   const sendDraft = () => {
     const question = draft.trim();
-    if (!question) return;
+    // What cannot be sent now stays in the field.
+    if (!question || sending || serverOffline) return;
     setDraft("");
     void send(undefined, undefined, question);
   };

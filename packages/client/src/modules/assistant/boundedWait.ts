@@ -25,23 +25,22 @@ function race<T>(
       }, limit.ms);
     }
     signal.addEventListener("abort", stop, { once: true });
-    Promise.resolve()
-      .then(work)
-      .then(
-        (answer) => {
-          end();
-          resolve(answer);
-        },
-        (error) => {
-          end();
-          reject(error);
-        },
-      );
+    // The work starts at once, in the caller's own step; one that throws rejects like any other.
+    new Promise<T>((begun) => begun(work())).then(
+      (answer) => {
+        end();
+        resolve(answer);
+      },
+      (error) => {
+        end();
+        reject(error);
+      },
+    );
   });
 }
 
 /**
- * What `work` gives, or `late` once `ms` have passed; rejects on an abort. Work that throws at once
+ * Starts `work` at once and gives what it gives, or `late` once `ms` have passed; rejects on an abort. Work that throws at once
  * rejects at once, and leaves no timer behind.
  */
 export function within<T>(
