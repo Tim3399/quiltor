@@ -79,6 +79,7 @@ function host({
             onDocumentsReplaced={none}
             pendingRename={null}
             onManuscriptReplace={none}
+            onManuscriptUpdate={none}
             onCloseRename={none}
             onShowSetAside={none}
             onOpenChapterTrash={none}

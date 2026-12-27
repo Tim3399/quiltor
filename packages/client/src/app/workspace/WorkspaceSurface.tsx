@@ -82,6 +82,7 @@ export function WorkspaceSurface({
   focus,
   onFocus,
   onSave,
+  onOpenWritingGoals,
   currentChapterId,
   onCurrentChapterId,
   openChapterTrashToken,
@@ -112,6 +113,7 @@ export function WorkspaceSurface({
   focus: boolean;
   onFocus: (focus: boolean) => void;
   onSave: () => Promise<void>;
+  onOpenWritingGoals?: () => void;
   currentChapterId: string;
   onCurrentChapterId: (chapterId: string) => void;
   openChapterTrashToken?: number;
@@ -172,6 +174,7 @@ export function WorkspaceSurface({
         canUndo={manuscriptHistory.canUndo}
         canRedo={manuscriptHistory.canRedo}
         onSave={onSave}
+        onOpenWritingGoals={onOpenWritingGoals}
         viewportMode={layout.mode}
         binderOpen={layout.layout.navigationOpen}
         onBinderOpen={layout.setNavigationOpen}

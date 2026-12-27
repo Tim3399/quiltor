@@ -12,7 +12,12 @@ import { PageState, StatusBarItem } from "../design";
 import { useI18n } from "../i18n";
 import { GettingStartedDialog } from "../modules/getting-started";
 import { loginUrl } from "../modules/identity";
-import { chaptersInBook, type Manuscript, standardPages, wordCount } from "../modules/manuscript";
+import {
+  bookWordCount,
+  chaptersInBook,
+  type Manuscript,
+  standardPages,
+} from "../modules/manuscript";
 import {
   type ElementNoteTarget,
   NoteReferenceProvider,
@@ -867,7 +872,8 @@ export function App() {
   const summary = useMemo(() => {
     if (workspace.workspace === "text") {
       const bookChapters = manuscript ? chaptersInBook(manuscript) : [];
-      const words = bookChapters.reduce((sum, chapter) => sum + wordCount(chapter.body), 0);
+      const words = manuscript ? bookWordCount(manuscript) : 0;
+      const target = manuscript?.writingGoal?.wordTarget;
       return (
         <>
           <StatusBarItem>{t("nChapters", { n: bookChapters.length })}</StatusBarItem>
@@ -876,7 +882,14 @@ export function App() {
               n: standardPages(words, locale),
             })}
           </StatusBarItem>
-          <StatusBarItem>{t("nWordsTotal", { n: words.toLocaleString(locale) })}</StatusBarItem>
+          <StatusBarItem>
+            {target
+              ? t("wordsOfTarget", {
+                  words: words.toLocaleString(locale),
+                  target: target.toLocaleString(locale),
+                })
+              : t("nWordsTotal", { n: words.toLocaleString(locale) })}
+          </StatusBarItem>
         </>
       );
     }
@@ -1163,6 +1176,7 @@ export function App() {
     (command: string) => {
       overlays.close();
       if (workspace.execute(command)) return;
+      if (command === "writing-goals") return overlays.open("goals");
       // The palette ids stay what they were; each now names a way into the versions dialog.
       const versions = versionsOptionsForCommand(command);
       if (versions) overlays.open("versions", versions);
@@ -1358,6 +1372,7 @@ export function App() {
                   focus={workspace.focus}
                   onFocus={workspace.setFocus}
                   onSave={flushAll}
+                  onOpenWritingGoals={() => overlays.open("goals")}
                   currentChapterId={currentChapterId}
                   onCurrentChapterId={setCurrentChapterId}
                   openChapterTrashToken={openChapterTrashToken}
@@ -1474,6 +1489,7 @@ export function App() {
               versionsAvailable={versionsAvailable}
               pendingRename={pendingRename}
               onManuscriptReplace={replaceManuscriptText}
+              onManuscriptUpdate={manuscriptHistory.update}
               onCloseRename={() => setPendingRename(null)}
               onShowSetAside={() => {
                 overlays.close();

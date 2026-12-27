@@ -85,6 +85,7 @@ export function TextWorkspace({
   canUndo = false,
   canRedo = false,
   onSave,
+  onOpenWritingGoals,
   viewportMode = currentViewportMode(),
   binderOpen: controlledBinderOpen,
   onBinderOpen,
@@ -521,6 +522,7 @@ ${markdownBody(current.body, current.marks)}
           timeSystem={figures.timeSystem}
           actions={chapterActions}
           onUpdateCurrent={patchCurrent}
+          onOpenWritingGoals={onOpenWritingGoals}
         />
       }
       writingAid={writingAid}
@@ -553,6 +555,7 @@ ${markdownBody(current.body, current.marks)}
         onPrint={() => void printBook()}
         onPreview={setPrintPreview}
         onInsertSceneBreak={() => writing.insert("\n\n⁂\n\n")}
+        onOpenWritingGoals={onOpenWritingGoals}
       />
       <WorkspaceLayout
         layoutRef={layoutRef}

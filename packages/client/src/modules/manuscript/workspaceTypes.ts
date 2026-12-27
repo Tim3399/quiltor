@@ -53,6 +53,8 @@ export interface TextWorkspaceProps {
   canUndo?: boolean;
   canRedo?: boolean;
   onSave?: () => Promise<void>;
+  /** Opens the goals of the book, a dialog of the application: the palette opens it too. */
+  onOpenWritingGoals?: () => void;
   viewportMode?: ViewportMode;
   binderOpen?: boolean;
   onBinderOpen?: (open: boolean) => void;
