@@ -67,7 +67,7 @@ from quiltor.modules.assistant.extraction_run import (
     start_positions,
     whereabouts,
 )
-from quiltor.modules.assistant.kept_parts import KeptParts, part_key
+from quiltor.modules.assistant.kept_parts import MANUSCRIPT_KINDS, KeptParts, part_key
 from quiltor.modules.assistant.planner import needs_planner
 from quiltor.modules.assistant.planning_context import build_storyboard_knowledge
 from quiltor.modules.assistant.ports import (
@@ -397,7 +397,6 @@ def relevant_ids(
 # the manuscript, and a chapter that would need more than MAX_EXTRACTION_PARTS parts is refused
 # before the first call. 9,000 words take 5 to 10 parts with the example world, about 20 at the
 # minimum share.
-MANUSCRIPT_KINDS = frozenset({"chapter", "chapter-note"})
 MIN_MANUSCRIPT_SHARE = 1024
 MAX_EXTRACTION_PARTS = 24
 _CHAPTER_CHUNK = re.compile(r"^chapter:(?P<chapter>.+):(?P<index>\d+)$")
