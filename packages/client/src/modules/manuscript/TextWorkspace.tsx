@@ -10,6 +10,7 @@ import {
   saveTextFile,
 } from "../../platform";
 import { currentViewportMode, shortcut } from "../../shared";
+import { lookAtToday } from "../../shared/hooks/useToday";
 import { uid } from "../../shared/id";
 import { BookDocument } from "./BookDocument";
 import { BookLayoutInspector } from "./BookLayoutInspector";
@@ -34,19 +35,25 @@ import { ManuscriptExportDialog } from "./ManuscriptExportDialog";
 import { ManuscriptInspector, type ManuscriptInspectorRegister } from "./ManuscriptInspector";
 import { ManuscriptToolbar } from "./ManuscriptToolbar";
 import { markdownBody } from "./marks";
-import type { Chapter, Manuscript, ManuscriptStructure } from "./model";
+import type { Chapter, ManuscriptStructure } from "./model";
 import { PrintPreviewWorkspace } from "./PrintPreviewWorkspace";
+import { ReplaceInBookDialog } from "./ReplaceInBookDialog";
+import { type ChapterReplacement, splitLinkedHits } from "./replace";
+import { SearchReplaceBar } from "./SearchReplaceBar";
 import { SelectionActions } from "./SelectionActions";
 import { TermsSheet } from "./TermsSheet";
 import { moveChapterToTrash, restoreTrashedChapter } from "./trash";
+import { useCaretThroughReplace } from "./useCaretThroughReplace";
 import { useChapterHistory } from "./useChapterHistory";
+import { useManuscriptReplace } from "./useManuscriptReplace";
 import { useManuscriptSearch } from "./useManuscriptSearch";
 import { usePassageTarget } from "./usePassageTarget";
 import { useWorkspaceSizing } from "./useWorkspaceSizing";
 import { useWritingAssistance } from "./useWritingAssistance";
 import { WorkspaceLayout } from "./WorkspaceLayout";
 import { WritingAidInspector } from "./WritingAidInspector";
-import type { TextWorkspaceProps } from "./workspaceTypes";
+import type { ManuscriptUpdate, TextWorkspaceProps } from "./workspaceTypes";
+import { withWordsWritten } from "./writingDays";
 import "./TextWorkspace.css";
 
 /** Whether the chapter already holds everything the patch would set. */
@@ -78,6 +85,9 @@ export function TextWorkspace({
   textSearch,
   passage,
   openChapterTrashToken = 0,
+  onChapterTrashOpened,
+  replaceRequest = 0,
+  onReplaceRequestTaken,
   chapterFilter: controlledChapterFilter,
   onChapterFilter,
   onUndo,
@@ -164,16 +174,18 @@ export function TextWorkspace({
     setSeenTrashToken(openChapterTrashToken);
     if (openChapterTrashToken > 0) setTrashOpen(true);
   }
+  // Given back: a manuscript that is shown again later must not open the trash once more.
+  useEffect(() => {
+    if (openChapterTrashToken) onChapterTrashOpened?.();
+  }, [openChapterTrashToken, onChapterTrashOpened]);
   // The undo notice goes once its chapter has left the trash (restored or emptied elsewhere).
   if (lastDeletedId && !manuscript.trash?.some((entry) => entry.chapter.id === lastDeletedId)) {
     setLastDeletedId("");
   }
   // Every change is made from the state as it is, not as it was rendered: a text typed since
   // the last render must survive a note or a chapter moved in the same moment (T-454).
-  const update = (next: (manuscript: Manuscript) => Manuscript, onlyInEpoch?: number) =>
-    onUpdate
-      ? onUpdate(next, onlyInEpoch === undefined ? undefined : { onlyInEpoch })
-      : onChange(next(manuscript));
+  const update: ManuscriptUpdate = (next, options) =>
+    onUpdate ? onUpdate(next, options) : onChange(next(manuscript));
   const commitStructure = (nextStructure: ManuscriptStructure, added: Chapter[] = []) =>
     update((latest) => {
       const byId = new Map(
@@ -193,20 +205,24 @@ export function TextWorkspace({
   const patchCurrent = (patch: Partial<Chapter>, again = false) => {
     if (!current) return;
     const { id } = current;
+    const day = lookAtToday();
     update(
       (latest) => {
         const chapter = latest.chapters.find((candidate) => candidate.id === id);
         if (!chapter || (again && samePatch(chapter, patch))) return latest;
-        return {
+        const patched = { ...chapter, ...patch };
+        const next = {
           ...latest,
           // As before: in the order of the structure, which names every chapter.
           structure: manuscriptStructure(latest),
           chapters: orderedChapters(latest).map((candidate) =>
-            candidate.id === id ? { ...candidate, ...patch } : candidate,
+            candidate.id === id ? patched : candidate,
           ),
         };
+        // A body comes from the editor only: this is what the author writes.
+        return withWordsWritten(next, chapter, patched, day);
       },
-      again ? epoch : undefined,
+      again ? { onlyInEpoch: epoch } : undefined,
     );
   };
   // While the versions panel is open the editor shows a historical text, so only the writing
@@ -242,7 +258,44 @@ export function TextWorkspace({
     textSearch,
     editor: writing.editor,
     onCurrentId: setCurrentId,
+    epoch,
   });
+  const replacing = useManuscriptReplace({
+    manuscript,
+    nodes: figures.nodes,
+    onUpdate: update,
+    onUndo,
+    onRedo,
+  });
+  useCaretThroughReplace({ editor: writing.editor, current, step: replacing.step });
+  // The bar stands in the editor: not in the print preview, not beside an old version, and not
+  // without a chapter.
+  const canReplace = documentsReady && !preview && !history.open && Boolean(current);
+  const openReplace = () => canReplace && search.openReplace(writing.liveSelection?.text);
+  // A request of the application, taken during render like the trash token, and then given back:
+  // the next mount of the workspace must not take it again.
+  const [seenReplaceRequest, setSeenReplaceRequest] = useState(0);
+  if (seenReplaceRequest !== replaceRequest) {
+    setSeenReplaceRequest(replaceRequest);
+    if (replaceRequest) openReplace();
+  }
+  useEffect(() => {
+    if (replaceRequest) onReplaceRequestTaken?.();
+  }, [replaceRequest, onReplaceRequestTaken]);
+  if (search.replacing && history.open) search.reset();
+  /** The new words, while the dialog with the hits of all chapters is open. */
+  const [bookReplacement, setBookReplacement] = useState<string | null>(null);
+  // After the dialog has given the focus back to its button: the text is what the author wants
+  // to see now.
+  const [bookReplaced, setBookReplaced] = useState(0);
+  const { editor } = writing;
+  useEffect(() => {
+    if (bookReplaced) editor.current?.focus();
+  }, [bookReplaced, editor]);
+  const chapterHits = useMemo(
+    () => splitLinkedHits(search.currentMatches, current?.mentions),
+    [search.currentMatches, current?.mentions],
+  );
   const { passageMissing, dismissPassageMissing } = usePassageTarget({
     passage,
     targetId,
@@ -382,6 +435,67 @@ export function TextWorkspace({
       setPdfState("error");
     }
   };
+
+  const replaceMatches = (matches: typeof search.currentMatches, replacement: string) => {
+    if (!current || !canReplace) return;
+    const { body } = current;
+    const hits = matches.map(({ from, to }) => ({ from, to, text: body.slice(from, to) }));
+    replacing.replace([{ chapterId: current.id, hits }], replacement);
+  };
+  // The version to go back to once the undo steps are gone.
+  const keepBeforeReplace = async (name: string) => {
+    await onSave?.();
+    const { created } = await quiltorClient.application.backup.saveSnapshot(name, false);
+    return created;
+  };
+  const replaceInBook = (
+    places: ChapterReplacement[],
+    replacement: string,
+    heldBefore: boolean,
+  ) => {
+    replacing.replace(places, replacement, heldBefore);
+    search.changeQuery(search.query);
+    setBookReplacement(null);
+    setBookReplaced((count) => count + 1);
+  };
+  // The first press only goes to a hit: the author sees what the next one replaces.
+  const replaceActive = (replacement: string) => {
+    const match = search.activeMatch;
+    if (
+      !match ||
+      match.chapterId !== current?.id ||
+      current.body.slice(match.from, match.to) === replacement
+    )
+      return search.navigate(1);
+    replaceMatches([match], replacement);
+    search.replaced(match, replacement);
+  };
+  const replaceBar = search.replacing ? (
+    <SearchReplaceBar
+      query={search.query}
+      chapterId={current?.id}
+      options={search.options}
+      opened={search.opened}
+      current={search.activeMatch ? search.activeIndex + 1 : 0}
+      total={search.matches.length}
+      activeLinked={Boolean(search.activeMatch && chapterHits.linked.includes(search.activeMatch))}
+      freeCount={chapterHits.free.length}
+      linkedCount={chapterHits.linked.length}
+      outcome={replacing.outcome}
+      onQuery={search.changeQuery}
+      onOptions={search.changeOptions}
+      onNavigate={search.navigate}
+      onReplace={replaceActive}
+      onReplaceAll={(replacement, includeLinked) => {
+        replaceMatches(includeLinked ? search.currentMatches : chapterHits.free, replacement);
+        search.changeQuery(search.query);
+      }}
+      onReplaceInBook={setBookReplacement}
+      onUndo={replacing.undo}
+      onRedo={replacing.redo}
+      onClose={search.close}
+    />
+  ) : undefined;
 
   // Binder and inspector show the same commands; the answer lives in one place.
   const placement = chapterPlacement(structure, current);
@@ -570,6 +684,7 @@ ${markdownBody(current.body, current.marks)}
         onPreview={setPrintPreview}
         onInsertSceneBreak={() => writing.insert("\n\n⁂\n\n")}
         onOpenWritingGoals={onOpenWritingGoals}
+        onOpenReplace={openReplace}
       />
       <WorkspaceLayout
         layoutRef={layoutRef}
@@ -611,6 +726,7 @@ ${markdownBody(current.body, current.marks)}
                       : null
                 }
                 searchQuery={search.query}
+                replaceBar={replaceBar}
                 searchMatches={search.matches}
                 currentSearchMatches={search.currentMatches}
                 activeSearchIndex={search.activeIndex}
@@ -723,6 +839,18 @@ ${markdownBody(current.body, current.marks)}
           availableMomentIds={new Set((figures.timeline ?? []).map((moment) => moment.id))}
           onChange={onChange}
           onClose={() => setTrashOpen(false)}
+        />
+      )}
+      {bookReplacement !== null && (
+        <ReplaceInBookDialog
+          manuscript={manuscript}
+          nodes={figures.nodes}
+          query={search.query}
+          options={search.options}
+          replacement={bookReplacement}
+          onKeep={versionsAvailable ? keepBeforeReplace : undefined}
+          onReplace={(places, heldBefore) => replaceInBook(places, bookReplacement, heldBefore)}
+          onClose={() => setBookReplacement(null)}
         />
       )}
       {exportPreset && (

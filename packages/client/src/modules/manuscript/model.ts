@@ -126,6 +126,8 @@ export type WritingIssue = {
   replacements: string[];
   /** Found by the style run; its marks and its list are not those of the grammar check. */
   style?: boolean;
+  /** The words the issue was found with; the check that asked for it adds them. */
+  words?: string;
 };
 
 /** What the author wants to reach with the whole book (T-204).

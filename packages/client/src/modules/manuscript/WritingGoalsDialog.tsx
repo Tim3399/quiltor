@@ -1,8 +1,11 @@
 import { Dialog } from "../../design";
 import { useI18n } from "../../i18n";
+import { DueDateField } from "./DueDateField";
+import { duePlan } from "./dueDate";
 import type { Manuscript } from "./model";
 import { WordGoal } from "./WordGoal";
-import { bookWordCount, MAX_BOOK_WORDS, withWritingGoal } from "./writingGoals";
+import { wordsWrittenOn } from "./writingDays";
+import { bookWordCount, MAX_BOOK_WORDS, MAX_DAILY_WORDS, withWritingGoal } from "./writingGoals";
 import "./WritingGoalsDialog.css";
 
 /**
@@ -11,10 +14,13 @@ import "./WritingGoalsDialog.css";
  */
 export function WritingGoalsDialog({
   manuscript,
+  today,
   onUpdate,
   onClose,
 }: {
   manuscript: Manuscript;
+  /** The author's calendar day. */
+  today: string;
   onUpdate: (next: (manuscript: Manuscript) => Manuscript) => void;
   onClose: () => void;
 }) {
@@ -30,6 +36,20 @@ export function WritingGoalsDialog({
           max={MAX_BOOK_WORDS}
           words={bookWordCount(manuscript)}
           onChange={(wordTarget) => onUpdate((latest) => withWritingGoal(latest, { wordTarget }))}
+        />
+        <WordGoal
+          label={t("dailyWordGoal")}
+          progressLabel={t("dailyProgress")}
+          target={manuscript.writingGoal?.dailyWords}
+          max={MAX_DAILY_WORDS}
+          words={wordsWrittenOn(manuscript, today)}
+          onChange={(dailyWords) => onUpdate((latest) => withWritingGoal(latest, { dailyWords }))}
+        />
+        <p>{t("dailyWordGoalHelp")}</p>
+        <DueDateField
+          value={manuscript.writingGoal?.dueDate}
+          plan={duePlan(manuscript, today)}
+          onChange={(dueDate) => onUpdate((latest) => withWritingGoal(latest, { dueDate }))}
         />
       </div>
     </Dialog>

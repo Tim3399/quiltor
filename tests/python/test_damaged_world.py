@@ -16,6 +16,7 @@ import shutil
 import sqlite3
 import subprocess
 import tempfile
+import threading
 import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -568,6 +569,41 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
         status, answer = self._upload()
         self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"))
         self.assertEqual(self._stored(), before)
+
+    def test_a_restore_takes_the_label_over_and_asks_without_the_app_lock(self) -> None:
+        # A typed name that reads like a generated one: only the label says who typed it.
+        status, answer, _ = self.server.json(
+            "POST", "/api/backup", {"worldId": self.world, "message": "Cloud sync", "push": True}
+        )
+        self.assertEqual(status, 200, answer)
+        history = Path(self.data.name) / "history" / self.world
+        (history / "labels.jsonl").unlink()
+        (history / "index.jsonl").unlink()
+        free: list[bool] = []
+        asked = remote.label
+
+        def label(*arguments):
+            def look() -> None:
+                lock = self.server.application.lock
+                free.append(lock.acquire(blocking=False))
+                if free[-1]:
+                    lock.release()
+
+            other = threading.Thread(target=look)
+            other.start()
+            other.join()
+            return asked(*arguments)
+
+        with patch.object(remote, "label", label):
+            status, answer, _ = self.server.json(
+                "POST",
+                "/api/backup/restore",
+                {"worldId": self.world, "endpoint": self.endpoint},
+            )
+        self.assertEqual(status, 200, answer)
+        self.assertEqual(free, [True])
+        labels = (history / "labels.jsonl").read_text(encoding="utf-8")
+        self.assertIn(f'"id": "{answer["restored"]}", "kind": "manual"', labels)
 
     def test_a_broken_version_at_the_backup_server_is_a_gateway_failure(self) -> None:
         # The blobs come from the backup server; what fails their check there is its fault,

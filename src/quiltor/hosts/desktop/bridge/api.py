@@ -23,6 +23,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from quiltor.application.capabilities import Feature, FeatureAvailability
+from quiltor.infrastructure.platform.adapters.documents import write_atomically
 
 BRIDGE_VERSION = 1
 INVOKE = "invoke"
@@ -297,7 +298,7 @@ class NativeBridge:
 
         try:
             path = Path(target)
-            path.write_bytes(data)
+            write_atomically(path, data)
         except (OSError, TypeError, ValueError):
             return _failure(request_id, "file.write_failed", retryable=True)
 

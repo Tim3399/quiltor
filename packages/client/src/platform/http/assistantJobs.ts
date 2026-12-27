@@ -13,7 +13,7 @@ import {
 } from "../application";
 import { type AssistantJobWireV1, decodeAssistantJobV1 } from "../contracts/v1/assistant";
 import { abortError, delay } from "./abort";
-import { limitWaiting } from "./askAgain";
+import { limitWaiting } from "../exportClock";
 import { currentUiLocale } from "./locale";
 import {
   applicationCodeForHttpStatus,

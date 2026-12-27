@@ -47,7 +47,11 @@ describe("WebLLM panel (T-61 part 7)", () => {
 
   it.each([
     [{ phase: "absent" }, 1],
-    [{ phase: "cached" }, 0],
+    [{ phase: "cached" }, 1],
+    [{ phase: "ready" }, 0],
+    [{ phase: "removing" }, 0],
+    [{ phase: "error", message: "no GPU" }, 1],
+    [{ phase: "error", message: "no GPU", onDevice: true }, 1],
   ] as const)("asks the cache again on focus from %o (T-288)", (state, times) => {
     const store = storeIn(state);
     const view = renderPanel(store);
@@ -68,6 +72,25 @@ describe("WebLLM panel (T-61 part 7)", () => {
     expect(screen.queryByText(new RegExp(message))).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Modell herunterladen" }));
     expect(store.download).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a removal that runs, politely and without a second button (F-676s4-2)", () => {
+    renderPanel(storeIn({ phase: "removing" }));
+    expect(screen.getByRole("progressbar", { name: "Entferne das Modell …" })).toHaveAttribute(
+      "data-indeterminate",
+      "true",
+    );
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a removal", true, "Das Modell ließ sich nicht entfernen: Failed to fetch"],
+    ["a load", undefined, "Das Modell ließ sich nicht laden: Failed to fetch"],
+  ])("says that %s failed (F-676s4-3)", (_, removal, words) => {
+    renderPanel(storeIn({ phase: "error", message: "Failed to fetch", removal }));
+    expect(screen.getByText(words)).toBeInTheDocument();
   });
 
   it("says that the page ended at work and loads only on a click (T-585)", () => {

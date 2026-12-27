@@ -251,6 +251,7 @@
 .prose-editor .entity-mention-host {
   display: contents;
 }
+/* Search results and replace bar share this; only one of them is there at a time. */
 .text-search-navigation {
   min-width: 0;
   display: flex;

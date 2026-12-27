@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from quiltor.modules.assistant.batch import run_batches
-from quiltor.modules.assistant.completion import complete_request
+from quiltor.modules.assistant.completion import CompletionRequest, complete_request
 from quiltor.modules.assistant.config import RUNTIME_CONFIG
 from quiltor.modules.assistant.extraction_run import ExtractionRun, is_cancelled, is_expected
 from quiltor.modules.assistant.kept_parts import KeptParts
@@ -117,23 +117,25 @@ class AssistantRuntime:
     ) -> dict[str, Any]:
         return complete_request(
             self,
-            question,
+            CompletionRequest(
+                question,
+                history=history,
+                chapter_ids=chapter_ids,
+                run_batches=run_batches,
+                progress_id=progress_id,
+                language=language,
+                mode=mode,
+                storyboards=storyboards,
+                owner_sub=owner_sub,
+                world_id=world_id,
+                world_revision=world_revision,
+                should_stop=should_stop,
+                kept=kept,
+            ),
             manuscript,
             figures,
-            history,
-            chapter_ids,
-            run_batches,
-            progress_id,
-            language,
-            mode,
-            storyboards=storyboards,
-            owner_sub=owner_sub,
-            world_id=world_id,
-            world_revision=world_revision,
-            should_stop=should_stop,
             on_part=on_part,
             run=run,
-            kept=kept,
         )
 
     def _run_batches(

@@ -31,6 +31,7 @@ from quiltor.infrastructure.persistence.sqlite import (
     story_world,
     world_catalog,
     world_purge,
+    writing_days,
 )
 from quiltor.infrastructure.persistence.sqlite import manuscript as manuscript_store
 from quiltor.infrastructure.persistence.sqlite.connection import connection
@@ -489,6 +490,7 @@ class SQLiteWorldRepository:
         request: RestoreRequest | None = None,
         *,
         older_state: bool = True,
+        keep_writing_days: bool = False,
     ) -> None:
         """Make a staged database the one that becomes the world: everything the world must
         say about itself is in it before it is put in place, in the same step (T-436)."""
@@ -504,6 +506,8 @@ class SQLiteWorldRepository:
             # The mark of an interrupted permanent deletion belongs to the file it was in.
             database.execute("DELETE FROM meta WHERE key=?", (PURGE_STARTED_KEY,))
         restore_receipts.carry_receipts(staged, target, request)
+        if keep_writing_days:
+            writing_days.carry_writing_days(staged, target)
 
     def check_restore_target(
         self,

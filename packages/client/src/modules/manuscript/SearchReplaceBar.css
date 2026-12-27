@@ -1,0 +1,41 @@
+.text-search-navigation.text-replace-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  /* Half the screen stays for the text, also above the keyboard of a phone. */
+  max-height: calc(var(--visible-height, 100dvh) * 0.45);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-10);
+}
+
+.text-replace-bar__fields {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-8);
+}
+
+.text-replace-bar .text-replace-bar__field {
+  min-width: 0;
+  margin: 0;
+}
+
+.text-replace-bar__options,
+.text-replace-bar__actions,
+.text-replace-bar__outcome {
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-12);
+}
+
+.text-replace-bar__actions {
+  gap: var(--space-6);
+}
+
+.text-replace-bar p {
+  margin: 0;
+}

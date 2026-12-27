@@ -267,6 +267,28 @@ class SynchronizationUseCases:
         *,
         local_lock: LocalLock | None,
     ) -> dict[str, Any]:
+        context, local, account, _account_id, head, saved, state = self._compared(
+            context, owner_sub, authorization, local_lock
+        )
+        return self._response(context, local, head, saved, state, account)
+
+    def _compared(
+        self,
+        context: WorldBackupContext,
+        owner_sub: str,
+        authorization: BackupAuthorization,
+        local_lock: LocalLock | None,
+    ) -> tuple[
+        WorldBackupContext,
+        str,
+        dict[str, Any],
+        str,
+        dict[str, Any],
+        dict[str, Any] | None,
+        str,
+    ]:
+        """The world beside the server: context, local fingerprint, account, its id, head, what
+        was saved of the last sync, and the state. A conflict keeps the local version first."""
         with self._locked(local_lock):
             context = self._current_context(context, owner_sub)
             local = self.fingerprint(context)
@@ -277,9 +299,7 @@ class SynchronizationUseCases:
             context = current
             local = self.fingerprint(context)
         saved = self._state.load(context.root.name, context.endpoint_url, account_id)
-
         saved = self._acknowledge_pending(context, account_id, head, saved, owner_sub, local_lock)
-
         state = self._classify(local, head, saved)
         if state == "conflict":
             with self._locked(local_lock):
@@ -288,7 +308,7 @@ class SynchronizationUseCases:
                 self._preserve_local_conflict(current)
                 context = current
                 local = self.fingerprint(current)
-        return self._response(context, local, head, saved, state, account)
+        return context, local, account, account_id, head, saved, state
 
     @staticmethod
     def _classify(local: str, head: dict[str, Any], saved: dict[str, Any] | None) -> str:
@@ -380,25 +400,9 @@ class SynchronizationUseCases:
     ) -> dict[str, Any]:
         if action not in {"sync", "keep-local", "use-remote"}:
             raise SyncRequestInvalid(params={"field": "action"})
-        with self._locked(local_lock):
-            context = self._current_context(context, owner_sub)
-            local = self.fingerprint(context)
-        account, account_id, head = self._remote_context(context, authorization, owner_sub)
-        with self._locked(local_lock):
-            current = self._current_context(context, owner_sub)
-            self._same_endpoint(context, current)
-            context = current
-            local = self.fingerprint(context)
-        saved = self._state.load(context.root.name, context.endpoint_url, account_id)
-        saved = self._acknowledge_pending(context, account_id, head, saved, owner_sub, local_lock)
-        state = self._classify(local, head, saved)
-        if state == "conflict":
-            with self._locked(local_lock):
-                current = self._current_context(context, owner_sub)
-                self._same_endpoint(context, current)
-                self._preserve_local_conflict(current)
-                context = current
-                local = self.fingerprint(current)
+        context, local, account, account_id, head, saved, state = self._compared(
+            context, owner_sub, authorization, local_lock
+        )
 
         if action in {"keep-local", "use-remote"}:
             expected_generation = self._resolution_generation(expected_generation)
@@ -551,6 +555,19 @@ class SynchronizationUseCases:
             response["warnings"] = warnings
         return response
 
+    def _head_snapshot(
+        self, context: WorldBackupContext, head: dict[str, Any], authorization: BackupAuthorization
+    ) -> tuple[str, dict[str, Any]]:
+        """The id and the manifest of the snapshot the server's head names."""
+        snapshot_id = head.get("snapshotId")
+        if not isinstance(snapshot_id, str):
+            raise SyncConflict(params={"head": head, "reason": "remote_empty"})
+        snapshots = self._remote.snapshots(context, authorization)
+        entry = next((item for item in snapshots if item.get("id") == snapshot_id), None)
+        if entry is None:
+            raise SyncGatewayFailure("sync.snapshot_unavailable", status=502)
+        return snapshot_id, entry
+
     def _pull(
         self,
         context: WorldBackupContext,
@@ -565,13 +582,7 @@ class SynchronizationUseCases:
         clean: bool = False,
     ) -> dict[str, Any]:
         """`clean`: this device had no change of its own, so nothing older comes back."""
-        snapshot_id = head.get("snapshotId")
-        if not isinstance(snapshot_id, str):
-            raise SyncConflict(params={"head": head, "reason": "remote_empty"})
-        snapshots = self._remote.snapshots(context, authorization)
-        entry = next((item for item in snapshots if item.get("id") == snapshot_id), None)
-        if entry is None:
-            raise SyncGatewayFailure("sync.snapshot_unavailable", status=502)
+        snapshot_id, entry = self._head_snapshot(context, head, authorization)
         _documents, cached_blobs, target_fingerprint = self._validated_remote_documents(
             context, entry, authorization
         )
@@ -745,13 +756,7 @@ class SynchronizationUseCases:
         authorization: BackupAuthorization,
     ) -> dict[str, Any]:
         _account, _account_id, head = self._remote_context(context, authorization, owner_sub)
-        snapshot_id = head.get("snapshotId")
-        if not isinstance(snapshot_id, str):
-            raise SyncConflict(params={"head": head, "reason": "remote_empty"})
-        snapshots = self._remote.snapshots(context, authorization)
-        entry = next((item for item in snapshots if item.get("id") == snapshot_id), None)
-        if entry is None:
-            raise SyncGatewayFailure("sync.snapshot_unavailable", status=502)
+        snapshot_id, entry = self._head_snapshot(context, head, authorization)
         documents, _cached, _target = self._validated_remote_documents(
             context, entry, authorization
         )

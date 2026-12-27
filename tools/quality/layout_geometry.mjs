@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
-import { normalizedPath } from "./lib/source.mjs";
+import { readFileSync } from "node:fs";
+import { relative } from "node:path";
+import { discoverFiles, normalizedPath } from "./lib/source.mjs";
 
 const NEWLINE = String.fromCharCode(10);
 
@@ -42,19 +42,7 @@ export const BREAKPOINT_EXCEPTIONS = Object.freeze({
 const MEANINGFUL_PX = 24;
 
 export function discoverStylesheets(repositoryRoot) {
-  const files = [];
-  const visit = (directory) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = resolve(directory, entry.name);
-      if (entry.isDirectory()) visit(path);
-      else if (entry.isFile() && path.endsWith(".css")) files.push(path);
-    }
-  };
-  for (const root of roots) {
-    const directory = resolve(repositoryRoot, root);
-    if (existsSync(directory)) visit(directory);
-  }
-  return files.sort((left, right) => normalizedPath(left).localeCompare(normalizedPath(right)));
+  return discoverFiles(repositoryRoot, roots, (path) => path.endsWith(".css"));
 }
 
 /** Every `calc(…)` in the source, brackets balanced. */

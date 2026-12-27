@@ -3266,6 +3266,8 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 workflow.read_text(encoding="utf-8").splitlines(), start=1
             ):
                 command = line.strip()
+                if re.fullmatch(r"- \"[^\"]*\"", command):
+                    continue  # An entry of a list, such as the paths that start a workflow.
                 if re.search(r"\.sh(?:\s|\\|$|[\"'])", command) and not command.startswith("#"):
                     with self.subTest(workflow=workflow.name, line=line_number):
                         command = re.sub(r"^(?:- )?run: ", "", command)

@@ -15,6 +15,7 @@ import type {
 import { BOOK_PDF_TIMEOUT_CODE, NetworkFailure, SAVE_TIMEOUT_CODE } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
+import { whileExporting } from "../exportClock";
 import {
   BOOK_PDF_TIMEOUT_MS,
   MANUSCRIPT_SAVE_TIMEOUT_MS,
@@ -1532,6 +1533,57 @@ describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
     expect(question?.signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await outcome;
+  });
+
+  /** An export of this window that lasts until the returned function is called. */
+  function exportBegins() {
+    let end = () => {};
+    const exported = whileExporting(() => new Promise<void>((resolve) => (end = resolve)));
+    return async () => {
+      end();
+      await exported;
+    };
+  }
+
+  const hangs = (init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () =>
+        reject(new DOMException("aborted", "AbortError")),
+      );
+    });
+
+  it("does not give up the question while this window makes a PDF (T-555)", async () => {
+    const { manuscript, fetchMock } = await loadedAtSeven(() => new Promise<Response>(() => {}));
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => hangs(init));
+    const saving = application.manuscript.save(manuscript);
+    const outcome = expect(saving).rejects.toMatchObject({ code: SAVE_TIMEOUT_CODE });
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    const end = exportBegins();
+    await vi.advanceTimersByTimeAsync(SAVE_CLARIFY_TIMEOUT_MS * 2);
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(false);
+    await end();
+    await vi.advanceTimersByTimeAsync(SAVE_CLARIFY_TIMEOUT_MS);
+    await outcome;
+  });
+
+  it("does not give up the question for the world while this window makes a PDF", async () => {
+    const { manuscript, fetchMock } = await loadedAtSeven(() =>
+      response(manuscriptAtRevision(8), 200, { ETag: '"8"' }),
+    );
+    const answered = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url.startsWith("/api/worlds") ? hangs(init) : answered(url, init),
+    );
+    const saving = application.manuscript.save(manuscript);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    const end = exportBegins();
+    await vi.advanceTimersByTimeAsync(SAVE_CLARIFY_TIMEOUT_MS * 2);
+    const world = fetchMock.mock.calls.at(-1);
+    expect(world?.[0]).toBe("/api/worlds");
+    expect(world?.[1]?.signal?.aborted).toBe(false);
+    await end();
+    await vi.advanceTimersByTimeAsync(SAVE_CLARIFY_TIMEOUT_MS);
+    await expect(saving).resolves.toMatchObject({ ok: true, revision: 8 });
   });
 
   it("goes on on the same line when tried again, so a late arrival is no conflict (D-430)", async () => {

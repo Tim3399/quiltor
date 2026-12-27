@@ -37,6 +37,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.status-bar__item[data-essential] {
+  flex: none;
+}
+
 /* A hairline instead of a middle dot: a separator is not content, and a CSS dot is read
    aloud by some screen readers. */
 .status-bar__group > .status-bar__item + .status-bar__item {

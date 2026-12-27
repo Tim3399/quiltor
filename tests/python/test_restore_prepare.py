@@ -7,6 +7,7 @@ import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,13 +15,20 @@ import _isolation  # noqa: F401
 
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.errors import RestoreTargetChanged
+from quiltor.domain.story_world.validation import MAX_WRITING_DAYS
 from quiltor.infrastructure.backup import SnapshotStore
 from quiltor.infrastructure.backup.snapshots import BLOB_STAGING_PREFIX
 from quiltor.infrastructure.persistence import mirror
 from quiltor.infrastructure.persistence.adapters import worlds as adapter
 from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocumentRepository
 from quiltor.infrastructure.persistence.adapters.worlds import SQLiteWorldRepository
-from quiltor.infrastructure.persistence.sqlite import config, revisions, schema
+from quiltor.infrastructure.persistence.sqlite import (
+    config,
+    restore,
+    revisions,
+    schema,
+    writing_days,
+)
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.sqlite.purge_mark import PURGE_STARTED_KEY
 
@@ -197,6 +205,133 @@ class PreparedWorldTests(RestoreCase):
             self.restore(entry)
         self.assertNotIn(self.location.database, migrated)
         self.assertEqual(len(migrated), 1)
+
+
+class WritingDaysTests(RestoreCase):
+    """What was written stays counted, whatever state of the text comes back (T-204)."""
+
+    def write_days(self, text: str, days: dict[str, int] | None) -> None:
+        self.write(text)
+        state = self.documents.load("manuscript", self.location.database)
+        state.pop("writingDays", None)
+        if days is not None:
+            state["writingDays"] = days
+        self.documents.save("manuscript", state, None, self.location.database)
+
+    def days(self) -> dict[str, int] | None:
+        return self.documents.load("manuscript", self.location.database).get("writingDays")
+
+    def bring_back(self, entry: dict, *, keep: bool = True) -> None:
+        before = self.documents.revision_checkpoint(self.location.database)
+        self.history.restore(
+            self.context,
+            entry,
+            prepare=lambda staged: self.worlds.prepare_restore(
+                staged, "alice", before, "r", self.location.database, keep_writing_days=keep
+            ),
+        )
+
+    def test_days_written_after_a_version_stay(self):
+        self.write_days("alt", {"2026-03-01": 100, "2026-03-02": 50})
+        entry = self.version()
+        self.write_days("neu", {"2026-03-01": 100, "2026-03-02": 80, "2026-03-03": 30})
+        self.bring_back(entry)
+        self.assertEqual(self.text(), "alt")
+        self.assertEqual(self.days(), {"2026-03-01": 100, "2026-03-02": 80, "2026-03-03": 30})
+
+    def test_two_versions_one_after_the_other_keep_the_days_of_both(self):
+        self.write_days("erste", {"2026-03-01": 100, "2026-03-02": 10})
+        first = self.version()
+        self.write_days("zweite", {"2026-03-02": 20, "2026-03-03": 30})
+        second = self.version()
+        self.write_days("jetzt", None)
+        self.bring_back(first)
+        self.bring_back(second)
+        self.assertEqual(self.text(), "zweite")
+        # The second of March was written on after the first version.
+        self.assertEqual(self.days(), {"2026-03-01": 100, "2026-03-02": 20, "2026-03-03": 30})
+
+    def test_words_that_come_back_with_the_text_count_again(self):
+        self.write_days("mit 1200 Wörtern von heute", {"2026-03-01": 1200, "2026-03-02": -10})
+        entry = self.version()
+        # Then 5,000 words were deleted by mistake.
+        self.write_days("fast leer", {"2026-03-01": -3800, "2026-03-02": -40})
+        self.bring_back(entry)
+        self.assertEqual(self.days(), {"2026-03-01": 1200, "2026-03-02": -10})
+
+    def test_a_sync_pull_takes_the_days_of_the_cloud(self):
+        self.write_days("Wolke", {"2026-03-01": 5})
+        entry = self.version()
+        self.write_days("hier", {"2026-03-02": 7})
+        self.bring_back(entry, keep=False)
+        self.assertEqual(self.days(), {"2026-03-01": 5})
+
+    def test_without_a_world_the_days_are_those_of_the_version(self):
+        self.write_days("alt", {"2026-03-01": 5})
+        entry = self.version()
+        self.location.database.unlink()
+        self.history.restore(
+            self.context,
+            entry,
+            prepare=lambda staged: self.worlds.prepare_restore(
+                staged, "alice", {}, "r", self.location.database, keep_writing_days=True
+            ),
+        )
+        self.assertEqual(self.days(), {"2026-03-01": 5})
+
+    def test_days_that_cannot_be_read_do_not_hold_up_the_restore(self):
+        self.write_days("alt", {"2026-03-01": 5})
+        entry = self.version()
+        for extra in (
+            "'{'",
+            """'{"writingDays": ["x"]}'""",
+            """'{"writingDays": {"gestern": 5}}'""",
+            "CAST(X'FFFE' AS TEXT)",
+        ):
+            with self.subTest(extra=extra):
+                self.write_days("neu", {"2026-03-02": 7})
+                with connection(self.location.database) as database:
+                    database.execute(f"UPDATE manuscript_settings SET extra_json={extra}")
+                self.bring_back(entry)
+                self.assertEqual(self.text(), "alt")
+                self.assertEqual(self.days(), {"2026-03-01": 5})
+
+    def test_a_locked_world_is_not_taken_for_one_without_days(self):
+        self.write_days("neu", {"2026-03-02": 7})
+        staged = self.root / "staged.sqlite3"
+        schema.initialize(staged)
+        locked = sqlite3.OperationalError("database is locked")
+        locked.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        with (
+            patch.object(writing_days, "connection", side_effect=locked),
+            self.assertRaises(sqlite3.OperationalError),
+        ):
+            writing_days.carry_writing_days(staged, self.location.database)
+
+    def test_more_than_eleven_years_drop_the_oldest(self):
+        first = date(2010, 1, 1)
+        days = {str(first + timedelta(days=step)): 1 for step in range(MAX_WRITING_DAYS)}
+        self.write_days("alt", days)
+        entry = self.version()
+        self.write_days("neu", {"2026-03-01": 9})
+        self.bring_back(entry)
+        kept = self.days() or {}
+        self.assertEqual(len(kept), MAX_WRITING_DAYS)
+        self.assertNotIn("2010-01-01", kept)
+        self.assertEqual((kept["2010-01-02"], kept["2026-03-01"]), (1, 9))
+
+    def test_an_automatic_backup_keeps_them_too(self):
+        self.write_days("alt", {"2026-03-01": 5})
+        restore.backup_if_due(
+            force=True, db_path=self.location.database, backups_dir=self.location.backups
+        )
+        name = restore.list_backups(self.location.backups)[0]["name"]
+        self.write_days("neu", {"2026-03-02": 7})
+        restore.restore_backup(
+            name, db_path=self.location.database, backups_dir=self.location.backups
+        )
+        self.assertEqual(self.text(), "alt")
+        self.assertEqual(self.days(), {"2026-03-01": 5, "2026-03-02": 7})
 
 
 class GuardTests(RestoreCase):

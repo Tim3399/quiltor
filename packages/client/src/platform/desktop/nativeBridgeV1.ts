@@ -1,5 +1,5 @@
-import { isRecord } from "../../shared/isRecord";
 import { randomId } from "../../shared/id";
+import { isRecord } from "../../shared/isRecord";
 
 const NATIVE_BRIDGE_VERSION = 1 as const;
 const FILE_SAVE_OPERATION = "file.save" as const;
@@ -18,7 +18,13 @@ interface FileSavePayload {
   encoding: "base64";
 }
 
-type FileSaveNativeResult = { status: "saved" } | { status: "cancelled" };
+/** What the desktop shell answers: how the operation ended, or why it did not. */
+type StatusResponse<Status extends string> =
+  | { version: typeof NATIVE_BRIDGE_VERSION; id: string; ok: true; result: { status: Status } }
+  | { version: typeof NATIVE_BRIDGE_VERSION; id: string; ok: false; error: NativeBridgeError };
+
+export type FileSaveResponse = StatusResponse<"saved" | "cancelled">;
+export type BrowserOpenResponse = StatusResponse<"opened">;
 
 export interface FileSaveRequest {
   version: typeof NATIVE_BRIDGE_VERSION;
@@ -26,20 +32,6 @@ export interface FileSaveRequest {
   operation: typeof FILE_SAVE_OPERATION;
   payload: FileSavePayload;
 }
-
-export type FileSaveResponse =
-  | {
-      version: typeof NATIVE_BRIDGE_VERSION;
-      id: string;
-      ok: true;
-      result: FileSaveNativeResult;
-    }
-  | {
-      version: typeof NATIVE_BRIDGE_VERSION;
-      id: string;
-      ok: false;
-      error: NativeBridgeError;
-    };
 
 export interface SessionReopenRequest {
   version: typeof NATIVE_BRIDGE_VERSION;
@@ -54,20 +46,6 @@ export interface BrowserOpenRequest {
   operation: typeof BROWSER_OPEN_OPERATION;
   payload: { url: string };
 }
-
-export type BrowserOpenResponse =
-  | {
-      version: typeof NATIVE_BRIDGE_VERSION;
-      id: string;
-      ok: true;
-      result: { status: "opened" };
-    }
-  | {
-      version: typeof NATIVE_BRIDGE_VERSION;
-      id: string;
-      ok: false;
-      error: NativeBridgeError;
-    };
 
 export interface NativeBridgeV1 {
   invoke(request: FileSaveRequest | SessionReopenRequest | BrowserOpenRequest): Promise<unknown>;
@@ -123,41 +101,36 @@ function isNativeBridgeError(value: unknown): value is NativeBridgeError {
   );
 }
 
+function parseStatusResponse<Status extends string>(
+  value: unknown,
+  requestId: string,
+  statuses: readonly Status[],
+): StatusResponse<Status> | null {
+  if (!isRecord(value) || value.version !== NATIVE_BRIDGE_VERSION || value.id !== requestId) {
+    return null;
+  }
+  const answer = { version: NATIVE_BRIDGE_VERSION, id: requestId };
+  if (value.ok === true && hasOnlyKeys(value, ["version", "id", "ok", "result"])) {
+    const { result } = value;
+    if (!isRecord(result) || !hasOnlyKeys(result, ["status"])) return null;
+    const status = statuses.find((known) => known === result.status);
+    return status === undefined ? null : { ...answer, ok: true, result: { status } };
+  }
+  if (value.ok === false && hasOnlyKeys(value, ["version", "id", "ok", "error"])) {
+    return isNativeBridgeError(value.error) ? { ...answer, ok: false, error: value.error } : null;
+  }
+  return null;
+}
+
 export function parseFileSaveResponse(value: unknown, requestId: string): FileSaveResponse | null {
-  if (
-    !isRecord(value) ||
-    value.version !== NATIVE_BRIDGE_VERSION ||
-    value.id !== requestId ||
-    typeof value.ok !== "boolean"
-  ) {
-    return null;
-  }
-  if (value.ok) {
-    const result = value.result;
-    if (
-      !hasOnlyKeys(value, ["version", "id", "ok", "result"]) ||
-      !isRecord(result) ||
-      !hasOnlyKeys(result, ["status"]) ||
-      (result.status !== "saved" && result.status !== "cancelled")
-    ) {
-      return null;
-    }
-    return {
-      version: NATIVE_BRIDGE_VERSION,
-      id: requestId,
-      ok: true,
-      result: { status: result.status },
-    };
-  }
-  if (!hasOnlyKeys(value, ["version", "id", "ok", "error"]) || !isNativeBridgeError(value.error)) {
-    return null;
-  }
-  return {
-    version: NATIVE_BRIDGE_VERSION,
-    id: requestId,
-    ok: false,
-    error: value.error,
-  };
+  return parseStatusResponse(value, requestId, ["saved", "cancelled"]);
+}
+
+export function parseBrowserOpenResponse(
+  value: unknown,
+  requestId: string,
+): BrowserOpenResponse | null {
+  return parseStatusResponse(value, requestId, ["opened"]);
 }
 
 /** The one-time open code of a `session.reopen` answer, or null for anything else. */
@@ -175,39 +148,4 @@ export function parseSessionReopenResponse(value: unknown, requestId: string): s
   }
   const { code } = value.result;
   return typeof code === "string" && code.length > 0 && code.length <= 256 ? code : null;
-}
-
-export function parseBrowserOpenResponse(
-  value: unknown,
-  requestId: string,
-): BrowserOpenResponse | null {
-  if (
-    !isRecord(value) ||
-    value.version !== NATIVE_BRIDGE_VERSION ||
-    value.id !== requestId ||
-    typeof value.ok !== "boolean"
-  ) {
-    return null;
-  }
-  if (value.ok) {
-    const result = value.result;
-    if (
-      !hasOnlyKeys(value, ["version", "id", "ok", "result"]) ||
-      !isRecord(result) ||
-      !hasOnlyKeys(result, ["status"]) ||
-      result.status !== "opened"
-    ) {
-      return null;
-    }
-    return {
-      version: NATIVE_BRIDGE_VERSION,
-      id: requestId,
-      ok: true,
-      result: { status: "opened" },
-    };
-  }
-  if (!hasOnlyKeys(value, ["version", "id", "ok", "error"]) || !isNativeBridgeError(value.error)) {
-    return null;
-  }
-  return { version: NATIVE_BRIDGE_VERSION, id: requestId, ok: false, error: value.error };
 }

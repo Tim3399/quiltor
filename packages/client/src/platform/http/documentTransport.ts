@@ -4,7 +4,7 @@ import type { SaveMark, VersionedDocument, VersionedDocumentGateway } from "../a
 import { ApplicationGatewayError, SAVE_TIMEOUT_CODE } from "../application";
 import { type DecodedDocumentV1, DOCUMENT_MEDIA_TYPE_V1 } from "../contracts/v1/documentEnvelope";
 import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
-import { limitWaiting } from "./askAgain";
+import { limitWaiting } from "../exportClock";
 import { currentMessages } from "./locale";
 import {
   currentWorldSelection,

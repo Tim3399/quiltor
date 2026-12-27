@@ -1,6 +1,6 @@
 import type { VersionsOpenOptions } from "../../modules/history";
 import { noteOwnerFamily } from "../../modules/notes";
-import type { Workspace } from "../../shared";
+import { isReplaceShortcut, type Workspace } from "../../shared";
 import { useWorkspaceKeydown } from "../../shared/hooks/useWorkspaceKeydown";
 
 function isField(target: EventTarget | null): boolean {
@@ -8,13 +8,14 @@ function isField(target: EventTarget | null): boolean {
 }
 
 /**
- * Behind an open modal dialog: not the browser's own save, search or undo either; that one
- * reaches the editor behind the dialog. Undo in a field belongs to the field.
+ * Behind an open modal dialog: not the browser's own save, search, history or undo either; that
+ * one reaches the editor behind the dialog. Undo in a field belongs to the field.
  */
 function keepBrowserKeysBehindDialog(event: KeyboardEvent) {
   const modifier = event.metaKey || event.ctrlKey;
   const ofField = /^z$/i.test(event.key) && isField(event.target);
-  if (modifier && !ofField && /^[sfkz]$/i.test(event.key)) event.preventDefault();
+  if ((modifier && !ofField && /^[sfkz]$/i.test(event.key)) || isReplaceShortcut(event))
+    event.preventDefault();
 }
 
 export function useApplicationShortcuts({
@@ -29,6 +30,7 @@ export function useApplicationShortcuts({
   redoFigures,
   undoStoryboards,
   redoStoryboards,
+  openReplace,
   versionsAvailable = true,
 }: {
   focus: boolean;
@@ -42,6 +44,8 @@ export function useApplicationShortcuts({
   redoFigures: () => void;
   undoStoryboards: () => void;
   redoStoryboards: () => void;
+  /** Search and replace, in the manuscript only; elsewhere the key is the browser's. */
+  openReplace?: () => void;
   /** False while the open world is an example preview: the shortcut opens no versions. */
   versionsAvailable?: boolean;
 }) {
@@ -66,6 +70,10 @@ export function useApplicationShortcuts({
       if (modifier && (event.key.toLowerCase() === "f" || event.key.toLowerCase() === "k")) {
         event.preventDefault();
         openOverlay("palette");
+      }
+      if (workspace === "text" && openReplace && isReplaceShortcut(event)) {
+        event.preventDefault();
+        openReplace();
       }
       const inField = isField(event.target);
       if (modifier && !inField && event.key.toLowerCase() === "z") {

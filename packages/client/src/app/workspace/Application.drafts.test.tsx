@@ -779,7 +779,7 @@ describe("an expired draft (T-528)", () => {
     earlier({ savedAt: old() });
     renderApp();
     await offer();
-    expect(listDrafts(ADA)[0].key in readSeen(ADA)).toBe(true);
+    await waitFor(() => expect(listDrafts(ADA)[0].key in readSeen(ADA)).toBe(true));
     expect(
       screen.getByText("Dieser Entwurf ist abgelaufen. Wenn du ihn schließt, wird er gelöscht."),
     ).toBeVisible();

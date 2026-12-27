@@ -30,7 +30,7 @@ export {
 } from "./profileNormalization";
 export { relativeTime } from "./relativeTime";
 export type { SavePhase } from "./save";
-export { shortcut } from "./shortcut";
+export { isReplaceShortcut, replaceShortcut, shortcut } from "./shortcut";
 export type { Theme, ThemePreference } from "./theme";
 export {
   currentViewportMode,

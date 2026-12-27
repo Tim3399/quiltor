@@ -224,11 +224,15 @@ class TrackedChangesTests(unittest.TestCase):
         self.assert_reads(
             bold("a", look("B")) + paragraph("b") + bold("c", look("B")), ["a", "b", "c"], 4
         )
+        # An earlier mark is continued by the first run of the next paragraph only.
+        in_turn = "".join(run(text, look(author)) for text, author in ("bA", "cB", "dA"))
+        self.assert_reads(bold("a", look("A")) + block(in_turn), ["a", "bcd"], 3)
 
     def test_deleted_paragraph_marks_join_paragraphs(self):
         self.assert_reads(block(run("Der "), mark="del") + block(run("Hafen.")), ["Der Hafen."], 1)
         three = block(run("a"), mark="del") + block(run("b"), mark="del") + block(run("c"))
-        self.assert_reads(three, ["abc"], 1)
+        # The text between the two marks stays, so these are two deletions.
+        self.assert_reads(three, ["abc"], 2)
         # A whole deleted paragraph leaves nothing, not even an empty one.
         whole = (
             paragraph("A") + block(change("del", deleted_run("weg")), mark="del") + paragraph("Z")
@@ -325,6 +329,23 @@ class TrackedChangesTests(unittest.TestCase):
                 parsed = read(block(run("A") + content), extras=parts)
                 counts = [w["count"] for w in parsed.warnings if w["code"] == "footnotes_endnotes"]
                 self.assertEqual(sum(counts), count)
+
+    def test_a_comment_counts_once_and_a_deleted_one_not_at_all(self):
+        parts = {f"word/comments{name}.xml": b"<comments/>" for name in ("", "Extended", "Ids")}
+        start = '<w:commentRangeStart w:id="{0}"/>'
+        end = '<w:commentRangeEnd w:id="{0}"/><w:r><w:commentReference w:id="{0}"/></w:r>'
+        word = start + run("A") + end
+        for name, body, count in (
+            ("one on a word", block(word.format(1)), 1),
+            ("one over two paragraphs", start.format(1) + block(run("A") + end.format(1)), 1),
+            ("two", block(word.format(1) + word.format(2)), 2),
+            ("one of two deleted", block(word.format(1) + change("del", word.format(2))), 1),
+            ("deleted", block(run("A") + change("del", word.format(1))), 0),
+            ("in the part only", block(run("A")), 1),
+        ):
+            with self.subTest(name):
+                counts = [w["count"] for w in read(body, extras=parts).warnings]
+                self.assertEqual(counts, [count] if count else [])
 
     def test_a_table_of_contents_is_refused_as_one_whatever_was_changed_in_it(self):
         for inner in (

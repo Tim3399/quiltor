@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, Literal, cast
+from typing import Any, Literal
 
 from quiltor.domain.canonical_json import canonical_digest
 from quiltor.domain.json_values import (
@@ -411,18 +411,8 @@ def ensure_element(
         # A figure named by one part of its name ("Oda", "Frau Brandt"): that figure when the
         # part is one figure's only, a choice for the author when it is several figures'
         # (T-344, D-243). A new full name stays a new element.
-        raw_nodes: object = context.story_world.get("nodes")
-        nodes = (
-            [
-                cast(Mapping[str, Any], item)
-                for item in cast(list[object], raw_nodes)
-                if isinstance(item, Mapping)
-            ]
-            if isinstance(raw_nodes, list)
-            else []
-        )
         owners = name_part_owners(
-            nodes,
+            object_rows(context.story_world.get("nodes")),
             name,
             entity_type if isinstance(entity_type, str) else None,
         )

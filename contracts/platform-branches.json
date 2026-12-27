@@ -58,7 +58,7 @@
     ]
   },
   "baseline": {
-    "os": 63,
+    "os": 65,
     "cpu-arch": 12,
     "webview-engine": 1,
     "desktop-vs-browser": 7
@@ -111,6 +111,24 @@
       "pattern": "navigator.userAgent",
       "count": 1,
       "reason": "Apple keyboards label shortcuts with symbols, others spell the modifiers out; the browser only tells through navigator.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/shared/shortcut.ts",
+      "symbol": "isReplaceShortcut",
+      "kind": "os",
+      "pattern": "ref:IS_APPLE_OS",
+      "count": 1,
+      "reason": "Command+H hides a program on macOS and Control+H deletes backwards there, so search and replace has a key of its own.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/shared/shortcut.ts",
+      "symbol": "replaceShortcut",
+      "kind": "os",
+      "pattern": "ref:IS_APPLE_OS",
+      "count": 1,
+      "reason": "Names the key of search and replace, which differs on macOS.",
       "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
     },
     {

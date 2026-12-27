@@ -1,4 +1,5 @@
 import type { BackupStatus } from "../../../modules/backup";
+import { isRecord } from "../../../shared/isRecord";
 
 export interface BackupStatusWireV1 {
   ok: true;
@@ -11,7 +12,7 @@ export interface BackupStatusWireV1 {
 }
 
 export function decodeBackupStatusV1(value: unknown): BackupStatus {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+  if (!isRecord(value)) {
     throw new TypeError("Invalid backup status wire value");
   }
   const wire = value as Partial<BackupStatusWireV1>;

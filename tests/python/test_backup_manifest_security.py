@@ -526,8 +526,23 @@ class BackupManifestSecurityTests(unittest.TestCase):
         except OSError:
             self.skipTest("cannot create a symlink on this machine")
         entry = {"id": "0" * 64, "message": "Cloud sync"}
-        self.store.adopt_label(self.context, entry, "manual")
+        logger = Mock()
+        store = SnapshotStore(self.root / "history", structured_logger=logger)
+        store.adopt_label(self.context, entry, "manual")
         self.assertFalse(elsewhere.exists())
+        logger.event.assert_called_once_with(
+            "warning", "backup.label_failed", error_type="BackupContractError"
+        )
+
+    def test_a_folder_in_place_of_the_labels_does_not_fail_a_done_restore(self) -> None:
+        (self.context.root / snapshots.LABELS_NAME).mkdir(parents=True)
+        entry = {"id": "0" * 64, "message": "Cloud sync"}
+        logger = Mock()
+        SnapshotStore(self.root / "history", structured_logger=logger).adopt_label(
+            self.context, entry, "manual"
+        )
+        # A failure of the disk, not a refusal: the class differs by system.
+        self.assertEqual(logger.event.call_args.args, ("warning", "backup.label_failed"))
 
     def test_a_link_met_once_the_folder_is_held_gets_nothing(self) -> None:
         payload = b"a chapter"

@@ -182,6 +182,28 @@ describe("a question the browser does not answer (T-585)", () => {
     stop();
   });
 
+  it("keeps the limit of a newer question when the lost one answers (F-676s3-2)", async () => {
+    vi.useFakeTimers();
+    const stop = watchGpu();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const answers: ((state: GpuState) => void)[] = [];
+    vi.mocked(currentGpuState).mockImplementation(
+      () => new Promise((resolve) => answers.push(resolve)),
+    );
+    gpuOccasion();
+    await vi.advanceTimersByTimeAsync(ASK_LIMIT_MS);
+    gpuOccasion();
+    expect(answers).toHaveLength(2);
+    let seen: boolean | null | undefined;
+    void gpuSeen().then((value) => (seen = value));
+    answers[0]("missing");
+    await vi.advanceTimersByTimeAsync(ASK_LIMIT_MS - 1);
+    expect(seen).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seen).toBe(false);
+    stop();
+  });
+
   it("leaves a GPU that was missing before missing", async () => {
     vi.useFakeTimers();
     const stop = watchGpu();

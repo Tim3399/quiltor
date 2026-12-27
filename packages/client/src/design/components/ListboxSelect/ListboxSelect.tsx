@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { moveFocus } from "../../internal/moveFocus";
 import { Popover } from "../Popover";
 import "./ListboxSelect.css";
 
@@ -82,29 +83,15 @@ export function ListboxSelect<T extends string>({
   };
 
   const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const items = [
-      ...(listRef.current?.querySelectorAll<HTMLElement>('[role="option"]:not(:disabled)') ?? []),
-    ];
-    const index = items.indexOf(document.activeElement as HTMLElement);
-    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && items.length) {
-      event.preventDefault();
-      const offset = event.key === "ArrowDown" ? 1 : -1;
-      items[(index + offset + items.length) % items.length]?.focus();
-    } else if (event.key === "Home" || event.key === "End") {
-      event.preventDefault();
-      items[event.key === "Home" ? 0 : items.length - 1]?.focus();
-    } else if (event.key === "Escape") {
+    if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
-    } else if (event.key.length === 1 && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      const search = event.key.toLocaleLowerCase();
-      const start = Math.max(index + 1, 0);
-      const ordered = [...items.slice(start), ...items.slice(0, start)];
-      ordered
-        .find((item) => item.textContent?.trim().toLocaleLowerCase().startsWith(search))
-        ?.focus();
+      return;
     }
+    moveFocus(event, [
+      ...(listRef.current?.querySelectorAll<HTMLElement>('[role="option"]:not(:disabled)') ?? []),
+    ]);
   };
 
   return (

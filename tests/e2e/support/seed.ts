@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { Manuscript } from "../../../packages/client/src/modules/manuscript";
 import { encodeManuscriptV1 } from "../../../packages/client/src/platform/contracts/v1/manuscript";
+import { encodeStoryWorldV1 } from "../../../packages/client/src/platform/contracts/v1/storyWorld";
 import { createTestWorld, expect, type TestWorld } from "./world-fixture";
 import { ifMatch, revisionFromEtag } from "./etag";
 
@@ -31,10 +32,23 @@ export async function seedManuscriptWorld(
   page: Page,
   title: string,
   manuscript: Manuscript,
-  options: { open?: boolean; timeout?: number } = {},
+  options: {
+    open?: boolean;
+    timeout?: number;
+    /** Elements the text is linked to; a link to an unknown one goes when the world opens. */
+    elements?: Array<{ id: string; name: string }>;
+  } = {},
 ): Promise<TestWorld> {
   // world: this helper is how a spec gets a world with its own chapters.
   const world = await createTestWorld(page, title);
+  const { elements } = options;
+  if (elements)
+    await putVersioned(page, `/api/state?world=${world.id}`, (revision) =>
+      encodeStoryWorldV1(
+        { nodes: elements.map((element) => ({ x: 0, y: 0, ...element })), edges: [] },
+        revision,
+      ),
+    );
   await putVersioned(
     page,
     `/api/manuscript?world=${world.id}`,

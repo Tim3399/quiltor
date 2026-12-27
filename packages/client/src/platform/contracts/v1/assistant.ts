@@ -14,6 +14,7 @@ import type {
   ExtractionMissing,
 } from "../../../modules/assistant";
 import type { ApplicationErrorCategory } from "../../../shared";
+import { isRecord } from "../../../shared/isRecord";
 
 export interface AssistantReplyWireV1 {
   ok: boolean;
@@ -172,8 +173,8 @@ function isResetTime(value: unknown): value is string {
 }
 
 function decodeShare(value: unknown): AssistantUsageShare | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const { percent, resetAt } = value as Record<string, unknown>;
+  if (!isRecord(value)) return null;
+  const { percent, resetAt } = value;
   if (typeof percent !== "number" || !Number.isInteger(percent) || percent < 0 || percent > 100)
     return null;
   return isResetTime(resetAt) ? { percent, resetAt } : null;
@@ -193,9 +194,8 @@ export function isRolesUnknown(value: unknown): boolean {
  * The usage answer, null while it is unknown; throws on anything that is not a v1 answer, so no
  * number is made up.
  */
-export function decodeAssistantUsageV1(value: unknown): AssistantUsage | null {
-  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-    const wire = value as Record<string, unknown>;
+export function decodeAssistantUsageV1(wire: unknown): AssistantUsage | null {
+  if (isRecord(wire)) {
     if (wire.ok === true && isRolesUnknown(wire)) return null;
     if (wire.ok === true && wire.metered === false) return { metered: false };
     if (wire.ok === true && wire.metered === true) {

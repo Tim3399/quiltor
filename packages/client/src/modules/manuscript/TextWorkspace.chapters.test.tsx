@@ -57,9 +57,9 @@ describe("TextWorkspace chapter binder", () => {
       inspectorOpen: true,
     });
     const details = within(within(view.container).getByRole("complementary", { name: "Details" }));
-    fireEvent.change(details.getByRole("spinbutton", { name: "Wortziel des Kapitels" }), {
-      target: { value: "2000" },
-    });
+    const goal = details.getByRole("textbox", { name: "Wortziel des Kapitels" });
+    fireEvent.change(goal, { target: { value: "2.000" } });
+    fireEvent.blur(goal);
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
         chapters: [expect.objectContaining({ id: "c1", wordTarget: 2000 })],
@@ -208,6 +208,7 @@ describe("TextWorkspace chapter binder", () => {
       inspectorOpen: true,
       openChapterTrashToken: 0,
     });
+    const opened = vi.fn();
     view.rerender(
       <TestProviders>
         <TextWorkspace
@@ -220,10 +221,13 @@ describe("TextWorkspace chapter binder", () => {
           binderOpen
           inspectorOpen
           openChapterTrashToken={1}
+          onChapterTrashOpened={opened}
         />
       </TestProviders>,
     );
     expect(await screen.findByRole("dialog", { name: "Papierkorb" })).toBeVisible();
+    // The app takes its request back with this, so a manuscript shown again opens no trash.
+    expect(opened).toHaveBeenCalledOnce();
   });
 
   it.each([

@@ -83,6 +83,7 @@ import { type DraftOffer, type ServerVersions, useDrafts } from "./workspace/use
 import { type HistoryChangeOptions, useHistoryState } from "./workspace/useHistoryState";
 import { useSaveRetry } from "./workspace/useSaveRetry";
 import { isSaveTimeout, useSlowSave } from "./workspace/useSlowSave";
+import { useTodayWords } from "./workspace/useTodayWords";
 import { useWorkspaceController } from "./workspace/useWorkspaceController";
 import { WorkspaceSurface } from "./workspace/WorkspaceSurface";
 import { linkedDocuments } from "./world/linkedDocuments";
@@ -160,7 +161,12 @@ export function App() {
   const [currentChapterId, setCurrentChapterId] = useState("");
   const [recoveryFamily, setRecoveryFamily] = useState<DocumentFamily | null>(null);
   const [chapterFilter, setChapterFilter] = useState<"all" | "in-book" | "set-aside">("all");
+  // Asked for by the palette or the shortcut; both are 0 again once the manuscript has taken it.
   const [openChapterTrashToken, setOpenChapterTrashToken] = useState(0);
+  const chapterTrashOpened = useCallback(() => setOpenChapterTrashToken(0), []);
+  const [replaceRequest, setReplaceRequest] = useState(0);
+  const openReplace = useCallback(() => setReplaceRequest((request) => request + 1), []);
+  const replaceRequestTaken = useCallback(() => setReplaceRequest(0), []);
   const [projectExportOpen, setProjectExportOpen] = useState(false);
   const [gettingStartedOpen, setGettingStartedOpen] = useState(false);
   const [mirrorWarnings, setMirrorWarnings] = useState<Record<DocumentFamily, boolean>>({
@@ -869,13 +875,28 @@ export function App() {
   }
   // What is open belongs in the status line. The numbers are here anyway; every workspace
   // counts the thing it can give an account of.
+  const { today, ...todayWords } = useTodayWords(manuscript, session.world?.id);
+  const { target: dailyTarget, words: wordsToday, shown: showsToday } = todayWords;
   const summary = useMemo(() => {
     if (workspace.workspace === "text") {
       const bookChapters = manuscript ? chaptersInBook(manuscript) : [];
       const words = manuscript ? bookWordCount(manuscript) : 0;
       const target = manuscript?.writingGoal?.wordTarget;
+      const todayEntry = showsToday && (
+        <StatusBarItem essential={dailyTarget !== undefined}>
+          {dailyTarget === undefined
+            ? t(wordsToday === 1 ? "todayWordsOne" : "todayWords", {
+                words: wordsToday.toLocaleString(locale),
+              })
+            : t(dailyTarget === 1 ? "todayWordsOfOne" : "todayWordsOfTarget", {
+                words: wordsToday.toLocaleString(locale),
+                target: dailyTarget.toLocaleString(locale),
+              })}
+        </StatusBarItem>
+      );
       return (
         <>
+          {dailyTarget !== undefined && todayEntry}
           <StatusBarItem>{t("nChapters", { n: bookChapters.length })}</StatusBarItem>
           <StatusBarItem>
             {t("nStandardPages", {
@@ -890,6 +911,8 @@ export function App() {
                 })
               : t("nWordsTotal", { n: words.toLocaleString(locale) })}
           </StatusBarItem>
+          {/* Without a goal it stands last, so nothing moves when it appears. */}
+          {dailyTarget === undefined && todayEntry}
         </>
       );
     }
@@ -908,7 +931,17 @@ export function App() {
         <StatusBarItem>{t("nRelationships", { n: figures?.edges.length ?? 0 })}</StatusBarItem>
       </>
     );
-  }, [workspace.workspace, manuscript, figures, storyboards, t, locale]);
+  }, [
+    workspace.workspace,
+    manuscript,
+    figures,
+    storyboards,
+    dailyTarget,
+    wordsToday,
+    showsToday,
+    t,
+    locale,
+  ]);
   const flushAll = useCallback(async () => {
     do {
       await Promise.all([manuscriptSave.flush(), figureSave.flush(), storyboardSave.flush()]);
@@ -1177,11 +1210,23 @@ export function App() {
       overlays.close();
       if (workspace.execute(command)) return;
       if (command === "writing-goals") return overlays.open("goals");
+      if (command === "replace") {
+        // Not when it is open already: that would leave the focus mode.
+        if (workspace.workspace !== "text") workspace.selectWorkspace("text");
+        return openReplace();
+      }
       // The palette ids stay what they were; each now names a way into the versions dialog.
       const versions = versionsOptionsForCommand(command);
       if (versions) overlays.open("versions", versions);
     },
-    [overlays.close, overlays.open, workspace.execute],
+    [
+      openReplace,
+      overlays.close,
+      overlays.open,
+      workspace.execute,
+      workspace.selectWorkspace,
+      workspace.workspace,
+    ],
   );
 
   // A preview is neither synced nor versioned (§11.4.3): menu, palette and shortcut all follow this.
@@ -1201,6 +1246,7 @@ export function App() {
     redoFigures: figureHistory.redo,
     undoStoryboards: storyboardHistory.undo,
     redoStoryboards: storyboardHistory.redo,
+    openReplace,
     versionsAvailable,
   });
 
@@ -1376,6 +1422,9 @@ export function App() {
                   currentChapterId={currentChapterId}
                   onCurrentChapterId={setCurrentChapterId}
                   openChapterTrashToken={openChapterTrashToken}
+                  onChapterTrashOpened={chapterTrashOpened}
+                  replaceRequest={replaceRequest}
+                  onReplaceRequestTaken={replaceRequestTaken}
                   chapterFilter={chapterFilter}
                   onChapterFilter={setChapterFilter}
                   versionsAvailable={versionsAvailable}
@@ -1490,6 +1539,7 @@ export function App() {
               pendingRename={pendingRename}
               onManuscriptReplace={replaceManuscriptText}
               onManuscriptUpdate={manuscriptHistory.update}
+              today={today}
               onCloseRename={() => setPendingRename(null)}
               onShowSetAside={() => {
                 overlays.close();
