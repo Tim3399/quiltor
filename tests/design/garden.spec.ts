@@ -11,6 +11,7 @@ async function openScene(page: Page, theme: (typeof themes)[number], days?: numb
 
 for (const theme of themes) {
   test(`the garden is readable and nothing is wider than 320 px, ${theme}`, async ({ page }) => {
+    test.slow(); // axe over a whole scene ran into the 45 s on two CPUs
     // Ten days hold every part of the garden; the whole scene takes axe half a minute.
     await openScene(page, theme, 10);
     const { violations } = await new AxeBuilder({ page })
