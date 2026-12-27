@@ -1,4 +1,4 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, fireEvent, renderHook } from "@testing-library/react";
 import { type Edge, type ReactFlowInstance, ReactFlowProvider } from "@xyflow/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -107,5 +107,105 @@ describe("useFigureCanvas", () => {
     expect(result.current.zoomTier).toBe(tier);
     act(() => result.current.onMove({ x: 0, y: 0, zoom }));
     expect(result.current.zoomTier).toBe(tier);
+  });
+
+  describe("a card moved with the arrow keys (T-698)", () => {
+    const moves = (id: string, x: number, y: number, dragging = false) => ({
+      id,
+      type: "position" as const,
+      position: { x, y },
+      dragging,
+    });
+    const places = (next: FigureState) => next.nodes.map(({ id, x, y }) => [id, x, y]);
+
+    it("is one change once the key is let go, however long it was held", () => {
+      const onChange = vi.fn();
+      const { result } = setup(onChange);
+      act(() => {
+        for (const x of [16, 32, 48]) {
+          fireEvent.keyDown(window, { key: "ArrowRight" });
+          result.current.onNodesChange([moves("a", x, 0)]);
+        }
+      });
+      expect(onChange).not.toHaveBeenCalled();
+      act(() => void fireEvent.keyUp(window, { key: "ArrowRight" }));
+      expect(onChange).toHaveBeenCalledOnce();
+      expect(places(onChange.mock.calls[0][0])).toEqual([
+        ["a", 48, 0],
+        ["b", 100, 0],
+      ]);
+    });
+
+    it("takes every selected card along, and waits for the last of two keys", () => {
+      const onChange = vi.fn();
+      const { result } = setup(onChange);
+      act(() => {
+        fireEvent.keyDown(window, { key: "ArrowRight" });
+        result.current.onNodesChange([moves("a", 16, 0), moves("b", 116, 0)]);
+        fireEvent.keyDown(window, { key: "ArrowDown" });
+        fireEvent.keyUp(window, { key: "ArrowRight" });
+        result.current.onNodesChange([moves("a", 16, 16), moves("b", 116, 16)]);
+      });
+      expect(onChange).not.toHaveBeenCalled();
+      act(() => void fireEvent.keyUp(window, { key: "ArrowDown" }));
+      expect(onChange).toHaveBeenCalledOnce();
+      expect(places(onChange.mock.calls[0][0])).toEqual([
+        ["a", 16, 16],
+        ["b", 116, 16],
+      ]);
+    });
+
+    it.each([
+      ["the window loses the focus", () => fireEvent.blur(window)],
+      [
+        "Command is let go, which swallows the arrow's own end",
+        () => fireEvent.keyUp(window, { key: "Meta" }),
+      ],
+    ])("is committed when %s", (_name, end) => {
+      const onChange = vi.fn();
+      const { result } = setup(onChange);
+      act(() => {
+        fireEvent.keyDown(window, { key: "ArrowUp" });
+        result.current.onNodesChange([moves("a", 0, -16)]);
+        end();
+      });
+      expect(onChange).toHaveBeenCalledOnce();
+    });
+
+    it("is committed when the board is left with the key held", () => {
+      const onChange = vi.fn();
+      const { result, unmount } = setup(onChange);
+      act(() => {
+        fireEvent.keyDown(window, { key: "ArrowUp" });
+        result.current.onNodesChange([moves("a", 0, -16)]);
+      });
+      unmount();
+      expect(onChange).toHaveBeenCalledOnce();
+    });
+
+    it("leaves the end of a drag as it was, for every card of the selection", () => {
+      const onChange = vi.fn();
+      const { result } = setup(onChange);
+      act(() => {
+        result.current.onNodesChange([moves("a", 10, 20), moves("b", 110, 20)]);
+        result.current.onNodeDragStop(dragEnd("a", 10, 20));
+      });
+      expect(onChange).toHaveBeenCalledOnce();
+      expect(places(onChange.mock.calls[0][0])).toEqual([
+        ["a", 10, 20],
+        ["b", 110, 20],
+      ]);
+    });
+
+    it("changes nothing where no card moved", () => {
+      const onChange = vi.fn();
+      const { result } = setup(onChange);
+      act(() => {
+        fireEvent.keyDown(window, { key: "ArrowRight" });
+        fireEvent.keyUp(window, { key: "ArrowRight" });
+        result.current.onNodesChange([moves("a", 16, 0, true)]);
+      });
+      expect(onChange).not.toHaveBeenCalled();
+    });
   });
 });
