@@ -202,7 +202,7 @@ class HeaderDeadlineTests(LimitedServer):
 class WaitingConnectionTests(LimitedServer):
     # The server for many accounts runs on Linux; on Windows it serves the machine's own user.
     @unittest.skipIf(
-        sys.platform == "win32", "a socket shut down here does not wake its own wait on Windows"
+        os.name == "nt", "a socket shut down here does not wake its own wait on Windows"
     )
     def test_connections_without_a_request_keep_nobody_out(self) -> None:
         for opened in (b"", b"GET /api/version HTTP/1.1\r\nX-Slow: 1\r\n"):
