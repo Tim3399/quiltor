@@ -4771,10 +4771,10 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         for name, original, replacement, count in (
             (
                 "a test step only on push",
-                "      - name: Backend suite\n        run: python -m unittest discover -s "
-                "tests/python -t tests/python -v\n",
+                "      - name: Backend suite\n"
+                "        run: python tools/dev/backend-tests.py --workers 0 -v\n",
                 "      - name: Backend suite\n        if: github.event_name == 'push'\n"
-                "        run: python -m unittest discover -s tests/python -t tests/python -v\n",
+                "        run: python tools/dev/backend-tests.py --workers 0 -v\n",
                 1,
             ),
             (

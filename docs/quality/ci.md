@@ -411,6 +411,14 @@ test.yml:
   macOS runner test.yml asks for, matrices and called workflows included, except the smoke job
   full mode skips, and fails above five (`MACOS_CONCURRENT_LIMIT`).
   Release Build's `macos-direct` needs the tests, so it never overlaps.
+- **The backend suite runs one process per test module** (T-252), on all three systems, through
+  `python tools/dev/backend-tests.py --workers 0`; 0 is one process per processor. The runner
+  compares what it ran with what discovery finds, so a module that fails, does not load or holds
+  no test is red. `tests/python/durations.json` puts the long modules first; a module without an
+  entry counts with the average time per test, and `--write-durations` records a run. Modules
+  that need the machine to themselves stand in `ALONE` in the runner and run last, one at a time.
+  The fallback is the serial command, which finds the same tests:
+  `python -m unittest discover -s tests/python -t tests/python`.
 - **The desktop window runs inside Core** (T-458), ahead of the backend suite since T-277, so that a
   red window shows after minutes. It hides nothing: the steps after it run all the same. Core
   installs the release's locked desktop packages into an environment of their own, beside the

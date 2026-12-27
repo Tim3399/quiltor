@@ -208,8 +208,9 @@ jobs:
             echo "mounted=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # One process per module (T-252). The serial line docs/quality/ci.md names finds the same.
       - name: Backend suite
-        run: python -m unittest discover -s tests/python -t tests/python -v
+        run: python tools/dev/backend-tests.py --workers 0 -v
 
       # A skipped test is no evidence (T-479): the module runs once more on its own. With the
       # disk mounted a skip can only mean that broke, so it fails the step (D-525); without it,
@@ -870,7 +871,7 @@ jobs:
       # really differ -- and this application writes files. A red window must not hide it.
       - name: Backend suite
         if: ${{ !cancelled() }}
-        run: python -m unittest discover -s tests/python -t tests/python
+        run: python tools/dev/backend-tests.py --workers 0
 
       # The MLX repair of a package without RECORD (T-527) against the pip the MLX lock pins,
       # fetched from PyPI with its hash. Only on macOS, where MLX runs; the test fails, never

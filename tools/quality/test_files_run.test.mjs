@@ -68,7 +68,7 @@ test("every test file of the repository is run by a command", () => {
   );
   assert.match(
     read(".github/workflows/test.yml"),
-    /run: python -m unittest discover -s tests\/python -t tests\/python -v\n/,
+    /run: python tools\/dev\/backend-tests\.py --workers 0 -v\n/,
   );
   const suites = files
     .filter((file) => /(?:^|\/)playwright[^/]*\.config\.ts$/.test(file))
