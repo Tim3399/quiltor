@@ -201,6 +201,44 @@ for (const [dialog, keys, opened] of [
       .toBe(BODY.replace("Herr Lau", "Frau Lau"));
   });
 
+test("A click into the text while the palette loads goes on with writing", async ({ page }) => {
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  let came = false;
+  await page.route(/\/assets\/SearchDialog-[^/]*\.js/, async (route) => {
+    await held;
+    await route.continue();
+    came = true;
+  });
+  await seedManuscriptWorld(page, "Ersetzen", BOOK);
+  await text(page).click();
+  const waiting = page.getByRole("dialog", { name: "Lade …" });
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(waiting).toBeFocused();
+  // Escape closes only the waiting, and the text has the focus again.
+  await page.keyboard.press("Escape");
+  await expect(waiting).toHaveCount(0);
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+k");
+  await expect(waiting).toBeFocused();
+  await text(page).click();
+  await expect(waiting).toHaveCount(0);
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+Home");
+  await page.keyboard.type("Oh ");
+  await expect(text(page)).toContainText(`Oh ${BODY}`);
+  arrive();
+  await expect.poll(() => came).toBe(true);
+  await page.keyboard.type("ja ");
+  await expect(text(page)).toContainText(`Oh ja ${BODY}`);
+  await expect(page.getByLabel("Suchbegriff")).toHaveCount(0);
+  await expect(text(page)).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(text(page)).not.toContainText("ja");
+});
+
 for (const [language, label] of [
   ["de", "Suchen und ersetzen"],
   ["en", "Search and replace"],

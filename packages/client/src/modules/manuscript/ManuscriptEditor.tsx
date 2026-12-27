@@ -633,7 +633,7 @@ export function ManuscriptEditor({
     content.focus = (options) => {
       const already = instance.root.activeElement === content;
       focusContent(options);
-      if (already) return;
+      if (already || instance.root.activeElement !== content) return;
       const native = nativeSelection(instance);
       if (native?.anchor === 0 && native.head === 0) instance.focus();
     };
