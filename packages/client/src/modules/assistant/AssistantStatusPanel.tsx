@@ -45,6 +45,8 @@ export function AssistantStatusPanel({
   const own = useEngineChoice(status?.premium !== false);
   const choice = shared ?? own;
   const onServer = choice.engine === "server";
+  // The browser is still being asked for its graphics chip: say so beside the locked field.
+  const checking = choice.unsendable && !choice.browserUnsupported;
   const EnginePanel = choice.slot?.Panel;
   const engineLabels = useEngineLabels();
   // Without the premium role the server AI stays in the switch, greyed out, and a note says
@@ -89,7 +91,7 @@ export function AssistantStatusPanel({
       {/* Only a real choice is shown: with the server alone nothing changes for the user.
           Before the capabilities arrive no other engine is offered, so no switch can name the
           server engine too early (D-T-275-F3). */}
-      {(options.length > 1 || serverLocked || choice.browserUnsupported) && (
+      {(options.length > 1 || serverLocked || choice.browserUnsupported || checking) && (
         <div className="assistant-engine">
           {(options.length > 1 || serverLocked) && (
             <SegmentedControl
@@ -101,6 +103,9 @@ export function AssistantStatusPanel({
               options={options}
               onChange={choice.choose}
             />
+          )}
+          {checking && (
+            <small className="assistant-engine-note">{t("assistantEngineChecking")}</small>
           )}
           {choice.browserUnsupported && (
             <small id={browserNote} className="assistant-engine-note">
@@ -154,11 +159,16 @@ export function AssistantStatusPanel({
       {/* Without the premium role nothing here can help: no model to reach, nothing to install
           (the install would answer 403). Only `false` counts -- older servers send no field. */}
       {/* The note at the switch already says it when the switch shows the server greyed out. */}
-      {onServer && status && !serverAi && !serverLocked && (
-        <Alert className="assistant-offline" tone="info" icon={<Bot />}>
-          <p>{t("errorAssistantPremiumRequired")}</p>
-        </Alert>
-      )}
+      {/* With nothing else to switch to and no note of its own, the greyed-out switch alone
+          would leave the reason in a tooltip (F-N23s1-4). */}
+      {onServer &&
+        status &&
+        !serverAi &&
+        (!serverLocked || (!choice.available.length && !choice.browserUnsupported)) && (
+          <Alert className="assistant-offline" tone="info" icon={<Bot />}>
+            <p>{t("errorAssistantPremiumRequired")}</p>
+          </Alert>
+        )}
       {onServer && status && serverAi && !status.available && (
         <Alert
           className="assistant-offline"
