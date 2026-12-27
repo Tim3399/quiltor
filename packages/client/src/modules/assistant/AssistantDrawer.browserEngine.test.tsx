@@ -10,7 +10,7 @@ import type { AssistantReply } from "./model";
 
 // The product's hosted server offers the in-browser engine alone; this browser has no WebGPU
 // unless a test says so (the probe is read once per render).
-const gpu = vi.hoisted(() => ({ present: false }));
+const gpu = vi.hoisted(() => ({ present: false, held: null as Promise<void> | null }));
 const model = vi.hoisted(() => ({
   missing: false,
   downloading: false,
@@ -44,7 +44,10 @@ vi.mock("./engines/registry", () => ({
 }));
 vi.mock("./engines/webllm/webgpu", async (original) => ({
   ...(await original<typeof import("./engines/webllm/webgpu")>()),
-  currentGpuState: async () => (gpu.present ? "ready" : "missing"),
+  currentGpuState: async () => {
+    await gpu.held;
+    return gpu.present ? "ready" : "missing";
+  },
 }));
 vi.mock("./engines/webllm/gpuPage", async (original) => {
   const page = await original<typeof import("./engines/webllm/gpuPage")>();
@@ -54,6 +57,8 @@ afterEach(() => {
   forgetGpuPage();
   model.missing = false;
   model.downloading = false;
+  gpu.held = null;
+  vi.unstubAllGlobals();
 });
 
 const COMPOSER = "Figur anlegen, Beziehung ändern, Timeline prüfen …";
@@ -274,20 +279,32 @@ describe("opening the assistant asks whether a missing GPU is back (T-448)", () 
 
 // T-288: without anything that could answer, only the next step is there to use.
 describe("assistant without a usable model", () => {
+  // Dimmed, and every control in it disabled by its fieldset; nothing is inert (D-830).
   const veiled = () =>
-    [".assistant-world-update", ".assistant-messages", ".assistant-drawer footer"].map((selector) =>
-      document.querySelector(selector)?.hasAttribute("inert"),
+    [".assistant-world-update", ".assistant-messages", ".assistant-drawer footer"].map(
+      (selector) => {
+        const area = document.querySelector(selector);
+        expect(area?.closest("[inert]")).toBeNull();
+        return area?.classList.contains("material-veiled");
+      },
     );
+  const controls = () => [
+    screen.getByRole("button", { name: "Welt aktualisieren" }),
+    screen.getByRole("combobox"),
+    screen.getByRole("button", { name: /^Kontext:/ }),
+    screen.getByPlaceholderText(COMPOSER),
+  ];
   const nextStep = () => screen.findByRole("group", { name: "Nächster Schritt" });
 
   it("veils the conversation while the browser model is not on this device", async () => {
     model.missing = true;
     renderDrawer({ stored: "webllm", webgpu: true });
     const note = await nextStep();
-    await waitFor(() => expect(note).toHaveFocus());
     expect(note).toContainElement(screen.getByRole("button", { name: "Modell herunterladen" }));
+    expect(note).toHaveAttribute("aria-live", "polite");
     expect(veiled()).toEqual([true, true, true]);
-    expect(note.closest("[inert]")).toBeNull();
+    for (const control of controls()) expect(control).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Modell herunterladen" })).toBeEnabled();
   });
 
   it("veils it while the server has no local model", async () => {
@@ -296,7 +313,6 @@ describe("assistant without a usable model", () => {
       status: { ...ONLINE, available: false, installed: false, reason: "Kein Modell." },
     });
     const note = await nextStep();
-    await waitFor(() => expect(note).toHaveFocus());
     expect(note).toHaveTextContent("Kein Modell.");
     expect(veiled()).toEqual([true, true, true]);
   });
@@ -362,13 +378,30 @@ describe("assistant without a usable model", () => {
     elsewhere.remove();
   });
 
-  it("takes the focus out of an area that just became inert (F-N23s1-3)", async () => {
+  it("moves no focus when the lock sets in (D-830)", async () => {
     renderDrawer({ stored: "webllm", webgpu: true });
-    const composer = await screen.findByPlaceholderText(COMPOSER);
-    composer.focus();
-    fireEvent.keyDown(composer, { key: "a" });
+    await screen.findByPlaceholderText(COMPOSER);
+    const newChat = screen.getByRole("button", { name: "Schließen" });
+    newChat.focus();
     changeModel(true);
-    expect(await nextStep()).toHaveFocus();
+    await nextStep();
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(newChat).toHaveFocus();
+  });
+
+  it("reaches the step with Tab from the note, in the compact sheet (F-N23s4-4)", async () => {
+    vi.stubGlobal("matchMedia", () => ({
+      matches: true,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+    model.missing = true;
+    renderDrawer({ stored: "webllm", webgpu: true });
+    const note = await nextStep();
+    note.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(note).toContainElement(document.activeElement as HTMLElement);
+    expect(note).not.toHaveFocus();
   });
 
   it("gives a conversation with open proposals back unchanged once a model is there", async () => {
@@ -442,16 +475,18 @@ describe("assistant without a usable model", () => {
   });
 
   it("says nothing of premium while the browser is being checked (F-N23s2-3)", async () => {
+    let answer = () => {};
+    gpu.held = new Promise((resolve) => {
+      answer = resolve;
+    });
     renderDrawer({ serverAi: false, webgpu: true });
+    // The status is there, the GPU has not answered: the sentence needs both.
+    await act(async () => {
+      await vi.mocked(api.status).mock.results.at(-1)?.value;
+    });
     expect(screen.queryByText(PREMIUM, { selector: "p" })).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
-  });
-
-  it("gives the note the focus when the check ends in a veil (F-N23s2-4)", async () => {
-    model.missing = true;
-    renderDrawer({ serverAi: false, webgpu: true });
-    const note = await nextStep();
-    await waitFor(() => expect(note).toHaveFocus());
+    await act(async () => answer());
   });
 
   it("closes an open chapter picker with the veil (F-N23s2-5)", async () => {
@@ -489,5 +524,8 @@ describe("assistant without a usable model", () => {
     await nextStep();
     await new Promise((resolve) => requestAnimationFrame(resolve));
     expect(field).toHaveFocus();
+    // Closed again, under the lock: its button is disabled, the note takes the focus (F-N23s4-3).
+    fireEvent.click(within(editor).getByRole("button", { name: "Dialog schließen" }));
+    await waitFor(async () => expect(await nextStep()).toHaveFocus());
   });
 });

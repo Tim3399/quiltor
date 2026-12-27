@@ -141,7 +141,11 @@ class HtmlOnlyTests(unittest.TestCase):
 
     def test_scripts_and_images_carry_none(self):
         assets = resources.web_assets()
-        script = next((assets / "assets").glob("*.js"))
+        script = next(
+            path
+            for path in (assets / "assets").glob("*.js")
+            if not server.MODEL_WORKER.search(path.name)
+        )
         for path in (f"/assets/{script.name}", "/favicon-32.png", "/theme-boot.js"):
             with self.subTest(path=path):
                 response = self.server.get(path)
@@ -185,17 +189,23 @@ class CachedPageTests(unittest.TestCase):
         ):
             with self.subTest(setting=name, before=before, after=after):
                 environment = {"QUILTOR_CSP": "enforce"}
-                old = LiveServer(self, {**environment, name: before}).get("/")
+                first = LiveServer(self, {**environment, name: before})
                 new = LiveServer(self, {**environment, name: after})
-                for headers in (
-                    {"If-None-Match": old.getheader("ETag") or ""},
-                    {"If-Modified-Since": old.getheader("Last-Modified") or ""},
-                ):
-                    answer = new.get("/", headers)
-                    self.assertEqual(answer.status, 200, headers)
-                    fresh = new.get("/")
-                    for policy in (ENFORCE, REPORT_ONLY):
-                        self.assertEqual(answer.getheader(policy), fresh.getheader(policy))
+                # A browser takes gzip; the tag of that answer is another one.
+                for coding in ("identity", "gzip"):
+                    taken = {"Accept-Encoding": coding}
+                    old = first.get("/", taken)
+                    encoding = old.getheader("Content-Encoding") or "identity"
+                    self.assertEqual(encoding, coding)
+                    for headers in (
+                        {"If-None-Match": old.getheader("ETag") or ""},
+                        {"If-Modified-Since": old.getheader("Last-Modified") or ""},
+                    ):
+                        answer = new.get("/", {**taken, **headers})
+                        self.assertEqual(answer.status, 200, headers)
+                        fresh = new.get("/", taken)
+                        for policy in (ENFORCE, REPORT_ONLY):
+                            self.assertEqual(answer.getheader(policy), fresh.getheader(policy))
 
     def test_a_304_for_the_page_carries_the_policy(self):
         server_ = LiveServer(self, {"QUILTOR_CSP": "enforce"})
@@ -204,6 +214,29 @@ class CachedPageTests(unittest.TestCase):
         self.assertEqual(again.status, 304)
         self.assertEqual(again.getheader(ENFORCE), first.getheader(ENFORCE))
         self.assertEqual(again.getheader("X-Frame-Options"), "DENY")
+
+    def test_no_other_spelling_of_the_page_answers_without_the_policy(self):
+        server_ = LiveServer(self, {"QUILTOR_CSP": "enforce"})
+        date = server_.get("/").getheader("Last-Modified") or ""
+        for headers in ({}, {"If-Modified-Since": date}):
+            with self.subTest(headers=headers):
+                self.assertEqual(server_.get("/%2f/", headers).status, 404)
+
+    def test_the_model_worker_is_under_the_page_s_policy(self):
+        server_ = LiveServer(self, {"QUILTOR_CSP": "enforce"})
+        worker = next((server_.app.public_assets / "assets").glob("webllm.worker-*.js"))
+        path = f"/assets/{worker.name}"
+        policy = server_.get("/").getheader(ENFORCE)
+        for coding in ("identity", "gzip"):
+            with self.subTest(coding=coding):
+                first = server_.get(path, {"Accept-Encoding": coding})
+                self.assertEqual(first.getheader(ENFORCE), policy)
+                self.assertEqual(first.getheader("Cache-Control"), "no-cache")
+                again = server_.get(
+                    path,
+                    {"Accept-Encoding": coding, "If-None-Match": first.getheader("ETag") or ""},
+                )
+                self.assertEqual((again.status, again.getheader(ENFORCE)), (304, policy))
 
 
 class ConnectSrcTests(unittest.TestCase):

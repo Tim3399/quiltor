@@ -43,6 +43,7 @@ export {
   ApplicationGatewayError,
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
+  isComparisonBusy,
   MANUSCRIPT_IMPORT_MAX_BYTES,
   NetworkFailure,
   SAVE_TIMEOUT_CODE,
@@ -54,7 +55,7 @@ export { comparableJson, isDocumentV1, isSameDocumentV1 } from "./contracts/v1/d
 export { validateNoteMarks } from "./contracts/v1/noteMark";
 export { decodeStoryWorldV1 } from "./contracts/v1/storyWorld";
 export { createPlatformGateway } from "./createPlatformGateway";
-export { saveTextFile } from "./fileSave";
+export { FileSaveError, saveFailureMessage, saveTextFile } from "./fileSave";
 export {
   configureQuiltorClient,
   createQuiltorClient,

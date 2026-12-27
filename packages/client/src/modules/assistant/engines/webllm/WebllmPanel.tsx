@@ -2,7 +2,7 @@ import { Cpu, Download, Ellipsis, RotateCw, Trash2 } from "lucide-react";
 import { type ComponentType, useEffect, useId, useSyncExternalStore } from "react";
 import { Alert, Button, DropdownMenu, IconButton, MenuItem, ProgressBar } from "../../../../design";
 import { useI18n } from "../../../../i18n";
-import { LOAD_SILENT, type ModelStore } from "./modelStore";
+import { DOWNLOAD_SILENT, LOAD_SILENT, type ModelStore, REMOVE_SILENT } from "./modelStore";
 import type { RunGuard } from "./runGuard";
 import "./WebllmPanel.css";
 
@@ -12,6 +12,19 @@ const NO_GUARD: PanelGuard = {
   interrupted: () => false,
   subscribe: () => () => {},
 };
+
+/** The messages of the store that have words of their own. */
+const ERROR_WORDS = {
+  [LOAD_SILENT]: "webllmLoadSilent",
+  [DOWNLOAD_SILENT]: "webllmDownloadSilent",
+  [REMOVE_SILENT]: "webllmRemoveSilent",
+} as const;
+
+function errorWords(message: string): (typeof ERROR_WORDS)[keyof typeof ERROR_WORDS] | undefined {
+  return Object.hasOwn(ERROR_WORDS, message)
+    ? ERROR_WORDS[message as keyof typeof ERROR_WORDS]
+    : undefined;
+}
 
 /**
  * The panel of the in-browser engine in the assistant's status view (T-61 part 7): whether the
@@ -35,6 +48,7 @@ export function createWebllmPanel(store: ModelStore, guard: PanelGuard = NO_GUAR
     const loaded = state.phase === "downloading" ? Math.round(state.progress * 100) : 0;
     const percent = loaded > 0 && loaded < 100 ? loaded : undefined;
     const download = () => void store.download().catch(() => {});
+    const failed = state.phase === "error" ? errorWords(state.message) : undefined;
     const remove = () => void store.remove();
     const removeButton = (
       <Button size="compact" appearance="secondary" icon={<Trash2 />} onClick={remove}>
@@ -122,11 +136,7 @@ export function createWebllmPanel(store: ModelStore, guard: PanelGuard = NO_GUAR
         )}
         {state.phase === "error" && (
           <>
-            <p>
-              {state.message === LOAD_SILENT
-                ? t("webllmLoadSilent")
-                : t("webllmError", { error: state.message })}
-            </p>
+            <p>{failed ? t(failed) : t("webllmError", { error: state.message })}</p>
             <div className="webllm-panel-actions">
               <Button size="compact" icon={<Download />} onClick={download}>
                 {t("webllmDownload")}

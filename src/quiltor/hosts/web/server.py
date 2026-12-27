@@ -123,6 +123,15 @@ MIN_REQUEST_WAIT_SECONDS = 0.5
 _DOCUMENT_PATHS = frozenset({"/api/manuscript", "/api/state", "/api/storyboards"})
 RELAY_POLL_PATH = "/api/assistant/relay/next"
 MAX_RELAY_POLL_THREADS = 16
+# How a hosted server's threads are shared (D-836): requests without an account hold at most
+# half of them together, one account at most a quarter, API and files together, and a page
+# load of 21 files fits into that. Signing in, the session answer and the health check have a
+# few of their own. With fewer than MIN_SHARED_THREADS only that reserve and the total hold.
+MIN_SHARED_THREADS = 32
+MIN_ACCOUNT_THREADS = 24
+RESERVED_THREADS = 8
+RESERVED_THREADS_PER_ADDRESS = 2
+_RESERVED_PATHS = frozenset({"/login", "/auth/callback", "/api/whoami", "/api/version"})
 SERVER_BUSY_RETRY_AFTER_SECONDS = 5
 
 # How much of a refused request's body is read and thrown away before the answer.
@@ -367,6 +376,9 @@ api_routes.load()
 HASHED_ASSET = re.compile(r"^/assets/[^/]+-[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$")
 CACHE_REVALIDATE = "no-cache"
 CACHE_IMMUTABLE = "public, max-age=31536000, immutable"
+# The worker that loads the model. A worker from a network address takes its policy from its own
+# answer, not from the page, so without one `connect-src` would not bind the download (T-287).
+MODEL_WORKER = re.compile(r"(?:^|/)webllm\.worker-[^/]*\.js$")
 
 
 def static_cache_control(path: str) -> str:
@@ -374,11 +386,13 @@ def static_cache_control(path: str) -> str:
 
     Without it a browser may cache index.html heuristically and keep running the previous
     client after a deploy. index.html and every file whose name carries no content hash
-    (favicon, theme-boot.js, icons) are revalidated on each use -- they answer 304 from
-    Last-Modified, so it costs a round trip, not a download. Only a hashed bundle is
-    immutable.
+    (favicon, theme-boot.js, icons) are revalidated on each use -- they answer 304, so it
+    costs a round trip, not a download: from their tag, or from Last-Modified where they
+    have none. index.html answers it from its tag alone. Only a hashed bundle is immutable,
+    but for the model's worker: its policy follows the settings of this start.
     """
-    return CACHE_IMMUTABLE if HASHED_ASSET.match(path) else CACHE_REVALIDATE
+    hashed = HASHED_ASSET.match(path) and not MODEL_WORKER.search(path)
+    return CACHE_IMMUTABLE if hashed else CACHE_REVALIDATE
 
 
 # One per process: dist/ does not change under a running server, and a rebuilt file is
@@ -430,6 +444,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self._client_gone_type = ""
         self._sent_connection_header = False
         self._content_type = ""
+        self._under_policy = False
         self._error_code = None
         self._bytes_out = 0
         self.connection.settimeout(REQUEST_HEADER_TIMEOUT_SECONDS)
@@ -743,12 +758,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return self.application.identity.is_render_session(self.get_cookie(SESSION_COOKIE))
 
     def _refuse_untrusted_origin(self) -> bool:
-        """Answer 403 `request.untrusted_origin`, after dropping the unread body (D-38)."""
-        self._discard_unread_body()
+        """Answer 403 `request.untrusted_origin` without waiting for the body (D-38, D-836)."""
         self.send_json(
             http_errors.for_status(403, code="request.untrusted_origin", retryable=False).payload(),
             403,
+            headers={"Connection": "close"},
         )
+        self._discard_after_refusal()
         return True
 
     def read_request_body(self, length: int) -> bytes:
@@ -772,6 +788,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     break
                 remaining -= len(chunk)
                 if not all(hold.add(len(chunk)) for hold in holds if hold is not None):
+                    # The traceback holds this frame while the rest is thrown away.
+                    body.close()
+                    del chunk
                     raise BodyBudgetExceeded(remaining)
                 body.write(chunk)
         except TimeoutError as error:
@@ -828,7 +847,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             # the backup callback page, an error page. Not static assets or JSON (T-61).
             policy = getattr(self.application, "content_security_policy", None)
             html = is_html(getattr(self, "_content_type", ""))
-            if policy is not None and html:
+            if policy is not None and (html or self._under_policy):
                 self.send_header(*policy)
             # Never in a frame of another site, whatever the CSP mode (S269-2, D-198): a
             # report-only frame-ancestors blocks nothing, and a page on any site could
@@ -1224,9 +1243,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_error(404, "File not found")
             return None
         target = Path(translated)
+        slash = self.path.split("?", 1)[0].endswith("/")
+        # "/" is index.html by now. Another spelling of a directory would be served by the base
+        # class, whose 304 names no type and so would send no policy.
+        if slash and os.path.isdir(translated):
+            self.send_error(404, "File not found")
+            return None
         if (
             target.suffix.lower() not in static_compression.COMPRESSIBLE
-            or self.path.split("?", 1)[0].endswith("/")
+            or slash
             # False, not an error, for a name the file system refuses; the base answers 404.
             or not os.path.isfile(translated)
         ):
@@ -1235,15 +1260,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # loopback, where gzip saves nothing and costs time at every start.
         plain = "Range" in self.headers or self.application.operation_profile == DESKTOP
         accept = "" if plain else self.headers.get("Accept-Encoding", "")
-        # A page carries the policy, so its tag changes with it and a 304 sends it too: a
-        # browser holding the page must not keep the policy of an earlier start (T-287).
+        # A page and the model's worker carry the policy, so their tag changes with it and a 304
+        # sends it too: a browser holding one must not keep the policy of an earlier start (T-287).
         page = is_html(self.guess_type(translated))
-        policy = getattr(self.application, "content_security_policy", None) if page else None
+        bound = page or MODEL_WORKER.search(target.as_posix()) is not None
+        policy = getattr(self.application, "content_security_policy", None) if bound else None
         salt = "" if policy is None else "-" + sha256(":".join(policy).encode()).hexdigest()[:8]
         file = None
         try:
             answer = COMPRESSED.representation(
-                target, accept, partial(self._holds, dated=not page), salt
+                target, accept, partial(self._holds, dated=not bound), salt
             )
             if answer.unchanged:
                 length = 0
@@ -1257,6 +1283,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 file.close()
             return super().send_head()
         self.send_response(304 if answer.unchanged else 200)
+        self._under_policy = bound
         if answer.unchanged and page:
             self._content_type = "text/html"  # not sent; end_headers adds the page's headers
         if not answer.unchanged:
@@ -1475,6 +1502,21 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             **who,
         )
 
+    def _discard_after_refusal(self) -> None:
+        """For an answer already sent that closes the connection: drop what has arrived of
+        the body, but wait for nothing, so the thread is free again at once."""
+        self._discard_unread_body(seconds=REFUSED_SHARE_DISCARD_SECONDS)
+        self._request_body_read = True
+
+    def _refuse_busy(self) -> None:
+        """503 `server.busy` and the end of the connection, which would keep its thread while
+        it waits for a next request: the same request is welcome in a moment."""
+        self.send_json(
+            http_errors.for_status(503, code="server.busy", retryable=True).payload(),
+            503,
+            headers={"Retry-After": SERVER_BUSY_RETRY_AFTER_SECONDS, "Connection": "close"},
+        )
+
     def _dispatch_request(self, table: dict, *, on_miss) -> None:
         # Before anything else, and before the identity is consulted: a request
         # from a foreign Host or Origin is refused outright, so a cross-site
@@ -1486,28 +1528,6 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         setattr(self, identity.REDIRECT_ATTR, None)
         if self.reject_foreign_request():
             return
-        # Several people share a hosted server, so none of them may have all of it.
-        address = self.login_client_address() if self.application.identity.multi_user else ""
-        with cast(Server, self.server).address_requests.held(address) as admitted:
-            if not admitted:
-                return self._refuse_share()
-            self._dispatch_admitted(table, on_miss=on_miss)
-
-    def _refuse_share(self) -> None:
-        """503 before the body is waited for: a refused request keeps no thread."""
-        self._refuse_busy()
-        self._discard_unread_body(seconds=REFUSED_SHARE_DISCARD_SECONDS)
-        self._request_body_read = True
-
-    def _refuse_busy(self) -> None:
-        """503 `server.busy`: the same request is welcome in a moment."""
-        self.send_json(
-            http_errors.for_status(503, code="server.busy", retryable=True).payload(),
-            503,
-            headers={"Retry-After": SERVER_BUSY_RETRY_AFTER_SECONDS},
-        )
-
-    def _dispatch_admitted(self, table: dict, *, on_miss) -> None:
         path = self.path.split("?")[0]
         query = parse_qs(urlparse(self.path).query)
         registration = table.get(path)
@@ -1521,34 +1541,39 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # _pending_cookies must already exist here: resolving queues the session
         # cookie onto this very response.
         identities = self.application.identity
+        shared = identities.multi_user
+        renews = self.command != "HEAD" and not (registration and registration.passive)
         if self.command == "HEAD":
             resolve = identities.resolve_unspent
-        elif registration is not None and registration.passive:
+        elif shared or not renews:
+            # A hosted session is renewed below, once the request is counted.
             resolve = identities.resolve_passive
         else:
             resolve = identities.resolve
         session = resolve(self)
         _note_session(session)
-        # Who has no account shares one part of the threads with everybody else who has none,
-        # client files included; a signed-in request counts under its account, whatever it asks.
         httpd = cast(Server, self.server)
-        shared = self.application.identity.multi_user
-        account = session.sub if shared and session is not None else ""
+        route = (table, registration, path, query, on_miss)
         if shared and session is None:
+            if path in _RESERVED_PATHS:
+                with httpd.reserve.held(self.login_client_address()) as reserved:
+                    if reserved:
+                        return self._dispatch_session(None, "", *route)
             share = httpd.anonymous_requests.held("anonymous")
-        elif registration is None and not path.startswith("/api/"):
-            # A browser loads the client over six connections at once, also for the PDF
-            # export while that request is running: not out of the share of the API.
-            share = httpd.account_files.held(account)
         else:
-            share = httpd.account_requests.held(account)
+            share = httpd.account_requests.held(session.sub if shared and session else "")
         with share as admitted:
             if not admitted:
-                return self._refuse_share()
-            self._dispatch_session(table, registration, session, account, path, query, on_miss)
+                self._refuse_busy()
+                return self._discard_after_refusal()
+            account = session.sub if shared and session is not None else ""
+            if shared and renews and session is not None:
+                # The provider may take long: inside the account's share (F-691s4-4).
+                session = identities.renewed(session)
+            self._dispatch_session(session, account, *route)
 
     def _dispatch_session(
-        self, table: dict, registration, session, account: str, path: str, query: dict, on_miss
+        self, session, account: str, table: dict, registration, path: str, query: dict, on_miss
     ) -> None:
         # Not from the request's cookie: the request that redeems the token has none yet.
         self._render_world = session.render_world if session else None
@@ -1731,14 +1756,12 @@ class Server(socketserver.ThreadingTCPServer):
         # The accepted requests that still hold one of those slots.
         self._slot_holders: set[object] = set()
         self.relay_poll_slots = threading.BoundedSemaphore(MAX_RELAY_POLL_THREADS)
-        # Of the threads, one address of a hosted server gets half and one account a quarter
-        # for its API requests; a page and its files load well within that.
-        self.address_requests = Shares(max(4, MAX_HANDLER_THREADS // 2))
-        # Opening a world asks for three documents at once, and the PDF export for more while
-        # it waits: four is the least an account is left with.
-        self.account_requests = Shares(max(4, MAX_HANDLER_THREADS // 4))
-        self.account_files = Shares(max(6, MAX_HANDLER_THREADS // 4))
-        self.anonymous_requests = Shares(max(4, MAX_HANDLER_THREADS // 2))
+        many = MAX_HANDLER_THREADS >= MIN_SHARED_THREADS
+        half = MAX_HANDLER_THREADS // 2 if many else MAX_HANDLER_THREADS
+        quarter = max(MIN_ACCOUNT_THREADS, MAX_HANDLER_THREADS // 4)
+        self.anonymous_requests = Shares(half)
+        self.account_requests = Shares(quarter if many else MAX_HANDLER_THREADS)
+        self.reserve = Shares(RESERVED_THREADS_PER_ADDRESS, RESERVED_THREADS)
         self.documents = Shares(MAX_BODY)
         self.bodies = Shares(MAX_BODY_BYTES_PER_ACCOUNT, MAX_BODY_BYTES)
         # Connections with a thread and no whole request yet, and since when.

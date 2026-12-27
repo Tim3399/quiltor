@@ -4,6 +4,7 @@ import {
   browserFiles,
   browserPreferences,
 } from "./browser/browserPlatformGateway";
+import { desktopExternalNavigation } from "./desktop/desktopExternalNavigation";
 import { desktopFileGateway } from "./desktop/desktopFileGateway";
 import { desktopSessionGateway } from "./desktop/desktopSessionGateway";
 import type { FileGateway, PlatformGateway, SessionGateway } from "./PlatformGateway";
@@ -29,7 +30,7 @@ export function createPlatformGateway(overrides: Partial<PlatformGateway> = {}):
   return {
     preferences: browserPreferences,
     clipboard: browserClipboard,
-    externalNavigation: browserExternalNavigation,
+    externalNavigation: desktopExternalNavigation(browserExternalNavigation),
     session: hostSession,
     ...overrides,
     files: {

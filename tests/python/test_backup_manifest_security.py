@@ -518,6 +518,35 @@ class BackupManifestSecurityTests(unittest.TestCase):
         self.assertEqual(code, "unsafe_backup_destination")
         self.assertFalse(elsewhere.exists())
 
+    def test_a_version_whose_label_is_refused_is_kept_and_uploaded(self) -> None:
+        # The refusal comes after the index line: an error would hide a kept version (F-651s1-1).
+        root, elsewhere = self.context.root, self.root / "elsewhere"
+        root.mkdir(parents=True)
+        try:
+            (root / snapshots.LABELS_NAME).symlink_to(elsewhere)
+        except OSError:
+            self.skipTest("cannot create a symlink on this machine")
+        gateway, logger = Mock(), Mock()
+        store = SnapshotStore(
+            self.root / "history", remote_gateway=gateway, structured_logger=logger
+        )
+        context = replace(self.context, endpoint_url="https://backup.example.test")
+        result = store.commit(
+            context,
+            "Draft",
+            push=True,
+            authorization=BackupAuthorization(context.endpoint_url, "synthetic-token"),
+        )
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["created"])
+        self.assertNotIn("warnings", result)
+        gateway.push.assert_called_once()
+        self.assertEqual([entry["subject"] for entry in store.history(context)], ["Draft"])
+        logger.event.assert_called_once_with(
+            "warning", "backup.label_failed", error_type="BackupContractError"
+        )
+        self.assertFalse(elsewhere.exists())
+
     def test_a_link_the_system_meets_while_making_the_folder_is_the_same_refusal(self) -> None:
         # Linux answers ENOTDIR for a link opened with O_PATH and O_NOFOLLOW, macOS ELOOP.
         for name, number in (("ELOOP", errno.ELOOP), ("ENOTDIR", errno.ENOTDIR)):

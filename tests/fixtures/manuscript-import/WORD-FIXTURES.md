@@ -42,5 +42,8 @@ style a paragraph has after the mark before it was deleted (here: that of the ma
 The file to be saved by Word, with changes tracked, holds at least:
 
 - a heading before text, and text before a heading, each with a deleted paragraph mark between them;
+- a heading whose paragraph mark is deleted together with the whole text of the next paragraph,
+  whose own mark stays: what a selection from the end of the heading to the end of that paragraph
+  leaves;
 - several list entries inserted one after the other, and several paragraphs turned into a list;
 - a table of contents, in a second file: it is refused, and the reason must be the structure.

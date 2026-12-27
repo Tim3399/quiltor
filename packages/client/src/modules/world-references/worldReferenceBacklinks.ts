@@ -25,10 +25,13 @@ export function buildWorldReferenceBacklinks({
   manuscript,
   figures,
   storyboards,
+  untitled,
 }: {
   manuscript: Manuscript;
   figures: FigureState;
   storyboards?: StoryboardState;
+  /** What a chapter without a title is called in the list. */
+  untitled: string;
 }): WorldReferenceBacklinkIndex {
   const backlinks = new Map<string, WorldReferenceBacklink[]>();
   const nodesById = new Map(figures.nodes.map((node) => [node.id, node]));
@@ -58,12 +61,12 @@ export function buildWorldReferenceBacklinks({
       .map((folder) => folder.title)
       .join(" / ");
     for (const reference of inTextOrder(chapter.noteReferences ?? [])) {
-      append(reference.target, chapterSource(chapter, detail, "chapter-note"), reference);
+      append(reference.target, chapterSource(chapter, detail, "chapter-note", untitled), reference);
     }
     for (const mention of inTextOrder(chapter.mentions ?? [])) {
       append(
         { kind: "entity", id: mention.elementId },
-        chapterSource(chapter, detail, "chapter-mention"),
+        chapterSource(chapter, detail, "chapter-mention", untitled),
         mention,
       );
     }
@@ -156,11 +159,12 @@ function chapterSource(
   chapter: Chapter,
   detail: string,
   kind: "chapter-note" | "chapter-mention",
+  untitled: string,
 ): WorldReferenceBacklinkSource {
   return {
     target: { kind: "chapter", id: chapter.id },
     workspace: "text",
-    label: chapter.title.trim() || chapter.id,
+    label: chapter.title.trim() || untitled,
     detail,
     kind,
   };

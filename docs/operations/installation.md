@@ -367,14 +367,16 @@ spend limits at the provider bound the overspend. Where you can, keep the curren
   the proxy, and the limit on sign-in attempts per client address does not work. Networks and
   names are not allowed. The bundled Caddy has a changing address in the Docker network; give
   the container a fixed one or set your proxy's address.
-- **Shares of one client:** of the request threads, one account gets at most a quarter for its
-  API requests and a quarter for the files of the interface, one client address at most half (an
-  IPv6 /64 network counts as one address). All requests without an account together hold at most
-  half; an account can always run at least four API requests. Of large request bodies (over
-  256 KiB), the bytes that have arrived may take 80 MiB per account and 128 MiB in all, and the
-  JSON bodies of one account that are in work at once no more than 16 MiB. What goes beyond that
-  gets `503` with `Retry-After`; the interface sends a save refused this way again by itself. The
-  share per address needs `QUILTOR_TRUSTED_PROXIES`, too.
+- **What the server limits itself:** from 32 request threads on, all requests without an account
+  together hold at most half of them, and one account at most a quarter, at least 24, API and
+  files together. Signing in, the session answer and the health check have 8 slots of their own,
+  at most 2 per client address. Of large request bodies (over 256 KiB), the bytes that have arrived
+  may take 80 MiB per account and 128 MiB in all, and the JSON bodies of one account that are in
+  work at once no more than 16 MiB. What goes beyond that gets `503` with `Retry-After`, and the
+  connection is closed.
+- **What belongs to the proxy in front:** one client without an account can hold the whole half
+  for requests without one and so take the page away from other readers who are not signed in.
+  Limits per client address on connections and requests belong in the proxy.
 - **`QUILTOR_ASSISTANT_CLIENT_JOBS` above 16:** the server has 16 slots for the relay of the
   in-browser AI. More jobs at once get `503` at the relay, ask again and go round in circles.
 

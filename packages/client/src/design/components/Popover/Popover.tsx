@@ -30,6 +30,18 @@ export interface PopoverProps {
   portalContainerRef?: RefObject<HTMLElement | null>;
 }
 
+/** Escape ends here, handled below already or not: an owning modal must not close with it. */
+function closeOnEscape(
+  event: Pick<KeyboardEvent, "key" | "defaultPrevented" | "stopPropagation" | "preventDefault">,
+  close: () => void,
+) {
+  if (event.key !== "Escape") return;
+  event.stopPropagation();
+  if (event.defaultPrevented) return;
+  event.preventDefault();
+  close();
+}
+
 /** An anchored desktop popover which can adapt to a modal compact sheet. */
 export function Popover({
   anchorRef,
@@ -94,13 +106,7 @@ export function Popover({
         closeRef.current();
       }
     };
-    const key = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      if (event.defaultPrevented) return;
-      event.preventDefault();
-      closeRef.current();
-    };
+    const key = (event: KeyboardEvent) => closeOnEscape(event, closeRef.current);
     const resize = () => updatePosition();
     const scroll = (event: Event) => {
       const target = event.target;
@@ -156,13 +162,7 @@ export function Popover({
       ref={panel}
       className={`ui-popover material-popover ${className}`.trim()}
       style={position}
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        if (event.defaultPrevented) return;
-        event.preventDefault();
-        closeRef.current();
-      }}
+      onKeyDown={(event) => closeOnEscape(event, closeRef.current)}
     >
       {children}
     </div>,

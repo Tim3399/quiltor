@@ -12,11 +12,13 @@ import type { AssistantEntry, AssistantSendOptions } from "./conversationTypes";
 import { assistantErrorMessage } from "./engineErrors";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import {
-  replyRefused,
+  outdatedMessage,
+  placeOfAnswer,
   replyRestored,
   replySetAside,
+  resumeAfterOutdated,
   resumeOfFailure,
-  reviewCarriedOver,
+  withEarlierIds,
 } from "./extractionResume";
 import { replyReferences, resolveAssistantMessage } from "./formatting";
 import { openJob, readAssistantHistory, writeAssistantHistory } from "./historyStore";
@@ -126,55 +128,97 @@ export function useAssistantConversation({
 
   const storeReply = useCallback(
     (entryId: string, { resume, ...response }: AssistantReply) => {
-      const proposals = scopeAssistantProposals(response.proposals || [], entryId);
-      const reply = {
-        ...response,
-        proposals,
-        proposalEnvelopes: response.proposalEnvelopes?.map((envelope, index) => ({
-          ...envelope,
-          proposal: proposals[index] ?? envelope.proposal,
-        })),
-      };
-      persistEntries((current) =>
-        current.map((entry) => {
-          if (entry.id !== entryId) return entry;
-          const refused = replyRefused(entry, reply);
-          if (refused)
-            return {
-              ...replyRestored(entry),
-              resume: resume ? { ...resume, chapterIds: entry.chapterIds } : entry.resume,
-              error: t(refused),
-              requestId: undefined,
-              jobId: undefined,
-              progressId: undefined,
-              jobNotice: undefined,
-            };
-          const carried = reviewCarriedOver(entry, reply);
-          return {
-            ...entry,
-            reply,
-            resume: resume && { ...resume, chapterIds: entry.chapterIds },
-            error: undefined,
-            requestId: undefined,
-            jobId: undefined,
-            history: undefined,
-            chapterIds: undefined,
-            runBatches: undefined,
-            progressId: undefined,
-            jobNotice: undefined,
-            ...carried,
-            claimStatuses: {
-              ...Object.fromEntries(
-                (reply.proposalEnvelopes || []).map((envelope, index) => [
-                  index,
-                  envelope.claimStatus || "unresolved",
-                ]),
-              ),
-              ...carried.claimStatuses,
+      persistEntries((current) => {
+        const entry = current.find((item) => item.id === entryId);
+        if (!entry) return current;
+        // Answers to one extraction count their new elements each from 1, so a later one gets a
+        // scope of its own.
+        const scoped = scopeAssistantProposals(
+          response.proposals || [],
+          entry.before ? crypto.randomUUID() : entryId,
+        );
+        const first = entry.follows ?? entryId;
+        const beside = current
+          .filter((item) => item.id === first || item.follows === first)
+          .map((item) => (item.reply ?? item.before)?.proposals ?? []);
+        const place = placeOfAnswer(entry, { ...response, proposals: scoped });
+        // An answer that replaces another one has nothing to share with it.
+        const replaced = place === "replace" ? entry.before?.proposals : undefined;
+        const proposals = withEarlierIds(
+          scoped,
+          beside.filter((earlier) => earlier !== replaced),
+        );
+        const reply = {
+          ...response,
+          proposals,
+          proposalEnvelopes: response.proposalEnvelopes?.map((envelope, index) => ({
+            ...envelope,
+            proposal: proposals[index] ?? envelope.proposal,
+          })),
+        };
+        const ended = {
+          error: undefined,
+          requestId: undefined,
+          jobId: undefined,
+          progressId: undefined,
+          jobNotice: undefined,
+        };
+        const asked = { history: undefined, chapterIds: undefined, runBatches: undefined };
+        const answer = {
+          reply,
+          resume: resume && { ...resume, chapterIds: entry.chapterIds },
+          applied: [],
+          dismissed: [],
+          proposalEdits: {},
+          claimStatuses: Object.fromEntries(
+            (reply.proposalEnvelopes || []).map((envelope, index) => [
+              index,
+              envelope.claimStatus || "unresolved",
+            ]),
+          ),
+        };
+        return current.flatMap((item): AssistantEntry[] => {
+          if (item.id !== entryId) return [item];
+          if (place === "outdated")
+            return [
+              {
+                ...replyRestored(entry),
+                ...ended,
+                resume: resumeAfterOutdated(entry, response),
+                error: t(outdatedMessage(entry)),
+              },
+            ];
+          if (place === "below")
+            return [
+              {
+                ...replyRestored(entry),
+                ...ended,
+                ...asked,
+                // The newer job knows at least as much; a complete answer leaves nothing to go on to.
+                resume:
+                  resume || response.extraction?.complete !== false ? undefined : entry.resume,
+              },
+              {
+                id: crypto.randomUUID(),
+                follows: first,
+                question: entry.question,
+                mode: entry.mode,
+                ...answer,
+              },
+            ];
+          return [
+            {
+              ...entry,
+              ...ended,
+              ...asked,
+              ...answer,
+              before: undefined,
+              candidateChoices: undefined,
+              proposalErrors: undefined,
             },
-          };
-        }),
-      );
+          ];
+        });
+      });
     },
     [persistEntries, t],
   );
@@ -336,7 +380,9 @@ export function useAssistantConversation({
             current.map((entry) =>
               entry.id === id
                 ? {
-                    ...(resume ? replySetAside(entry) : entry),
+                    // Every way to ask again sets a reply with proposals aside, or the answer
+                    // would take the author's marks on it for its own (D-827).
+                    ...(resume || entry.reply?.proposals?.length ? replySetAside(entry) : entry),
                     resume,
                     error: undefined,
                     requestId: idempotencyKey,

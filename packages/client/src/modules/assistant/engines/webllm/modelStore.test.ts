@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createModelStore } from "./modelStore";
+import { createModelStore, REMOVE_LIMIT_MS, REMOVE_SILENT } from "./modelStore";
 import { createWebllmExecutor } from "./webllmExecutor";
 import { createWebllmRuntime } from "./webllmRuntime";
 import type { WebllmCompletion, WebllmEngine, WebllmPackage, WebllmRuntime } from "./webllmTypes";
@@ -97,7 +97,6 @@ describe("removing the model (T-676)", () => {
     await settle();
     expect(runtime.remove).toHaveBeenCalledTimes(1);
     const ticket = store.engine();
-    const download = store.download().catch((error: Error) => error.message);
     // Asked again, it is the same removal.
     const again = store.remove();
     await settle();
@@ -106,19 +105,22 @@ describe("removing the model (T-676)", () => {
     deleted.resolve();
     await Promise.all([removal, again]);
     expect(runtime.remove).toHaveBeenCalledTimes(1);
-    // The second removal ended the download that waited for the first one.
-    expect(await download).toBe("model not loaded");
     // A ticket never downloads.
     await expect(ticket).resolves.toBeNull();
     expect(runtime.load).toHaveBeenCalledTimes(1);
     expect(store.getState()).toEqual({ phase: "absent" });
   });
 
-  it("lets a download asked for meanwhile begin after it", async () => {
+  it("lets a download asked for meanwhile begin after it, also when asked again", async () => {
     const deleted = held<void>();
     const { store, runtime } = storeOver({ remove: vi.fn(() => deleted.promise) });
+    const phases: string[] = [];
     const removal = store.remove();
+    store.subscribe(() => phases.push(store.getState().phase));
     const download = store.download();
+    // The click is shown at once, before the load can begin.
+    expect(store.getState()).toEqual({ phase: "downloading", progress: 0 });
+    expect(store.remove()).toBe(removal);
     await settle();
     expect(runtime.load).not.toHaveBeenCalled();
     deleted.resolve();
@@ -126,6 +128,33 @@ describe("removing the model (T-676)", () => {
     await download;
     expect(runtime.load).toHaveBeenCalledTimes(1);
     expect(store.getState()).toEqual({ phase: "ready" });
+    expect(phases).not.toContain("absent");
+  });
+
+  it("ends as failed when it does not return, and frees the next load", async () => {
+    vi.useFakeTimers();
+    try {
+      const { store, runtime } = storeOver({
+        remove: vi.fn<WebllmRuntime["remove"]>(() => new Promise(() => {})),
+      });
+      void store.remove();
+      await vi.advanceTimersByTimeAsync(REMOVE_LIMIT_MS - 1);
+      expect(store.getState()).toEqual({ phase: "unknown" });
+      await vi.advanceTimersByTimeAsync(1);
+      expect(store.getState()).toEqual({ phase: "error", message: REMOVE_SILENT });
+
+      // Asked again it is a new removal, and a download that waits for it begins after the limit.
+      void store.remove();
+      void store.download();
+      await vi.advanceTimersByTimeAsync(REMOVE_LIMIT_MS - 1);
+      expect(runtime.remove).toHaveBeenCalledTimes(2);
+      expect(runtime.load).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(runtime.load).toHaveBeenCalledTimes(1);
+      expect(store.getState()).toEqual({ phase: "ready" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([
@@ -197,6 +226,7 @@ describe("replacing an engine (T-676)", () => {
     await settle();
     const next = store.engine();
     const download = store.download();
+    expect(store.getState()).toEqual({ phase: "downloading", progress: 0 });
     await settle();
     expect(old.unload).toHaveBeenCalledTimes(1);
     expect(runtime.load).toHaveBeenCalledTimes(1);

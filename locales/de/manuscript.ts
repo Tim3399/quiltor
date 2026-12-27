@@ -10,7 +10,6 @@ export const manuscript = {
   chapterTitle: "Kapiteltitel",
   previousChapter: "Vorheriges Kapitel",
   nextChapter: "Nächstes Kapitel",
-  chapterTurnTarget: "Kapitel {number} · {title}",
   chapterTurnHint: "Weiter scrollen oder auswählen",
   words: "Wörter",
   characters: "Zeichen",
@@ -77,11 +76,11 @@ export const manuscript = {
   lineHeightHelp:
     "Abstand zwischen den Zeilen als Vielfaches der Schriftgröße. Ein höherer Wert lockert die Seite, das Buch braucht dann mehr Seiten.",
   textAlignmentHelp:
-    "Blocksatz zieht jede Zeile bis an beide Ränder, die Wortabstände schwanken dabei. Linksbündig hält die Abstände gleich und lässt den rechten Rand ungleich.",
+    "Blocksatz zieht die Zeilen bis an beide Ränder, nur die letzte eines Absatzes nicht. Die Wortabstände schwanken dabei. Linksbündig hält die Abstände gleich und lässt den rechten Rand ungleich.",
   hyphenationHelp:
     "Trennt lange Wörter am Zeilenende. Im Blocksatz entstehen so weniger große Lücken zwischen den Wörtern.",
   firstLineIndentHelp:
-    "Rückt die erste Zeile eines Absatzes ein. So ist ein neuer Absatz auch ohne Leerraum zu erkennen.",
+    "Rückt die erste Zeile eines Absatzes ein. So ist ein neuer Absatz auch ohne Leerraum zu erkennen. Für den ersten Absatz eines Kapitels gilt „Ersten Absatz einrücken“ unter „Kapitelanfang“.",
   firstLineIndentEmHelp:
     "Wie weit die erste Zeile eingerückt wird. 1 em entspricht der Schriftgröße.",
   paragraphSpacingEmHelp:
@@ -264,7 +263,6 @@ export const manuscript = {
   writingAid: "Schreibhilfe",
   writingAidPanelLabel: "Schreibhilfe im Fokusmodus",
   leaveFocus: "Fokusmodus verlassen",
-  newChapterTitle: "Kapitel {n}",
   startWritingPlaceholder: "Schreib los …",
   versionLoadError: "Die Version konnte nicht geladen werden.",
   chapterNotYetExisting: "Dieses Kapitel existierte in dieser Version noch nicht.",

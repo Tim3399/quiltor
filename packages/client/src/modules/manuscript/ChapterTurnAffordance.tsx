@@ -6,7 +6,6 @@ import "./ChapterTurnAffordance.css";
 
 export interface ChapterTurnTarget {
   id: string;
-  number: number;
   title: string;
 }
 
@@ -25,10 +24,7 @@ export function ChapterTurnAffordance({
 }) {
   const { t } = useI18n();
   const directionLabel = t(direction === "previous" ? "previousChapter" : "nextChapter");
-  const targetLabel = t("chapterTurnTarget", {
-    number: target.number,
-    title: target.title || t("untitled"),
-  });
+  const targetLabel = target.title || t("untitled");
 
   return (
     <div

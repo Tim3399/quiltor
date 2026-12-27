@@ -36,6 +36,7 @@ from quiltor.modules.assistant.config import RUNTIME_CONFIG
 from quiltor.modules.assistant.context import pack_chunks
 from quiltor.modules.assistant.contract import (
     COMPLETE_WORLD_HEADER,
+    FittedWorld,
     complete_compound_proposals,
     creation_target_resolution,
     existing_creation_target,
@@ -66,7 +67,7 @@ from quiltor.modules.assistant.extraction_run import (
     start_positions,
     whereabouts,
 )
-from quiltor.modules.assistant.kept_parts import KeptParts, part_key
+from quiltor.modules.assistant.kept_parts import MANUSCRIPT_KINDS, KeptParts, part_key
 from quiltor.modules.assistant.planner import needs_planner
 from quiltor.modules.assistant.planning_context import build_storyboard_knowledge
 from quiltor.modules.assistant.ports import (
@@ -99,7 +100,7 @@ from quiltor.modules.assistant.proposal_resolution import (
 from quiltor.modules.assistant.proposals import missing_items, set_deterministic_message
 from quiltor.modules.assistant.references import resolve_reference
 from quiltor.modules.assistant.schemas import KINDS, json_schema_format, reply_schema
-from quiltor.modules.assistant.tool_loop import run_tool_loop, tool_instructions
+from quiltor.modules.assistant.tool_loop import ToolLoopResult, run_tool_loop, tool_instructions
 from quiltor.modules.assistant.world_selection import select_world_state
 
 LOGGER = logging.getLogger(__name__)
@@ -309,13 +310,10 @@ def _proposal_envelopes(
     return envelopes
 
 
-def _resolution_clarification_reply(
-    resolution: ProposalResolutionResult,
-    trace: list[dict[str, Any]],
-    language: str,
+def _clarification_reply(
+    clarification: dict[str, Any], trace: list[dict[str, Any]], language: str = "de"
 ) -> dict[str, Any]:
-    clarification = resolution.clarification or {"candidates": []}
-    candidates = clarification.get("candidates") or []
+    """The question back to the author: which of the candidates is meant."""
     return {
         "message": (
             "Which element do you mean?" if language == "en" else "Welches Element meinst du?"
@@ -325,16 +323,29 @@ def _resolution_clarification_reply(
         "sources": [],
         "proposals": [],
         "clarification": clarification,
-        "agentTrace": [
+        "agentTrace": trace,
+    }
+
+
+def _resolution_clarification_reply(
+    resolution: ProposalResolutionResult,
+    trace: list[dict[str, Any]],
+    language: str,
+) -> dict[str, Any]:
+    clarification = resolution.clarification or {"candidates": []}
+    return _clarification_reply(
+        clarification,
+        [
             *trace,
             *(decision_trace(item) for item in resolution.decisions),
             {
                 "step": "clarification",
                 "reason": "ambiguous create resolution",
-                "candidateCount": len(candidates),
+                "candidateCount": len(clarification.get("candidates") or []),
             },
         ],
-    }
+        language,
+    )
 
 
 CHUNK_SCOPES = {
@@ -515,25 +526,33 @@ def merge_extraction_parts(results: list[dict[str, Any]]) -> dict[str, Any]:
     merged["agentTrace"] = trace
     merged.pop("proposalGroup", None)
     if proposals:
-        merged["proposalGroup"] = {
-            "id": "task",
-            "title": next(
+        _offer_together(
+            merged,
+            next(
                 (item["proposalGroup"]["title"] for item in results if item.get("proposalGroup")),
                 "",
             ),
-            "proposalIndexes": list(range(len(proposals))),
-        }
-        count = len(proposals)
-        merged["message"] = (
-            f"{count} zusammengehörige Änderung{'en' if count != 1 else ''} als prüfbarer "
-            "Vorschlag vorbereitet. Es wurde noch nichts angewendet."
-        )
-        set_deterministic_message(
-            merged,
-            "proposalsPreparedOne" if count == 1 else "proposalsPreparedMany",
-            params={"n": count},
         )
     return merged
+
+
+def _offer_together(reply: dict[str, Any], title: str) -> None:
+    """Offer the reply's proposals as one group, and say how many there are."""
+    count = len(reply["proposals"])
+    reply["proposalGroup"] = {
+        "id": "task",
+        "title": title,
+        "proposalIndexes": list(range(count)),
+    }
+    reply["message"] = (
+        f"{count} zusammengehörige Änderung{'en' if count != 1 else ''} als prüfbarer "
+        "Vorschlag vorbereitet. Es wurde noch nichts angewendet."
+    )
+    set_deterministic_message(
+        reply,
+        "proposalsPreparedOne" if count == 1 else "proposalsPreparedMany",
+        params={"n": count},
+    )
 
 
 def complete_request(
@@ -817,102 +836,130 @@ def _run_part(
     return call()
 
 
-def _complete_once(
+def _metrics_step(
     runtime: CompletionRuntime,
+    trace: list[dict[str, Any]],
+    tool_loop: ToolLoopResult,
+    started_at: float,
+    max_tokens: int,
+    *,
+    answer_calls: int,
+    discarded_proposals: int = 0,
+    discarded_citations: int = 0,
+) -> dict[str, Any]:
+    """What the answer took, read from the trace so far and the calls to the engine."""
+    calls = list(getattr(runtime, "_invocation_metrics", []))
+    return {
+        "step": "metrics",
+        "plannerCalls": int(
+            any(
+                item.get("step") == "plan" and item.get("planner") != "deterministic"
+                for item in trace
+            )
+        ),
+        "answerCalls": answer_calls,
+        "repairCalls": int(any(item.get("step") == "repair" for item in trace)),
+        "toolRounds": tool_loop.tool_rounds,
+        "toolCalls": tool_loop.tool_calls,
+        "toolResultTokens": tool_loop.result_tokens,
+        "promptTokens": tool_loop.prompt_tokens,
+        "usedContextTokens": tool_loop.prompt_tokens,
+        "contextTokens": MODEL_CONTEXT_TOKENS,
+        "outputBudget": max_tokens,
+        "durationMs": round((time.monotonic() - started_at) * 1000),
+        "finishReason": calls[-1].get("finishReason", "unknown") if calls else "unknown",
+        "runtimeCalls": calls,
+        "tokenCache": runtime.token_cache.stats(),
+        "discardedProposals": discarded_proposals,
+        "discardedCitations": discarded_citations,
+    }
+
+
+def _serialized(chunks: list[Any]) -> str:
+    return json.dumps([chunk.public() for chunk in chunks], ensure_ascii=False)
+
+
+def _note_part(
+    runtime: CompletionRuntime,
+    context: list[Any],
+    world: FittedWorld,
+    chosen: list[Any],
+    count: Callable[[str], int],
+    on_estimate: Callable[[int], None] | None,
+) -> None:
+    """Keep for complete_request what this extraction call carries of the ``chosen`` chapters,
+    and refuse chapters that take more parts than are left before the model is asked."""
+    # complete_request sends the rest of the manuscript (T-330).
+    runtime._extraction_context = list(context)
+    # What of a selected world it wrote out, and what it left out (T-344).
+    runtime._extraction_world = (
+        {
+            "written": [str(item.get("id")) for item in world.state.get("elements") or []],
+            "omitted": dict(world.state.get("omitted") or {}),
+        }
+        if world.state.get("selected")
+        else None
+    )
+    parts_left = getattr(runtime, "_extraction_parts_left", None)
+    if parts_left is None:
+        return
+    carrying = [chunk for chunk in context if chunk.kind in MANUSCRIPT_KINDS]
+    carried = count(_serialized(carrying)) if carrying else 0
+    # Counted as the prompt carries them: each chunk as its JSON (F-330 r2).
+    needed = sum(count(json.dumps(chunk.public(), ensure_ascii=False) + ", ") for chunk in chosen)
+    if needed and not carried:
+        raise ExtractionIncompleteError("No part of the chapter fits into this call.")
+    estimate = _parts_needed(needed, carried)
+    if estimate > parts_left:
+        raise ChapterTooLongError(
+            f"The chapter needs about {estimate} parts; at most {parts_left} are left."
+        )
+    if on_estimate is not None:
+        # The rounded estimate says two when the call carries all that is left.
+        sent_texts = {(chunk.id, chunk.text) for chunk in carrying}
+        complete = all((chunk.id, chunk.text) in sent_texts for chunk in chosen)
+        on_estimate(1 if complete else max(2, estimate))
+
+
+def _say_it_exists(parsed: dict[str, Any], decisions: list[Any], language: str) -> None:
+    """Nothing is proposed because the world has it already: name it where it is an element."""
+    resolved = next(
+        (
+            item
+            for item in reversed(decisions)
+            if item.outcome in {"existing", "unchanged", "update"}
+        ),
+        None,
+    )
+    if resolved and resolved.operation == "element" and resolved.canonical:
+        name = str(resolved.canonical.get("name") or resolved.proof.mention)
+        parsed["message"] = (
+            f"„{name}“ existiert bereits. Deshalb habe ich kein doppeltes Element vorgeschlagen."
+            if language != "en"
+            else f"“{name}” already exists, so I did not propose a duplicate element."
+        )
+        set_deterministic_message(parsed, "duplicateElementExists", {"name": name})
+    else:
+        parsed["message"] = (
+            "Ein passender Eintrag existiert bereits. Deshalb habe ich keine doppelte "
+            "Änderung vorgeschlagen."
+            if language != "en"
+            else "A matching entry already exists, so I did not propose a duplicate change."
+        )
+
+
+def _reply_without_model(
     question: str,
     manuscript: dict[str, Any],
     figures: dict[str, Any],
-    history: list[dict[str, Any]] | None = None,
-    chapter_ids: list[str] | None = None,
-    run_batches: bool = False,
-    progress_id: str | None = None,
-    language: str = DEFAULT_ASSISTANT_LANGUAGE,
-    mode: str = "chat",
-    *,
-    storyboards: dict[str, Any] | None = None,
-    owner_sub: str = "",
-    world_id: str = "",
-    world_revision: int = 0,
-    should_stop: Callable[[], bool] | None = None,
-    on_estimate: Callable[[int], None] | None = None,
-    open_choices: Collection[str] = (),
-    kept: KeptParts | None = None,
-) -> dict[str, Any]:
-    started_at = time.monotonic()
-    runtime._invocation_metrics = []
-    prompt = system_prompt(language)
-    extraction_mode = mode == WORLD_EXTRACTION_MODE
-    mutation_requested = extraction_mode or bool(MUTATION_REQUEST.search(question))
-    chapters = scoped_chapters(manuscript, chapter_ids)
-    scoped_manuscript = {**manuscript, "chapters": chapters}
-    chunks = build_knowledge(
-        scoped_manuscript,
-        figures,
-        [str(chapter.get("id")) for chapter in chapters],
-    )
-    # Storyboards are author planning space, never world truth. Keep them out of every
-    # mutation/extraction path until the product has an explicit promote-to-canon flow.
-    # Read-only questions may retrieve them, with contextClass=planning preserved all
-    # the way into the prompt and source response.
-    if storyboards and not mutation_requested:
-        chunks.extend(build_storyboard_knowledge(storyboards))
-    contract = (
-        _world_extraction_contract(question, figures)
-        if extraction_mode
-        else task_contract(question, figures)
-    )
-    reference = resolve_reference(question, history, figures)
-    if reference and reference.get("clarification"):
-        clarification = reference["clarification"]
-        return {
-            "message": "Welches Element meinst du?",
-            "messageKey": "whichElementDoYouMean",
-            "citations": [],
-            "sources": [],
-            "proposals": [],
-            "clarification": clarification,
-            "agentTrace": [
-                {"step": "clarification", "candidateCount": len(clarification["candidates"])}
-            ],
-        }
-    if reference and reference.get("resolvedId"):
-        question = f"{question}\n[Resolved reference: {reference['resolvedId']}]"
-    context = retrieve(chunks, question)
-    trace: list[dict[str, Any]] = [
-        {"step": "initial_search", "query": question, "sources": [item.id for item in context]}
-    ]
-    trace.append({"step": "contract", **contract})
-    forced = [
-        chunk
-        for chunk in chunks
-        if chapter_ids
-        and chunk.kind in {"chapter", "chapter-note"}
-        and chunk.target.get("id") in set(chapter_ids)
-    ]
-    if forced and mode != WORLD_EXTRACTION_MODE:
-        forced_by_id = {chunk.id: chunk for chunk in forced}
-        ranked_ids = [chunk.id for chunk in context if chunk.id in forced_by_id]
-        forced = [forced_by_id[item] for item in ranked_ids] + [
-            chunk for chunk in forced if chunk.id not in set(ranked_ids)
-        ]
-    # Extraction keeps the text order (T-330): each part is one stretch of the chapter, and a
-    # later part lies later in the text.
-    if forced:
-        forced = fit_to_budget(
-            forced,
-            runtime.url,
-            MODEL_CONTEXT_TOKENS - CONTEXT_SAFETY_MARGIN,
-            trace,
-            runtime.inference.count_tokens,
-            runtime.token_cache,
-        )
-        trace.append(
-            {
-                "step": "force_context",
-                "chapterIds": chapter_ids,
-                "sources": [item.id for item in forced],
-            }
-        )
+    contract: dict[str, Any],
+    chunks: list[Any],
+    trace: list[dict[str, Any]],
+    chapter_ids: list[str] | None,
+    run_batches: bool,
+) -> dict[str, Any] | None:
+    """The reply to a request the world itself settles: an audit, a name that is not clear or
+    taken already, a question over the whole book. None when the model has to be asked."""
     if contract["audit"]:
         audit = validate_world(figures)
         evidence = [chunk.public() for chunk in chunks if chunk.kind == "relationship"][:12]
@@ -946,15 +993,7 @@ def _complete_once(
                     "candidateCount": len(candidates),
                 }
             )
-            return {
-                "message": "Welches Element meinst du?",
-                "messageKey": "whichElementDoYouMean",
-                "citations": [],
-                "sources": [],
-                "proposals": [],
-                "clarification": {"candidates": candidates},
-                "agentTrace": trace,
-            }
+            return _clarification_reply({"candidates": candidates}, trace)
     duplicate = existing_creation_target(question, figures, contract)
     if duplicate and set(contract["requiredKinds"]) == {"create_element"}:
         source_id = f"element:{duplicate['id']}"
@@ -1007,6 +1046,104 @@ def _complete_once(
                 "estimateSeconds": estimate_batch_seconds(chapter_count),
             },
         }
+    return None
+
+
+def _complete_once(
+    runtime: CompletionRuntime,
+    question: str,
+    manuscript: dict[str, Any],
+    figures: dict[str, Any],
+    history: list[dict[str, Any]] | None = None,
+    chapter_ids: list[str] | None = None,
+    run_batches: bool = False,
+    progress_id: str | None = None,
+    language: str = DEFAULT_ASSISTANT_LANGUAGE,
+    mode: str = "chat",
+    *,
+    storyboards: dict[str, Any] | None = None,
+    owner_sub: str = "",
+    world_id: str = "",
+    world_revision: int = 0,
+    should_stop: Callable[[], bool] | None = None,
+    on_estimate: Callable[[int], None] | None = None,
+    open_choices: Collection[str] = (),
+    kept: KeptParts | None = None,
+) -> dict[str, Any]:
+    started_at = time.monotonic()
+    runtime._invocation_metrics = []
+    prompt = system_prompt(language)
+    extraction_mode = mode == WORLD_EXTRACTION_MODE
+    mutation_requested = extraction_mode or bool(MUTATION_REQUEST.search(question))
+    chapters = scoped_chapters(manuscript, chapter_ids)
+    scoped_manuscript = {**manuscript, "chapters": chapters}
+    chunks = build_knowledge(
+        scoped_manuscript,
+        figures,
+        [str(chapter.get("id")) for chapter in chapters],
+    )
+    # Storyboards are author planning space, never world truth. Keep them out of every
+    # mutation/extraction path until the product has an explicit promote-to-canon flow.
+    # Read-only questions may retrieve them, with contextClass=planning preserved all
+    # the way into the prompt and source response.
+    if storyboards and not mutation_requested:
+        chunks.extend(build_storyboard_knowledge(storyboards))
+    contract = (
+        _world_extraction_contract(question, figures)
+        if extraction_mode
+        else task_contract(question, figures)
+    )
+    reference = resolve_reference(question, history, figures)
+    if reference and reference.get("clarification"):
+        clarification = reference["clarification"]
+        return _clarification_reply(
+            clarification,
+            [{"step": "clarification", "candidateCount": len(clarification["candidates"])}],
+        )
+    if reference and reference.get("resolvedId"):
+        question = f"{question}\n[Resolved reference: {reference['resolvedId']}]"
+    context = retrieve(chunks, question)
+    trace: list[dict[str, Any]] = [
+        {"step": "initial_search", "query": question, "sources": [item.id for item in context]}
+    ]
+    trace.append({"step": "contract", **contract})
+    chosen = [
+        chunk
+        for chunk in chunks
+        if chapter_ids
+        and chunk.kind in MANUSCRIPT_KINDS
+        and chunk.target.get("id") in set(chapter_ids)
+    ]
+    forced = chosen
+    if forced and mode != WORLD_EXTRACTION_MODE:
+        forced_by_id = {chunk.id: chunk for chunk in forced}
+        ranked_ids = [chunk.id for chunk in context if chunk.id in forced_by_id]
+        forced = [forced_by_id[item] for item in ranked_ids] + [
+            chunk for chunk in forced if chunk.id not in set(ranked_ids)
+        ]
+    # Extraction keeps the text order (T-330): each part is one stretch of the chapter, and a
+    # later part lies later in the text.
+    if forced:
+        forced = fit_to_budget(
+            forced,
+            runtime.url,
+            MODEL_CONTEXT_TOKENS - CONTEXT_SAFETY_MARGIN,
+            trace,
+            runtime.inference.count_tokens,
+            runtime.token_cache,
+        )
+        trace.append(
+            {
+                "step": "force_context",
+                "chapterIds": chapter_ids,
+                "sources": [item.id for item in forced],
+            }
+        )
+    preflight = _reply_without_model(
+        question, manuscript, figures, contract, chunks, trace, chapter_ids, run_batches
+    )
+    if preflight is not None:
+        return preflight
     if reads_in_groups(run_batches, chapter_ids, mode):
         return runtime._run_batches(
             question,
@@ -1028,23 +1165,15 @@ def _complete_once(
     )
     planner_context_classes = _context_classes(context) if planner_uses_context else []
     plan = (
-        {
-            "goal": question,
-            "steps": contract["expected"],
-            "searchQueries": [],
-            "requiredKinds": [],
-            "planner": "deterministic_extraction",
-        }
-        if extraction_mode
+        runtime._plan(question, context)
+        if planner_uses_context
         else {
             "goal": question,
             "steps": contract["expected"],
             "searchQueries": [],
             "requiredKinds": contract["requiredKinds"],
-            "planner": "deterministic",
+            "planner": "deterministic_extraction" if extraction_mode else "deterministic",
         }
-        if contract["requiredKinds"] or not needs_planner(question)
-        else runtime._plan(question, context)
     )
     plan.setdefault("planner", "model")
     trace.append({"step": "plan", **plan})
@@ -1124,9 +1253,6 @@ def _complete_once(
             trace if record else None,
         )
 
-    def serialized(chunks_: list[Any]) -> str:
-        return json.dumps([chunk.public() for chunk in chunks_], ensure_ascii=False)
-
     def too_large() -> InferenceContextTooLargeError:
         # Never the chapters: they were cut down to nothing before this is raised (T-317).
         return InferenceContextTooLargeError(
@@ -1149,7 +1275,7 @@ def _complete_once(
     if extraction_mode:
         # Extraction reads the manuscript first; the world keeps every name and id.
         context = pack(budget.cap, True)
-        used = count(serialized(context))
+        used = count(_serialized(context))
         world = fit_world_state(
             figures,
             contract,
@@ -1164,7 +1290,7 @@ def _complete_once(
             # exactly that text -- every element by name, what the text mentions written out.
             # Nothing is refused: the resolver, which reads the whole world, stops duplicates.
             context = pack(budget.free // 2, True)
-            used = count(serialized(context))
+            used = count(_serialized(context))
             # Everything this call carries counts: the chapter and the excerpts beside it.
             carried_text = "\n".join(chunk.text for chunk in context)
             world = select_world_state(
@@ -1190,7 +1316,7 @@ def _complete_once(
         if world is None:
             raise too_large()
         context = pack(budget.free - world.tokens, True)
-        used = count(serialized(context))
+        used = count(_serialized(context))
         if world.shortened and budget.free - used - world.tokens > 0:
             # What RAG left goes back to the world state, once.
             regrown = fit_world_state(
@@ -1203,20 +1329,20 @@ def _complete_once(
             **budget.trace(),
             "cap": budget.cap,
             "worldTokens": world.tokens,
-            "ragTokens": count(serialized(context)),
+            "ragTokens": count(_serialized(context)),
             "shortened": world.state.get("shortened", {}),
             "truncated": world.state.get("truncated", {}),
         }
     )
     world_json = json.dumps(world.state, ensure_ascii=False)
-    context_json = serialized(context)
+    context_json = _serialized(context)
     user_content, prompt_tokens, headroom = prompt_for(world_json, world.header, context_json)
     # Token sums are not exactly additive; the last word belongs to the real prompt.
     for reduced_budget in (4096, 3072, 2048, 1024, 512, 0):
         if headroom >= budget.answer:
             break
         context = pack(min(reduced_budget, count(context_json)), False)
-        context_json = serialized(context)
+        context_json = _serialized(context)
         user_content, prompt_tokens, headroom = prompt_for(world_json, world.header, context_json)
         trace.append(
             {
@@ -1229,46 +1355,7 @@ def _complete_once(
     if headroom < RUNTIME_CONFIG.minimum_output_tokens:
         raise too_large()
     if extraction_mode:
-        # What of the manuscript this call carries; complete_request sends the rest (T-330).
-        runtime._extraction_context = list(context)
-        # What of a selected world it wrote out, and what it left out (T-344).
-        runtime._extraction_world = (
-            {
-                "written": [str(item.get("id")) for item in world.state.get("elements") or []],
-                "omitted": dict(world.state.get("omitted") or {}),
-            }
-            if world.state.get("selected")
-            else None
-        )
-        parts_left = getattr(runtime, "_extraction_parts_left", None)
-        if parts_left is not None:
-            manuscript_kinds = {"chapter", "chapter-note"}
-            carrying = [chunk for chunk in context if chunk.kind in manuscript_kinds]
-            carried = count(serialized(carrying)) if carrying else 0
-            # Counted as the prompt carries them: each chunk as its JSON (F-330 r2).
-            needed = sum(
-                count(json.dumps(chunk.public(), ensure_ascii=False) + ", ")
-                for chunk in chunks
-                if chunk.kind in manuscript_kinds
-                and chunk.target.get("id") in set(chapter_ids or [])
-            )
-            if needed and not carried:
-                raise ExtractionIncompleteError("No part of the chapter fits into this call.")
-            estimate = _parts_needed(needed, carried)
-            if estimate > parts_left:
-                raise ChapterTooLongError(
-                    f"The chapter needs about {estimate} parts; at most {parts_left} are left."
-                )
-            if on_estimate is not None:
-                # The rounded estimate says two when the call carries all that is left.
-                sent_texts = {(chunk.id, chunk.text) for chunk in carrying}
-                complete = all(
-                    (chunk.id, chunk.text) in sent_texts
-                    for chunk in chunks
-                    if chunk.kind in manuscript_kinds
-                    and chunk.target.get("id") in set(chapter_ids or [])
-                )
-                on_estimate(1 if complete else max(2, estimate))
+        _note_part(runtime, context, world, chosen, count, on_estimate)
     max_tokens = min(budget.answer, headroom)
     payload = {
         "model": "local",
@@ -1303,32 +1390,15 @@ def _complete_once(
         # appended and its section counted as done (F-330-6). It is a failed part.
         raise ExtractionPartFailedError(f"read step failed: {tool_loop.failure}")
     if tool_loop.failure is not None:
-        calls = list(getattr(runtime, "_invocation_metrics", []))
         trace.append(
-            {
-                "step": "metrics",
-                "plannerCalls": int(
-                    any(
-                        item.get("step") == "plan" and item.get("planner") != "deterministic"
-                        for item in trace
-                    )
-                ),
-                "answerCalls": tool_loop.tool_rounds + int(prompt_tokens > 0),
-                "repairCalls": 0,
-                "toolRounds": tool_loop.tool_rounds,
-                "toolCalls": tool_loop.tool_calls,
-                "toolResultTokens": tool_loop.result_tokens,
-                "promptTokens": prompt_tokens,
-                "usedContextTokens": prompt_tokens,
-                "contextTokens": MODEL_CONTEXT_TOKENS,
-                "outputBudget": max_tokens,
-                "durationMs": round((time.monotonic() - started_at) * 1000),
-                "finishReason": (calls[-1].get("finishReason", "unknown") if calls else "unknown"),
-                "runtimeCalls": calls,
-                "tokenCache": runtime.token_cache.stats(),
-                "discardedProposals": 0,
-                "discardedCitations": 0,
-            }
+            _metrics_step(
+                runtime,
+                trace,
+                tool_loop,
+                started_at,
+                max_tokens,
+                answer_calls=tool_loop.tool_rounds + int(prompt_tokens > 0),
+            )
         )
         return {
             "message": (
@@ -1487,55 +1557,14 @@ def _complete_once(
         proposal_decisions = forced_resolution.proposal_decisions
         discarded_proposals += forced_resolution.discarded
         trace.extend(decision_trace(item) for item in forced_resolution.decisions)
-        if parsed["proposals"] and not parsed.get("message"):
-            parsed["message"] = (
-                "Ich habe die gewünschte Änderung als prüfbaren Vorschlag vorbereitet."
-            )
-            set_deterministic_message(parsed, "proposalPreparedGeneric")
     verification = verify_task_contract(
         contract,
         parsed["proposals"],
         figures,
         satisfied_kinds=satisfied_kinds,
     )
-    if parsed["proposals"]:
-        parsed["message"] = re.sub(
-            r"\b(?:wurde|wird|ist)(?: als [^.!\n]+)? (?:hinzugefügt|angelegt|erstellt|aufgenommen)\b",
-            "ist als Vorschlag vorbereitet",
-            str(parsed.get("message", "")),
-            flags=re.IGNORECASE,
-        )
-        parsed["message"] = re.sub(
-            r"\b(hinzugefügt|angelegt|erstellt|aufgenommen)\b",
-            "als Vorschlag vorbereitet",
-            parsed["message"],
-            flags=re.IGNORECASE,
-        )
-    elif satisfied_kinds:
-        resolved = next(
-            (
-                item
-                for item in reversed(resolution_decisions)
-                if item.outcome in {"existing", "unchanged", "update"}
-            ),
-            None,
-        )
-        if resolved and resolved.operation == "element" and resolved.canonical:
-            name = str(resolved.canonical.get("name") or resolved.proof.mention)
-            parsed["message"] = (
-                f"„{name}“ existiert bereits. Deshalb habe ich kein doppeltes Element "
-                "vorgeschlagen."
-                if language != "en"
-                else f"“{name}” already exists, so I did not propose a duplicate element."
-            )
-            set_deterministic_message(parsed, "duplicateElementExists", {"name": name})
-        else:
-            parsed["message"] = (
-                "Ein passender Eintrag existiert bereits. Deshalb habe ich keine doppelte "
-                "Änderung vorgeschlagen."
-                if language != "en"
-                else "A matching entry already exists, so I did not propose a duplicate change."
-            )
+    if satisfied_kinds and not parsed["proposals"]:
+        _say_it_exists(parsed, resolution_decisions, language)
     known = {chunk.id: chunk.public() for chunk in context}
     citations_value = parsed.get("citations")
     raw_citations = citations_value if isinstance(citations_value, list) else []
@@ -1565,27 +1594,14 @@ def _complete_once(
         not parsed["proposals"]
         and not parsed["citations"]
         and not satisfied_kinds
-        and any(chunk.kind in {"chapter", "chapter-note"} for chunk in context)
-        and not PROSE_REQUEST.search(question)
+        and any(chunk.kind in MANUSCRIPT_KINDS for chunk in context)
     ):
         parsed["message"] = (
             str(parsed.get("message", "")).rstrip()
             + "\n\nHinweis: Diese manuskriptbezogene Aussage ist ohne gültige Quellenangabe unbelegt."
         )
         parsed["messageNoteKey"] = "unsourcedManuscriptNote"
-    if contract["audit"]:
-        audit = validate_world(figures)
-        parsed.update(audit_reply(audit, contract))
-        parsed["proposals"] = []
-        parsed["citations"] = [chunk.id for chunk in context if chunk.kind == "relationship"][:12]
-        parsed["sources"] = [known[source] for source in parsed["citations"] if source in known]
-        verification = {
-            "complete": True,
-            "missing": [],
-            "issues": audit["issues"],
-            "inspected": audit["inspected"],
-        }
-    elif not verification["complete"]:
+    if not verification["complete"]:
         parsed["message"] = (
             "Ich konnte die Aufgabe noch nicht vollständig als sicheren Vorschlag vorbereiten. Es fehlen: "
             + ", ".join(verification["missing"])
@@ -1595,46 +1611,19 @@ def _complete_once(
             parsed, "taskIncompleteMissing", items=missing_items(verification["missing"])
         )
     elif parsed["proposals"]:
-        parsed["proposalGroup"] = {
-            "id": "task",
-            "title": proposal_group_title(question),
-            "proposalIndexes": list(range(len(parsed["proposals"]))),
-        }
-        proposal_count = len(parsed["proposals"])
-        parsed["message"] = (
-            f"{proposal_count} zusammengehörige Änderung{'en' if proposal_count != 1 else ''} als prüfbarer Vorschlag vorbereitet. Es wurde noch nichts angewendet."
-        )
-        set_deterministic_message(
-            parsed,
-            "proposalsPreparedOne" if proposal_count == 1 else "proposalsPreparedMany",
-            params={"n": proposal_count},
-        )
+        _offer_together(parsed, proposal_group_title(question))
     trace.append({"step": "verify", **verification})
     trace.append(
-        {
-            "step": "metrics",
-            "plannerCalls": int(
-                any(
-                    item.get("step") == "plan" and item.get("planner") != "deterministic"
-                    for item in trace
-                )
-            ),
-            "answerCalls": 1,
-            "repairCalls": int(any(item.get("step") == "repair" for item in trace)),
-            "toolRounds": tool_loop.tool_rounds,
-            "toolCalls": tool_loop.tool_calls,
-            "toolResultTokens": tool_loop.result_tokens,
-            "promptTokens": prompt_tokens,
-            "usedContextTokens": prompt_tokens,
-            "contextTokens": MODEL_CONTEXT_TOKENS,
-            "outputBudget": max_tokens,
-            "durationMs": round((time.monotonic() - started_at) * 1000),
-            "finishReason": calls[-1].get("finishReason", "unknown") if calls else "unknown",
-            "runtimeCalls": calls,
-            "tokenCache": runtime.token_cache.stats(),
-            "discardedProposals": discarded_proposals + trimmed_proposals,
-            "discardedCitations": discarded_citations,
-        }
+        _metrics_step(
+            runtime,
+            trace,
+            tool_loop,
+            started_at,
+            max_tokens,
+            answer_calls=1,
+            discarded_proposals=discarded_proposals + trimmed_proposals,
+            discarded_citations=discarded_citations,
+        )
     )
     parsed["agentTrace"] = trace
     parsed["contextClassesUsed"] = list(

@@ -18,7 +18,6 @@ import type { SnapshotInfo, VersionDiffProjection } from "../history";
 import { type FigureNode, type FigureState, kindLabel } from "../story-world";
 import { ChapterHistoryPanel } from "./ChapterHistoryPanel";
 import { ChapterTurnAffordance, type ChapterTurnTarget } from "./ChapterTurnAffordance";
-import { holdScrollUntilStable } from "./holdScrollUntilStable";
 import {
   advanceChapterOverscroll,
   CHAPTER_OVERSCROLL_REGRIP_GRACE_MS,
@@ -33,14 +32,15 @@ import {
   chapterTouchNavigation,
   idleChapterTouch,
 } from "./chapterTouchTurn";
+import { holdScrollUntilStable } from "./holdScrollUntilStable";
 import {
   type EditorTextSelection,
   type EditorViewSelection,
   ManuscriptEditor,
+  type ManuscriptEditorHandle,
   NO_ISSUES,
   NO_MENTIONS,
   NO_SEARCH_MATCHES,
-  type ManuscriptEditorHandle,
 } from "./ManuscriptEditor";
 import type { Chapter, EntityMention, TextMark, WritingIssue } from "./model";
 import { SearchNavigation } from "./SearchNavigation";
@@ -74,8 +74,12 @@ interface EditorSurfaceProps {
   historyProjection: VersionDiffProjection | null;
   historySnapshotReady: boolean;
   historyState: ChapterHistoryState;
+  onHistoryRetry: () => void;
   previousChapter?: ChapterTurnTarget;
   nextChapter?: ChapterTurnTarget;
+  /** The chapter whose title field takes the focus as soon as it shows: a new one. */
+  titleFocusChapterId?: string;
+  onTitleFocused?: () => void;
   onCreateChapter: () => void;
   onNavigateChapter: (id: string) => void;
   onUpdateTitle: (title: string) => void;
@@ -125,8 +129,11 @@ export function EditorSurface({
   historyProjection,
   historySnapshotReady,
   historyState,
+  onHistoryRetry,
   previousChapter,
   nextChapter,
+  titleFocusChapterId,
+  onTitleFocused,
   onCreateChapter,
   onNavigateChapter,
   onUpdateTitle,
@@ -256,6 +263,12 @@ export function EditorSurface({
   }, [cancelPendingTitleSelection, currentChapterId]);
 
   useEffect(() => cancelPendingTitleSelection, [cancelPendingTitleSelection]);
+
+  useEffect(() => {
+    if (!titleFocusChapterId || titleFocusChapterId !== currentChapterId || historyOpen) return;
+    titleRef.current?.focus();
+    onTitleFocused?.();
+  }, [currentChapterId, historyOpen, onTitleFocused, titleFocusChapterId]);
 
   useEffect(() => {
     if (!currentChapterId) return;
@@ -805,6 +818,7 @@ export function EditorSurface({
               state={historyState}
               onClose={onCloseHistory}
               onRefChange={onHistoryRef}
+              onRetry={onHistoryRetry}
             />
           )}
           {nextChapter && (

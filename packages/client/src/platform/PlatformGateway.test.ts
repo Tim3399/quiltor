@@ -129,7 +129,9 @@ describe("PlatformGateway", () => {
     const platform = createPlatformGateway();
 
     await platform.clipboard.writeText("Quiltor");
-    platform.externalNavigation.open("https://example.com/sign-in");
+    await expect(platform.externalNavigation.open("https://example.com/sign-in")).resolves.toBe(
+      true,
+    );
 
     expect(writeText).toHaveBeenCalledWith("Quiltor");
     expect(open).toHaveBeenCalledWith(

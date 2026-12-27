@@ -285,13 +285,42 @@ test.describe("overlap in a scrolling list (T-195)", () => {
   });
 
   test("does not judge an entry of which less than a pixel shows", async ({ page }) => {
-    // The list ends 0.3px into the second entry.
-    expect(byRule(await analyze(page, list("", "height:60.3px")), "overlap")).toEqual([]);
-    // A control that is no higher than that on its own is judged as before.
+    // The list ends 0.3px into the second entry. The fraction is in the entries: a list's own
+    // inner size is read in whole pixels.
+    const entry = "display:block;box-sizing:border-box;min-width:0;min-height:0;padding:0;border:0";
+    const cut = (across: boolean) => {
+      const size = (length: string) =>
+        across ? `width:${length};height:60px;flex:none` : `width:200px;height:${length}`;
+      return `<div style="display:flex">
+        <div style="flex:none;overflow:auto;scrollbar-width:none;${across ? "display:flex;width:60px;height:60px" : "width:200px;height:60px"}">
+          <button id="one" style="${entry};${size("59.7px")}">Eins</button>
+          <button id="two" style="${entry};${size("60px")}">Zwei</button>
+        </div>
+        ${across ? `<button id="beside" style="${entry};${size("60px")}">Daneben</button>` : ""}
+      </div>
+      <button id="below" style="${entry};width:200px;height:60px">Darunter</button>`;
+    };
+    for (const across of [false, true]) {
+      const findings = await analyze(page, cut(across));
+      const shown = await page.evaluate((across) => {
+        const two = document.querySelector("#two")!.getBoundingClientRect();
+        const list = document.querySelector("#two")!.parentElement!.getBoundingClientRect();
+        return across ? list.right - two.left : list.bottom - two.top;
+      }, across);
+      expect(shown).toBeGreaterThan(0);
+      expect(shown).toBeLessThan(1);
+      expect(byRule(findings, "overlap"), across ? "across" : "down").toEqual([]);
+    }
+    // A control that is no higher or wider than that on its own is judged as before.
     const thin = `<button id="thin" style="position:fixed;left:0;top:20px;width:200px;height:1px;min-height:0;padding:0;border:0"></button>
       <button id="over" style="position:fixed;z-index:1;left:0;top:0;width:200px;height:60px">Darüber</button>`;
-    const hits = byRule(await analyze(page, thin), "overlap");
-    expect(hits.map((hit) => hit.selector)).toContain("button#thin");
+    for (const control of [
+      thin,
+      thin.replace("width:200px;height:1px;", "min-width:0;width:1px;height:40px;"),
+    ]) {
+      const hits = byRule(await analyze(page, control), "overlap");
+      expect(hits.map((hit) => hit.selector)).toContain("button#thin");
+    }
   });
 
   test("still reports what covers an entry where it shows", async ({ page }) => {

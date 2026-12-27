@@ -64,9 +64,11 @@ class SystemAdapter(Protocol):
     def hold_directory_no_follow(self, path: Path) -> AbstractContextManager[HeldDirectory]:
         """Make `path` and its missing parents, and hold it to write in.
 
-        Where `MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS`, a link at any component raises OSError
-        (ELOOP or ENOTDIR) and nothing is made or written behind it, even one put there while
-        this runs or while the folder is held.
+        Where `MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS`, nothing is ever made or written behind
+        a link. One met on the way, even one put there while this runs, raises OSError (ELOOP or
+        ENOTDIR). One put in place of a component while the folder is held raises nothing: the
+        writes go on in the folder that was opened, wherever it is by then, so a caller who needs
+        them at `path` looks at it again afterwards.
         """
         ...
 

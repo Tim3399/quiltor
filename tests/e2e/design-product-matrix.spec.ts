@@ -91,7 +91,8 @@ async function expectNoDocumentOverflow(page: Page, label: string) {
 /**
  * What is wrong with the visible controls that take the pointer; one that takes none is no touch
  * target. `undersized`: under 44px. `covered`: something else answers at its middle, once it is
- * scrolled into view, so a finger does not reach it however large it is (T-229).
+ * scrolled into view, so a finger does not reach it however large it is (T-229). Only boxes a
+ * person can scroll bring it into view: a script also scrolls one that is `overflow: hidden`.
  */
 async function touchTargetFaults(page: Page) {
   const selector = [
@@ -106,6 +107,30 @@ async function touchTargetFaults(page: Page) {
     '[role="radio"]:visible',
   ].join(", ");
   return page.locator(selector).evaluateAll((controls) => {
+    const root = document.documentElement;
+    /** Whether a finger scrolls the box in this direction. */
+    const scrolls = (box: Element, axis: "overflowX" | "overflowY") => {
+      if (box !== root) return ["auto", "scroll"].includes(getComputedStyle(box)[axis]);
+      // The window takes its overflow from the page's root, or from the body where that says nothing.
+      const own = getComputedStyle(root)[axis];
+      const said = own === "visible" ? getComputedStyle(document.body)[axis] : own;
+      return said !== "hidden" && said !== "clip";
+    };
+    /** Scrolls the middle of the target to the middle of the box, as far as the box goes. */
+    const bringToMiddle = (box: Element, target: Element) => {
+      const from = target.getBoundingClientRect();
+      const to =
+        box === root
+          ? { left: 0, top: 0, width: innerWidth, height: innerHeight }
+          : box.getBoundingClientRect();
+      const left = from.left + from.width / 2 - to.left - to.width / 2;
+      const top = from.top + from.height / 2 - to.top - to.height / 2;
+      box.scrollBy({
+        left: scrolls(box, "overflowX") ? left : 0,
+        top: scrolls(box, "overflowY") ? top : 0,
+        behavior: "instant",
+      });
+    };
     /** What answers at the middle of the target instead of it, or nothing. */
     const coverOf = (target: Element, control: Element) => {
       // The canvas is panned, not scrolled: a card may lie on another or outside the canvas.
@@ -114,8 +139,8 @@ async function touchTargetFaults(page: Page) {
       if (!canvas) {
         for (let above = target.parentElement; above; above = above.parentElement) {
           scrolled.push([above, above.scrollLeft, above.scrollTop]);
+          bringToMiddle(above, target);
         }
-        target.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
       }
       const box = target.getBoundingClientRect();
       const [x, y] = [box.left + box.width / 2, box.top + box.height / 2];
@@ -341,4 +366,25 @@ test("the touch target check sees what lies on a target", async ({ page }, testI
   expect(faults.covered.every((fault) => fault.endsWith("under div.test-cover"))).toBe(true);
   await uncover();
   expect(await covered()).toEqual([]);
+
+  // Large enough, but below the visible part of its box: a finger gets there only by scrolling.
+  const boxed = (overflow: string) =>
+    page.evaluate((value) => {
+      const box = document.createElement("div");
+      box.className = "test-cover";
+      box.style.cssText = `position: fixed; z-index: 2147483647; left: 0; top: 0; width: 60px; height: 60px; background: white; overflow: ${value};`;
+      const button = document.createElement("button");
+      button.textContent = "Unten";
+      button.style.cssText = "display: block; width: 48px; height: 48px; margin-top: 200px;";
+      box.append(button);
+      document.body.append(box);
+    }, overflow);
+  const below = async () =>
+    (await covered()).filter((fault) => fault.startsWith("button[Unten]")).length;
+  await boxed("auto");
+  expect(await below(), "in a box that scrolls").toBe(0);
+  await uncover();
+  await boxed("hidden");
+  expect(await below(), "in a box that only clips").toBe(1);
+  await uncover();
 });

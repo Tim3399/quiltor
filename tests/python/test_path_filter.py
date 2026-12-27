@@ -198,6 +198,21 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(group=group):
                 self.assertTrue(selected[group])
 
+    def test_either_language_guide_runs_the_test_that_compares_them(self):
+        """T-303: the AppArmor profile stands in both."""
+        for guide in ("docs/operations/installation.md", "docs/betrieb/installation.md"):
+            with self.subTest(guide=guide):
+                selected, _ = path_filter.plan(path_filter.load_config(), [guide])
+                self.assertTrue(selected["python"])
+
+    def test_a_shell_script_anywhere_runs_the_checks(self):
+        repository = path_filter.load_config(REPO_ROOT / ".github" / "test-paths.json")
+        for path in ("zz.sh", "scripts/zz.sh", "apps/zz/run.bash"):
+            selected, unknown = path_filter.plan(repository, [path])
+            # A path no rule claims selects every group, so it must be claimed to say anything.
+            self.assertEqual(unknown, [], path)
+            self.assertTrue(selected["checks"], path)
+
     def test_the_desktop_window_runs_for_what_it_depends_on_and_not_for_dist(self):
         """T-459 F-459-1: the book's sources select it, the built dist/ alone does not."""
         loaded = path_filter.load_config()

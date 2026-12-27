@@ -34,6 +34,7 @@ from quiltor.bootstrap.application import (
     build_identity,
     build_observability,
     build_writing_assistance_service,
+    configured_whole_number,
 )
 from quiltor.bootstrap.map_image_sweeps import MapImageSweeps
 from quiltor.delivery.http.world_quota import storage_low
@@ -272,17 +273,10 @@ def assistant_client_ai(configured: str) -> bool:
 
 def assistant_max_open_jobs(configured: str) -> int:
     """QUILTOR_ASSISTANT_MAX_OPEN_JOBS, or the default when unset or empty."""
-    configured = configured.strip()
-    if not configured:
-        return DEFAULT_ASSISTANT_MAX_OPEN_JOBS
-    if not (configured.isascii() and configured.isdigit()) or not (
-        1 <= int(configured) <= MAX_ASSISTANT_MAX_OPEN_JOBS
-    ):
-        raise RuntimeError(
-            "QUILTOR_ASSISTANT_MAX_OPEN_JOBS must be a whole number from 1 to "
-            f"{MAX_ASSISTANT_MAX_OPEN_JOBS}."
-        )
-    return int(configured)
+    number = configured_whole_number(
+        "QUILTOR_ASSISTANT_MAX_OPEN_JOBS", configured, 1, MAX_ASSISTANT_MAX_OPEN_JOBS
+    )
+    return DEFAULT_ASSISTANT_MAX_OPEN_JOBS if number is None else number
 
 
 def trusted_proxies(configured: str) -> frozenset[str]:

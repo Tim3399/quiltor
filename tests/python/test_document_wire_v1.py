@@ -13,6 +13,7 @@ from quiltor.application import (
     MAX_SAFE_REVISION,
     InvalidDocumentWireV1,
     decode_document_v1,
+    document_wire_v1,
     encode_document_v1,
 )
 from quiltor.application.document_wire_v1 import DocumentKind
@@ -656,6 +657,33 @@ class DocumentWireV1Tests(unittest.TestCase):
                 decode_document_v1("manuscript", candidate)
             self.assertEqual(raised.exception.reason, reason)
             self.assertEqual(raised.exception.field, field)
+
+    def test_the_limits_of_the_book_layout_are_those_of_the_schema(self):
+        # packages/client/src/shared/bookLayoutLimits.test.ts holds the client's against it (T-697).
+        schema = json.loads(
+            (CONTRACTS / "application-api" / "manuscript" / "v1.schema.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        limits = {
+            key: (rule["minimum"], rule["maximum"])
+            for key, rule in schema["$defs"]["bookLayout"]["properties"].items()
+            if rule.get("type") in {"number", "integer"}
+        }
+        whole = {key: limits.pop(key) for key in ("widows", "orphans")}
+        self.assertEqual(limits, document_wire_v1._BOOK_LAYOUT_RANGES)
+        for key, (minimum, maximum) in whole.items():
+            for value, accepted in (
+                (minimum, True),
+                (maximum, True),
+                (minimum - 1, False),
+                (maximum + 1, False),
+            ):
+                with self.subTest(key=key, value=value):
+                    fixture = registered_fixture("application.manuscript-wire")
+                    layout = fixture["payload"]["bookLayout"]
+                    layout[key] = value
+                    self.assertIs(document_wire_v1._valid_book_layout(layout), accepted)
 
     def test_a_payload_rejection_points_at_the_top_level_schema_key(self):
         manuscript = registered_fixture("application.manuscript-wire")

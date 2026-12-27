@@ -40,6 +40,7 @@ import {
   openSync,
   readFileSync,
   readSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -145,6 +146,19 @@ function norm(p) {
   let s = p.replace(/\\/g, "/").replace(/\/+$/, "");
   if (/^[a-zA-Z]:/.test(s)) s = s[0].toLowerCase() + s.slice(1);
   return s;
+}
+
+// The caller's folder, its checkout and the main checkout, each by its real name: git spells a
+// folder out where the caller may have come by a short Windows name (RUNNER~1) or a link, and
+// toContainerPath compares the texts.
+export function callersPlaces(git, cwd) {
+  const real = (p) => realpathSync.native(p);
+  const common = git(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd);
+  return {
+    cwd: real(cwd),
+    top: real(git(["rev-parse", "--show-toplevel"], cwd)),
+    hostRoot: path.dirname(real(common)),
+  };
 }
 
 export function toContainerPath(hostRoot, hostPath) {
@@ -1134,11 +1148,7 @@ async function main() {
     console.log(`docker ${args.join(" ")}`);
     return;
   }
-  const cwd = process.cwd();
-  const top = git(["rev-parse", "--show-toplevel"], cwd);
-  const hostRoot = path.dirname(
-    path.resolve(git(["rev-parse", "--path-format=absolute", "--git-common-dir"], cwd)),
-  );
+  const { cwd, top, hostRoot } = callersPlaces(git, process.cwd());
   const containerCwd = toContainerPath(hostRoot, cwd);
   const workTree = toContainerPath(hostRoot, top);
   // Refused before Docker is asked anything (F-496-4).

@@ -120,7 +120,8 @@ export function useOverlayFocus(
         onCloseRef.current();
         return;
       }
-      if (event.key !== "Tab" || !container.current) return;
+      // Already handled, such as a suggestion an editor takes with Tab.
+      if (event.key !== "Tab" || event.defaultPrevented || !container.current) return;
       // Neither what is inert, nor what a closed disclosure holds, nor what only a script can
       // focus takes part in the loop.
       const items = [...container.current.querySelectorAll<HTMLElement>(focusableSelector)].filter(
@@ -135,10 +136,11 @@ export function useOverlayFocus(
       const last = items.at(-1);
       if (!last) return;
       const at = document.activeElement as HTMLElement | null;
-      // Between the first and the last item Tab is the browser's own. Not from an element it
-      // does not reach, such as an item inside a menu: from there the browser would skip what
-      // stands before the composite, or leave the overlay.
-      if (at && at !== container.current && container.current.contains(at) && !inTabOrder(at)) {
+      // Between the first and the last item Tab is the browser's own. Not from an element taken
+      // out of the order on purpose, such as an item inside a menu: from there the browser would
+      // skip what stands before the composite, or leave the overlay.
+      const outside = at?.hasAttribute("tabindex") && at.tabIndex < 0;
+      if (at && at !== container.current && container.current.contains(at) && outside) {
         event.preventDefault();
         const side = event.shiftKey
           ? Node.DOCUMENT_POSITION_PRECEDING
