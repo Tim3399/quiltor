@@ -312,6 +312,19 @@ Why this cut:
   **That no longer holds since the slots grew:** with 6 Linux, 14 Windows and 4 macOS slots plus Core,
   the full matrix asks for more than 20 jobs at once, so three to five of them wait for a runner.
 
+### Tools tests on macOS and Windows
+
+"Tools tests", the last step of `cross-platform-native` ("Core on macos-15" and "Core on
+windows-2025"), runs `npm run test:tools` (T-669). Linux runs the same tests inside
+`npm run check`; this is the only CI run on the two other systems.
+
+- **Not hidden by a red step.** Its condition is `!cancelled()`, the one step condition outside
+  the uploads that uses a status function.
+- **Setup first.** The job sets up Node and runs `npm ci` before the Backend suite, so a red
+  suite cannot leave them out.
+- **Contract.** `validate_tools_tests` in `workflow_contract.py` holds the step word for word,
+  both systems and the setup.
+
 ### Shards by duration
 
 Since T-38 no browser slot uses `--shard`. `tools/dev/test-shards.mjs select` lists both suites

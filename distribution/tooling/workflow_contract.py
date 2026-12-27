@@ -2150,6 +2150,46 @@ APT_CACHE_SAVE_CONDITION = (
 )
 
 
+TOOLS_STEP = (
+    "      - name: Tools tests\n        if: ${{ !cancelled() }}\n        run: npm run test:tools"
+)
+TOOLS_SYSTEMS = "        os: [macos-15, windows-2025]\n"
+
+
+def _without_comments(step: str) -> str:
+    # A comment above the next step or job belongs to this one's text; it changes nothing.
+    return re.sub(r"^ *(?:#.*)?\n", "", step + "\n", flags=re.MULTILINE).rstrip()
+
+
+def validate_tools_tests(sources: dict[Path, str]) -> None:
+    """
+    Core on macos-15 and windows-2025 runs the tools tests (T-669); no other CI job does there.
+
+    The step is exactly TOOLS_STEP, so it runs after a red step. Node and `npm ci` are set up
+    without a condition before the first test step: a red suite cannot leave them out.
+    """
+
+    job = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-native")
+    if TOOLS_SYSTEMS not in job or "    runs-on: ${{ matrix.os }}\n" not in job:
+        raise WorkflowContractError("the tools tests must run on macos-15 and on windows-2025")
+    steps = [_without_comments(step) for step in _steps(job)]
+    if steps.count(TOOLS_STEP) != 1:
+        raise WorkflowContractError(
+            "cross-platform-native must run the tools tests once, exactly:\n" + TOOLS_STEP
+        )
+    first_test = next(
+        (i for i, step in enumerate(steps) if step.startswith("      - name: Backend suite\n")),
+        0,
+    )
+    before = steps[:first_test]
+    node = [step for step in before if step.startswith("      - uses: actions/setup-node@")]
+    if len(node) != 1 or "if:" in node[0] or "      - run: npm ci" not in before:
+        raise WorkflowContractError(
+            "the tools tests need setup-node and `npm ci`, unconditional and before the "
+            "Backend suite of cross-platform-native"
+        )
+
+
 def validate_required_step_conditions(sources: dict[Path, str]) -> None:
     """
     C-20: no step condition in a gated job can skip a test in full mode.
@@ -2173,6 +2213,9 @@ def validate_required_step_conditions(sources: dict[Path, str]) -> None:
                     continue
                 # Saving the apt cache is no test either; the condition keeps an empty one out.
                 if condition == APT_CACHE_SAVE_CONDITION and "actions/cache/save@" in step:
+                    continue
+                # It only adds a run after a red step; validate_tools_tests holds it.
+                if _without_comments("      - " + step.rstrip()) == TOOLS_STEP:
                     continue
                 if condition in UPLOAD_CONDITIONS and re.search(
                     r"^        uses: actions/upload-artifact@", step, re.MULTILINE
@@ -3379,6 +3422,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_dry_run_skips_secrets(sources)
         validate_type_check_extras(sources)
         validate_desktop_bridge_tests(sources)
+        validate_tools_tests(sources)
         validate_native_release_targets(sources)
         validate_security_events_scope(sources)
         validate_writing_data(sources)

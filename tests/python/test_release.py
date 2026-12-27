@@ -2506,6 +2506,83 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 workflow_contract.validate_repository()
         validator.assert_called_once()
 
+    def test_core_on_macos_and_windows_runs_the_tools_tests_after_a_red_step(self):
+        """T-669: the only CI run of the tools tests on macos-15 and windows-2025."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_tools_tests(sources)
+        workflow_contract.validate_required_step_conditions(sources)
+        workflow = sources[TEST_WORKFLOW]
+        step = workflow_contract.TOOLS_STEP
+        self.assertEqual(workflow.count(step), 1)
+        start = workflow.index("  cross-platform-native:\n")
+        end = workflow.index("  cross-platform-browser:\n")
+        core = workflow[start:end]
+        node = core[
+            core.index("      - uses: actions/setup-node@") : core.index("      - run: npm ci")
+        ]
+
+        def in_core(old, new):
+            return workflow.replace(core, core.replace(old, new, 1), 1)
+
+        cases = {
+            "the step removed": (in_core(step, ""), "once, exactly"),
+            "hidden by a red step": (
+                in_core("        if: ${{ !cancelled() }}\n", ""),
+                "once, exactly",
+            ),
+            "another command": (in_core(step, f"{step} || true"), "once, exactly"),
+            "continuing on error": (
+                in_core(step, f"{step}\n        continue-on-error: true"),
+                "once, exactly",
+            ),
+            "commented out": (
+                in_core(step, "".join(f"#{line}\n" for line in step.splitlines()).rstrip()),
+                "once, exactly",
+            ),
+            "not on macOS": (in_core("[macos-15, windows-2025]", "[windows-2025]"), "macos-15"),
+            "not on Windows": (in_core("[macos-15, windows-2025]", "[macos-15]"), "windows-2025"),
+            "without Node": (in_core(node, ""), "setup-node"),
+            "without the packages": (in_core("      - run: npm ci\n", ""), "npm ci"),
+            "the packages after the suite": (
+                in_core("      - run: npm ci\n", "").replace(
+                    "      - name: Portable core\n",
+                    "      - run: npm ci\n      - name: Portable core\n",
+                ),
+                "npm ci",
+            ),
+        }
+        for label, (mutated_workflow, error) in cases.items():
+            with self.subTest(case=label):
+                self.assertNotEqual(mutated_workflow, workflow)
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated_workflow
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_tools_tests(mutated)
+
+    def test_the_repository_check_runs_the_tools_tests_contract(self):
+        with patch.object(
+            workflow_contract,
+            "validate_tools_tests",
+            side_effect=workflow_contract.WorkflowContractError("tools tests contract ran"),
+        ) as validator:
+            with self.assertRaisesRegex(
+                workflow_contract.WorkflowContractError, "tools tests contract ran"
+            ):
+                workflow_contract.validate_repository()
+        validator.assert_called_once()
+
+    def test_the_tools_step_condition_is_allowed_for_that_step_only(self):
+        sources = workflow_contract._workflow_sources()
+        mutated = dict(sources)
+        mutated[TEST_WORKFLOW] = sources[TEST_WORKFLOW].replace(
+            "      - name: Unit tests\n        if: matrix.slot == 1\n",
+            "      - name: Unit tests\n        if: ${{ !cancelled() }}\n",
+            1,
+        )
+        self.assertNotEqual(mutated[TEST_WORKFLOW], sources[TEST_WORKFLOW])
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "could skip a test"):
+            workflow_contract.validate_required_step_conditions(mutated)
+
     def test_browser_worker_defaults_are_bounded_and_overridable(self):
         product = (REPO_ROOT / "playwright.config.ts").read_text(encoding="utf-8")
         design = (REPO_ROOT / "playwright.design.config.ts").read_text(encoding="utf-8")
