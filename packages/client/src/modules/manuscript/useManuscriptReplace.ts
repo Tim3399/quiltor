@@ -9,6 +9,8 @@ export interface ReplaceOutcome {
   skipped: number;
   /** Titles of the chapters that had another text than the author saw. */
   leftOut: string[];
+  /** The state before was a version already, under a name of its own. */
+  heldBefore?: boolean;
 }
 
 /** One replacement: the manuscript it was made in, and what came of it. */
@@ -35,9 +37,9 @@ export function useManuscriptReplace({
   // Something else was changed since: neither the undo nor the message speaks of it any more.
   if (step && manuscript !== step.after && manuscript !== step.before) setStep(null);
 
-  const replace = (places: ChapterReplacement[], replacement: string) => {
+  const replace = (places: ChapterReplacement[], replacement: string, heldBefore = false) => {
     // Filled in by the update, which runs before the next render reads it.
-    const next: ReplaceStep = { replaced: 0, skipped: 0, leftOut: [] };
+    const next: ReplaceStep = { replaced: 0, skipped: 0, leftOut: [], heldBefore };
     onUpdate(
       (latest) => {
         const { manuscript: after, ...outcome } = replaceInManuscript(

@@ -330,12 +330,13 @@ export const manuscript = {
   replaceHitLinked: "Verknüpft",
   replaceChosen: "Ausgewählte ersetzen ({n})",
   replaceInBookWayBack:
-    "Rückgängig machen kannst du das nur, solange Quiltor geöffnet ist. Danach führt die Version „{name}“ zurück, die vorher angelegt wird.",
+    "Rückgängig machen kannst du das nur, solange Quiltor geöffnet ist. Danach führt die Version „{name}“ zurück, die vorher angelegt wird. Ist der jetzige Stand schon eine Version, führt diese zurück.",
   replaceInBookNoVersion:
     "Rückgängig machen kannst du das nur, solange Quiltor geöffnet ist. Die Beispielwelt hält keine Versionen fest.",
   replaceVersionName: "Vor dem Ersetzen: „{query}“ → „{replacement}“",
   replaceNotKept: "Es wurde nichts ersetzt, weil die Version vorher nicht angelegt werden konnte.",
   replaceLeftOut: "Nicht ersetzt, weil sich der Text inzwischen geändert hat: {titles}.",
+  replaceHeldBefore: "Der Stand davor war schon als Version festgehalten.",
   dailyWordGoal: "Wörter pro Tag",
   dailyProgress: "Heute geschrieben",
   dailyWordGoalHelp:

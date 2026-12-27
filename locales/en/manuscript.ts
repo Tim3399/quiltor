@@ -322,12 +322,13 @@ export const manuscript = {
   replaceHitLinked: "Linked",
   replaceChosen: "Replace selected ({n})",
   replaceInBookWayBack:
-    "You can only undo this while Quiltor is open. After that, the version “{name}”, which is kept beforehand, is the way back.",
+    "You can only undo this while Quiltor is open. After that, the version “{name}”, which is kept beforehand, is the way back. If the present state is a version already, that one is.",
   replaceInBookNoVersion:
     "You can only undo this while Quiltor is open. The example world keeps no versions.",
   replaceVersionName: "Before replacing: “{query}” → “{replacement}”",
   replaceNotKept: "Nothing was replaced, because the version could not be kept beforehand.",
   replaceLeftOut: "Not replaced, because the text has changed in the meantime: {titles}.",
+  replaceHeldBefore: "The state before was already kept as a version.",
   dailyWordGoal: "Words per day",
   dailyProgress: "Written today",
   dailyWordGoalHelp:

@@ -87,9 +87,12 @@ export function ReplaceInBookDialog({
   query: string;
   options: TextSearchOptions;
   replacement: string;
-  /** Saves and keeps the present state under this name. Missing where no versions are kept. */
-  onKeep?: (name: string) => Promise<void>;
-  onReplace: (places: ChapterReplacement[]) => void;
+  /**
+   * Saves and keeps the present state as a version of this name; false when it is one already,
+   * under a name of its own. Missing where no versions are kept.
+   */
+  onKeep?: (name: string) => Promise<boolean>;
+  onReplace: (places: ChapterReplacement[], heldBefore: boolean) => void;
   onClose: () => void;
 }) {
   const { t } = useI18n();
@@ -120,14 +123,15 @@ export function ReplaceInBookDialog({
   const replace = async () => {
     setBusy(true);
     setError("");
+    let created = true;
     try {
-      await onKeep?.(versionName);
+      if (onKeep) created = await onKeep(versionName);
     } catch (reason) {
       setError(`${t("replaceNotKept")} ${applicationErrorMessage(reason)}`);
       setBusy(false);
       return;
     }
-    onReplace(chosenReplacements(list, chosen));
+    onReplace(chosenReplacements(list, chosen), !created);
   };
 
   return (

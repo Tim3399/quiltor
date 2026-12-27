@@ -209,6 +209,7 @@ export function SearchReplaceBar({
                 t("replaceLeftOut", {
                   titles: outcome.leftOut.map((title) => title || t("untitled")).join(", "),
                 }),
+              outcome.heldBefore && t("replaceHeldBefore"),
             ]
               .filter(Boolean)
               .join(" ")}

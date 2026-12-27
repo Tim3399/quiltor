@@ -432,10 +432,15 @@ export function TextWorkspace({
   // The version to go back to once the undo steps are gone.
   const keepBeforeReplace = async (name: string) => {
     await onSave?.();
-    await quiltorClient.application.backup.saveSnapshot(name, false, { nameExisting: true });
+    const { created } = await quiltorClient.application.backup.saveSnapshot(name, false);
+    return created;
   };
-  const replaceInBook = (places: ChapterReplacement[], replacement: string) => {
-    replacing.replace(places, replacement);
+  const replaceInBook = (
+    places: ChapterReplacement[],
+    replacement: string,
+    heldBefore: boolean,
+  ) => {
+    replacing.replace(places, replacement, heldBefore);
     search.changeQuery(search.query);
     setBookReplacement(null);
     setBookReplaced((count) => count + 1);
@@ -821,7 +826,7 @@ ${markdownBody(current.body, current.marks)}
           options={search.options}
           replacement={bookReplacement}
           onKeep={versionsAvailable ? keepBeforeReplace : undefined}
-          onReplace={(places) => replaceInBook(places, bookReplacement)}
+          onReplace={(places, heldBefore) => replaceInBook(places, bookReplacement, heldBefore)}
           onClose={() => setBookReplacement(null)}
         />
       )}

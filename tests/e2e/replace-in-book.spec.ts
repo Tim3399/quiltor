@@ -58,9 +58,8 @@ test("A replace in the book keeps a version first, and one undo takes all of it 
   const after = ["Das Portal stand auf. Kein Portal war zu.", "Am Portal wartet Mara.", before[2]];
   await expect(page.getByLabel("Kapiteltext")).toHaveText(after[0]);
   await expect.poll(() => bodies(page, world.id)).toEqual(after);
-  expect(await versions(page, world.id)).toEqual([
-    "Erste Fassung · Vor dem Ersetzen: „Tor“ → „Portal“",
-  ]);
+  expect(await versions(page, world.id)).toEqual(["Erste Fassung"]);
+  await expect(page.getByText(/Der Stand davor war schon als Version festgehalten/)).toBeVisible();
 
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.getByLabel("Kapiteltext")).toHaveText(before[0]);

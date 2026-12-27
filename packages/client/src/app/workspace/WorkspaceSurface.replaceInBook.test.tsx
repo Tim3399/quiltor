@@ -124,14 +124,10 @@ describe("the replace in the whole book", () => {
   it("saves, keeps a version, replaces, and one undo takes everything back", async () => {
     const order: string[] = [];
     save.mockImplementation(async () => void order.push("save"));
-    snapshot.mockImplementation(async (name, upload, options) => {
+    snapshot.mockImplementation(async (name, upload) => {
       order.push("keep");
       expect(bodies()).toEqual(START);
-      expect([name, upload, options]).toEqual([
-        "Vor dem Ersetzen: „Tor“ → „Tür“",
-        false,
-        { nameExisting: true },
-      ]);
+      expect([name, upload]).toEqual(["Vor dem Ersetzen: „Tor“ → „Tür“", false]);
       return { ok: true, created: true, log: [] } as unknown as Saved;
     });
     await openDialog("Tor", "Tür");
@@ -171,12 +167,16 @@ describe("the replace in the whole book", () => {
     expect(bodies()?.[1]).toBe("Berta am Tor.");
   });
 
-  it("replaces where the state was a version already", async () => {
+  it("replaces where the state was a version already, and says so", async () => {
     snapshot.mockResolvedValue({ ok: true, created: false, log: [] } as unknown as Saved);
     await openDialog("Tor", "Tür");
+    expect(dialog().getByText(/Ist der jetzige Stand schon eine Version/)).toBeVisible();
     fireEvent.click(confirm());
     await closed();
     expect(bodies()).toEqual(DONE);
+    expect(
+      screen.getByText("4 ersetzt. Der Stand davor war schon als Version festgehalten."),
+    ).toBeInTheDocument();
   });
 
   it.each([
