@@ -63,6 +63,10 @@ Komponenten konsumieren bevorzugt semantische Rollen wie `--info-*`, `--success-
 `--warning-*`, `--error-*`, `--accent-primary-*` und `--focus-*`. Produkt-CSS verwendet direkte
 Familienrollen nur in explizit geprüften Visualisierungen.
 
+Der Schreibgarten hat zwei eigene Rollen, `--garden-leaf` (Moss) und `--garden-blossom` (Gold).
+Ihre Bedeutung ist Wachstum: etwas ist gewachsen, weil geschrieben wurde. Andere Komponenten
+verwenden sie nicht.
+
 Goldene Akzente ersetzen niemals Copper-Warning oder Rose-Error/Danger. Die Kontrasttests lösen
 auch Alias-Ketten auf und sichern kleine Schrift mit mindestens 4,5:1 sowie nicht-textuelle
 Zustände mit mindestens 3:1 in beiden Themes und auf interaktiven Materialflächen ab. Zusätzlich
