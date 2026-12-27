@@ -757,6 +757,23 @@
       ]
     },
     {
+      "name": "semantics.word-count",
+      "version": 1,
+      "owner": "quiltor/core",
+      "compatibility": {
+        "policy": "frozen",
+        "rule": "What counts as one word, on the server and in the editor."
+      },
+      "schema": "semantics/word-count/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "fixtures/word-count.v1.json",
+          "mediaType": "application/json",
+          "role": "golden"
+        }
+      ]
+    },
+    {
       "name": "semantics.world-state-evaluation",
       "version": 1,
       "owner": "quiltor/core",

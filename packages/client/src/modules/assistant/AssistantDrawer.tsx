@@ -2,7 +2,7 @@ import { BookOpenCheck, Plus, Sparkles, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Button, ConfirmDialog, IconButton, ListboxSelect, Sheet, SidePanel } from "../../design";
 import { useI18n } from "../../i18n";
-import type { Workspace } from "../../shared";
+import type { WorkspaceTarget } from "../../shared";
 import { useUserCapabilities } from "../../shared/capabilities";
 import { type Chapter, isChapterInBook } from "../manuscript";
 import type { FigureState } from "../story-world";
@@ -43,7 +43,7 @@ export function AssistantDrawer({
   currentChapterId: string;
   open: boolean;
   onApply: (proposals: AssistantProposal[]) => AssistantProposalApplyResult;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onNavigate: (target: WorkspaceTarget) => void;
   onBeforeSend: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -194,6 +194,12 @@ export function AssistantDrawer({
     );
   };
 
+  // The sheet covers the text on a compact screen: it goes before the editor takes the focus.
+  const navigate = (target: WorkspaceTarget) => {
+    if (compact && target.passage !== undefined) onClose();
+    onNavigate(target);
+  };
+
   const content = (
     <>
       {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: a header is not interactive; in the compact sheet it would be a page banner (T-452). */}
@@ -303,7 +309,7 @@ export function AssistantDrawer({
         onSendExplicit={(question) => void send(undefined, undefined, question)}
         onRunBatch={(entryId) => void send(entryId, { batch: true })}
         onOpenChapterPicker={openChapterPicker}
-        onNavigate={onNavigate}
+        onNavigate={navigate}
         onApply={apply}
         onDismiss={dismiss}
         onStartEdit={(entryId, index, proposal) =>
