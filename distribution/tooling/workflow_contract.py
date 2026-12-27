@@ -3230,6 +3230,90 @@ def validate_bootstrap_never_on_main(sources: dict[Path, str]) -> None:
         )
 
 
+BOOTSTRAP_NEW_COMMIT = (
+    "    if: github.event_name == 'workflow_dispatch' "
+    "|| contains(github.event.commits.*.distinct, true)\n"
+)
+# Where the pictures come from; everything these files import belongs to the inputs as well.
+BOOTSTRAP_ENTRIES = (
+    "apps/web/main.tsx",
+    "playwright.config.ts",
+    "tests/e2e/visual-baseline.spec.ts",
+    "vite.config.ts",
+)
+# Read by the run, but not through an import; a folder stands for its files.
+BOOTSTRAP_READ = (
+    ".github/workflows/visual-baselines-bootstrap.yml",
+    "apps/web/index.html",
+    "apps/web/public/",
+    "package-lock.json",
+    "package.json",
+    "tests/e2e/visual-baseline.spec.ts-snapshots/",
+)
+JS_IMPORT = re.compile(r"""(?:\bfrom|\bimport|\bimport\()\s*["'](\.[^"'\n]+)["']""")
+
+
+def _import_closure(entries: list[str], tracked: list[str]) -> set[str]:
+    """The entries and every tracked file they reach through relative imports."""
+
+    known = set(tracked)
+    reached: set[str] = set()
+    pending = list(entries)
+    while pending:
+        path = pending.pop()
+        if path in reached:
+            continue
+        reached.add(path)
+        if not path.endswith((".ts", ".tsx", ".mjs")):
+            continue
+        source = (REPO_ROOT / path).read_text(encoding="utf-8")
+        for target in JS_IMPORT.findall(source):
+            base = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+            tails = ("", ".ts", ".tsx", ".mjs", "/index.ts", "/index.tsx", "/index.mjs")
+            pending += [base + tail for tail in tails if base + tail in known][:1]
+    return reached
+
+
+def validate_bootstrap_triggers(sources: dict[Path, str], tracked: list[str] | None = None) -> None:
+    """
+    The baseline run starts for its inputs only, for all of them, and only for a new commit.
+
+    The inputs are derived: the programs the workflow runs, and what the spec, the client's entry
+    and the two configurations import. A pattern that names no file is an input that moved away.
+    """
+
+    bootstrap = sources[WORKFLOW_ROOT / "visual-baselines-bootstrap.yml"]
+    files = tracked if tracked is not None else path_filter.tracked_paths(REPO_ROOT)
+    block = re.search(
+        r"^  push:\n(?:    .*\n)*?    paths:\n((?:      - .*\n)+)", bootstrap, re.MULTILINE
+    )
+    if block is None:
+        raise WorkflowContractError("the baseline run must start on its inputs only: push paths")
+    patterns = re.findall(r'^      - "([^"!\n]+)"$', block.group(1), re.MULTILINE)
+    if len(patterns) != block.group(1).count("\n"):
+        raise WorkflowContractError("every path of the baseline run is one quoted pattern")
+    globs = {pattern: path_filter.glob_to_regex(pattern) for pattern in patterns}
+    gone = [name for name, glob in globs.items() if not any(map(glob.fullmatch, files))]
+    if gone:
+        raise WorkflowContractError("the baseline run names no file with: " + ", ".join(gone))
+    jobs = bootstrap.partition("\njobs:")[2]
+    programs = [path for path in re.findall(r"\btools/[\w./-]+", jobs) if path in files]
+    inputs = _import_closure([*BOOTSTRAP_ENTRIES, *programs], files)
+    inputs.update(path for path in files if path.startswith(BOOTSTRAP_READ))
+    missing = sorted(
+        path for path in inputs if not any(glob.fullmatch(path) for glob in globs.values())
+    )
+    if missing:
+        raise WorkflowContractError(
+            "an input of the baseline pictures does not start their run: " + ", ".join(missing[:5])
+        )
+    if BOOTSTRAP_NEW_COMMIT not in _job_body(bootstrap, "gap"):
+        raise WorkflowContractError(
+            "a push without a new commit must not start the baseline run: "
+            + BOOTSTRAP_NEW_COMMIT.strip()
+        )
+
+
 def validate_write_jobs_need_tests_and_gate(sources: dict[Path, str]) -> None:
     """
     C-17: every job that writes, pushes, reads a secret or creates the manifest needs tests and
@@ -3417,6 +3501,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_rerun_rechecks(sources)
         validate_ci_release_scope(sources)
         validate_bootstrap_never_on_main(sources)
+        validate_bootstrap_triggers(sources)
         validate_release_docs(repo_root)
         validate_write_jobs_need_tests_and_gate(sources)
         validate_dry_run_skips_secrets(sources)

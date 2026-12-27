@@ -951,6 +951,26 @@ Most of the product suite's time is what the tests check -- persistence reloads,
 viewport loops, axe scans, screenshots -- not duplicated setup. The brief expected minutes;
 locally it is about 11 % on the product suite and 44 % on the backend.
 
+## Generate visual baselines: when it runs (T-543)
+
+The workflow used to start on every push outside `main`; with one push per task branch, 25 runs
+stood in the queue in one night. It now starts
+
+- on a push that changes what the pictures are made from: the client, the texts, the test world,
+  the spec with its pictures, and the tools and configurations that take them. The workflow lists
+  the paths; `validate_bootstrap_triggers` derives them from the imports and is red when one is
+  missing;
+- and only when that push brings a commit no earlier push had. A reset, or a new branch on a
+  commit that was already pushed, shows a skipped run and takes no runner;
+- on a dispatch, always.
+
+A started run still looks first and ends after one small job when no picture is missing.
+
+**A missing picture is noticed without this run.** `visual-baseline-reach` in Test compares the
+names in the spec with the files of every system, runs in every full matrix and on every pull
+request that selects the browser group, and is red until the picture is there. A dispatch of
+"Generate visual baselines" for the branch fills it.
+
 ## Generate visual baselines: why runs go red (T-231)
 
 Of the last 130 runs of the workflow, 16 are red (state of 2026-11-08, `gh run list`). Every red run

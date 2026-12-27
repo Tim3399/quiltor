@@ -4108,6 +4108,54 @@ def gate_values(full_matrix, selected=None, results=None):
     return values
 
 
+class BaselineTriggerContractTests(unittest.TestCase):
+    """T-543: the baseline run starts for its inputs and a new commit, not for every push."""
+
+    PATH = TEST_WORKFLOW.parent / "visual-baselines-bootstrap.yml"
+
+    def setUp(self):
+        self.sources = workflow_contract._workflow_sources()
+
+    def test_each_dropped_input_and_each_wider_trigger_is_refused(self):
+        source = self.sources[self.PATH]
+        paths = re.search(r"    paths:\n(?:      - .*\n)+", source)
+        assert paths is not None
+        for name, original, replacement, error in (
+            ("no filter", paths.group(0), "", "push paths"),
+            ("the client", '      - "packages/client/**"\n', "", "packages/client/"),
+            ("the texts", '      - "locales/**"\n', "", "locales/"),
+            ("the world", '      - "tests/world/**"\n', "", "tests/world/"),
+            ("the spec", '      - "tests/e2e/visual-baseline.spec.ts"\n', "", "baseline.spec.ts"),
+            (
+                "the pictures themselves",
+                '      - "tests/e2e/visual-baseline.spec.ts-snapshots/**"\n',
+                "",
+                "spec.ts-snapshots/",
+            ),
+            (
+                "what a program imports",
+                '      - "tools/quality/visual_baseline_reach.mjs"\n',
+                "",
+                "tools/quality/visual_baseline_reach.mjs",
+            ),
+            ("a dead pattern", '"locales/**"', '"locales/**"\n      - "gone/**"', "names no file"),
+            ("an exclusion", '"locales/**"', '"locales/**"\n      - "!locales/de/**"', "quoted"),
+            (
+                "an old commit starts it",
+                workflow_contract.BOOTSTRAP_NEW_COMMIT,
+                "",
+                "without a new commit",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(source.count(original), 1)
+                mutated = {**self.sources, self.PATH: source.replace(original, replacement)}
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, re.escape(error)
+                ):
+                    workflow_contract.validate_bootstrap_triggers(mutated)
+
+
 class FullMatrixVerdictContractTests(unittest.TestCase):
     """T-35 P2-a: test.yml's verdict is the release's test evidence (C-1, C-2, C-7, C-8, C-13,
     C-18, C-20)."""
