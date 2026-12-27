@@ -190,7 +190,7 @@ def snapshot(handler, request: Request, app) -> None:
     if refuse_on_full_disk(handler):
         return
     try:
-        with app.lock:
+        with app.history_lock(world.id):
             # The blobs of a version are the bulk of what an account stores (F-268-18).
             if refuse_growth_over_quota(handler, request):
                 return
@@ -223,7 +223,7 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
         return _send_unauthorized(handler, exc, "restore_remote")
     restored = []
     with _server_failures_answered(handler, app, "backup.remote_restore_failed", "restore_remote"):
-        with app.lock:
+        with app.history_lock(world_id):
             result = app.backups.restore_remote(
                 world_id,
                 request.session.sub,
@@ -234,7 +234,8 @@ def restore_from_endpoint(handler, request: Request, app) -> None:
                 restored=restored,
             )
         for context, entry in restored:
-            app.backups.adopt_remote_label(context, entry, authorization, app.lock)
+            locked = app.history_lock(context.root.name)
+            app.backups.adopt_remote_label(context, entry, authorization, locked)
         app.forget_world_damage(world_id)
         handler.send_json(result)
 
@@ -250,7 +251,7 @@ def restore_local(handler, request: Request, app) -> None:
     if world is None:
         return
     try:
-        with app.lock:
+        with app.history_lock(world.id):
             result = app.backups.restore_local(
                 str(payload.get("name", "")),
                 world.document_location,
@@ -323,9 +324,9 @@ def damaged_sources(handler, request: Request, app) -> None:
 @contextmanager
 def _world_locks(app, world_id: str) -> Iterator[None]:
     # Locks in this order only: _sync_lock(world) -> world_lifecycle.holding(world) ->
-    # app.lock, never an earlier one under a later one. Neither of these two is held over the
+    # the world's history -> app.lock, never an earlier one under a later one. Neither of these two is held over the
     # network (T-525): a slow backup server would stop every save.
-    with app.world_lifecycle.holding(world_id), app.lock:
+    with app.world_lifecycle.holding(world_id), app.history_lock(world_id):
         yield
 
 

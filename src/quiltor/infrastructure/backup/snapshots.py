@@ -135,6 +135,10 @@ SNAPSHOT_KINDS: frozenset[str] = frozenset(get_args(SnapshotKind))
 LABELS_NAME = "labels.jsonl"
 BLOB_STAGING_PREFIX = ".quiltor-blob-"
 _MAX_LABEL_LINE_BYTES = 1024
+# Which versions were thinned out, and the parent each one had: {"id", "parent"} per line.
+PRUNED_NAME = "pruned.jsonl"
+HISTORY_STAGING_PREFIX = ".quiltor-history-"
+_BLOB_REST = re.compile(r"[0-9a-f]{62}")
 
 # The name a restore gives the state it is about to replace (D-57 F3). Persisted
 # as written, like every generated name; its label says "before-restore".
@@ -176,6 +180,16 @@ def _version_line(entry: SnapshotManifest, labels: Mapping[str, SnapshotKind]) -
         "subject": message,
         "kind": labels.get(entry["id"]) or message_kind(message),
     }
+
+
+def _labelled(line: bytes) -> str | None:
+    """The version a line of the labels speaks of, None for a torn one."""
+    try:
+        parsed = json.loads(line)
+    except ValueError:
+        return None
+    said = parsed.get("id") if isinstance(parsed, dict) else None
+    return said if isinstance(said, str) else None
 
 
 def _named_over(entry: SnapshotManifest) -> bool:
@@ -790,6 +804,77 @@ class SnapshotStore:
             index.write((json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8"))
             index.flush()
             os.fsync(index.fileno())
+
+    # ----------------------------------------------------------------- thinning
+
+    def history_stamp(self, ctx: HistoryContext) -> str:
+        """Changes when the index or the labels do: what a plan to thin out was made of."""
+        stamp = hashlib.sha256()
+        for path in (self._index_path(ctx), self._labels_path(ctx)):
+            payload = path.read_bytes() if path.exists() else b""
+            stamp.update(len(payload).to_bytes(8, "big") + payload)
+        return stamp.hexdigest()
+
+    def apply_pruning(self, ctx: BackupContext, gone: set[str], stamp: str) -> bool:
+        """Remove the versions `gone` as planned from `stamp`; False where the history changed
+        since. The caller holds the history exclusively (`changing_history`).
+
+        In this order, so that a stop at any step leaves no entry without its blobs: the note
+        of each parent, the new index, the labels, the blobs. A file the system will not give
+        up now stays for the next run."""
+        if not gone or self.history_stamp(ctx) != stamp:
+            return False
+        index = self._index_path(ctx)
+        payload = index.read_bytes() if index.exists() else b""
+        entries, retained = self._parse_index(ctx, payload)
+        removed = [entry for entry in entries if entry["id"] in gone]
+        if not removed:
+            return False
+        kept = [entry for entry in entries if entry["id"] not in gone]
+        lines = [line for line in payload[:retained].splitlines(keepends=True) if line.strip()]
+        remaining = b"".join(
+            line.rstrip(b"\r\n") + b"\n"
+            for line, entry in zip(lines, entries, strict=True)
+            if entry["id"] not in gone
+        )
+        self._note_pruned(ctx, removed)
+        with _held(ctx.root) as root:
+            root.put(index.name, remaining, prefix=HISTORY_STAGING_PREFIX)
+            labels = self._labels_path(ctx)
+            if labels.exists():
+                said = labels.read_bytes().splitlines(keepends=True)
+                left = [line for line in said if _labelled(line) not in gone]
+                if len(left) != len(said):
+                    root.put(LABELS_NAME, b"".join(left), prefix=HISTORY_STAGING_PREFIX)
+        self._remove_unnamed_blobs(ctx, kept)
+        return True
+
+    def _note_pruned(self, ctx: BackupContext, removed: list[SnapshotManifest]) -> None:
+        _assert_contained(ctx.root, ctx.root / PRUNED_NAME)
+        with _held(ctx.root) as root, root.open(PRUNED_NAME, "a+b") as notes:
+            notes.seek(0, os.SEEK_END)
+            if notes.tell():
+                notes.seek(-1, os.SEEK_END)
+                if notes.read(1) != b"\n":
+                    notes.write(b"\n")
+            for entry in removed:
+                line = {"id": entry["id"], "parent": entry.get("parent", "")}
+                notes.write((json.dumps(line) + "\n").encode("utf-8"))
+            notes.flush()
+            os.fsync(notes.fileno())
+
+    def _remove_unnamed_blobs(self, ctx: BackupContext, kept: list[SnapshotManifest]) -> None:
+        """Also what an interrupted write left: every writer holds the history while its blobs
+        have no entry yet."""
+        named = {
+            digest for entry in kept for digest in _manifest_digests(entry, ctx.root.name).values()
+        }
+        for shard in (ctx.root / "blobs").glob("[0-9a-f][0-9a-f]"):
+            _assert_contained(ctx.root, shard)
+            for blob in shard.iterdir():
+                if _BLOB_REST.fullmatch(blob.name) and shard.name + blob.name not in named:
+                    with contextlib.suppress(OSError):
+                        blob.unlink()
 
     def world_copy_staging(self) -> AbstractContextManager[str]:
         """A temp folder for a copy of a world; the next start removes one a hard end left."""

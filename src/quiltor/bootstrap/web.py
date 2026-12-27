@@ -51,6 +51,7 @@ from quiltor.infrastructure.persistence.assistant_usage import (
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.staging_sweep import sweep_orphaned_staging
+from quiltor.infrastructure.persistence.world_locks import HistoryThenApplication
 from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.infrastructure.platform.process_presence import (
     ALONE,
@@ -90,6 +91,10 @@ class WebWorldContext:
     @property
     def backups_dir(self) -> Path:
         return self.document_location.backups
+
+
+#: A world's history lock and then the application lock, by world id.
+HistoryLock = Callable[[str], AbstractContextManager[None]]
 
 
 @dataclass(frozen=True, slots=True)
@@ -177,6 +182,8 @@ class BackupRouteServices:
     damaged_worlds: Any = None
     # No default: a table of its own would exclude nobody (T-502).
     world_lifecycle: WorldLifecycleLocks = field(kw_only=True)
+    # The world's history lock, then `lock`: around every write of a history (T-233).
+    history_lock: HistoryLock = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +193,7 @@ class SynchronizationRouteServices:
     backup_authorization: BackupAuthorizationSource
     worlds: Any = None
     default_endpoint: Callable[[], str] = lambda: ""
+    history_lock: HistoryLock = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -223,6 +231,7 @@ class HistoryRouteServices:
     version_restored: Any = None
     # After a successful restore: damage met later is new and is logged again (D-536).
     forget_world_damage: Callable[[str], None] = lambda _world_id: None
+    history_lock: HistoryLock = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -624,6 +633,12 @@ class WebApplication:
         if self.presence is not None:
             self.presence.leave()
 
+    def history_lock(self, world_id: str) -> AbstractContextManager[None]:
+        """The world's history lock and then `lock`, for a request that writes a history."""
+        return HistoryThenApplication(
+            lambda: self.application.world_locks.writing_history(world_id), self.lock
+        )
+
     def route_services(self, path: str):
         """Expose only the capabilities owned by the selected route context."""
 
@@ -683,6 +698,7 @@ class WebApplication:
                 self.backup_authorization,
                 self.application.worlds,
                 self.application.backups.default_endpoint,
+                history_lock=self.history_lock,
             )
         if path.startswith("/api/backup") or path == "/backup/callback":
             return BackupRouteServices(
@@ -697,6 +713,7 @@ class WebApplication:
                 self.application.damaged_worlds,
                 hosted=self.operation_profile == HOSTED,
                 world_lifecycle=self.world_lifecycle,
+                history_lock=self.history_lock,
             )
         if path.startswith("/api/place-map"):
             return PlaceMapRouteServices(
@@ -729,6 +746,7 @@ class WebApplication:
                 self.application.worlds.finish_promotion,
                 self.application.backups.version_restored,
                 self.forget_world_damage,
+                history_lock=self.history_lock,
             )
         if path.startswith("/api/writing-assistance"):
             return WritingAssistanceRouteServices(
