@@ -1,8 +1,6 @@
 import { isRecord } from "../../shared/isRecord";
 import type { CloudSyncStatus, SynchronizationGateway, SyncTarget } from "../application";
-import { decodeManuscriptV1 } from "../contracts/v1/manuscript";
-import { decodeStoryboardsV1 } from "../contracts/v1/storyboards";
-import { decodeStoryWorldV1 } from "../contracts/v1/storyWorld";
+import { decodePreviewDocuments, decodeWarnings } from "./decoding";
 import {
   type HttpApplicationState,
   invalidResponse,
@@ -99,21 +97,12 @@ export function createSynchronizationHttpGateway(
         !digest(wire.snapshotId)
       )
         invalidResponse();
-      const documents = record(wire.documents);
-      try {
-        return {
-          ok: true,
-          generation: wire.generation,
-          snapshotId: wire.snapshotId,
-          documents: {
-            manuscript: decodeManuscriptV1(documents.manuscript).document,
-            figures: decodeStoryWorldV1(documents.figures).document,
-            storyboards: decodeStoryboardsV1(documents.storyboards).document,
-          },
-        };
-      } catch {
-        return invalidResponse();
-      }
+      return {
+        ok: true,
+        generation: wire.generation,
+        snapshotId: wire.snapshotId,
+        documents: decodePreviewDocuments(record(wire.documents)),
+      };
     },
     target: async () =>
       decodeSyncTarget(await requestJson(withWorldQuery(state, "/api/sync/target"))),
@@ -124,10 +113,7 @@ export function createSynchronizationHttpGateway(
       if (
         wire.ok !== true ||
         typeof wire.reloadRequired !== "boolean" ||
-        (wire.localSnapshotId !== undefined && !digest(wire.localSnapshotId)) ||
-        (wire.warnings !== undefined &&
-          (!Array.isArray(wire.warnings) ||
-            wire.warnings.some((warning) => warning !== "sync.state_not_saved")))
+        (wire.localSnapshotId !== undefined && !digest(wire.localSnapshotId))
       )
         invalidResponse();
       return {
@@ -137,9 +123,7 @@ export function createSynchronizationHttpGateway(
         ...(wire.localSnapshotId === undefined
           ? {}
           : { localSnapshotId: wire.localSnapshotId as string }),
-        ...(wire.warnings === undefined
-          ? {}
-          : { warnings: wire.warnings as Array<"sync.state_not_saved"> }),
+        ...decodeWarnings(wire.warnings, "sync.state_not_saved"),
       };
     },
   };
