@@ -658,6 +658,31 @@ class AssistantJobStore:
                 """
             )
 
+    def forget_world(self, owner_sub: str, world_id: str) -> list[str]:
+        """Remove what the queue holds of a world that is gone for good; the ids still running.
+
+        A running job keeps its row, without its request: whoever computes it reads there that
+        it is cancelled, and ends it without a result (T-705).
+        """
+
+        with self._connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                "DELETE FROM assistant_jobs WHERE owner_sub=? AND world_id=? AND status!='running'",
+                (owner_sub, world_id),
+            )
+            conn.execute(
+                "UPDATE assistant_jobs SET cancel_requested=1, request_json='{}' "
+                "WHERE owner_sub=? AND world_id=?",
+                (owner_sub, world_id),
+            )
+            running = conn.execute(
+                "SELECT id FROM assistant_jobs WHERE owner_sub=? AND world_id=?",
+                (owner_sub, world_id),
+            ).fetchall()
+            conn.commit()
+        return [row["id"] for row in running]
+
     def prune(self) -> None:
         cutoff = (datetime.now(UTC) - timedelta(days=JOB_RETENTION_DAYS)).isoformat()
         with self._connection() as conn:
