@@ -346,8 +346,8 @@ class StartTests(unittest.TestCase):
             (models / "m.gguf").write_bytes(b"")
             captured: dict = {}
 
-            def spawn(argv, data, log_name, env=None):
-                captured.update(argv=argv, env=env)
+            def spawn(argv, data, log_name, env=None, drop_env_prefixes=()):
+                captured.update(argv=argv, env=env, dropped=drop_env_prefixes)
                 return object(), data / log_name
 
             with (
@@ -363,6 +363,7 @@ class StartTests(unittest.TestCase):
             self.assertIn(expected, argv)
         self.assertNotIn("sekret", " ".join(argv))
         self.assertEqual(captured["env"], {"LLAMA_API_KEY": "sekret"})
+        self.assertEqual(captured["dropped"], ("LLAMA_ARG_",))
 
 
 class PipelineTests(unittest.TestCase):

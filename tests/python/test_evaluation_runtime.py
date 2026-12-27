@@ -7,7 +7,7 @@ import io
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -93,11 +93,9 @@ class PinnedRuntimeTests(unittest.TestCase):
             patch.object(run_local_stack.subprocess, "Popen", side_effect=popen),
             redirect_stdout(io.StringIO()),
             redirect_stderr(io.StringIO()),
+            suppress(Stop),
         ):
-            try:
-                run_local_stack.main()
-            except Stop:
-                pass
+            run_local_stack.main()
         self.assertEqual(started[0][0], str(server))
 
     def test_a_failed_fetch_is_a_tool_error(self) -> None:
