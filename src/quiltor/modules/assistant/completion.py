@@ -309,13 +309,10 @@ def _proposal_envelopes(
     return envelopes
 
 
-def _resolution_clarification_reply(
-    resolution: ProposalResolutionResult,
-    trace: list[dict[str, Any]],
-    language: str,
+def _clarification_reply(
+    clarification: dict[str, Any], trace: list[dict[str, Any]], language: str = "de"
 ) -> dict[str, Any]:
-    clarification = resolution.clarification or {"candidates": []}
-    candidates = clarification.get("candidates") or []
+    """The question back to the author: which of the candidates is meant."""
     return {
         "message": (
             "Which element do you mean?" if language == "en" else "Welches Element meinst du?"
@@ -325,16 +322,29 @@ def _resolution_clarification_reply(
         "sources": [],
         "proposals": [],
         "clarification": clarification,
-        "agentTrace": [
+        "agentTrace": trace,
+    }
+
+
+def _resolution_clarification_reply(
+    resolution: ProposalResolutionResult,
+    trace: list[dict[str, Any]],
+    language: str,
+) -> dict[str, Any]:
+    clarification = resolution.clarification or {"candidates": []}
+    return _clarification_reply(
+        clarification,
+        [
             *trace,
             *(decision_trace(item) for item in resolution.decisions),
             {
                 "step": "clarification",
                 "reason": "ambiguous create resolution",
-                "candidateCount": len(candidates),
+                "candidateCount": len(clarification.get("candidates") or []),
             },
         ],
-    }
+        language,
+    )
 
 
 CHUNK_SCOPES = {
@@ -864,17 +874,10 @@ def _complete_once(
     reference = resolve_reference(question, history, figures)
     if reference and reference.get("clarification"):
         clarification = reference["clarification"]
-        return {
-            "message": "Welches Element meinst du?",
-            "messageKey": "whichElementDoYouMean",
-            "citations": [],
-            "sources": [],
-            "proposals": [],
-            "clarification": clarification,
-            "agentTrace": [
-                {"step": "clarification", "candidateCount": len(clarification["candidates"])}
-            ],
-        }
+        return _clarification_reply(
+            clarification,
+            [{"step": "clarification", "candidateCount": len(clarification["candidates"])}],
+        )
     if reference and reference.get("resolvedId"):
         question = f"{question}\n[Resolved reference: {reference['resolvedId']}]"
     context = retrieve(chunks, question)
@@ -946,15 +949,7 @@ def _complete_once(
                     "candidateCount": len(candidates),
                 }
             )
-            return {
-                "message": "Welches Element meinst du?",
-                "messageKey": "whichElementDoYouMean",
-                "citations": [],
-                "sources": [],
-                "proposals": [],
-                "clarification": {"candidates": candidates},
-                "agentTrace": trace,
-            }
+            return _clarification_reply({"candidates": candidates}, trace)
     duplicate = existing_creation_target(question, figures, contract)
     if duplicate and set(contract["requiredKinds"]) == {"create_element"}:
         source_id = f"element:{duplicate['id']}"
