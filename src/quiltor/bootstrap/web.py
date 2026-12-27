@@ -747,6 +747,8 @@ class WebApplication:
 
 #: Set by docker-compose.yml: this deployment has no one-user mode to fall back to.
 OIDC_REQUIRED_ENV = "QUILTOR_OIDC_REQUIRED"
+_REQUIRED = {"1", "true", "yes", "on"}
+_NOT_REQUIRED = {"", "0", "false", "no", "off"}
 _SIGN_IN_VARIABLES = (
     "QUILTOR_OIDC_ISSUER",
     "QUILTOR_OIDC_CLIENT_ID",
@@ -759,10 +761,14 @@ def _require_sign_in_configuration() -> None:
     """Refuse the start where sign-in is required and not configured (T-686).
 
     Compose cannot refuse it: it would refuse the backup endpoint alone as well. Without the
-    refusal an empty issuer would silently mean the local identity.
+    refusal an empty issuer would silently mean the local identity. So would a value nobody
+    understands: it refuses the start as well.
     """
-    if os.environ.get(OIDC_REQUIRED_ENV, "").strip() != "1":
+    required = os.environ.get(OIDC_REQUIRED_ENV, "").strip().lower()
+    if required in _NOT_REQUIRED:
         return
+    if required not in _REQUIRED:
+        raise RuntimeError(f"{OIDC_REQUIRED_ENV} must be 1 or 0.")
     missing = [name for name in _SIGN_IN_VARIABLES if not os.environ.get(name, "").strip()]
     if missing:
         raise RuntimeError(f"Set {', '.join(missing)} before starting (.env, see .env.example).")

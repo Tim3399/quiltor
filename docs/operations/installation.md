@@ -416,6 +416,9 @@ If `.env` has no value for `QUILTOR_OIDC_ISSUER`, `QUILTOR_OIDC_CLIENT_ID`,
 `QUILTOR_OIDC_CLIENT_SECRET` or `QUILTOR_PUBLIC_URL`, Quiltor does not start. `docker compose up -d`
 itself then reports no error; `docker compose logs quiltor` names the missing values.
 
+When you update to Quiltor 3.27, rebuild the image: `docker compose up -d --build`. An older image
+does not check these values; without them it starts, but answers every page with status 403.
+
 To start only the backup server, without Quiltor and with only the `QUILTOR_BACKUP_*` values in
 `.env`:
 
