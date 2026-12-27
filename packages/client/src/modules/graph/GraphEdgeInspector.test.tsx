@@ -56,6 +56,21 @@ function renderInspector(overrides: Partial<ComponentProps<typeof GraphEdgeInspe
 }
 
 describe("GraphEdgeInspector", () => {
+  it("offers the two ends as a button only where it leads to the edge", () => {
+    const onOpen = vi.fn();
+    renderInspector({ onOpen, openLabel: "Open on the board" });
+
+    const entry = screen.getByRole("button", { name: "Ada ↔ Bela" });
+    expect(entry).toHaveAccessibleDescription("Open on the board");
+    fireEvent.click(entry);
+    expect(onOpen).toHaveBeenCalledWith(entry);
+
+    cleanup();
+    renderInspector();
+    expect(screen.queryByRole("button", { name: "Ada ↔ Bela" })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: "Relationship" })).not.toHaveAttribute("tabindex");
+  });
+
   it("edits the shared label and direction language", () => {
     const callbacks = renderInspector();
 

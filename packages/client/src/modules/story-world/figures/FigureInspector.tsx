@@ -26,6 +26,8 @@ export type FigureInspectorProps = {
   onState: (state: FigureState) => void;
   onDelete: () => void;
   onSelectMoment: (id: string | null) => void;
+  /** Opens a relationship on the board, asked for by this entry of the list. */
+  onOpenEdge: (id: string, entry: HTMLElement) => void;
 };
 
 type InspectorTab = "card" | "profile" | "links";
@@ -38,6 +40,7 @@ export function FigureInspector({
   onState,
   onDelete,
   onSelectMoment,
+  onOpenEdge,
 }: FigureInspectorProps) {
   const { locale, t } = useI18n();
   const [tab, setTab] = useState<InspectorTab>("card");
@@ -76,6 +79,7 @@ export function FigureInspector({
               activeMomentId={activeMomentId}
               onState={onState}
               onRequestDelete={(edge, name) => setDeleteEdge({ edge, name })}
+              onOpenEdge={onOpenEdge}
             />
           </TabPanel>
           <Button
