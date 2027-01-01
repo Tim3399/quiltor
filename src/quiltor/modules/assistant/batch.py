@@ -57,11 +57,18 @@ def broad_scope_message(chapter_count: int) -> str:
         estimate_batch_seconds(chapter_count, 0.7),
         estimate_batch_seconds(chapter_count, 1.3),
     )
+    minutes = f"{_format_minutes(low)}{_RANGE}{_format_minutes(high)} Minuten"
+    if chapter_count == 1:
+        return (
+            "Das betrifft dein ganzes Kapitel. Eine einzelne Anfrage bekäme dafür entweder "
+            "nicht genug Kontext oder nicht genug Antwortraum. Ich kann das Kapitel stattdessen "
+            f"Teil für Teil lesen, lokal geschätzt {minutes}. "
+            "Wähle es selbst aus, oder lass mich das Kapitel in Teilen lesen."
+        )
     return (
         f"Das betrifft alle {chapter_count} Kapitel. Eine einzelne Anfrage bekäme dafür entweder "
         f"nicht genug Kontext oder nicht genug Antwortraum. Ich kann die Kapitel stattdessen "
-        f"Teil für Teil lesen, lokal geschätzt "
-        f"{_format_minutes(low)}{_RANGE}{_format_minutes(high)} Minuten. "
+        f"Teil für Teil lesen, lokal geschätzt {minutes}. "
         f"Wähle einzelne Kapitel aus, oder lass mich alle Kapitel in Teilen lesen."
     )
 
@@ -69,7 +76,7 @@ def broad_scope_message(chapter_count: int) -> str:
 def broad_scope_reply(chapter_count: int) -> dict[str, Any]:
     """Same content as broad_scope_message(), plus the messageKey/messageParams the frontend
     needs to render it in the interface language -- see locales/{de,en}/assistant.ts's
-    broadScopeMessage key."""
+    broadScopeMessage key (and broadScopeMessageOne, which the frontend takes for one chapter)."""
     low, high = (
         estimate_batch_seconds(chapter_count, 0.7),
         estimate_batch_seconds(chapter_count, 1.3),

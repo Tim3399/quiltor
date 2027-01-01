@@ -23,6 +23,36 @@ The editor remains mounted and inert while the preview is open. Preview chapter
 navigation has independent state. Closing the preview restores the original
 editor selection, scroll offset and writing focus.
 
+## Hyphenation
+
+With the setting "Silbentrennung" on, a line breaks a word only at a place that
+Quiltor put there, so every host has the same break places (T-336). The web
+view's own dictionary is never asked (`hyphens: manual`): it differs between the
+systems, and some have none. Which of the places a line uses still depends on
+the text widths of its engine, so two engines may break different lines.
+
+- `withSoftHyphens()` (`bookHyphenation.ts`) puts U+00AD into the paragraphs of
+  the finished markup, at the places of the German TeX patterns (npm `hyphen`,
+  1996 spelling), at least two letters from each end of a word. A word with a
+  soft hyphen of the author's keeps only that one. Every book counts as German;
+  there is no language field.
+- `bookWordBreaks.ts` helps Paged.js where a page ends inside a word: the break
+  moves right behind the soft hyphen, also where bold or italic text begins
+  there, and the page ends with one `-`. Paged.js alone breaks a letter late and
+  draws no hyphen before "ä", "ö", "ü" and "ß".
+- `removeUnusedSoftHyphens()` then takes away every soft hyphen at which no line
+  breaks. The words of the PDF hold none, so a search finds them. No line moves
+  by it.
+- Copying from the preview leaves out the soft hyphens that remain.
+
+Stored text, search, comments and the other exports never see a soft hyphen of
+Quiltor's. The patterns load on demand with the first book paginated with hyphenation on.
+Hyphenopoly's smaller WebAssembly patterns were no choice: the content policy
+allows no WebAssembly where the browser's own AI is off.
+
+Step E of `tests/desktop/window_smoke.py` judges the breaks on Windows, macOS and
+Linux against one fixed list (`tests/desktop/window_book.py`).
+
 ## PDF boundary
 
 `renderBookPdf()` returns a Blob; `saveBookPdf(blob)` saves it through the platform

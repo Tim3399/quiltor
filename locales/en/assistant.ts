@@ -72,6 +72,7 @@ export const assistant = {
     "The request failed. Try again. If that does not help, reload the page.",
   pickChaptersIndividually: "Select chapters individually",
   readAllChaptersInParts: "Read all chapters in parts",
+  readOneChapterInParts: "Read the chapter in parts",
   nProposals: "{n} {n|proposal|proposals}",
   applyAll: "Apply all",
   packageOnlyTogetherHelp:
@@ -133,7 +134,7 @@ export const assistant = {
   proposalShortenAlias: "One alias: {limit} characters at most. Please shorten it with “Edit”.",
   proposalOnSuggestion: "Refers to the suggestion “{name}”, which is not applied yet.",
   proposalLeftOpen:
-    "Still open: {n}. These places changed after they were shown. Check the cards and apply them again.",
+    "Still open: {n} {n|entry|entries}. Something else is there by now. Check {n|the card|the cards}; tick “Replace” again for what you want replaced.",
   proposalGone: "deleted",
   proposalName: "Name",
   proposalLabel: "Label",
@@ -187,6 +188,8 @@ export const assistant = {
     "“{name}” already exists, so I haven't proposed a duplicate element. You can extend its existing profile or relationships instead.",
   broadScopeMessage:
     "This affects all {chapterCount} chapters. A single request would get either too little context or too little room to answer. I can read the chapters part by part instead, locally an estimated {minMinutes}\u2060\u2013\u2060{maxMinutes} minutes. Pick individual chapters, or let me read all chapters in parts.",
+  broadScopeMessageOne:
+    "This affects your whole chapter. A single request would get either too little context or too little room to answer. I can read the chapter part by part instead, locally an estimated {minMinutes}\u2060\u2013\u2060{maxMinutes} minutes. Pick it yourself, or let me read the chapter in parts.",
   proseRefusal:
     "I don't write or complete novel prose. But I can analyse the planned scene against your world, find contradictions, sort out the characters and relationships involved, or prepare its consequences as notes.",
   unsourcedManuscriptNote:
@@ -268,5 +271,6 @@ export const assistant = {
   extractionEmpty: "No new reviewable world state was found in the selected chapters.",
   errorAssistantPremiumRequired:
     "The AI assistant on this server is only available with premium access.",
-  errorAssistantTooManyJobs: "You already have {limit} open jobs. Wait until one is finished.",
+  errorAssistantTooManyJobs:
+    "You already have {limit} {limit|open job|open jobs}. Wait until {limit|it|one} is finished.",
 } as const;

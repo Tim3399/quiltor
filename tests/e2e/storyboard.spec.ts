@@ -36,7 +36,7 @@ async function openStoryboardLibrary(page: Page) {
   if (!(await library.isVisible())) {
     await page
       .getByRole("toolbar", { name: "Storyboard-Werkzeuge" })
-      .getByRole("button", { name: "Elementbibliothek" })
+      .getByRole("button", { name: "Elementbibliothek ein-/ausblenden" })
       .click();
   }
   await expect(library).toBeVisible();
@@ -342,12 +342,15 @@ test("no key deletes or undoes on the storyboard behind a modal dialog (T-462)",
   // dialog is disabled; the keys then land on the body, outside the dialog.
   await page.keyboard.press("ControlOrMeta+k");
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
+  // The palette itself: while it loads, a dialog nobody sees holds its place, and that one
+  // takes a lost focus for a click elsewhere and closes.
+  await expect(dialog.getByRole("combobox")).toBeFocused();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   // One key at a time: an undo after a delete would hide the delete.
   for (const key of ["Delete", "Backspace", "ControlOrMeta+z"]) {
     await page.keyboard.press(key);
     await page.waitForTimeout(1500);
+    await expect(dialog, `after ${key}`).toBeVisible();
     await expect(note, `after ${key}`).toBeVisible();
     const stored = await loadedStoryboard(page, world.id);
     expect(
@@ -465,9 +468,9 @@ test("an empty note can be placed freely on the storyboard from the library", as
       const target = document.elementFromPoint(x, y);
       return Boolean(
         target?.closest(".react-flow__pane") &&
-        !target.closest(
-          ".storyboard-empty-state, .storyboard-breadcrumb-panel, .react-flow__controls, .react-flow__minimap",
-        ),
+          !target.closest(
+            ".storyboard-empty-state, .storyboard-breadcrumb-panel, .react-flow__controls, .react-flow__minimap",
+          ),
       );
     },
     {
@@ -932,18 +935,21 @@ test("the mouse wheel scrolls a storyboard card's content instead of zooming", a
   const pane = page.locator(".storyboard-flow .react-flow__pane");
   const paneBounds = await pane.boundingBox();
   if (!paneBounds) throw new Error("Storyboard pane has no browser bounds");
+  const cardBounds = await card.boundingBox();
+  if (!cardBounds) throw new Error("The note card has no browser bounds");
   const freePoint = {
-    x: paneBounds.x + Math.round(paneBounds.width * 0.68),
-    y: paneBounds.y + Math.round(paneBounds.height * 0.26),
+    x: Math.round((paneBounds.x + cardBounds.x) / 2),
+    y: Math.round(cardBounds.y + cardBounds.height / 2),
   };
   expect(
     await page.evaluate(({ x, y }) => {
       const target = document.elementFromPoint(x, y);
       return Boolean(
         target?.closest(".react-flow__pane") &&
-        !target.closest(
-          ".storyboard-empty-state, .storyboard-breadcrumb-panel, .react-flow__controls, .react-flow__minimap",
-        ),
+          !target.closest(
+            // The cards lie inside the pane's element, so the pane alone does not mean free.
+            ".react-flow__node, .storyboard-empty-state, .storyboard-breadcrumb-panel, .react-flow__controls, .react-flow__minimap",
+          ),
       );
     }, freePoint),
   ).toBe(true);

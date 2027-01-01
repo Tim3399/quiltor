@@ -85,13 +85,18 @@ def put(kind: DocumentKind, envelope: dict) -> tuple[SimpleNamespace, MagicMock]
     request = cast(
         Request,
         SimpleNamespace(
-            db_path="world.sqlite3", world=SimpleNamespace(document_location=MagicMock())
+            db_path="world.sqlite3",
+            world=SimpleNamespace(document_location=MagicMock()),
+            session=SimpleNamespace(sub="author"),
         ),
     )
     use_cases, ports = document_use_cases()
     with patch("builtins.print"):
         documents._write(
-            handler, request, SimpleNamespace(lock=RLock(), documents=use_cases), kind=kind
+            handler,
+            request,
+            SimpleNamespace(lock=RLock(), documents=use_cases, before_save=lambda *_: None),
+            kind=kind,
         )
     return handler, ports
 

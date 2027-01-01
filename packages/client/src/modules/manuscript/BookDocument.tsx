@@ -5,6 +5,7 @@ import { BookContent } from "./BookContent";
 import { loadBookFont } from "./bookFonts";
 import { resolveBookLayout } from "./bookLayout";
 import { annotateBookPages, type BookPage, bookStyles } from "./bookPagination";
+import { breakBehindSoftHyphen, hyphenAtPageEnd } from "./bookWordBreaks";
 import { framesWhileHidden } from "./framesWhileHidden";
 import type { Manuscript } from "./model";
 import "./BookDocument.css";
@@ -80,8 +81,9 @@ export function BookDocument({
             stage?.remove();
           };
           try {
-            const [{ Previewer }] = await Promise.all([
+            const [{ Previewer }, hyphenation] = await Promise.all([
               import("pagedjs"),
+              settings.hyphenation ? import("./bookHyphenation") : undefined,
               loadBookFont(settings.fontFamily),
             ]);
             if (cancelled) return;
@@ -95,8 +97,10 @@ export function BookDocument({
             const restoreFrames = framesWhileHidden();
             try {
               previewer = new Previewer();
+              previewer.chunker.hooks.onOverflow.register(breakBehindSoftHyphen);
+              previewer.chunker.hooks.afterOverflowRemoved.register(hyphenAtPageEnd);
               await previewer.preview(
-                source,
+                hyphenation?.withSoftHyphens(source) ?? source,
                 [{ [document.baseURI]: bookStyles(settings) }],
                 stage,
               );
@@ -107,6 +111,7 @@ export function BookDocument({
               cleanup();
               return;
             }
+            hyphenation?.removeUnusedSoftHyphens(stage);
             const pages = annotateBookPages(stage, settings);
             if (!pages.length) throw new Error("Book pagination produced no pages");
             // The PDF printer receives paginated sheets, with no second set of margins.
@@ -116,7 +121,12 @@ export function BookDocument({
             document.head.append(printStyle);
             host.current.replaceChildren(...Array.from(stage.children));
             stage.remove();
-            dispose = cleanup;
+            const book = host.current;
+            if (hyphenation) book.addEventListener("copy", hyphenation.copyWithoutSoftHyphens);
+            dispose = () => {
+              if (hyphenation) book.removeEventListener("copy", hyphenation.copyWithoutSoftHyphens);
+              cleanup();
+            };
             setStatus("ready");
             callbacksRef.current.onReady?.(pages);
           } catch (error) {

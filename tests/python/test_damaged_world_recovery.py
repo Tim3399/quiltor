@@ -168,6 +168,8 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
         self.addCleanup(environment.stop)
         self.server = _Server(Path(self.temp.name))
         self.addCleanup(self.server.close)
+        # Not about automatic versions, and a worker would write beside what is compared (T-233).
+        self.server.application.periodic_versions = None
         self.paths = config.SQLitePaths.from_data_directory(Path(self.temp.name))
         self._make()
 
@@ -690,7 +692,7 @@ class DamagedWorldAtTheBackupServerTests(_World, BackupServerCase):
         self.paths = config.SQLitePaths.from_data_directory(Path(self.data.name))
         self._make(self.endpoint)
         status, answer, _ = self.server.json(
-            "POST", "/api/backup", {"worldId": self.world, "message": "Stand", "push": True}
+            "POST", "/api/sync", {"worldId": self.world, "action": "sync"}
         )
         assert status == 200, answer
 

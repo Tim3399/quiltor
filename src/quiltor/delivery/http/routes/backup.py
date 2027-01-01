@@ -179,7 +179,7 @@ def snapshot(handler, request: Request, app) -> None:
     if refuse_on_full_disk(handler):
         return
     try:
-        with app.lock:
+        with app.history_lock(world.id):
             # The blobs of a version are the bulk of what an account stores (F-268-18).
             if refuse_growth_over_quota(handler, request):
                 return
@@ -204,7 +204,7 @@ def restore_local(handler, request: Request, app) -> None:
     if world is None:
         return
     try:
-        with app.lock:
+        with app.history_lock(world.id):
             result = app.backups.restore_local(
                 str(payload.get("name", "")),
                 world.document_location,
@@ -277,9 +277,9 @@ def damaged_sources(handler, request: Request, app) -> None:
 @contextmanager
 def _world_locks(app, world_id: str) -> Iterator[None]:
     # Locks in this order only: _sync_lock(world) -> world_lifecycle.holding(world) ->
-    # app.lock, never an earlier one under a later one. Neither of these two is held over the
-    # network (T-525): a slow backup server would stop every save.
-    with app.world_lifecycle.holding(world_id), app.lock:
+    # the world's history -> app.lock, never an earlier one under a later one. None of those
+    # taken here is held over the network (T-525): a slow backup server would stop every save.
+    with app.world_lifecycle.holding(world_id), app.history_lock(world_id):
         yield
 
 

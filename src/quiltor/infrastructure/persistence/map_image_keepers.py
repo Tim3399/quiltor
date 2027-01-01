@@ -1,6 +1,6 @@
 """Which kept copy refers to a map image the world no longer uses, remembered beside the copies.
 
-Versions stay for good, so such an image stays a candidate of the sweep for good; without the
+A version the author keeps stays for good, so such an image stays a candidate of the sweep; without the
 note every start would read the whole history again to learn the same (T-631). The note says only
 what keeps an image, never that nothing does: a lost, old or damaged one costs a second reading
 and cannot remove anything. It lies beside the copies, not in the world: there the id would count

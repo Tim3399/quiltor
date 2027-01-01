@@ -6,7 +6,8 @@ import { type ChapterReplacement, throughReplacement } from "./replace";
 /**
  * A replacement hands the editor a whole new text, and a caret left at its old number would then
  * stand in other words. It goes behind the last replaced hit in view, else it stays at the words
- * it was at; so it does when the replacement is undone or done again (T-204).
+ * it was at; so it does when the replacement is undone or done again (T-204). Once another step came
+ * after the replacement, the editor's own rule for a text from outside leads the caret.
  */
 export function useCaretThroughReplace({
   editor,

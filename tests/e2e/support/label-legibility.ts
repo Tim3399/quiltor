@@ -395,7 +395,8 @@ export async function labelFindings(
         const other = hit.closest(".react-flow__node");
         if (pile && card && other && card !== other) continue;
         // Circles of the overview tier lie on one another by design, their names with them.
-        if (element.closest(".zoom-overview") && hit.closest(".zoom-overview")) continue;
+        const marker = ".story-node.zoom-overview, .place-node-pin.zoom-overview";
+        if (element.closest(marker) && hit.closest(marker)) continue;
         // Another label on top of it that was told as an overlap is not told twice.
         if (
           labels.some(

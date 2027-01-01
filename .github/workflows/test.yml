@@ -71,6 +71,9 @@ on:
       verdict:
         description: "full-success only when every job the full matrix requires succeeded"
         value: ${{ jobs.browser-e2e.outputs.verdict }}
+      run_attempt:
+        description: "The attempt of the run that reached the verdict"
+        value: ${{ jobs.browser-e2e.outputs.run_attempt }}
 
 # Pull requests cancel their superseded runs. Every other run -- a dispatch, or the call from
 # release.yml for a push to main -- gets a group of its own, so no run can cancel another run's
@@ -208,8 +211,9 @@ jobs:
             echo "mounted=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # One process per module (T-252). The serial line docs/quality/ci.md names finds the same.
       - name: Backend suite
-        run: python -m unittest discover -s tests/python -t tests/python -v
+        run: python tools/dev/backend-tests.py --workers 0 -v
 
       # A skipped test is no evidence (T-479): the module runs once more on its own. With the
       # disk mounted a skip can only mean that broke, so it fails the step (D-525); without it,
@@ -686,6 +690,7 @@ jobs:
     # is written only after every check below passed; a red gate leaves it empty.
     outputs:
       verdict: ${{ steps.gate.outputs.verdict }}
+      run_attempt: ${{ steps.gate.outputs.run_attempt }}
     steps:
       - name: Require every selected job
         id: gate
@@ -766,8 +771,10 @@ jobs:
             verdict=reduced-success
           fi
           # The attempt belongs to the evidence: a rerun of red jobs reaches a verdict too (T-345).
+          # The release manifest carries it; a later rerun of other jobs keeps this output.
           echo "- Verdict: \`$verdict\`, run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          echo "run_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   # When a platform has no baseline set, visual-baseline.spec.ts skips itself there -- and
   # the suite reports green while comparing not a single pixel. This check names the gap
@@ -870,7 +877,7 @@ jobs:
       # really differ -- and this application writes files. A red window must not hide it.
       - name: Backend suite
         if: ${{ !cancelled() }}
-        run: python -m unittest discover -s tests/python -t tests/python
+        run: python tools/dev/backend-tests.py --workers 0
 
       # The MLX repair of a package without RECORD (T-527) against the pip the MLX lock pins,
       # fetched from PyPI with its hash. Only on macOS, where MLX runs; the test fails, never
@@ -916,7 +923,7 @@ jobs:
   # tests run once per system, in slot 1, which the assignment counts as offset: 3.1 minutes on
   # Windows and 2.5 on macOS, measured in the run on 15e0b43.
   #
-  # Windows runs eighteen slots and at most 100 product tests per slot (--max-tests below):
+  # Windows runs twenty slots and at most 100 product tests per slot (--max-tests below):
   # Chromium exhausted the runner's network buffers after more than 115 product tests even with
   # serialized browser contexts. The planner refuses a suite that does not fit the slots, and
   # tools/dev/test-shards.test.mjs plans the live suites with this shape: a slot is added when
@@ -958,112 +965,124 @@ jobs:
             diagnostics: macos-15-4-of-4
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 1 of 18
+            label: windows-2025 / slot 1 of 20
             slot: 1
-            slots: 18
-            diagnostics: windows-2025-1-of-18
+            slots: 20
+            diagnostics: windows-2025-1-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 2 of 18
+            label: windows-2025 / slot 2 of 20
             slot: 2
-            slots: 18
-            diagnostics: windows-2025-2-of-18
+            slots: 20
+            diagnostics: windows-2025-2-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 3 of 18
+            label: windows-2025 / slot 3 of 20
             slot: 3
-            slots: 18
-            diagnostics: windows-2025-3-of-18
+            slots: 20
+            diagnostics: windows-2025-3-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 4 of 18
+            label: windows-2025 / slot 4 of 20
             slot: 4
-            slots: 18
-            diagnostics: windows-2025-4-of-18
+            slots: 20
+            diagnostics: windows-2025-4-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 5 of 18
+            label: windows-2025 / slot 5 of 20
             slot: 5
-            slots: 18
-            diagnostics: windows-2025-5-of-18
+            slots: 20
+            diagnostics: windows-2025-5-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 6 of 18
+            label: windows-2025 / slot 6 of 20
             slot: 6
-            slots: 18
-            diagnostics: windows-2025-6-of-18
+            slots: 20
+            diagnostics: windows-2025-6-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 7 of 18
+            label: windows-2025 / slot 7 of 20
             slot: 7
-            slots: 18
-            diagnostics: windows-2025-7-of-18
+            slots: 20
+            diagnostics: windows-2025-7-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 8 of 18
+            label: windows-2025 / slot 8 of 20
             slot: 8
-            slots: 18
-            diagnostics: windows-2025-8-of-18
+            slots: 20
+            diagnostics: windows-2025-8-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 9 of 18
+            label: windows-2025 / slot 9 of 20
             slot: 9
-            slots: 18
-            diagnostics: windows-2025-9-of-18
+            slots: 20
+            diagnostics: windows-2025-9-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 10 of 18
+            label: windows-2025 / slot 10 of 20
             slot: 10
-            slots: 18
-            diagnostics: windows-2025-10-of-18
+            slots: 20
+            diagnostics: windows-2025-10-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 11 of 18
+            label: windows-2025 / slot 11 of 20
             slot: 11
-            slots: 18
-            diagnostics: windows-2025-11-of-18
+            slots: 20
+            diagnostics: windows-2025-11-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 12 of 18
+            label: windows-2025 / slot 12 of 20
             slot: 12
-            slots: 18
-            diagnostics: windows-2025-12-of-18
+            slots: 20
+            diagnostics: windows-2025-12-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 13 of 18
+            label: windows-2025 / slot 13 of 20
             slot: 13
-            slots: 18
-            diagnostics: windows-2025-13-of-18
+            slots: 20
+            diagnostics: windows-2025-13-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 14 of 18
+            label: windows-2025 / slot 14 of 20
             slot: 14
-            slots: 18
-            diagnostics: windows-2025-14-of-18
+            slots: 20
+            diagnostics: windows-2025-14-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 15 of 18
+            label: windows-2025 / slot 15 of 20
             slot: 15
-            slots: 18
-            diagnostics: windows-2025-15-of-18
+            slots: 20
+            diagnostics: windows-2025-15-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 16 of 18
+            label: windows-2025 / slot 16 of 20
             slot: 16
-            slots: 18
-            diagnostics: windows-2025-16-of-18
+            slots: 20
+            diagnostics: windows-2025-16-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 17 of 18
+            label: windows-2025 / slot 17 of 20
             slot: 17
-            slots: 18
-            diagnostics: windows-2025-17-of-18
+            slots: 20
+            diagnostics: windows-2025-17-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 18 of 18
+            label: windows-2025 / slot 18 of 20
             slot: 18
-            slots: 18
-            diagnostics: windows-2025-18-of-18
+            slots: 20
+            diagnostics: windows-2025-18-of-20
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 19 of 20
+            slot: 19
+            slots: 20
+            diagnostics: windows-2025-19-of-20
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 20 of 20
+            slot: 20
+            slots: 20
+            diagnostics: windows-2025-20-of-20
     env:
       PYTHONPATH: src
     steps:

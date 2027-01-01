@@ -1,14 +1,16 @@
-"""Append-only version history for one world.
+"""Version history for one world.
 
 On-disk layout, under data/history/{world_id}/:
 
-    index.jsonl        one JSON object per snapshot, oldest first, append-only
+    index.jsonl        one JSON object per snapshot, oldest first
+    labels.jsonl       who named each snapshot (history-labels/v1.md)
+    pruned.jsonl       the parent of each version that was thinned out
     blobs/ab/cdef...   file contents, zlib-compressed, named by their SHA-256
 
 Content addressing is what makes snapshotting the *whole* world on every commit
 affordable: an untouched chapter is the same blob in all of them and is stored
-once. index.jsonl being append-only means a crash mid-write can only ever cost
-the newest entry, never corrupt the history behind it.
+once. A snapshot is added by appending its line, so a crash mid-write costs that
+entry only; thinning out writes the index anew and renames it into place.
 
 A snapshot's id is the SHA-256 of its manifest, which makes it both a name and a
 checksum: two snapshots with the same id hold the same world. The History dialog
@@ -29,9 +31,10 @@ import re
 import sqlite3
 import stat
 import threading
+import time
 import zlib
 from collections import Counter, OrderedDict
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import AbstractContextManager, closing
 from datetime import UTC, datetime
 from pathlib import Path, PurePath, PureWindowsPath
@@ -48,6 +51,7 @@ from quiltor.application.backup_manifest import (
     MAX_TOTAL_BYTES,
     BackupContractError,
     ManifestFile,
+    SaidKind,
     SnapshotKind,
     SnapshotManifest,
     build_manifest_files,
@@ -71,6 +75,7 @@ from quiltor.application.backups.errors import (
     BackupServerFailed,
     BackupServerRefusedSignIn,
 )
+from quiltor.application.backups.periodic_bytes import PERIODIC_BYTES_NAME, periodic_bytes
 from quiltor.application.backups.types import (
     BackupResult,
     BackupStatus,
@@ -79,7 +84,7 @@ from quiltor.application.backups.types import (
     VersionOrigin,
 )
 from quiltor.application.errors import ApplicationGatewayError, WorldDamaged
-from quiltor.application.history import HistoryRevisionNotFound
+from quiltor.application.history import HistoryComparisonUnavailable, HistoryRevisionNotFound
 from quiltor.application.history.types import (
     ChangedTitles,
     ChapterChange,
@@ -135,6 +140,15 @@ SNAPSHOT_KINDS: frozenset[str] = frozenset(get_args(SnapshotKind))
 LABELS_NAME = "labels.jsonl"
 BLOB_STAGING_PREFIX = ".quiltor-blob-"
 _MAX_LABEL_LINE_BYTES = 1024
+# How many versions the list of versions shows (T-233 R3).
+_LISTED_VERSIONS = 40
+_LISTED_PERIODIC = 200
+# A prune leaves a blob younger than this, whoever wrote it (D-867).
+_YOUNG_BLOB_SECONDS = 3600
+# Which versions were thinned out, and the parent each one had: {"id", "parent"} per line.
+PRUNED_NAME = "pruned.jsonl"
+HISTORY_STAGING_PREFIX = ".quiltor-history-"
+_BLOB_REST = re.compile(r"[0-9a-f]{62}")
 
 # The name a restore gives the state it is about to replace (D-57 F3). Persisted
 # as written, like every generated name; its label says "before-restore".
@@ -174,8 +188,39 @@ def _version_line(entry: SnapshotManifest, labels: Mapping[str, SnapshotKind]) -
         "shortHash": entry["id"][:8],
         "date": wire_time(entry["created"]),
         "subject": message,
-        "kind": labels.get(entry["id"]) or message_kind(message),
+        "kind": _said_kind(labels.get(entry["id"]) or message_kind(message)),
     }
+
+
+def _said_kind(kind: SnapshotKind) -> SaidKind:
+    """The kind a reader is told: that a version may be thinned out is this machine's matter."""
+    return "automatic" if kind == "periodic" else kind
+
+
+def _surviving(
+    version: str, by_id: Mapping[str, SnapshotManifest], pruned: Mapping[str, str]
+) -> SnapshotManifest | None:
+    """`version`, or where it was thinned out the nearest one before it that is still there."""
+    seen: set[str] = set()
+    while version not in by_id and version in pruned and version not in seen:
+        seen.add(version)
+        version = pruned[version]
+    return by_id.get(version)
+
+
+def _read_with(entry: SnapshotManifest, inputs: ChapterTimelineInputs) -> list[str]:
+    parent = _surviving(entry.get("parent", ""), inputs.by_id, inputs.pruned)
+    return [parent["id"]] if parent else []
+
+
+def _labelled(line: bytes) -> str | None:
+    """The version a line of the labels speaks of, None for a torn one."""
+    try:
+        parsed = json.loads(line)
+    except ValueError:
+        return None
+    said = parsed.get("id") if isinstance(parsed, dict) else None
+    return said if isinstance(said, str) else None
 
 
 def _named_over(entry: SnapshotManifest) -> bool:
@@ -517,6 +562,8 @@ class SnapshotStore:
         self._chapter_states_lock = threading.Lock()
         # The images a version's database refers to, by the database's digest: never stale either.
         self._map_images: dict[str, set[str]] = {}
+        # The index of the world listed last, as long as its file stays the same (T-233 R3).
+        self._listed_index: tuple[tuple[object, ...], list[SnapshotManifest]] | None = None
 
     @property
     def history_dir(self) -> Path:
@@ -605,11 +652,25 @@ class SnapshotStore:
     def _labels_path(self, ctx: HistoryContext) -> Path:
         return ctx.root / LABELS_NAME
 
-    def _append_label(self, ctx: BackupContext, snapshot_id: str, kind: SnapshotKind) -> None:
+    def _append_label(
+        self,
+        ctx: BackupContext,
+        snapshot_id: str,
+        kind: SnapshotKind,
+        *,
+        entries: list[SnapshotManifest] | None = None,
+        counted: bool = False,
+    ) -> None:
         """Record who named a snapshot. Written after its index entry, by the same
         caller under the same lock: an interruption in between leaves the entry
         unlabelled, and reading falls back to its stored name."""
         _assert_contained(ctx.root, self._labels_path(ctx))
+        # `counted`: `_append_entry` has just counted this version's blobs.
+        if not counted and kind != "periodic" and (ctx.root / PERIODIC_BYTES_NAME).exists():
+            known = self.entries(ctx) if entries is None else entries
+            entry = self._find(known, snapshot_id)
+            if entry is not None:
+                self._count_less(ctx, entry, known)
         with _held(ctx.root) as root, root.open(LABELS_NAME, "a+b") as labels:
             labels.seek(0, os.SEEK_END)
             if labels.tell():
@@ -622,13 +683,17 @@ class SnapshotStore:
 
     def _labels(self, ctx: HistoryContext) -> dict[str, SnapshotKind]:
         """Kinds by snapshot id. The file only words the display, so a line that is
-        torn, unknown or oversized is skipped rather than failing the history."""
+        torn, unknown or oversized is skipped rather than failing the history.
+
+        "periodic" permits thinning out, so it is the answer only where no line says anything
+        else: a kind this build does not know keeps the version (T-233 R2)."""
         path = self._labels_path(ctx)
         if not path.exists():
             return {}
         found: dict[str, SnapshotKind] = {}
+        kept: set[str] = set()
         for line in path.read_bytes().splitlines():
-            if not line.strip() or len(line) > _MAX_LABEL_LINE_BYTES:
+            if not line.strip():
                 continue
             try:
                 parsed = json.loads(line)
@@ -637,8 +702,18 @@ class SnapshotStore:
             if not isinstance(parsed, dict):
                 continue
             snapshot_id, kind = parsed.get("id"), parsed.get("kind")
-            if isinstance(snapshot_id, str) and isinstance(kind, str) and kind in SNAPSHOT_KINDS:
-                found[snapshot_id] = cast(SnapshotKind, kind)
+            if isinstance(snapshot_id, str):
+                if kind != "periodic":
+                    kept.add(snapshot_id)
+                if (
+                    len(line) <= _MAX_LABEL_LINE_BYTES
+                    and isinstance(kind, str)
+                    and kind in SNAPSHOT_KINDS
+                ):
+                    found[snapshot_id] = cast(SnapshotKind, kind)
+        for snapshot_id in kept:
+            if found.get(snapshot_id) == "periodic":
+                del found[snapshot_id]
         return found
 
     def _transfer_status_path(self, ctx: BackupContext) -> Path:
@@ -651,11 +726,22 @@ class SnapshotStore:
         return hashlib.sha256(endpoint.encode("utf-8")).hexdigest()
 
     def _transfer_records(self, ctx: BackupContext) -> dict[str, dict[str, str]]:
+        """What was sent where; nothing where the record is missing or cannot be read."""
         try:
-            path = self._transfer_status_path(ctx)
+            return self._read_transfer_records(ctx) or {}
+        except (BackupContractError, OSError, UnicodeError, ValueError):
+            return {}
+
+    def _read_transfer_records(self, ctx: BackupContext) -> dict[str, dict[str, str]] | None:
+        """{} without a record, None for one that is not as written; raises where it cannot
+        be read."""
+        path = self._transfer_status_path(ctx)
+        try:
+            if not path.exists():
+                return {}
             payload = path.read_bytes()
             if len(payload) > _MAX_TRANSFER_STATUS_BYTES:
-                return {}
+                return None
             value = strict_json_loads(payload, maximum_bytes=_MAX_TRANSFER_STATUS_BYTES)
             if (
                 not isinstance(value, dict)
@@ -665,7 +751,7 @@ class SnapshotStore:
                 or not isinstance(value["transfers"], dict)
                 or len(value["transfers"]) > _MAX_TRANSFER_ENDPOINTS
             ):
-                return {}
+                return None
             records: dict[str, dict[str, str]] = {}
             for endpoint_hash, record in value["transfers"].items():
                 if (
@@ -674,7 +760,7 @@ class SnapshotStore:
                     or not isinstance(record, dict)
                     or set(record) != {"lastSuccessfulTransfer", "transferredSnapshotId"}
                 ):
-                    return {}
+                    return None
                 transferred_at = record["lastSuccessfulTransfer"]
                 snapshot_id = record["transferredSnapshotId"]
                 if (
@@ -684,14 +770,14 @@ class SnapshotStore:
                     or not isinstance(snapshot_id, str)
                     or DIGEST_RE.fullmatch(snapshot_id) is None
                 ):
-                    return {}
+                    return None
                 parsed = datetime.fromisoformat(transferred_at.removesuffix("Z") + "+00:00")
                 if parsed.tzinfo is None:
-                    return {}
+                    return None
                 records[endpoint_hash] = record
             return records
-        except (BackupContractError, OSError, UnicodeError, ValueError):
-            return {}
+        except (BackupContractError, UnicodeError, ValueError):
+            return None
 
     def _transfer_status(self, ctx: BackupContext) -> dict[str, str] | None:
         if not isinstance(ctx.endpoint_url, str) or not ctx.endpoint_url:
@@ -734,6 +820,53 @@ class SnapshotStore:
         found, _ = self._parse_index(ctx, path.read_bytes())
         return found
 
+    def _entries_to_read(self, ctx: HistoryContext) -> list[SnapshotManifest]:
+        """`entries` for a reader that changes none of them: parsed once while the file stays."""
+        path = self._index_path(ctx)
+        try:
+            info = path.stat()
+        except FileNotFoundError:
+            return []
+        stamp = (path, info.st_ino, info.st_size, info.st_mtime_ns)
+        held = self._listed_index
+        if held is not None and held[0] == stamp:
+            return held[1]
+        entries = self.entries(ctx)
+        self._listed_index = (stamp, entries)
+        return entries
+
+    def pruned_parents(self, ctx: HistoryContext) -> dict[str, str]:
+        """The parent of each version that was thinned out; a torn line says nothing."""
+        path = ctx.root / PRUNED_NAME
+        _assert_contained(ctx.root, path)
+        if not path.exists():
+            return {}
+        found: dict[str, str] = {}
+        for line in path.read_bytes().splitlines():
+            try:
+                parsed = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(parsed, dict):
+                gone, parent = parsed.get("id"), parsed.get("parent")
+                if isinstance(gone, str) and isinstance(parent, str):
+                    found[gone] = parent
+        return found
+
+    @contextlib.contextmanager
+    def _while_kept(self, ctx: HistoryContext, operation: str, *versions: str) -> Iterator[None]:
+        """A reader takes no lock: a blob missing because its version was thinned out meanwhile
+        is a version that is gone, not a damaged one."""
+        try:
+            yield
+        except BackupContractError:
+            # Without an index the whole history is gone, which the caller answers itself.
+            if not self._index_path(ctx).exists() or {
+                entry["id"] for entry in self.entries(ctx)
+            }.issuperset(filter(None, versions)):
+                raise
+            raise HistoryRevisionNotFound(params={"operation": operation}) from None
+
     def _parse_index(
         self, ctx: HistoryContext, payload: bytes
     ) -> tuple[list[SnapshotManifest], int]:
@@ -767,7 +900,7 @@ class SnapshotStore:
         self,
         ctx: BackupContext,
         entry: SnapshotManifest,
-        parsed: tuple[bytes, int] | None = None,
+        parsed: tuple[bytes, int, list[SnapshotManifest]] | None = None,
     ) -> None:
         """Repair an interrupted final append before durably recording another entry."""
 
@@ -776,9 +909,10 @@ class SnapshotStore:
             payload = index.read()
             # `parsed` spares parsing the index again, as long as nobody wrote to it since.
             if parsed is not None and parsed[0] == payload:
-                retained_bytes = parsed[1]
+                _, retained_bytes, entries = parsed
             else:
-                _, retained_bytes = self._parse_index(ctx, payload)
+                entries, retained_bytes = self._parse_index(ctx, payload)
+            self._count_less(ctx, entry, entries)
             index.seek(retained_bytes)
             index.truncate()
             if retained_bytes and payload[retained_bytes - 1 : retained_bytes] not in {
@@ -789,6 +923,257 @@ class SnapshotStore:
             index.write((json.dumps(entry, ensure_ascii=False) + "\n").encode("utf-8"))
             index.flush()
             os.fsync(index.fileno())
+
+    # ----------------------------------------------------------------- thinning
+
+    def automatic_versions(
+        self, ctx: BackupContext
+    ) -> tuple[list[SnapshotManifest], frozenset[str]] | None:
+        """The versions that may be thinned out, oldest first, and those of them that must stay
+        for this world's own sake (T-233 R5); the sync states name more. None where the labels
+        or the record of transfers cannot be read: then nothing here is thinned out."""
+        try:
+            labels = self._labels(ctx)
+            transfers = self._read_transfer_records(ctx)
+        except (OSError, BackupContractError):
+            return None
+        if transfers is None:
+            return None
+        entries = self.entries(ctx)
+        protected = {record["transferredSnapshotId"] for record in transfers.values()}
+        protected.update(entry["id"] for entry in entries[-1:])
+        periodic = [entry for entry in entries if labels.get(entry["id"]) == "periodic"]
+        return periodic, frozenset(protected)
+
+    # ----------------------------------------------------- bytes of automatic versions
+
+    def periodic_holdings(
+        self, ctx: HistoryContext, entries: list[SnapshotManifest]
+    ) -> tuple[dict[str, frozenset[str]], dict[str, int]]:
+        """The blobs only automatic versions name, by automatic version, and their stored bytes."""
+        labels = self._labels(ctx)
+        automatic, others = {}, set()
+        for entry in entries:
+            digests = set(_manifest_digests(entry, ctx.root.name).values())
+            if labels.get(entry["id"]) == "periodic":
+                automatic[entry["id"]] = digests
+            else:
+                others |= digests
+        only = {version: frozenset(digests - others) for version, digests in automatic.items()}
+        sizes = {}
+        for digest in frozenset().union(*only.values()):
+            with contextlib.suppress(FileNotFoundError):
+                sizes[digest] = self._blob_path(ctx, digest).stat().st_size
+        return only, sizes
+
+    def _count_less(
+        self,
+        ctx: HistoryContext,
+        entry: SnapshotManifest,
+        entries: list[SnapshotManifest] | None = None,
+    ) -> None:
+        """Before `entry` is named as anything but an automatic version: its blobs that only such
+        versions held count for the account again (R6b). Where that cannot be worked out or
+        written, the write it belongs to fails, rather than leave the number too high."""
+        path = ctx.root / PERIODIC_BYTES_NAME
+        if not path.exists():
+            return
+        only, sizes = self.periodic_holdings(ctx, self.entries(ctx) if entries is None else entries)
+        held = set().union(*only.values())
+        named = held & set(_manifest_digests(entry, ctx.root.name).values())
+        if not named:
+            return
+        _assert_contained(ctx.root, path)
+        with _held(ctx.root) as root, root.open(PERIODIC_BYTES_NAME, "a+b") as number:
+            number.write(f"-{sum(sizes.get(digest, 0) for digest in named)}\n".encode())
+            number.flush()
+            os.fsync(number.fileno())
+
+    def _write_periodic_bytes(self, ctx: HistoryContext, total: int) -> None:
+        """Only under the exclusive history lock: no writer appends meanwhile."""
+        with _held(ctx.root) as root:
+            root.put(PERIODIC_BYTES_NAME, f"{total}\n".encode(), prefix=HISTORY_STAGING_PREFIX)
+
+    def recount_periodic_bytes(
+        self, ctx: HistoryContext, entries: list[SnapshotManifest] | None = None
+    ) -> int:
+        only, sizes = self.periodic_holdings(ctx, self.entries(ctx) if entries is None else entries)
+        total = sum(sizes.get(digest, 0) for digest in set().union(*only.values()))
+        self._write_periodic_bytes(ctx, total)
+        return total
+
+    # ------------------------------------------------------ making an automatic version
+
+    def mirror_files(self, ctx: BackupContext) -> dict[str, bytes]:
+        """The mirrors a version of the world takes, without its database."""
+        return self._collect(ctx, database=False)
+
+    def newest_holds(self, ctx: HistoryContext, files: Mapping[str, str]) -> bool:
+        """Whether the newest version holds exactly `files`, digests by path."""
+        newest = self._resolve(ctx, "HEAD")
+        return newest is not None and self._manifest_of(newest) == dict(files)
+
+    def append_periodic(
+        self, ctx: BackupContext, files: Mapping[str, bytes], staged: Path, made: datetime
+    ) -> None:
+        """Make `files` a version of its own, dated `made`, from blobs already compressed in
+        `staged` under their digests. Only under the exclusive history lock."""
+        index = self._index_path(ctx)
+        payload_before = index.read_bytes() if index.exists() else b""
+        earlier, retained_bytes = self._parse_index(ctx, payload_before)
+        previous = earlier[-1] if earlier else None
+        if previous is not None:
+            made = max(made, datetime.fromisoformat(previous["created"]).replace(tzinfo=None))
+        _make_root(ctx)
+        manifest = build_manifest_files(sorted(files.items()))
+        for payload in files.values():
+            digest = hashlib.sha256(payload).hexdigest()
+            target = self._blob_path(ctx, digest)
+            _assert_contained(ctx.root, target)
+            if target.exists() and self._holds_blob(ctx, digest, payload):
+                continue
+            if not (staged / digest).exists():
+                raise _damaged_content()
+            with _held(target.parent):
+                os.replace(staged / digest, target)
+        draft: dict[str, object] = {
+            "format": FORMAT_VERSION,
+            "encryption": ENCRYPTION_NONE,
+            "created": made.isoformat(timespec="seconds"),
+            "world": ctx.root.name,
+            "title": ctx.title,
+            "message": _automatic_message(made),
+            "parent": previous["id"] if previous else "",
+            "files": manifest,
+        }
+        draft["id"] = manifest_identifier(draft, FORMAT_VERSION)
+        entry = validate_manifest(draft, expected_world=ctx.root.name).document
+        self._append_entry(ctx, entry, (payload_before, retained_bytes, earlier))
+        self._append_label(ctx, entry["id"], "periodic")
+        self.recount_periodic_bytes(ctx, [*earlier, entry])
+
+    def history_stamp(self, ctx: HistoryContext, referenced: Collection[str] = ()) -> str:
+        """Changes with what a plan to thin out was made of: the index, the labels, the record
+        of transfers and `referenced`, what the sync states name."""
+        stamp = hashlib.sha256()
+        transfers = ctx.root / "remote-transfer.json"
+        for path in (self._index_path(ctx), self._labels_path(ctx), transfers):
+            payload = path.read_bytes() if path.exists() else b""
+            stamp.update(len(payload).to_bytes(8, "big") + payload)
+        stamp.update("\n".join(sorted(referenced)).encode("utf-8"))
+        return stamp.hexdigest()
+
+    def apply_pruning(
+        self, ctx: BackupContext, gone: set[str], stamp: str, referenced: Collection[str] = ()
+    ) -> bool:
+        """Remove the versions `gone` as planned from `stamp`, and finish what an earlier run
+        left. False where no version went: the history changed since, or one of `gone` is not
+        an automatic version or is protected now. The caller holds the history exclusively
+        (`changing_history`) and gives what the sync states name at this moment.
+
+        In this order, so that a stop at any step leaves no entry without its blobs: the note
+        of each parent, the new index, the labels, the notes no version leads to any more, the
+        blobs. A file the system will not give up now stays for the next run."""
+        if self.history_stamp(ctx, referenced) != stamp:
+            return False
+        index = self._index_path(ctx)
+        payload = index.read_bytes() if index.exists() else b""
+        entries, retained = self._parse_index(ctx, payload)
+        if gone:
+            found = self.automatic_versions(ctx)
+            if found is None:
+                return False
+            automatic, protected = found
+            if not gone <= {entry["id"] for entry in automatic} - protected - set(referenced):
+                return False
+        removed = [entry for entry in entries if entry["id"] in gone]
+        # A history nothing was ever removed from has nothing left over either.
+        if not removed and not (ctx.root / PRUNED_NAME).exists():
+            return False
+        # Unreadable labels end this here: then what only automatic versions hold is unknown.
+        self._labels(ctx)
+        kept = [entry for entry in entries if entry["id"] not in gone]
+        if removed:
+            self._note_pruned(ctx, removed)
+        # Never higher than the truth while the history changes: lowered first, counted after.
+        if (ctx.root / PERIODIC_BYTES_NAME).exists():
+            only, sizes = self.periodic_holdings(ctx, kept)
+            after = sum(sizes.get(digest, 0) for digest in set().union(*only.values()))
+            self._write_periodic_bytes(ctx, min(after, periodic_bytes(ctx.root)))
+        with _held(ctx.root) as root:
+            if removed:
+                lines = [
+                    line for line in payload[:retained].splitlines(keepends=True) if line.strip()
+                ]
+                remaining = b"".join(
+                    line.rstrip(b"\r\n") + b"\n"
+                    for line, entry in zip(lines, entries, strict=True)
+                    if entry["id"] not in gone
+                )
+                root.put(index.name, remaining, prefix=HISTORY_STAGING_PREFIX)
+            # On disk before anything goes that the old index names (T-233 R12).
+            root.sync()
+            self._tidy_notes(ctx, root, kept)
+        self._remove_unnamed_blobs(ctx, kept)
+        self.recount_periodic_bytes(ctx)
+        return bool(removed)
+
+    def _tidy_notes(
+        self, ctx: BackupContext, root: HeldDirectory, kept: list[SnapshotManifest]
+    ) -> None:
+        """Drop the labels of versions that were removed, and the notes of pruned.jsonl that no
+        remaining version leads to."""
+        pruned = self.pruned_parents(ctx)
+        held = {entry["id"] for entry in kept}
+        labels = self._labels_path(ctx)
+        if labels.exists():
+            said = labels.read_bytes().splitlines(keepends=True)
+            left = [
+                line for line in said if (name := _labelled(line)) in held or name not in pruned
+            ]
+            if len(left) != len(said):
+                root.put(LABELS_NAME, b"".join(left), prefix=HISTORY_STAGING_PREFIX)
+        needed: dict[str, str] = {}
+        for entry in kept:
+            version = entry.get("parent", "")
+            while version not in held and version in pruned and version not in needed:
+                needed[version] = pruned[version]
+                version = pruned[version]
+        if len(needed) != len(pruned):
+            notes = "".join(
+                json.dumps({"id": gone, "parent": parent}) + "\n" for gone, parent in needed.items()
+            )
+            root.put(PRUNED_NAME, notes.encode("utf-8"), prefix=HISTORY_STAGING_PREFIX)
+
+    def _note_pruned(self, ctx: BackupContext, removed: list[SnapshotManifest]) -> None:
+        _assert_contained(ctx.root, ctx.root / PRUNED_NAME)
+        with _held(ctx.root) as root, root.open(PRUNED_NAME, "a+b") as notes:
+            notes.seek(0, os.SEEK_END)
+            if notes.tell():
+                notes.seek(-1, os.SEEK_END)
+                if notes.read(1) != b"\n":
+                    notes.write(b"\n")
+            for entry in removed:
+                line = {"id": entry["id"], "parent": entry.get("parent", "")}
+                notes.write((json.dumps(line) + "\n").encode("utf-8"))
+            notes.flush()
+            os.fsync(notes.fileno())
+
+    def _remove_unnamed_blobs(self, ctx: BackupContext, kept: list[SnapshotManifest]) -> None:
+        """Also what an interrupted write left. Not a file younger than an hour: a writer that
+        does not hold the history, as of an older Quiltor on the same folder, may be about to
+        name it."""
+        named = {
+            digest for entry in kept for digest in _manifest_digests(entry, ctx.root.name).values()
+        }
+        for shard in (ctx.root / "blobs").glob("[0-9a-f][0-9a-f]"):
+            _assert_contained(ctx.root, shard)
+            with _held(shard) as folder:
+                for name in folder.names():
+                    if _BLOB_REST.fullmatch(name) and shard.name + name not in named:
+                        with contextlib.suppress(OSError):
+                            if time.time() - folder.modified(name) >= _YOUNG_BLOB_SECONDS:
+                                folder.remove(name)
 
     def world_copy_staging(self) -> AbstractContextManager[str]:
         """A temp folder for a copy of a world; the next start removes one a hard end left."""
@@ -998,7 +1383,20 @@ class SnapshotStore:
         previous_entry = earlier[-1] if earlier else None
         changes = self._changes(current, self._manifest_of(previous_entry))
         log: list[str] = []
-        if not changes:
+        # A protecting write that finds only an automatic version keeps that one, or, with a
+        # typed name, writes the same content again under it (T-233 R7).
+        again = False
+        unchanged = not changes and previous_entry is not None and kind != "periodic"
+        if (
+            previous_entry is not None
+            and unchanged
+            and self._is_periodic(ctx, previous_entry["id"])
+        ):
+            again = kind == "manual" and bool(message)
+            if not again:
+                keeps: SnapshotKind = "automatic" if kind == "manual" else kind
+                self._append_label(ctx, previous_entry["id"], keeps, entries=earlier)
+        if not changes and not again:
             warning = None
             if push:
                 if previous_entry is None:
@@ -1043,10 +1441,10 @@ class SnapshotStore:
         # identical content taken at different times stay distinct entries.
         draft["id"] = manifest_identifier(draft, FORMAT_VERSION)
         entry = validate_manifest(draft, expected_world=ctx.root.name).document
-        self._append_entry(ctx, entry, (payload_before, retained_bytes))
+        self._append_entry(ctx, entry, (payload_before, retained_bytes, earlier))
         self._log_left_out(ctx, left_out)
         try:
-            self._append_label(ctx, entry["id"], kind)
+            self._append_label(ctx, entry["id"], kind, counted=True)
         except (BackupContractError, OSError) as error:
             # The snapshot exists once its index line is written. A missing label only
             # words the display, which then falls back to the stored name; a 500 here
@@ -1071,6 +1469,11 @@ class SnapshotStore:
         if push and warning is not None:
             result["warnings"] = [warning]
         return result
+
+    def _is_periodic(self, ctx: BackupContext, snapshot_id: str) -> bool:
+        """Raises where the labels cannot be read: a write that keeps a version must not
+        answer that it did (T-233 R7)."""
+        return self._labels(ctx).get(snapshot_id) == "periodic"
 
     def _log_left_out(self, ctx: BackupContext, left_out: list[tuple[str, str]]) -> None:
         """One line per folder and reason; no file name, which is the author's."""
@@ -1209,33 +1612,44 @@ class SnapshotStore:
             labels = {}  # the labels only word the list, which is the way back (F-N3s3-3)
         return [
             "automatic"
-            if (labels.get(entry["id"]) or message_kind(entry.get("message", ""))) == "automatic"
+            if _said_kind(labels.get(entry["id"]) or message_kind(entry.get("message", "")))
+            == "automatic"
             else "manual"
             for entry in entries
         ]
 
-    def history(self, ctx: HistoryContext, limit: int = 40) -> list[HistoryEntry]:
-        everything = self.entries(ctx)
+    def history(self, ctx: HistoryContext, limit: int = _LISTED_VERSIONS) -> list[HistoryEntry]:
+        everything = self._entries_to_read(ctx)
         by_id = {entry["id"]: entry for entry in everything}
         labels = self._labels(ctx)
+        pruned = self.pruned_parents(ctx)
         listed: list[HistoryEntry] = []
-        for entry in reversed(everything[-limit:]):
+        # Automatic versions have a count of their own, so they never push a kept one out.
+        left = {False: limit, True: _LISTED_PERIODIC}
+        for entry in reversed(everything):
+            periodic = labels.get(entry["id"]) == "periodic"
+            if not left[periodic]:
+                continue
+            left[periodic] -= 1
             item: HistoryEntry = {**_version_line(entry, labels)}
             if item["kind"] == "changes":
-                names = self._changed_titles(entry, by_id)
+                names = self._changed_titles(entry, by_id, pruned)
                 if names is not None:
                     item["changes"] = names
             listed.append(item)
         return listed
 
     def _changed_titles(
-        self, entry: SnapshotManifest, by_id: dict[str, SnapshotManifest]
+        self,
+        entry: SnapshotManifest,
+        by_id: dict[str, SnapshotManifest],
+        pruned: Mapping[str, str],
     ) -> ChangedTitles | None:
         """Chapter and profile titles a snapshot changed against its parent, taken
         from the file names both manifests record. None when the parent is missing
         or unreadable: the client then words the entry without names."""
         parent_id = entry.get("parent", "")
-        parent = by_id.get(parent_id) if parent_id else None
+        parent = _surviving(parent_id, by_id, pruned) if parent_id else None
         if parent_id and parent is None:
             return None
         try:
@@ -1250,6 +1664,7 @@ class SnapshotStore:
         version. Only the world as it stands is read here; a blob never changes."""
         entries = self.entries(ctx)
         current: dict[str, bytes] = {}
+        read: tuple[str, ...] = ()
         if ref in ("", "WORK", None):
             current = self._collect(ctx, database=not text_only)
             new = {path: hashlib.sha256(payload).hexdigest() for path, payload in current.items()}
@@ -1259,15 +1674,25 @@ class SnapshotStore:
             if entry is None:
                 raise HistoryRevisionNotFound(params={"operation": "diff"})
             new = _manifest_digests(entry, ctx.root.name)
-            parent = self._find(entries, entry["parent"]) if entry.get("parent") else None
+            parent = None
+            if parent_id := entry.get("parent", ""):
+                pruned = self.pruned_parents(ctx)
+                by_id = {each["id"]: each for each in entries}
+                parent = _surviving(parent_id, by_id, pruned)
+                # Thinned out with everything before it, or pulled from a device that never
+                # sent it: nothing to compare with, and never "all of it is new".
+                if parent is None:
+                    raise HistoryComparisonUnavailable(params={"operation": "diff"})
             base = self._manifest_of(parent)
+            read = tuple(each["id"] for each in (entry, parent) if each)
 
         return DiffInputs(
             tuple(
                 DiffFile(path, base.get(path), new.get(path), current.get(path))
                 for path in sorted(set(new) | set(base))
                 if (not text_only or path.startswith(TEXT_DIRS)) and base.get(path) != new.get(path)
-            )
+            ),
+            read,
         )
 
     def render_diff(
@@ -1276,6 +1701,12 @@ class SnapshotStore:
         """The comparison of `inputs`. Needs no lock: it reads blobs only. Texts too long to be
         compared by words are compared by lines, and `mode` says so (T-692). `rough` says that
         what did not change may stand there as changed: finding it took too long."""
+        with self._while_kept(ctx, "diff", *inputs.versions):
+            return self._compared_files(ctx, inputs, word_diff)
+
+    def _compared_files(
+        self, ctx: HistoryContext, inputs: DiffInputs, word_diff: bool
+    ) -> HistoryDiff:
         diff, mode = None, "word"
         paths = [file.path for file in inputs.files]
         compare: _Compare = WordComparison(paths)
@@ -1408,13 +1839,16 @@ class SnapshotStore:
             raise HistoryRevisionNotFound(params={"operation": "chapter_text"})
         path = f"manuscripts/{chapter_index:02d} - {filename}.md"
         return ChapterTextInputs(
-            _manifest_digests(entry, ctx.root.name).get(path) if entry else None
+            _manifest_digests(entry, ctx.root.name).get(path) if entry else None,
+            entry["id"] if entry else "",
         )
 
     def render_chapter_text(self, ctx: HistoryContext, inputs: ChapterTextInputs) -> ChapterText:
         if inputs.digest is None:
             return {"ok": True, "isNew": True, "text": ""}
-        text = self._read_blob(ctx, inputs.digest).decode("utf-8", errors="replace")
+        with self._while_kept(ctx, "chapter_text", inputs.version):
+            payload = self._read_blob(ctx, inputs.digest)
+        text = payload.decode("utf-8", errors="replace")
         text = text.replace("\r\n", "\n").replace("\r", "\n")
         body = text.split("\n\n", 1)[-1].split("\n---\n\n<!-- Notiz", 1)[0]
         return {"ok": True, "isNew": False, "text": body.rstrip("\n")}
@@ -1551,22 +1985,27 @@ class SnapshotStore:
     ) -> ChapterTimelineInputs:
         """One page of the index, newest first once rendered. `limit` counts the snapshots read,
         not the ones shown, so a page stays bounded however long the chapter stayed the same."""
-        everything = self.entries(ctx)  # read once per request, not once per lookup
+        everything = self._entries_to_read(ctx)  # read once per request, not once per lookup
+        by_id = {entry["id"]: entry for entry in everything}
+        pruned = self.pruned_parents(ctx)
         if before:
-            start = next(
-                (index for index, entry in enumerate(everything) if entry["id"] == before),
-                None,
-            )
+            position = {entry["id"]: index for index, entry in enumerate(everything)}
+            start = position.get(before)
             if start is None:
-                raise HistoryRevisionNotFound(params={"operation": "chapter_timeline"})
+                if before not in pruned:
+                    raise HistoryRevisionNotFound(params={"operation": "chapter_timeline"})
+                # The page it was asked from was thinned out meanwhile: from the next one there.
+                older = _surviving(before, by_id, pruned)
+                start = position[older["id"]] + 1 if older else 0
         else:
             start = len(everything)
         page = tuple(everything[max(0, start - limit) : start])
         return ChapterTimelineInputs(
             page=page,
-            by_id={entry["id"]: entry for entry in everything},
+            by_id=by_id,
             labels=dict(self._labels(ctx)),
             next=page[0]["id"] if start - limit > 0 and page else None,
+            pruned=pruned,
         )
 
     def render_chapter_timeline(
@@ -1578,7 +2017,8 @@ class SnapshotStore:
         listed: list[ChapterTimelineEntry] = []
         skipped = 0
         for entry in reversed(inputs.page):
-            change = self._chapter_change(ctx, entry, inputs.by_id, chapter_id)
+            with self._while_kept(ctx, "chapter_timeline", entry["id"], *_read_with(entry, inputs)):
+                change = self._chapter_change(ctx, entry, inputs, chapter_id)
             if change == "unchanged":
                 skipped += 1
                 continue
@@ -1601,7 +2041,7 @@ class SnapshotStore:
         self,
         ctx: HistoryContext,
         entry: SnapshotManifest,
-        by_id: dict[str, SnapshotManifest],
+        inputs: ChapterTimelineInputs,
         chapter_id: str,
     ) -> ChapterChange | Literal["unchanged"] | None:
         """created, edited, deleted, unknown, unchanged -- or None when the chapter is
@@ -1612,7 +2052,7 @@ class SnapshotStore:
         parent_id = entry.get("parent", "")
         if not parent_id:
             return "created" if state["exists"] else None
-        parent = by_id.get(parent_id)
+        parent = _surviving(parent_id, inputs.by_id, inputs.pruned)
         if parent is None:
             return "unknown"
         previous = self._parent_chapter_state(ctx, entry, state, parent, chapter_id)
@@ -1632,17 +2072,20 @@ class SnapshotStore:
         if entry is None:
             raise HistoryRevisionNotFound(params={"operation": "chapter_comparison"})
         parent_ref = entry.get("parent", "")
-        parent = self._find(entries, parent_ref) if parent_ref else None
+        by_id = {each["id"]: each for each in entries}
+        parent = _surviving(parent_ref, by_id, self.pruned_parents(ctx)) if parent_ref else None
         return ChapterComparisonInputs(entry, parent, has_parent=bool(parent_ref))
 
     def render_chapter_comparison(
         self, ctx: HistoryContext, inputs: ChapterComparisonInputs, chapter_id: str
     ) -> ChapterComparison:
-        selected = self._chapter_record(ctx, inputs.entry, chapter_id)
-        if not inputs.has_parent:
-            previous = _missing_chapter(available=True)
-        else:
-            previous = self._chapter_record(ctx, inputs.parent, chapter_id)
+        read = [each["id"] for each in (inputs.entry, inputs.parent) if each]
+        with self._while_kept(ctx, "chapter_comparison", *read):
+            selected = self._chapter_record(ctx, inputs.entry, chapter_id)
+            if not inputs.has_parent:
+                previous = _missing_chapter(available=True)
+            else:
+                previous = self._chapter_record(ctx, inputs.parent, chapter_id)
         return {"ok": True, "selected": selected, "previous": previous}
 
     def chapter_comparison(

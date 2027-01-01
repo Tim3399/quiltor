@@ -258,6 +258,43 @@ describe("ManuscriptEditor selection", () => {
     expect(editor.state.selection.main).toMatchObject({ anchor: 6, head: 10 });
   });
 
+  it("keeps the selected word when a redraw moved one of its ends meanwhile", () => {
+    // What the browser shows right after its own focus(), before the editor's part begins.
+    let shown: (() => void) | undefined;
+    const focus = HTMLElement.prototype.focus;
+    vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+      this: HTMLElement,
+      options,
+    ) {
+      focus.call(this, options);
+      shown?.();
+      shown = undefined;
+    });
+    const { editor, handle } = focusedEditorWithCaretAt(3);
+    editor.dispatch({ selection: EditorSelection.range(10, 6) });
+    editor.contentDOM.blur();
+    const text = requireValue(editor.contentDOM.querySelector(".cm-line")?.firstChild, "line");
+    shown = () => document.getSelection()?.setBaseAndExtent(text, 10, text, 0);
+    editor.contentDOM.focus();
+    expect(shown).toBeUndefined();
+    expect(document.getSelection()?.toString()).toBe("Welt");
+    expect(handle.current?.selectedText()).toBe("Welt");
+    expect(editor.state.selection.main).toMatchObject({ anchor: 10, head: 6 });
+  });
+
+  for (const event of [
+    new InputEvent("beforeinput", { inputType: "insertText", bubbles: true }),
+    new CompositionEvent("compositionstart", { bubbles: true }),
+  ])
+    it(`takes the caret that has just left a selection at ${event.type} (T-711)`, () => {
+      const { editor } = focusedEditorWithCaretAt(3);
+      editor.dispatch({ selection: EditorSelection.range(6, 10) });
+      moveNativeCaret(editor, 0);
+      expect(editor.state.selection.main).toMatchObject({ anchor: 6, head: 10 });
+      editor.contentDOM.dispatchEvent(event);
+      expect(editor.state.selection.main).toMatchObject({ anchor: 0, head: 0 });
+    });
+
   it("leaves the caret at the start when the text has the focus already", () => {
     const { editor, handle } = focusedEditorWithCaretAt(3);
     moveNativeCaret(editor, 0);

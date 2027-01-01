@@ -195,7 +195,7 @@ vi.mock("@xyflow/react", () => ({
   Position: { Bottom: "bottom", Top: "top" },
   applyNodeChanges: (_changes: unknown, nodes: unknown) => nodes,
   useUpdateNodeInternals: () => vi.fn(),
-  useStoreApi: () => ({ getState: () => ({}) }),
+  useStoreApi: () => ({ getState: () => ({ nodeLookup: new Map() }) }),
 }));
 
 afterEach(() => {

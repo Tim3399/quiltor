@@ -63,6 +63,14 @@ PAPERS: list[dict[str, Any]] = [
     for paper in ([152.4, 228.6], [148, 210], [139.7, 215.9], [180, 255], [210, 148])
 ] + [{"paper": [148, 210], "told": "as it is", "status": 200, "sheets": 3, "pages": 6}]
 
+WORDS: dict[str, Any] = {
+    "status": 200,
+    "wrong": [],
+    "breaks": 900,
+    "pageEnds": 40,
+    "beforeUmlaut": 9,
+}
+
 #: What a start under the enforced policy reports when all is well.
 CLEAN: dict[str, Any] = {
     "policies": ["Content-Security-Policy"],
@@ -112,7 +120,7 @@ def _starts(export: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "kept": False,
         },
         "4-read-again": {**healthy, "origin": USUAL, "value": "kept"},
-        "5-export": {**healthy, **printed, "papers": PAPERS, **export},
+        "5-export": {**healthy, **printed, "papers": PAPERS, "words": WORDS, **export},
         "7-no-ai": {**healthy, **NO_AI},
         "6-reopen": {
             **healthy,
@@ -212,6 +220,48 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
                     code, text = self._run("macos", {**healthy, "papers": papers})
                     self.assertEqual(code, 1, text)
                     self.assertIn(f"FAIL  E: on {row['paper'][0]} x {row['paper'][1]} mm", text)
+
+    def test_words_that_break_elsewhere_and_a_book_without_such_a_page_are_red(self):
+        """T-336: the break places are judged on every system, not only noted."""
+        made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3, "pdfSheets": 3}
+        healthy = {**made, "saveAfter": 200, "whoamiAfter": 200}
+        for name, value in (
+            ("status", 500),
+            ("wrong", ["x"]),
+            ("breaks", 0),
+            ("pageEnds", 0),
+            ("beforeUmlaut", 0),
+        ):
+            with self.subTest(name=name):
+                code, _ = self._run("macos", {**healthy, "words": {**WORDS, name: value}})
+                self.assertEqual(code, 1)
+
+    def test_the_lines_of_the_long_words_are_judged(self):
+        """T-336: page ends carry one hyphen, lines a soft one, and both only at allowed places."""
+        judge = self.smoke.window_book.judge
+        shy = "\u00ad"
+        body = "am Nachbarschaftsübung bei Gezeitenarchiv"
+        good = [["am Nachbar" + shy, "schafts-"], ["übung bei Gezeiten" + shy, "archiv"]]
+
+        def wrong(parts: list[list[str]]) -> list[str]:
+            return judge(json.dumps({"parts": parts}), body)["wrong"]
+
+        found = judge(json.dumps({"parts": good}), body)
+        self.assertEqual(
+            (found["wrong"], found["breaks"], found["pageEnds"], found["beforeUmlaut"]),
+            ([], 3, 1, 1),
+        )
+        for name, first, second in (
+            ("a letter late", ["am Nachbar" + shy, "schaftsü-"], ["bung bei Gezeitenarchiv"]),
+            ("no hyphen", ["am Nachbar" + shy, "schafts"], good[1]),
+            ("two hyphens", ["am Nachbar" + shy, "schafts--"], good[1]),
+            ("hyphen on the next page", good[0], [shy + good[1][0], "archiv"]),
+            ("soft hyphen in a line", ["am Nach" + shy + "bar" + shy, "schafts-"], good[1]),
+            ("letter lost", good[0], ["bung bei Gezeiten" + shy, "archiv"]),
+        ):
+            with self.subTest(name=name):
+                self.assertTrue(wrong([first, second]))
+        self.assertTrue(judge(None, body)["wrong"])
 
     def test_what_the_policy_refuses_or_leaves_unsaid_is_red(self):
         """T-277, part 5: a web view that sends no report at all must not look like a clean one."""

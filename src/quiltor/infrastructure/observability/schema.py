@@ -216,6 +216,10 @@ EVENTS: dict[str, frozenset[str]] = {
     # infrastructure/backup/snapshots.py, when the kind of a snapshot that was written
     # could not be recorded: the exception's type only, never its text or path (T-165).
     "backup.label_failed": frozenset({"request_id", "error_type"}),
+    # bootstrap/periodic_versions.py, when an automatic version could not be made: the world and
+    # the exception's type only; and the file of a synchronization state that cannot be read.
+    "history.periodic_failed": frozenset({"request_id", "world_id", "error_type"}),
+    "history.sync_state_unreadable": frozenset({"request_id", "file"}),
     "backup.mirror_rename_failed": frozenset({"request_id", "error_type"}),
     "backup.file_left_out": frozenset({"request_id", "world_id", "folder", "reason", "count"}),
     # Never email or name: `sub` is the one identifier an operator needs (D-49).

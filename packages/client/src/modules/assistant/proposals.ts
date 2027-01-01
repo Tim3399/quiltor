@@ -35,8 +35,9 @@ export type AssistantProposalSkipReason =
 export type AssistantProposalApplyResult = {
   appliedIndices: number[];
   skipped: Array<{ index: number; reason: AssistantProposalSkipReason }>;
-  /** Entries not carried out because their place no longer held what the card showed. */
-  left?: number;
+  /** By the index of a proposal left open: its entries not carried out because their place no
+   * longer held what the card showed. */
+  left?: Record<number, number>;
 };
 
 /** The first `limit` characters. A cut by code units could halve one, and that text cannot be saved. */
@@ -123,19 +124,18 @@ export function applyAssistantProposalsWithResult(
   proposals: AssistantProposal[],
   t: Translate,
   shown?: ReadonlyArray<readonly ProposalChange[] | undefined>,
-): AssistantProposalApplyResult & { state: FigureState; changed: boolean; left: number } {
+): Required<AssistantProposalApplyResult> & { state: FigureState; changed: boolean } {
   const next: FigureState = structuredClone(state);
   const appliedIndices: number[] = [];
   const skipped: AssistantProposalApplyResult["skipped"] = [];
-  let left = 0;
+  const left: Record<number, number> = {};
   next.timeline ||= [];
   const before = JSON.stringify(next);
   const references = new Map<string, string>();
   const context: CarryContext = {
     t,
     names: proposedNames(proposals),
-    resolve: (value, prefix = "n") =>
-      references.get(value) || (value.startsWith("new:") ? proposalId(value, prefix) : value),
+    resolve: (value, prefix = "n") => references.get(value) || referredId(value, prefix),
     refer: (tempId, id) => references.set(tempId, id),
   };
   // Only reorder proposals the author selected. Unselected dependencies must remain
@@ -164,7 +164,7 @@ export function applyAssistantProposalsWithResult(
       const ticks = "replace" in proposal ? proposal.replace : undefined;
       return !change.choose || ticks?.[change.place] === change.before;
     });
-    left += refused;
+    if (refused) left[index] = refused;
     if (reason) skipped.push({ index, reason });
     else if (!refused) appliedIndices.push(index);
   }
@@ -203,6 +203,26 @@ const COLOR = {
   blue: "edgeColorBlue",
 } as const;
 
+/** The id what a proposal refers to has, or will have once it is made. */
+export const referredId = (value: string, prefix: "n" | "t" = "n") =>
+  value.startsWith("new:") ? proposalId(value, prefix) : value;
+
+/** `value` cut to `limit`, and the word for it where something went. */
+function shortened(value: unknown, limit: number): { after: string; cut?: number } {
+  const all = String(value || "");
+  return { after: cut(all, limit), ...(characters(all) > limit ? { cut: limit } : {}) };
+}
+
+/** The other names of a proposal that are cut, as they read afterwards. */
+function cutAliases(aliases: FigureNode["aliases"]): Set<string> {
+  return new Set(
+    (aliases || []).flatMap(({ alias }) => {
+      const name = typeof alias === "string" ? alias.trim() : "";
+      return characters(name) > LIMITS.name ? [cut(name, LIMITS.name)] : [];
+    }),
+  );
+}
+
 /** The proposed name of what is not there yet; a second one of a name has ``:again``. */
 const proposed = (names: Map<string, string>, id: string) =>
   names.get(id) ?? names.get(id.replace(/:again$/, ""));
@@ -224,12 +244,20 @@ export function carryOut(
       ? moment(resolve(value, "t"))?.title || proposed(names, value) || t("proposalGone")
       : t("proposalNoMoment");
   const yes = (value: boolean) => t(value ? "proposalYes" : "proposalNo");
-  /** The entries of what is made anew, which is made whole or not at all. */
-  const whole = (id: string, entries: Array<[string, ProposalChange["field"], string]>) =>
+  /** The entries of what is made anew, which is made whole or not at all. Also what a card says
+   * of a relationship that is not there: accepting refuses that before it comes here. */
+  const whole = (id: string, entries: Array<[string, ProposalChange["field"], string, number?]>) =>
     entries
       .filter(([, , after]) => after)
-      .map(([key, field, after]) => take({ place: `${id}:${key}`, key, field, after }))
+      .map(([key, field, after, limit]) =>
+        take({ place: `${id}:${key}`, field, after, ...(limit ? { cut: limit } : {}) }),
+      )
       .every(Boolean);
+  /** A name or title heads the card, so it has an entry only where it is cut. */
+  const sayCut = (place: string, field: MessageKey, value: unknown) => {
+    const made = shortened(value, LIMITS.name);
+    if (made.cut) take({ place, field, ...made, info: true });
+  };
 
   if (proposal.kind === "create_element") {
     if (proposal.into) {
@@ -244,17 +272,25 @@ export function carryOut(
     refer(proposal.tempId, id);
     if (element(id)) return null;
     const made = newElement(proposal.element, id, t);
+    const source = proposal.element;
+    sayCut(`${id}:name`, "proposalName", source.name);
+    const long = cutAliases(source.aliases);
     const accepted = whole(id, [
       ["type", "proposalType", kindLabel(made.type, t)],
-      ["label", "proposalLabel", made.label || ""],
-      ["sub", "proposalDescription", made.sub || ""],
+      ["label", "proposalLabel", made.label || "", shortened(source.label, LIMITS.label).cut],
+      ["sub", "proposalDescription", made.sub || "", shortened(source.sub, LIMITS.sub).cut],
       ...(made.profile?.fields || []).map((field): [string, ProposalChange["field"], string] => [
         field.id,
         { name: field.key },
         field.value,
       ]),
       ["notes", "proposalNotes", made.profile?.notes || ""],
-      ["aliases", "proposalAliases", made.aliases?.map((item) => item.alias).join(", ") || ""],
+      [
+        "aliases",
+        "proposalAliases",
+        made.aliases?.map((item) => item.alias).join(", ") || "",
+        made.aliases?.some((item) => long.has(item.alias)) ? LIMITS.name : undefined,
+      ],
     ]);
     if (accepted) next.nodes = [...next.nodes, { id, ...gridPosition(next.nodes.length), ...made }];
   } else if (proposal.kind === "update_element") {
@@ -275,9 +311,11 @@ export function carryOut(
     refer(proposal.tempId, id);
     if (moment(id)) return null;
     const made = newMoment(proposal.moment, t("newMoment"));
+    sayCut(`${id}:title`, "proposalTitle", proposal.moment.title);
+    const { date, note } = proposal.moment;
     const accepted = whole(id, [
-      ["date", "proposalDate", made.date || ""],
-      ["note", "proposalNote", made.note || ""],
+      ["date", "proposalDate", made.date || "", shortened(date, LIMITS.date).cut],
+      ["note", "proposalNote", made.note || "", shortened(note, LIMITS.note).cut],
     ]);
     if (accepted) next.timeline = insertTimelineMoment(timeline, { id, ...made }, timeline.length);
   } else if (proposal.kind === "create_relationship") {
@@ -286,9 +324,10 @@ export function carryOut(
     const directed = !!proposal.relationship.directed;
     // As accepting reads it, the old `style` of a stored proposal among it.
     const appearance = relationshipAppearance(proposal.relationship);
-    const label = cut(proposal.relationship.label || "", LIMITS.label);
+    const said = shortened(proposal.relationship.label, LIMITS.label);
+    const label = said.after;
     const accepted = whole(`${from}>${to}`, [
-      ["label", "proposalLabel", label],
+      ["label", "proposalLabel", label, said.cut],
       ["directed", "proposalDirected", yes(directed)],
       ...(appearance.lineStyle !== "solid"
         ? ([["lineStyle", "edgeLineStyle", t(LINE[appearance.lineStyle])]] as const)
@@ -316,7 +355,8 @@ export function carryOut(
       momentId = resolve(proposal.momentId, "t");
     const patch = proposal.patch;
     if (!next.edges.some((edge) => edge.id === relationshipId)) {
-      whole(relationshipId, [["label", "proposalLabel", cut(patch.label || "", LIMITS.label)]]);
+      const said = shortened(patch.label, LIMITS.label);
+      whole(relationshipId, [["label", "proposalLabel", said.after, said.cut]]);
       return null;
     }
     next.edges = next.edges.map((edge) =>
@@ -329,7 +369,6 @@ export function carryOut(
     if (old === momentId) return null;
     const accepted = take({
       place: `${elementId}:death`,
-      key: "death",
       field: "proposalDeath",
       after: momentName(proposal.momentId),
       ...(old ? { before: momentName(old) } : {}),
@@ -351,14 +390,12 @@ export function carryOut(
       old !== placeId &&
       take({
         place: `${elementId}@${momentId ?? ""}:place`,
-        key: "place",
         field: "proposalPlace",
         after: placeName(placeId, proposal.placeId),
         ...(old ? { before: placeName(old) } : {}),
       });
     take({
       place: `${elementId}@${momentId ?? ""}:moment`,
-      key: "moment",
       field: "proposalMoment",
       after: momentName(proposal.momentId),
       info: true,
@@ -371,7 +408,6 @@ export function carryOut(
   } else if (proposal.kind === "arrange_elements") {
     const accepted = take({
       place: "positions",
-      key: "positions",
       field: "proposalPositions",
       after: t("proposalYes"),
     });
@@ -467,7 +503,6 @@ function filledAliases(current: FigureNode["aliases"] = [], proposed: FigureNode
 export type ProposalChange = {
   /** What the entry is about: the field, and the thing it is a field of. A tick names it. */
   place: string;
-  key: string;
   field: MessageKey | { name: string };
   /** What is there now and would be gone. */
   before?: string;
@@ -485,14 +520,16 @@ export type ProposalChange = {
 function text(
   take: Take,
   place: string,
-  key: string,
   field: ProposalChange["field"],
   current: string | undefined,
-  after: string | undefined,
+  proposed: string | undefined,
+  limit?: number,
 ): string | undefined {
+  const made = limit ? shortened(proposed, limit) : { after: proposed };
+  const after = made.after;
   if (!after?.trim() || after === current) return current;
   const written = current?.trim() ? { before: current, choose: true } : {};
-  return take({ place, key, field, after, ...written }) ? after : current;
+  return take({ place, field, ...made, after, ...written }) ? after : current;
 }
 
 type ProposedElement = Partial<Pick<FigureNode, "name" | "label" | "sub" | "aliases">> & {
@@ -516,19 +553,14 @@ function mergeElement(
   take: Take,
 ): FigureNode {
   const after: FigureNode = { ...node };
-  const limits = [
-    ["name", "proposalName", 160],
-    ["label", "proposalLabel", 160],
-    ["sub", "proposalDescription", 1000],
-  ] as const;
-  for (const [key, field, limit] of limits) {
+  for (const key of ["name", "label", "sub"] as const) {
     const value = text(
       take,
       `${node.id}:${key}`,
-      key,
-      field,
+      FIELD_NAMES[key],
       node[key],
-      cut(added[key] || "", limit),
+      added[key],
+      LIMITS[key],
     );
     if (value !== node[key]) after[key] = value as string;
   }
@@ -549,7 +581,6 @@ function mergeElement(
       const value = text(
         take,
         `${node.id}:field:${proposedName(field).key}`,
-        `field:${there?.id ?? field.id}`,
         { name: there?.key ?? field.key },
         there?.value,
         field.value,
@@ -559,14 +590,7 @@ function mergeElement(
       if (there) fields[at] = { ...there, value };
       else fields.push(field);
     }
-    const notes = text(
-      take,
-      `${node.id}:notes`,
-      "notes",
-      "proposalNotes",
-      current.notes,
-      patch.notes,
-    );
+    const notes = text(take, `${node.id}:notes`, "proposalNotes", current.notes, patch.notes);
     if (written || notes !== current.notes) {
       after.profile = { ...current, fields, ...(notes ? { notes } : {}) };
       // References and marks are positions in the notes: they do not hold in another text.
@@ -576,14 +600,15 @@ function mergeElement(
       }
     }
   }
+  const long = cutAliases(added.aliases);
   const aliases = filledAliases(node.aliases, added.aliases)
     .slice(node.aliases?.length || 0)
     .filter(({ alias }) =>
       take({
         place: `${node.id}:alias:${nameKey(alias)}`,
-        key: "aliases",
         field: "proposalAliases",
         after: alias,
+        ...(long.has(alias) ? { cut: LIMITS.name } : {}),
       }),
     );
   if (aliases.length) after.aliases = [...(node.aliases || []), ...aliases];
@@ -597,22 +622,10 @@ function mergeMoment(
   take: Take,
 ): TimelineMoment {
   const after = { ...moment };
-  const date = text(
-    take,
-    `${moment.id}:date`,
-    "date",
-    "proposalDate",
-    moment.date,
-    cut(added.date || "", 20),
-  );
-  const note = text(
-    take,
-    `${moment.id}:note`,
-    "note",
-    "proposalNote",
-    moment.note,
-    cut(added.note || "", 1000),
-  );
+  const field = (key: "date" | "note") =>
+    text(take, `${moment.id}:${key}`, FIELD_NAMES[key], moment[key], added[key], LIMITS[key]);
+  const date = field("date");
+  const note = field("note");
   if (date !== moment.date) after.date = date;
   if (note !== moment.note) {
     after.note = note;
@@ -643,9 +656,9 @@ function newMoment(
   untitled: string,
 ): Omit<TimelineMoment, "id"> {
   return {
-    title: cut(proposed.title || untitled, 160),
-    ...(proposed.date ? { date: cut(proposed.date, 20) } : {}),
-    ...(proposed.note ? { note: cut(proposed.note, 1000) } : {}),
+    title: cut(proposed.title || untitled, LIMITS.title),
+    ...(proposed.date ? { date: cut(proposed.date, LIMITS.date) } : {}),
+    ...(proposed.note ? { note: cut(proposed.note, LIMITS.note) } : {}),
   };
 }
 
@@ -672,15 +685,15 @@ function mergeVersion(
   const own = text(
     take,
     place("label"),
-    "label",
     "proposalLabel",
     existing?.label,
-    cut(patch.label || "", 160),
+    patch.label,
+    LIMITS.label,
   );
   let changed = own !== existing?.label;
   const set = (key: string, field: MessageKey, before: string, after: string) => {
     if (before === after) return false;
-    const taken = take({ place: place(key), key, field, before, after });
+    const taken = take({ place: place(key), field, before, after });
     changed ||= taken;
     return taken;
   };
@@ -808,7 +821,7 @@ function sanitizeProfilePatch(
       fields.push({
         ...candidate,
         id,
-        key: cut(candidate.key, 160),
+        key: cut(candidate.key, LIMITS.name),
         value: cut(candidate.value, 4000),
       });
     }
@@ -830,7 +843,7 @@ function sanitizeProfilePatch(
 function sanitizeAliases(aliases?: FigureNode["aliases"]): FigureNode["aliases"] {
   const seen: string[] = [];
   return (aliases || []).flatMap((item) => {
-    const alias = typeof item?.alias === "string" ? cut(item.alias.trim(), 160) : "";
+    const alias = typeof item?.alias === "string" ? cut(item.alias.trim(), LIMITS.name) : "";
     // The contract refuses a name of punctuation alone, and two that differ only in it.
     if (!normalizeEntityAliasV1(alias) || seen.some((there) => sameAlias(there, alias))) return [];
     seen.push(alias);

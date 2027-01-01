@@ -9,7 +9,7 @@ is shorter than the stored one. The checkout under test is --checkout, so the sa
 measures before and after a change.
 
     py -3.12 tools/evaluation/assistant/run_t307.py --world example --runs 5 \\
-        --binary <llama-server> --model <Qwen3-4B-Q4_K_M.gguf> --output t307.jsonl
+        [--binary <llama-server>] --model <Qwen3-4B-Q4_K_M.gguf> --output t307.jsonl
 """
 
 from __future__ import annotations
@@ -201,11 +201,15 @@ def main() -> None:
     parser.add_argument("--drop", action="append", default=[])
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--case", action="append", dest="cases")
-    parser.add_argument("--binary", type=Path, required=True)
+    parser.add_argument("--binary", type=Path, help="default: the shipped pin")
     parser.add_argument("--model", type=Path, required=True)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--job-seconds", type=float, default=900.0)
     args = parser.parse_args()
+    if args.binary is None:
+        from pinned_runtime import pinned_runtime
+
+        args.binary = pinned_runtime()
 
     checkout = args.checkout.resolve()
     world = example_world(checkout, args.generated if args.world == "large" else 0)

@@ -23,6 +23,13 @@ class BroadScopeMessageTests(unittest.TestCase):
         ending = "Wähle einzelne Kapitel aus, oder lass mich alle Kapitel in Teilen lesen."
         self.assertTrue(text.endswith(ending), text)
 
+    def test_a_book_of_one_chapter_is_not_told_of_all_its_chapters(self) -> None:
+        text = broad_scope_message(1)
+        self.assertTrue(text.startswith("Das betrifft dein ganzes Kapitel. "), text)
+        self.assertTrue(text.endswith("oder lass mich das Kapitel in Teilen lesen."), text)
+        self.assertRegex(text, rf"lokal geschätzt \d+{RANGE}\d+ Minuten\.")
+        self.assertEqual(broad_scope_reply(1)["message"], text)
+
     def test_the_reply_carries_the_same_text(self) -> None:
         self.assertEqual(broad_scope_reply(12)["message"], broad_scope_message(12))
 

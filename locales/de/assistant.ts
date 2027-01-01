@@ -75,6 +75,7 @@ export const assistant = {
     "Die Anfrage ist fehlgeschlagen. Versuche es noch einmal. Wenn das nicht hilft, lade die Seite neu.",
   pickChaptersIndividually: "Kapitel einzeln auswählen",
   readAllChaptersInParts: "Alle Kapitel in Teilen lesen",
+  readOneChapterInParts: "Das Kapitel in Teilen lesen",
   nProposals: "{n} {n|Vorschlag|Vorschläge}",
   applyAll: "Alle übernehmen",
   packageOnlyTogetherHelp:
@@ -136,7 +137,7 @@ export const assistant = {
   proposalShortenAlias: "Ein Alias: höchstens {limit} Zeichen. Bitte über „Bearbeiten“ kürzen.",
   proposalOnSuggestion: "Bezieht sich auf den Vorschlag „{name}“, der noch nicht übernommen ist.",
   proposalLeftOpen:
-    "Noch offen: {n}. Diese Stellen haben sich seit dem Anzeigen geändert. Prüfe die Karten und übernimm sie erneut.",
+    "Noch offen: {n} {n|Eintrag|Einträge}. Dort steht inzwischen etwas anderes. Prüfe {n|die Karte|die Karten}; was ersetzt werden soll, muss neu angehakt werden.",
   proposalGone: "gelöscht",
   proposalName: "Name",
   proposalLabel: "Bezeichnung",
@@ -191,6 +192,8 @@ export const assistant = {
     "„{name}“ existiert bereits. Deshalb habe ich kein doppeltes Element vorgeschlagen. Du kannst stattdessen den vorhandenen Steckbrief oder seine Beziehungen ergänzen.",
   broadScopeMessage:
     "Das betrifft alle {chapterCount} Kapitel. Eine einzelne Anfrage bekäme dafür entweder nicht genug Kontext oder nicht genug Antwortraum. Ich kann die Kapitel stattdessen Teil für Teil lesen, lokal geschätzt {minMinutes}\u2060\u2013\u2060{maxMinutes} Minuten. Wähle einzelne Kapitel aus, oder lass mich alle Kapitel in Teilen lesen.",
+  broadScopeMessageOne:
+    "Das betrifft dein ganzes Kapitel. Eine einzelne Anfrage bekäme dafür entweder nicht genug Kontext oder nicht genug Antwortraum. Ich kann das Kapitel stattdessen Teil für Teil lesen, lokal geschätzt {minMinutes}\u2060\u2013\u2060{maxMinutes} Minuten. Wähle es selbst aus, oder lass mich das Kapitel in Teilen lesen.",
   proseRefusal:
     "Ich schreibe oder vervollständige keine Romanprosa. Ich kann die geplante Szene aber anhand deiner Welt analysieren, Widersprüche finden, beteiligte Figuren und Beziehungen ordnen oder ihre Konsequenzen als Notizen vorbereiten.",
   unsourcedManuscriptNote:
@@ -276,5 +279,6 @@ export const assistant = {
     "In der gewählten Kapitelauswahl wurde kein neuer prüfbarer Weltzustand gefunden.",
   errorAssistantPremiumRequired:
     "Der KI-Assistent auf diesem Server steht nur mit Premium-Berechtigung zur Verfügung.",
-  errorAssistantTooManyJobs: "Du hast schon {limit} offene Aufträge. Warte, bis einer fertig ist.",
+  errorAssistantTooManyJobs:
+    "Du hast schon {limit} {limit|offenen Auftrag|offene Aufträge}. Warte, bis {limit|er|einer} fertig ist.",
 } as const;

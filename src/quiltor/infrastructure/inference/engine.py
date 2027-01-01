@@ -6,6 +6,7 @@ import os
 import secrets
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +41,15 @@ LLAMA_LOOP_GUARD: dict[str, Any] = {
 
 
 class LocalInferenceEngine:
-    def __init__(self, base: Path, data: Path, capabilities: FeatureAvailability) -> None:
+    def __init__(
+        self,
+        base: Path,
+        data: Path,
+        capabilities: FeatureAvailability,
+        before_start: Callable[[str], bool] | None = None,
+    ) -> None:
+        # Asked with the sidecar's URL before each start; True puts the start off.
+        self.before_start = before_start
         self.base = base
         self.data = data
         self.capabilities = capabilities
@@ -94,6 +103,8 @@ class LocalInferenceEngine:
             # An external provider is the model; nothing of ours is started next to it.
             return
         if self.process is not None and self.process.poll() is None:
+            return
+        if self.before_start is not None and self.before_start(self.url):
             return
         try:
             started = select.start_runtime(self.base, self.data, self.url, self._sidecar_key)

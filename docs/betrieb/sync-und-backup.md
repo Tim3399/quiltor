@@ -231,6 +231,10 @@ Quiltor liest diese Metadaten vor dem Login.
 - Revisionsprüfungen schützen vor Überschreiben durch veraltete Browser-Tabs.
 - Jede Welt führt einen lokalen Versionsverlauf.
 - Snapshots sind inhaltsadressiert; unveränderte Kapitel müssen nicht erneut gespeichert werden.
+- **Automatische Versionen.** Das erste Speichern eines Tages oder nach einer halben Stunde Pause hält den Stand davor fest, datiert auf sein letztes Speichern. Eine Woche lang bleiben alle, dann einen Monat lang die neueste jedes Tages, ein Jahr lang die jeder Woche und danach die jedes Monats, höchstens 200 je Welt. Von dir festgehaltene Versionen und solche, die ein Abgleich oder eine Wiederherstellung angelegt hat, bleiben immer.
+- Sie haben ein eigenes Kontingent: auf dem eigenen Rechner 1 GiB je Welt; auf einer gehosteten Instanz ein Viertel der Byte-Grenze des Kontos für alle seine Welten, auch die im Papierkorb (siehe [Installation](installation.md)). Gezählt werden die komprimierten Bytes, die nur automatische Versionen halten. Eine Version einer Welt mit Kartenbildern hält diese Bilder mit, deshalb wird eine solche Welt früher ausgedünnt; ein ersetztes Bild verschwindet mit den Versionen, die es halten.
+- Ist das Kontingent voll und nichts Älteres mehr entbehrlich, entsteht keine weitere automatische Version, bis wieder Platz ist. Ebenso keine, solange der Datenträger fast voll ist, für eine Welt über 48 MiB (Datenbank und Spiegel), auf einem Speicher ohne Dateisperren oder solange Daten des Verlaufs nicht lesbar sind. Der Versionen-Dialog sagt, was davon zutrifft.
+- Steht `history.sync_state_unreadable` im Protokoll, wird nirgends ausgedünnt und keine automatische Version angelegt. Repariere oder entferne die genannte Datei in `data/synchronization/`.
 - Remote-Backup ist optional.
 - Scheitert das Wiederherstellen einer fehlenden Welt immer wieder und nennt das Protokoll eine Datei `.<welt-id>.claim`, stammt sie von einem abgebrochenen Versuch (nur auf Dateisystemen ohne harte Links): Quiltor beenden, die Datei in `data/worlds/` löschen und erneut wiederherstellen.
 - Weltinhalte, Modelle, Backups und Verlauf werden nicht öffentlich versioniert.

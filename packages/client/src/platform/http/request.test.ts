@@ -293,6 +293,7 @@ describe("HTTP application errors", () => {
     ["server.busy", "Der Server ist gerade ausgelastet. Versuche es gleich erneut."],
     ["pdf.render_busy", "Gerade entstehen zu viele Buch-PDFs."],
     ["history.comparison_busy", "Gerade laufen noch andere Vergleiche."],
+    ["history.comparison_unavailable", "Hiermit lässt sich nichts mehr vergleichen"],
     ["world.preview_quota", "Es sind schon zu viele unveränderte Beispielwelten offen."],
     ["server.storage_low", "Auf diesem Server kann gerade nichts Neues angelegt werden"],
   ])("gives %s a concrete recovery message", async (code, messageStart) => {
@@ -415,6 +416,14 @@ describe("HTTP application errors", () => {
     });
   });
 
+  it("names a limit of one job in the singular", async () => {
+    await expect(
+      failingWith(429, { code: "assistant.too_many_jobs", params: { limit: 1 }, retryable: true }),
+    ).rejects.toMatchObject({
+      message: "Du hast schon 1 offenen Auftrag. Warte, bis er fertig ist.",
+    });
+  });
+
   it("falls back to the generic message when the job limit is missing or not a number", async () => {
     for (const params of [{}, { limit: "3" }, { limit: 0 }]) {
       const error = (await failingWith(429, {
@@ -423,7 +432,7 @@ describe("HTTP application errors", () => {
         retryable: true,
       }).catch((caught: unknown) => caught)) as Error;
       expect(error.message).not.toContain("{limit}");
-      expect(error.message).not.toContain("offene Aufträge");
+      expect(error.message).not.toMatch(/offenen? Auftr/);
     }
   });
 });

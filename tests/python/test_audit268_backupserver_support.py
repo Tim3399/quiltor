@@ -14,6 +14,7 @@ import http.server
 import json
 import tempfile
 import threading
+import time
 import unittest
 import urllib.parse
 from collections.abc import Callable
@@ -279,3 +280,10 @@ class BackupServerCase(unittest.TestCase):
 
     def stored_files(self) -> list[Path]:
         return sorted(p for p in self.root.rglob("*") if p.is_file())
+
+    def assert_nothing_stored(self) -> None:
+        """No file is left. The server answers a refused upload before it removes what it staged."""
+        deadline = time.monotonic() + 10
+        while self.stored_files() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(self.stored_files(), [])

@@ -691,9 +691,18 @@ class InterruptedAcceptTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         _process, _log, port = self.start_server(Path(temporary.name), SERVE)
-        local_port = self.ask_and_free_the_port(port)
-        with socket.socket() as probe:  # without SO_REUSEADDR a port in TIME_WAIT is refused
-            probe.bind(("127.0.0.1", local_port))
+        # Another program may take the freed port first; a port in TIME_WAIT is refused every time.
+        refused: list[OSError] = []
+        while len(refused) < 5:
+            local_port = self.ask_and_free_the_port(port)
+            with socket.socket() as probe:  # without SO_REUSEADDR, which TIME_WAIT would pass
+                try:
+                    probe.bind(("127.0.0.1", local_port))
+                except OSError as error:
+                    refused.append(error)
+                    continue
+            return
+        self.fail(f"every port stayed taken: {refused[-1]}")
 
     def test_a_stop_signal_before_any_opcode_of_an_accept_ends_the_server(self):
         """The handler raises nothing, wherever it arrives, and the loop ends itself."""

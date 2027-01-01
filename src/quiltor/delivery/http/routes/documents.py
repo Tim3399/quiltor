@@ -170,6 +170,7 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
         # account may have become a world meanwhile (T-551).
         if getattr(request.world, "preview", False) and refuse_growth_over_quota(handler, request):
             return
+        app.before_save(request.world, request.session.sub)
         try:
             saved = app.documents.save_with_status(
                 kind,
