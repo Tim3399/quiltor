@@ -148,6 +148,7 @@ Desktop-Programme enthalten sie nicht.
 | `QUILTOR_AI_KEY_FILE`           | Datei mit dem API-Schlüssel (ein Docker-Secret). Nur so wird der Schlüssel übergeben.                          |
 | `QUILTOR_ASSISTANT_LIMITS_FILE` | Die Grenzen-Datei mit einem Preiseintrag für das Modell (siehe `assistant-limits.example.json`). Hier Pflicht. |
 
+- Mit Docker die Zeile `QUILTOR_AI_MODEL_NAME` in `docker-compose.yml` einkommentieren.
 - Die Adresse ist fest `https://api.anthropic.com`. `QUILTOR_AI_URL` oder `QUILTOR_AI_KEY` zusammen mit diesem Anbieter werden abgelehnt.
 - Ohne gültige Grenzen-Datei, ohne Preis für das Modell oder ohne lesbare Schlüsseldatei wird die KI des Servers abgelehnt. Ihr Status nennt die Variable, alles Übrige in Quiltor startet. Preise ändern sich; vergleiche sie mit Anthropics Preisseite.
 - Das Nachdenken zählt zum Antwortlimit eines Aufrufs. Deshalb verlangt jeder Aufruf zusätzlich zur Antwort Platz zum Nachdenken, und das Verbrauchsbuch hält diesen schlimmsten Fall fest, bis der Aufruf mit dem tatsächlichen Verbrauch abgerechnet ist.

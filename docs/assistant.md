@@ -147,6 +147,7 @@ that layer. The Claude engine is part of the self-hosted image; the desktop buil
 | `QUILTOR_AI_KEY_FILE`           | File holding the API key (a Docker secret). The only way to give the key.                               |
 | `QUILTOR_ASSISTANT_LIMITS_FILE` | The limits file, with a price entry for the model (see `assistant-limits.example.json`). Required here. |
 
+- With Docker, uncomment `QUILTOR_AI_MODEL_NAME` in `docker-compose.yml`.
 - The address is fixed to `https://api.anthropic.com`. `QUILTOR_AI_URL` or `QUILTOR_AI_KEY` together with this provider is refused.
 - Without a valid limits file, a price for the model or a readable key file the server AI is refused; its status names the variable, and the rest of Quiltor starts. Prices change; compare them with Anthropic's price page.
 - Thinking counts towards the answer limit of a call, so every call asks for room to think on top of the answer, and the usage ledger holds that worst case until the call is settled with what it used.

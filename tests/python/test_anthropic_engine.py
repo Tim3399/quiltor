@@ -22,13 +22,13 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
-from quiltor.modules.assistant.token_cache import BoundedTokenCountCache
 
 from quiltor.application.story_world import StoryWorldReadTools
 from quiltor.bootstrap import build_web_application
 from quiltor.hosts.cli import usage_probe
 from quiltor.infrastructure.inference import anthropic_engine
 from quiltor.infrastructure.inference.anthropic_engine import AnthropicInferenceEngine
+from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.modules.assistant.jobs import (
     assistant_error_status,
     classify_assistant_error,
