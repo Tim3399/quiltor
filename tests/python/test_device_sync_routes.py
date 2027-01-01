@@ -25,7 +25,6 @@ SYNC_ENDPOINTS = {
     ("GET", "/api/sync/target"),
     ("SAVE", "/api/sync/target"),
     ("GET", "/api/backup/remote"),
-    ("SAVE", "/api/backup/restore"),
     ("GET", "/api/backup/login"),
     ("SAVE", "/api/backup/login"),
     ("SAVE", "/api/backup/logout"),
@@ -49,7 +48,6 @@ SYNC_FRAGMENTS = (
     "/backup/login",
     "/backup/logout",
     "/backup/remote",
-    "/backup/restore",
     "/backup/callback",
 )
 

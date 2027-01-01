@@ -41,10 +41,10 @@ import {
   setSearchDecorations,
   setVersionDiffDecorations,
 } from "./editorDecorations";
-import type { ReadabilityStep } from "./readability";
 import { mapMarks, toggleMark } from "./marks";
 import { mapMentions } from "./mentions";
 import type { EntityMention, TextMark, TextMarkKind, WritingIssue } from "./model";
+import type { ReadabilityStep } from "./readability";
 
 const controlledUpdate = Annotation.define<boolean>();
 // Stable stand-ins for absent decoration props. A fresh `[]` default differs on every render

@@ -39,6 +39,10 @@ const allowedGerman = [
   { file: "modules/manuscript/WritingInsertPanel.tsx", text: "“" },
   // Letters that make the browser load the glyphs of a German book.
   { file: "modules/manuscript/bookFonts.ts", text: "Buch ÄÖÜäöüß" },
+  // The rules by which the sentences and syllables of a German manuscript are counted.
+  { file: "modules/manuscript/readability.ts", text: "(?:Der|Die|Das|" },
+  { file: "modules/manuscript/readability.ts", text: "const SENTENCE_END = " },
+  { file: "modules/manuscript/readability.ts", text: "const VOWELS = " },
   // The captions old worlds carry as data, German and English.
   { file: "modules/story-world/figures/figureLabel.ts", text: "new Set([" },
   // The field names the server writes for old profiles (domain/story_world/profile.py).
@@ -53,8 +57,6 @@ const allowedGerman = [
     { file, text: '"Quiltor-Normseite.docx"' },
     { file, text: '"Quiltor-Manuskript.epub"' },
   ]),
-  // How a German sentence ends and a German syllable sounds: rules, not interface text.
-  { file: "modules/manuscript/readability.ts", text: "" },
   // Scenes of the design gallery, not of the product.
   { file: "modules/story-world/StoryNodeFavouritesScene.tsx", text: "" },
   { file: "modules/manuscript/WritingStyleScene.tsx", text: "" },

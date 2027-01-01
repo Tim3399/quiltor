@@ -124,15 +124,10 @@ class BackupUseCases:
     def status(self, context: WorldBackupContext) -> BackupStatus:
         return self._history.status(context)
 
-    def commit(
-        self,
-        context: WorldBackupContext,
-        message: str,
-        push: bool,
-        authorization: BackupAuthorization | None = None,
-    ) -> BackupResult:
+    def commit(self, context: WorldBackupContext, message: str) -> BackupResult:
+        """Keep a version; it stays on this machine (T-526: uploading is device sync)."""
         with self._observer.observe("backup", "commit"):
-            return self._history.commit(context, message, push, authorization)
+            return self._history.commit(context, message, False, None)
 
     def default_endpoint(self) -> str:
         return self._remote.default_endpoint()

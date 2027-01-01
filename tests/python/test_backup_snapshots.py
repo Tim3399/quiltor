@@ -20,6 +20,7 @@ import _isolation  # noqa: F401
 from quiltor.application.backup_manifest import (
     MANIFEST_FIELDS,
     BackupContractError,
+    ManifestFile,
     manifest_identifier,
 )
 from quiltor.application.backups import (
@@ -142,6 +143,14 @@ class HeldBlobTest(SnapshotStoreCase):
                 with self.assertRaises(BackupContractError) as refused:
                     self.store._read_blob(ctx, digest)
                 self.assertEqual(refused.exception.code, "backup_content_integrity")
+
+    def test_a_held_file_counts_only_with_the_size_its_version_names(self):
+        ctx = self._world("w1")
+        digest = self.store._write_blob(ctx, b"the text")
+        for size, held in ((8, b"the text"), (None, b"the text"), (7, None)):
+            with self.subTest(size=size):
+                record = ManifestFile("01 - Kapitel.md", digest, size)
+                self.assertEqual(self.store._held_blob(ctx, record), held)
 
     def test_a_blob_is_not_looked_up_by_a_name_that_is_no_digest(self):
         with self.assertRaises(BackupContractError) as refused:

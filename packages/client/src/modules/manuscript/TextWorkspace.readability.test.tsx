@@ -1,26 +1,33 @@
 import { EditorView } from "@codemirror/view";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { figures, historyApi, manuscript, renderWritingAid } from "./TextWorkspace.testSupport";
+import { TextWorkspace } from "./TextWorkspace";
+import {
+  figures,
+  historyApi,
+  manuscript,
+  renderWritingAid,
+  TestProviders,
+} from "./TextWorkspace.testSupport";
 
 const counted = vi.hoisted(() => vi.fn());
 vi.mock("./readability", async (importActual) => {
   const actual = await importActual<typeof import("./readability")>();
-  // The editor's reader, with its counting watched.
+  // What the editor asks, watched.
   return {
     ...actual,
-    editorReadability: actual.createReadability((paragraph) => {
+    readParagraph: (paragraph: string) => {
       counted(paragraph);
-      return actual.countParagraph(paragraph);
-    }),
+      return actual.readParagraph(paragraph);
+    },
   };
 });
 
 // 10 words and 13 syllables, then a paragraph too short to say anything about.
 const body = "Der alte Hund läuft heute sehr langsam durch den Wald.\nKurz.";
 
-function open({ text = body, focus = false } = {}) {
-  const view = renderWritingAid({
+function open({ text = body } = {}) {
+  const props = {
     manuscript: {
       ...manuscript,
       chapters: [
@@ -30,12 +37,19 @@ function open({ text = body, focus = false } = {}) {
     },
     figures,
     onChange: vi.fn(),
-    focus,
+    focus: false,
     onFocus: vi.fn(),
-    viewportMode: "wide",
+    viewportMode: "wide" as const,
     inspectorOpen: true,
-  });
-  return { view, rendered: within(view.container) };
+  };
+  const view = renderWritingAid(props);
+  const setFocus = (focus: boolean) =>
+    view.rerender(
+      <TestProviders>
+        <TextWorkspace {...props} focus={focus} />
+      </TestProviders>,
+    );
+  return { view, rendered: within(view.container), setFocus };
 }
 
 async function openStyle(options?: Parameters<typeof open>[0]) {
@@ -53,8 +67,8 @@ function editorOf(container: HTMLElement) {
 }
 
 const bars = (container: HTMLElement) =>
-  Array.from(container.querySelectorAll(".readability-bar"), (bar) => [
-    bar.getAttribute("title"),
+  Array.from(container.querySelectorAll(".has-readability"), (bar) => [
+    bar.getAttribute("aria-description"),
     bar.classList.contains("is-easy"),
   ]);
 
@@ -70,7 +84,7 @@ describe("readability at the edge of the text", () => {
     await waitFor(() => expect(bars(view.container)).toEqual([]));
   });
 
-  it("follows the text while it is typed, and back with undo", async () => {
+  it("follows the text while it is typed and taken away", async () => {
     const { view } = await openStyle();
     const editor = editorOf(view.container);
     act(() => {
@@ -111,10 +125,12 @@ describe("readability at the edge of the text", () => {
     await waitFor(() => expect(bars(view.container)).toEqual([]));
   });
 
-  it("is not shown in focus mode", async () => {
-    const { view } = open({ focus: true });
-    await waitFor(() => expect(view.container.querySelector(".cm-content")).not.toBeNull());
-    expect(bars(view.container)).toEqual([]);
+  it("goes in focus mode and is back after it", async () => {
+    const { view, setFocus } = await openStyle();
+    setFocus(true);
+    await waitFor(() => expect(bars(view.container)).toEqual([]));
+    setFocus(false);
+    await waitFor(() => expect(bars(view.container)).toHaveLength(1));
   });
 
   it("is not shown on an old version", async () => {
@@ -144,7 +160,7 @@ describe("readability at the edge of the text", () => {
       ]),
     ).toEqual([
       ["leicht zu lesen", "is-easy"],
-      ["etwas anspruchsvoller", "is-medium"],
+      ["mittelschwer zu lesen", "is-medium"],
       ["schwer zu lesen", "is-hard"],
     ]);
   });

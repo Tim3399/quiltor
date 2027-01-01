@@ -39,7 +39,7 @@ export function ChapterInspector({
 }: ChapterInspectorProps) {
   const { t, locale } = useI18n();
   const words = chapterWords(current);
-  const read = chapterReadability.chapter(current.body);
+  const read = chapterReadability(current.body);
 
   return (
     <SidePanelBody className="chapter-inspector">

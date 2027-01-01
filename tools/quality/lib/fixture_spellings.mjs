@@ -6,7 +6,7 @@ export function holdsSpelling(text, span) {
   const escaped = span.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   // Digits may stand before a word (a unit, `1em`), and `::` before a Rust path segment.
   const before = /^[A-Za-z_]/.test(span) ? "(?<![A-Za-z_$])(?<![\\w$]:)" : "";
-  const after = /[\w$]$/.test(span) ? "(?![\\w$])" : "";
+  const after = /\w$/.test(span) ? "(?![\\w$])" : "";
   return new RegExp(before + escaped + after).test(text);
 }
 
