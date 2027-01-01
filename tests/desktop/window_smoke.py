@@ -72,6 +72,7 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
+import window_book  # noqa: E402 -- beside this file
 import window_policy  # noqa: E402 -- beside this file
 
 from quiltor.infrastructure.pdf.read_page import read_page  # noqa: E402 -- the checkout's own
@@ -599,11 +600,25 @@ def export(page: Page, result: dict[str, Any], watch_seconds: float) -> None:
         payload["bookLayout"] = {**layout, **size}
         if (saved := save()).get("status") != 200:
             raise NotMeasured(f"saving the paper {width} x {height} failed: {saved}")
-        for old in ("sheets", "appkit"):
+        for old in ("sheets", "appkit", "lines"):
             RUNNING.pop(old, None)
         return page.call("POST", "/api/book.pdf", {"worldId": world}, PDF_SECONDS)
 
     stage("papers", result, partial(print_the_papers, printed, result))
+    payload["chapters"] = [window_book.chapter()]
+    stage("words", result, partial(break_the_words, printed, result))
+
+
+def break_the_words(printed: Callable[[str, float, float], dict], result: dict[str, Any]) -> None:
+    """Many small pages that end inside a word (T-336)."""
+    RUNNING["exact"] = False
+    paper = window_book.PAPER
+    answer = printed(paper["pageFormat"], paper["pageWidthMm"], paper["pageHeightMm"])
+    body = window_book.chapter()["body"]
+    result["words"] = {
+        "status": answer.get("status") or answer.get("error"),
+        **window_book.judge(RUNNING.get("lines"), body),
+    }
 
 
 def print_the_papers(printed: Callable[[str, float, float], dict], result: dict[str, Any]) -> None:
@@ -657,14 +672,15 @@ def drive(window: Any, step: str, report: Path, watch_seconds: float) -> None:
 
 
 def count_the_sheets() -> None:
-    """Note how many sheets the book had when its renderer found it ready. In this process only:
-    the renderers of all three systems ask the page with the same script."""
+    """Note how many sheets the book had when its renderer found it ready, and the lines of its long
+    words. In this process only: the renderers of all three systems ask the page with the same script."""
     from quiltor.infrastructure.pdf import book_document, hidden_window, wkwebview
 
     script = (
         f"(function () {{ var answer = {book_document.RENDER_STATE_JS.strip()};"
         " if (answer.state === 'ready')"
-        " answer.sheets = document.querySelectorAll('.pagedjs_page').length;"
+        " { answer.sheets = document.querySelectorAll('.pagedjs_page').length;"
+        f" answer.lines = {window_book.LINES_JS.strip()}; }}"
         " return answer; })()"
     )
 
@@ -672,6 +688,7 @@ def count_the_sheets() -> None:
         state = book_document.render_state(value)
         if state == "ready":
             RUNNING["sheets"] = int(value.get("sheets"))
+            RUNNING["lines"] = value.get("lines")
         return state
 
     for module in (hidden_window, wkwebview):
@@ -945,6 +962,23 @@ def check_papers(failures: list[str], result: dict[str, Any]) -> None:
         )
 
 
+def check_words(failures: list[str], result: dict[str, Any]) -> None:
+    words = result.get("words") or {}
+    print("words " + json.dumps(words, ensure_ascii=False), flush=True)
+    wrong = words.get("wrong")
+    check(
+        failures,
+        words.get("status") == 200 and wrong == [],
+        f"E: every word breaks where the one list allows it, with one hyphen ({wrong})",
+    )
+    for name, message in (
+        ("breaks", "lines break inside a word"),
+        ("pageEnds", "pages end inside a word"),
+        ("beforeUmlaut", "pages end before an umlaut"),
+    ):
+        check(failures, bool(words.get(name)), f"E: {message} ({words.get(name)})")
+
+
 def run(watch_seconds: float) -> int:
     failures: list[str] = []
     usual = f"http://127.0.0.1:{USUAL_PORT}"
@@ -1039,6 +1073,7 @@ def run(watch_seconds: float) -> int:
         f"E: with one page for each sheet ({summary})",
     )
     check_papers(failures, exported)
+    check_words(failures, exported)
     return 1 if failures else 0
 
 

@@ -231,6 +231,8 @@ class ConfigTests(unittest.TestCase):
             "packages/client/src/modules/manuscript/BookDocument.tsx",
             "packages/client/src/modules/manuscript/BookContent.tsx",
             "packages/client/src/modules/manuscript/bookPagination.ts",
+            "packages/client/src/modules/manuscript/bookHyphenation.ts",
+            "packages/client/src/modules/manuscript/bookWordBreaks.ts",
             "packages/client/src/modules/manuscript/framesWhileHidden.ts",
             "package-lock.json",
         )

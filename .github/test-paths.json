@@ -194,12 +194,14 @@
         "packages/client/src/modules/manuscript/bookPagination*",
         "packages/client/src/modules/manuscript/bookFonts*",
         "packages/client/src/modules/manuscript/bookLayout*",
+        "packages/client/src/modules/manuscript/bookHyphenation*",
+        "packages/client/src/modules/manuscript/bookWordBreaks*",
         "packages/client/src/modules/manuscript/framesWhileHidden*",
         "packages/client/src/platform/desktop/**",
         "package-lock.json"
       ],
       "groups": ["python", "desktop"],
-      "reason": "What the real desktop window depends on: its host and storage, the PDF renderers, the sign-in, the book's pagination in the hidden print window and the Paged.js the lock pins (T-458, T-459). The content policy (csp-policy.json) and the file that chooses its mode (bootstrap/web.py), because each web view applies it in its own way, and the client's side of the native bridge (T-277). The platform port with the adapters of macOS and Windows, which take the page's messages and speak before there is a window. python, because the steps run inside Core. dist/ is left out on purpose: it never changes without one of these sources, and it changes with every other client change."
+      "reason": "What the real desktop window depends on: its host and storage, the PDF renderers, the sign-in, the book's pagination in the hidden print window, its broken words (T-336) and the Paged.js the lock pins (T-458, T-459). The content policy (csp-policy.json) and the file that chooses its mode (bootstrap/web.py), because each web view applies it in its own way, and the client's side of the native bridge (T-277). The platform port with the adapters of macOS and Windows, which take the page's messages and speak before there is a window. python, because the steps run inside Core. dist/ is left out on purpose: it never changes without one of these sources, and it changes with every other client change."
     },
     {
       "name": "playwright-config-read-by-backend",

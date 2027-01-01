@@ -16,7 +16,10 @@ const fonts = vi.hoisted(() => ({ load: vi.fn() }));
 
 vi.mock("pagedjs", () => ({
   Previewer: class {
-    chunker = { destroy: paged.chunkerDestroy };
+    chunker = {
+      destroy: paged.chunkerDestroy,
+      hooks: { onOverflow: { register() {} }, afterOverflowRemoved: { register() {} } },
+    };
     polisher = { destroy: paged.polisherDestroy };
     tick = globalThis.requestAnimationFrame;
     preview = (...args: unknown[]) =>
@@ -35,6 +38,8 @@ vi.mock("./bookFonts", async (importOriginal) => ({
 
 import { deferred } from "../../test/deferred";
 import { BookDocument } from "./BookDocument";
+// Loaded beforehand: the component imports it on demand, and the fake clock does not wait for it.
+import "./bookHyphenation";
 
 const manuscript: Manuscript = {
   chapters: [
@@ -159,6 +164,17 @@ describe("BookDocument in a page nobody sees (T-459)", () => {
 });
 
 describe("BookDocument pagination lifecycle", () => {
+  it.each([
+    [true, "Mor\u00adgen"],
+    [false, "Morgen"],
+  ])("paginates with break places only when hyphenation is %s", async (hyphenation, word) => {
+    const bookLayout = { ...DEFAULT_BOOK_LAYOUT, hyphenation };
+    render(<BookDocument manuscript={{ ...manuscript, bookLayout }} />);
+    await passDebounce();
+    await vi.waitFor(() => expect(paged.preview).toHaveBeenCalled());
+    expect(paged.preview.mock.calls[0][0]).toContain(`Der ${word} lag`);
+  });
+
   it("does not repaginate when a zoom-only parent rerender leaves the book unchanged", async () => {
     function Parent({ zoom }: { zoom: number }) {
       return (

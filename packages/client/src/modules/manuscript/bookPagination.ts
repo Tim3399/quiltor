@@ -32,7 +32,7 @@ export function bookStyles(settings: BookLayoutSettings) {
     .book-chapter { break-before: ${s.chapterStart === "right-page" ? "right" : "page"}; }
     .book-chapter__heading { padding-top: ${s.chapterTopMm}mm; text-align: ${s.chapterAlignment}; }
     .book-chapter h2 { font-size: ${s.chapterTitleSizePt}pt; }
-    .book-paragraph { text-align: ${s.alignment}; text-indent: ${s.firstLineIndent ? s.firstLineIndentEm : 0}em; margin-bottom: ${s.paragraphSpacingEm}em; hyphens: ${s.hyphenation ? "auto" : "none"}; widows: ${s.widows}; orphans: ${s.orphans}; }
+    .book-paragraph { text-align: ${s.alignment}; text-indent: ${s.firstLineIndent ? s.firstLineIndentEm : 0}em; margin-bottom: ${s.paragraphSpacingEm}em; hyphens: ${s.hyphenation ? "manual" : "none"}; widows: ${s.widows}; orphans: ${s.orphans}; }
     .book-paragraph--first { text-indent: ${s.chapterFirstIndent ? s.firstLineIndentEm : 0}em; }
     .book-paragraph[data-split-from] { text-indent: 0; }
     ${s.dropCap ? `.book-paragraph--first:not([data-split-from])::first-letter { float: left; margin: 0.06em 0.08em 0 0; font-size: 3.15em; line-height: 0.78; font-weight: 700; }` : ""}
