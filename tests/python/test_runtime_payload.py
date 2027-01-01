@@ -461,10 +461,9 @@ class OtherReleaseTests(_Home):
         phases: list[tuple[str, int]] = []
 
         def start(operation):
-            try:
+            # As the coordinator does.
+            with contextlib.suppress(SystemExit, Exception):
                 operation(lambda *seen: phases.append(seen))
-            except (SystemExit, Exception):  # noqa: BLE001 - as the coordinator does
-                pass
             return True
 
         console = io.StringIO()
