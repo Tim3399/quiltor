@@ -250,6 +250,39 @@ describe("a failed job on a browser engine", () => {
       { code: "engine_unavailable", detail: "the GPU did not answer the generation" },
       "assistantEngineErrorGpuSilent",
     ],
+    // An own key (T-264): the details are cloud/cloudErrors.ts.
+    [
+      { code: "engine_unavailable", detail: "provider not answering" },
+      "assistantProviderErrorNotAnswering",
+    ],
+    [
+      { code: "provider_error", detail: "provider takes no more requests" },
+      "assistantProviderErrorBusy",
+    ],
+    [
+      { code: "provider_error", detail: "provider refused the key" },
+      "assistantEngineErrorProvider",
+    ],
+    [
+      { code: "provider_error", detail: "provider refused the request" },
+      "assistantProviderErrorBadRequest",
+    ],
+    [
+      { code: "provider_error", detail: "provider does not know the model" },
+      "assistantProviderErrorUnknownModel",
+    ],
+    [
+      { code: "provider_error", detail: "provider gave no answer text" },
+      "assistantProviderErrorEmptyAnswer",
+    ],
+    [
+      { code: "provider_error", detail: "no key for the provider" },
+      "assistantProviderErrorKeyMissing",
+    ],
+    [
+      { code: "context_too_large", detail: "provider's context exceeded" },
+      "assistantJobErrorContextTooLarge",
+    ],
     [{ code: "client_unavailable" }, "assistantEngineErrorClientUnavailable"],
     [{ code: "provider_error", detail: "401" }, "assistantEngineErrorProvider"],
     [{ code: "context_too_large" }, "assistantEngineErrorContextTooLarge"],

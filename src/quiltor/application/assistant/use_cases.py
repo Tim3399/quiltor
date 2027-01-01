@@ -43,6 +43,7 @@ class AssistantAuditUseCases:
         *,
         error: str = "",
         engine: str = "server",
+        provider: str = "",
     ) -> str:
         opened = self._worlds.open(world_id, owner_sub)
         return self._documents.log_assistant_interaction(
@@ -51,6 +52,7 @@ class AssistantAuditUseCases:
             error,
             opened.paths.documents.database,
             engine,
+            provider,
         )
 
     def list(self, database: Path, limit: int = 50) -> list[AssistantInteraction]:

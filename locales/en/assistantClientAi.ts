@@ -85,4 +85,43 @@ export const assistantClientAi = {
   webllmRemoveError: "The model could not be removed: {error}",
   webllmCheckError: "Could not check whether the model is on this device: {error}",
   webllmError: "The model could not be loaded: {error}",
+  // An own key (T-264): why the provider did not answer.
+  assistantProviderErrorNotAnswering:
+    "Your AI provider did not answer just now. Check your connection and try again later.",
+  assistantProviderErrorBusy:
+    "Your AI provider is not taking any more requests right now. Wait a little and try again. If it stays that way, check your balance with the provider.",
+  assistantProviderErrorBadRequest:
+    "Your AI provider could not make sense of this request. If you entered a model of your own above, try it without that entry.",
+  assistantProviderErrorUnknownModel:
+    "Your AI provider does not know the model you entered, or your account may not use it. Check the model's name above.",
+  assistantProviderErrorEmptyAnswer:
+    "Your AI provider returned no text for this request. Word it differently or try again.",
+  assistantProviderErrorKeyMissing:
+    "There is no key for this provider any more. Enter it above and try again.",
+  cloudSetUp: "Set up your own key",
+  cloudStored: "{company} · key ends in {end}",
+  cloudProvider: "AI provider",
+  // Stands before the field, without a dialog.
+  cloudNotice:
+    "The assistant then answers through {company} in the USA. Your browser sends your questions, the chat so far and matching passages from manuscript and world straight there, and the chosen chapters when you update the world. {company} bills you for every request. It sends your key only to {company}, not to Quiltor.",
+  cloudNoticeForwards:
+    "OpenRouter passes the texts on to whoever runs the model, possibly in another country.",
+  cloudKey: "API key",
+  cloudKeyHint:
+    "You create it in your account at {company}. A subscription to the provider's chat does not cover it.",
+  cloudRemember: "Remember on this device",
+  cloudRememberHint:
+    "Without the tick it lasts until you close this tab or sign out. Tick it only on a device that you alone use.",
+  cloudUseKey: "Use key",
+  cloudKeptHere: "The key stays stored on this device.",
+  cloudKeptForTab: "The key lasts until you close this tab or sign out.",
+  cloudForgetKey: "Forget key",
+  cloudKeySubscription:
+    "This is the sign-in of a subscription. Quiltor needs an API key, which you create at the provider.",
+  cloudKeyOther: "This is a key from {company}. Choose {company} as the AI provider above.",
+  cloudKeyInvalid: "This is not a complete API key. Copy it again at the provider.",
+  cloudModel: "Model",
+  cloudModelHint: "If the field stays empty, {model} answers.",
+  cloudModelInvalid:
+    "No model has a name like this. Enter it the way the provider writes it, for example {model}.",
 };

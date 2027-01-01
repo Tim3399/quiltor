@@ -20,6 +20,15 @@
 .assistant-drawer > .assistant-messages {
   flex: 1 1 auto;
 }
+/* An own key being set up is taller than many windows: it scrolls, and the composer stays (T-264). */
+.assistant-drawer:has(.cloud-panel > details[open]) > .assistant-status {
+  flex: 0 1 auto;
+  min-height: 12rem;
+  overflow-y: auto;
+}
+.assistant-drawer:has(.cloud-panel > details[open]) > .assistant-messages {
+  flex-basis: 0;
+}
 .assistant-drawer-sheet .assistant-drawer {
   position: static;
   width: 100%;

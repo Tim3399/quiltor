@@ -1,6 +1,6 @@
 # Own AI
 
-The assistant can have an answer computed in two ways:
+The assistant can have an answer computed in three ways:
 
 - **Server AI:** the model you set up on the server as its operator (the local runtime or an
   external OpenAI-compatible endpoint, see [The local assistant](../assistant.md)). On a
@@ -9,6 +9,8 @@ The assistant can have an answer computed in two ways:
   graphics card (WebGPU). The server builds the prompt and checks the answer just as it does
   for the server AI; only the computing happens in the browser. It needs neither the premium
   role nor a model on the server.
+- **Your own key:** a model of OpenAI, OpenRouter or Anthropic that the browser calls straight at the
+  provider with the author's API key, see [Your own key](#your-own-key).
 
 Which engines can be chosen depends on the setup and on what the account may use:
 
@@ -35,7 +37,32 @@ why when it is not enough. It needs:
 - No iPhone: the system ends the page before the model is loaded, even if the values above are
   enough. On an iPad the values decide.
 
-An own key for a cloud provider is planned for a later version. This version has none.
+## Your own key
+
+Authors with neither the premium role nor a strong computer can enter an API key of their own on a
+hosted server. "Own key" then stands beside the other engines in the switch. Only providers that were
+tried with a real key are on offer. While there is none, the entry is missing.
+
+How to set it up:
+
+1. Create an API key at the provider and add credit there. A subscription to ChatGPT or Claude does
+   not cover it; Quiltor does not take its sign-in.
+2. Open the assistant, choose "Own key" and then the AI provider.
+3. Enter the key and choose "Use key".
+
+After that Quiltor shows only its last four characters.
+
+- **Where the texts go:** the browser sends your questions, the chat so far and matching passages from
+  manuscript and world straight to the provider in the USA, and the chosen chapters when you update
+  the world. OpenRouter passes them on to whoever runs the model, possibly in another country.
+- **What it costs:** the provider bills you for every request. Set yourself a spending limit there.
+- **Where the key is kept:** only in your browser. Without "Remember on this device" it lasts until you
+  close the tab or sign out. With the tick it stays in the browser's storage, also after signing out.
+  "Forget key" deletes it. Another account in the same browser does not get it. It is in no world, no backup and no export, and the Quiltor server never
+  receives it.
+- **Which model answers:** without an entry `gpt-6-luna` at OpenAI, `openai/gpt-6-luna` at OpenRouter
+  and `claude-haiku-5-5` at Anthropic. The field "Model" takes another one. Models that think before
+  they answer cost more and take longer.
 
 ## Switching it on and off
 
@@ -47,7 +74,8 @@ An own key for a cloud provider is planned for a later version. This version has
 | `0`             | off: `GET /api/capabilities` reports `instance.clientAi: false`, `GET /api/assistant/status` reports no `clientEngines`, and a job on an own AI as well as the relay routes answer `403 assistant.client_ai_disabled` |
 | any other value | The start stops.                                                                                                                                                                                                      |
 
-Only while it is on does the `Content-Security-Policy` let the page load from the model hosts.
+Only while it is on does the `Content-Security-Policy` let the page load from the model hosts
+and call the three providers of an own key.
 
 `QUILTOR_ASSISTANT_CLIENT_JOBS` limits how many such jobs one process runs at once. Each
 account has at most one at a time.
@@ -132,9 +160,14 @@ The variable takes `https://` origins without path and without wildcard, separat
 and appends them to `connect-src`. As a last resort, `QUILTOR_CSP=report-only` only reports
 violations instead of blocking them.
 
+For an own key the policy also allows exactly `https://api.openai.com`, `https://openrouter.ai` and
+`https://api.anthropic.com`.
+
 ## Audit
 
 Every assistant answer is recorded with the kind of engine that computed it: `server`,
 `webllm` or `cloud`. It is the first step of the answer's trace (`agentTrace`) and the field
-`engine` of the world's interaction log. A model name or a key is never stored. Entries
+`engine` of the world's interaction log. For an own key the field
+`provider` names the provider: `openai`, `openrouter` or `anthropic`. A model name or a key is never
+in the log. Entries
 recorded before this version count as `server`.

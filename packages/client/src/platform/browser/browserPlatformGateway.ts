@@ -4,6 +4,7 @@ import type {
   FileGateway,
   PreferenceStore,
   SaveFileResult,
+  SecretStore,
 } from "../PlatformGateway";
 
 const memoryPreferences = new Map<string, string>();
@@ -47,6 +48,83 @@ export const browserPreferences: PreferenceStore = {
       ).filter((key) => key !== null);
     } catch {
       return [];
+    }
+  },
+};
+
+const SECRET_PREFIX = "quiltor-secret:";
+const memorySecrets = new Map<string, string>();
+
+/** One of the browser's stores, or null where the browser refuses it. */
+function domStorage(kind: "sessionStorage" | "localStorage"): Storage | null {
+  try {
+    return globalThis[kind];
+  } catch {
+    return null;
+  }
+}
+
+let secretHolder: string | null = null;
+const secretListeners = new Set<() => void>();
+const secretsChanged = () => {
+  for (const listener of secretListeners) listener();
+};
+// The holder's part is encoded, so it cannot end in another one's name.
+const secretKey = (name: string) =>
+  `${SECRET_PREFIX}${encodeURIComponent(secretHolder ?? "")}:${name}`;
+
+export const browserSecrets: SecretStore = {
+  setHolder(holder) {
+    if (holder === secretHolder) return;
+    secretHolder = holder;
+    secretsChanged();
+  },
+  subscribe(listener) {
+    if (!secretListeners.size) globalThis.addEventListener("storage", secretsChanged);
+    secretListeners.add(listener);
+    return () => {
+      secretListeners.delete(listener);
+      if (!secretListeners.size) globalThis.removeEventListener("storage", secretsChanged);
+    };
+  },
+  get(name) {
+    const key = secretKey(name);
+    return (
+      domStorage("sessionStorage")?.getItem(key) ??
+      domStorage("localStorage")?.getItem(key) ??
+      memorySecrets.get(key) ??
+      null
+    );
+  },
+  set(name, value, { remember }) {
+    this.remove(name);
+    const key = secretKey(name);
+    try {
+      const store = domStorage(remember ? "localStorage" : "sessionStorage");
+      if (store && secretHolder !== null) {
+        store.setItem(key, value);
+        return;
+      }
+    } catch {
+      // A full or refused store: the secret then lasts as long as the page.
+    }
+    memorySecrets.set(key, value);
+  },
+  remembered(name) {
+    return (domStorage("localStorage")?.getItem(secretKey(name)) ?? null) !== null;
+  },
+  remove(name) {
+    const key = secretKey(name);
+    memorySecrets.delete(key);
+    domStorage("sessionStorage")?.removeItem(key);
+    domStorage("localStorage")?.removeItem(key);
+  },
+  endSession() {
+    memorySecrets.clear();
+    const session = domStorage("sessionStorage");
+    if (!session) return;
+    for (const key of Object.keys(session)) {
+      if (key.startsWith(SECRET_PREFIX)) session.removeItem(key);
     }
   },
 };

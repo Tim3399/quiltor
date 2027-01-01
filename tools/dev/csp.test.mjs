@@ -30,5 +30,12 @@ test("the only wildcard is the Hugging Face CDN in connect-src and the WebLLM li
     .filter(([, source]) => source.includes("*"));
   assert.deepEqual(sources, [["connect-src", "https://*.cdn.hf.co"]]);
   const withHost = buildPolicy({ policy: { ...policy, webllmHosts: ["https://hf.example"] } });
-  assert.equal(directive(withHost, "connect-src").at(-1), "https://hf.example");
+  assert.ok(directive(withHost, "connect-src").includes("https://hf.example"));
+});
+
+test("an own key may go to exactly three origins (T-264)", () => {
+  assert.deepEqual(
+    directive(buildPolicy({ policy: { ...readPolicy(), webllmHosts: [] } }), "connect-src"),
+    ["'self'", "https://api.openai.com", "https://openrouter.ai", "https://api.anthropic.com"],
+  );
 });

@@ -44,8 +44,9 @@ export interface ClientEngineExecutor {
     /**
      * What the server granted this ticket, also after a resume shortened it (T-421), and when the
      * page picked it up, on the clock of performance.now(): the grant counts from there (T-576).
+     * `provider` is the one the job was started with, for an own key (T-264).
      */
-    limits?: { answerBySeconds: number; takenAt?: number },
+    limits?: { answerBySeconds: number; takenAt?: number; provider?: string },
     /** Called now and then while the model really writes; the ticket then stays open longer. */
     onProgress?: () => void,
   ): Promise<ClientEngineResult>;

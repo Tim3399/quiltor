@@ -355,7 +355,6 @@ def content_security_policy(
     mode: str,
     *,
     connect_extra: tuple[str, ...] = (),
-    test_hooks: bool = False,
     client_ai: bool = True,
 ) -> tuple[str, str] | None:
     """The header name and value every HTML answer and the model's worker carry, or None when
@@ -367,11 +366,9 @@ def content_security_policy(
         return None
     policy = json.loads(CSP_POLICY_FILE.read_text(encoding="utf-8"))
     directives = {name: list(values) for name, values in policy["directives"].items()}
-    if client_ai:  # both are only there for the browser's own AI (T-287, T-277)
+    if client_ai:  # all only for an engine of the author's own (T-287, T-277, T-264)
         directives["script-src"] += policy["clientAiScriptSrc"]
-        directives["connect-src"] += policy["webllmHosts"]
-    if test_hooks:
-        directives["connect-src"].append(policy["testHooksOrigin"])
+        directives["connect-src"] += policy["webllmHosts"] + policy["providerHosts"]
     directives["connect-src"] += list(connect_extra)
     value = "; ".join(f"{name} {' '.join(values)}" for name, values in directives.items())
     name = "Content-Security-Policy" if mode == "enforce" else "Content-Security-Policy-Report-Only"
@@ -1029,7 +1026,6 @@ def build_web_application(
         content_security_policy=content_security_policy(
             csp_mode(os.environ.get("QUILTOR_CSP", "")),
             connect_extra=csp_connect_extra(os.environ.get("QUILTOR_CSP_CONNECT_EXTRA", "")),
-            test_hooks=test_hooks,
             client_ai=assistant_client_ai(os.environ.get("QUILTOR_ASSISTANT_CLIENT_AI", "")),
         ),
         test_hooks=test_hooks,

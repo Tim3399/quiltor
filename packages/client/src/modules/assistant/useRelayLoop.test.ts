@@ -62,7 +62,7 @@ describe("relay loop", () => {
     expect(engine.execute).toHaveBeenCalledWith(
       ticket(1).payload,
       expect.any(AbortSignal),
-      { ...ticket(1).limits, takenAt: expect.any(Number) },
+      { ...ticket(1).limits, takenAt: expect.any(Number), provider: "openai" },
       expect.any(Function),
     );
     expect(sent).toEqual([
@@ -295,6 +295,25 @@ describe("an engine's error held back (F-421-12)", () => {
     window.dispatchEvent(new Event("pagehide"));
     await vi.advanceTimersByTimeAsync(10_000);
     expect(sent).toEqual([]);
+  });
+
+  it("outlasts a slow next page once this one has begun to leave (F-421-15)", async () => {
+    const { sent } = failing(cutOff, { tookMs: 100 });
+    await vi.advanceTimersByTimeAsync(50);
+    window.dispatchEvent(new Event("beforeunload"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(sent).toEqual([]);
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sent).toEqual([]);
+  });
+
+  it("still reports it within the ticket's time when the author stayed after all", async () => {
+    const { sent } = failing(cutOff, { tookMs: 100 });
+    await vi.advanceTimersByTimeAsync(50);
+    window.dispatchEvent(new Event("beforeunload"));
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(sent).toEqual([{ ticket: "t1", seq: 1, error: cutOff }]);
   });
 
   it("does not delay the author's cancel", async () => {

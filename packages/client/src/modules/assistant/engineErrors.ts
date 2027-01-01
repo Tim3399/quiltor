@@ -1,6 +1,15 @@
 import { type MessageKey, readUiLocale, type Translate, translateUiMessage } from "../../i18n";
 import { ApplicationGatewayError, applicationErrorMessage, NetworkFailure } from "../../platform";
 import { formatMoment } from "../../shared/formatMoment";
+import {
+  PROVIDER_BAD_REQUEST,
+  PROVIDER_BUSY,
+  PROVIDER_CONTEXT,
+  PROVIDER_EMPTY_ANSWER,
+  PROVIDER_KEY_MISSING,
+  PROVIDER_NOT_ANSWERING,
+  PROVIDER_UNKNOWN_MODEL,
+} from "./engines/cloud/cloudErrors";
 import { GPU_NO_ANSWER, GPU_NOT_BACK, GPU_SILENT } from "./engines/webllm/gpuReturn";
 import { DOWNLOAD_SILENT, LOAD_SILENT } from "./engines/webllm/modelStore";
 import { RUN_INTERRUPTED, TOO_LITTLE_MEMORY } from "./engines/webllm/resumeExecutor";
@@ -56,8 +65,8 @@ function isUsageRefusal(code: string): boolean {
 // What the in-browser executor answers when no model is loaded (webllmExecutor.ts).
 const MODEL_NOT_LOADED = "model not loaded";
 
-// The details of `engine_unavailable` that have words of their own.
-const UNAVAILABLE_MESSAGES: Readonly<Record<string, MessageKey>> = {
+// The details that have words of their own, whatever their code.
+const DETAIL_MESSAGES: Readonly<Record<string, MessageKey>> = {
   [MODEL_NOT_LOADED]: "assistantEngineErrorModelNotLoaded",
   [LOAD_NOT_DONE]: "assistantEngineErrorLoadNotDone",
   [ANSWER_NOT_DONE]: "assistantEngineErrorAnswerNotDone",
@@ -68,6 +77,13 @@ const UNAVAILABLE_MESSAGES: Readonly<Record<string, MessageKey>> = {
   [GPU_NO_ANSWER]: "assistantEngineErrorGpuNoAnswer",
   [RUN_INTERRUPTED]: "assistantEngineErrorInterrupted",
   [TOO_LITTLE_MEMORY]: "assistantEngineBrowserTooLittleMemory",
+  [PROVIDER_NOT_ANSWERING]: "assistantProviderErrorNotAnswering",
+  [PROVIDER_BUSY]: "assistantProviderErrorBusy",
+  [PROVIDER_BAD_REQUEST]: "assistantProviderErrorBadRequest",
+  [PROVIDER_UNKNOWN_MODEL]: "assistantProviderErrorUnknownModel",
+  [PROVIDER_EMPTY_ANSWER]: "assistantProviderErrorEmptyAnswer",
+  [PROVIDER_KEY_MISSING]: "assistantProviderErrorKeyMissing",
+  [PROVIDER_CONTEXT]: "assistantJobErrorContextTooLarge",
 };
 
 function codedError(
@@ -134,9 +150,7 @@ export function assistantErrorMessage(
     return t(JOB_MESSAGES[jobError.code] ?? "assistantJobErrorUnknown");
   }
   if (engineError.detail) console.warn("assistant engine:", engineError.code, engineError.detail);
-  if (engineError.code === "engine_unavailable" && engineError.detail) {
-    const words = Object.hasOwn(UNAVAILABLE_MESSAGES, engineError.detail);
-    if (words) return t(UNAVAILABLE_MESSAGES[engineError.detail]);
-  }
+  const { detail } = engineError;
+  if (detail && Object.hasOwn(DETAIL_MESSAGES, detail)) return t(DETAIL_MESSAGES[detail]);
   return t(MESSAGES[engineError.code] ?? "assistantEngineErrorUnknown");
 }

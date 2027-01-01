@@ -542,6 +542,18 @@ def _step_16_answer_engine(database: sqlite3.Connection) -> None:
         )
 
 
+def _step_17_answer_provider(database: sqlite3.Connection) -> None:
+    # The audit names the provider an own key called (T-264): one of a closed list, never
+    # the key. No interaction recorded before had one, so the default is empty.
+    if not _table_exists(database, "assistant_interactions"):
+        return
+    columns = {row[1] for row in database.execute("PRAGMA table_info(assistant_interactions)")}
+    if "provider" not in columns:
+        database.execute(
+            "ALTER TABLE assistant_interactions ADD COLUMN provider TEXT NOT NULL DEFAULT ''"
+        )
+
+
 # (schema version a step leads to, step), in the order they run. A new step is appended.
 _STEPS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
     (2, _step_02_last_restore),
@@ -561,6 +573,7 @@ _STEPS: tuple[tuple[int, Callable[[sqlite3.Connection], None]], ...] = (
     # note of the chapter, figure, place or moment it shows (T-177, D-97, D-100).
     (15, _step_15_reference_card_notes),
     (16, _step_16_answer_engine),
+    (17, _step_17_answer_provider),
 )
 
 

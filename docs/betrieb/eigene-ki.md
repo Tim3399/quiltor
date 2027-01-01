@@ -1,6 +1,6 @@
 # Eigene KI
 
-Der Assistent kann eine Antwort auf zwei Wegen rechnen lassen:
+Der Assistent kann eine Antwort auf drei Wegen rechnen lassen:
 
 - **Server-KI:** das Modell, das du als Betreiber auf dem Server einrichtest (lokale Runtime
   oder ein externer, OpenAI-kompatibler Endpunkt, siehe [Der lokale Assistent](../assistent.md)).
@@ -9,6 +9,9 @@ Der Assistent kann eine Antwort auf zwei Wegen rechnen lassen:
   auf deren eigener Grafikkarte (WebGPU). Der Server baut den Prompt und prüft die Antwort wie
   bei der Server-KI; nur das Rechnen findet im Browser statt. Dafür braucht es keine
   Premium-Rolle und kein Modell auf dem Server.
+- **Eigener Schlüssel:** ein Modell von OpenAI, OpenRouter oder Anthropic, das der Browser mit dem
+  API-Schlüssel der Autorin oder des Autors direkt beim Anbieter aufruft, siehe
+  [Eigener Schlüssel](#eigener-schlüssel).
 
 Welche Engines zur Wahl stehen, hängt vom Betrieb und von der Berechtigung ab:
 
@@ -35,8 +38,36 @@ stellt. Sie sagt den Grund, wenn es nicht reicht. Nötig sind:
 - Kein iPhone: Das System beendet die Seite, bevor das Modell geladen ist, auch wenn die Werte oben
   reichen. Bei einem iPad entscheiden die Werte.
 
-Ein eigener Schlüssel für einen Cloud-Anbieter ist für eine spätere Version geplant. In dieser
-Version gibt es ihn nicht.
+## Eigener Schlüssel
+
+Wer weder die Premium-Rolle noch einen starken Rechner hat, kann auf einem gehosteten Server einen
+eigenen API-Schlüssel eintragen. „Eigener Schlüssel“ steht dann neben den anderen Engines im
+Umschalter. Zur Wahl stehen nur Anbieter, die mit einem echten Schlüssel erprobt sind. Gibt es noch
+keinen, fehlt der Eintrag.
+
+So richtest du ihn ein:
+
+1. Lege beim Anbieter einen API-Schlüssel an und lade dort Guthaben auf. Ein Abo für ChatGPT oder
+   Claude gilt dafür nicht; seine Anmeldung nimmt Quiltor nicht an.
+2. Öffne den Assistenten, wähle „Eigener Schlüssel“ und dann den KI-Anbieter.
+3. Trage den Schlüssel ein und wähle „Schlüssel verwenden“.
+
+Danach zeigt Quiltor nur noch die letzten vier Zeichen.
+
+- **Wohin die Texte gehen:** Der Browser schickt deine Fragen, den bisherigen Chat und passende
+  Stellen aus Manuskript und Welt direkt an den Anbieter in den USA, beim Aktualisieren der Welt die
+  gewählten Kapitel. OpenRouter gibt sie an den Betreiber des Modells weiter, der in einem anderen
+  Land sitzen kann.
+- **Was es kostet:** Der Anbieter rechnet jede Anfrage mit dir ab. Setze dir dort eine Grenze für die
+  Ausgaben.
+- **Wo der Schlüssel liegt:** nur in deinem Browser. Ohne „Auf diesem Gerät merken“ gilt er, bis du
+  den Tab schließt oder dich abmeldest. Mit dem Haken bleibt er im Speicher des Browsers, auch nach
+  dem Abmelden. „Schlüssel vergessen“ löscht ihn. Ein
+  anderes Konto im selben Browser bekommt ihn nicht. Er steht in keiner Welt, keiner Sicherung und keinem
+  Export, und der Quiltor-Server bekommt ihn nie.
+- **Welches Modell antwortet:** Ohne Eintrag ist es `gpt-6-luna` bei OpenAI, `openai/gpt-6-luna` bei
+  OpenRouter und `claude-haiku-5-5` bei Anthropic. Im Feld „Modell“ kannst du ein anderes nennen.
+  Modelle, die vor der Antwort nachdenken, kosten mehr und brauchen länger.
 
 ## Ein- und ausschalten
 
@@ -48,7 +79,8 @@ Version gibt es ihn nicht.
 | `0`               | aus: `GET /api/capabilities` meldet `instance.clientAi: false`, `GET /api/assistant/status` meldet keine `clientEngines`, ein Auftrag mit eigener KI und die Relay-Routen antworten `403 assistant.client_ai_disabled` |
 | jeder andere Wert | Der Start bricht ab.                                                                                                                                                                                                   |
 
-Nur solange es an ist, erlaubt die `Content-Security-Policy` der Seite, von den Modell-Hosts zu laden.
+Nur solange es an ist, erlaubt die `Content-Security-Policy` der Seite, von den Modell-Hosts zu laden
+und die drei Anbieter eines eigenen Schlüssels aufzurufen.
 
 `QUILTOR_ASSISTANT_CLIENT_JOBS` begrenzt, wie viele solche Aufträge ein Prozess gleichzeitig
 führt. Jedes Konto hat höchstens einen zur Zeit.
@@ -133,10 +165,14 @@ Die Variable nimmt `https://`-Origins ohne Pfad und ohne Wildcard, getrennt durc
 und hängt sie an `connect-src` an. Als letzter Ausweg meldet `QUILTOR_CSP=report-only`
 Verletzungen nur, statt sie zu blockieren.
 
+Für einen eigenen Schlüssel erlaubt die Policy außerdem genau `https://api.openai.com`,
+`https://openrouter.ai` und `https://api.anthropic.com`.
+
 ## Protokoll
 
 Jede Antwort des Assistenten wird mit der Art der Engine protokolliert, die sie gerechnet hat:
 `server`, `webllm` oder `cloud`. Das steht als erster Schritt im Verlauf der Antwort
-(`agentTrace`) und als Feld `engine` im Interaktionsprotokoll der Welt. Ein Modellname oder ein
-Schlüssel wird nie gespeichert. Ältere Einträge, die vor dieser Version entstanden sind, gelten
+(`agentTrace`) und als Feld `engine` im Interaktionsprotokoll der Welt. Bei einem eigenen
+Schlüssel nennt das Feld `provider` den Anbieter: `openai`, `openrouter` oder `anthropic`. Ein
+Modellname oder ein Schlüssel steht nie im Protokoll. Ältere Einträge, die vor dieser Version entstanden sind, gelten
 als `server`.

@@ -213,6 +213,8 @@ class AssistantInteractionLogger(Protocol):
         world_id: str,
         # The kind of engine that computed the answer (T-61): never a model name or key.
         engine: str = "server",
+        # Whose API an own key called (T-264): one of CLOUD_PROVIDERS, else empty.
+        provider: str = "",
     ) -> str: ...
 
 

@@ -42,6 +42,9 @@ const singleViewportSpecs = [
   // A browser engine's job runs against a Quiltor of its own with QUILTOR_TEST_HOOKS=1 (T-61
   // part 8a); the relay and the slot limit are the same at every viewport.
   "**/assistant-client-relay.spec.ts",
+  // An own key's way from the field to the provider, with a Quiltor of its own (T-264); the
+  // panel's case sets the widths it measures itself.
+  "**/assistant-own-key.spec.ts",
   // The style run through a Quiltor of its own and a stub in place of LanguageTool (T-199); the
   // phone case sets its size itself.
   "**/writing-style.spec.ts",

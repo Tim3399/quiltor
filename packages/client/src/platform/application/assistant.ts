@@ -46,9 +46,9 @@ export interface AssistantRelayGateway {
 /**
  * The providers a browser engine may call (T-61 part 8a). A closed list of profile ids, never
  * a URL: the transport alone knows where each one is, so nothing can make it call elsewhere.
- * T-264 adds the real profiles.
+ * The ids are the server's CLOUD_PROVIDERS (src/quiltor/modules/assistant/engines.py).
  */
-export type ProviderProfileId = "test";
+export type ProviderProfileId = "openai" | "openrouter" | "anthropic";
 
 /** A provider's answer as it came, or `network` when no answer arrived (refused, CORS). */
 export type ProviderAnswer =
