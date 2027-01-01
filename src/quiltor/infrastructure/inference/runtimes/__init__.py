@@ -42,7 +42,11 @@ def bundled_runtime_dir() -> Path | None:
 
 
 def spawn_logged(
-    argv: list[str], data: Path, log_name: str, env: Mapping[str, str] | None = None
+    argv: list[str],
+    data: Path,
+    log_name: str,
+    env: Mapping[str, str] | None = None,
+    drop_env_prefixes: tuple[str, ...] = (),
 ) -> tuple[subprocess.Popen[str], Path]:
     """Spawn argv with stdout/stderr captured to data/log_name. Returns the process and the log path.
 
@@ -53,10 +57,22 @@ def spawn_logged(
     `env` is added to this process's own environment for the child. It is how a secret such as
     the sidecar key reaches the runtime: argv is readable by every local user in a process
     list, the environment is not (T-58 P4).
+
+    Variables of this process whose names start with one of `drop_env_prefixes` do not reach
+    the child. A runtime that reads its own switches from the environment would otherwise take
+    whatever the user's profile happens to set, behind the argv Quiltor chose.
     """
     log_path = data / log_name
     log = open(log_path, "a", encoding="utf-8")  # noqa: SIM115 - the child writes into it while it runs
-    child_env = {**os.environ, **env} if env else None
+    if env or drop_env_prefixes:
+        inherited = {
+            name: value
+            for name, value in os.environ.items()
+            if not name.startswith(drop_env_prefixes)
+        }
+        child_env: dict[str, str] | None = {**inherited, **(env or {})}
+    else:
+        child_env = None
     process = process_supervisor().spawn(
         argv, stdout=log, stderr=subprocess.STDOUT, text=True, env=child_env
     )

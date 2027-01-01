@@ -577,6 +577,8 @@ def build_assistant_services(
     # The web application's world_lifecycle; taken before `lock` (T-501).
     lifecycle: WorldLifecycleLocks | None = None,
     server_job_gate: Callable[[str], bool] | None = None,
+    # AssistantInstallation.update_runtime, asked before the sidecar starts (T-273).
+    before_start: Callable[[str], bool] | None = None,
 ) -> AssistantServices:
     progress = SQLiteAssistantProgressStore(
         data / "assistant-progress.sqlite3", ttl_seconds=ASSISTANT_PROGRESS_SECONDS
@@ -586,7 +588,7 @@ def build_assistant_services(
     runtime = AssistantRuntime(
         base,
         data,
-        inference or LocalInferenceEngine(base, data, capabilities),
+        inference or LocalInferenceEngine(base, data, capabilities, before_start),
         progress=progress,
         read_tools=read_tools,
         token_cache=BoundedTokenCountCache(),

@@ -11,11 +11,16 @@ import time
 import unittest
 import zipfile
 from pathlib import Path
+from typing import Any, cast
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
-from quiltor.infrastructure.inference import installer, runtime_payload
+from quiltor.application.capabilities import Feature
+from quiltor.infrastructure.inference import engine as engine_module
+from quiltor.infrastructure.inference import installation as installation_module
+from quiltor.infrastructure.inference import installer, runtime_payload, select
+from quiltor.infrastructure.inference.install_manifest import LLAMA_CPP_RELEASE
 from quiltor.infrastructure.inference.runtimes import llamacpp
 from quiltor.infrastructure.platform import system
 
@@ -250,14 +255,15 @@ class InstallTests(_Home):
 
 
 class OlderInstallationTests(_Home):
-    def test_a_working_flat_installation_keeps_running_and_is_not_fetched_again(self):
+    def test_a_working_flat_installation_names_no_release_and_is_replaced_by_the_pin(self):
         for os_name in ALL:
             with self.subTest(os_name):
                 shutil.rmtree(self.runtime, ignore_errors=True)
                 fill(self.runtime, ALL[os_name])
                 self.assertEqual(self.found(os_name), self.runtime / binary_of(os_name))
-                self.assertIn("already present", self.install(os_name))
-                self.asked.assert_not_called()
+                self.assertIn("replacing", self.install(os_name))
+                self.assertEqual(self.found(os_name), self.published / binary_of(os_name))
+                self.assertTrue((self.runtime / binary_of(os_name)).exists(), "left untouched")
 
     def test_a_flat_installation_without_a_needed_library_is_replaced_by_installing(self):
         needed = {"windows": "ggml-base.dll", "linux": "libllama.so.0", "macos": "libllama.0.dylib"}
@@ -397,6 +403,196 @@ class EveryReaderAsksTheSameQuestionTests(_Home):
             self.assertTrue(installer.is_configured(home))
             self.assertIsNotNone(llamacpp.start(home, data, "http://127.0.0.1:1", None, None))
             self.assertEqual(spawn.call_args.args[0][0], str(self.runtime / "llama-server.exe"))
+
+
+class _Allowed:
+    def __init__(self, *, download: bool = True) -> None:
+        self.download = download
+
+    def is_available(self, feature: Feature) -> bool:
+        return self.download or feature is not Feature.CODE_DOWNLOAD
+
+
+class OtherReleaseTests(_Home):
+    """An installed llama.cpp of another release than the pin is replaced (T-273)."""
+
+    URL = "http://127.0.0.1:1"
+
+    def setUp(self) -> None:
+        super().setUp()
+        for name in ("QUILTOR_AI_MODEL", "QUILTOR_AI_RUNTIME"):
+            os.environ.pop(name, None)
+        silicon = patch.object(installer, "is_apple_silicon", return_value=False)
+        silicon.start()
+        self.addCleanup(silicon.stop)
+        health = patch.object(installation_module, "check_health", return_value=False)
+        self.health = health.start()
+        self.addCleanup(health.stop)
+        fill(self.paths.models, {"m.gguf": b""})
+
+    def old_install(self, release: str = "b10218") -> None:
+        self.install()
+        sizes = {name: len(body) for name, body in WINDOWS.items()}
+        (self.published / "old.marker").write_bytes(b"")
+        runtime_payload.write_note(self.published, {**sizes, "old.marker": 0}, release)
+
+    def release(self) -> str | None:
+        return runtime_payload.installed_release(self.published)
+
+    def adapter(self, **allowed: bool):
+        return installation_module.LocalAssistantInstallation(
+            cast(Any, _Allowed(**allowed)), home=self.paths.home
+        )
+
+    def update(self, adapter, *, failure: Exception | None = None):
+        """One update_runtime call with fake archives; returns (waits, console, phases)."""
+        source = self.archive("windows", WINDOWS)
+
+        class Artifact:
+            filename = source.name
+            expected_files = ("llama-server.exe",)
+
+        def fetch(_artifact, to, _name, on_progress):
+            if failure:
+                raise failure
+            on_progress("Runtime", 50)
+            shutil.copy(source, to)
+
+        phases: list[tuple[str, int]] = []
+
+        def start(operation):
+            try:
+                operation(lambda *seen: phases.append(seen))
+            except (SystemExit, Exception):  # noqa: BLE001 - as the coordinator does
+                pass
+            return True
+
+        console = io.StringIO()
+        with (
+            self.on("windows"),
+            patch.object(installer, "platform_asset_pattern"),
+            patch.object(installer, "latest_release_asset", return_value=Artifact()),
+            patch.object(installer, "download", side_effect=fetch),
+            patch.object(adapter.coordinator, "start", side_effect=start),
+            contextlib.redirect_stdout(console),
+        ):
+            waits = adapter.update_runtime(self.URL)
+        return waits, console.getvalue(), phases
+
+    def argv(self, binary_override: str | None = None) -> list[str]:
+        with (
+            self.on("windows"),
+            patch.object(llamacpp, "spawn_logged", return_value=(object(), self.root)) as spawn,
+            contextlib.redirect_stderr(io.StringIO()) as self.stderr,
+        ):
+            llamacpp.start(self.paths.home, self.root, self.URL, binary_override, None)
+        return spawn.call_args.args[0]
+
+    def test_the_release_is_written_beside_the_binary(self):
+        self.install()
+        self.assertEqual(self.release(), LLAMA_CPP_RELEASE)
+
+    def test_installing_replaces_a_missing_or_different_release(self):
+        for release in ("b10218", ""):
+            with self.subTest(release=release):
+                shutil.rmtree(self.runtime, ignore_errors=True)
+                self.old_install(release)
+                self.assertIn("replacing", self.install())
+                self.asked.assert_called_once()
+                self.assertEqual(self.release(), LLAMA_CPP_RELEASE)
+                self.assertFalse((self.published / "old.marker").exists())
+
+    def test_a_start_fetches_the_pin_first_and_reports_progress(self):
+        self.old_install()
+        waits, _console, phases = self.update(self.adapter())
+        self.assertTrue(waits)
+        self.assertIn(("Runtime", 50), phases)
+        self.assertEqual(self.release(), LLAMA_CPP_RELEASE)
+        self.assertEqual(self.argv()[0], str(self.published / "llama-server.exe"))
+        self.assertIn("--cors-origins", self.argv())
+
+    def test_a_failed_fetch_starts_the_old_runtime_without_new_switches(self):
+        for failure in (OSError("no network"), OSError(28, "No space left on device")):
+            with self.subTest(str(failure)):
+                shutil.rmtree(self.runtime, ignore_errors=True)
+                self.old_install()
+                adapter = self.adapter()
+                _waits, console, _phases = self.update(adapter, failure=failure)
+                self.assertIn("next start of Quiltor tries again", console)
+                self.assertEqual(self.release(), "b10218")
+                self.assertTrue((self.published / "old.marker").exists())
+                # No second try in this process: the old one starts now.
+                self.assertFalse(self.update(adapter)[0])
+                argv = self.argv()
+                self.assertEqual(argv[0], str(self.published / "llama-server.exe"))
+                self.assertNotIn("--cors-origins", argv)
+                self.assertIn("without --cors-origins", self.stderr.getvalue())
+                # The next start of Quiltor tries again.
+                self.assertTrue(self.update(self.adapter())[0])
+                self.assertEqual(self.release(), LLAMA_CPP_RELEASE)
+
+    def test_a_binary_the_user_names_keeps_the_switch(self):
+        self.old_install()
+        self.assertIn("--cors-origins", self.argv(str(self.published / "llama-server.exe")))
+
+    def test_a_running_sidecar_is_not_replaced_under_itself(self):
+        self.old_install()
+        self.health.return_value = True
+        self.assertFalse(self.update(self.adapter())[0])
+        self.assertEqual(self.release(), "b10218")
+
+    def test_a_locked_folder_defers_the_replacement(self):
+        self.old_install()
+        with patch.object(Path, "rename", side_effect=PermissionError(13, "in use")):
+            _waits, console, _phases = self.update(self.adapter())
+        self.assertIn("next start", console)
+        self.assertEqual(self.release(), "b10218")
+        self.assertTrue((self.published / "old.marker").exists())
+
+    def test_an_edition_that_may_not_download_keeps_its_runtime(self):
+        self.old_install()
+        self.assertFalse(self.update(self.adapter(download=False))[0])
+        with patch.object(installer.capabilities, "allows_code_download", return_value=False):
+            self.assertIn("already present", self.install())
+        self.asked.assert_not_called()
+        self.assertEqual(self.release(), "b10218")
+
+    def test_a_bundled_runtime_is_left_alone(self):
+        bundle = self.root / "bundle"
+        fill(bundle, WINDOWS)
+        with patch.object(llamacpp, "bundled_runtime_dir", return_value=bundle):
+            self.assertFalse(self.update(self.adapter())[0])
+            argv = self.argv()
+        self.assertEqual(argv[0], str(bundle / "llama-server.exe"))
+        self.assertIn("--cors-origins", argv)
+
+    def test_a_named_server_url_or_binary_or_mlx_fetches_nothing(self):
+        self.old_install()
+        with self.on("windows"):
+            self.assertTrue(installer.runtime_outdated(self.paths.home))
+            for name, value in (
+                ("QUILTOR_AI_URL", self.URL),
+                ("QUILTOR_AI_BINARY", "x"),
+                ("QUILTOR_AI_RUNTIME", "mlx"),
+            ):
+                with self.subTest(name), patch.dict(os.environ, {name: value}):
+                    self.assertFalse(installer.runtime_outdated(self.paths.home))
+
+    def test_the_engine_starts_nothing_while_the_fetch_runs(self):
+        asked: list[str] = []
+
+        def waits(url: str) -> bool:
+            asked.append(url)
+            return len(asked) == 1
+
+        with patch.object(select, "start_runtime", return_value=None) as start:
+            engine = engine_module.LocalInferenceEngine(
+                self.paths.home, self.root, cast(Any, _Allowed()), waits
+            )
+            start.assert_not_called()
+            engine.reload()
+        start.assert_called_once()
+        self.assertEqual(asked, [engine.url, engine.url])
 
 
 @unittest.skipUnless(system.os_name() == "windows", "only Windows refuses to replace a file in use")
