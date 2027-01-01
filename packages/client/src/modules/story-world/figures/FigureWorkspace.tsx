@@ -1,15 +1,6 @@
-import { Panel, ReactFlowProvider } from "@xyflow/react";
-import { UserRound, X } from "lucide-react";
+import { ReactFlowProvider } from "@xyflow/react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Checkbox,
-  ConfirmDialog,
-  IconButton,
-  SidePanel,
-  SidePanelEmpty,
-  SidePanelHeader,
-  Toast,
-} from "../../../design";
+import { Checkbox, ConfirmDialog, DetailPanel, DetailPanelBody, Toast } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { shortcut } from "../../../shared";
 import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
@@ -27,6 +18,7 @@ import { FigureNodeContextMenu, type FigureNodeMenuState } from "./FigureNodeCon
 import { FigureToolbar } from "./FigureToolbar";
 import { prunePresence } from "./presence";
 import {
+  kindLabel,
   patchRelationship,
   relationshipConflicts,
   relationshipInspectorLabels,
@@ -115,6 +107,9 @@ function FigureWorkspaceInner({
     setSelectedEdgeId(null);
   }, []);
   const edgePanelOpen = Boolean(visibleSelectedEdge);
+  const nodeName = (id: string) => state.nodes.find((node) => node.id === id)?.name ?? t("unknown");
+  const relationshipEnds = (edge: FigureEdge) =>
+    `${nodeName(edge.from)} ${edge.directed ? "→" : "↔"} ${nodeName(edge.to)}`;
   if (openedFrom && !edgePanelOpen) setOpenedFrom(null);
   useEffect(() => {
     if (!openedFrom) return;
@@ -335,118 +330,100 @@ function FigureWorkspaceInner({
               setSelectedEdgeId(null);
               setNodeMenu(null);
             }}
-            edgeInspector={
-              selectedEdge && visibleSelectedEdge && selectedEdgeLabel ? (
-                <Panel position="top-right" className="graph-edge-inspector-panel">
-                  <GraphEdgeInspector
-                    panelRef={edgePanelRef}
-                    sourceLabel={
-                      state.nodes.find((node) => node.id === visibleSelectedEdge.from)?.name ??
-                      t("unknown")
-                    }
-                    targetLabel={
-                      state.nodes.find((node) => node.id === visibleSelectedEdge.to)?.name ??
-                      t("unknown")
-                    }
-                    value={selectedEdgeLabel.value}
-                    directed={!!visibleSelectedEdge.directed}
-                    lineStyle={graphEdgeLineStyle(visibleSelectedEdge)}
-                    color={
-                      visibleSelectedEdge.color ??
-                      (visibleSelectedEdge.style === "gold" ? "gold" : "auto")
-                    }
-                    semanticControls={
-                      <Checkbox
-                        containerClassName="graph-edge-inspector__kinship"
-                        label={t("kinship")}
-                        hint={t("kinshipHint")}
-                        checked={graphRelationshipKind(visibleSelectedEdge) === "kinship"}
-                        onChange={(event) =>
-                          patchSelectedEdge({
-                            relationshipKind: event.target.checked ? "kinship" : "general",
-                          })
-                        }
-                      />
-                    }
-                    labels={{
-                      ...relationshipInspectorLabels(t),
-                      label: t("nameRelationship"),
-                      labelPlaceholder: t("nameRelationship"),
-                      reverse: t("reverseDirection"),
-                    }}
-                    labelPlaceholder={selectedEdgeLabel.inherited || t("nameRelationship")}
-                    toggleConflict={toggleEdgeConflict}
-                    reverseConflict={reverseEdgeConflict}
-                    onLabelChange={(label) => patchSelectedEdge({ label })}
-                    onLineStyleChange={(lineStyle) => patchSelectedEdge({ lineStyle })}
-                    onColorChange={(color) => patchSelectedEdge({ color })}
-                    onDirectedChange={(directed) => {
-                      if (toggleEdgeConflict) return;
-                      patchSelectedEdge({ directed: directed });
-                    }}
-                    onReverse={() => {
-                      if (reverseEdgeConflict) return;
-                      patchSelectedEdge({
-                        from: visibleSelectedEdge.to,
-                        to: visibleSelectedEdge.from,
-                      });
-                    }}
-                  />
-                </Panel>
-              ) : undefined
-            }
           />
         </div>
-        {inspectorOpen && (
-          <SidePanel
-            className={`figure-inspector ${selected ? "has-selection" : ""}${
-              openedFrom && edgePanelOpen ? " is-behind-relationship" : ""
-            }`}
-            label={t("figureInspectorLabel")}
-            width="fill"
-          >
-            <SidePanelHeader
-              className="figure-inspector-header"
-              title={selected ? t("selection") : t("inspector")}
-              actions={
-                selected ? (
-                  <IconButton
-                    label={t("closeSelection")}
-                    icon={<X />}
-                    onClick={() => setSelectedId(null)}
-                  />
-                ) : undefined
-              }
+        <DetailPanel
+          className="figure-inspector"
+          label={t("figureInspectorLabel")}
+          open={inspectorOpen}
+          eyebrow={
+            edgePanelOpen ? t("relationship") : selected ? kindLabel(selected.type, t) : undefined
+          }
+          title={
+            edgePanelOpen && visibleSelectedEdge
+              ? relationshipEnds(visibleSelectedEdge)
+              : selected?.name
+          }
+          closeLabel={t("closeSelection")}
+          onClose={() => {
+            if (edgePanelOpen) setSelectedEdgeId(null);
+            else setSelectedId(null);
+          }}
+        >
+          {selected && (
+            <FigureInspector
+              figure={selected}
+              state={state}
+              activeMomentId={activeMomentId}
+              hidden={edgePanelOpen}
+              onPatch={(patch) => patchNode(selected.id, patch)}
+              onState={onChange}
+              onDelete={() => setConfirmDelete(true)}
+              onOpenEdge={(id, entry) => {
+                setRelationshipsVisible(true);
+                setSelectedEdgeId(id);
+                setOpenedFrom({ entry });
+              }}
+              onSelectMoment={(id) => {
+                setPlaying(false);
+                setActiveMomentId(id);
+              }}
             />
-            {!selected ? (
-              <SidePanelEmpty
-                className="figure-inspector-empty"
-                icon={<UserRound />}
-                title={t("selectElement")}
-              >
-                <p>{t("selectElementHelp")}</p>
-              </SidePanelEmpty>
-            ) : (
-              <FigureInspector
-                figure={selected}
-                state={state}
-                activeMomentId={activeMomentId}
-                onPatch={(patch) => patchNode(selected.id, patch)}
-                onState={onChange}
-                onDelete={() => setConfirmDelete(true)}
-                onOpenEdge={(id, entry) => {
-                  setRelationshipsVisible(true);
-                  setSelectedEdgeId(id);
-                  setOpenedFrom({ entry });
+          )}
+          {visibleSelectedEdge && selectedEdgeLabel && (
+            <DetailPanelBody>
+              <GraphEdgeInspector
+                embedded
+                panelRef={edgePanelRef}
+                sourceLabel={nodeName(visibleSelectedEdge.from)}
+                targetLabel={nodeName(visibleSelectedEdge.to)}
+                value={selectedEdgeLabel.value}
+                directed={!!visibleSelectedEdge.directed}
+                lineStyle={graphEdgeLineStyle(visibleSelectedEdge)}
+                color={
+                  visibleSelectedEdge.color ??
+                  (visibleSelectedEdge.style === "gold" ? "gold" : "auto")
+                }
+                semanticControls={
+                  <Checkbox
+                    containerClassName="graph-edge-inspector__kinship"
+                    label={t("kinship")}
+                    hint={t("kinshipHint")}
+                    checked={graphRelationshipKind(visibleSelectedEdge) === "kinship"}
+                    onChange={(event) =>
+                      patchSelectedEdge({
+                        relationshipKind: event.target.checked ? "kinship" : "general",
+                      })
+                    }
+                  />
+                }
+                labels={{
+                  ...relationshipInspectorLabels(t),
+                  label: t("nameRelationship"),
+                  labelPlaceholder: t("nameRelationship"),
+                  reverse: t("reverseDirection"),
                 }}
-                onSelectMoment={(id) => {
-                  setPlaying(false);
-                  setActiveMomentId(id);
+                labelPlaceholder={selectedEdgeLabel.inherited || t("nameRelationship")}
+                toggleConflict={toggleEdgeConflict}
+                reverseConflict={reverseEdgeConflict}
+                onLabelChange={(label) => patchSelectedEdge({ label })}
+                onLineStyleChange={(lineStyle) => patchSelectedEdge({ lineStyle })}
+                onColorChange={(color) => patchSelectedEdge({ color })}
+                onDirectedChange={(directed) => {
+                  if (toggleEdgeConflict) return;
+                  patchSelectedEdge({ directed: directed });
+                }}
+                onReverse={() => {
+                  if (reverseEdgeConflict) return;
+                  patchSelectedEdge({
+                    from: visibleSelectedEdge.to,
+                    to: visibleSelectedEdge.from,
+                  });
                 }}
               />
-            )}
-          </SidePanel>
-        )}
+            </DetailPanelBody>
+          )}
+        </DetailPanel>
       </div>
       <FigureNodeContextMenu
         menu={nodeMenu}

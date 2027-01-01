@@ -354,7 +354,7 @@ describe("FigureWorkspace relationships", () => {
     ).toBeVisible();
   });
 
-  it("opens the shared edge inspector without replacing the selected node inspector", () => {
+  it("fills the figure's panel with the relationship and keeps the figure's tabs behind it", () => {
     render(
       <EdgeInspectorHarness
         initial={{
@@ -368,8 +368,8 @@ describe("FigureWorkspace relationships", () => {
     fireEvent.click(screen.getByRole("button", { name: "Kante bond" }));
 
     expect(screen.getByRole("region", { name: "Beziehung" })).toHaveTextContent("Ada ↔ Bela");
-    expect(document.querySelector(".flow-area")).toHaveClass("has-edge-inspector");
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Ada");
+    expect(document.querySelector(".flow-area")).not.toHaveClass("has-edge-inspector");
+    expect(screen.getByRole("textbox", { name: "Name", hidden: true })).toHaveValue("Ada");
     fireEvent.change(screen.getByRole("textbox", { name: "Beziehung benennen" }), {
       target: { value: "Verbündete" },
     });
@@ -418,7 +418,7 @@ describe("FigureWorkspace relationships", () => {
       return entry;
     };
     const boardPanel = () =>
-      document.querySelector<HTMLElement>(".flow-area .graph-edge-inspector");
+      document.querySelector<HTMLElement>(".figure-inspector .graph-edge-inspector");
 
     it("gives its panel the focus and hands it back to the entry on Escape, every time", () => {
       const entry = open();
@@ -434,15 +434,13 @@ describe("FigureWorkspace relationships", () => {
       }
     });
 
-    it("puts the figure's panel aside only for a relationship opened from it", () => {
+    it("keeps the figure's tabs behind the relationship and brings them back on Escape", () => {
       const entry = open();
-      const figurePanel = document.querySelector(".figure-inspector");
-      expect(figurePanel).toHaveClass("is-behind-relationship");
+      const figureTabs = document.querySelector(".figure-inspector-content");
+      expect(figureTabs).toHaveAttribute("hidden");
       fireEvent.keyDown(entry, { key: "Escape" });
-      expect(figurePanel).not.toHaveClass("is-behind-relationship");
-      fireEvent.click(screen.getByRole("button", { name: "Kante bond" }));
-      expect(boardPanel()).toBeInTheDocument();
-      expect(figurePanel).not.toHaveClass("is-behind-relationship");
+      expect(figureTabs).not.toHaveAttribute("hidden");
+      expect(screen.getByRole("tab", { name: "Beziehungen", selected: true })).toBeInTheDocument();
     });
 
     it("takes the focus again when the entry is used while the panel is open", () => {
@@ -470,6 +468,20 @@ describe("FigureWorkspace relationships", () => {
       expect(screen.getByRole("button", { name: "Kante bond" })).toBeInTheDocument();
       expect(boardPanel()).toHaveFocus();
     });
+  });
+
+  it("lets an Escape in the alias field undo the draft first and close the panel with the next one", () => {
+    render(<EdgeInspectorHarness initial={initialState} />);
+    fireEvent.click(screen.getByRole("button", { name: "Testauswahl a" }));
+    const panel = screen.getByRole("complementary", { name: "Figuren-Inspector" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Alias hinzufügen" }));
+    const field = within(panel).getByPlaceholderText("Weiterer Name");
+    field.focus();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(panel).toHaveFocus();
+    expect(screen.getByRole("complementary", { name: "Figuren-Inspector" })).toBeInTheDocument();
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(screen.queryByRole("complementary", { name: "Figuren-Inspector" })).toBeNull();
   });
 
   it("distinguishes an explicit automatic color from the legacy gold line style", () => {

@@ -80,13 +80,13 @@ for (const zoom of [0.5, 1]) {
     await tabTo(page, entry, "the entry of the relationship");
     await expect(page.getByRole("tooltip").filter({ hasText: OPENS })).toBeVisible();
 
-    const boardPanel = page.locator(".graph-edge-inspector-panel .graph-edge-inspector");
+    const boardPanel = page.locator(".figure-inspector .graph-edge-inspector");
     for (const key of ["Enter", "Space"]) {
       await expect(boardPanel, `before ${key}`).toHaveCount(0);
       await page.keyboard.press(key);
       await expect(boardPanel, `after ${key}`).toBeFocused();
       await expect(boardPanel).toContainText(ends);
-      await expect(page.locator(".figure-inspector"), "beside the canvas it stays").toBeVisible();
+      await expect(page.locator(".figure-inspector"), "the relationship fills it").toBeVisible();
       await expect(edge).toHaveClass(/\bselected\b/);
       await page.keyboard.press("Tab");
       await expect(boardPanel.getByRole("textbox", { name: "Beziehung benennen" })).toBeFocused();
@@ -104,7 +104,7 @@ for (const zoom of [0.5, 1]) {
   });
 }
 
-test("Where the figure's panel lies over the canvas it steps aside for the relationship", async ({
+test("Where the figure's panel lies over the canvas the relationship fills it and Escape gives it back", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -116,10 +116,10 @@ test("Where the figure's panel lies over the canvas it steps aside for the relat
   await tabTo(page, entry, "the entry of the relationship");
   await page.keyboard.press("Enter");
 
-  const boardPanel = page.locator(".graph-edge-inspector-panel .graph-edge-inspector");
+  const boardPanel = page.locator(".figure-inspector .graph-edge-inspector");
   await expect(boardPanel).toBeFocused();
-  await expect(page.locator(".figure-inspector")).toBeHidden();
+  await expect(page.locator(".figure-inspector-content")).toBeHidden();
   await page.keyboard.press("Escape");
-  await expect(page.locator(".figure-inspector")).toBeVisible();
+  await expect(page.locator(".figure-inspector-content")).toBeVisible();
   await expect(entry).toBeFocused();
 });

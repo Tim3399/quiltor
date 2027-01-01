@@ -97,6 +97,8 @@ export function DetailPanel({
       {...props}
       className={classes("detail-panel", className)}
       aria-label={label}
+      // Focusable by script only: a field that gives up its Escape hands the focus here.
+      tabIndex={-1}
       data-presentation={compact ? "drawer" : "docked"}
       data-state={open ? "open" : "empty"}
       onKeyDown={handleKeyDown}

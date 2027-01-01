@@ -69,3 +69,14 @@
     padding: var(--spacing-regular-tight);
   }
 }
+
+/* Inside a detail panel: the panel supplies frame, name and scrolling. */
+.graph-edge-inspector--embedded {
+  width: auto;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
