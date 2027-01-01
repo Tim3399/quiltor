@@ -7,11 +7,12 @@ import os
 import subprocess
 import sys
 import unittest
+from typing import cast
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
-from quiltor.application.backup_manifest import manifest_identifier
+from quiltor.application.backup_manifest import SnapshotManifest, manifest_identifier
 from quiltor.application.backups.periodic_bytes import PERIODIC_BYTES_NAME, periodic_bytes
 from quiltor.bootstrap.web import periodic_allowance
 from quiltor.delivery.http import world_quota
@@ -96,7 +97,7 @@ class AccountBytesTests(_Case):
         # The same files under another moment, as a transfer or a copy brings them.
         body = {key: value for key, value in held.items() if key != "id"}
         body["created"] = "2001-01-01T00:00:00"
-        other = {**body, "id": manifest_identifier(body, body["format"])}
+        other = cast(SnapshotManifest, {**body, "id": manifest_identifier(body, held["format"])})
         self.store._append_entry(self._context(), other)
         self.assertLess(periodic_bytes(self.history), before)
         self.assertLessEqual(periodic_bytes(self.history), self._truth())

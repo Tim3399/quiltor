@@ -690,7 +690,7 @@ class DamagedWorldAtTheBackupServerTests(_World, BackupServerCase):
         self.paths = config.SQLitePaths.from_data_directory(Path(self.data.name))
         self._make(self.endpoint)
         status, answer, _ = self.server.json(
-            "POST", "/api/backup", {"worldId": self.world, "message": "Stand", "push": True}
+            "POST", "/api/sync", {"worldId": self.world, "action": "sync"}
         )
         assert status == 200, answer
 
