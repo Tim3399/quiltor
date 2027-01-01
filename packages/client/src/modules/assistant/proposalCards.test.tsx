@@ -1,6 +1,6 @@
 // The card and the applying are one calculation: accepting carries out the entries shown, each
 // only while its place holds the text it was shown with (T-707 F2, D-863).
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import type { FigureState } from "../story-world";
@@ -8,7 +8,7 @@ import { AssistantDrawer } from "./AssistantDrawer";
 import { CHAPTERS, preferences } from "./AssistantDrawer.testSupport";
 import type { AssistantProposal } from "./model";
 import * as cards from "./proposalChanges";
-import { applyAssistantProposalsWithResult } from "./proposals";
+import { applyAssistantProposalsWithResult, referredId } from "./proposals";
 
 vi.mock("./proposalChanges", async (original) => {
   const actual = await original<typeof import("./proposalChanges")>();
@@ -121,10 +121,8 @@ describe("a tick holds for the text it was set against (F-707s2-1)", () => {
     expect(node()?.sub).toBe("B");
   });
 
-  it("leaves a text written after the tick", () => {
+  it("leaves a text written where the card showed none", () => {
     const { node, write } = open(ada(), two);
-    const box = card(1).queryByRole("checkbox");
-    if (box) fireEvent.click(box);
     write(ada("Von mir"));
     expect(card(1).getByRole("checkbox")).not.toBeChecked();
     accept(1);
@@ -212,7 +210,7 @@ describe("several at once (D-863)", () => {
     const { node } = open(ada(), both);
     press("Alle übernehmen");
     expect(node()?.sub).toBe("Archivarin");
-    expect(screen.getByText(/^Noch offen: 1\./)).toBeVisible();
+    expect(screen.getByText(/^Noch offen: 1 Eintrag\./)).toBeVisible();
     expect(shownBefore(1)).toEqual(["Archivarin"]);
     expect(card(1).getByRole("checkbox")).not.toBeChecked();
     expect(card(0).getByRole("button", { name: "Übernommen" })).toBeDisabled();
@@ -222,13 +220,67 @@ describe("several at once (D-863)", () => {
     expect(screen.queryByText(/^Noch offen/)).not.toBeInTheDocument();
   });
 
+  it("counts the entries of every card it left, and forgets those that are ignored", () => {
+    const two = (sub: string, label: string) => update({ sub, label });
+    const { write, node } = open(ada(), [two("A", "B"), two("C", "D")]);
+    press("Alle übernehmen");
+    expect(screen.getByText(/^Noch offen: 2 Einträge\./)).toBeVisible();
+    write(ada("A"));
+    expect(node()?.sub).toBe("A");
+    fireEvent.click(card(1).getByRole("button", { name: "Ignorieren" }));
+    expect(screen.queryByText(/^Noch offen/)).not.toBeInTheDocument();
+  });
+
+  it("counts the other card that is left once one of two is accepted", () => {
+    open(ada(), [update({ sub: "A" }), update({ sub: "B" }), update({ sub: "C" })]);
+    press("Alle übernehmen");
+    expect(screen.getByText(/^Noch offen: 2 Einträge\./)).toBeVisible();
+    accept(1);
+    expect(screen.getByText(/^Noch offen: 1 Eintrag\./)).toBeVisible();
+  });
+
+  it("says after a reload what is still open", () => {
+    open(ada(), both);
+    press("Alle übernehmen");
+    cleanup();
+    render(
+      <I18nProvider>
+        <AssistantDrawer
+          worldId="world-1"
+          figures={ada("Archivarin")}
+          chapters={CHAPTERS}
+          currentChapterId="c1"
+          open
+          onApply={() => ({ appliedIndices: [], skipped: [] })}
+          onNavigate={() => {}}
+          onBeforeSend={async () => {}}
+          onClose={() => {}}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByText(/^Noch offen: 1 Eintrag\./)).toBeVisible();
+  });
+
+  it("gives the card a package left its own buttons", () => {
+    const { node } = open(ada(), both, {
+      reply: { proposalGroup: { id: "p", proposalIndexes: [0, 1] } },
+    });
+    expect(card(1).queryByRole("button", { name: "Ignorieren" })).not.toBeInTheDocument();
+    press("Alle übernehmen");
+    expect(card(1).getByRole("button", { name: "Bearbeiten" })).toBeEnabled();
+    expect(card(1).getByRole("button", { name: "Übernehmen" })).toBeEnabled();
+    fireEvent.click(card(1).getByRole("button", { name: "Ignorieren" }));
+    expect(screen.queryByText(/^Noch offen/)).not.toBeInTheDocument();
+    expect(node()?.sub).toBe("Archivarin");
+  });
+
   it("does the same for a group", () => {
     const { node } = open(ada(), both, {
       reply: { proposalGroups: [{ id: "updates", proposalIndexes: [0, 1] }] },
     });
     press("Gruppe übernehmen");
     expect(node()?.sub).toBe("Archivarin");
-    expect(screen.getByText(/^Noch offen: 1\./)).toBeVisible();
+    expect(screen.getByText(/^Noch offen: 1 Eintrag\./)).toBeVisible();
   });
 });
 
@@ -247,5 +299,93 @@ describe("the cards are worked out only when something they rest on changes (F-7
   it("not at all where nothing is open", () => {
     open(ada(), [update({ sub: "A" })], { applied: [0] });
     expect(cards.proposalChanges).not.toHaveBeenCalled();
+  });
+});
+
+describe("an entry without a tick holds for what was there too (F-707s4-1)", () => {
+  const world: FigureState = {
+    ...ada(),
+    timeline: [
+      { id: "m1", title: "Erster Tag" },
+      { id: "m2", title: "Zweiter Tag" },
+    ],
+  };
+
+  it("leaves a death at the moment an earlier card just wrote", () => {
+    const dies = (momentId: string): AssistantProposal => ({
+      kind: "mark_deceased",
+      elementId: "ada",
+      momentId,
+    });
+    const { node } = open(world, [dies("m1"), dies("m2")]);
+    press("Alle übernehmen");
+    expect(node()?.diedMomentId).toBe("m1");
+    expect(screen.getByText(/^Noch offen: 1 Eintrag\./)).toBeVisible();
+  });
+});
+
+it("accepts a new element and its update through the cards (F-707s4-3)", () => {
+  const { node } = open(
+    ada(),
+    [
+      { kind: "create_element", tempId: "new:oda", element: { name: "Oda", sub: "Wirtin" } },
+      update({ label: "Köchin", sub: "Führt das Gasthaus" }, "new:oda"),
+    ],
+    {
+      reply: { mode: "world_extraction" },
+      claimStatuses: { 0: "objective_fact", 1: "objective_fact" },
+    },
+  );
+  tick(1);
+  press("Alle übernehmen");
+  expect(node(referredId("new:oda"))).toMatchObject({
+    name: "Oda",
+    label: "Köchin",
+    sub: "Führt das Gasthaus",
+  });
+  expect(screen.queryByText(/^Noch offen/)).not.toBeInTheDocument();
+});
+
+it("hands each card to its own proposal where a choice alone settles one (F-707s4-6)", () => {
+  const { node } = open(
+    ada("", { sub: "" }),
+    [
+      { kind: "create_element", tempId: "new:ada", element: { name: "Ada" } },
+      update({ label: "Archiv" }),
+    ],
+    {
+      reply: { mode: "world_extraction" },
+      claimStatuses: { 0: "objective_fact", 1: "objective_fact" },
+      candidateChoices: { 0: "ada" },
+    },
+  );
+  press("Alle übernehmen");
+  expect(node()?.label).toBe("Archiv");
+  expect(screen.queryByText(/^Noch offen/)).not.toBeInTheDocument();
+});
+
+describe("a cut text says so (F-707s3-6)", () => {
+  const word = /^Gekürzt auf \d+ Zeichen\.$/;
+
+  it("where the cut falls on a space", () => {
+    open(ada(), [update({ label: "abc ".repeat(50) })]);
+    expect(card(0).getByText(word)).toBeVisible();
+  });
+
+  it("for the name and another name of a new element", () => {
+    open(ada(), [
+      {
+        kind: "create_element",
+        tempId: "new:o",
+        element: {
+          name: "n".repeat(170),
+          aliases: [
+            { alias: "a".repeat(170), source: "assistant" },
+            { alias: "Addi", source: "assistant" },
+          ],
+        },
+      },
+    ]);
+    expect(card(0).getAllByText(word)).toHaveLength(2);
   });
 });
