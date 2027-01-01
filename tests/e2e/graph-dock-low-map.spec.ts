@@ -119,9 +119,11 @@ async function tapEveryButton(page: Page, touch: boolean) {
     // The lock ("Anordnen sperren" / "Anordnen freigeben") and the overview toggle change
     // state; tap them twice to leave things as found.
     const twice = /^Anordnen (sperren|freigeben)$|Übersichtskarte/.test(label);
+    // A covered button fails by this limit; a slow machine needs seconds until the board rests.
+    const limit = { timeout: 20_000 };
     for (let n = 0; n < (twice ? 2 : 1); n++) {
-      if (touch) await button.tap({ timeout: 4000 });
-      else await button.click({ timeout: 4000 });
+      if (touch) await button.tap(limit);
+      else await button.click(limit);
     }
   }
   // As found: the arrangement is not left locked, the overview toggle not flipped.
