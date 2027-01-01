@@ -6,6 +6,7 @@ import type {
   AssistantMode,
   AssistantReply,
   AssistantUsage,
+  ServerAiConsent,
 } from "../../modules/assistant";
 import type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "../contracts/v1/assistantRelay";
 
@@ -86,6 +87,11 @@ export interface AssistantGateway extends AssistantRelayGateway, AssistantProvid
   } | null>;
   /** The share of the server engine's day and month limit used (T-584); never an amount. */
   usage(): Promise<AssistantUsage | null>;
+  /** Whether the account must agree to an outside AI provider, and has (T-713). */
+  consent(): Promise<ServerAiConsent>;
+  /** `noticeVersion` is the version of the notice she was shown. */
+  agreeToServerAi(noticeVersion: number): Promise<ServerAiConsent>;
+  withdrawServerAiConsent(): Promise<ServerAiConsent>;
   install(): Promise<{ ok: boolean; started: boolean }>;
   installStatus(): Promise<{
     ok: boolean;

@@ -148,6 +148,9 @@ export function createApplicationGatewayStub(
     assistant: {
       status: () => notStubbed("assistant.status"),
       usage: () => notStubbed("assistant.usage"),
+      consent: () => notStubbed("assistant.consent"),
+      agreeToServerAi: () => notStubbed("assistant.agreeToServerAi"),
+      withdrawServerAiConsent: () => notStubbed("assistant.withdrawServerAiConsent"),
       install: () => notStubbed("assistant.install"),
       installStatus: () => notStubbed("assistant.installStatus"),
       jobStatus: () => notStubbed("assistant.jobStatus"),

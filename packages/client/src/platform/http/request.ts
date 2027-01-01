@@ -97,6 +97,8 @@ function localizedApplicationErrorMessage(category: ApplicationErrorCategory): s
 /** The codes that are worded without a look at their parameters. */
 const MESSAGE_OF_CODE = new Map<string, keyof ReturnType<typeof currentMessages>>([
   ["assistant.premium_required", "errorAssistantPremiumRequired"],
+  ["assistant.consent_required", "errorAssistantConsentRequired"],
+  ["assistant.consent_outdated", "errorAssistantConsentOutdated"],
   ["assistant.client_job_running", "errorAssistantClientJobRunning"],
   ["assistant.client_ai_disabled", "errorAssistantClientAiDisabled"],
   ["document.revision_required", "errorRevisionRequired"],
@@ -165,6 +167,12 @@ function localizedStructuredErrorMessage(
     const limit = params.limit;
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1) return undefined;
     return messages.errorAssistantTooManyJobs.replace("{limit}", String(limit));
+  }
+  if (code === "assistant.rate_limited") {
+    // The wait the server names (T-713).
+    const seconds = params.retryAfter;
+    if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 1) return undefined;
+    return messages.errorAssistantRateLimited.replace("{seconds}", String(seconds));
   }
   // Retrying cannot help: the file of the world is broken (T-439).
   if (code === "world.damaged") {

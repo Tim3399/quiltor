@@ -475,7 +475,7 @@ class ResumeRouteTests(RelayRouteTestCase):
             "POST",
             f"/api/assistant/relay/resume?world={world or self.world}",
             body,
-            cookies={"quiltor_session": session or self.alice},
+            cookies={"__Host-quiltor_session": session or self.alice},
         )
         result: dict[str, Any] = json.loads(raw) if raw else {}
         return status, result
@@ -484,7 +484,7 @@ class ResumeRouteTests(RelayRouteTestCase):
         status, _, raw, _ = self._request(
             "GET",
             f"/api/assistant/relay/next?world={self.world}&job={job}&runner={runner}",
-            cookies={"quiltor_session": self.alice},
+            cookies={"__Host-quiltor_session": self.alice},
         )
         result: dict[str, Any] = json.loads(raw) if raw else {}
         return status, result
@@ -494,7 +494,7 @@ class ResumeRouteTests(RelayRouteTestCase):
             "POST",
             "/api/assistant/job/cancel",
             {"worldId": self.world, "id": job},
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )[0]
 
     def test_a_reloaded_page_finishes_the_job(self):
@@ -598,7 +598,7 @@ class ResumeRouteTests(RelayRouteTestCase):
             "/api/assistant/jobs",
             {"worldId": world, "question": "Wer?"},
             headers={"Idempotency-Key": "server-key"},
-            cookies={"quiltor_session": paid},
+            cookies={"__Host-quiltor_session": paid},
         )
         self.assertEqual(status, 202, raw)
         server_job = json.loads(raw)["job"]["id"]

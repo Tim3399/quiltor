@@ -577,6 +577,7 @@ def build_assistant_services(
     # The web application's world_lifecycle; taken before `lock` (T-501).
     lifecycle: WorldLifecycleLocks | None = None,
     server_job_gate: Callable[[str], bool] | None = None,
+    server_consent: Callable[[str], bool] | None = None,
 ) -> AssistantServices:
     progress = SQLiteAssistantProgressStore(
         data / "assistant-progress.sqlite3", ttl_seconds=ASSISTANT_PROGRESS_SECONDS
@@ -620,6 +621,7 @@ def build_assistant_services(
             os.environ.get("QUILTOR_ASSISTANT_CLIENT_JOBS", "")
         ),
         server_job_gate=server_job_gate,
+        server_consent=server_consent,
         release=version_file.read_text(encoding="utf-8").strip() if version_file.exists() else "",
     )
     return AssistantServices(runtime, jobs, tickets)

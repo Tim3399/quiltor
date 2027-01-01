@@ -99,6 +99,34 @@ class PremiumRequiredError(Exception):
     """The account no longer holds a confirmed premium role, so the job is not computed."""
 
 
+class ConsentRequiredError(Exception):
+    """The account has not agreed, or no longer, that its texts go to the outside provider."""
+
+
+class _ConsentedInference:
+    """The server engine for one job of an account: every text it would send asks again, so
+    a withdrawal also stops a job that is queued or half done (T-713)."""
+
+    def __init__(self, inference: Any, allows: Callable[[], bool]) -> None:
+        self._inference = inference
+        self._allows = allows
+
+    def _require(self) -> None:
+        if not self._allows():
+            raise ConsentRequiredError("The account has not agreed to the outside AI provider.")
+
+    def invoke(self, payload: dict[str, Any]) -> dict[str, Any]:
+        self._require()
+        return self._inference.invoke(payload)
+
+    def count_tokens(self, text: str) -> int:
+        self._require()
+        return self._inference.count_tokens(text)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inference, name)
+
+
 #: How often a running server removes the jobs whose retention is over and expired progress.
 PRUNE_EVERY_SECONDS = 24 * 60 * 60
 
@@ -191,6 +219,8 @@ def classify_assistant_error(exc: Exception) -> str:
         return exc.code  # one of USAGE_CODES (T-584)
     if isinstance(exc, PremiumRequiredError):
         return "premium_required"
+    if isinstance(exc, ConsentRequiredError):
+        return "consent_required"
     if isinstance(exc, InferenceTimeoutError):
         return "timeout"
     if isinstance(exc, InferenceUnavailableError):
@@ -246,7 +276,7 @@ def reset_at_of(exc: Exception) -> str:
 def assistant_error_status(exc: Exception) -> int:
     if isinstance(exc, UsageRefused):
         return exc.http_status
-    if isinstance(exc, PremiumRequiredError):
+    if isinstance(exc, (PremiumRequiredError, ConsentRequiredError)):
         return 403
     if isinstance(exc, InferenceTimeoutError):
         return 504
@@ -276,6 +306,7 @@ class AssistantJobRunner:
         client_runtime_factory: ClientRuntimeFactory | None = None,
         client_slots: int = DEFAULT_CLIENT_JOB_SLOTS,
         server_job_gate: ServerJobGate | None = None,
+        server_consent: Callable[[str], bool] | None = None,
         extraction_job_seconds: float | None = None,
         usage_meter: UsageMeter | None = None,
         clock: Callable[[], float] = time.monotonic,
@@ -292,6 +323,7 @@ class AssistantJobRunner:
         self._progress = progress
         self.client_runtime_factory = client_runtime_factory
         self._server_job_gate = server_job_gate
+        self._server_consent = server_consent
         # None: the extraction has no limit of its own here (only tests construct it so).
         self._extraction_job_seconds = extraction_job_seconds
         # Hosted deployments only: every server-engine call is held and settled (T-584). None
@@ -709,6 +741,10 @@ class AssistantJobRunner:
             wrapped = meter.wrap(wrapped, owner_sub=owner_sub, job_id=job_id, runner=self.runner)
         if seconds is not None:
             wrapped = _DeadlineInference(wrapped, self._clock() + seconds, seconds, self._clock)
+        allows = self._server_consent
+        if allows is not None:
+            # Outermost: a refused call is neither counted against the deadline nor held.
+            wrapped = _ConsentedInference(wrapped, lambda: allows(owner_sub))
         if wrapped is inference:
             yield
             return

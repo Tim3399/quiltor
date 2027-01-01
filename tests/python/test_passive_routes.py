@@ -30,7 +30,7 @@ class PassivePollTests(_UsageServer):
 
     def get(self, path: str, session: str | None = None):
         status, _, raw, cookies = self._request(
-            "GET", path, cookies={"quiltor_session": session or self.session}
+            "GET", path, cookies={"__Host-quiltor_session": session or self.session}
         )
         return status, json.loads(raw), cookies
 
@@ -63,7 +63,7 @@ class PassivePollTests(_UsageServer):
         with patch.object(
             self.auth, "refresh_tokens", return_value={"access_token": "b", "expires_in": 3600}
         ) as refresh:
-            self._request("HEAD", "/api/worlds", cookies={"quiltor_session": self.session})
+            self._request("HEAD", "/api/worlds", cookies={"__Host-quiltor_session": self.session})
             self.assertEqual(refresh.call_count, 0)
 
     def test_an_ended_login_meets_the_sign_in_on_the_next_real_request(self):

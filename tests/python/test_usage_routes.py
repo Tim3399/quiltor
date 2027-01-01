@@ -110,7 +110,7 @@ class _UsageServer(_LiveAuthServerTestCase):
             "POST",
             "/api/worlds/create",
             body={"title": "Welt", "backupUrl": ""},
-            cookies={"quiltor_session": self.session},
+            cookies={"__Host-quiltor_session": self.session},
         )
         self.assertEqual(status, 200, body)
         return json.loads(body)["world"]["id"]
@@ -124,13 +124,15 @@ class _UsageServer(_LiveAuthServerTestCase):
             "/api/assistant/jobs",
             body=body,
             headers={"Idempotency-Key": key},
-            cookies={"quiltor_session": self.session},
+            cookies={"__Host-quiltor_session": self.session},
         )
         return status, json.loads(raw)
 
     def usage(self, session: str | None = None):
         status, _, raw, cookies = self._request(
-            "GET", "/api/assistant/usage", cookies={"quiltor_session": session or self.session}
+            "GET",
+            "/api/assistant/usage",
+            cookies={"__Host-quiltor_session": session or self.session},
         )
         return status, json.loads(raw), cookies
 
@@ -334,7 +336,7 @@ class RefusedJobWireTests(_UsageServer):
         status, _, raw, _ = self._request(
             "GET",
             f"/api/assistant/job?id={job_id}&world={world}",
-            cookies={"quiltor_session": self.session},
+            cookies={"__Host-quiltor_session": self.session},
         )
         job = json.loads(raw)["job"]
         self.assertEqual(status, 200)

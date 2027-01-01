@@ -53,7 +53,7 @@ from tests.python.web_support import make_directories
 ISSUER = "https://kc.audit.test/realms/quiltor"
 CLIENT_ID = "quiltor-audit"
 PUBLIC_URL = "https://quiltor.audit.test"
-SESSION_COOKIE = "quiltor_session"
+SESSION_COOKIE = "__Host-quiltor_session"
 STATE_COOKIE = "quiltor_login_state"
 
 
@@ -350,6 +350,9 @@ class HostedHarness(unittest.TestCase):
         """One request on a fresh connection: status, headers (lower-cased), body, Set-Cookie."""
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=REQUEST_TIMEOUT)
         sent = dict(headers or {})
+        if method in ("POST", "PUT"):
+            # As every browser does; a hosted server refuses a write without it (T-713).
+            sent.setdefault("Origin", self.public_url)
         if cookies:
             sent["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
         payload = raw

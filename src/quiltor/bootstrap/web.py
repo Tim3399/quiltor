@@ -37,12 +37,14 @@ from quiltor.bootstrap.application import (
     configured_whole_number,
 )
 from quiltor.bootstrap.map_image_sweeps import MapImageSweeps
+from quiltor.delivery.http.rate_limit import JobRateLimiter
 from quiltor.delivery.http.world_quota import storage_low
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.inference.endpoint import DEFAULT_MODEL_NAME
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
 from quiltor.infrastructure.observability.metered_lock import MeteredLock
 from quiltor.infrastructure.pdf import unavailable
+from quiltor.infrastructure.persistence.assistant_consent import SQLiteConsentStore
 from quiltor.infrastructure.persistence.assistant_usage import (
     AssistantUsageLedger,
     UsageWindows,
@@ -60,6 +62,7 @@ from quiltor.infrastructure.platform.process_presence import (
 )
 from quiltor.infrastructure.platform.restore_staging import start_restore_sweep
 from quiltor.infrastructure.platform.runtime_target import ProcessRole, current_target
+from quiltor.modules.assistant.consent import ServerAiConsent
 from quiltor.modules.assistant.ports import AssistantInstallation, InferenceEngine
 from quiltor.modules.assistant.usage_meter import UsageMeter
 from quiltor.modules.assistant.usage_policy import LimitsPolicy
@@ -152,6 +155,10 @@ class AssistantRouteServices:
     relay_tickets: Any = None
     # A nearly full disk of a hosted server takes no new job (T-553).
     disk_low: Callable[[], bool] = lambda: False
+    # None where the server engine needs no agreement: one owner, or a model of her own.
+    consent: ServerAiConsent | None = None
+    # None where one person owns the server.
+    job_limiter: JobRateLimiter | None = None
 
 
 class BackupAuthorizationSource(Protocol):
@@ -429,6 +436,10 @@ class WebApplication:
     assistant_max_open_jobs: int = DEFAULT_ASSISTANT_MAX_OPEN_JOBS
     # Whether a job may name a client engine (QUILTOR_ASSISTANT_CLIENT_AI, T-61).
     assistant_client_ai: bool = True
+    # The agreement a hosted account gives before an outside provider sees its texts (T-713).
+    server_ai_consent: ServerAiConsent | None = None
+    # How often an account may start jobs (T-713); None on a server with one owner.
+    job_limiter: JobRateLimiter | None = None
     # Reverse proxies whose X-Forwarded-For is believed (QUILTOR_TRUSTED_PROXIES, S268-2).
     trusted_proxies: frozenset[str] = frozenset()
     # Header for every text/html answer and the model's worker (QUILTOR_CSP, T-61, T-287);
@@ -672,6 +683,8 @@ class WebApplication:
                 self.assistant_client_ai,
                 self.assistant_services.relay_tickets,
                 lambda: storage_low(self.syncable, self.application.worlds),
+                self.server_ai_consent,
+                self.job_limiter,
             )
         if path.startswith("/api/sync"):
             return SynchronizationRouteServices(
@@ -830,6 +843,12 @@ def build_usage_meter(
     )
 
 
+def server_ai_is_outside(environ: Mapping[str, str]) -> bool:
+    """Whether the server engine is an outside provider, which an account must agree to before
+    its texts go there (T-713). A model of the operator's own needs no agreement."""
+    return environ.get("QUILTOR_AI_PROVIDER", "").strip().lower() == "anthropic"
+
+
 def _lock_timed_out(observability: ObservabilityServices, operation: str) -> None:
     observability.logger.event("warning", "startup.lock_timeout", operation=operation)
 
@@ -877,6 +896,11 @@ def build_web_application(
     )
     installation = build_assistant_installation(capabilities, runtime_home)
     data = application.worlds.data_directory
+    consent = (
+        ServerAiConsent(SQLiteConsentStore(data / "assistant-consent.sqlite3"))
+        if selected_identity.multi_user and server_ai_is_outside(os.environ)
+        else None
+    )
     # The progress store and the move of the writing assistance's files meet another start
     # here already, before anything runs (T-437).
     with start_lock(data, on_timeout=lambda: _lock_timed_out(observability, "build")):
@@ -899,6 +923,7 @@ def build_web_application(
                 if selected_identity.multi_user
                 else None
             ),
+            server_consent=None if consent is None else consent.allows,
         )
         if selected_identity.multi_user:
             # Hosted accounts only: a single local owner is never metered (T-584 p2, F-584-1).
@@ -938,6 +963,9 @@ def build_web_application(
             observability.logger,
         ),
         operation_profile=operation_profile,
+        server_ai_consent=consent,
+        # Hosted accounts only: the local owner pays with her own machine.
+        job_limiter=JobRateLimiter() if selected_identity.multi_user else None,
         assistant_max_open_jobs=assistant_max_open_jobs(
             os.environ.get("QUILTOR_ASSISTANT_MAX_OPEN_JOBS", "")
         ),

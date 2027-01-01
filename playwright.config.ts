@@ -48,6 +48,9 @@ const singleViewportSpecs = [
   // The usage limits run against a metered Quiltor of their own with a real ledger (T-584); the
   // share, the notice and the refusal are the same at every viewport.
   "**/assistant-usage-limits.spec.ts",
+  // The agreement to an outside AI provider, against a Quiltor of its own (T-713); the spec
+  // sets its two window sizes itself.
+  "**/assistant-server-consent.spec.ts",
   // Sets each window width it measures itself (T-326); the three projects would repeat it.
   "**/timeline-strip-layout.spec.ts",
   // Sets the two phone sizes it measures itself (T-410); the three projects would repeat it.

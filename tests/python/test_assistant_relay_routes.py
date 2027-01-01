@@ -106,7 +106,7 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
                 **more,
             },
             headers={"Idempotency-Key": f"key-{time.monotonic_ns()}"},
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )
         self.assertIn(status, {200, 202}, raw)
         return json.loads(raw)["job"]["id"]
@@ -115,7 +115,7 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
         status, _, raw, _ = self._request(
             "GET",
             f"/api/assistant/relay/next?world={world or self.world}&job={job}",
-            cookies={"quiltor_session": session or self.alice},
+            cookies={"__Host-quiltor_session": session or self.alice},
         )
         body: dict[str, Any] = json.loads(raw) if raw else {}
         return status, body
@@ -128,7 +128,7 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
             self.port,
             "POST",
             f"/api/assistant/relay/answer?world={world or self.world}",
-            headers={**headers, "Cookie": f"quiltor_session={session}"},
+            headers={**headers, "Cookie": f"__Host-quiltor_session={session}"},
             body=data,
             pause=0,
         )
@@ -209,7 +209,7 @@ class RelayRouteTests(RelayRouteTestCase):
             "/api/assistant/jobs",
             {"worldId": world, "question": "Wer?"},
             headers={"Idempotency-Key": "server-key"},
-            cookies={"quiltor_session": paid},
+            cookies={"__Host-quiltor_session": paid},
         )
         self.assertEqual(status, 202, raw)
         job = json.loads(raw)["job"]["id"]
@@ -238,7 +238,7 @@ class RelayRouteTests(RelayRouteTestCase):
                     f"/api/assistant/relay/answer?world={self.world}",
                     headers={
                         "Content-Type": "application/json",
-                        "Cookie": f"quiltor_session={self.alice}",
+                        "Cookie": f"__Host-quiltor_session={self.alice}",
                     },
                     body=b"",
                     length=length,
@@ -289,7 +289,7 @@ class RelayRouteTests(RelayRouteTestCase):
                     f"/api/assistant/relay/answer?world={self.world}",
                     headers={
                         "Content-Type": "application/json",
-                        "Cookie": f"quiltor_session={bob}",
+                        "Cookie": f"__Host-quiltor_session={bob}",
                     },
                     body=b'{"ticket": "x", "output": {"content": "{}"}}',
                 )
@@ -307,7 +307,7 @@ class RelayRouteTests(RelayRouteTestCase):
                     headers={
                         "Content-Type": "application/json",
                         "Origin": "https://evil.example",
-                        "Cookie": f"quiltor_session={self.alice}",
+                        "Cookie": f"__Host-quiltor_session={self.alice}",
                     },
                     body=b'{"ticket": "x"}',
                     pause=0,
@@ -409,7 +409,7 @@ class RelayRouteTests(RelayRouteTestCase):
             "POST",
             "/api/assistant/job/cancel",
             {"worldId": self.world, "id": job},
-            cookies={"quiltor_session": self.alice},
+            cookies={"__Host-quiltor_session": self.alice},
         )[0::2]
         self.assertEqual(status, 200, raw)
         poll.join(5)
@@ -455,7 +455,7 @@ class RelayFinishedJobTests(RelayRouteTestCase):
             "POST",
             "/api/assistant/job/cancel",
             {"worldId": self.world, "id": job},
-            cookies={"quiltor_session": self.alice},
+            cookies={"__Host-quiltor_session": self.alice},
         )[0::2]
         self.assertEqual(status, 200)
         self.assertEqual(self._job_state(job)["status"], "cancelled")

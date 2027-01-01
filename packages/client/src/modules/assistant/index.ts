@@ -18,6 +18,7 @@ export type {
   AssistantSource,
   AssistantUsage,
   AssistantUsageShare,
+  ServerAiConsent,
   ExtractionMissing,
 } from "./model";
 export { applyAssistantProposalsWithResult } from "./proposals";

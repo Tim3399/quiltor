@@ -13,6 +13,7 @@ from quiltor.modules.assistant import (
     ASSISTANT_REPLY_LANGUAGES,
     DEFAULT_ASSISTANT_LANGUAGE,
 )
+from quiltor.modules.assistant.consent import NoticeOutdated
 from quiltor.modules.assistant.engines import (
     CLIENT_ENGINE_KINDS,
     EngineChoice,
@@ -103,6 +104,48 @@ def usage(handler, request: Request, app) -> None:
     handler.send_json({"ok": True, **share})
 
 
+def _consent_answer(handler, request: Request, app) -> None:
+    consent = app.consent
+    if consent is None:
+        return handler.send_json({"ok": True, "required": False})
+    agreed_at = consent.agreed_at(request.session.sub)
+    handler.send_json(
+        {
+            "ok": True,
+            "required": True,
+            "version": consent.notice_version,
+            "agreed": agreed_at is not None,
+            **({} if agreed_at is None else {"agreedAt": agreed_at}),
+        }
+    )
+
+
+@get("/api/assistant/consent")
+def consent_state(handler, request: Request, app) -> None:
+    """Whether this account must agree before the server engine sees its texts, and has."""
+    _consent_answer(handler, request, app)
+
+
+@save("/api/assistant/consent")
+def set_consent(handler, request: Request, app) -> None:
+    """`{"agree": true, "version": n}` agrees to notice n; `{"agree": false}` withdraws."""
+    payload = handler._read_json_body()
+    agree = payload.get("agree") if isinstance(payload, dict) else None
+    if not isinstance(agree, bool):
+        raise RequestInvalid("agree must be true or false.")
+    if app.consent is not None:
+        if not agree:
+            app.consent.withdraw(request.session.sub)
+        else:
+            try:
+                app.consent.agree(request.session.sub, payload.get("version"))
+            except NoticeOutdated:
+                return handler.send_api_error(
+                    409, error_code="assistant.consent_outdated", retryable=False
+                )
+    _consent_answer(handler, request, app)
+
+
 @get("/api/assistant/logs", world=True)
 def logs(handler, request: Request, app) -> None:
     with app.lock:
@@ -184,6 +227,14 @@ def _engine_or_refuse(handler, request: Request, app, payload: Any) -> EngineCho
         # The server engine runs on the operator's hardware or bill (D-40). The check
         # sits here and not in the dispatch, because only the body names the engine.
         handler.send_api_error(403, error_code="assistant.premium_required", retryable=False)
+        return None
+    if (
+        not engine.is_client
+        and app.consent is not None
+        and not app.consent.allows(request.session.sub)
+    ):
+        # Her texts would leave for the outside provider (D-887). Before the world, like above.
+        handler.send_api_error(403, error_code="assistant.consent_required", retryable=False)
         return None
     return engine
 
@@ -283,6 +334,19 @@ def _prepare_request(
 @save("/api/assistant/jobs")
 def create_job(handler, request: Request, app) -> None:
     """Create an idempotent assistant job and return without waiting for the model."""
+
+    if app.job_limiter is not None:
+        wait = app.job_limiter.admit(session_key(request.session), handler.login_client_address())
+        if wait is not None:
+            error = http_errors.for_status(
+                429,
+                code="assistant.rate_limited",
+                params={"retryAfter": wait},
+                retryable=True,
+            )
+            return handler.send_json(
+                error.payload(), error.status, headers={"Retry-After": str(wait)}
+            )
 
     try:
         prepared = _prepare_request(handler, request, app)

@@ -50,3 +50,28 @@
   color: var(--muted);
   font-size: var(--font-size-metadata);
 }
+.assistant-consent-actions,
+.assistant-consent-agreed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-7);
+}
+.assistant-consent-actions {
+  margin-top: var(--space-7);
+}
+.assistant-consent-agreed {
+  justify-content: space-between;
+  padding: var(--space-7) var(--space-12) 0;
+}
+.assistant-consent-agreed small {
+  color: var(--muted);
+  font-size: var(--font-size-metadata);
+}
+/* On a low screen the notice is longer than the drawer has room: it scrolls, so that its
+   buttons can always be reached (T-713). */
+.assistant-drawer > .assistant-status:has(.assistant-consent) {
+  flex: 0 1 auto;
+  min-height: min(12rem, 40vh);
+  overflow-y: auto;
+}
