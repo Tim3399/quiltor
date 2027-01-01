@@ -1268,6 +1268,10 @@ def _complete_once(
             "contextClassesUsed": context_classes,
             "agentTrace": trace,
         }
+    # What the model looked up itself counts as shown to it, like the excerpts (T-402).
+    looked_up = set(tool_loop.read_ids) - {item.id for item in context}
+    context = [*context, *(chunk for chunk in chunks if chunk.id in looked_up)]
+    context_classes = list(dict.fromkeys([*context_classes, *_context_classes(context)]))
     answer = _Answer(_model_reply(tool_loop.final))
     unclear = _settle_proposals(
         call,
@@ -1687,6 +1691,22 @@ def _asked_again(
     return _model_reply(call.runtime._invoke_with_growth(retry, prompt_tokens))
 
 
+def _bare_ids(known: Collection[str]) -> dict[str, str]:
+    """The world's own ids of the known elements, moments and relationships: the read tools show
+    ``mara``, not ``element:mara``, and a model cites what it saw. An id that two kinds share
+    names neither."""
+    named: dict[str, list[str]] = {}
+    for source in known:
+        kind, _, bare = source.partition(":")
+        if kind in {"element", "timeline", "relationship"}:
+            named.setdefault(bare, []).append(source)
+    return {
+        bare: sources[0]
+        for bare, sources in named.items()
+        if len(sources) == 1 and bare not in known
+    }
+
+
 def _finish_reply(
     call: _Call, answer: _Answer, context: list[Any], verification: dict[str, Any]
 ) -> tuple[int, int]:
@@ -1696,9 +1716,11 @@ def _finish_reply(
     if answer.satisfied_kinds and not reply["proposals"]:
         _say_it_exists(reply, answer.decisions, call.request.language)
     known = {chunk.id: chunk.public() for chunk in context}
+    bare = _bare_ids(known)
     citations_value = reply.get("citations")
     raw_citations = citations_value if isinstance(citations_value, list) else []
-    reply["citations"] = list(dict.fromkeys(source for source in raw_citations if source in known))
+    named = [bare.get(str(source), str(source)) for source in raw_citations]
+    reply["citations"] = list(dict.fromkeys(source for source in named if source in known))
     discarded_citations = len(raw_citations) - len(reply["citations"])
     reply["sources"] = [known[source] for source in reply["citations"]]
     if call.request.extraction:

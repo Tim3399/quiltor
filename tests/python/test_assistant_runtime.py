@@ -480,6 +480,58 @@ class AssistantRuntimeCompleteTests(unittest.TestCase):
         self.assertIn("Zinnoberdrache wartet", explicit_results)
         self.assertNotIn("Glocke klingt", explicit_results)
 
+    def test_what_the_model_looked_up_itself_is_a_source_and_nothing_else_is(self):
+        # T-402: only the excerpts chosen before the read loop counted, so an answer built on
+        # the model's own search had 0 sources.
+        manuscript = {
+            "chapters": [
+                {"id": "book", "title": "Eins", "body": "Die Glocke klingt im Hafen.", "note": ""},
+                {"id": "tower", "title": "Zwei", "body": "Ein Drache wartet im Turm.", "note": ""},
+                {"id": "unread", "title": "Drei", "body": "Schnee auf dem Pass.", "note": ""},
+            ]
+        }
+        figures = {
+            "nodes": [
+                {"id": "tarek", "name": "Tarek Venn", "type": "person"},
+                {"id": "mara", "name": "Mara", "type": "person"},
+                {"id": "nima", "name": "Nima", "type": "person"},
+            ],
+            "edges": [{"id": "e-1", "from": "tarek", "to": "mara", "label": "Kennt"}],
+            "timeline": [{"id": "trial", "title": "Prozess", "date": "", "note": ""}],
+        }
+        tool_step = {
+            "action": "tool_calls",
+            "toolCalls": [
+                {"name": "search_manuscript", "arguments": {"query": "Drache"}},
+                {"name": "get_entity", "arguments": {"elementId": "tarek"}},
+                {"name": "get_relationships", "arguments": {"elementId": "tarek"}},
+                {"name": "find_timeline_events", "arguments": {"query": "Prozess"}},
+            ],
+        }
+        cited = ["chapter:tower:0", "tarek", "e-1", "timeline:trial", "chapter:unread:0", "nima"]
+        final = {
+            "action": "final",
+            "final": {"message": "Geprüft.", "citations": cited, "proposals": []},
+        }
+        runtime = AssistantRuntime(
+            Path("."),
+            Path("."),
+            FakeInference([tool_step, final]),
+            progress=_Progress(),
+            read_tools=StoryWorldReadTools(),
+            token_cache=BoundedTokenCountCache(),
+        )
+        result = runtime.complete(
+            "Wer hört die Glocke?", manuscript, figures, history=None, world_revision=7
+        )
+        initial = next(s for s in result["agentTrace"] if s["step"] == "initial_search")
+        self.assertEqual(initial["sources"], ["chapter:book:0"])
+        read = ["chapter:tower:0", "element:tarek", "relationship:e-1", "timeline:trial"]
+        self.assertEqual(result["citations"], read)
+        self.assertEqual([source["id"] for source in result["sources"]], read)
+        self.assertEqual(result["contextClassesUsed"], ["manuscript", "canon"])
+        self.assertNotIn("messageNoteKey", result)
+
     def test_invalid_tool_name_fails_closed_without_proposal_fallback(self):
         # T-61 part 4: a tool name outside the catalog breaks the step schema, so the
         # reply now ends as validation_error before the tool loop sees it.

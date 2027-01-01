@@ -45,10 +45,41 @@ class ToolLoopResult:
     tool_calls: int
     result_tokens: int
     failure: str | None = None
+    # Knowledge ids of what the read tools returned to the model: it may cite these too.
+    read_ids: tuple[str, ...] = ()
 
 
 def _prompt_tokens(messages: Sequence[dict[str, Any]], count_tokens: CountTokens) -> int:
     return count_tokens("".join(str(item.get("content") or "") for item in messages))
+
+
+def _row_ids(rows: Any) -> list[str]:
+    rows = rows if isinstance(rows, list) else []
+    return [str(row["id"]) for row in rows if isinstance(row, Mapping) and row.get("id")]
+
+
+def _read_ids(envelope: Mapping[str, Any]) -> list[str]:
+    """What one result showed, by its knowledge id (``build_knowledge``). Only the manuscript
+    search returns those ids itself; the other tools return the bare ids of the world."""
+    result = envelope.get("result")
+    if envelope.get("ok") is not True or not isinstance(result, Mapping):
+        return []
+    name = envelope.get("name")
+    if name == "search_manuscript":
+        return _row_ids(result.get("matches"))
+    if name == "get_entity":
+        return [f"element:{item}" for item in _row_ids([result.get("entity")])]
+    if name == "get_relationships":
+        return [f"relationship:{item}" for item in _row_ids(result.get("relationships"))]
+    if name == "find_timeline_events":
+        return [f"timeline:{item}" for item in _row_ids(result.get("events"))]
+    if name == "get_world_state":
+        relationships = result.get("relationships")
+        return [
+            f"timeline:{result.get('momentId')}",
+            *(f"relationship:{item}" for item in relationships or ()),
+        ]
+    return []
 
 
 # A read tool's own, well-formed answer that the lookup failed (read_tools._error). It goes back
@@ -98,6 +129,7 @@ class _Loop:
     tool_rounds: int = 0
     tool_calls: int = 0
     result_tokens: int = 0
+    read_ids: dict[str, None] = field(default_factory=dict)
 
     @property
     def answer_reserve(self) -> int:
@@ -142,6 +174,7 @@ class _Loop:
             self.tool_calls,
             self.result_tokens,
             failure,
+            tuple(self.read_ids),
         )
 
     def answered(self, final: dict[str, Any], **how: Any) -> ToolLoopResult:
@@ -524,6 +557,7 @@ def run_tool_loop(
                     "resultChars": len(part),
                 }
             )
+            loop.read_ids.update(dict.fromkeys(_read_ids(envelope)))
         messages.extend(_round_messages(raw_step, serialized))
         remaining = loop.headroom_with() - loop.answer_reserve
         if loop.tool_rounds >= MAX_TOOL_ROUNDS or remaining < ROUND_MINIMUM:
