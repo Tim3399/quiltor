@@ -80,7 +80,11 @@ function sharesOneLine(texts: Text[], first: number, last: number) {
   letters.setStart(...from);
   letters.setEnd(to[0], to[1] + 1);
   const [line, ...others] = letters.getClientRects();
-  return Boolean(line) && others.every(({ top }) => Math.abs(top - line.top) < line.height / 2);
+  // The lower of the two boxes: a drop cap is as tall as several lines.
+  return (
+    Boolean(line) &&
+    others.every(({ top, height }) => Math.abs(top - line.top) < Math.min(height, line.height) / 2)
+  );
 }
 
 /**

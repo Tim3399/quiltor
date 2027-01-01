@@ -46,7 +46,7 @@ the text widths of its engine, so two engines may break different lines.
 - Copying from the preview leaves out the soft hyphens that remain.
 
 Stored text, search, comments and the other exports never see a soft hyphen of
-Quiltor's. The patterns load on demand with the first book that is paginated.
+Quiltor's. The patterns load on demand with the first book paginated with hyphenation on.
 Hyphenopoly's smaller WebAssembly patterns were no choice: the content policy
 allows no WebAssembly where the browser's own AI is off.
 
