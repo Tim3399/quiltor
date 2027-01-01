@@ -4,16 +4,22 @@
 //   node tests/world/export.mjs --include base,large --lang de             JSON of the world
 //   node tests/world/export.mjs --include base,large --folder l-novel --format md
 //   node tests/world/export.mjs --include base,large --folder l-novel --format txt
+//   node tests/world/export.mjs --format gold --lang de          the AI gold set (T-289)
 //
 // JSON is the world as buildExampleWorld returns it. Markdown and text hold the chapters of
 // one folder in order, each as its title and its body: "# title" in Markdown, the bare title
-// line in text.
+// line in text. The gold set is its expectations and the worlds a model is measured on.
 
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { buildExampleWorld } from "./index.mjs";
+import { measurementWorlds } from "./parts/gold.mjs";
 
 export function exportWorld({ include = ["base"], lang = "de", format = "json", folder = "" }) {
+  if (format === "gold") {
+    const world = buildExampleWorld(lang, { include: ["gold"] });
+    return `${JSON.stringify({ evaluation: world.evaluation, worlds: measurementWorlds(world) })}\n`;
+  }
   const world = buildExampleWorld(lang, { include });
   if (format === "json") return `${JSON.stringify(world)}\n`;
   const { chapters, structure } = world.manuscript;

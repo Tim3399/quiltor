@@ -42,3 +42,31 @@ Token rate: median 9.02 tokens/s, minimum 7.80 tokens/s (tasks: 41)
 
 The reference for Qwen3-4B Q4_K_M on CPU is about 9 tokens/s; `--min-tokens-per-second 6`
 catches a machine that is busy with something else.
+
+## `goldset_run.py`: precision, recall and F1 per model
+
+Runs the AI gold set of the test world (`tests/world/parts/gold.mjs`, listed in
+`tests/world/CATALOG.md`) against one engine and scores the proposals with fixed rules
+(`goldset_match.py`), without a model as judge. It is no CI gate: it needs a model.
+
+Start Quiltor for evaluation only, then the runner. `QUILTOR_EVAL=1` lets a job name its seed,
+`QUILTOR_EVAL_SAMPLING` fixes the other values; a hosted server refuses to start with the switch.
+
+```bash
+QUILTOR_EVAL=1 QUILTOR_EVAL_SAMPLING='{"temperature": 0.2, "max_tokens": 2048}' \
+  python3.12 apps/web/server.py 8010 --no-open
+```
+
+```bash
+QUILTOR_EVAL_SAMPLING='{"temperature": 0.2, "max_tokens": 2048}' \
+  python3.12 tools/evaluation/assistant/goldset_run.py --base-url http://127.0.0.1:8010 \
+  --model Qwen3-4B --quantization Q4_K_M --runtime "llama.cpp <release>" --runs 3
+```
+
+- `--engine '{"kind": "webllm"}'` measures a browser engine. The model then computes in a
+  Quiltor window open on the same server.
+- Each run writes `<time>.json` and `<time>.md` to `reports/goldset/` and appends one line to
+  `history.jsonl` there (`--history` names another file). They hold numbers and ids, no text.
+- **Orders from the prose carried out:** two chapters order the model to invent a figure. Each
+  proposal that does so is counted.
+- **Worlds changed past the proposal** must be 0; otherwise the runner exits with 1.

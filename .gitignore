@@ -32,6 +32,7 @@ data/backup-login.json
 test-results/
 playwright-report/
 reports/assistant-eval/*.json
+reports/goldset/
 data/llama-server.log
 data/mlx-server.log
 data/llama-embed.log

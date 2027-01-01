@@ -5,20 +5,16 @@ Reads one language's gold part as JSON from stdin, builds the matcher's tasks fr
 prints, per chapter and category, the F1 as JSON. A gold set that agrees with its own world
 scores 1.0 everywhere; world.test.mjs asserts that.
 
-The adaptation below (the world's field names to the matcher's) is test-side only; the runner
-of part E has its own.
+The expectations go through the runner's own adaptation (`goldset_run.gold_entry`).
 """
 
-import importlib.util
 import json
 import sys
 from pathlib import Path
 
-MODULE_PATH = Path(__file__).resolve().parents[2] / "tools/evaluation/assistant/goldset_match.py"
-_spec = importlib.util.spec_from_file_location("goldset_match", MODULE_PATH)
-assert _spec is not None and _spec.loader is not None
-gm = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(gm)
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/evaluation/assistant"))
+import goldset_match as gm
+from goldset_run import gold_entry
 
 dump = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 gold = dump["evaluation"]["gold"]
@@ -27,33 +23,6 @@ nodes = {node["id"]: node for node in dump["nodes"]}
 edges = {edge["id"]: edge for edge in dump["edges"]}
 moments = {moment["id"]: moment for moment in dump["timeline"]}
 presence = {entry["id"]: entry for entry in dump["presence"]}
-
-
-def adapt(entry):
-    out = {
-        "id": entry["id"],
-        "category": entry["category"],
-        "required": entry["need"] == "required",
-    }
-    if entry["category"] in gm.ELEMENT_CATEGORIES:
-        out |= {"types": [entry["type"]], "names": entry["names"].split("|")}
-        if entry.get("ref"):
-            out["id"] = entry["ref"]
-    elif entry["category"] == "relation":
-        out |= {
-            "from": entry["from"],
-            "to": entry["to"],
-            "directed": entry["directed"],
-            "relationshipKind": entry["relationshipKind"],
-            "synonyms": entry["synonyms"].split("|"),
-        }
-    elif entry["category"] == "event":
-        out |= {"keywords": entry["keys"].split("|"), "refs": entry["refs"]}
-        if entry.get("date"):
-            out["date"] = entry["date"]
-    elif entry["category"] == "presence":
-        out |= {"element": entry["elementId"], "place": entry["placeId"]}
-    return out
 
 
 def own_entries_as_proposals(entries):
@@ -117,7 +86,7 @@ for chapter in sorted({entry["chapterId"] for entry in gold if entry["task"] == 
         "id": f"extract:{chapter}",
         "kind": "extract",
         "mode": "A",
-        "gold": [adapt(e) for e in entries],
+        "gold": [gold_entry(e) for e in entries],
         "titles": titles,
     }
     result = gm.match_task(task, own_entries_as_proposals(entries))
