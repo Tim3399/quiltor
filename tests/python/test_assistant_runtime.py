@@ -532,6 +532,41 @@ class AssistantRuntimeCompleteTests(unittest.TestCase):
         self.assertEqual(result["contextClassesUsed"], ["manuscript", "canon"])
         self.assertNotIn("messageNoteKey", result)
 
+    def test_the_figures_of_a_world_state_are_sources(self):
+        # F-402s1-1: the state names its figures as keys, not as rows with an id.
+        manuscript = {
+            "chapters": [{"id": "book", "title": "Eins", "body": "Die Glocke klingt.", "note": ""}]
+        }
+        figures = {
+            "nodes": [
+                {"id": "mara", "name": "Mara", "type": "person", "x": 0, "y": 0},
+                {"id": "nima", "name": "Nima", "type": "person", "x": 1, "y": 1},
+            ],
+            "edges": [],
+            "timeline": [{"id": "trial", "title": "Prozess", "time": 0, "position": 0}],
+        }
+        state = {"momentId": "trial", "phase": "after", "entityIds": ["mara"]}
+        tool_step = {
+            "action": "tool_calls",
+            "toolCalls": [{"name": "get_world_state", "arguments": state}],
+        }
+        final = {
+            "action": "final",
+            "final": {"message": "Mara.", "citations": ["mara", "nima"], "proposals": []},
+        }
+        runtime = AssistantRuntime(
+            Path("."),
+            Path("."),
+            FakeInference([tool_step, final]),
+            progress=_Progress(),
+            read_tools=StoryWorldReadTools(),
+            token_cache=BoundedTokenCountCache(),
+        )
+        result = runtime.complete(
+            "Wer hört die Glocke?", manuscript, figures, history=None, world_revision=7
+        )
+        self.assertEqual(result["citations"], ["element:mara"])
+
     def test_invalid_tool_name_fails_closed_without_proposal_fallback(self):
         # T-61 part 4: a tool name outside the catalog breaks the step schema, so the
         # reply now ends as validation_error before the tool loop sees it.

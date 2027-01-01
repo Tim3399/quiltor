@@ -74,10 +74,10 @@ def _read_ids(envelope: Mapping[str, Any]) -> list[str]:
     if name == "find_timeline_events":
         return [f"timeline:{item}" for item in _row_ids(result.get("events"))]
     if name == "get_world_state":
-        relationships = result.get("relationships")
         return [
             f"timeline:{result.get('momentId')}",
-            *(f"relationship:{item}" for item in relationships or ()),
+            *(f"element:{item}" for item in result.get("entities") or ()),
+            *(f"relationship:{item}" for item in result.get("relationships") or ()),
         ]
     return []
 
