@@ -136,7 +136,7 @@ export const assistant = {
   proposalShortenAlias: "Ein Alias: höchstens {limit} Zeichen. Bitte über „Bearbeiten“ kürzen.",
   proposalOnSuggestion: "Bezieht sich auf den Vorschlag „{name}“, der noch nicht übernommen ist.",
   proposalLeftOpen:
-    "Noch offen: {n}. Diese Stellen haben sich seit dem Anzeigen geändert. Prüfe die Karten und übernimm sie erneut.",
+    "Noch offen: {n} {n|Eintrag|Einträge}. Dort steht inzwischen etwas anderes. Prüfe {n|die Karte|die Karten}; was ersetzt werden soll, muss neu angehakt werden.",
   proposalGone: "gelöscht",
   proposalName: "Name",
   proposalLabel: "Bezeichnung",

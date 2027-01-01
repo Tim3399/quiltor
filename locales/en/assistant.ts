@@ -133,7 +133,7 @@ export const assistant = {
   proposalShortenAlias: "One alias: {limit} characters at most. Please shorten it with “Edit”.",
   proposalOnSuggestion: "Refers to the suggestion “{name}”, which is not applied yet.",
   proposalLeftOpen:
-    "Still open: {n}. These places changed after they were shown. Check the cards and apply them again.",
+    "Still open: {n} {n|entry|entries}. Something else is there by now. Check {n|the card|the cards}; tick “Replace” again for what you want replaced.",
   proposalGone: "deleted",
   proposalName: "Name",
   proposalLabel: "Label",
