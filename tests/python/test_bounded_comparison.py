@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import difflib
+import json
 import random
 import re
 import sys
@@ -10,6 +12,7 @@ import threading
 import time
 import tracemalloc
 import unittest
+from types import SimpleNamespace
 from typing import cast
 from unittest.mock import patch
 
@@ -18,7 +21,6 @@ import _isolation  # noqa: F401
 from quiltor.application.history import HistoryComparisonBusy
 from quiltor.application.history.comparison_slots import (
     COMPARISONS_AT_ONCE,
-    WAIT_SECONDS,
     ComparisonSlots,
 )
 from quiltor.application.history.types import DiffFile, DiffInputs, HistoryContext, HistoryDiff
@@ -74,12 +76,14 @@ class ComparisonWork(unittest.TestCase):
         """The answer for one chapter, as the store renders it."""
         return self.compare_all([(old, new)])
 
-    def compare_all(self, texts: list[tuple[str, str]], *, word_diff: bool = True) -> HistoryDiff:
+    def compare_all(
+        self, texts: list[tuple[str, str]], *, word_diff: bool = True, title: str = "A"
+    ) -> HistoryDiff:
         blobs: dict[str, bytes] = {}
         files = []
         for number, (old, new) in enumerate(texts, 1):
             blobs[f"old {number}"], blobs[f"new {number}"] = old.encode(), new.encode()
-            path = f"manuscripts/{number:02} - A.md"
+            path = f"manuscripts/{number:02} - {title}.md"
             files.append(DiffFile(path, f"old {number}", f"new {number}", None))
         with patch.object(SnapshotStore, "_read_blob", lambda _store, _ctx, name: blobs[name]):
             return SnapshotStore.render_diff(
@@ -127,64 +131,96 @@ class ComparisonWork(unittest.TestCase):
             count = sum(len(re.findall(r"\S+|\s+", text)) for text in shown)
             self.assertLessEqual(count, exactly(*texts), seed)
 
-    def test_two_chapters_of_8_mib_stay_below_30_seconds_and_200_mb(self) -> None:
-        half = CHAPTER // 2
-        few = prose(1, CHAPTER // 6)[:CHAPTER]
-        # What is expected: by words or by lines, roughly or exactly, or not compared at all.
-        texts = {
-            "few changes": (few, f"„Lena“ {few[:half]} Mara {few[half:-20]} Karl", "word"),
-            "all rewritten": (few, prose(2, CHAPTER // 6)[:CHAPTER], "word, rough"),
-            "many different words": (*(many_words(seed) for seed in (1, 2)), "word, rough"),
-            "added, one letter a line": ("", "a\n" * 2_900_000, "word"),
-            "removed, one letter a line": ("a\n" * 2_900_000, "", "word"),
-            "added empty lines": ("", "\n" * 5_900_000, "word"),
+    @contextlib.contextmanager
+    def counting(self):
+        """The work of the comparisons in the block: steps that were taken, tokens that were cut."""
+        work = {"steps": 0, "tokens": 0}
+        search, cut = comparison._opcodes, comparison._TOKEN_RE
+
+        def searched(old, new, steps):
+            before = steps.left
+            try:
+                return search(old, new, steps)
+            finally:
+                work["steps"] += before - steps.left
+
+        def tokens(*args):
+            for token in cut.finditer(*args):
+                work["tokens"] += 1
+                yield token
+
+        with (
+            patch.object(comparison, "_opcodes", searched),
+            patch.object(comparison, "_TOKEN_RE", SimpleNamespace(finditer=tokens)),
+        ):
+            yield work
+
+    def test_every_text_stays_below_200_mb_and_within_its_work(self) -> None:
+        few, other = (prose(seed, CHAPTER // 6)[:CHAPTER] for seed in (1, 2))
+        large, half = CHAPTER * 15 // 16, CHAPTER // 2
+        three = [
+            (few[at : at + 6 * CHAPTER // 8], other[at:][: 6 * CHAPTER // 8]) for at in range(3)
+        ]
+        ends = "\n" * 2_900_000
+        # What is expected: by words or by lines, roughly or exactly, or a file not compared at all.
+        texts: dict[str, tuple[list[tuple[str, str]], str]] = {
+            "few changes": ([(few, f"„Lena“ {few[:half]} Mara {few[half:-20]} Karl")], "word"),
+            "rewritten": ([(few[: 6 * CHAPTER // 8], other[: 6 * CHAPTER // 8])], "word, rough"),
+            "many different words": (
+                [(many_words(1)[:large], many_words(2)[:large])],
+                "word, rough",
+            ),
+            "added, one letter a line": ([("", "a\n" * 2_000_000)], "word"),
+            "removed, one letter a line": ([("a\n" * 2_000_000, "")], "word"),
+            "added empty lines": ([("", "\n" * 2_300_000)], "word"),
+            "more empty lines": ([("", "\n" * 5_900_000)], "too large"),
             # One such letter makes Python keep two or four bytes for every letter.
-            "added empty lines, one quote": ("", "„" + "\n" * 5_900_000, "too large"),
-            "added empty lines, one emoji": ("", "😀" + "\n" * 5_900_000, "too large"),
-            "most empty lines with one quote": ("", "„" + "\n" * 2_900_000, "word"),
-            "most empty lines with one emoji": ("", "😀" + "\n" * 1_450_000, "word"),
-            "all rewritten, one quote": (
-                f"„{few[3:]}",
-                f"„{prose(2, CHAPTER // 6)[: CHAPTER - 3]}",
+            "added empty lines, one quote": ([("", "„" + "\n" * 1_150_000)], "word"),
+            "added empty lines, one emoji": ([("", "😀" + "\n" * 580_000)], "word"),
+            "more empty lines, one emoji": ([("", "😀" + "\n" * 5_900_000)], "too large"),
+            "rewritten, one quote": (
+                [(f"„{few[:3_900_000]}", f"„{other[:3_900_000]}")],
                 "word, rough",
             ),
-            "all rewritten, one emoji": (
-                f"😀{few[: half + 300_000]}",
-                f"😀{prose(2, CHAPTER // 6)[: half + 300_000]}",
+            "rewritten, one emoji": (
+                [(f"😀{few[:1_900_000]}", f"😀{other[:1_900_000]}")],
                 "word, rough",
             ),
-            "many words, an emoji in each": (
-                *(many_lines(seed)[: half + 300_000].replace(" ", "😀") for seed in "ab"),
-                "word, rough",
-            ),
-            "empty lines": ("\n" * CHAPTER, "\n" * half + "a" + "\n" * half, "word"),
-            "many different lines": (*(many_lines(seed) for seed in "ab"), "line, rough"),
-            "one letter a word": ("a b " * (half // 2), "b a c " * (CHAPTER // 6), "line"),
-            "empty lines, changed at both ends": (
-                "a" + "\n" * CHAPTER,
-                "\n" * half + "a" + "\n" * half + "b",
+            "too long, one emoji": (
+                [(f"😀{few[:4_500_000]}", f"😀{other[:4_500_000]}")],
                 "too large",
             ),
-            "one letter a line": ("a\n" * half, "b\na\n" * (half // 2), "too large"),
-            "short lines": (*(numbers(seed, 2_000_000) for seed in (1, 2)), "too large"),
-            "one emoji": (
-                f"😀{few[4:]}",
-                f"😀{prose(2, CHAPTER // 6)[: CHAPTER - 4]}",
-                "too large",
+            "empty lines": ([("\n" * CHAPTER, "\n" * half + "a" + "\n" * half)], "word"),
+            "many different lines": (
+                [(many_lines("a")[:large], many_lines("b")[:large])],
+                "line, rough",
             ),
+            "one letter a word": ([("a b " * (large // 4), "b a c " * (large // 6))], "line"),
+            "one letter a line": ([("a\n" * half, "b\na\n" * (half // 2))], "too large"),
+            # The answer is one text, so a wide letter in one file or title widens all of it.
+            "three rewritten": (three, "too large"),
+            "three rewritten, titles with an emoji": (three, "too large"),
+            "three rewritten, an emoji in a small file": ([*three, ("a", "😀")], "too large"),
+            "two with empty lines": ([("", ends)] * 2, "too large"),
+            "two with empty lines, titles with an emoji": ([("", ends)] * 2, "too large"),
+            "more empty lines, title with an emoji": ([("", "\n" * 5_900_000)], "too large"),
         }
-        for name, (old, new, expected) in texts.items():
+        for name, (files, expected) in texts.items():
+            title = "😀" if "title" in name else "A"
             with self.subTest(name):
-                size = max(map(sys.getsizeof, (old, new)))
-                self.assertGreater(size, 0.65 * CHAPTER)
                 started = time.monotonic()
-                answer = self.compare(old, new)
+                with self.counting() as work:
+                    answer = self.compare_all(files, title=title)
                 took = time.monotonic() - started
                 kind = answer["mode"] + (", rough" if answer["rough"] else "")
-                if answer["diff"].endswith(" are too large to compare"):
+                if " are too large to compare" in answer["diff"]:
                     kind = "too large"
                 self.assertEqual(expected, kind)
-                self.assertLess(took, WAIT_SECONDS)
+                self.assertLessEqual(sys.getsizeof(answer["diff"]), comparison.ANSWER_BYTES + 100)
+                # The same on every machine, unlike a time: 0.3 µs a step, 0.5 µs a token.
+                most = comparison.WORD_STEPS + comparison.LINE_STEPS
+                self.assertLessEqual(work["steps"], most)
+                self.assertLessEqual(work["tokens"], 2 * comparison.TOKENS + 1)
                 del answer
                 # A traced search is some ten times slower. It is cut short here, and what it
                 # would keep at most, four bytes a step, is added.
@@ -195,11 +231,82 @@ class ComparisonWork(unittest.TestCase):
                 ):
                     tracemalloc.start()
                     self.addCleanup(tracemalloc.stop)
-                    self.compare(old, new)
+                    answer = self.compare_all(files, title=title)
                     peak = kept + tracemalloc.get_traced_memory()[1]
+                    tracemalloc.reset_peak()
+                    json.dumps(answer, ensure_ascii=False).encode()
+                    sending = tracemalloc.get_traced_memory()[1]
                     tracemalloc.stop()
-                print(f"{name}: {took:.1f} s, {peak / 1e6:.0f} MB")
-                self.assertLess(peak, 200e6)
+                print(f"{name}: {took:.1f} s, {peak / 1e6:.0f} MB, JSON {sending / 1e6:.0f} MB")
+                self.assertLess(max(peak, sending), 200e6)
+
+    def test_the_place_in_the_list_makes_no_chapter_rougher(self) -> None:
+        """Its second paragraph needs more steps than an equal share of what a second search has."""
+
+        def paragraph(number: int, words: int, changed: int) -> tuple[str, str]:
+            old = [f"p{number}w{at}" for at in range(words)]
+            new = [
+                f"neu{number}x{at}" if at < 2 * changed and at % 2 else w
+                for at, w in enumerate(old)
+            ]
+            return " ".join(old), " ".join(new)
+
+        parts = [paragraph(0, 900, 400), paragraph(1, 600, 260)]
+        parts += [paragraph(number, 100, 32) for number in range(2, 60)]
+        old, new = ("\n\n".join(part[side] for part in parts) for side in (0, 1))
+        light = "Lena ging nach Hause.", "Mara ging nach Hause."
+        marks = {}
+        for before, after in ((0, 0), (2, 0), (11, 0), (0, 2)):
+            with self.subTest(before=before, after=after):
+                diff = self.compare_all([light] * before + [(old, new)] + [light] * after)["diff"]
+                shown = diff.split("diff --git ")[before + 1]
+                self.assertIn("{+neu1x1+}", shown)
+                marks[before, after] = len(self.marks(shown))
+        self.assertEqual(marks[0, 0], marks[2, 0])
+        self.assertEqual(marks[0, 0], marks[11, 0])
+
+    def test_a_second_search_has_more_steps_and_makes_nothing_rougher(self) -> None:
+        pick = random.Random(11)
+        kinds = ((WordComparison, "WORD_STEPS"), (LineComparison, "LINE_STEPS"))
+        again = finer = 0
+        for kind, limit in kinds:
+            real = kind._compared
+            had: dict[str, int] = {}
+
+            def compared(self, path, old, new, second, real=real, had=had):
+                share = self._steps.share(self._files).left
+                assert second == (path in had), path
+                assert share > had.get(path, -1), path
+                had[path] = share
+                return real(self, path, old, new, second)
+
+            for _ in range(200):
+                texts = {}
+                for number in range(pick.randrange(1, 6)):
+                    old = pick.choices("abcdef", k=pick.randrange(4, 60))
+                    new = [w if pick.random() < 0.6 else pick.choice("xyz") for w in old]
+                    blanks = pick.choices(" \n", (3, 1), k=60)
+                    texts[str(number)] = tuple(
+                        "".join(w + blank for w, blank in zip(words, blanks, strict=False))
+                        for words in (old, new)
+                    )
+                had.clear()
+                with (
+                    patch.object(comparison, limit, pick.randrange(20, 4000)),
+                    patch.object(kind, "_compared", compared),
+                ):
+                    compare = kind(list(texts))
+                    for path, pair in texts.items():
+                        compare(path, *pair)
+                    rough = {path: changed for path, (_, changed) in compare._given_up.items()}
+                    for path in compare.again():
+                        again += 1
+                        better = compare(path, *texts[path])
+                        left = compare._given_up.get(path, (0, 0))[1]
+                        self.assertEqual(bool(better), left < rough[path])
+                        finer += bool(better)
+        self.assertGreater(finer, 20)
+        self.assertGreater(again, finer, "no second search was as rough as the first")
 
     def test_ordinary_chapters_with_a_few_changes_are_all_compared_by_words(self) -> None:
         texts = []
@@ -260,59 +367,56 @@ class ComparisonWork(unittest.TestCase):
     def test_all_files_together_take_the_steps_of_one_comparison(self) -> None:
         lines = [prose(seed, 300).replace(" ", "\n") for seed in range(12)]
         texts = list(zip(lines[:6], lines[6:], strict=True))
-        real = comparison._opcodes
         for word_diff, limit in ((True, "WORD_STEPS"), (False, "LINE_STEPS")):
-            taken = 0
-
-            def counted(old, new, steps):
-                nonlocal taken
-                before = steps.left
-                try:
-                    return real(old, new, steps)
-                finally:
-                    taken += before - steps.left
-
             with (
                 self.subTest(limit),
                 patch.object(comparison, limit, 3000),
-                patch.object(comparison, "_opcodes", counted),
+                self.counting() as work,
             ):
                 self.assertTrue(self.compare_all(texts, word_diff=word_diff)["rough"])
-                self.assertGreater(taken, 1000)
-                self.assertLessEqual(taken, 3000)
+                self.assertGreater(work["steps"], 1000)
+                self.assertLessEqual(work["steps"], 3000)
 
     def test_a_text_with_too_many_words_is_not_cut_to_its_end(self) -> None:
-        cut = 0
-
-        class Counting:
-            @staticmethod
-            def finditer(*args):
-                nonlocal cut
-                for token in re.compile(r"\S+|\n|[^\S\n]+").finditer(*args):
-                    cut += 1
-                    yield token
-
         with (
             patch.object(comparison, "TOKENS", 10),
-            patch.object(comparison, "_TOKEN_RE", Counting),
+            self.counting() as work,
             self.assertRaises(TooMuchWork),
         ):
             WordComparison()("x", "", "a " * 1000)
-        self.assertEqual(11, cut)
+        self.assertEqual(11, work["tokens"])
 
     def test_the_answer_has_a_limit_in_bytes(self) -> None:
+        path = "manuscripts/01 - A.md"
+        head = comparison._head_letters(path)
         for letter, width in (("a", 1), ("ü", 1), ("„", 2), ("😀", 4)):
             new = f"{letter}\n\n\n"
-            size = len(WordComparison()("x", "", new)) * width
             with self.subTest(letter):
-                with patch.object(comparison, "ANSWER_BYTES", size):
+                size = len(WordComparison()("x", "", new)) + head
+                with patch.object(comparison, "ANSWER_BYTES", size * width):
                     self.assertEqual("word", self.compare("", new)["mode"])
-                    # The files share it, and the widest letter counts for all of them.
-                    self.assertEqual("line", self.compare_all([("", new), ("", "a")])["mode"])
-                with patch.object(comparison, "ANSWER_BYTES", size - 1):
+                with patch.object(comparison, "ANSWER_BYTES", size * width - 1):
                     self.assertEqual("line", self.compare("", new)["mode"])
+                # The files share it, and the widest letter counts for all of them, by lines too.
+                files = [("", "a" * 500), ("", letter), ("", "b")]
+                lines = sum(len(LineComparison()(path, *file)) + head for file in files)
+                with patch.object(comparison, "ANSWER_BYTES", lines * width):
+                    diff = self.compare_all(files, word_diff=False)["diff"]
+                    self.assertNotIn("too large", diff)
+                with patch.object(comparison, "ANSWER_BYTES", lines * width - 1):
+                    diff = self.compare_all(files, word_diff=False)["diff"]
+                    self.assertEqual(1, diff.count("too large to compare"))
+                    self.assertIn("/manuscripts/03 - A.md are too large", diff)
+        # A title counts like a text.
+        size = len(WordComparison()("x", "", "abc")) + head
+        for title, width in (("A", 1), ("„", 2), ("😀", 4)):
+            with self.subTest(title=title):
+                with patch.object(comparison, "ANSWER_BYTES", size * width):
+                    self.assertEqual("word", self.compare_all([("", "abc")], title=title)["mode"])
+                with patch.object(comparison, "ANSWER_BYTES", size * width - 1):
+                    self.assertEqual("line", self.compare_all([("", "abc")], title=title)["mode"])
         for old, new in (("a\nb\nc", "a\nB\nc\nd"), ("a\nb\nc\nd\ne", "a\nB\nc\nd\nE")):
-            size = len(WordComparison()("x", old, new))
+            size = len(WordComparison()("x", old, new)) + head
             with patch.object(comparison, "ANSWER_BYTES", size):
                 self.assertEqual("word", self.compare(old, new)["mode"])
             with patch.object(comparison, "ANSWER_BYTES", size - 1):

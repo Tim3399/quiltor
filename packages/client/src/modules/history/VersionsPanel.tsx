@@ -81,7 +81,7 @@ export function VersionsPanel({
     setNotice(null);
     try {
       await flush();
-      const saved = await quiltorClient.application.backup.saveSnapshot(note.trim(), false);
+      const saved = await quiltorClient.application.backup.saveSnapshot(note.trim());
       const latest = await loadLog();
       // Without changes the server records nothing. Only its answer can say so: the history
       // head may have moved anyway, by another tab or another author (T-167).

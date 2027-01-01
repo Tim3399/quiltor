@@ -55,7 +55,9 @@ class GrammarLimiter:
     """Concurrent and per-minute limits per account; `acquire` returns a slot or a retry delay.
 
     The concurrent limit counts calls running inside LanguageTool, whichever session sent
-    them. Per account, session and tab only the newest check's result counts: a newer check marks
+    them. A style run is one call here and sends two requests at once (STYLE_REQUESTS_AT_ONCE),
+    so a limit of two can put four on a shared LanguageTool; that is meant (F-199s2-3).
+    Per account, session and tab only the newest check's result counts: a newer check marks
     the older one `superseded`, but the older one keeps its place until its call has returned,
     because the server cannot interrupt a thread inside LanguageTool (F-268-24). When the
     limit is full, a newer check of the same session is refused at once like any other.

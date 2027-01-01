@@ -360,7 +360,7 @@ spend limits at the provider bound the overspend. Where you can, keep the curren
 | `QUILTOR_MAX_PDF_RENDERS`             | Book PDFs rendered at once, one per account; default `1` (from 3.27)                                                    |
 | `QUILTOR_MIN_FREE_BYTES`              | Free disk below which nothing new is taken, no map or kept version either (saving goes on); default 512 MiB (from 3.27) |
 | `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT` | Storage of all worlds of one account in bytes; default 2 GiB                                                            |
-| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Grammar checks per account at once; default `2`                                                                         |
+| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Grammar checks per account at once; default `2`. A style run counts as one check and sends two requests at once         |
 | `QUILTOR_GRAMMAR_MAX_PER_MINUTE`      | Grammar checks per account and minute; default `30`                                                                     |
 | `QUILTOR_MAX_HANDLER_THREADS`         | Request threads of the web server; default `128`                                                                        |
 | `QUILTOR_ASSISTANT_CLIENT_JOBS`       | Assistant jobs with the in-browser AI at once; default `8`, at most `16` makes sense                                    |
@@ -378,7 +378,9 @@ spend limits at the provider bound the overspend. Where you can, keep the curren
   `QUILTOR_TRUSTED_PROXIES` set; without it one client can take all 8. Of large request bodies
   (over 256 KiB), the bytes that have arrived may take 80 MiB per account and 128 MiB in all, and
   the JSON bodies of one account that are in work at once no more than 16 MiB. What goes beyond
-  that gets `503` with `Retry-After`, and the connection is closed.
+  that gets `503` with `Retry-After`, and the connection is closed. Comparisons of versions that
+  are made and not yet read may take 40 MiB per account and 80 MiB in all; a further one gets
+  `503`.
 - **What belongs to the proxy in front:** one client without an account can hold the whole share
   for requests without one and so take the page away from other readers who are not signed in.
   Limits per client address on connections and requests belong in the proxy.

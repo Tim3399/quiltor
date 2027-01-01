@@ -212,6 +212,24 @@ describe("document HTTP v1 boundary", () => {
     });
   });
 
+  it("takes a standard-page preview only under its own file name", async () => {
+    const preview = { ...docxPreview, preset: "normseite", fileName: "Quiltor-Normseite.docx" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ ok: true, preview }))
+      .mockResolvedValueOnce(
+        response({ ok: true, preview: { ...preview, fileName: docxPreview.fileName } }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(application.documents.previewManuscriptDocx("normseite")).resolves.toMatchObject({
+      preview: { fileName: "Quiltor-Normseite.docx" },
+    });
+    await expect(application.documents.previewManuscriptDocx("normseite")).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+  });
+
   it("keeps a cancelled native file picker neutral", async () => {
     const save = vi.fn().mockResolvedValue({ status: "cancelled" });
     application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
