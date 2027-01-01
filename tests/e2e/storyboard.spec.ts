@@ -342,12 +342,15 @@ test("no key deletes or undoes on the storyboard behind a modal dialog (T-462)",
   // dialog is disabled; the keys then land on the body, outside the dialog.
   await page.keyboard.press("ControlOrMeta+k");
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toBeVisible();
+  // The palette itself: while it loads, a dialog nobody sees holds its place, and that one
+  // takes a lost focus for a click elsewhere and closes.
+  await expect(dialog.getByRole("combobox")).toBeFocused();
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   // One key at a time: an undo after a delete would hide the delete.
   for (const key of ["Delete", "Backspace", "ControlOrMeta+z"]) {
     await page.keyboard.press(key);
     await page.waitForTimeout(1500);
+    await expect(dialog, `after ${key}`).toBeVisible();
     await expect(note, `after ${key}`).toBeVisible();
     const stored = await loadedStoryboard(page, world.id);
     expect(
