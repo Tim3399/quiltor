@@ -50,7 +50,7 @@ export function ServerAiNotice({
         </div>
       ) : (
         <Alert
-          className="assistant-offline"
+          className="assistant-consent-alert"
           tone="info"
           role="note"
           icon={<ShieldCheck />}
@@ -72,7 +72,7 @@ export function ServerAiNotice({
         </Alert>
       )}
       {error && (
-        <Alert className="assistant-offline" tone="danger">
+        <Alert className="assistant-consent-alert" tone="danger">
           <p>{error}</p>
         </Alert>
       )}

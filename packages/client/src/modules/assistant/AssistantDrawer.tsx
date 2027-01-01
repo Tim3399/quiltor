@@ -116,7 +116,10 @@ export function AssistantDrawer({
   });
 
   // Only a hosted server asks for an agreement, and only an account that may use its AI (T-713).
-  const consent = useServerAiConsent(open && serverAi && instance?.multiUser === true, sending);
+  const consent = useServerAiConsent(
+    open && serverAi && instance?.assistantInstall === false,
+    sending,
+  );
   // The one reading of what the assistant can do; the veil, the locks, the texts and the focus
   // follow it (D-824).
   const state = assistantState({

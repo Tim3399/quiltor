@@ -10,6 +10,9 @@ The assistant can have an answer computed in two ways:
   for the server AI; only the computing happens in the browser. It needs neither the premium
   role nor a model on the server.
 
+Where the server AI is an outside provider (Claude by Anthropic), every account agrees before
+its first use: [Which data the server AI sends to Anthropic](data-handling-server-ai.md).
+
 Which engines can be chosen depends on the setup and on what the account may use:
 
 | Setup                                 | Engines                                                                     |
