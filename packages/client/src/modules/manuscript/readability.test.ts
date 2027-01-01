@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { countParagraph, createReadability, rate } from "./readability";
-
-const read = (text: string) => createReadability().paragraphs([text])[0];
+import {
+  countParagraph,
+  createChapterReadability,
+  rate,
+  readParagraph as read,
+} from "./readability";
 
 describe("readability by Flesch-Amstad", () => {
   it("matches the value worked out by hand", () => {
@@ -75,9 +78,8 @@ describe("readability by Flesch-Amstad", () => {
 
   it("takes the chapter as a whole, short paragraphs included", () => {
     // Twice 5 words, 1 sentence, 5 syllables: 180 − 5 − 58.5 = 116.5, shown as 100.
-    const reader = createReadability();
-    expect(reader.paragraphs(["Er ging und kam."])).toEqual([undefined]);
-    expect(reader.chapter("Er ging und sie kam.\n\nEr ging und sie kam.")).toEqual({
+    expect(read("Er ging und sie kam.")).toBeUndefined();
+    expect(createChapterReadability()("Er ging und sie kam.\n\nEr ging und sie kam.")).toEqual({
       value: 100,
       step: "easy",
     });
@@ -85,22 +87,22 @@ describe("readability by Flesch-Amstad", () => {
 
   it("counts only the paragraph that changed, in a chapter of 5,000 words", () => {
     const count = vi.fn(countParagraph);
-    const reader = createReadability(count);
+    const reader = createChapterReadability(count);
     const paragraphs = Array.from(
       { length: 100 },
       (_, at) => `${"Das Wort steht hier. ".repeat(12)}Nummer ${at}.`,
     );
     expect(countParagraph(paragraphs.join("\n")).words).toBe(5000);
-    reader.paragraphs(paragraphs);
+    reader(paragraphs.join("\n"));
     expect(count).toHaveBeenCalledTimes(100);
     count.mockClear();
     const changed = [...paragraphs];
     changed[41] += " N";
-    reader.paragraphs(changed);
+    reader(changed.join("\n"));
     expect(count.mock.calls).toEqual([[changed[41]]]);
     // What an earlier key press held is gone: going back counts it again.
     count.mockClear();
-    reader.paragraphs(paragraphs);
+    reader(paragraphs.join("\n"));
     expect(count.mock.calls).toEqual([[paragraphs[41]]]);
   });
 });

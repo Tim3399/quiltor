@@ -275,66 +275,110 @@ const steps = [
   "Sie ging.",
 ].join("\n");
 
-const barLooks = (page: Page) =>
-  chapterText(page)
-    .locator(".readability-bar")
-    .evaluateAll((bars) =>
-      bars.map((bar) => {
-        const { borderInlineStartStyle, borderInlineStartColor } = getComputedStyle(bar);
-        // Into the middle: on a small screen a later paragraph lies below the status bar.
-        bar.scrollIntoView({ block: "center" });
-        const box = bar.getBoundingClientRect();
-        return {
-          label: bar.getAttribute("title"),
-          form: borderInlineStartStyle,
-          colour: borderInlineStartColor,
-          // Painted: the page shows the bar itself at its middle. A box that an ancestor
-          // clips away has a place too, but nothing is hit there.
-          seen:
-            box.height > 0 &&
-            document.elementFromPoint(box.left + 1, box.top + box.height / 2) === bar,
-        };
-      }),
-    );
+const barred = (page: Page) => chapterText(page).locator(".has-readability");
+
+/** The bars as the page paints them, and the lines of the legend. */
+const looks = (page: Page) =>
+  page.evaluate(() => {
+    const form = (element: Element, pseudo?: string) => {
+      const look = getComputedStyle(element, pseudo);
+      return [
+        look.borderInlineStartStyle,
+        look.borderInlineStartWidth,
+        look.borderInlineStartColor,
+      ];
+    };
+    const bars = [...document.querySelectorAll(".has-readability")].map((line) => {
+      line.scrollIntoView({ block: "center" });
+      const box = line.getBoundingClientRect();
+      const at = Number.parseFloat(getComputedStyle(line, "::before").insetInlineStart);
+      const hit = document.elementFromPoint(box.left + at + 1, box.top + box.height / 2);
+      return {
+        said: line.getAttribute("aria-description"),
+        form: form(line, "::before"),
+        // The page shows the bar itself: beside its text nothing else belongs to the line. A bar
+        // that an ancestor clips away has a place too, but nothing is hit there.
+        seen: at < 0 && hit === line,
+      };
+    });
+    const legend = [...document.querySelectorAll(".style-readability .readability-form")];
+    return { bars, legend: legend.map((line) => form(line)) };
+  });
 
 for (const colorScheme of ["light", "dark"] as const)
   for (const forcedColors of ["none", "active"] as const)
-    test(`the three steps of readability differ in form, ${colorScheme}, forced colours ${forcedColors}`, async ({
+    test(`the readability bars are seen on every size, ${colorScheme}, forced colours ${forcedColors}`, async ({
       page,
     }, testInfo) => {
-      test.skip(testInfo.project.name !== "wide", "The narrow screen has a test of its own.");
       await page.emulateMedia({ colorScheme, forcedColors });
+      await page.setViewportSize({ width: 1440, height: 900 });
       await world(page, steps);
-      await expect(chapterText(page).locator(".readability-bar")).toHaveCount(0);
+      await expect(barred(page)).toHaveCount(0);
       await openStyle(page);
-      await expect(chapterText(page).locator(".readability-bar")).toHaveCount(3);
-      const looks = await barLooks(page);
-      expect(looks.map(({ label, form }) => [label, form])).toEqual([
-        ["Lesbarkeit: leicht zu lesen", "solid"],
-        ["Lesbarkeit: etwas anspruchsvoller", "dashed"],
-        ["Lesbarkeit: schwer zu lesen", "double"],
-      ]);
-      expect(looks.every(({ seen }) => seen)).toBe(true);
-      expect(looks.map(({ colour }) => colour)).not.toContain("rgba(0, 0, 0, 0)");
-      for (const bar of await chapterText(page).locator(".readability-bar").all())
-        await bar.scrollIntoViewIfNeeded();
-      await testInfo.attach("bars", {
-        body: await page.screenshot(),
-        contentType: "image/png",
-      });
+      for (const width of [1440, 900, 390, 320]) {
+        await page.setViewportSize({ width, height: width < 720 ? 844 : 900 });
+        // Of two open panels the middle size keeps one, the chapters.
+        if (width === 900) await page.getByRole("button", { name: "Details", exact: true }).click();
+        // The sheet of a small screen lies over the text; closed, "Stil" is still what was chosen.
+        if (width === 390) await page.keyboard.press("Escape");
+        await expect(barred(page)).toHaveCount(3);
+        await expect(async () => {
+          const { bars, legend } = await looks(page);
+          expect(
+            bars.map(({ said, seen }) => [said, seen]),
+            `${width} px`,
+          ).toEqual([
+            ["Lesbarkeit: leicht zu lesen", true],
+            ["Lesbarkeit: mittelschwer zu lesen", true],
+            ["Lesbarkeit: schwer zu lesen", true],
+          ]);
+          const forms = bars.map(({ form }) => form);
+          expect(forms.map(([style]) => style)).toEqual(["solid", "dotted", "double"]);
+          expect(forms.map(([, , colour]) => colour)).not.toContain("rgba(0, 0, 0, 0)");
+          // Dots fit into the height of the legend; a dash filled it and looked solid.
+          if (width >= 900) expect(legend).toEqual(forms);
+        }).toPass({ timeout: 5_000 });
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
+        ).toBeLessThanOrEqual(0);
+        await testInfo.attach(`bars-${colorScheme}-${forcedColors}-${width}`, {
+          body: await page.screenshot(),
+          contentType: "image/png",
+        });
+      }
     });
 
-test("the readability bars stay on a screen 320 px wide", async ({ page }, testInfo) => {
-  test.skip(testInfo.project.name !== "wide", "The width is set here.");
+test("the keys cross a paragraph's border with the readability bars as without them", async ({
+  page,
+}) => {
   await world(page, steps);
+  const lines = chapterText(page).locator(".cm-line");
+  /** Presses `key` at the first border, types a letter to show where the caret is, and undoes it. */
+  const typed = async (place: "before" | "after", key: string) => {
+    await lines.first().click();
+    await page.keyboard.press("End");
+    if (place === "after")
+      for (const step of ["ArrowDown", "Home"]) await page.keyboard.press(step);
+    await page.keyboard.press(key);
+    await page.keyboard.type("x");
+    const text = await lines.allTextContents();
+    await expect(async () => {
+      await page.keyboard.press("ControlOrMeta+z");
+      expect(await lines.allTextContents()).toEqual(steps.split("\n"));
+    }).toPass({ timeout: 5_000 });
+    return text;
+  };
+  const all = async () => [
+    await typed("after", "Backspace"),
+    await typed("before", "Delete"),
+    await typed("after", "ArrowLeft"),
+    await typed("before", "ArrowRight"),
+  ];
+  const [first, second, ...rest] = steps.split("\n");
+  const joined = [`${first}x${second}`, ...rest];
+  const expected = [joined, joined, [`${first}x`, second, ...rest], [first, `x${second}`, ...rest]];
+  expect(await all()).toEqual(expected);
   await openStyle(page);
-  await page.setViewportSize({ width: 320, height: 640 });
-  // The sheet lies over the text; closed, the style tab is still the one that was chosen.
-  await page.keyboard.press("Escape");
-  await expect(chapterText(page).locator(".readability-bar")).toHaveCount(3);
-  expect((await barLooks(page)).every(({ seen }) => seen)).toBe(true);
-  await testInfo.attach("bars", { body: await page.screenshot(), contentType: "image/png" });
-  expect(
-    await page.evaluate(() => document.documentElement.scrollWidth - innerWidth),
-  ).toBeLessThanOrEqual(0);
+  await expect(chapterText(page).locator(".has-readability")).toHaveCount(3);
+  expect(await all()).toEqual(expected);
 });
