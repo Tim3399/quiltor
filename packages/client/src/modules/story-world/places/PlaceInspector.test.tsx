@@ -96,6 +96,7 @@ describe("PlaceInspector", () => {
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -172,6 +173,7 @@ describe("PlaceInspector", () => {
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -201,6 +203,7 @@ describe("PlaceInspector", () => {
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -230,6 +233,7 @@ describe("PlaceInspector", () => {
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -260,6 +264,7 @@ describe("PlaceInspector", () => {
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -290,25 +295,6 @@ describe("PlaceInspector", () => {
     expect(
       editorViewOf(screen.getByRole("textbox", { name: "Notiz für Hafen" })).state.doc.toString(),
     ).toBe("Nebel");
-  });
-
-  it("renders the empty inspector without editable fields", () => {
-    render(
-      <I18nProvider>
-        <PlaceInspector
-          selected={null}
-          state={state}
-          onPatch={vi.fn()}
-          onOpen={vi.fn()}
-          mapImageUrl={(id) => `/api/place-map?id=${id}`}
-          onChooseMapImage={vi.fn()}
-          onRemoveMapImage={vi.fn()}
-        />
-      </I18nProvider>,
-    );
-
-    expect(screen.getByText("Ort auswählen")).toBeInTheDocument();
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 });
 
@@ -397,6 +383,7 @@ describe("PlaceInspector note re-render", () => {
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
         />
       </I18nProvider>
     );

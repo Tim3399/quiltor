@@ -105,7 +105,8 @@ export function TimelineWorkspace({
   // Choosing a moment and opening its panel are two things: on a narrow surface the panel is a
   // drawer over the work and starts shut; wide, it stands beside it from the start.
   const detailCompact = useDetailCompact();
-  const [panelOpen, setPanelOpen] = useState(() => !detailCompact && timeline.length > 0);
+  const [panelChoice, setPanelOpen] = useState<boolean | null>(null);
+  const panelOpen = panelChoice ?? !detailCompact;
   const [focusNameId, setFocusNameId] = useState<string | null>(null);
   const [deleteMoment, setDeleteMoment] = useState<TimelineMoment | null>(null);
   const [rangeConflict, setRangeConflict] = useState<TimelineChapterReference | null>(null);

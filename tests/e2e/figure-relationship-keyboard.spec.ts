@@ -80,7 +80,7 @@ for (const zoom of [0.5, 1]) {
     await tabTo(page, entry, "the entry of the relationship");
     await expect(page.getByRole("tooltip").filter({ hasText: OPENS })).toBeVisible();
 
-    const boardPanel = page.locator(".figure-inspector .graph-edge-inspector");
+    const boardPanel = page.locator(".graph-edge-inspector--embedded");
     for (const key of ["Enter", "Space"]) {
       await expect(boardPanel, `before ${key}`).toHaveCount(0);
       await page.keyboard.press(key);
@@ -116,7 +116,7 @@ test("Where the figure's panel lies over the canvas the relationship fills it an
   await tabTo(page, entry, "the entry of the relationship");
   await page.keyboard.press("Enter");
 
-  const boardPanel = page.locator(".figure-inspector .graph-edge-inspector");
+  const boardPanel = page.locator(".graph-edge-inspector--embedded");
   await expect(boardPanel).toBeFocused();
   await expect(page.locator(".figure-inspector-content")).toBeHidden();
   await page.keyboard.press("Escape");

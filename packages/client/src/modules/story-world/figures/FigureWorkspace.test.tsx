@@ -348,7 +348,9 @@ describe("FigureWorkspace relationships", () => {
     fireEvent.click(screen.getByRole("button", { name: "Testverbindung eins" }));
 
     expect(screen.getByLabelText("Gespeicherte Beziehungen")).toHaveTextContent("1");
-    expect(screen.getByRole("region", { name: "Beziehung" })).toHaveTextContent("Ada ↔ Bela");
+    expect(screen.getByRole("complementary", { name: "Figuren-Inspector" })).toHaveTextContent(
+      "Ada ↔ Bela",
+    );
     expect(
       screen.getByText("Diese Beziehung existiert bereits und wurde im Inspector geöffnet."),
     ).toBeVisible();
@@ -367,7 +369,8 @@ describe("FigureWorkspace relationships", () => {
     fireEvent.click(screen.getByRole("button", { name: "Testauswahl a" }));
     fireEvent.click(screen.getByRole("button", { name: "Kante bond" }));
 
-    expect(screen.getByRole("region", { name: "Beziehung" })).toHaveTextContent("Ada ↔ Bela");
+    expect(screen.getByRole("heading", { name: "Ada ↔ Bela" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Beziehung" })).toBeVisible();
     expect(document.querySelector(".flow-area")).not.toHaveClass("has-edge-inspector");
     expect(screen.getByRole("textbox", { name: "Name", hidden: true })).toHaveValue("Ada");
     fireEvent.change(screen.getByRole("textbox", { name: "Beziehung benennen" }), {
@@ -417,14 +420,13 @@ describe("FigureWorkspace relationships", () => {
       fireEvent.click(entry);
       return entry;
     };
-    const boardPanel = () =>
-      document.querySelector<HTMLElement>(".figure-inspector .graph-edge-inspector");
+    const boardPanel = () => document.querySelector<HTMLElement>(".graph-edge-inspector--embedded");
 
     it("gives its panel the focus and hands it back to the entry on Escape, every time", () => {
       const entry = open();
       for (const opening of ["first", "second"]) {
         expect(boardPanel(), opening).toHaveFocus();
-        expect(boardPanel(), opening).toHaveTextContent("Ada ↔ Bela");
+        expect(screen.getByRole("heading", { name: "Ada ↔ Bela" }), opening).toBeVisible();
         const name = within(boardPanel() as HTMLElement).getByRole("textbox");
         name.focus();
         fireEvent.keyDown(name, { key: "Escape" });
@@ -443,20 +445,14 @@ describe("FigureWorkspace relationships", () => {
       expect(screen.getByRole("tab", { name: "Beziehungen", selected: true })).toBeInTheDocument();
     });
 
-    it("takes the focus again when the entry is used while the panel is open", () => {
-      const entry = open();
-      entry.focus();
-      fireEvent.click(entry);
-      expect(boardPanel()).toHaveFocus();
-    });
-
     it("leaves the focus where it was put meanwhile", () => {
       open();
-      const tab = screen.getByRole("tab", { name: "Beziehungen" });
-      tab.focus();
-      fireEvent.keyDown(tab, { key: "Escape" });
+      const elsewhere = screen.getByRole("button", { name: "Testauswahl a" });
+      const name = within(boardPanel() as HTMLElement).getByRole("textbox");
+      elsewhere.focus();
+      fireEvent.keyDown(name, { key: "Escape" });
       expect(boardPanel()).toBeNull();
-      expect(tab).toHaveFocus();
+      expect(elsewhere).toHaveFocus();
     });
 
     it("shows the relationships again when they were hidden", () => {

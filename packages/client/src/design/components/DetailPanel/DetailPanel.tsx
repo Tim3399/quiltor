@@ -157,7 +157,7 @@ export function DetailPanelTabs({
 }: DetailPanelTabsProps) {
   return (
     <Tabs className="detail-panel__tabs" value={value} onValueChange={onValueChange}>
-      <TabList label={label} className="detail-panel__tablist">
+      <TabList label={label} className="detail-panel__tablist" distribution="content">
         {tabs.map((tab) => (
           <Tab key={tab.value} value={tab.value}>
             {tab.label}
