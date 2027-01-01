@@ -25,6 +25,7 @@ import _isolation  # noqa: F401
 
 from quiltor.application.story_world import StoryWorldReadTools
 from quiltor.bootstrap import build_web_application
+from quiltor.bootstrap.application import AssistantServices
 from quiltor.hosts.cli import usage_probe
 from quiltor.infrastructure.inference import anthropic_engine
 from quiltor.infrastructure.inference.anthropic_engine import AnthropicInferenceEngine
@@ -495,7 +496,8 @@ class AssistantThroughTheAdapterTests(_Claude):
             history=None,
             world_revision=7,
         )
-        self.assertEqual(result["message"], "Fertig.")
+        # The runtime adds its own note about missing evidence to the answer.
+        self.assertTrue(result["message"].startswith("Fertig."), result["message"])
         first, second = (body for _, _, body in self.api.requests)
         self.assertIn("Die Glocke klingt", second["messages"][-1]["content"])
         # The tool instructions are part of the cached front, which the rounds share.
@@ -529,6 +531,8 @@ class KeyStaysSecretTests(_UsageServer):
             token_cache=BoundedTokenCountCache(),
         )
         super().setUp()
+        # The status route asks the same runtime, not the base class's stand-in.
+        self.application.assistant_services = AssistantServices(self.assistant, self.runner)
 
     def write_limits(self, **changes: Any) -> None:
         document = limits_document({"gpt-x": PRICE}, **changes)
