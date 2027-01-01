@@ -43,6 +43,8 @@ async function endSession(): Promise<IdentityLogoutResult> {
 }
 
 function leave(result: IdentityLogoutResult): void {
+  // Whoever signs in next in this tab must not find her key (T-264).
+  quiltorClient.platform.secrets.endSession();
   location.href = logoutDestination(result);
 }
 

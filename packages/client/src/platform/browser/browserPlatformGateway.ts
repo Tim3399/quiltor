@@ -4,6 +4,7 @@ import type {
   FileGateway,
   PreferenceStore,
   SaveFileResult,
+  SecretStore,
 } from "../PlatformGateway";
 
 const memoryPreferences = new Map<string, string>();
@@ -47,6 +48,61 @@ export const browserPreferences: PreferenceStore = {
       ).filter((key) => key !== null);
     } catch {
       return [];
+    }
+  },
+};
+
+const SECRET_PREFIX = "quiltor-secret:";
+const memorySecrets = new Map<string, string>();
+
+/** One of the browser's stores, or null where the browser refuses it. */
+function domStorage(kind: "sessionStorage" | "localStorage"): Storage | null {
+  try {
+    return globalThis[kind];
+  } catch {
+    return null;
+  }
+}
+
+export const browserSecrets: SecretStore = {
+  get(name) {
+    const key = SECRET_PREFIX + name;
+    return (
+      domStorage("sessionStorage")?.getItem(key) ??
+      domStorage("localStorage")?.getItem(key) ??
+      memorySecrets.get(key) ??
+      null
+    );
+  },
+  set(name, value, { remember }) {
+    this.remove(name);
+    const key = SECRET_PREFIX + name;
+    try {
+      const store = domStorage(remember ? "localStorage" : "sessionStorage");
+      if (store) {
+        store.setItem(key, value);
+        return;
+      }
+    } catch {
+      // A full or refused store: the secret then lasts as long as the page.
+    }
+    memorySecrets.set(key, value);
+  },
+  remembered(name) {
+    return (domStorage("localStorage")?.getItem(SECRET_PREFIX + name) ?? null) !== null;
+  },
+  remove(name) {
+    const key = SECRET_PREFIX + name;
+    memorySecrets.delete(key);
+    domStorage("sessionStorage")?.removeItem(key);
+    domStorage("localStorage")?.removeItem(key);
+  },
+  endSession() {
+    memorySecrets.clear();
+    const session = domStorage("sessionStorage");
+    if (!session) return;
+    for (const key of Object.keys(session)) {
+      if (key.startsWith(SECRET_PREFIX)) session.removeItem(key);
     }
   },
 };

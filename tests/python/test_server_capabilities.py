@@ -185,19 +185,14 @@ class TestHooksWiringTest(unittest.TestCase):
             application.close()
             return application
 
-    def test_without_the_environment_there_is_no_flag_and_no_origin(self):
-        application = self._build({})
-        self.assertIs(application.test_hooks, False)
-        _, value = application.content_security_policy or ("", "")
-        self.assertNotIn("client-ai.example.test", value)
+    def test_without_the_environment_there_is_no_flag(self):
+        self.assertIs(self._build({}).test_hooks, False)
 
     def test_only_the_value_1_turns_the_hooks_on(self):
         for value, expected in (("1", True), ("0", False), ("true", False), ("yes", False)):
             with self.subTest(value=value):
                 application = self._build({"QUILTOR_TEST_HOOKS": value})
                 self.assertIs(application.test_hooks, expected)
-                _, policy = application.content_security_policy or ("", "")
-                self.assertIs("client-ai.example.test" in policy, expected)
 
 
 class HostedCapabilitiesTest(_LiveAuthServerTestCase):

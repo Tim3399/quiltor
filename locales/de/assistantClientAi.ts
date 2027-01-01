@@ -98,4 +98,44 @@ export const assistantClientAi = {
   webllmRemoveError: "Das Modell ließ sich nicht entfernen: {error}",
   webllmCheckError: "Ob das Modell auf diesem Gerät liegt, ließ sich nicht prüfen: {error}",
   webllmError: "Das Modell ließ sich nicht laden: {error}",
+  // Ein eigener Schlüssel (T-264): Warum der Anbieter nicht geantwortet hat.
+  assistantProviderErrorNotAnswering:
+    "Dein KI-Anbieter hat gerade nicht geantwortet. Prüfe deine Verbindung und versuche es später noch einmal.",
+  assistantProviderErrorBusy:
+    "Dein KI-Anbieter nimmt gerade keine weiteren Anfragen an. Warte etwas und versuche es dann noch einmal. Bleibt es dabei, prüfe dein Guthaben beim Anbieter.",
+  assistantProviderErrorBadRequest:
+    "Dein KI-Anbieter konnte mit dieser Anfrage nichts anfangen. Hast du oben ein eigenes Modell eingetragen, versuche es ohne diesen Eintrag.",
+  assistantProviderErrorUnknownModel:
+    "Dein KI-Anbieter kennt das eingetragene Modell nicht, oder dein Konto darf es nicht nutzen. Prüfe oben den Namen des Modells.",
+  assistantProviderErrorEmptyAnswer:
+    "Dein KI-Anbieter hat auf diese Anfrage keinen Text geliefert. Formuliere sie anders oder versuche es noch einmal.",
+  assistantProviderErrorKeyMissing:
+    "Für diesen Anbieter ist kein Schlüssel mehr hinterlegt. Gib ihn oben ein und versuche es noch einmal.",
+  cloudSetUp: "Eigenen Schlüssel einrichten",
+  cloudStored: "{company} · Schlüssel endet auf {end}",
+  cloudProvider: "KI-Anbieter",
+  // Steht vor dem Feld, ohne Dialog.
+  cloudNotice:
+    "Der Assistent antwortet dann über {company} in den USA. Dein Browser schickt deine Fragen, den bisherigen Chat und passende Stellen aus Manuskript und Welt direkt dorthin, beim Aktualisieren der Welt die gewählten Kapitel. {company} rechnet jede Anfrage mit dir ab. Deinen Schlüssel schickt er nur an {company}, nicht an Quiltor.",
+  cloudNoticeForwards:
+    "OpenRouter gibt die Texte an den Betreiber des Modells weiter, der in einem anderen Land sitzen kann.",
+  cloudKey: "API-Schlüssel",
+  cloudKeyHint:
+    "Du legst ihn in deinem Konto bei {company} an. Ein Abo für den Chat des Anbieters gilt dafür nicht.",
+  cloudRemember: "Auf diesem Gerät merken",
+  cloudRememberHint:
+    "Ohne Haken gilt er, bis du diesen Tab schließt oder dich abmeldest. Setze den Haken nur auf einem Gerät, das du allein benutzt.",
+  cloudUseKey: "Schlüssel verwenden",
+  cloudKeptHere: "Der Schlüssel bleibt auf diesem Gerät gespeichert.",
+  cloudKeptForTab: "Der Schlüssel gilt, bis du diesen Tab schließt oder dich abmeldest.",
+  cloudForgetKey: "Schlüssel vergessen",
+  cloudKeySubscription:
+    "Das ist die Anmeldung eines Abos. Quiltor braucht einen API-Schlüssel, den du beim Anbieter anlegst.",
+  cloudKeyOther: "Das ist ein Schlüssel von {company}. Wähle oben {company} als KI-Anbieter.",
+  cloudKeyInvalid:
+    "Das ist kein vollständiger API-Schlüssel. Kopiere ihn noch einmal beim Anbieter.",
+  cloudModel: "Modell",
+  cloudModelHint: "Bleibt das Feld leer, antwortet {model}.",
+  cloudModelInvalid:
+    "So heißt kein Modell. Trage den Namen so ein, wie ihn der Anbieter schreibt, zum Beispiel {model}.",
 };

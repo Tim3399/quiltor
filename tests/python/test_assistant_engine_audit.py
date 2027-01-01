@@ -19,7 +19,7 @@ import _isolation  # noqa: F401
 from quiltor.bootstrap.application import relay_deadlines
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.infrastructure.persistence.sqlite import assistant_history, migrations, schema
-from quiltor.modules.assistant.engines import SERVER, WEBLLM
+from quiltor.modules.assistant.engines import CLOUD, SERVER, WEBLLM
 from quiltor.modules.assistant.jobs import AssistantJobRunner
 from tests.python.test_assistant_jobs import (
     WORLD_ID,
@@ -37,9 +37,19 @@ class _RecordingLogger:
         self.records: list[dict[str, Any]] = []
 
     def record(
-        self, question, response=None, *, error="", owner_sub="", world_id="", engine="server"
+        self,
+        question,
+        response=None,
+        *,
+        error="",
+        owner_sub="",
+        world_id="",
+        engine="server",
+        provider="",
     ):
-        self.records.append({"response": response, "error": error, "engine": engine})
+        self.records.append(
+            {"response": response, "error": error, "engine": engine, "provider": provider}
+        )
         return f"interaction-{len(self.records)}"
 
 
@@ -75,7 +85,7 @@ class EngineInTheAuditTests(unittest.TestCase):
         time.sleep(0.2)
         self.tmp.cleanup()
 
-    def _run(self, engine: str, *, fail: bool = False) -> dict[str, Any]:
+    def _run(self, engine: str, *, fail: bool = False, asked: Any = None) -> dict[str, Any]:
         runner = AssistantJobRunner(
             _Answering(fail),
             store_factory=lambda: AssistantJobStore(self.data / "assistant-jobs.sqlite3"),
@@ -89,9 +99,9 @@ class EngineInTheAuditTests(unittest.TestCase):
             job, _ = runner.submit(
                 owner_sub="alice",
                 world_id=WORLD_ID,
-                idempotency_key=f"key-{engine}",
+                idempotency_key=f"key-{engine}-{fail}",
                 intent=intent(engine),
-                execution=execution(engine),
+                execution={**execution(engine), **(asked or {})},
                 engine_kind=engine,
             )
             return runner.wait(job["id"], "alice", WORLD_ID, timeout=3)
@@ -114,6 +124,21 @@ class EngineInTheAuditTests(unittest.TestCase):
         self.assertEqual(self.logger.records[-1]["engine"], WEBLLM)
         self.assertEqual(self.logger.records[-1]["error"], "model gone")
 
+    def test_a_job_on_an_own_key_names_its_provider_and_no_model(self):
+        # T-264: the provider, when it answered and when it failed; never the model.
+        asked = {"engine": {"kind": CLOUD, "provider": "anthropic"}, "engineModel": "claude-x"}
+        self._run(CLOUD, asked=asked)
+        record = self.logger.records[-1]
+        self.assertEqual(record["provider"], "anthropic")
+        self.assertEqual(
+            record["response"]["agentTrace"][0],
+            {"step": "engine", "engine": CLOUD, "provider": "anthropic"},
+        )
+        self._run(CLOUD, fail=True, asked=asked)
+        self.assertEqual(self.logger.records[-1]["error"], "model gone")
+        self.assertEqual(self.logger.records[-1]["provider"], "anthropic")
+        self.assertNotIn("claude-x", repr(self.logger.records))
+
     def test_a_failed_job_keeps_the_id_of_its_interaction(self):
         failed = self._run(SERVER, fail=True)
         self.assertEqual(failed["status"], "failed")
@@ -129,13 +154,18 @@ class InteractionEngineColumnTests(unittest.TestCase):
             assistant_history.log_interaction(
                 "q2", {"message": "b"}, db_path=database, engine=WEBLLM
             )
+            assistant_history.log_interaction(
+                "q3", error="refused", db_path=database, engine=CLOUD, provider="openai"
+            )
             engines = {
-                row["question"]: row["engine"]
+                row["question"]: (row["engine"], row["provider"])
                 for row in assistant_history.list_interactions(db_path=database)
             }
-            self.assertEqual(engines, {"q1": SERVER, "q2": WEBLLM})
+            self.assertEqual(
+                engines, {"q1": (SERVER, ""), "q2": (WEBLLM, ""), "q3": (CLOUD, "openai")}
+            )
 
-    def test_schema_16_adds_the_column_and_old_rows_read_server(self):
+    def test_the_columns_are_added_and_old_rows_read_server_and_no_provider(self):
         with closing(sqlite3.connect(":memory:")) as database:
             database.execute(
                 "CREATE TABLE assistant_interactions (id TEXT PRIMARY KEY, created_at TEXT NOT"
@@ -148,10 +178,10 @@ class InteractionEngineColumnTests(unittest.TestCase):
             )
             migrations.migrate(database, 15)
             migrations.migrate(database, 15)  # idempotent
-            row = database.execute("SELECT engine FROM assistant_interactions").fetchone()
-            self.assertEqual(row[0], SERVER)
+            row = database.execute("SELECT engine, provider FROM assistant_interactions").fetchone()
+            self.assertEqual(row, (SERVER, ""))
 
-    def test_schema_16_leaves_a_meta_only_database_alone(self):
+    def test_the_steps_leave_a_meta_only_database_alone(self):
         with closing(sqlite3.connect(":memory:")) as database:
             database.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
             migrations.migrate(database, 15)

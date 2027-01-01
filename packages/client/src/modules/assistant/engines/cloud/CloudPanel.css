@@ -1,0 +1,17 @@
+/* The panel of an author's own key in the assistant status view (T-264). */
+.cloud-panel {
+  margin: var(--space-10) var(--space-12);
+}
+.cloud-panel-fields {
+  display: grid;
+  gap: var(--space-10);
+  padding-top: var(--space-7);
+}
+.cloud-panel-fields > p {
+  margin: 0;
+  font-size: var(--font-size-metadata);
+  line-height: 1.4;
+}
+.cloud-panel-action {
+  justify-self: start;
+}

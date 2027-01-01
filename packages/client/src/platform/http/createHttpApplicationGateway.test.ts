@@ -6,6 +6,13 @@ import { createHttpApplicationGateway } from "./createHttpApplicationGateway";
 const WORLD_ID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 const platform: PlatformGateway = {
+  secrets: {
+    get: () => null,
+    set: () => undefined,
+    remembered: () => false,
+    remove: () => undefined,
+    endSession: () => undefined,
+  },
   preferences: {
     get: () => null,
     set: () => undefined,

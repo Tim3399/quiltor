@@ -69,6 +69,7 @@ class DocumentRepository(Protocol):
         error: str,
         database: Path | None,
         engine: str = "server",
+        provider: str = "",
     ) -> str: ...
 
     def list_assistant_interactions(

@@ -13,6 +13,23 @@ export interface PreferenceStore {
   keys(): string[];
 }
 
+/**
+ * What only the author's own browser may know, such as her key for an AI provider (T-264). Kept
+ * apart from the preferences: a secret lasts as long as the tab's session unless she asked for it
+ * to stay on the device, and nothing but the call it is for may read it.
+ */
+export interface SecretStore {
+  get(name: string): string | null;
+  /** Keeps it in one place only: the device with `remember`, else this tab's session. */
+  set(name: string, value: string, options: { remember: boolean }): void;
+  /** Whether it stays on this device when the browser is closed. */
+  remembered(name: string): boolean;
+  /** Forgets it for the session and on the device. */
+  remove(name: string): void;
+  /** Signing out: forgets everything that was not to stay on this device. */
+  endSession(): void;
+}
+
 export interface ClipboardGateway {
   writeText(text: string): Promise<void>;
 }
@@ -44,6 +61,7 @@ export interface FileGateway {
  */
 export interface PlatformGateway {
   readonly preferences: PreferenceStore;
+  readonly secrets: SecretStore;
   readonly clipboard: ClipboardGateway;
   readonly externalNavigation: ExternalNavigationGateway;
   readonly files: FileGateway;

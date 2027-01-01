@@ -1,15 +1,17 @@
 import type { Page } from "@playwright/test";
 import { mockAssistantStatus } from "./support/assistant";
+import { keepOwnKey } from "./support/own-key";
 import { seedExampleWorld } from "./support/example-world";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 // T-275: the drawer laid its parts out on fixed grid rows. Anything the status added above the
 // world update -- the engine switch, an engine panel, a notice -- pushed it into the growing row,
 // and its button and scope select grew into 180 px tiles with a cut label. A hosted server shows
-// the switch (D-205, Nachtrag 3); the test profile's slot (testHooks) is the browser engine
+// the switch (D-205, Nachtrag 3); an own key (testHooks offers it, T-264) is the browser engine
 // here, since the suite's browser has no WebGPU for the real one.
 
 async function capabilities(page: Page, { hosted = false, serverAi = true } = {}) {
+  if (hosted) await keepOwnKey(page);
   await page.route("**/api/capabilities", async (route) => {
     const response = await route.fetch();
     const body = await response.json();

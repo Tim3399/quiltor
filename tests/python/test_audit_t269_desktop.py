@@ -94,9 +94,9 @@ class ContentSecurityPolicyTests(unittest.TestCase):
 
     def test_the_design_gallery_extra_never_reaches_the_server_policy(self):
         for mode in ("enforce", "report-only"):
-            for hooks in (False, True):
-                with self.subTest(mode=mode, test_hooks=hooks):
-                    policy = content_security_policy(mode, test_hooks=hooks)
+            for client_ai in (False, True):
+                with self.subTest(mode=mode, client_ai=client_ai):
+                    policy = content_security_policy(mode, client_ai=client_ai)
                     assert policy is not None
                     script_src = next(
                         part for part in policy[1].split("; ") if part.startswith("script-src ")

@@ -17,7 +17,7 @@ export function buildPolicy({ design = false, policy = readPolicy() } = {}) {
     Object.entries(policy.directives).map(([name, values]) => [name, [...values]]),
   );
   directives["script-src"].push(...policy.clientAiScriptSrc);
-  directives["connect-src"].push(...policy.webllmHosts);
+  directives["connect-src"].push(...policy.webllmHosts, ...policy.providerHosts);
   if (design) directives["script-src"].push(...policy.designScriptSrcExtra);
   return Object.entries(directives)
     .map(([name, values]) => `${name} ${values.join(" ")}`)

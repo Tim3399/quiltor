@@ -26,6 +26,13 @@ const unconfiguredPlatform: PlatformGateway = {
     setDurable: notConfigured,
     keys: notConfigured,
   },
+  secrets: {
+    get: notConfigured,
+    set: notConfigured,
+    remembered: notConfigured,
+    remove: notConfigured,
+    endSession: notConfigured,
+  },
   clipboard: { writeText: notConfigured },
   externalNavigation: { open: notConfigured },
   files: { save: notConfigured },

@@ -35,10 +35,17 @@ class LockedAssistantInteractionLogger:
         owner_sub: str,
         world_id: str,
         engine: str = "server",
+        provider: str = "",
     ) -> str:
         with self._lifecycle.looking_up(world_id), self._lock:
             return self._assistant.record(
-                owner_sub, world_id, question, response, error=error, engine=engine
+                owner_sub,
+                world_id,
+                question,
+                response,
+                error=error,
+                engine=engine,
+                provider=provider,
             )
 
 

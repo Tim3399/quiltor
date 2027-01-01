@@ -10,7 +10,7 @@ from typing import Any
 
 from quiltor.application.observability import Metrics, StructuredLogger
 from quiltor.modules.assistant.batch import reads_in_groups
-from quiltor.modules.assistant.engines import SERVER, ClientEngineFailure
+from quiltor.modules.assistant.engines import CLOUD_PROVIDERS, SERVER, ClientEngineFailure
 from quiltor.modules.assistant.kept_parts import KeptParts, fingerprint
 from quiltor.modules.assistant.ports import (
     AssistantInteractionLogger,
@@ -106,11 +106,21 @@ PRUNE_EVERY_SECONDS = 24 * 60 * 60
 CLAIM_RETRY_SECONDS = 1.0
 
 
-def _with_engine_step(result: dict[str, Any], engine: str) -> dict[str, Any]:
-    """Name the engine kind as the first step of the answer's trace (T-61 part 9)."""
+def _with_engine_step(result: dict[str, Any], engine: str, provider: str = "") -> dict[str, Any]:
+    """Name the engine kind, and the provider of an own key, as the first step of the answer's
+    trace (T-61 part 9, T-264)."""
 
     steps = [step for step in result.get("agentTrace") or [] if isinstance(step, dict)]
-    return {**result, "agentTrace": [{"step": "engine", "engine": engine}, *steps]}
+    named = {"step": "engine", "engine": engine, **({"provider": provider} if provider else {})}
+    return {**result, "agentTrace": [named, *steps]}
+
+
+def _provider_of(request: dict[str, Any]) -> str:
+    """The provider of a job on an own key, as parse_engine took it; empty for every other."""
+
+    engine = request.get("engine")
+    provider = engine.get("provider") if isinstance(engine, dict) else None
+    return provider if provider in CLOUD_PROVIDERS else ""
 
 
 def _outdated(
@@ -806,8 +816,10 @@ class AssistantJobRunner:
         owner_sub = str(job.get("_ownerSub") or "")
         world_id = str(job.get("_worldId") or payload.get("worldId") or "")
         # Which kind of engine computed the answer, for the audit (T-61 part 9). Only the
-        # kind from the closed list: no model name and no key ever reach the trace.
+        # kind and the provider from their closed lists: no model name and no key ever reach
+        # the trace.
         engine = str(job.get("engine") or SERVER)
+        provider = _provider_of(payload)
         try:
             self._require_world(owner_sub, world_id)
             assistant.reload()
@@ -836,7 +848,7 @@ class AssistantJobRunner:
             if self.store.cancel_requested(job_id):
                 self.store.finish_success(job_id, {}, "", claimed_at=job.get("startedAt"))
                 return
-            result = _with_engine_step(result, engine)
+            result = _with_engine_step(result, engine, provider)
             self._require_world(owner_sub, world_id)
             result = self._against_world(result, payload, owner_sub, world_id)
             interaction_id = self.interaction_logger.record(
@@ -845,6 +857,7 @@ class AssistantJobRunner:
                 owner_sub=owner_sub,
                 world_id=world_id,
                 engine=engine,
+                provider=provider,
             )
             response = {"ok": True, "interactionId": interaction_id, **result}
             terminal = self.store.finish_success(
@@ -883,6 +896,7 @@ class AssistantJobRunner:
                         owner_sub=owner_sub,
                         world_id=world_id,
                         engine=engine,
+                        provider=provider,
                     )
                 except Exception as log_exc:  # noqa: BLE001 - a failed interaction log must not mask the job error
                     self.structured_logger.event(
