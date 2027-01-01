@@ -27,7 +27,9 @@ const chapters = WORDS.map(({ start, end, bold }, index) => {
   const marks: Array<{ from: number; to: number; kind: "bold" }> = [];
   for (let at = 0; at < 420; at += 1) {
     // The number makes every place unique: Paged.js looks a page's text up in the paragraph.
-    body += `${body ? " " : ""}${at} ${FILLERS[at % FILLERS.length]} `.trimStart();
+    // One filler further every round, or each page could end at the same word of the round.
+    const filler = FILLERS[(at + Math.floor(at / FILLERS.length)) % FILLERS.length];
+    body += `${body ? " " : ""}${at} ${filler} `.trimStart();
     const from = body.length;
     body += `${start}\u00ad${end}`;
     const edge = from + start.length + 1;
