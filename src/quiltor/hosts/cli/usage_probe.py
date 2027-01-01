@@ -86,7 +86,9 @@ def run(
             return 1
         usage = reported_usage(result)
         price = engine.limits_source.current().price_for(engine.model)
-        assert usage is not None and price is not None  # an available engine has both
+        if usage is None or price is None:
+            print("The call gave no usage or no price is left for the model.", file=err)
+            return 1
         print(f"model:              {engine.model} (effort {engine.effort})", file=out)
         print(f"input tokens:       {usage.input_tokens}", file=out)
         print(f"output tokens:      {usage.output_tokens}", file=out)

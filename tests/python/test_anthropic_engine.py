@@ -22,6 +22,7 @@ from typing import Any, cast
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
+from quiltor.modules.assistant.token_cache import BoundedTokenCountCache
 
 from quiltor.application.story_world import StoryWorldReadTools
 from quiltor.bootstrap import build_web_application
@@ -35,7 +36,6 @@ from quiltor.modules.assistant.jobs import (
 )
 from quiltor.modules.assistant.runtime import AssistantRuntime
 from quiltor.modules.assistant.schemas import json_schema_format
-from quiltor.modules.assistant.token_cache import BoundedTokenCountCache
 from quiltor.modules.assistant.usage_cost import UsageTokens, call_cost_micro, hold_micro
 from quiltor.modules.assistant.usage_meter import BUDGET_EXHAUSTED
 from tests.python.narrowing import present
