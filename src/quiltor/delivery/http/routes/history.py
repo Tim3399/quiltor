@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.errors import ApplicationError
-from quiltor.application.history import HistoryRequestInvalid
+from quiltor.application.history import HistoryComparisonBusy, HistoryRequestInvalid
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.world_quota import refuse_growth_over_quota
@@ -39,19 +39,31 @@ def diff(handler, request: Request, app) -> None:
 def _read_then_render(handler, request: Request, app, read, render) -> None:
     """Saves and versions wait for `read` only, never for `render` (T-549, T-682): the first
     reads the index under the application's lock, the second works on the blobs, which never
-    change. Only so many of these run at once, and one of each account (T-692)."""
-    with app.history.comparison_slot(request.session.sub):
-        with app.lock:
-            inputs = read()
-        try:
-            answer = render(inputs)
-        except BackupContractError:
-            # A world deleted for good meanwhile has lost its blobs: it is gone, not damaged.
-            # The lookup waits for that removal and answers 404 itself.
-            if handler._resolve_world_or_respond(request.session, request.world.id) is None:
-                return
-            raise
-    handler.send_json(answer)
+    change. Only so many of these run at once, and one of each account (T-692). The bytes of the
+    answer are made in the same place, and counted until the last one is sent: a client that
+    does not read keeps no more than its share of the memory."""
+    account = request.session.sub
+    with handler.answers_being_sent(account) as held:
+        with app.history.comparison_slot(account):
+            body = _rendered_body(handler, request, app, read, render)
+            if body is not None and not held.add(len(body)):
+                raise HistoryComparisonBusy
+        if body is not None:
+            handler.send_json_bytes(body)
+
+
+def _rendered_body(handler, request: Request, app, read, render) -> bytes | None:
+    """The answer as bytes; the texts it was made of are let go. None: answered already."""
+    with app.lock:
+        inputs = read()
+    try:
+        return handler.json_bytes(render(inputs))
+    except BackupContractError:
+        # A world deleted for good meanwhile has lost its blobs: it is gone, not damaged.
+        # The lookup waits for that removal and answers 404 itself.
+        if handler._resolve_world_or_respond(request.session, request.world.id) is None:
+            return None
+        raise
 
 
 @get("/api/history/chapter-text", world=True)

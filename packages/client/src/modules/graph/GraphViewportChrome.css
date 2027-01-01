@@ -97,7 +97,29 @@
 }
 
 .graph-viewport-surface .react-flow__attribution a {
+  position: relative;
   color: var(--attribution);
+}
+
+/* The credit stays as small as it is; its hit area takes the 24px a pointer target needs
+   (WCAG 2.2 AA 2.5.8, T-301). It grows upwards: the panel sits on the canvas's bottom edge. */
+.graph-viewport-surface .react-flow__attribution a::after {
+  content: "";
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: max(100%, var(--space-24));
+}
+
+/* The focus ring is the browser's own and would frame the hit area too; a keyboard needs none. */
+.graph-viewport-surface .react-flow__attribution a:focus-visible::after {
+  content: none;
+}
+
+/* The 24px would lie on the overview's lower corner, so the credit stands beside it. */
+.graph-viewport-surface.has-minimap .react-flow__panel.react-flow__attribution {
+  right: var(--graph-minimap-safe-inline-end);
 }
 
 .graph-viewport-surface.has-minimap {
@@ -143,6 +165,10 @@
 
   .graph-viewport-surface.has-minimap {
     --graph-minimap-safe-inline-end: var(--graph-viewport-inset);
+  }
+
+  .graph-viewport-surface.has-minimap .react-flow__panel.react-flow__attribution {
+    right: 0;
   }
 
   .graph-viewport-surface {

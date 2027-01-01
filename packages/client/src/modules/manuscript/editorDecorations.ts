@@ -9,7 +9,7 @@ import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemir
 import type { VersionDiffProjection } from "../history";
 import { normalizeMarks } from "./marks";
 import type { EntityMention, TextMark, WritingIssue } from "./model";
-import { editorReadability, type ReadabilityStep } from "./readability";
+import { type ReadabilityStep, readParagraph } from "./readability";
 import "./readabilityForms.css";
 
 type SearchDecorationState = {
@@ -86,65 +86,51 @@ const issueDecorations = decorationField(setIssueDecorations, (issues, length) =
 /** The words for the three steps; `null` takes the bars away. */
 export const setReadabilityBars = StateEffect.define<Record<ReadabilityStep, string> | null>();
 
-class ReadabilityBarWidget extends WidgetType {
-  constructor(
-    readonly step: ReadabilityStep,
-    readonly label: string,
-  ) {
-    super();
-  }
-
-  eq(other: ReadabilityBarWidget) {
-    return other.step === this.step && other.label === this.label;
-  }
-
-  toDOM() {
-    const bar = document.createElement("span");
-    bar.className = `readability-bar readability-form is-${this.step}`;
-    bar.setAttribute("role", "img");
-    bar.setAttribute("aria-label", this.label);
-    bar.title = this.label;
-    return bar;
-  }
-
-  ignoreEvent() {
-    return true;
-  }
-}
-
-/** A bar at the edge of every paragraph long enough to say something about. */
-function drawBars(doc: Text, labels: Record<ReadabilityStep, string> | null) {
-  if (!labels) return Decoration.none;
+/** The bars of the lines `first` to `last`; a short paragraph says too little to have one. */
+function barsOf(doc: Text, labels: Record<ReadabilityStep, string>, first: number, last: number) {
   const found: Range<Decoration>[] = [];
-  let at = 0;
-  const lines = [...doc.iterLines()];
-  const reads = editorReadability.paragraphs(lines);
-  for (const [line, text] of lines.entries()) {
-    const read = reads[line];
-    if (read) {
-      found.push(Decoration.line({ class: "has-readability" }).range(at));
-      found.push(
-        Decoration.widget({
-          widget: new ReadabilityBarWidget(read.step, labels[read.step]),
-          side: -1,
-        }).range(at),
-      );
-    }
-    at += text.length + 1;
+  for (let number = first; number <= last; number++) {
+    const { from, text } = doc.line(number);
+    const read = readParagraph(text);
+    if (!read) continue;
+    // Drawn by the line itself: an element in the text would stand between the caret and the
+    // letter before it, where the browser's own Backspace and arrow keys meet it (D-872).
+    const bar = {
+      class: `has-readability is-${read.step}`,
+      attributes: { "aria-description": labels[read.step] },
+    };
+    found.push(Decoration.line(bar).range(from));
   }
-  return Decoration.set(found, true);
+  return found;
 }
 
-const readabilityBars = StateField.define<{
+export const readabilityBars = StateField.define<{
   labels: Record<ReadabilityStep, string> | null;
   bars: DecorationSet;
 }>({
   create: () => ({ labels: null, bars: Decoration.none }),
   update(value, transaction) {
+    const doc = transaction.state.doc;
     let { labels } = value;
     for (const each of transaction.effects) if (each.is(setReadabilityBars)) labels = each.value;
-    if (labels === value.labels && !transaction.docChanged) return value;
-    return { labels, bars: drawBars(transaction.state.doc, labels) };
+    if (!labels) return value.labels ? { labels, bars: Decoration.none } : value;
+    if (labels !== value.labels)
+      return { labels, bars: Decoration.set(barsOf(doc, labels, 1, doc.lines), true) };
+    if (!transaction.docChanged) return value;
+    // Only the paragraphs a change touched are read again: a key press in a long chapter is one.
+    let bars = value.bars.map(transaction.changes);
+    const words = labels;
+    transaction.changes.iterChangedRanges((_fromBefore, _toBefore, from, to) => {
+      const [first, last] = [doc.lineAt(from), doc.lineAt(to)];
+      bars = bars.update({
+        filterFrom: first.from,
+        filterTo: last.to,
+        filter: () => false,
+        add: barsOf(doc, words, first.number, last.number),
+        sort: true,
+      });
+    });
+    return { labels, bars };
   },
   provide: (field) => EditorView.decorations.from(field, (value) => value.bars),
 });

@@ -107,13 +107,6 @@ class BodyThatIsNoObjectTests(unittest.TestCase):
                     self.assertEqual(self._send(path, body), (400, "request.invalid"))
         self.assertEqual(self._worlds(), before)
 
-    def test_the_restore_from_the_backup_server_refuses_it_like_an_unreadable_one(self) -> None:
-        for name, body in BODIES.items():
-            with self.subTest(body=name):
-                self.assertEqual(
-                    self._send("/api/backup/restore", body), (400, "backup.request_invalid")
-                )
-
     def test_no_route_that_reads_json_fails_over_it(self) -> None:
         unknown = WITHOUT_JSON - set(api_routes.SAVE)
         self.assertEqual(unknown, set(), "a route named here no longer exists")

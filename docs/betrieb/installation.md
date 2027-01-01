@@ -348,7 +348,7 @@ Rest wiederherstellen (bei gestopptem Container).
 | `QUILTOR_MAX_PDF_RENDERS`             | Gleichzeitig erzeugte Buch-PDFs, je Konto höchstens eines; Standard `1` (ab 3.27)                                                                 |
 | `QUILTOR_MIN_FREE_BYTES`              | Freier Platz, unter dem nichts Neues angenommen wird, auch keine Karte und kein festgehaltener Stand (Speichern geht); Standard 512 MiB (ab 3.27) |
 | `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT` | Speicher aller Welten eines Kontos in Byte; Standard 2 GiB                                                                                        |
-| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Gleichzeitige Grammatikprüfungen je Konto; Standard `2`                                                                                           |
+| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Gleichzeitige Grammatikprüfungen je Konto; Standard `2`. Eine Stilprüfung zählt als eine Prüfung und schickt zwei Anfragen zugleich               |
 | `QUILTOR_GRAMMAR_MAX_PER_MINUTE`      | Grammatikprüfungen je Konto und Minute; Standard `30`                                                                                             |
 | `QUILTOR_MAX_HANDLER_THREADS`         | Anfrage-Threads des Web-Servers; Standard `128`                                                                                                   |
 | `QUILTOR_ASSISTANT_CLIENT_JOBS`       | Gleichzeitige Assistenten-Aufträge mit Browser-KI; Standard `8`, höchstens `16` sinnvoll                                                          |
@@ -366,7 +366,9 @@ Rest wiederherstellen (bei gestopptem Container).
   `QUILTOR_TRUSTED_PROXIES` gesetzt ist; ohne die Angabe kann ein einzelner Client alle 8 belegen.
   Von großen Anfragen (über 256 KiB) dürfen die angekommenen Bytes je Konto 80 MiB und zusammen
   128 MiB belegen, von JSON-Anfragen eines Kontos zugleich höchstens 16 MiB. Was darüber liegt,
-  bekommt `503` mit `Retry-After`, und die Verbindung wird geschlossen.
+  bekommt `503` mit `Retry-After`, und die Verbindung wird geschlossen. Fertige Vergleiche von
+  Versionen, die noch niemand abgeholt hat, dürfen je Konto 40 MiB und zusammen 80 MiB belegen;
+  ein weiterer bekommt `503`.
 - **Was der Proxy davor übernehmen muss:** Ein einzelner Client ohne Konto kann den Anteil für
   Anfragen ohne Konto allein belegen und so anderen nicht angemeldeten Lesern die Seite
   nehmen. Grenzen je Client-Adresse für Verbindungen und Anfragen gehören in den Proxy.

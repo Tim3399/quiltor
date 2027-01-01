@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.history.use_cases import HistoryUseCases
 from quiltor.hosts.web import server
 from quiltor.hosts.web.admission import Shares
 from tests.python.serving import serve
@@ -666,6 +667,84 @@ class LocalServerTests(_LiveServer):
         self.httpd.anonymous_requests = Shares(0, 0)
         self.httpd.account_requests = Shares(0)
         self.assertEqual(self.request("GET", "/api/worlds")[0], 200)
+
+
+class AnswerBudgetTests(LimitedServer):
+    """T-692: comparisons that were made and not read yet, in the server's memory."""
+
+    LARGE = 24 * 1024 * 1024  # the largest answer; more than the sockets take for a client
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.accounts = {name: self.login(name) for name in ("alice", "bob")}
+        self.worlds = {name: self.create_world(one) for name, one in self.accounts.items()}
+        self.letters = self.LARGE
+        for name in ("diff", "chapter_text", "chapter_comparison", "chapter_timeline"):
+            patched = patch.object(
+                HistoryUseCases,
+                f"render_{name}",
+                lambda *_args, **_kwargs: {"ok": True, "diff": "x" * self.letters},
+            )
+            patched.start()
+            self.addCleanup(patched.stop)
+
+    def compared(self, port: int, name: str, path: str = "diff?ref=WORK") -> socket.socket:
+        """A comparison that was asked for and is not read."""
+        path = f"/api/history/{path}&world={self.worlds[name]}"
+        return self.ask(port, path, self.accounts[name], "Connection: close\r\n")
+
+    def held(self, name: str, count: int) -> None:
+        self.eventually(
+            lambda: sum(self.limited_server.answers._held.values()) // self.LARGE == count,
+            f"never held {count} answers, {name}",
+        )
+
+    def test_a_client_that_does_not_read_holds_no_more_than_its_share(self) -> None:
+        port = self.limited()
+        unread = self.compared(port, "alice")
+        self.held("alice", 1)
+        for _ in range(2):
+            self.assertEqual(
+                BodyBudgetTests.answer(self.compared(port, "alice")),
+                (503, "history.comparison_busy"),
+            )
+        # Another account has its own share, and the place for comparing is free again.
+        self.compared(port, "bob")
+        self.held("bob", 2)
+        self.letters = 100
+        self.assertEqual(BodyBudgetTests.answer(self.compared(port, "alice"))[0], 200)
+        unread.close()
+        self.held("alice", 1)
+        self.letters = self.LARGE
+        self.assertEqual(BodyBudgetTests.answer(self.compared(port, "alice"))[0], 200)
+
+    def test_all_accounts_together_have_a_limit(self) -> None:
+        port = self.limited(MAX_ANSWER_BYTES=self.LARGE + 1000)
+        self.compared(port, "alice")
+        self.held("alice", 1)
+        refused = BodyBudgetTests.answer(self.compared(port, "bob"))
+        self.assertEqual(refused, (503, "history.comparison_busy"))
+
+    def test_every_answer_made_of_a_history_is_counted(self) -> None:
+        port = self.limited(MAX_ANSWER_BYTES_PER_ACCOUNT=1000)
+        # The new world has no version yet to compare a chapter with.
+        inputs = patch.object(HistoryUseCases, "chapter_comparison_inputs", lambda *_args: None)
+        inputs.start()
+        self.addCleanup(inputs.stop)
+        for path in (
+            "diff?ref=WORK",
+            "chapter-text?chapter=1&title=Kapitel",
+            "chapter-comparison?chapterId=k1",
+            "chapter-timeline?chapterId=k1",
+        ):
+            with self.subTest(path):
+                self.letters = 100
+                self.assertEqual(BodyBudgetTests.answer(self.compared(port, "bob", path))[0], 200)
+                self.letters = 1000
+                self.assertEqual(
+                    BodyBudgetTests.answer(self.compared(port, "bob", path)),
+                    (503, "history.comparison_busy"),
+                )
 
 
 if __name__ == "__main__":
