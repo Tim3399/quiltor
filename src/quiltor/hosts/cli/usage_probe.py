@@ -59,19 +59,19 @@ def run(
     err: TextIO | None = None,
     engine_factory: Callable[..., AnthropicInferenceEngine] = AnthropicInferenceEngine,
 ) -> int:
-    out = out or sys.stdout
-    err = err or sys.stderr
+    printed: TextIO = sys.stdout if out is None else out
+    problems: TextIO = sys.stderr if err is None else err
     if argv if argv is not None else sys.argv[1:]:
-        print("usage: quiltor usage probe (it takes no options)", file=err)
+        print("usage: quiltor usage probe (it takes no options)", file=problems)
         return 1
     if environ.get(PROVIDER_VARIABLE, "").strip() != PROVIDER:
-        print(f"{PROVIDER_VARIABLE} is not {PROVIDER}: there is nothing to probe.", file=err)
+        print(f"{PROVIDER_VARIABLE} is not {PROVIDER}: there is nothing to probe.", file=problems)
         return 1
-    engine = engine_factory(None, _Log(err), environ=environ, base_url=base_url)
+    engine = engine_factory(None, _Log(problems), environ=environ, base_url=base_url)
     try:
         status = engine.status()
         if not status["available"]:
-            print(status["reason"], file=err)
+            print(status["reason"], file=problems)
             return 1
         try:
             result = engine.invoke(
@@ -82,21 +82,21 @@ def run(
                 }
             )
         except (RuntimeError, UsageRefused, InferenceRefusedError) as error:
-            print(f"The call failed: {error}", file=err)
+            print(f"The call failed: {error}", file=problems)
             return 1
         usage = reported_usage(result)
         price = engine.limits_source.current().price_for(engine.model)
         if usage is None or price is None:
-            print("The call gave no usage or no price is left for the model.", file=err)
+            print("The call gave no usage or no price is left for the model.", file=problems)
             return 1
-        print(f"model:              {engine.model} (effort {engine.effort})", file=out)
-        print(f"input tokens:       {usage.input_tokens}", file=out)
-        print(f"output tokens:      {usage.output_tokens}", file=out)
-        print(f"cache read tokens:  {usage.cache_read}", file=out)
-        print(f"cache write tokens: {usage.cache_write}", file=out)
+        print(f"model:              {engine.model} (effort {engine.effort})", file=printed)
+        print(f"input tokens:       {usage.input_tokens}", file=printed)
+        print(f"output tokens:      {usage.output_tokens}", file=printed)
+        print(f"cache read tokens:  {usage.cache_read}", file=printed)
+        print(f"cache write tokens: {usage.cache_write}", file=printed)
         cost = call_cost_micro(price, usage) / 1_000_000
-        print(f"cost:               ${cost:.6f} (price {price.version})", file=out)
-        print("Not recorded in the usage ledger.", file=out)
+        print(f"cost:               ${cost:.6f} (price {price.version})", file=printed)
+        print("Not recorded in the usage ledger.", file=printed)
         return 0
     finally:
         engine.close()

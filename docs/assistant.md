@@ -114,7 +114,7 @@ With an API key, Quiltor talks to an OpenAI-compatible provider such as OpenAI o
 | `QUILTOR_AI_KEY`        | The provider's API key. Switches to external mode.                                                                                                                         |
 | `QUILTOR_AI_KEY_FILE`   | Alternatively, a file holding the key (e.g. a Docker secret). Not together with `QUILTOR_AI_KEY`.                                                                          |
 | `QUILTOR_AI_MODEL_NAME` | The request's `model` field, e.g. `gpt-4o-mini`. Default `local`.                                                                                                          |
-| `QUILTOR_AI_JSON_MODE`  | `json_object` when the provider silently ignores `response_format: json_schema`.                                                                               |
+| `QUILTOR_AI_JSON_MODE`  | `json_object` when the provider silently ignores `response_format: json_schema`.                                                                                           |
 
 In external mode:
 
@@ -139,12 +139,12 @@ A hosted instance can run the server AI on Claude, over Anthropic's own Messages
 OpenAI-compatible endpoint is not a way to do this: current Claude models refuse the requests of
 that layer. The Claude engine is part of the self-hosted image; the desktop builds do not contain it.
 
-| Variable                        | Purpose                                                                                                  |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `QUILTOR_AI_PROVIDER`           | `anthropic`. Unset: the local or OpenAI-compatible engine above.                                         |
-| `QUILTOR_AI_MODEL_NAME`         | The Claude model, e.g. `claude-sonnet-5-6` or the cheaper `claude-haiku-5-5`.                            |
-| `QUILTOR_AI_EFFORT`             | How hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max`. Default `medium`.                  |
-| `QUILTOR_AI_KEY_FILE`           | File holding the API key (a Docker secret). The only way to give the key.                                |
+| Variable                        | Purpose                                                                                                 |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `QUILTOR_AI_PROVIDER`           | `anthropic`. Unset: the local or OpenAI-compatible engine above.                                        |
+| `QUILTOR_AI_MODEL_NAME`         | The Claude model, e.g. `claude-sonnet-5-6` or the cheaper `claude-haiku-5-5`.                           |
+| `QUILTOR_AI_EFFORT`             | How hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max`. Default `medium`.                 |
+| `QUILTOR_AI_KEY_FILE`           | File holding the API key (a Docker secret). The only way to give the key.                               |
 | `QUILTOR_ASSISTANT_LIMITS_FILE` | The limits file, with a price entry for the model (see `assistant-limits.example.json`). Required here. |
 
 - The address is fixed to `https://api.anthropic.com`. `QUILTOR_AI_URL` or `QUILTOR_AI_KEY` together with this provider is refused.

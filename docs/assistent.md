@@ -114,7 +114,7 @@ Mit einem API-Schlüssel spricht Quiltor einen OpenAI-kompatiblen Anbieter an, e
 | `QUILTOR_AI_KEY`        | API-Schlüssel des Anbieters. Schaltet den externen Modus ein.                                                                                                                  |
 | `QUILTOR_AI_KEY_FILE`   | Alternativ: Datei, die den Schlüssel enthält (z. B. ein Docker-Secret). Nicht zusammen mit `QUILTOR_AI_KEY`.                                                                   |
 | `QUILTOR_AI_MODEL_NAME` | Feld `model` im Request, z. B. `gpt-4o-mini`. Standard `local`.                                                                                                                |
-| `QUILTOR_AI_JSON_MODE`  | `json_object`, wenn der Anbieter `response_format: json_schema` stillschweigend ignoriert.                                                                         |
+| `QUILTOR_AI_JSON_MODE`  | `json_object`, wenn der Anbieter `response_format: json_schema` stillschweigend ignoriert.                                                                                     |
 
 Im externen Modus gilt:
 

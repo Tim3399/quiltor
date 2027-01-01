@@ -377,7 +377,8 @@ class AnthropicInferenceEngine:
 
         status = error.status_code
         body = error.body if isinstance(error.body, dict) else {}
-        detail = body.get("error") if isinstance(body.get("error"), dict) else {}
+        named = body.get("error")
+        detail: dict[str, Any] = named if isinstance(named, dict) else {}
         kind = str(detail.get("type") or "")
         kind = kind if _ERROR_NAME.fullmatch(kind) else ""
         message = str(detail.get("message") or "").casefold()

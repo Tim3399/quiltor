@@ -200,7 +200,9 @@ class RecordingLogger:
         return [fields for _, event, fields in self.events if event == name]
 
 
-def settings(folder: Path, prices: dict[str, Any] | None = None, **changes: str) -> dict[str, str]:
+def settings(
+    folder: Path, prices: dict[str, Any] | None = None, /, **changes: str
+) -> dict[str, str]:
     """A complete environment of the Claude engine, its files in ``folder``."""
     (folder / "key").write_text(KEY + "\n", encoding="utf-8")
     limits = limits_document({MODEL: PRICE} if prices is None else prices)
