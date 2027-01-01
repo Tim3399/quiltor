@@ -575,9 +575,10 @@ describe("TimelineWorkspace derived selection and form", () => {
     expect(within(placement).getByRole("combobox", { name: "Bezugspunkt" })).toHaveValue("m1");
 
     fireEvent.click(screen.getByRole("button", { name: /^3Gleichzeitig/ }));
-    expect(within(placement).getByRole("combobox", { name: "Liegt" })).toHaveValue("after");
-    expect(within(placement).getByRole("spinbutton", { name: "Abstand in Tagen" })).toHaveValue(0);
-    expect(within(placement).getByRole("combobox", { name: "Bezugspunkt" })).toHaveValue("m1");
+    const next = screen.getByRole("group", { name: "Zeitliche Einordnung" });
+    expect(within(next).getByRole("combobox", { name: "Liegt" })).toHaveValue("after");
+    expect(within(next).getByRole("spinbutton", { name: "Abstand in Tagen" })).toHaveValue(0);
+    expect(within(next).getByRole("combobox", { name: "Bezugspunkt" })).toHaveValue("m1");
   });
 
   it("closes a relationship inspector when another moment is selected", () => {

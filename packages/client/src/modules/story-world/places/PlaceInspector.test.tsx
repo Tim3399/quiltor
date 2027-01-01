@@ -77,6 +77,7 @@ describe("PlaceInspector", () => {
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
           onPlaceDisplayChange={onPlaceDisplayChange}
+          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -146,6 +147,7 @@ describe("PlaceInspector", () => {
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={() => {}}
           onRemoveMapImage={() => {}}
+          onDelete={() => {}}
         />
       </I18nProvider>,
     );
@@ -311,6 +313,7 @@ describe("the picture a place carries", () => {
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
           {...overrides}
         />
       </I18nProvider>,
