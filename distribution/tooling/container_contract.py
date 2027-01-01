@@ -203,12 +203,27 @@ def validate_runtime_locks(repo_root: Path = REPO_ROOT) -> None:
 
     pins = validate_lock(repo_root / "distribution/web/self-hosted/requirements.lock")
     if pins != {
+        "annotated-types",
+        "anthropic",
+        "anyio",
         "cffi",
         "cryptography",
+        "docstring-parser",
+        "h11",
+        "httpcore2",
+        "httpx2",
+        "idna",
+        "jiter",
         "markdown-it-py",
         "mdurl",
         "pycparser",
+        "pydantic",
+        "pydantic-core",
         "pyjwt",
+        "sniffio",
+        "truststore",
+        "typing-extensions",
+        "typing-inspection",
     }:
         raise ValueError("OCI Python runtime lock is not the reviewed exact allowlist.")
 

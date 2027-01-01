@@ -1,2 +1,5 @@
 PyJWT[crypto]==2.15.0
 markdown-it-py==4.2.0
+# The Claude engine of a hosted server (QUILTOR_AI_PROVIDER=anthropic, T-712). Imported only
+# when that provider is set; the desktop builds do not get it.
+anthropic==1.0.0
