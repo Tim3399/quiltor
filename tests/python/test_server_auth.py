@@ -1020,7 +1020,7 @@ class RenderTokenHttpTests(_LiveAuthServerTestCase):
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(body)["ok"])
         self.assertEqual(json.loads(body)["sub"], "user-alice")
-        self.assertTrue(any(c.startswith("__Host-quiltor_session=") for c in set_cookies))
+        self.assertTrue(any(c.startswith("quiltor_session=") for c in set_cookies))
 
     def test_render_token_is_consumed_after_first_use(self):
         token = self.application.issue_render_token("user-alice")
@@ -1182,10 +1182,7 @@ class LocalIdentityServerTest(unittest.TestCase):
         # The redirect has to carry the cookie, or the bounced request arrives
         # with neither the token nor a session and loops.
         self.assertTrue(
-            any(
-                k.lower() == "set-cookie" and v.startswith("__Host-quiltor_session=")
-                for k, v in headers
-            )
+            any(k.lower() == "set-cookie" and v.startswith("quiltor_session=") for k, v in headers)
         )
 
 

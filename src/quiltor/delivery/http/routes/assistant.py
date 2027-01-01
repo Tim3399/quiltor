@@ -335,24 +335,26 @@ def _prepare_request(
 def create_job(handler, request: Request, app) -> None:
     """Create an idempotent assistant job and return without waiting for the model."""
 
-    if app.job_limiter is not None:
-        wait = app.job_limiter.admit(session_key(request.session), handler.login_client_address())
-        if wait is not None:
-            error = http_errors.for_status(
-                429,
-                code="assistant.rate_limited",
-                params={"retryAfter": wait},
-                retryable=True,
-            )
-            return handler.send_json(
-                error.payload(), error.status, headers={"Retry-After": str(wait)}
-            )
-
     try:
         prepared = _prepare_request(handler, request, app)
         if prepared is None:
             return
         world, intent, execution, engine = prepared
+        # Only what passed every refusal counts: a refused request costs nothing.
+        if app.job_limiter is not None:
+            wait = app.job_limiter.admit(
+                session_key(request.session), handler.login_client_address()
+            )
+            if wait is not None:
+                error = http_errors.for_status(
+                    429,
+                    code="assistant.rate_limited",
+                    params={"retryAfter": wait},
+                    retryable=True,
+                )
+                return handler.send_json(
+                    error.payload(), error.status, headers={"Retry-After": str(wait)}
+                )
         key = (handler.headers.get("Idempotency-Key") or "").strip()
         if not key:
             return handler.send_api_error(400, error_code="assistant.missing_idempotency_key")

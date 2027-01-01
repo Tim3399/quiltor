@@ -20,6 +20,7 @@ api_routes.load()
 
 # The route table as audited on int/T-61 7fcf7993. A new route has to be classified here.
 GET_WITHOUT_WORLD = {
+    "/api/assistant/consent",
     "/api/assistant/install/status",
     "/api/assistant/usage",  # a session; answers the caller's own shares only (T-584)
     "/api/backup/login",

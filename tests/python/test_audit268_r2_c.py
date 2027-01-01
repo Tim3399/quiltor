@@ -30,6 +30,7 @@ from tests.python.test_assistant_jobs import JOB_WAIT_SECONDS, execution, intent
 from tests.python.test_audit268_identity_support import (
     GRAMMAR_CHECK,
     ISSUER,
+    PUBLIC_URL,
     SESSION_COOKIE,
     FakeProvider,
     GrammarHarness,
@@ -47,6 +48,7 @@ def _raw_post(port: int, path: str, cookie: str, body: bytes) -> socket.socket:
     sock.sendall(
         (
             f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+            f"Origin: {PUBLIC_URL}\r\n"
             f"Cookie: {SESSION_COOKIE}={cookie}\r\n"
             f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
         ).encode()
@@ -408,6 +410,7 @@ class TrickledBodyTests(HostedHarness):
                 sock.sendall(
                     (
                         f"POST /api/state?world={world} HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+                        f"Origin: {PUBLIC_URL}\r\n"
                         f"Cookie: {SESSION_COOKIE}={alice}\r\n"
                         "Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n{"
                     ).encode()

@@ -20,7 +20,11 @@ from quiltor.application.history.use_cases import HistoryUseCases
 from quiltor.hosts.web import server
 from quiltor.hosts.web.admission import Shares
 from tests.python.serving import serve
-from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
+from tests.python.test_audit268_identity_support import (
+    PUBLIC_URL,
+    SESSION_COOKIE,
+    HostedHarness,
+)
 from tests.python.test_server_logging import _LiveServer
 
 TIMEOUT = 20
@@ -105,7 +109,7 @@ class LimitedServer(HostedHarness):
 
     def head_of_save(self, account: str, world: str, length: int, extra: str = "") -> bytes:
         return (
-            f"POST /api/state?world={world} HTTP/1.1\r\nHost: localhost\r\n"
+            f"POST /api/state?world={world} HTTP/1.1\r\nHost: localhost\r\nOrigin: {PUBLIC_URL}\r\n"
             f"Cookie: {SESSION_COOKIE}={account}\r\nContent-Type: application/json\r\n"
             f"{extra}Content-Length: {length}\r\n\r\n"
         ).encode()
@@ -311,6 +315,7 @@ class RefusedShareTests(LimitedServer):
         alice, bob = self.login("alice"), self.login("bob")
         failing = (
             "POST /api/project-transfer/preview HTTP/1.1\r\nHost: localhost\r\n"
+            f"Origin: {PUBLIC_URL}\r\n"
             f"Cookie: {SESSION_COOKIE}={alice}\r\nContent-Type: text/plain\r\n"
             "Content-Length: 10\r\n\r\n"
         ).encode()
@@ -439,7 +444,7 @@ class SharedThreadsTests(LimitedServer):
                 )
                 for method, path, header in (
                     ("GET", "/api/version", "Content-Length: 10"),
-                    ("POST", "/login", "Content-Length: 10"),
+                    ("POST", "/login", f"Origin: {PUBLIC_URL}\r\nContent-Length: 10"),
                     ("GET", "/api/whoami", "Transfer-Encoding: chunked"),
                 )
                 for _ in range(3)
@@ -602,7 +607,11 @@ class BodyBudgetTests(LimitedServer):
                     "POST",
                     "/api/project-transfer/preview",
                     bytes(size),
-                    {"Content-Type": "application/zip", "Cookie": f"{SESSION_COOKIE}={alice}"},
+                    {
+                        "Content-Type": "application/zip",
+                        "Cookie": f"{SESSION_COOKIE}={alice}",
+                        "Origin": PUBLIC_URL,
+                    },
                 )
                 self.assertEqual(connection.getresponse().status == 503, refused)
 
@@ -625,7 +634,11 @@ class BodyBudgetTests(LimitedServer):
             "POST",
             "/api/worlds/create",
             json.dumps({"title": "Klein", "backupUrl": ""}),
-            {"Content-Type": "application/json", "Cookie": f"{SESSION_COOKIE}={alice}"},
+            {
+                "Content-Type": "application/json",
+                "Cookie": f"{SESSION_COOKIE}={alice}",
+                "Origin": PUBLIC_URL,
+            },
         )
         self.assertEqual(connection.getresponse().status, 200)
 
@@ -636,6 +649,7 @@ class BodyBudgetTests(LimitedServer):
             port,
             (
                 "POST /api/worlds/create HTTP/1.1\r\nHost: localhost\r\n"
+                f"Origin: {PUBLIC_URL}\r\n"
                 f"Cookie: {SESSION_COOKIE}={alice}\r\nContent-Type: text/plain\r\n"
                 f"Content-Length: {self.SIZE}\r\n\r\n"
             ).encode(),

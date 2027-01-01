@@ -54,6 +54,10 @@ KNOWN_KEYS: dict[str, str] = {
         "API key of an external OpenAI-compatible provider at QUILTOR_AI_URL. Set = external mode, "
         "no local runtime. Not together with QUILTOR_AI_KEY_FILE."
     ),
+    "QUILTOR_AI_PROVIDER": (
+        "anthropic when the server AI is Anthropic's: a hosted account is then asked to agree "
+        "before its texts go there."
+    ),
     "QUILTOR_AI_KEY_FILE": "File holding that API key instead (e.g. a Docker secret).",
     "QUILTOR_AI_MODEL_NAME": "The request's model field for the endpoint, e.g. gpt-4o-mini. Default: local.",
     "QUILTOR_AI_JSON_MODE": (

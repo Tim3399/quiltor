@@ -111,6 +111,7 @@ services:
       # Folder with the model files, inside the container and mounted. Empty: /data/assistant/models.
       QUILTOR_MODELS_DIR: ${QUILTOR_MODELS_DIR:-}
       # External OpenAI-compatible AI endpoint (see .env.example). Empty key = none.
+      QUILTOR_AI_PROVIDER: ${QUILTOR_AI_PROVIDER:-}
       QUILTOR_AI_KEY: ${QUILTOR_AI_KEY:-}
       QUILTOR_AI_KEY_FILE: ${QUILTOR_AI_KEY_FILE:-}
       QUILTOR_AI_JSON_MODE: ${QUILTOR_AI_JSON_MODE:-}

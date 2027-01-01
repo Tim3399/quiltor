@@ -24,7 +24,12 @@ import _isolation  # noqa: F401
 
 from quiltor.delivery.http import routes as api_routes
 from tests.python.request_timeout import REQUEST_TIMEOUT
-from tests.python.test_audit268_identity_support import PUBLIC_URL, SESSION_COOKIE, HostedHarness
+from tests.python.test_audit268_identity_support import (
+    PLAIN_COOKIE,
+    PUBLIC_URL,
+    SESSION_COOKIE,
+    HostedHarness,
+)
 
 
 class RenderSessionUnderOidcTests(HostedHarness):
@@ -48,7 +53,7 @@ class RenderSessionUnderOidcTests(HostedHarness):
             (
                 value.split(";", 1)[0]
                 for key, value in page.getheaders()
-                if key.lower() == "set-cookie" and value.startswith(SESSION_COOKIE + "=")
+                if key.lower() == "set-cookie" and value.startswith(PLAIN_COOKIE + "=")
             ),
             "",
         )

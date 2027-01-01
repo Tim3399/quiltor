@@ -26,7 +26,11 @@ from quiltor.infrastructure.identity.runtime import (
 from quiltor.infrastructure.pdf import unavailable
 from quiltor.infrastructure.pdf.node_chromium import RENDER_TIMEOUT_SECONDS
 from tests.python.logged_requests import logged_requests
-from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
+from tests.python.test_audit268_identity_support import (
+    PLAIN_COOKIE,
+    SESSION_COOKIE,
+    HostedHarness,
+)
 
 
 class RoleAndAccountFollowTheProviderTests(HostedHarness):
@@ -349,7 +353,7 @@ class RenderTokenTests(HostedHarness):
         token = self.issue(alice, world)
         status, _, _, cookies = self.request("GET", f"/api/state?world={world}&renderToken={token}")
         self.assertEqual(status, 200)
-        cookie = next(c for c in cookies if c.startswith(SESSION_COOKIE + "="))
+        cookie = next(c for c in cookies if c.startswith(PLAIN_COOKIE + "="))
         self.assertIn("Max-Age=90", cookie)
         self.assertEqual(
             self.request("GET", f"/api/state?world={world}&renderToken={token}")[0], 401
@@ -366,9 +370,7 @@ class RenderTokenTests(HostedHarness):
         token = self.issue(alice, world)
         _, _, _, cookies = self.request("GET", f"/api/state?world={world}&renderToken={token}")
         value = (
-            next(c for c in cookies if c.startswith(SESSION_COOKIE + "="))
-            .split(";")[0]
-            .split("=")[1]
+            next(c for c in cookies if c.startswith(PLAIN_COOKIE + "=")).split(";")[0].split("=")[1]
         )
         _status, document, _, _ = self.json_request(
             "GET", "/api/capabilities", cookies={SESSION_COOKIE: value}

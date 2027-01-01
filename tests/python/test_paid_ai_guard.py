@@ -227,7 +227,13 @@ class ClientCannotChooseTests(_Hosted):
 
         names = ("provider", "model", "effort", "key", "apiKey", "engineModel")
         injected: dict[str, str] = dict.fromkeys(names, "injected-9f3a")
-        status, answer, _ = self.submit(self.session, self.world, "loaded", **injected)
+        status, answer, _ = self.call(
+            "POST",
+            "/api/assistant/jobs",
+            self.session,
+            {"worldId": self.world, "question": "Wer ist Mara?", "mode": "chat", **injected},
+            **{"Idempotency-Key": "loaded"},
+        )
         self.assertEqual(status, 202, answer)
         self.finished(self.session, self.world, answer["job"]["id"])
         self.assertNotIn("injected-9f3a", json.dumps(self.provider.calls))
@@ -328,9 +334,7 @@ class CookieTests(_Hosted):
         self.assertFalse([part for part in parts if part.startswith("domain")])
 
         _, session = _cookie_name_value(cookie)
-        _, _, _, cleared = self._request(
-            "POST", "/logout", body={}, headers={"Origin": PUBLIC}, cookies={COOKIE: session}
-        )
+        _, _, _, cleared = self._request("POST", "/logout", body={}, cookies={COOKIE: session})
         [gone] = [c for c in cleared if c.startswith(f"{COOKIE}=")]
         self.assertIn("Max-Age=0", gone)
         self.assertIn("Secure", gone)

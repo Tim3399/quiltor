@@ -713,7 +713,7 @@ class CloudSyncOwnershipRouteTests(_LiveSyncServer):
         bob_status, bob = self.json_request(
             "GET",
             f"/api/sync?world={world['id']}",
-            cookies={SESSION_COOKIE: bob_session},
+            cookies={f"__Host-{SESSION_COOKIE}": bob_session},
         )
 
         self.assertEqual(anonymous_status, 401, anonymous)

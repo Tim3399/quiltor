@@ -18,7 +18,12 @@ import _isolation  # noqa: F401
 from quiltor.application.errors import PdfRendererError
 from quiltor.modules.identity.service import OWNER_COOKIE_MAX_AGE, LocalIdentity
 from tests.python.request_timeout import REQUEST_TIMEOUT
-from tests.python.test_audit268_identity_support import PUBLIC_URL, SESSION_COOKIE, HostedHarness
+from tests.python.test_audit268_identity_support import (
+    PLAIN_COOKIE,
+    PUBLIC_URL,
+    SESSION_COOKIE,
+    HostedHarness,
+)
 from tests.python.test_audit_t269_desktop import _LocalServer
 
 
@@ -92,13 +97,13 @@ class _DesktopServer(_LocalServer):
 class RenderKeepsTheWindowSignedInTests(_DesktopServer):
     def test_a_print_window_that_clears_the_cookies_leaves_the_owner_signed_in(self):
         world = self.open_window()
-        owner = self.jar[SESSION_COOKIE]
+        owner = self.jar[PLAIN_COOKIE]
         self.render_with(self.clearing_window)
         status, _, content = self.ask("POST", "/api/book.pdf", self.jar, {"worldId": world})
         self.assertEqual((status, content[:5]), (200, b"%PDF-"))
         # The stand-in really took a render session in between, so the answer is what restored it.
         self.assertIn(self.identity.render_tokens.ttl_seconds, self.jar.ages)
-        self.assertEqual(self.jar[SESSION_COOKIE], owner)
+        self.assertEqual(self.jar[PLAIN_COOKIE], owner)
         self.assertEqual(self.jar.ages[-1], OWNER_COOKIE_MAX_AGE)
         self.assertEqual(self.whoami(self.jar), 200)
 
@@ -107,7 +112,7 @@ class RenderKeepsTheWindowSignedInTests(_DesktopServer):
             with self.subTest(failure=type(failure).__name__):
                 self.jar.clear()
                 world = self.open_window()
-                owner = self.jar[SESSION_COOKIE]
+                owner = self.jar[PLAIN_COOKIE]
 
                 def failing(url: str, failure=failure) -> bytes:
                     self.clearing_window(url)
@@ -116,7 +121,7 @@ class RenderKeepsTheWindowSignedInTests(_DesktopServer):
                 self.render_with(failing)
                 status, _, _ = self.ask("POST", "/api/book.pdf", self.jar, {"worldId": world})
                 self.assertGreaterEqual(status, 500)
-                self.assertEqual(self.jar[SESSION_COOKIE], owner)
+                self.assertEqual(self.jar[PLAIN_COOKIE], owner)
 
     def test_a_render_session_is_never_given_the_owners_cookie(self):
         world = self.open_window()
@@ -140,20 +145,20 @@ class RenderKeepsTheWindowSignedInTests(_DesktopServer):
         stranger = self.identity.auth.create_session(self.identity.master_sub, "", "")
         self.render_with(lambda _url: b"%PDF-1.7 stand-in")
         jar = _Jar()
-        jar[SESSION_COOKIE] = stranger
+        jar[PLAIN_COOKIE] = stranger
         status, received, _ = self.ask("POST", "/api/book.pdf", jar, {"worldId": world})
         self.assertEqual(status, 200)
         self.assertNotIn("set-cookie", {name.lower() for name, _ in received})
 
     def test_a_cookie_renewed_by_the_same_request_is_not_replaced_by_the_old_one(self):
         world = self.open_window()
-        old = self.jar[SESSION_COOKIE]
+        old = self.jar[PLAIN_COOKIE]
         self.render_with(lambda _url: b"%PDF-1.7 stand-in")
         cast(Any, self.identity.auth)._sessions.pop(old)
         _, received, _ = self.ask("POST", "/api/book.pdf", self.jar, {"worldId": world})
         cookies = [value for name, value in received if name.lower() == "set-cookie"]
         self.assertEqual(len(cookies), 1)
-        self.assertNotEqual(self.jar[SESSION_COOKIE], old)
+        self.assertNotEqual(self.jar[PLAIN_COOKIE], old)
 
     def test_a_trusted_loopback_server_sets_nothing(self):
         """The source checkout: its cookie is an ordinary session, not a lasting one."""
@@ -180,11 +185,11 @@ class RenderTokenIsSpentTests(_DesktopServer):
 class RestartTests(_DesktopServer):
     def test_the_last_runs_cookie_does_not_stand_in_the_way_of_the_open_code(self):
         """A kept profile brings the old process's cookie along."""
-        self.jar[SESSION_COOKIE] = "cookie-of-an-earlier-process"
+        self.jar[PLAIN_COOKIE] = "cookie-of-an-earlier-process"
         self.assertEqual(self.whoami(self.jar), 401)
         status, _, _ = self.ask("GET", f"/?code={self.identity.issue_open_code()}", self.jar)
         self.assertEqual(status, 302)
-        self.assertNotEqual(self.jar[SESSION_COOKIE], "cookie-of-an-earlier-process")
+        self.assertNotEqual(self.jar[PLAIN_COOKIE], "cookie-of-an-earlier-process")
         self.assertEqual(self.whoami(self.jar), 200)
 
     def test_a_cookie_of_one_process_opens_nothing_in_the_next(self):
