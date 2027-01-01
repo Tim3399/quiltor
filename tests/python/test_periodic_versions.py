@@ -20,6 +20,7 @@ from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.infrastructure.persistence.world_locks import world_key
 from tests.python.test_damaged_world_recovery import _World
 from tests.python.test_example_world_preview import _Server
+from tests.python.test_held_world import adapter_module, simulated_hold
 from tests.python.test_process_locks import Helper
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -204,6 +205,49 @@ class SweepTests(_Case):
         self._later(hours=2)
         self._write("zwei")
         self.assertEqual(["alive-1"], sorted(folder.name for folder in staging.iterdir()))
+
+
+class AfterTheSaveTests(_Case):
+    """The save was fine; by the time the version is made the world is not."""
+
+    def _saved_and_not_made(self) -> threading.Event:
+        go = threading.Event()
+        real = self.worker.check_copy
+
+        def held_back(path: Path) -> CopyCheck:
+            go.wait(60)
+            return real(path)
+
+        self.worker.check_copy = held_back
+        self.addCleanup(go.set)
+        self._later(hours=1)
+        self._save_text("Danach.")
+        return go
+
+    def _history(self) -> dict[str, bytes]:
+        return {
+            path.relative_to(self.history).as_posix(): path.read_bytes()
+            for path in sorted(self.history.rglob("*"))
+            if path.is_file()
+        }
+
+    def test_a_world_that_is_damaged_by_then_gets_no_version(self):
+        go = self._saved_and_not_made()
+        self._damage("header")
+        log = Path(f"{self.database}-wal")
+        log.write_bytes(b"newest text may be here" * 50)
+        before = self._history(), self.database.read_bytes(), log.read_bytes()
+        go.set()
+        self._idle()
+        self.assertEqual(before, (self._history(), self.database.read_bytes(), log.read_bytes()))
+
+    def test_a_world_that_is_held_by_then_gets_no_version(self):
+        go = self._saved_and_not_made()
+        before = self._history()
+        with patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0), simulated_hold(self.database):
+            go.set()
+            self._idle()
+        self.assertEqual(before, self._history())
 
 
 class LimitTests(_Case):

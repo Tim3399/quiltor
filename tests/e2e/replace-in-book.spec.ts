@@ -18,7 +18,9 @@ const bodies = async (page: Page, world: string) => {
 };
 const versions = async (page: Page, world: string) => {
   const answer = await page.request.get(`/api/history?world=${world}`);
-  return (await answer.json()).commits.map(({ subject }: { subject: string }) => subject);
+  // The kept ones: a save may leave an automatic version beside them at any moment.
+  const { commits } = (await answer.json()) as { commits: { kind: string; subject: string }[] };
+  return commits.filter(({ kind }) => kind !== "automatic").map(({ subject }) => subject);
 };
 
 async function openBar(page: Page, query: string, replacement: string, locale = "de") {

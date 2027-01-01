@@ -280,11 +280,9 @@ class PeriodicVersions:
             if not free:
                 return
             with self.lock:
-                if (
-                    not self._alive(job)
-                    or self.store.history_stamp(context) != job.stamp
-                    or self.store.newest_holds(context, digests)
-                ):
+                # An unchanged stamp is an unchanged index: what the newest version holds
+                # was compared above and is not read again under the application lock.
+                if not self._alive(job) or self.store.history_stamp(context) != job.stamp:
                     return
                 if used <= allowance:
                     self.store.append_periodic(context, files, staged, job.made)
@@ -343,7 +341,12 @@ class PeriodicVersions:
         self.store.apply_pruning(context, gone, stamp, referenced)
 
     def _alive(self, job: _Job) -> bool:
-        return any(world["id"] == job.world_id for world in self.worlds().list(job.owner_sub))
+        """Whether the world is still there and well: one that has become damaged or held since
+        the save gets nothing written into its history."""
+        return any(
+            world["id"] == job.world_id and not (world.get("damaged") or world.get("held"))
+            for world in self.worlds().list(job.owner_sub)
+        )
 
     def _failed(self, world_id: str, error: Exception) -> None:
         # sqlite3 errors and the file system's: the message may name a path, the type does not.

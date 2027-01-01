@@ -267,6 +267,7 @@ class DocumentWireV1Tests(unittest.TestCase):
                     SimpleNamespace(
                         db_path="world.sqlite3",
                         world=SimpleNamespace(document_location="world-location"),
+                        session=SimpleNamespace(sub="author"),
                     ),
                 )
                 for presence in corpus["optionalPresence"]:
@@ -291,6 +292,7 @@ class DocumentWireV1Tests(unittest.TestCase):
                         SimpleNamespace(
                             lock=RLock(),
                             documents=accepted_operations,
+                            before_save=lambda *_: None,
                         ),
                         kind=kind,
                     )
@@ -313,6 +315,7 @@ class DocumentWireV1Tests(unittest.TestCase):
                         SimpleNamespace(
                             lock=RLock(),
                             documents=rejected_operations,
+                            before_save=lambda *_: None,
                         ),
                         kind=kind,
                     )
@@ -371,6 +374,7 @@ class DocumentWireV1Tests(unittest.TestCase):
             SimpleNamespace(
                 db_path="world.sqlite3",
                 world=SimpleNamespace(document_location="world-location"),
+                session=SimpleNamespace(sub="author"),
             ),
         )
         with patch("builtins.print"):
@@ -393,7 +397,9 @@ class DocumentWireV1Tests(unittest.TestCase):
                 documents._write(
                     writer,
                     request,
-                    SimpleNamespace(lock=RLock(), documents=operations),
+                    SimpleNamespace(
+                        lock=RLock(), documents=operations, before_save=lambda *_: None
+                    ),
                     kind="manuscript",
                 )
                 if case["expect"] == "accept":
@@ -903,12 +909,13 @@ class DocumentWireV1Tests(unittest.TestCase):
             malformed.append(candidate)
 
         operations = MagicMock()
-        app = SimpleNamespace(lock=RLock(), documents=operations)
+        app = SimpleNamespace(lock=RLock(), documents=operations, before_save=lambda *_: None)
         request = cast(
             Request,
             SimpleNamespace(
                 db_path="world.sqlite3",
                 world=SimpleNamespace(document_location="world-location"),
+                session=SimpleNamespace(sub="author"),
             ),
         )
         for candidate in malformed:
@@ -963,12 +970,13 @@ class DocumentWireV1Tests(unittest.TestCase):
             state=deepcopy(fixture["payload"]), revision=fixture["revision"]
         )
         operations.save_with_status.return_value = DocumentSaveResult(fixture["revision"] + 1)
-        app = SimpleNamespace(lock=RLock(), documents=operations)
+        app = SimpleNamespace(lock=RLock(), documents=operations, before_save=lambda *_: None)
         request = cast(
             Request,
             SimpleNamespace(
                 db_path="world.sqlite3",
                 world=SimpleNamespace(document_location="world-location"),
+                session=SimpleNamespace(sub="author"),
             ),
         )
         reader = SimpleNamespace(send_json=MagicMock())

@@ -131,6 +131,8 @@ class HeldWorldTests(_World, unittest.TestCase):
         self.addCleanup(environment.stop)
         self.server = _Server(Path(self.temp.name))
         self.addCleanup(self.server.close)
+        # Not about automatic versions, and a worker would write beside what is compared (T-233).
+        self.server.application.periodic_versions = None
         self.paths = config.SQLitePaths.from_data_directory(Path(self.temp.name))
         # A wait for a held file is real time; nothing here needs it.
         quick = patch.object(world_catalog, "_REMOVE_RETRY_DELAYS", (0.001,))

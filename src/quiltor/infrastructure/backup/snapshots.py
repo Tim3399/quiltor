@@ -652,15 +652,25 @@ class SnapshotStore:
     def _labels_path(self, ctx: HistoryContext) -> Path:
         return ctx.root / LABELS_NAME
 
-    def _append_label(self, ctx: BackupContext, snapshot_id: str, kind: SnapshotKind) -> None:
+    def _append_label(
+        self,
+        ctx: BackupContext,
+        snapshot_id: str,
+        kind: SnapshotKind,
+        *,
+        entries: list[SnapshotManifest] | None = None,
+        counted: bool = False,
+    ) -> None:
         """Record who named a snapshot. Written after its index entry, by the same
         caller under the same lock: an interruption in between leaves the entry
         unlabelled, and reading falls back to its stored name."""
         _assert_contained(ctx.root, self._labels_path(ctx))
-        if kind != "periodic" and (ctx.root / PERIODIC_BYTES_NAME).exists():
-            entry = self._resolve(ctx, snapshot_id)
+        # `counted`: `_append_entry` has just counted this version's blobs.
+        if not counted and kind != "periodic" and (ctx.root / PERIODIC_BYTES_NAME).exists():
+            known = self.entries(ctx) if entries is None else entries
+            entry = self._find(known, snapshot_id)
             if entry is not None:
-                self._count_less(ctx, entry)
+                self._count_less(ctx, entry, known)
         with _held(ctx.root) as root, root.open(LABELS_NAME, "a+b") as labels:
             labels.seek(0, os.SEEK_END)
             if labels.tell():
@@ -890,19 +900,19 @@ class SnapshotStore:
         self,
         ctx: BackupContext,
         entry: SnapshotManifest,
-        parsed: tuple[bytes, int] | None = None,
+        parsed: tuple[bytes, int, list[SnapshotManifest]] | None = None,
     ) -> None:
         """Repair an interrupted final append before durably recording another entry."""
 
         path = self._index_path(ctx)
-        self._count_less(ctx, entry)
         with _held(ctx.root) as root, root.open(path.name, "r+b") as index:
             payload = index.read()
             # `parsed` spares parsing the index again, as long as nobody wrote to it since.
             if parsed is not None and parsed[0] == payload:
-                retained_bytes = parsed[1]
+                _, retained_bytes, entries = parsed
             else:
-                _, retained_bytes = self._parse_index(ctx, payload)
+                entries, retained_bytes = self._parse_index(ctx, payload)
+            self._count_less(ctx, entry, entries)
             index.seek(retained_bytes)
             index.truncate()
             if retained_bytes and payload[retained_bytes - 1 : retained_bytes] not in {
@@ -956,14 +966,19 @@ class SnapshotStore:
                 sizes[digest] = self._blob_path(ctx, digest).stat().st_size
         return only, sizes
 
-    def _count_less(self, ctx: HistoryContext, entry: SnapshotManifest) -> None:
+    def _count_less(
+        self,
+        ctx: HistoryContext,
+        entry: SnapshotManifest,
+        entries: list[SnapshotManifest] | None = None,
+    ) -> None:
         """Before `entry` is named as anything but an automatic version: its blobs that only such
         versions held count for the account again (R6b). Where that cannot be worked out or
         written, the write it belongs to fails, rather than leave the number too high."""
         path = ctx.root / PERIODIC_BYTES_NAME
         if not path.exists():
             return
-        only, sizes = self.periodic_holdings(ctx, self.entries(ctx))
+        only, sizes = self.periodic_holdings(ctx, self.entries(ctx) if entries is None else entries)
         held = set().union(*only.values())
         named = held & set(_manifest_digests(entry, ctx.root.name).values())
         if not named:
@@ -979,8 +994,10 @@ class SnapshotStore:
         with _held(ctx.root) as root:
             root.put(PERIODIC_BYTES_NAME, f"{total}\n".encode(), prefix=HISTORY_STAGING_PREFIX)
 
-    def recount_periodic_bytes(self, ctx: HistoryContext) -> int:
-        only, sizes = self.periodic_holdings(ctx, self.entries(ctx))
+    def recount_periodic_bytes(
+        self, ctx: HistoryContext, entries: list[SnapshotManifest] | None = None
+    ) -> int:
+        only, sizes = self.periodic_holdings(ctx, self.entries(ctx) if entries is None else entries)
         total = sum(sizes.get(digest, 0) for digest in set().union(*only.values()))
         self._write_periodic_bytes(ctx, total)
         return total
@@ -1001,7 +1018,9 @@ class SnapshotStore:
     ) -> None:
         """Make `files` a version of its own, dated `made`, from blobs already compressed in
         `staged` under their digests. Only under the exclusive history lock."""
-        earlier = self.entries(ctx)
+        index = self._index_path(ctx)
+        payload_before = index.read_bytes() if index.exists() else b""
+        earlier, retained_bytes = self._parse_index(ctx, payload_before)
         previous = earlier[-1] if earlier else None
         if previous is not None:
             made = max(made, datetime.fromisoformat(previous["created"]).replace(tzinfo=None))
@@ -1029,9 +1048,9 @@ class SnapshotStore:
         }
         draft["id"] = manifest_identifier(draft, FORMAT_VERSION)
         entry = validate_manifest(draft, expected_world=ctx.root.name).document
-        self._append_entry(ctx, entry)
+        self._append_entry(ctx, entry, (payload_before, retained_bytes, earlier))
         self._append_label(ctx, entry["id"], "periodic")
-        self.recount_periodic_bytes(ctx)
+        self.recount_periodic_bytes(ctx, [*earlier, entry])
 
     def history_stamp(self, ctx: HistoryContext, referenced: Collection[str] = ()) -> str:
         """Changes with what a plan to thin out was made of: the index, the labels, the record
@@ -1376,7 +1395,7 @@ class SnapshotStore:
             again = kind == "manual" and bool(message)
             if not again:
                 keeps: SnapshotKind = "automatic" if kind == "manual" else kind
-                self._append_label(ctx, previous_entry["id"], keeps)
+                self._append_label(ctx, previous_entry["id"], keeps, entries=earlier)
         if not changes and not again:
             warning = None
             if push:
@@ -1422,10 +1441,10 @@ class SnapshotStore:
         # identical content taken at different times stay distinct entries.
         draft["id"] = manifest_identifier(draft, FORMAT_VERSION)
         entry = validate_manifest(draft, expected_world=ctx.root.name).document
-        self._append_entry(ctx, entry, (payload_before, retained_bytes))
+        self._append_entry(ctx, entry, (payload_before, retained_bytes, earlier))
         self._log_left_out(ctx, left_out)
         try:
-            self._append_label(ctx, entry["id"], kind)
+            self._append_label(ctx, entry["id"], kind, counted=True)
         except (BackupContractError, OSError) as error:
             # The snapshot exists once its index line is written. A missing label only
             # words the display, which then falls back to the stored name; a 500 here
