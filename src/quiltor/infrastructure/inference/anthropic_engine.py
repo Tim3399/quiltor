@@ -360,9 +360,7 @@ class AnthropicInferenceEngine:
             self._problem = self._limits_problem()
             variable = LIMITS_FILE_VARIABLE if self._problem else ""
         if self._problem:
-            logger.event(
-                "error", "assistant.engine_refused", variable=variable, reason=self._problem
-            )
+            logger.event("error", "assistant.engine_refused", variable=variable)
 
     def _limits_problem(self) -> str:
         """Why the limits file lets no call through now; "" when it does. Read at every call,
