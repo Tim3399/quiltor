@@ -265,6 +265,7 @@ export function TimelineStrip({
           />
           <IconButton
             className="timeline-delete-action"
+            data-delete-scope="strip"
             tone="danger"
             label={t("deleteMoment")}
             icon={<Trash2 />}
