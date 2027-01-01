@@ -125,7 +125,8 @@ name and no step. Its annotations say why:
 Nothing in this repository cancelled it:
 
 - no `timeout-minutes` in `test.yml`, and a timeout counts execution, not queue time;
-- `test.yml`'s concurrency cancels only pull requests, and `release.yml` has none;
+- `test.yml`'s concurrency cancels only pull requests, and `release.yml` has none (see "What may be
+  cancelled");
 - every matrix has `fail-fast: false`, and the browser slot that failed at 23:35:51 is in another
   job;
 - `browser-e2e` started at 23:37:30, after the cancellation, and only reads results.
@@ -271,14 +272,18 @@ suite always runs.
 Left out, each slot says so in its log and in the run's summary, and the verdict is
 `full-matrix-design-on-linux-only`, never `full-success`: such a run is no release evidence. The
 planner assigns the product suite first and the design suite onto what is left, so the slots stay
-even without it: `test-shards.mjs plan` on the suites of v3.27.0 gives 3.1 minutes of product and
-unit tests on every Windows slot and 7.6 on every macOS slot, with 1.2 and 3.4 minutes of design
-tests on top when they run.
+even without it: `test-shards.mjs plan` prints the minutes of both suites for every slot.
 
 **Reading a run afterwards** (T-345). GitHub gives the inputs of a manual run back nowhere, so its
 name carries them: `Test of <branch>: full matrix`, `full matrix, design on Linux only` or
 `reduced matrix` (`display_title` in the API). `browser-e2e` writes the verdict into the summary
-with the run and its attempt.
+with the run and its attempt, and a release keeps them for good: `release-manifest.json` carries
+`testEvidence` with `verdict`, `runId` and `runAttempt`. The attempt is the one the tests passed in,
+so a release whose tests needed a rerun says so; rerunning a later job does not change it.
+`release_manifest.py` makes and loads no manifest with another verdict than `full-success`.
+
+No run is cut short because its tree was tested before: every run tests for itself, and the verdict
+always speaks of its own jobs.
 
 **On request only.** Two jobs start with a manual run that asks for them, and no gate waits for
 them: `llama_conformance` (`docs/architecture/local-ai-conformance.md`) and `pdf_sandbox_profile`
@@ -306,9 +311,9 @@ test.yml with GitHub's comparison rules for these cases:
 | OIDC browser sessions (on a pull request only when it reaches them) | 1                           | 1                      |
 | Core on macOS and Windows                                           | 2                           | 2                      |
 | Linux browser slots + `browser-e2e` aggregator                      | 6 + 1                       | 6 + 1                  |
-| Browser on Windows (18 slots) and macOS (4 slots)                   | 22                          | --                     |
+| Browser on Windows (20 slots) and macOS (4 slots)                   | 24                          | --                     |
 | Smoke on Windows and macOS                                          | --                          | 2                      |
-| **Total**                                                           | **38** (was 23)             | **18** (was 23)        |
+| **Total**                                                           | **40** (was 23)             | **18** (was 23)        |
 
 Why this cut:
 
@@ -320,7 +325,7 @@ Why this cut:
   with slots 2 and 3 (6.5). Windows has run the whole product suite that way for a long time, so
   the tests do not depend on each other's order there. **Should the first CI run show
   order-dependent failures on Linux anyway, they belong to T-34 (flakes), not back into T-33.**
-- **Windows has eighteen slots since T-696, after fourteen (T-539, D-661), thirteen (T-439-2, D-590), twelve, ten (T-266), nine (T-220) and eight.** Chromium exhausted the Windows runner's network buffers after
+- **Windows has twenty slots since T-233, after eighteen (T-696), fourteen (T-539, D-661), thirteen (T-439-2, D-590), twelve, ten (T-266), nine (T-220) and eight.** Chromium exhausted the Windows runner's network buffers after
   more than 115 product tests, even with serialized contexts. The slots keep each product
   process below that; the design shard runs as its own process afterwards.
 - **Fewer setups, the same tests.** Product and design used to have separate Windows and macOS
@@ -377,8 +382,8 @@ path`), plus a wall factor per suite and system: wall time of the slots over the
   (2.5 min), the audit rules in Linux slot 6 (9 s), measured in the run on 15e0b43.
 - **Windows** keeps its cap: at most 100 product tests per slot (the network buffers ran out
   above 115). The slots grew with the suite: eight, then nine (T-220), ten (T-266, D-188),
-  twelve (D-392, D-443), thirteen (T-439-2, D-590), fourteen (T-528, D-661) and eighteen (T-696, four at once so that
-  waiting branches fit too), each time because
+  twelve (D-392, D-443), thirteen (T-439-2, D-590), fourteen (T-528, D-661), eighteen (T-696) and twenty
+  (T-233, two at once so that waiting branches fit too), each time because
   the product suite no longer fitted the slots below it at the cap. The cap stays at 100, because
   it is measured, not chosen. No count of tests is kept here: the planner refuses a suite that
   does not fit (`N tests do not fit S slots of at most 100`), and `tools/dev/test-shards.test.mjs`
@@ -411,6 +416,15 @@ test.yml:
   macOS runner test.yml asks for, matrices and called workflows included, except the smoke job
   full mode skips, and fails above five (`MACOS_CONCURRENT_LIMIT`).
   Release Build's `macos-direct` needs the tests, so it never overlaps.
+- **The backend suite runs one process per test module** (T-252), on all three systems, through
+  `python tools/dev/backend-tests.py --workers 0`; 0 is one process per processor. The runner
+  compares what it ran with what discovery finds, so a module that fails, does not load or holds
+  no test is red. `tests/python/durations.json` puts the long modules first; a module without an
+  entry counts with the average time per test, and `--write-durations` records a run. Modules
+  that need the machine to themselves stand in `ALONE` in the runner and run last, one at a time.
+  A module still running after 15 minutes is ended and named as hanging; the others go on.
+  The fallback is the serial command, which finds the same tests:
+  `python -m unittest discover -s tests/python -t tests/python`.
 - **The desktop window runs inside Core** (T-458), ahead of the backend suite since T-277, so that a
   red window shows after minutes. It hides nothing: the steps after it run all the same. Core
   installs the release's locked desktop packages into an environment of their own, beside the
@@ -731,7 +745,7 @@ the checkout (`persist-credentials: false`).
 ### The gate: `browser-e2e`
 
 `browser-e2e` keeps its name (no branch-protection change) and now gates every filtered job. It
-needs `plan` and all nine filtered jobs, runs `if: always()`, and per job passes only `success`,
+needs `plan` and every filtered job, runs `if: always()`, and per job passes only `success`,
 or `skipped` when the plan did not select it. A selection is written as `!= 'false'`, so a
 missing plan output counts as selected and its skip is red. Failure, cancellation, a failed plan
 and any other skip are red. `FILTERED_JOBS` in `workflow_contract.py` is the list; a new job in
@@ -747,12 +761,19 @@ filtered job to be selected except the reduced-only smoke test (`REDUCED_ONLY`),
 `verdict=full-success` only after that and only with the design suite on every system; `workflow_call.outputs.verdict` points at it, with
 `permissions: {}`. A push to main no longer starts this workflow: `release.yml` calls it with
 `full_matrix: true` and `design_on_every_system: true`, so the check is reported as `Full test matrix / browser-e2e` there and as
-`browser-e2e` on a pull request. Only pull requests cancel superseded runs; every other run has a
-group of its own (before, 13 of the last 60 main pushes were cancelled by a newer push). The
-release now runs the full matrix once, beside its own gate, instead of twice at the same time.
-`workflow_contract.py` holds the verdict, the expansions (6 Linux slots, 2 core runners, 22
-cross-platform browser slots), the triggers, the concurrency, the allowed step conditions and
-that a full-mode run skips nothing.
+`browser-e2e` on a pull request. The release now runs the full matrix once, beside its own gate, instead of twice at the same time.
+`workflow_contract.py` holds the verdict, the expansions (`FULL_MATRIX_EXPANSIONS`), the triggers,
+the concurrency, the allowed step conditions and that a full-mode run skips nothing.
+
+### What may be cancelled
+
+Only a pull request's superseded run. A push to main, a manual run and a scheduled one are never
+cancelled by a newer one (D-700); before, 13 of the last 60 main pushes were. In Test, the llama
+conformance, the AppArmor profile and CodeQL each of them has a group of its own, so two manual runs
+on one branch, with the same inputs or not, both finish. Release Build has no group at all. Release
+Publish, the writing data and the visual baselines run one after another: a running one is never
+cancelled, only one that still waits gives way to a newer one.
+`validate_only_pull_requests_cancel` in `workflow_contract.py` holds this for every workflow.
 
 ### Browser jobs start beside `frontend` (T-46)
 
@@ -1002,9 +1023,9 @@ The workflow used to start on every push outside `main`; with one push per task 
 stood in the queue in one night. It now starts
 
 - on a push that changes what the pictures are made from: the client, the texts, the test world,
-  the spec with its pictures, and the tools and configurations that take them. The workflow lists
-  the paths; `validate_bootstrap_triggers` derives them from the imports and is red when one is
-  missing;
+  the spec with its pictures, and the tools and configurations that take them, the `tsconfig` files
+  included. The workflow lists the paths; `validate_bootstrap_triggers` derives them from the
+  imports and is red when one is missing;
 - and only when that push brings a commit no earlier push had. A reset, or a new branch on a
   commit that was already pushed, shows a skipped run and takes no runner;
 - on a dispatch, always.
@@ -1078,8 +1099,9 @@ passed against it 18 of 18 times.
 A baseline that comes out differently from one page load to the next turns every later
 comparison into a coin toss. So the bootstrap job now takes each image it created a second
 time. `tools/dev/capture-twice.mjs` sets aside the images that are untracked in the snapshot
-directory, runs the bootstrap pass again, and fails unless every image comes out byte for byte
-the same. Both takes of a differing image are kept in `test-results/capture-twice/`
+directory, runs the bootstrap pass again, and fails unless every image comes out the same, up to
+2 of 255 per colour value: the smoothed edges of the overview map differ by that much now and
+then (36 pixels in run 53208453053), which nobody sees. Both takes of a differing image are kept in `test-results/capture-twice/`
 (`<name>.first-take.png`, `<name>.second-take.png`), which the diagnostics artifact carries, and
 the job stops before anything is checked in.
 

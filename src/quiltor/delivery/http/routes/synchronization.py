@@ -137,7 +137,10 @@ def sync_status(handler, request: Request, app) -> None:
     with _failures_answered(handler):
         authorization = _authorization(app, request)
         result = app.synchronization.status(
-            context, request.session.sub, authorization, local_lock=app.lock
+            context,
+            request.session.sub,
+            authorization,
+            local_lock=app.history_lock(request.world.id),
         )
         handler.send_json(result)
 
@@ -196,7 +199,7 @@ def synchronize(handler, request: Request, app) -> None:
             action,
             expected_generation=expected_generation,
             expected_local_fingerprint=expected_fingerprint,
-            local_lock=app.lock,
+            local_lock=app.history_lock(world.id),
         )
         action_fields = {"reloadRequired", "localSnapshotId", "warnings"}
         response = {

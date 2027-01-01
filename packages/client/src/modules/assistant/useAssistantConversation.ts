@@ -503,7 +503,7 @@ export function useAssistantConversation({
             sent.map(({ change }) => change),
             sent.map(({ card }) => card),
           )
-        : { appliedIndices: [], skipped: [] };
+        : { appliedIndices: [], skipped: [], left: {} };
       const acceptedIndices = [
         ...result.appliedIndices.map((offset) => sent[offset].index),
         ...existing.map(({ index }) => index),
@@ -519,12 +519,16 @@ export function useAssistantConversation({
           const candidateChoices = { ...entry.candidateChoices };
           for (const index of acceptedIndices)
             if (!choices.chosen(index)) delete candidateChoices[index];
+          const leftOpen = { ...entry.leftOpen };
+          for (const { index } of accepted) delete leftOpen[index];
+          for (const [offset, count] of Object.entries(result.left ?? {}))
+            leftOpen[sent[Number(offset)].index] = count;
           return {
             ...entry,
             applied: [...new Set([...entry.applied, ...acceptedIndices])],
             candidateChoices,
             proposalErrors,
-            leftOpen: result.left || undefined,
+            leftOpen,
           };
         }),
       );

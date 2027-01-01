@@ -147,8 +147,8 @@ class HostedDeviceSyncTest(_SyncServer):
             status, _, raw = self.request(
                 "POST", "/api/backup", {"worldId": self.world_id, "push": True}
             )
-        self.assertEqual(status, 403)
-        self.assertEqual(json.loads(raw)["error"]["code"], "sync.forbidden_hosted")
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(raw)["error"]["code"], "request.invalid")
         self.assertFalse(json.loads(raw)["error"]["retryable"])
         commit.assert_not_called()
 
@@ -186,15 +186,6 @@ class LocalDeviceSyncTest(_SyncServer):
         status, _, raw = self.call("GET", "/api/sync")
         self.assertEqual(status, 200)
         self.assertIs(json.loads(raw)["configured"], False)
-
-    def test_local_push_is_not_refused_as_hosted(self):
-        status, _, raw = self.request(
-            "POST", "/api/backup", {"worldId": self.world_id, "push": True}
-        )
-        # Without a target the upload fails for its own reason
-        # (backup.authorization_unavailable), never as a hosted refusal.
-        self.assertNotEqual(json.loads(raw).get("error", {}).get("code"), "sync.forbidden_hosted")
-        self.assertNotEqual(status, 200, raw[:400])
 
     def test_local_stores_the_sync_target_of_a_new_world(self):
         status, _, raw = self.request(

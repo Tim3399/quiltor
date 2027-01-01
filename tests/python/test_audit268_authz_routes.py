@@ -376,7 +376,7 @@ class SyncAndSecretsTests(TwoAccountsTests):
         status, document, _, _ = self.as_bob(
             "POST", "/api/backup", {"worldId": self.bobs_world, "push": True}
         )
-        self.assertEqual((status, document["error"]["code"]), (403, "sync.forbidden_hosted"))
+        self.assertEqual((status, document["error"]["code"]), (400, "request.invalid"))
         status, document, _, _ = self.as_bob(
             "POST", "/api/worlds/create", {"title": "W", "backupUrl": "https://evil.example"}
         )

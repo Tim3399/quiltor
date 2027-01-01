@@ -51,7 +51,11 @@
       "required": ["ok", "commits"],
       "properties": {
         "ok": { "const": true },
-        "commits": { "type": "array", "items": { "$ref": "#/$defs/commit" } }
+        "commits": { "type": "array", "items": { "$ref": "#/$defs/commit" } },
+        "automaticStopped": {
+          "description": "Only while no automatic version is made for this world (T-233): space, the allowance for them is used up; disk, the disk is nearly full; size, the world is too large; locks, the storage cannot lock files; data, data of the history cannot be read.",
+          "enum": ["space", "disk", "size", "locks", "data"]
+        }
       }
     },
     "restoreRequest": {

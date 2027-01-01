@@ -112,7 +112,7 @@ class MapImageSweepTests(unittest.TestCase):
 
     def test_an_image_nothing_refers_to_goes_after_the_grace_period(self) -> None:
         self.save()
-        self.services.backups.commit(self.context(), "Ohne Karte", push=False)
+        self.services.backups.commit(self.context(), "Ohne Karte")
         self.age()
         with patch.object(self.app.observability.logger, "event") as event:
             self.open_world()
@@ -215,9 +215,9 @@ class MapImageSweepTests(unittest.TestCase):
 
     def test_an_image_only_a_version_refers_to_stays(self) -> None:
         self.save(self.image)
-        self.services.backups.commit(self.context(), "Mit Karte", push=False)
+        self.services.backups.commit(self.context(), "Mit Karte")
         self.save()
-        self.services.backups.commit(self.context(), "Ohne Karte", push=False)
+        self.services.backups.commit(self.context(), "Ohne Karte")
         self.forget_local_backups()
         self.age()
         self.open_world()
@@ -257,12 +257,12 @@ class MapImageSweepTests(unittest.TestCase):
 
     def test_a_second_start_reads_no_version_for_an_image_a_version_keeps(self) -> None:
         self.save(self.image)
-        self.services.backups.commit(self.context(), "Mit Karte", push=False)
+        self.services.backups.commit(self.context(), "Mit Karte")
         self.save()
         for number in range(3):
             manuscript = _manuscript(f"Fassung {number}")
             self.services.documents.save("manuscript", manuscript, None, self.location)
-            self.services.backups.commit(self.context(), f"Ohne Karte {number}", push=False)
+            self.services.backups.commit(self.context(), f"Ohne Karte {number}")
         self.forget_local_backups()
         self.age()
         self.assertEqual(self.copies_read_by_the_sweep(), 4)
@@ -286,7 +286,7 @@ class MapImageSweepTests(unittest.TestCase):
 
     def test_a_damaged_note_costs_a_second_reading_and_keeps_the_image(self) -> None:
         self.save(self.image)
-        self.services.backups.commit(self.context(), "Mit Karte", push=False)
+        self.services.backups.commit(self.context(), "Mit Karte")
         self.save()
         self.forget_local_backups()
         self.age()
@@ -306,7 +306,7 @@ class MapImageSweepTests(unittest.TestCase):
 
     def test_a_damaged_note_does_not_end_the_sweep(self) -> None:
         self.save()
-        self.services.backups.commit(self.context(), "Ohne Karte", push=False)
+        self.services.backups.commit(self.context(), "Ohne Karte")
         self.age()
         (self.context().root / map_image_keepers.NOTE_NAME).write_text("{", encoding="utf-8")
         self.open_world()
@@ -314,7 +314,7 @@ class MapImageSweepTests(unittest.TestCase):
 
     def test_a_note_that_cannot_be_written_keeps_the_image_and_the_sweep(self) -> None:
         self.save(self.image)
-        self.services.backups.commit(self.context(), "Mit Karte", push=False)
+        self.services.backups.commit(self.context(), "Mit Karte")
         self.save()
         self.forget_local_backups()
         self.age()
@@ -404,7 +404,7 @@ class MapImageSweepTests(unittest.TestCase):
 
     def commit_without_a_map(self) -> Path:
         self.save()
-        self.services.backups.commit(self.context(), "Ohne Karte", push=False)
+        self.services.backups.commit(self.context(), "Ohne Karte")
         self.forget_local_backups()
         return self.context().root
 

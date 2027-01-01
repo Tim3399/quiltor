@@ -46,7 +46,7 @@
     "check:design-system": "node --test tools/quality/lib/debt.test.mjs tools/quality/design_system_debt.test.mjs tools/quality/design_exceptions.test.mjs tools/quality/design_closed_list.test.mjs tools/quality/design_public_api.test.mjs tools/quality/css_design_debt.test.mjs tools/quality/menu_contracts.test.mjs tools/quality/action_ranks.test.mjs && node tools/quality/check_design_system_debt.mjs && node tools/quality/check_design_public_api.mjs && node tools/quality/check_css_design_debt.mjs && node tools/quality/check_menu_contracts.mjs && node tools/quality/check_action_ranks.mjs",
     "check:keycloak-tokens": "node --test tools/design/export-keycloak-tokens.test.mjs && node tools/design/export-keycloak-tokens.mjs --check",
     "check:readme-screenshots": "node --test tools/quality/readme_screenshots.test.mjs && node tools/quality/check_readme_screenshots.mjs",
-    "check:i18n": "node --test tools/quality/locale_registry.test.mjs tools/quality/term_spelling.test.mjs tools/quality/locale_dead_keys.test.mjs tools/quality/german_literals.test.mjs && node tools/quality/check_i18n.mjs",
+    "check:i18n": "node --test tools/quality/locale_registry.test.mjs tools/quality/term_spelling.test.mjs tools/quality/locale_dead_keys.test.mjs tools/quality/german_literals.test.mjs tools/quality/plural_forms.test.mjs && node tools/quality/check_i18n.mjs",
     "check:types": "tsc -b",
     "check:platform": "node --test tools/quality/platform_boundaries.test.mjs tools/quality/register.test.mjs tools/quality/platform_branches.test.mjs tools/quality/platform_closed_list.test.mjs tools/quality/check_commands.test.mjs && node tools/quality/check_platform_boundaries.mjs && node tools/quality/check_platform_branches.mjs",
     "test": "vitest run",
@@ -108,7 +108,7 @@
   },
   "overrides": {
     "katex": "0.18.2",
-    "minimatch": "11.0.10",
+    "minimatch": "11.0.25",
     "re2js": "2.8.7",
     "semver@6.3.1": "6.3.2"
   }

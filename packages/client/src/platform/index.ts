@@ -2,6 +2,7 @@ export type {
   AssistantJobWait,
   AssistantProviderGateway,
   AssistantRelayGateway,
+  AutomaticStoppedWire,
   BackupLoginStatus,
   ChapterTimelineEntry,
   ChapterTimelinePage,

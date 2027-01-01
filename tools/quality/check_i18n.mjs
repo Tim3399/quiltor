@@ -3,6 +3,7 @@ import { extname, join, relative } from "node:path";
 import { unlistedGermanLiterals } from "./german_literals.mjs";
 import { findDeadKeys, readSearchedCode } from "./locale_dead_keys.mjs";
 import { analyzeLocaleRegistry, closeLocaleRegistryParser } from "./locale_registry.mjs";
+import { pluralFormSlips } from "./plural_forms.mjs";
 import { findForbiddenSpellings, stringsInSource } from "./term_spelling.mjs";
 
 const root = process.cwd();
@@ -38,6 +39,10 @@ const allowedGerman = [
   { file: "modules/manuscript/WritingInsertPanel.tsx", text: "“" },
   // Letters that make the browser load the glyphs of a German book.
   { file: "modules/manuscript/bookFonts.ts", text: "Buch ÄÖÜäöüß" },
+  // The rules by which the sentences and syllables of a German manuscript are counted.
+  { file: "modules/manuscript/readability.ts", text: "(?:Der|Die|Das|" },
+  { file: "modules/manuscript/readability.ts", text: "const SENTENCE_END = " },
+  { file: "modules/manuscript/readability.ts", text: "const VOWELS = " },
   // The captions old worlds carry as data, German and English.
   { file: "modules/story-world/figures/figureLabel.ts", text: "new Set([" },
   // The field names the server writes for old profiles (domain/story_world/profile.py).
@@ -52,8 +57,6 @@ const allowedGerman = [
     { file, text: '"Quiltor-Normseite.docx"' },
     { file, text: '"Quiltor-Manuskript.epub"' },
   ]),
-  // How a German sentence ends and a German syllable sounds: rules, not interface text.
-  { file: "modules/manuscript/readability.ts", text: "" },
   // Scenes of the design gallery, not of the product.
   { file: "modules/story-world/StoryNodeFavouritesScene.tsx", text: "" },
   { file: "modules/manuscript/WritingStyleScene.tsx", text: "" },
@@ -199,6 +202,11 @@ for (const locale of locales) {
   }
   catalogs.set(locale, catalog(directory));
 }
+
+for (const [locale, { messages }] of catalogs)
+  for (const [key, message] of messages)
+    for (const slip of pluralFormSlips(message))
+      failures.push(`locales/${locale}: ${key}: ${slip}`);
 
 const base = catalogs.get(baseLocale);
 if (base) {

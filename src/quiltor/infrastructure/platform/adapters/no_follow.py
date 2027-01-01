@@ -60,6 +60,18 @@ class _Directory:
     def _remove(self, name: str) -> None:
         raise NotImplementedError
 
+    def names(self) -> list[str]:
+        raise NotImplementedError
+
+    def modified(self, name: str) -> float:
+        raise NotImplementedError
+
+    def sync(self) -> None:
+        raise NotImplementedError
+
+    def remove(self, name: str) -> None:
+        self._remove(name)
+
     def open(self, name: str, mode: Literal["r+b", "a+b"]) -> BinaryIO:
         return cast(
             BinaryIO,
@@ -101,6 +113,26 @@ class DescriptorDirectory(_Directory):
     def _remove(self, name: str) -> None:
         os.unlink(name, dir_fd=self.folder)
 
+    @contextmanager
+    def _readable(self) -> Iterator[int]:
+        # The held descriptor only searches: listing and syncing need one that reads.
+        descriptor = os.open(".", os.O_RDONLY | getattr(os, "O_DIRECTORY", 0), dir_fd=self.folder)
+        try:
+            yield descriptor
+        finally:
+            os.close(descriptor)
+
+    def names(self) -> list[str]:
+        with self._readable() as descriptor:
+            return os.listdir(descriptor)
+
+    def modified(self, name: str) -> float:
+        return os.stat(name, dir_fd=self.folder, follow_symlinks=False).st_mtime
+
+    def sync(self) -> None:
+        with self._readable() as descriptor:
+            os.fsync(descriptor)
+
 
 @dataclass(frozen=True)
 class PathDirectory(_Directory):
@@ -116,6 +148,24 @@ class PathDirectory(_Directory):
 
     def _remove(self, name: str) -> None:
         os.unlink(self.folder / name)
+
+    def names(self) -> list[str]:
+        return os.listdir(self.folder)
+
+    def modified(self, name: str) -> float:
+        return os.lstat(self.folder / name).st_mtime
+
+    def sync(self) -> None:
+        # Windows has neither this flag nor a folder handle to sync; its file system decides
+        # when the names land.
+        directory = getattr(os, "O_DIRECTORY", None)
+        if directory is None:
+            return
+        descriptor = os.open(self.folder, os.O_RDONLY | directory)
+        try:
+            os.fsync(descriptor)
+        finally:
+            os.close(descriptor)
 
 
 @dataclass(frozen=True)

@@ -172,6 +172,11 @@
   min-height: 0;
 }
 
+/* The finger scrolls the written text; the canvas around it takes every other touch (D-869). */
+.storyboard-node__note:focus-within .note-editor__control .cm-scroller {
+  touch-action: pan-y;
+}
+
 /* A note that opens with its card's own title as a heading leaves that line out while nobody
    writes (T-185): the title stands in the card's head already. Display only -- the line is in
    the editor, so focusing it shows the line again and nothing can be lost by editing. The

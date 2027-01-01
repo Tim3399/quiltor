@@ -9,7 +9,7 @@ import { usePlaceCanvas } from "./usePlaceCanvas";
 vi.mock("@xyflow/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@xyflow/react")>()),
   useUpdateNodeInternals: () => () => undefined,
-  useStoreApi: () => ({ getState: () => ({}) }),
+  useStoreApi: () => ({ getState: () => ({ nodeLookup: new Map() }) }),
 }));
 
 afterEach(() => {

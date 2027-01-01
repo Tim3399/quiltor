@@ -519,7 +519,9 @@ export function ReferenceTextEditor({
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    // While a report is on its way, the props belong to an older text of the author's own.
+    // While a report is on its way, the props belong to an older text of the author's own. An undo
+    // needs no word of its own here, as the chapter's `epoch` is: React renders it before the next
+    // key, and its text is not one of the reports, so the guard lets it through (T-455).
     if (guardRef.current.pending) return;
     const nextReferences = reconcileNoteReferences(value, references);
     const currentText = view.state.doc.toString();

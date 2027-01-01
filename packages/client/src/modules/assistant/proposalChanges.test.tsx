@@ -6,7 +6,7 @@ import { I18nProvider } from "../../i18n";
 import type { FigureState } from "../story-world";
 import { AssistantProposalEditor } from "./AssistantProposalEditor";
 import type { AssistantProposal } from "./model";
-import { cardChanges, proposalChanges } from "./proposalChanges";
+import { proposalChanges } from "./proposalChanges";
 import {
   applyAssistantProposalsWithResult,
   overLimit,
@@ -19,6 +19,8 @@ afterEach(cleanup);
 Element.prototype.scrollIntoView = vi.fn();
 
 const t = (key: string) => key;
+/** The last part of an entry's place: what it is about. */
+const entryName = ({ place }: { place: string }) => place.split(":").at(-1);
 const ODA = {
   id: "oda",
   x: 0,
@@ -54,21 +56,21 @@ describe("an update of an element (F-N20s11-1)", () => {
   it("keeps what is written and shows both beside each other", () => {
     expect(applied(update(rewrite)).nodes[0]).toEqual(ODA);
     expect(
-      changes(update(rewrite)).map(({ key, before, after, choose }) => ({
-        key,
+      changes(update(rewrite)).map(({ place, before, after, choose }) => ({
+        place,
         before,
         after,
         choose,
       })),
     ).toEqual([
-      { key: "sub", before: "Meine Beschreibung", after: "Wirtin", choose: true },
-      { key: "field:own", before: "39", after: "40", choose: true },
-      { key: "notes", before: "Meine Notiz", after: "Führt das Gasthaus", choose: true },
+      { place: "oda:sub", before: "Meine Beschreibung", after: "Wirtin", choose: true },
+      { place: "oda:field:recommended:alter", before: "39", after: "40", choose: true },
+      { place: "oda:notes", before: "Meine Notiz", after: "Führt das Gasthaus", choose: true },
     ]);
   });
 
   it("replaces what the author ticked and nothing else", () => {
-    const [node] = applied(update(rewrite, "field:own")).nodes;
+    const [node] = applied(update(rewrite, "alter")).nodes;
     expect([node.sub, node.profile?.notes]).toEqual(["Meine Beschreibung", "Meine Notiz"]);
     // One field "Alter", under the id the author's has.
     expect(node.profile?.fields).toEqual([{ id: "own", key: "Alter", value: "40" }]);
@@ -120,7 +122,7 @@ it("keeps the reversed direction of a moment, and replaces its label on the tick
 });
 
 it("names every field on the card of each kind", () => {
-  const keys = (proposal: AssistantProposal) => changes(proposal).map((change) => change.key);
+  const keys = (proposal: AssistantProposal) => changes(proposal).map(entryName);
   expect(
     keys({
       kind: "create_element",
@@ -306,7 +308,7 @@ describe("several proposals of one answer (T-707 F2)", () => {
       ],
       t,
     );
-    expect([result.changed, result.left, result.state]).toEqual([false, 0, world]);
+    expect([result.changed, result.left, result.state]).toEqual([false, {}, world]);
   });
 });
 
@@ -361,9 +363,7 @@ it("tells the AI's text over a limit from the author's (F-707s1-3)", () => {
   expect(overLimit(made, edited)).toMatchObject({ authors: [{ key: "date" }], ai: [] });
   // Counted as it is cut: twenty signs outside the basic plane fit.
   expect(overLimit({ ...made, moment: { date: "😀".repeat(20) } }).ai).toEqual([]);
-  expect(cardChanges(changes(made), overLimit(made).ai)).toMatchObject([
-    { key: "date", after: "x".repeat(20), cut: 20 },
-  ]);
+  expect(changes(made)).toMatchObject([{ field: "proposalDate", after: "x".repeat(20), cut: 20 }]);
 });
 
 it("names what a change at a moment does to existence, direction and line", () => {
@@ -373,13 +373,13 @@ it("names what a change at a moment does to existence, direction and line", () =
       relationshipId: "e",
       momentId: "fair",
       patch: { active: false, directed: true, lineStyle: "dashed", color: "gold" },
-    }).map((change) => change.key),
+    }).map(entryName),
   ).toEqual(["active", "directed", "lineStyle", "color"]);
   // The old `style` of a stored proposal is shown as what it stores.
   expect(
     changes({
       kind: "create_relationship",
       relationship: { from: "oda", to: "inn", style: "gold" },
-    }).map((change) => change.key),
+    }).map(entryName),
   ).toContain("color");
 });

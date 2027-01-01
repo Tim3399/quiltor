@@ -39,6 +39,15 @@ describe("clearOfFloating (D-859)", () => {
     expect(clearOfFloating(desktop, 0.12)).toBe(0.12);
   });
 
+  it.each([
+    [267, "54px"],
+    [420, undefined],
+  ])("on a wide canvas %d high, keeps %s free under a row", (height, bottom) => {
+    const row = { "react-flow__controls": [14, height - 49, 156, 35] as Rect };
+    const fit = clearOfFloating(canvas([584, height], row), 0.12);
+    expect(typeof fit === "object" ? fit.bottom : undefined).toBe(bottom);
+  });
+
   it("keeps the breadcrumbs above the board, on any canvas", () => {
     const boards = canvas([1180, 750], { "storyboard-breadcrumbs": [14, 14, 300, 50] });
     expect(clearOfFloating(boards, 0.12)).toMatchObject({ top: "74px", left: "63px" });

@@ -202,6 +202,37 @@ test.describe("The dock on the other boards of a phone lying on its side", () =>
   }
 });
 
+test.describe("The map-edge hint on an upright phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+
+  test("stands above the dock and leaves all five buttons free", async ({ page }) => {
+    const world = await openBoard(page, "Orte");
+    const city = world.text("el.nordhafen.name");
+    // On a phone a selected place opens its sheet, and the sheet offers to open it.
+    await page.locator('.react-flow__node[data-id="nordhafen"]').click();
+    await page
+      .getByRole("button", { name: `${city} öffnen`, exact: true })
+      .last()
+      .click();
+    await expect(page.locator(".place-level-trail")).toContainText(city);
+    await page.waitForTimeout(500);
+    const hint = page.locator(".place-map-edge-hint");
+    const out = page.locator(".react-flow__controls-zoomout");
+    // The held map opens on its smallest zoom: nearer first, so that going out arrives there.
+    const into = page.locator(".react-flow__controls-zoomin");
+    await into.tap();
+    await into.tap();
+    await expect(out).toBeEnabled();
+    for (let step = 0; step < 20 && !(await hint.isVisible()); step += 1) {
+      if (await out.isDisabled()) break;
+      await out.tap();
+      await page.waitForTimeout(300);
+    }
+    await expect(hint).toBeVisible();
+    await expectDockFree(page, "with the map-edge hint");
+  });
+});
+
 test.describe("The dock keeps its order, size and names when it stands as a tower", () => {
   test.use({ viewport: { width: 360, height: 640 }, hasTouch: true, isMobile: true });
 

@@ -342,7 +342,7 @@ class RestoreTests(MirrorCase):
         (self.folder / "01 - Anfang.md").write_bytes(b"meins")
 
     def test_restoring_a_version_keeps_the_hand_version(self):
-        self.services.backups.commit(self.context, "Stand", push=False)
+        self.services.backups.commit(self.context, "Stand")
         entry = self.services.backups._history.entries(self.context)[-1]
         self.save(chapter("a", "Anfang", "Eins!"))
         self.edit_by_hand()
@@ -638,7 +638,7 @@ class VersionAfterTheUpdate(MirrorCase):
     def keep_version(self) -> BackupResult:
         backups = self.services.backups
         context = backups.context(self.world, "", self.location)
-        return backups.commit(context, "Stand", False)
+        return backups.commit(context, "Stand")
 
     def test_the_version_is_kept_and_the_mirror_renamed(self) -> None:
         from quiltor.infrastructure.backup.snapshots import SnapshotStore
@@ -674,7 +674,7 @@ class OwnFileUnderARefusedName(MirrorCase):
         self.context = self.services.backups.context(self.world, "", self.location)
 
     def keep_version(self) -> SnapshotManifest:
-        self.assertTrue(self.services.backups.commit(self.context, "Stand", False)["created"])
+        self.assertTrue(self.services.backups.commit(self.context, "Stand")["created"])
         return self.services.backups._history.entries(self.context)[-1]
 
     def test_it_is_kept_under_its_composed_name_and_stays_as_it_is(self) -> None:

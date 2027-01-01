@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, NotRequired, Protocol, TypedDict
 
-from quiltor.application.backup_manifest import SnapshotKind, SnapshotManifest
+from quiltor.application.backup_manifest import SaidKind, SnapshotKind, SnapshotManifest
 
 
 class HistoryContext(Protocol):
@@ -49,6 +49,8 @@ class DiffInputs:
     """What a comparison has to render, read while no save could change it (T-549)."""
 
     files: tuple[DiffFile, ...]
+    #: The versions it reads.
+    versions: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,8 @@ class ChapterTimelineInputs:
     by_id: dict[str, SnapshotManifest]
     labels: dict[str, SnapshotKind]
     next: str | None
+    #: The parent of each version that was thinned out.
+    pruned: dict[str, str] = field(default_factory=dict[str, str])
 
 
 @dataclass(frozen=True)
@@ -76,6 +80,8 @@ class ChapterTextInputs:
     """The blob of the chapter's file in the version, None if the version has none."""
 
     digest: str | None
+    #: The version it was read from, "" for none.
+    version: str = ""
 
 
 class ChangedTitles(TypedDict):
@@ -90,7 +96,7 @@ class VersionLine(TypedDict):
     shortHash: str
     date: str
     subject: str
-    kind: SnapshotKind
+    kind: SaidKind
 
 
 class HistoryEntry(VersionLine):
