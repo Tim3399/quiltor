@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { Manuscript } from "../../packages/client/src/modules/manuscript";
 import { DEFAULT_BOOK_LAYOUT } from "../../packages/client/src/modules/manuscript/bookLayout";
+import { bookParagraphs } from "./support/book-text";
 import { seedManuscriptWorld } from "./support/seed";
 import { expect, test } from "./support/world-fixture";
 
@@ -79,16 +80,7 @@ test("Long book pagination preserves every paragraph and right-page chapter star
   expect(chapterStartPages).toHaveLength(CHAPTER_COUNT);
   expect(chapterStartPages.every((number) => number % 2 === 1)).toBe(true);
 
-  const renderedText = await root.locator(".book-paragraph").evaluateAll((paragraphs) =>
-    paragraphs.map((paragraph) => {
-      const text = paragraph.textContent ?? "";
-      // Paged.js appends this glyph only to a text fragment hyphenated at a page break.
-      // Preserve authored hyphens; only the marked fragment's added final glyph is layout.
-      return paragraph.classList.contains("pagedjs_hyphen") && text.endsWith("\u2011")
-        ? text.slice(0, -1)
-        : text;
-    }),
-  );
+  const renderedText = (await bookParagraphs(root)).map(({ text }) => text);
   expect(normalizeParagraphText(renderedText.join(""))).toBe(
     normalizeParagraphText(expectedParagraphs.join("")),
   );

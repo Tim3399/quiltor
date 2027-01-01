@@ -73,6 +73,7 @@ Development-only test and build packages are not shipped in `dist/`.
 | `esniff`                              | 2.0.1   | ISC          |
 | `event-emitter`                       | 0.3.5   | MIT          |
 | `ext`                                 | 1.7.0   | ISC          |
+| `hyphen`                              | 1.14.1  | ISC          |
 | `loglevel`                            | 1.9.2   | MIT          |
 | `lucide-react`                        | 1.27.0  | ISC          |
 | `mdn-data`                            | 2.0.14  | CC0-1.0      |
@@ -95,8 +96,9 @@ Copyright and full license texts are available from the respective npm package
 metadata and repositories. CodeMirror is copyright (c) 2018-2021 Marijn
 Haverbeke and others; React, React DOM and Scheduler include copyrights held by
 Meta Platforms, Inc. and affiliates. Complete license and copyright notices for
-the five bundled book fonts and Paged.js ship in
-`book-typesetting-licenses.txt` beside the built client.
+the five bundled book fonts, Paged.js, `hyphen` and the German hyphenation
+patterns inside it (MIT) ship in `book-typesetting-licenses.txt` beside the
+built client.
 
 ## Bundled in application runtimes
 
