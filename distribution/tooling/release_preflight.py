@@ -54,7 +54,7 @@ class PreflightError(RuntimeError):
 COVERAGE: dict[str, tuple[str, tuple[str, ...]]] = {
     "Backend suite": (
         "backend",
-        ("run: python -m unittest discover -s tests/python -t tests/python -v",),
+        ("run: python tools/dev/backend-tests.py --workers 0 -v",),
     ),
     "Repository formatting": ("frontend", ("run: npm run check",)),
     "Portable core formatting": ("portable-core", ("run: cargo --locked fmt --check",)),

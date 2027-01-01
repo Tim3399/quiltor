@@ -2385,7 +2385,7 @@ WINDOW_STEP = (
 # What Core runs after the window; a red window must not hide it.
 AFTER_THE_WINDOW = (
     "      - name: Backend suite\n        if: ${{ !cancelled() }}\n"
-    "        run: python -m unittest discover -s tests/python -t tests/python",
+    "        run: python tools/dev/backend-tests.py --workers 0",
     "      - name: MLX repair with the pip of the MLX lock\n"
     "        if: runner.os == 'macOS' && !cancelled()\n"
     "        env:\n"
