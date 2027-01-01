@@ -90,8 +90,6 @@ export const places = {
   noPlacesYet: "No places yet",
   noPlacesYetBody: "Places record who was where, and when.",
   placesInspectorLabel: "Place inspector",
-  selectPlace: "Select a place",
-  selectPlaceBody: "Select a place on the map to see its stays.",
   whoWasHere: "Who was here",
   whoWasHereBody: "Stays at this place, sorted by arrival.",
   initialState: "Initial state",

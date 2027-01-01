@@ -41,7 +41,6 @@ describe("the view limit switch", () => {
           onBoundToGroundChange={onBoundToGroundChange}
           hasGround
           onDuplicate={vi.fn()}
-          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );

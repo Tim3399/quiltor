@@ -848,7 +848,7 @@ async function placesScenario(s: Session): Promise<void> {
     await s.enumerate("workspace.places/expanded-map", toExpandedMap, { scope: chrome });
   });
 
-  // Selecting a place: side panel on wide screens, sheet up to 820 px (tablet included).
+  // Selecting a place: panel docked on wide screens, drawer up to 820 px (tablet included).
   const toSelected = async () => {
     await base();
     await select("insel");
@@ -861,14 +861,9 @@ async function placesScenario(s: Session): Promise<void> {
     await s.view("places.selected", s.layout === "wide" ? "view" : "overlay");
     await s.enumerate("places.selected", toSelected, { viewportSpecific: true });
     await s.opened("places.selected/dialog.delete-place", "dialog", toSelected, async () => {
-      // The sheet on narrow layouts is modal and carries its own delete button.
-      const sheet = page.getByRole("dialog", { name: "Orte-Inspector" });
-      if (await sheet.isVisible().catch(() => false)) {
-        await s.tap(sheet.getByRole("button", { name: /löschen/ }).first());
-      } else {
-        await s.tap(s.button("Weitere Aktionen"));
-        await s.tap(page.getByRole("menuitem", { name: "Ort löschen" }));
-      }
+      // Deleting has one place on every width: the end of the panel (T-258).
+      const panel = page.getByRole("complementary", { name: "Orte-Inspector" });
+      await s.tap(panel.getByRole("button", { name: "Ort löschen", exact: true }));
     });
     await s.closeAll();
   });

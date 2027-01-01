@@ -119,7 +119,7 @@ test("Expanded header keeps crop, lock, enter and collapse actions on the same m
   // choose one of its nested map-action buttons as the first reachable hit target.
   await card.locator("strong").click();
   if ((page.viewportSize()?.width ?? 0) <= 820) {
-    await expect(page.getByRole("dialog", { name: "Orte-Inspector" })).toBeVisible();
+    await expect(page.getByRole("complementary", { name: "Orte-Inspector" })).toBeVisible();
   }
   await closePlaceSheet(page);
   await expect(await placeCardCommand(page, "x-weltkarte", "Weltkarte aufklappen")).toBeVisible();

@@ -26,7 +26,6 @@ function renderToolbar(placesCount: number, placesOnMapsCount?: number) {
         onBoundToGroundChange={vi.fn()}
         hasGround={false}
         onDuplicate={vi.fn()}
-        onDelete={vi.fn()}
       />
     </I18nProvider>,
   );
@@ -117,10 +116,10 @@ describe("places toolbar without a view menu (T-258)", () => {
     ).toBeDisabled();
   });
 
-  it("opens without a place and disables duplicate and delete one by one", () => {
+  it("opens without a place, disables duplicate and has no delete (it is in the panel)", () => {
     renderToolbar(1);
     fireEvent.click(screen.getByRole("button", { name: "Weitere Aktionen" }));
     expect(screen.getByRole("menuitem", { name: "Ort duplizieren" })).toBeDisabled();
-    expect(screen.getByRole("menuitem", { name: "Ort löschen" })).toBeDisabled();
+    expect(screen.queryByRole("menuitem", { name: "Ort löschen" })).toBeNull();
   });
 });

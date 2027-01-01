@@ -1,13 +1,4 @@
-import {
-  Copy,
-  Grid3X3,
-  Image,
-  ImagePlus,
-  MapPinPlus,
-  MoreHorizontal,
-  Ruler,
-  Trash2,
-} from "lucide-react";
+import { Copy, Grid3X3, Image, ImagePlus, MapPinPlus, MoreHorizontal, Ruler } from "lucide-react";
 import {
   DropdownMenu,
   MenuItem,
@@ -44,7 +35,6 @@ export function PlaceToolbar({
   onUndo,
   onRedo,
   onDuplicate,
-  onDelete,
 }: {
   placesCount: number;
   /** Places standing on the level's opened-out maps; named beside the count when there are any. */
@@ -66,7 +56,6 @@ export function PlaceToolbar({
   onUndo?: () => void;
   onRedo?: () => void;
   onDuplicate: () => void;
-  onDelete: () => void;
 }) {
   const { t } = useI18n();
   // Seven touch buttons need about 366 px here; below 381 px "Neue Karte" waits in the menu so
@@ -179,13 +168,6 @@ export function PlaceToolbar({
                 label={t("duplicatePlace")}
                 disabled={!selected}
                 onSelect={onDuplicate}
-              />
-              <MenuItem
-                icon={<Trash2 />}
-                label={t("deletePlace")}
-                tone="danger"
-                disabled={!selected}
-                onSelect={onDelete}
               />
             </DropdownMenu>
           </WorkspaceToolbarGroup>

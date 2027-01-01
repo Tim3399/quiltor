@@ -535,8 +535,11 @@ test("Places keep the full card height at the 820px transition", async ({ page }
   expect(Math.abs(layout.flowHeight - layout.layoutHeight)).toBeLessThanOrEqual(1);
 
   await page.getByRole("group", { name: "Ort: Nordtor", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Orte-Inspector" })).toBeVisible();
-  await expect(page.locator(".places-inspector")).toHaveCount(0);
+  // Up to 820 px the panel is a drawer over the canvas, not a column of the layout.
+  await expect(page.getByRole("complementary", { name: "Orte-Inspector" })).toHaveAttribute(
+    "data-presentation",
+    "drawer",
+  );
 });
 
 test("At overview LOD, places share markers and priority pills with figures", async ({

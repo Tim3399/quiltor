@@ -228,7 +228,7 @@ test("Compact pin toggles remain keyboard reachable without replacing map action
   const pin = page.locator('.place-node-pin[data-place-id="x-graufurth"]');
   await expect(pin).toBeVisible();
   const toCard = page
-    .getByRole("dialog", { name: "Orte-Inspector" })
+    .getByRole("complementary", { name: "Orte-Inspector" })
     .getByRole("button", { name: "Ort Graufurth als Karte anzeigen", exact: true });
   await expect(toCard).toBeFocused();
   await page.keyboard.press("Space");

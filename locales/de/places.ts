@@ -93,8 +93,6 @@ export const places = {
   noPlacesYet: "Noch keine Orte",
   noPlacesYetBody: "Orte halten fest, wer wann wo war.",
   placesInspectorLabel: "Orte-Inspector",
-  selectPlace: "Ort auswählen",
-  selectPlaceBody: "Wähle einen Ort auf der Karte, um seine Aufenthalte zu sehen.",
   whoWasHere: "Wer war hier",
   whoWasHereBody: "Aufenthalte an diesem Ort, sortiert nach Ankunft.",
   initialState: "Ausgangslage",
