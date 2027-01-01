@@ -23,6 +23,7 @@ from quiltor.modules.assistant.ports import (
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, MODEL_CONTEXT_TOKENS
 from quiltor.modules.assistant.proposals import forced_proposal
 from quiltor.modules.assistant.reply_check import checked_reply, part_limit, trimmed_reply
+from quiltor.modules.assistant.sampling import EvalSampling
 from quiltor.modules.assistant.schema_check import leading_proposals
 
 
@@ -114,6 +115,7 @@ class AssistantRuntime:
         on_part: Callable[[int, int], None] | None = None,
         run: ExtractionRun | None = None,
         kept: KeptParts | None = None,
+        sampling: EvalSampling | None = None,
     ) -> dict[str, Any]:
         return complete_request(
             self,
@@ -131,6 +133,7 @@ class AssistantRuntime:
                 world_revision=world_revision,
                 should_stop=should_stop,
                 kept=kept,
+                sampling=sampling,
             ),
             manuscript,
             figures,
@@ -153,6 +156,7 @@ class AssistantRuntime:
         mode: str = "chat",
         should_stop: Callable[[], bool] | None = None,
         kept: KeptParts | None = None,
+        sampling: EvalSampling | None = None,
     ) -> dict[str, Any]:
         return run_batches(
             question,
@@ -172,10 +176,13 @@ class AssistantRuntime:
             count_tokens=self.inference.count_tokens,
             should_stop=should_stop,
             kept=kept,
+            sampling=sampling,
         )
 
-    def _plan(self, question: str, context: list[Any]) -> dict[str, Any]:
-        return plan(question, context, self._invoke)
+    def _plan(
+        self, question: str, context: list[Any], sampling: EvalSampling | None = None
+    ) -> dict[str, Any]:
+        return plan(question, context, self._invoke, sampling)
 
     def _forced_proposal(
         self, question: str, context_json: str, figures: dict[str, Any]

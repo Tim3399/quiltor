@@ -30,6 +30,7 @@ from quiltor.modules.assistant.ports import (
     JobStoreFactory,
     TooManyOpenJobs,
 )
+from quiltor.modules.assistant.sampling import EvalSampling
 from quiltor.modules.assistant.usage_meter import UsageMeter, UsageRefused
 
 TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
@@ -844,6 +845,8 @@ class AssistantJobRunner:
                     # Checked between the parts of an extraction and between batch groups (T-330).
                     should_stop=lambda: self.store.cancel_requested(job_id),
                     **({"kept": kept} if kept is not None else {}),
+                    # Present only on a server started with QUILTOR_EVAL (T-289).
+                    sampling=EvalSampling.from_wire(payload.get("sampling")),
                 )
             if self.store.cancel_requested(job_id):
                 self.store.finish_success(job_id, {}, "", claimed_at=job.get("startedAt"))

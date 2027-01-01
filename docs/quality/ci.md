@@ -456,6 +456,10 @@ test.yml:
 - **The OIDC group** (`browser-e2e-oidc`, T-58 P7b, D-103) is one more Linux job, not a slot of
   the matrix: it runs only when the plan sets `run_oidc`, uses no macOS runner and so leaves the
   macOS limit at five. In full mode Linux runs 6 browser slots, the aggregator and this job.
+- **The specs behind the proxies** (T-339) are a second step of that job, not a job of their own:
+  `playwright.proxy.config.ts` puts Caddy and nginx, in containers pinned by digest, in front of a
+  Quiltor with `QUILTOR_PUBLIC_URL` and opens, saves, imports into and exports the large test
+  world. Locally each proxy took about one minute; the table below is from before this step.
 
 #### Duration and wait per job (run 42394051139)
 
@@ -626,16 +630,16 @@ the `plan` job and `workflow_contract.py` checks it.
 
 ### Groups
 
-| Group     | What it runs                                                                                                |
-| --------- | ----------------------------------------------------------------------------------------------------------- |
-| `checks`  | the `frontend` job up to `npm run check`: contracts, architecture, design, i18n, types, formatting, linters |
-| `python`  | `backend`, and `Core on …` (backend suite on macOS and Windows)                                             |
-| `rust`    | `portable-core`, and `Core on …` (cargo test on macOS and Windows)                                          |
-| `client`  | the `frontend` steps after `npm run check`: unit tests, `tsc -b` and `vite build`, dist/ comparison         |
-| `browser` | the 6 Linux browser slots, `visual-baseline-reach`, and Browser on … (main) or Smoke on … (PR)              |
-| `lint`    | `workflow-docker-shell-lint`: actionlint, hadolint, shellcheck, osv-scanner                                 |
-| `oidc`    | `browser-e2e-oidc`: the OIDC browser suite against a fake Keycloak and the real server, Linux only          |
-| `desktop` | the two desktop-window steps of `Core on …`: the real app in the system's web view                          |
+| Group     | What it runs                                                                                                                                     |
+| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `checks`  | the `frontend` job up to `npm run check`: contracts, architecture, design, i18n, types, formatting, linters                                      |
+| `python`  | `backend`, and `Core on …` (backend suite on macOS and Windows)                                                                                  |
+| `rust`    | `portable-core`, and `Core on …` (cargo test on macOS and Windows)                                                                               |
+| `client`  | the `frontend` steps after `npm run check`: unit tests, `tsc -b` and `vite build`, dist/ comparison                                              |
+| `browser` | the 6 Linux browser slots, `visual-baseline-reach`, and Browser on … (main) or Smoke on … (PR)                                                   |
+| `lint`    | `workflow-docker-shell-lint`: actionlint, hadolint, shellcheck, osv-scanner                                                                      |
+| `oidc`    | `browser-e2e-oidc`: the OIDC browser suite against a fake Keycloak and the real server, and the product specs behind Caddy and nginx, Linux only |
+| `desktop` | the two desktop-window steps of `Core on …`: the real app in the system's web view                                                               |
 
 Why these eight and not one per directory: a group is a set of jobs or steps that can be left out
 together. `server`, `workflows` and `docker` are rules, not groups -- they select existing groups:

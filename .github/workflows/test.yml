@@ -595,6 +595,8 @@ jobs:
   # Keycloak and the real server against it, and the tests end sessions on purpose. Linux only;
   # its own group, so on a pull request only sign-in, session and autosave changes run it, and
   # the full matrix always does. The stack picks its own ports (8035/8036) and data directory.
+  # The job also runs the product specs behind Caddy and nginx against the large test world
+  # (T-339): tests/e2e-proxy/support/proxy_stack.py, ports 8041 to 8044, images by digest.
   browser-e2e-oidc:
     name: Browser E2E / OIDC sessions
     needs: plan
@@ -654,13 +656,20 @@ jobs:
         run: python -m pip install --quiet -e .
       - name: Run the OIDC browser suite
         run: npx playwright test --config playwright.oidc.config.ts --output=test-results/oidc --reporter=line
+      # As in the browser slots above: without it Chromium has no sandbox for the PDF export.
+      - name: Allow user namespaces for Chromium's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the product specs behind Caddy and nginx
+        run: npx playwright test --config playwright.proxy.config.ts --output=test-results/proxy --reporter=line
       - name: Upload OIDC browser diagnostics
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: browser-e2e-oidc-diagnostics
           if-no-files-found: ignore
-          path: test-results/oidc/**
+          path: |
+            test-results/oidc/**
+            test-results/proxy/**
 
   # Keep this job ID stable: branch protection requires `browser-e2e`, while
   # the matrix above may grow or rebalance without changing the required check.

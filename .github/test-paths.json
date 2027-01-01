@@ -8,7 +8,7 @@
     "client": "frontend job after npm run check: unit tests, type check, build, dist/ comparison",
     "browser": "browser-e2e-shards, visual-baseline-reach, cross-platform-browser or cross-platform-smoke",
     "lint": "workflow-docker-shell-lint: actionlint, hadolint, shellcheck, osv-scanner",
-    "oidc": "browser-e2e-oidc: the OIDC browser suite, a fake Keycloak and the real server, Linux only",
+    "oidc": "browser-e2e-oidc: the OIDC browser suite, a fake Keycloak and the real server, and the product specs behind Caddy and nginx, Linux only",
     "desktop": "the desktop steps of cross-platform-native: the locked desktop packages, the bridge's dispatcher tests (tests/python/test_desktop_bridge_page.py), the real WKWebView prints on macOS (tests/python/test_wkwebview_concurrent_prints.py) and the real app in the system's web view (tests/desktop/window_smoke.py)"
   },
   "rules": [
@@ -170,11 +170,17 @@
         "tests/e2e-oidc/**",
         "tests/python/fake_issuer.py",
         "playwright.oidc.config.ts",
+        "src/quiltor/hosts/web/static_compression.py",
+        "tests/e2e-proxy/**",
+        "tests/proxy/**",
+        "playwright.proxy.config.ts",
+        "tools/release/stage-exports.mjs",
+        "tools/release/stage-revision.mjs",
         "tools/dev/python.mjs",
         "tools/dev/playwright-linux.sh"
       ],
       "groups": ["checks", "oidc"],
-      "reason": "Sign-in, sessions and the autosave that must survive an ended session (T-58 P7b, D-103), and the OIDC browser suite with its stack: the fake issuer, its Playwright config and the programs the job runs. The full matrix always runs it."
+      "reason": "Sign-in, sessions and the autosave that must survive an ended session (T-58 P7b, D-103), and the OIDC browser suite with its stack: the fake issuer, its Playwright config and the programs the job runs. The same job runs the product specs behind Caddy and nginx against the large test world (T-339): their stack, the proxy configurations and the export tool of the version stage. The full matrix always runs it."
     },
     {
       "name": "desktop-window",
@@ -291,7 +297,7 @@
       "name": "version-stage-proxies",
       "patterns": ["tests/proxy/**"],
       "groups": ["checks"],
-      "reason": "The Caddy and nginx configurations tools/release/versions-stufe.mjs puts in front of the hosted image in the version stage (T-364). No CI job runs them; only the checks (lint:typos) read them."
+      "reason": "The Caddy and nginx configurations tools/release/versions-stufe.mjs puts in front of the hosted image in the version stage (T-364). The OIDC browser job puts the same files in front of the large test world (rule oidc-session)."
     },
     {
       "name": "architecture-docs",

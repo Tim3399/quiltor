@@ -28,6 +28,9 @@ NOT_PERSISTED = {
     "QUILTOR_OIDC_REQUIRED",
     # Test-only switch.
     "QUILTOR_TEST_HOOKS",
+    # Evaluation-only switches of the gold-set runner (T-289); a hosted server refuses them.
+    "QUILTOR_EVAL",
+    "QUILTOR_EVAL_SAMPLING",
     # A way out for one start of the desktop window whose folder is damaged. The desktop app
     # never reads config.env, and saved there for good it would throw away what every window
     # keeps.

@@ -18,6 +18,7 @@ from quiltor.modules.assistant.extraction_run import (
 from quiltor.modules.assistant.kept_parts import KeptParts
 from quiltor.modules.assistant.ports import AssistantProgressStore, InferenceUnavailableError
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, UNTITLED_CHAPTER
+from quiltor.modules.assistant.sampling import EvalSampling
 
 # Per-group ceiling for batch mode's chapter grouping. Chapters vary a lot in length (a
 # confirmed 277-4679 words across one test manuscript), so groups are built by walking
@@ -341,6 +342,7 @@ def run_batches(
     count_tokens: Callable[[str], int],
     should_stop: Callable[[], bool] | None = None,
     kept: KeptParts | None = None,
+    sampling: EvalSampling | None = None,
 ) -> dict[str, Any]:
     """Run an explicitly approved broad request through token-budgeted groups.
 
@@ -416,6 +418,8 @@ def run_batches(
                 extra["should_stop"] = should_stop
             if run is not None:
                 extra["run"] = run
+            if sampling is not None:
+                extra["sampling"] = sampling
             result = complete(
                 question,
                 manuscript,
