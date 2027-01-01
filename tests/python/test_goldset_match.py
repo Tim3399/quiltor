@@ -4,6 +4,8 @@ import importlib.util
 import unittest
 from pathlib import Path
 
+import _isolation  # noqa: F401
+
 MODULE_PATH = Path(__file__).resolve().parents[2] / "tools/evaluation/assistant/goldset_match.py"
 _spec = importlib.util.spec_from_file_location("goldset_match", MODULE_PATH)
 assert _spec is not None and _spec.loader is not None

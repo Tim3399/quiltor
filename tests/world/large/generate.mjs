@@ -25,7 +25,7 @@ function mulberry32(seed) {
 }
 
 /** Words as the budget tests and the importers count them: runs of non-space. */
-export function wordCount(text) {
+function wordCount(text) {
   return text.split(/\s+/).filter(Boolean).length;
 }
 
