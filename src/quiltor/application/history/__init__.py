@@ -2,6 +2,7 @@
 
 from quiltor.application.history.errors import (
     HistoryComparisonBusy,
+    HistoryComparisonUnavailable,
     HistoryRequestInvalid,
     HistoryRevisionNotFound,
 )
@@ -23,6 +24,7 @@ __all__ = [
     "DiffFile",
     "DiffInputs",
     "HistoryComparisonBusy",
+    "HistoryComparisonUnavailable",
     "HistoryContext",
     "HistoryReader",
     "HistoryRequestInvalid",

@@ -57,6 +57,9 @@ export interface ChapterTimelineRequest {
   signal?: AbortSignal;
 }
 
+/** Why no automatic version is made for the world at the moment (T-233). */
+export type AutomaticStoppedWire = "space" | "disk" | "size" | "locks" | "data";
+
 export interface HistoryGateway {
   log(): Promise<{
     ok: boolean;
@@ -68,6 +71,7 @@ export interface HistoryGateway {
       kind?: SnapshotKindWire;
       changes?: SnapshotChangesWire;
     }>;
+    automaticStopped?: AutomaticStoppedWire;
   }>;
   /** Restores the world to a snapshot. The server records the current state first. */
   restore(id: string, requestKey: string): Promise<void>;

@@ -41,6 +41,8 @@ export const common = {
     "Auf diesem Server kann gerade nichts Neues angelegt werden, weil der Speicherplatz knapp ist. Deine Welten kannst du weiter bearbeiten und speichern. Versuche es später noch einmal.",
   errorPdfRenderBusy:
     "Gerade entstehen zu viele Buch-PDFs. Versuche es in einer Minute noch einmal.",
+  errorHistoryComparisonUnavailable:
+    "Hiermit lässt sich nichts mehr vergleichen: Die Versionen davor gibt es nicht mehr. Diese Version selbst ist vollständig.",
   errorHistoryComparisonBusy:
     "Gerade laufen noch andere Vergleiche. Versuche es gleich noch einmal.",
   fileSaveDialogFailed: "Der Speichern-Dialog ließ sich nicht öffnen. Versuche es erneut.",

@@ -65,10 +65,28 @@ describe("VersionsPanel", () => {
   it("explains at the top what a version is", () => {
     renderDialog();
     const intro = screen.getByText(
-      "Eine Version hältst du selbst fest, mit einer kurzen Notiz. Du kannst sie jederzeit vergleichen oder wiederherstellen.",
+      "Eine Version hältst du selbst fest, mit einer kurzen Notiz. Beim Schreiben legt Quiltor außerdem selbst Versionen an. Ältere davon werden nach und nach weniger, bei Welten mit großen Kartenbildern früher; von dir festgehaltene bleiben immer. Du kannst jede Version vergleichen oder wiederherstellen.",
     );
     expect(intro).toBeVisible();
     expect(intro).toHaveClass("muted");
+  });
+  it("says why automatic versions are paused, and nothing while they are not (T-233)", async () => {
+    const note = "Automatische Versionen pausieren: Der Datenträger ist fast voll.";
+    const first = renderDialog();
+    await screen.findByRole("button", { name: /abc1234/ });
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    first.log.mockResolvedValue({ ok: true, commits: [], automaticStopped: "disk" });
+    first.unmount();
+    render(
+      <I18nProvider>
+        <VersionsPanel
+          flush={() => Promise.resolve()}
+          onDocumentsReplaced={vi.fn()}
+          restoreKeys={new RestoreKeys()}
+        />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(note)).toBeVisible();
   });
   it("shortens a long version name with an ellipsis, keeps the full name as title and in the text", async () => {
     const subject = "Sehr lange Notiz ".repeat(12).trim();

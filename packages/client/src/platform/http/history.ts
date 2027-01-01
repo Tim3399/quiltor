@@ -1,5 +1,6 @@
 import { isRecord } from "../../shared/isRecord";
 import {
+  type AutomaticStoppedWire,
   type ChapterComparisonResult,
   type ChapterTimelineChange,
   type ChapterTimelineEntry,
@@ -118,6 +119,7 @@ export function createHistoryHttpGateway(state: HttpApplicationState): HistoryGa
           kind?: SnapshotKindWire;
           changes?: SnapshotChangesWire;
         }>;
+        automaticStopped?: AutomaticStoppedWire;
       }>(withWorldQuery(state, "/api/history")),
     restore: async (id: string, requestKey: string) => {
       await postJson<{ ok: true }>(
