@@ -732,7 +732,7 @@ def validate_cross_platform_browser_sharding(sources: dict[Path, str]) -> None:
     }
     if len(entries) != len(expected) or set(entries) != expected:
         raise WorkflowContractError(
-            "the full cross-platform matrix must run slots 1..4 on macOS and 1..18 on Windows, "
+            "the full cross-platform matrix must run slots 1..4 on macOS and 1..20 on Windows, "
             "each with both suites, one entry per slot, with unique diagnostics"
         )
     if "--shard=" in browser:
@@ -1162,7 +1162,7 @@ SLOT_RUN_EVIDENCE = (
     "path: test-results/reports/*.json",
 )
 # (runner, the system name tools/dev/test-shards.mjs takes, slots)
-CROSS_PLATFORM_SLOTS = (("macos-15", "macos", 4), ("windows-2025", "windows", 18))
+CROSS_PLATFORM_SLOTS = (("macos-15", "macos", 4), ("windows-2025", "windows", 20))
 LINUX_BROWSER_GUARD = "    if: needs.plan.outputs.run_browser == 'true'"
 FULL_MATRIX_GUARD = (
     "if: needs.plan.outputs.full_matrix == 'true' && needs.plan.outputs.run_browser == 'true'"
@@ -2385,7 +2385,7 @@ WINDOW_STEP = (
 # What Core runs after the window; a red window must not hide it.
 AFTER_THE_WINDOW = (
     "      - name: Backend suite\n        if: ${{ !cancelled() }}\n"
-    "        run: python -m unittest discover -s tests/python -t tests/python",
+    "        run: python tools/dev/backend-tests.py --workers 0",
     "      - name: MLX repair with the pip of the MLX lock\n"
     "        if: runner.os == 'macOS' && !cancelled()\n"
     "        env:\n"

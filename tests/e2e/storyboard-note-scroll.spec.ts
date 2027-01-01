@@ -79,13 +79,40 @@ test.describe("by finger", () => {
         type,
         touchPoints: y === undefined ? [] : [{ x, y }],
       });
-    // The finger goes down the text, which brings the lines above into view.
-    await touch("touchStart", Math.round(box.y + 10));
-    for (let step = 1; step <= 8; step += 1) {
-      await touch("touchMove", Math.round(box.y + 10 + ((box.height - 20) * step) / 8));
+    // Screen pixels per board pixel, and the finger's way down the text on the screen.
+    const zoom = await scroller.evaluate(
+      (element) => element.getBoundingClientRect().height / (element as HTMLElement).offsetHeight,
+    );
+    const way = box.height - 10;
+    await touch("touchStart", Math.round(box.y + 5));
+    for (let step = 1; step <= 16; step += 1) {
+      await touch("touchMove", Math.round(box.y + 5 + (way * step) / 16));
     }
+    await page.waitForTimeout(300);
     await touch("touchEnd");
-    await expect.poll(async () => (await measure()).top).toBeLessThan(writing.top);
+    const moved = (writing.top - (await measure()).top) * zoom;
+    expect(Math.abs(moved - way), `text ${moved}px, finger ${way}px`).toBeLessThanOrEqual(
+      way * 0.15,
+    );
     expect(await view.getAttribute("style"), "the board stays").toBe(board);
+  });
+
+  test("a finger beside the written note still moves the card", async ({ page }) => {
+    const { card } = await writeLongNote(page);
+    const title = card.locator(".storyboard-node__kind").first();
+    const box = await title.boundingBox();
+    if (!box) throw new Error("no card head");
+    const before = await card.getAttribute("style");
+    const client = await page.context().newCDPSession(page);
+    const point = { x: Math.round(box.x + 10), y: Math.round(box.y + box.height / 2) };
+    await client.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    for (let step = 1; step <= 8; step += 1) {
+      await client.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: point.x + step * 10, y: point.y }],
+      });
+    }
+    await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => card.getAttribute("style")).not.toBe(before);
   });
 });

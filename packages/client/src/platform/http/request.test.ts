@@ -293,6 +293,7 @@ describe("HTTP application errors", () => {
     ["server.busy", "Der Server ist gerade ausgelastet. Versuche es gleich erneut."],
     ["pdf.render_busy", "Gerade entstehen zu viele Buch-PDFs."],
     ["history.comparison_busy", "Gerade laufen noch andere Vergleiche."],
+    ["history.comparison_unavailable", "Hiermit lässt sich nichts mehr vergleichen"],
     ["world.preview_quota", "Es sind schon zu viele unveränderte Beispielwelten offen."],
     ["server.storage_low", "Auf diesem Server kann gerade nichts Neues angelegt werden"],
   ])("gives %s a concrete recovery message", async (code, messageStart) => {

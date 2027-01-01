@@ -76,6 +76,9 @@ def _name(node: ast.AST) -> str | None:
 
 
 def _takes_application_lock(expression: ast.expr) -> bool:
+    # `history_lock(world)` takes the world's history and then the application lock (T-233).
+    if isinstance(expression, ast.Call):
+        return _name(expression.func) == "history_lock"
     return _name(expression) in {"lock", "_lock"}
 
 
@@ -112,11 +115,29 @@ def _handed_under_the_lock(tree: ast.AST) -> list[ast.AST]:
     ]
 
 
+def _takes_plain_application_lock(expression: ast.expr) -> bool:
+    return _name(expression) in {"lock", "_lock"}
+
+
 def _reversed_orders(tree: ast.AST) -> list[str]:
+    under = (*_under(tree, _takes_application_lock), *_handed_under_the_lock(tree))
+    # The history comes before the application lock: a holder of `lock` never waits for it.
+    taken_late = (
+        *_under(tree, _takes_plain_application_lock),
+        *_handed_under_the_lock(tree),
+    )
     return [
-        f"{getattr(node, 'lineno', '?')} {_name(node)}"
-        for node in (*_under(tree, _takes_application_lock), *_handed_under_the_lock(tree))
-        if _name(node) in LOOKUPS
+        *(
+            f"{getattr(node, 'lineno', '?')} {_name(node)}"
+            for node in under
+            if _name(node) in LOOKUPS
+        ),
+        *(
+            f"{node.lineno} {_name(node.func)}"
+            for node in taken_late
+            if isinstance(node, ast.Call)
+            and _name(node.func) in {"history_lock", "writing_history"}
+        ),
     ]
 
 
@@ -259,6 +280,9 @@ class LockOrderTests(unittest.TestCase):
             ("with app.lock, app.world_lifecycle.holding(w):\n    pass", True),
             ("with app.lock:\n    with app.world_lifecycle.holding(w):\n        pass", True),
             ("with app.world_lifecycle.holding(w), app.lock:\n    pass", False),
+            ("with app.lock:\n    with app.history_lock(w):\n        pass", True),
+            ("with app.lock, app.history_lock(w):\n    pass", True),
+            ("with app.history_lock(w), app.lock:\n    pass", False),
             (
                 "_read_then_render(h, r, app, lambda: app.world_lifecycle.holding(w), render)",
                 True,

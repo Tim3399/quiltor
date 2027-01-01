@@ -15,10 +15,21 @@ class HistoryRevisionNotFound(ApplicationNotFound):
     code = "history.revision_not_found"
 
 
+class HistoryComparisonUnavailable(ApplicationNotFound):
+    """The version is whole, but none before it is left to compare it with (T-233)."""
+
+    code = "history.comparison_unavailable"
+
+
 class HistoryComparisonBusy(ApplicationUnavailable):
     """The comparisons before this one took too long: retry once they ended (T-692)."""
 
     code = "history.comparison_busy"
 
 
-__all__ = ["HistoryComparisonBusy", "HistoryRequestInvalid", "HistoryRevisionNotFound"]
+__all__ = [
+    "HistoryComparisonBusy",
+    "HistoryComparisonUnavailable",
+    "HistoryRequestInvalid",
+    "HistoryRevisionNotFound",
+]

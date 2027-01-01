@@ -341,7 +341,7 @@ class LaunchTests(unittest.TestCase):
 
         self._assert_no_hub(popen.call_args.kwargs["env"])
 
-    def test_without_a_key_the_runtime_inherits_the_environment_unchanged(self):
+    def test_without_a_key_the_runtime_inherits_all_but_llama_servers_own_switches(self):
         binary = self.base / "runtime" / llamacpp.binary_name()
         model = self.base / "models" / "model.gguf"
         binary.parent.mkdir(parents=True)
@@ -349,9 +349,16 @@ class LaunchTests(unittest.TestCase):
         binary.touch()
         model.touch()
 
-        llamacpp.start(self.base, self.base / "data", "http://127.0.0.1:8123", None, None)
+        with patch.dict(os.environ, {"LLAMA_ARG_CTX_SIZE": "1", "QUILTOR_TEST_MARK": "kept"}):
+            expected = {
+                name: value
+                for name, value in os.environ.items()
+                if not name.startswith(llamacpp.LLAMA_ENV_PREFIXES)
+            }
+            llamacpp.start(self.base, self.base / "data", "http://127.0.0.1:8123", None, None)
 
-        self.assertIsNone(self._launched()["env"])
+        self.assertEqual(self._launched()["env"], expected)
+        self.assertNotIn("LLAMA_ARG_CTX_SIZE", expected)
 
 
 def _load_bridge():

@@ -70,6 +70,7 @@ export {
   SAVE_TIMEOUT_CODE,
 } from "./errors";
 export type {
+  AutomaticStoppedWire,
   ChapterComparisonResult,
   ChapterTimelineChange,
   ChapterTimelineEntry,

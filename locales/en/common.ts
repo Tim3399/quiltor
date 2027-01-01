@@ -37,6 +37,8 @@ export const common = {
   errorServerStorageLow:
     "Nothing new can be added on this server right now because it is short of storage. You can go on editing and saving your worlds. Try again later.",
   errorPdfRenderBusy: "Too many book PDFs are being made right now. Try again in a minute.",
+  errorHistoryComparisonUnavailable:
+    "There is nothing left to compare with: the versions before this one are gone. This version itself is complete.",
   errorHistoryComparisonBusy: "Other comparisons are still running. Try again in a moment.",
   fileSaveDialogFailed: "The save dialog could not be opened. Try again.",
   fileSaveWriteFailed:

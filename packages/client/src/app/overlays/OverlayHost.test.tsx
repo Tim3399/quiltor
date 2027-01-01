@@ -280,11 +280,50 @@ describe("accepting in the assistant drawer (T-707)", () => {
       props.onApply(
         [{ kind: "update_element", elementId: "ada", patch }],
         // The card showed the label alone: the description is not written, the proposal stays.
-        [[{ place: "ada:label", key: "label", field: "proposalLabel", after: "Archiv" }]],
+        [[{ place: "ada:label", field: "proposalLabel", after: "Archiv" }]],
       );
     });
     expect(change).toHaveBeenCalledOnce();
+    // Each accept is a step of its own (F-707s3-4).
+    expect(change.mock.calls[0]?.[1]).toEqual({ separateHistoryStep: true });
     expect(change.mock.calls[0]?.[0].nodes[0]).toMatchObject({ label: "Archiv", sub: "" });
     expect(show).toHaveBeenCalledOnce();
+  });
+
+  it("writes no step where accepting changes nothing (F-707s4-5)", async () => {
+    drawer.load.mockReset().mockResolvedValue({
+      default: (props: { onApply: Apply }) => {
+        drawer.mounted(props as never);
+        return null;
+      },
+    });
+    const change = vi.fn();
+    render(
+      host({
+        assistantOpen: true,
+        assistantEverOpened: true,
+        figures: { nodes: [{ id: "ada", x: 0, y: 0, name: "Ada", sub: "Mein" }], edges: [] },
+        onAssistantFiguresChange: change,
+      }),
+    );
+    await vi.waitFor(() => expect(drawer.mounted).toHaveBeenCalled());
+    const [props] = drawer.mounted.mock.lastCall as unknown as [{ onApply: Apply }];
+    act(() => {
+      props.onApply(
+        [{ kind: "update_element", elementId: "ada", patch: { sub: "Neu" } }],
+        [
+          [
+            {
+              place: "ada:sub",
+              field: "proposalDescription",
+              before: "Mein",
+              after: "Neu",
+              choose: true,
+            },
+          ],
+        ],
+      );
+    });
+    expect(change).not.toHaveBeenCalled();
   });
 });

@@ -112,6 +112,7 @@ const MESSAGE_OF_CODE = new Map<string, keyof ReturnType<typeof currentMessages>
   ["storage.full", "errorStorageFull"],
   ["pdf.render_busy", "errorPdfRenderBusy"],
   ["history.comparison_busy", "errorHistoryComparisonBusy"],
+  ["history.comparison_unavailable", "errorHistoryComparisonUnavailable"],
   ["server.storage_low", "errorServerStorageLow"],
   ["storage.locked", "errorStorageLocked"],
   ["storage.unavailable", "errorStorageUnavailable"],
