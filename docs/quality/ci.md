@@ -1087,8 +1087,9 @@ passed against it 18 of 18 times.
 A baseline that comes out differently from one page load to the next turns every later
 comparison into a coin toss. So the bootstrap job now takes each image it created a second
 time. `tools/dev/capture-twice.mjs` sets aside the images that are untracked in the snapshot
-directory, runs the bootstrap pass again, and fails unless every image comes out byte for byte
-the same. Both takes of a differing image are kept in `test-results/capture-twice/`
+directory, runs the bootstrap pass again, and fails unless every image comes out the same, up to
+2 of 255 per colour value: the smoothed edges of the overview map differ by that much now and
+then (36 pixels in run 53208453053), which nobody sees. Both takes of a differing image are kept in `test-results/capture-twice/`
 (`<name>.first-take.png`, `<name>.second-take.png`), which the diagnostics artifact carries, and
 the job stops before anything is checked in.
 
