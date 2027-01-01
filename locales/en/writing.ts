@@ -59,7 +59,7 @@ export const writing = {
   styleShowInText: "Show in text",
   styleOutdated: "Text or rules have changed since the check.",
   styleUnfinished:
-    "{checked} of {total} paragraphs checked. There was no answer for the others.",
+    "{checked} of {total} {total|paragraph|paragraphs} checked. There was no answer for {total|it|the others}.",
   stylePreset: "Preset: {value}",
   styleOwnWord: "Your words",
   styleOwnWordFound: "Is on your list of words for Quiltor to report.",

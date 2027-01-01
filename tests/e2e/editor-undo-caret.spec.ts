@@ -46,10 +46,18 @@ async function caretBehind(page: Page, at: number) {
     await page.locator(".editor-scroll").evaluate((element, share) => {
       element.scrollTop = element.scrollHeight * share;
     }, at / LINES.length);
-    await line(page, at).click({ timeout: 500 });
+    // At the right end of the line, behind its last word: End only scrolls on macOS.
+    const box = await line(page, at).boundingBox({ timeout: 500 });
+    if (!box) throw new Error("the line is not drawn yet");
+    const position = { x: box.width - 2, y: box.height - 4 };
+    await line(page, at).click({ position, timeout: 500 });
   }).toPass();
-  await page.keyboard.press("End");
 }
+
+const scrollTo = (page: Page, share: number) =>
+  page.locator(".editor-scroll").evaluate((element, part) => {
+    element.scrollTop = element.scrollHeight * part;
+  }, share);
 
 test("Typing goes on where it was taken back, and the page stays where it is", async ({ page }) => {
   await open(page);
@@ -66,6 +74,36 @@ test("Typing goes on where it was taken back, and the page stays where it is", a
   await page.keyboard.insertText(" ging.");
   await expect(line(page, 60)).toHaveText(`${LINES[60]} Kern ging.`);
   expect(Math.abs((await scrolled(page)) - before)).toBeLessThan(2);
+});
+
+test("An undo shows its place to an author who has scrolled away", async ({ page }) => {
+  await open(page);
+  await caretBehind(page, 60);
+  await nextStep(page);
+  await page.keyboard.insertText("!");
+  await expect(line(page, 60)).toHaveText(`${LINES[60]}!`);
+  await scrollTo(page, 0);
+  await expect.poll(() => scrolled(page)).toBe(0);
+  await expect(line(page, 0)).toBeVisible();
+  await undo(page);
+  await expect(line(page, 60)).toHaveText(LINES[60]);
+  await expect.poll(() => caretInSight(page)).toBe(true);
+});
+
+test("An undo elsewhere leaves the page where the author reads", async ({ page }) => {
+  await open(page);
+  await caretBehind(page, 20);
+  await nextStep(page);
+  await page.keyboard.insertText("!");
+  await expect(line(page, 20)).toHaveText(`${LINES[20]}!`);
+  await caretBehind(page, 60);
+  await scrollTo(page, 0);
+  await expect(line(page, 0)).toBeVisible();
+  await expect.poll(() => scrolled(page)).toBe(0);
+  await undo(page);
+  await expect(text(page)).not.toContainText("Wasser.!");
+  await page.waitForTimeout(500);
+  expect(await scrolled(page)).toBe(0);
 });
 
 test("The caret is in sight after a passage longer than the window is taken back", async ({

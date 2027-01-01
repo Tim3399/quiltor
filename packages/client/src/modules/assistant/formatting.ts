@@ -1,5 +1,13 @@
-import type { Translate } from "../../i18n";
+import type { MessageKey, Translate } from "../../i18n";
 import type { AssistantReply } from "./model";
+
+/** The key of the reply, or its form for one: a proposal prepared, a chapter in the book. */
+function messageKeyOf(key: MessageKey, reply: AssistantReply): MessageKey {
+  if (key === "batchSummary" && reply.proposals?.length === 1) return "batchSummaryOne";
+  if (key === "broadScopeMessage" && reply.messageParams?.chapterCount === 1)
+    return "broadScopeMessageOne";
+  return key;
+}
 
 // Deterministic replies carry translation keys and optional translated message items.
 // Literal `message` remains the fallback for free-form model output.
@@ -8,7 +16,7 @@ import type { AssistantReply } from "./model";
 export function resolveAssistantMessage(reply: AssistantReply, t: Translate): string {
   const one = reply.proposals?.length === 1;
   const base = reply.messageKey
-    ? t(reply.messageKey === "batchSummary" && one ? "batchSummaryOne" : reply.messageKey, {
+    ? t(messageKeyOf(reply.messageKey, reply), {
         ...reply.messageParams,
         ...(reply.messageItems
           ? { items: reply.messageItems.map((item) => t(item.key, item.params)).join("; ") }

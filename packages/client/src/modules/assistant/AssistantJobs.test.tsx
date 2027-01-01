@@ -227,6 +227,19 @@ describe("assistant job lifecycle", () => {
     expect(api.cancelJob).toHaveBeenCalledWith("job-cancel");
   });
 
+  it("offers to read the one chapter of a book in parts, not all chapters", async () => {
+    vi.mocked(api.chat).mockResolvedValueOnce(
+      reply({ broadScope: { chapterCount: 1, estimateSeconds: 10 } }),
+    );
+    setup("world-one-chapter");
+    await screen.findByText("Was soll ich in der Welt nachtragen?");
+    await askQuestion("Prüfe alle Kapitel.");
+    expect(
+      await screen.findByRole("button", { name: "Das Kapitel in Teilen lesen" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Alle Kapitel in Teilen lesen" })).toBeNull();
+  });
+
   it("announces batch progress while a chapter-group job is running", async () => {
     let resolveBatch!: (value: AssistantReply) => void;
     vi.mocked(api.progress).mockResolvedValue({
