@@ -48,6 +48,7 @@ class DocumentSaveStatusTests(unittest.TestCase):
         request = Request(
             path="/api/manuscript",
             world=SimpleNamespace(document_location=self.location),
+            session=SimpleNamespace(sub="author"),
         )
         with patch.object(
             self.services.documents._local_backups,
@@ -57,7 +58,11 @@ class DocumentSaveStatusTests(unittest.TestCase):
             write_manuscript(
                 handler,
                 request,
-                SimpleNamespace(documents=self.services.documents, lock=threading.Lock()),
+                SimpleNamespace(
+                    documents=self.services.documents,
+                    lock=threading.Lock(),
+                    before_save=lambda *_: None,
+                ),
             )
 
         payload, headers = responses[0]

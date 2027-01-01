@@ -93,6 +93,9 @@ services:
       # Empty: the defaults, 50 worlds and 2 GiB.
       QUILTOR_MAX_WORLDS_PER_ACCOUNT: ${QUILTOR_MAX_WORLDS_PER_ACCOUNT:-}
       QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT: ${QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT:-}
+      # Bytes of one account's automatic versions, beside the limit above. Empty: a quarter
+      # of it; 0 turns them off.
+      QUILTOR_MAX_PERIODIC_BYTES_PER_ACCOUNT: ${QUILTOR_MAX_PERIODIC_BYTES_PER_ACCOUNT:-}
       # Unchanged example worlds open at once per account. Empty: 5.
       QUILTOR_MAX_PREVIEWS_PER_ACCOUNT: ${QUILTOR_MAX_PREVIEWS_PER_ACCOUNT:-}
       # Book PDFs rendered at once on this server, one per account. Empty: 1.

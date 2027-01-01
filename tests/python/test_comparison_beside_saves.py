@@ -53,6 +53,8 @@ class ComparisonBesideSaves(unittest.TestCase):
         root = Path(temporary.name).resolve()
         self.server = _Server(root)
         self.addCleanup(self.server.close)
+        # Not about automatic versions: one beside these would be a second reader (T-233).
+        self.server.application.periodic_versions = None
         self.threads: list[threading.Thread] = []
         self.addCleanup(self._join)
         status, answer, _ = self.server.json(

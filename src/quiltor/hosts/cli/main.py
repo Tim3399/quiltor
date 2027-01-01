@@ -111,6 +111,10 @@ KNOWN_KEYS: dict[str, str] = {
         "Hosted instances: bytes all worlds of one account may take on disk, backups and history included. "
         "Default: 2 GiB."
     ),
+    "QUILTOR_MAX_PERIODIC_BYTES_PER_ACCOUNT": (
+        "Hosted instances: bytes the automatic versions of one account may take, beside the limit "
+        "above. Default: a quarter of it. 0 turns them off."
+    ),
     "QUILTOR_MAX_PREVIEWS_PER_ACCOUNT": (
         "Hosted instances: unchanged example worlds one account may have open at once. Default: 5."
     ),
