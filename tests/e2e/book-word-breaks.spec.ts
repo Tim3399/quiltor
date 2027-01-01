@@ -27,8 +27,8 @@ const chapters = WORDS.map(({ start, end, bold }, index) => {
   const marks: Array<{ from: number; to: number; kind: "bold" }> = [];
   for (let at = 0; at < 420; at += 1) {
     // The number makes every place unique: Paged.js looks a page's text up in the paragraph.
-    // One filler further every round, or each page could end at the same word of the round.
-    const filler = FILLERS[(at + Math.floor(at / FILLERS.length)) % FILLERS.length];
+    // No steady round of fillers, or every page could end at the same place of the round.
+    const filler = FILLERS[(at * at + Math.floor(at / 3)) % FILLERS.length];
     body += `${body ? " " : ""}${at} ${filler} `.trimStart();
     const from = body.length;
     body += `${start}\u00ad${end}`;
@@ -40,7 +40,15 @@ const chapters = WORDS.map(({ start, end, bold }, index) => {
 });
 
 const manuscript: Manuscript = {
-  bookLayout: { ...DEFAULT_BOOK_LAYOUT, bookTitle: "Wortumbruch", showDate: false },
+  bookLayout: {
+    ...DEFAULT_BOOK_LAYOUT,
+    bookTitle: "Wortumbruch",
+    showDate: false,
+    // Low pages, so that every chapter has many page ends.
+    pageFormat: "custom",
+    pageWidthMm: 152.4,
+    pageHeightMm: 120,
+  },
   chapters,
 };
 
