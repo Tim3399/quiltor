@@ -52,6 +52,8 @@ export function writeEngineChoice(preferences: Preferences, kind: AssistantEngin
 
 /**
  * The stored choice while it is still on offer, else the first engine offered, else the server.
+ * An own key is never that first one: it sends her text to a company and she pays for it, so it
+ * runs only once she chose it (T-264-F1). The engine may then be one that is not on offer.
  * `kept` is a stored choice that stays even when it is not on offer: the author chose the
  * browser engine so that no text goes to the server, and a missing WebGPU must not move her
  * there behind her back (D-205, T-275 F4).
@@ -62,5 +64,5 @@ export function effectiveEngine(
   kept: AssistantEngineKind | null = null,
 ): AssistantEngineKind {
   if (stored && (stored === kept || available.includes(stored))) return stored;
-  return available[0] ?? "server";
+  return available.find((kind) => kind !== "cloud") ?? "server";
 }

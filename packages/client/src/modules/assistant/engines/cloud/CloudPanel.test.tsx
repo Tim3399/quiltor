@@ -13,6 +13,7 @@ const ANTHROPIC_KEY = "sk-ant-api03-only-made-up-for-the-test-9Z4w";
 
 function setUp() {
   const platform = createPlatformGateway();
+  platform.secrets.setHolder("user:ada");
   const store = createCloudStore(ALL_PROVIDERS, () => platform);
   const Panel = createCloudPanel(store);
   const view = render(

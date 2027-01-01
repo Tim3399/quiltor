@@ -27,6 +27,8 @@ const unconfiguredPlatform: PlatformGateway = {
     keys: notConfigured,
   },
   secrets: {
+    setHolder: notConfigured,
+    subscribe: notConfigured,
     get: notConfigured,
     set: notConfigured,
     remembered: notConfigured,

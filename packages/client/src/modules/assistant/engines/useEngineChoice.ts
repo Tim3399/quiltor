@@ -26,13 +26,14 @@ export type EngineChoice = {
   /** The browser's GPU limits are below what the engine asks for (D-585-5). */
   gpuTooLimited: boolean;
   /**
-   * She chose the browser engine, this browser cannot run it, and the choice stays: nothing is
-   * sent, and only she can switch to the server AI.
+   * She chose an engine that cannot run here, or that is not known to be on offer yet, and the
+   * choice stays: nothing is sent, and only she can switch to another one.
    */
   blocked: boolean;
   /**
    * Nothing can be sent: the browser engine cannot run here, or has not been checked yet, and
-   * she has no other engine or chose this one.
+   * she has no other engine or chose this one; or only an own key is on offer and she has not
+   * chosen it.
    */
   unsendable: boolean;
   choose(kind: AssistantEngineKind): void;
@@ -69,17 +70,20 @@ export function useEngineChoice(
     [serverAi, clientAi, webgpu, ownComputer, slots],
   );
   const browserUnsupported = !ownComputer && clientAi && Boolean(slots.webllm) && webgpu === false;
-  // Only an explicitly stored choice is kept, and only where the server AI would be the silent
-  // fallback; without the premium role nothing would move to the server anyway. It is kept
-  // until it is known that the browser engine can run: while the capabilities are not loaded
-  // (or what stands in for them says nothing about `clientAi`) and while the
-  // WebGPU probe has not answered, a missing engine is no reason to send her text to the
-  // server (D-T-275-F5). A computer of one's own is the one case where the server is the only
-  // engine, and the capabilities say so as soon as they are there.
+  // Only an explicitly stored choice is kept: no other engine takes its place behind her back.
+  // The browser engine is kept until it is known that it can run: while the capabilities are not
+  // loaded (or what stands in for them says nothing about `clientAi`) and while the WebGPU probe
+  // has not answered, a missing engine is no reason to send her text to the server (D-T-275-F5).
+  // An own key is kept while the capabilities are not loaded (T-264-F1). A computer of one's own
+  // is the one case where the server is the only engine, and the capabilities say so as soon as
+  // they are there.
   const unknown = !ownComputer && (instance === null || instance.clientAi === undefined);
   const unsupported = clientAi && Boolean(slots.webllm) && webgpu !== true;
   const kept =
-    serverAi && stored === "webllm" && !ownComputer && (unknown || unsupported) ? "webllm" : null;
+    (stored === "webllm" && !ownComputer && (unknown || unsupported)) ||
+    (stored === "cloud" && unknown)
+      ? stored
+      : null;
   const engine = effectiveEngine(stored, available, kept);
   const choose = useCallback(
     (kind: AssistantEngineKind) => {
@@ -90,17 +94,17 @@ export function useEngineChoice(
   );
   const slot = engine === "server" ? null : (slots[engine] ?? null);
   const blocked = kept !== null && engine === kept;
-  const nothingOffered = offerable && webgpu !== true && available.length === 0;
-  const unsendable = blocked || nothingOffered;
+  const undecided = available.length > 0 || (offerable && webgpu !== true);
+  const unsendable = blocked || (undecided && !available.includes(engine));
   const current = useCallback(() => {
     const now = effectiveEngine(readEngineChoice(preferences), available, kept);
     return {
       engine: now,
       slot: now === "server" ? null : (slots[now] ?? null),
       // Read from the choice of this moment, like the engine: the drawer may just have changed it.
-      unsendable: now === kept || nothingOffered,
+      unsendable: now === kept || (undecided && !available.includes(now)),
     };
-  }, [available, kept, nothingOffered, preferences, slots]);
+  }, [available, kept, preferences, slots, undecided]);
   return {
     available,
     engine,

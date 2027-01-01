@@ -241,7 +241,9 @@ export function AssistantDrawer({
             <small>
               {/* No engine to name when none can run: hosted, no premium role, no WebGPU. */}
               {/* No engine either while the capabilities load: its name depends on them. */}
-              {engineChoice.available.length === 0
+              {/* Nor while the one on offer, an own key, is not chosen. */}
+              {engineChoice.available.length === 0 ||
+              (!engineChoice.blocked && !engineChoice.available.includes(engineChoice.engine))
                 ? t("assistantEngineNone")
                 : !engineLabelsKnown
                   ? t("assistantSuggestionsOnly")

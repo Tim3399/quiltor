@@ -128,6 +128,7 @@ test("hosted without the premium role the server AI is greyed out with its reaso
   const world = await createTestWorld(page, "Assistent ohne Premium");
   await page.goto(`/?world=${world.id}`);
   const drawer = await openAssistant(page);
+  await drawer.getByRole("radio", { name: "Eigener Schlüssel" }).check();
   await expect(drawer.getByText("Eigener Schlüssel · nur Vorschläge")).toBeVisible();
   // The reason is a tooltip on the greyed-out option, not a standing note (T-275-F6).
   const tooltip = page.getByRole("tooltip", {

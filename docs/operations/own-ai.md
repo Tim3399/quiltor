@@ -58,7 +58,7 @@ After that Quiltor shows only its last four characters.
 - **What it costs:** the provider bills you for every request. Set yourself a spending limit there.
 - **Where the key is kept:** only in your browser. Without "Remember on this device" it lasts until you
   close the tab or sign out. With the tick it stays in the browser's storage, also after signing out.
-  "Forget key" deletes it. It is in no world, no backup and no export, and the Quiltor server never
+  "Forget key" deletes it. Another account in the same browser does not get it. It is in no world, no backup and no export, and the Quiltor server never
   receives it.
 - **Which model answers:** without an entry `gpt-6-luna` at OpenAI, `openai/gpt-6-luna` at OpenRouter
   and `claude-haiku-5-5` at Anthropic. The field "Model" takes another one. Models that think before

@@ -64,9 +64,31 @@ function domStorage(kind: "sessionStorage" | "localStorage"): Storage | null {
   }
 }
 
+let secretHolder: string | null = null;
+const secretListeners = new Set<() => void>();
+const secretsChanged = () => {
+  for (const listener of secretListeners) listener();
+};
+// The holder's part is encoded, so it cannot end in another one's name.
+const secretKey = (name: string) =>
+  `${SECRET_PREFIX}${encodeURIComponent(secretHolder ?? "")}:${name}`;
+
 export const browserSecrets: SecretStore = {
+  setHolder(holder) {
+    if (holder === secretHolder) return;
+    secretHolder = holder;
+    secretsChanged();
+  },
+  subscribe(listener) {
+    if (!secretListeners.size) globalThis.addEventListener("storage", secretsChanged);
+    secretListeners.add(listener);
+    return () => {
+      secretListeners.delete(listener);
+      if (!secretListeners.size) globalThis.removeEventListener("storage", secretsChanged);
+    };
+  },
   get(name) {
-    const key = SECRET_PREFIX + name;
+    const key = secretKey(name);
     return (
       domStorage("sessionStorage")?.getItem(key) ??
       domStorage("localStorage")?.getItem(key) ??
@@ -76,10 +98,10 @@ export const browserSecrets: SecretStore = {
   },
   set(name, value, { remember }) {
     this.remove(name);
-    const key = SECRET_PREFIX + name;
+    const key = secretKey(name);
     try {
       const store = domStorage(remember ? "localStorage" : "sessionStorage");
-      if (store) {
+      if (store && secretHolder !== null) {
         store.setItem(key, value);
         return;
       }
@@ -89,10 +111,10 @@ export const browserSecrets: SecretStore = {
     memorySecrets.set(key, value);
   },
   remembered(name) {
-    return (domStorage("localStorage")?.getItem(SECRET_PREFIX + name) ?? null) !== null;
+    return (domStorage("localStorage")?.getItem(secretKey(name)) ?? null) !== null;
   },
   remove(name) {
-    const key = SECRET_PREFIX + name;
+    const key = secretKey(name);
     memorySecrets.delete(key);
     domStorage("sessionStorage")?.removeItem(key);
     domStorage("localStorage")?.removeItem(key);

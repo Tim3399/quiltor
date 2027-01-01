@@ -139,7 +139,10 @@ describe("engine choice in the assistant status (T-61, D-205, T-275 Nachtrag 3)"
       "aria-disabled",
       "true",
     );
-    expect(screen.getByRole("radio", { name: "Eigener Schlüssel" })).toBeChecked();
+    const ownKey = screen.getByRole("radio", { name: "Eigener Schlüssel" });
+    expect(ownKey).not.toBeChecked();
+    fireEvent.click(ownKey);
+    expect(ownKey).toBeChecked();
     // The reason describes the switch, so a screen reader reads it with the focused choice.
     expect(choice).toHaveAccessibleDescription(
       "Die Server-KI steht nur mit Premium-Berechtigung zur Verfügung.",

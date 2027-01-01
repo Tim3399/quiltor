@@ -22,6 +22,7 @@ type Host = Pick<PlatformGateway, "preferences" | "secrets">;
 export function createCloudStore(offered: readonly ProviderProfileId[], host: () => Host) {
   const listeners = new Set<() => void>();
   let state: CloudState | null = null;
+  let stopListening = () => {};
 
   const read = (): CloudState => {
     const { preferences, secrets } = host();
@@ -49,12 +50,15 @@ export function createCloudStore(offered: readonly ProviderProfileId[], host: ()
     offered,
     getState,
     subscribe(listener: () => void) {
-      // Another tab may have kept or forgotten the key of this device.
-      if (!listeners.size) globalThis.addEventListener("storage", refresh);
+      // Nobody told this store of a change while nobody listened: it reads afresh.
+      if (!listeners.size) {
+        state = null;
+        stopListening = host().secrets.subscribe(refresh);
+      }
       listeners.add(listener);
       return () => {
         listeners.delete(listener);
-        if (!listeners.size) globalThis.removeEventListener("storage", refresh);
+        if (!listeners.size) stopListening();
       };
     },
     chooseProvider(provider: ProviderProfileId) {

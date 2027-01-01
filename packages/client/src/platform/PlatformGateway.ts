@@ -19,6 +19,13 @@ export interface PreferenceStore {
  * to stay on the device, and nothing but the call it is for may read it.
  */
 export interface SecretStore {
+  /**
+   * Whose secrets these are, from now on: another account in the same browser finds none of
+   * them. Until it is known there are none, and what is set lasts no longer than the page.
+   */
+  setHolder(holder: string | null): void;
+  /** Told when the holder changes, or another tab kept or forgot one on this device. */
+  subscribe(listener: () => void): () => void;
   get(name: string): string | null;
   /** Keeps it in one place only: the device with `remember`, else this tab's session. */
   set(name: string, value: string, options: { remember: boolean }): void;

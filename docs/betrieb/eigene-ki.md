@@ -62,7 +62,8 @@ Danach zeigt Quiltor nur noch die letzten vier Zeichen.
   Ausgaben.
 - **Wo der Schlüssel liegt:** nur in deinem Browser. Ohne „Auf diesem Gerät merken“ gilt er, bis du
   den Tab schließt oder dich abmeldest. Mit dem Haken bleibt er im Speicher des Browsers, auch nach
-  dem Abmelden. „Schlüssel vergessen“ löscht ihn. Er steht in keiner Welt, keiner Sicherung und keinem
+  dem Abmelden. „Schlüssel vergessen“ löscht ihn. Ein
+  anderes Konto im selben Browser bekommt ihn nicht. Er steht in keiner Welt, keiner Sicherung und keinem
   Export, und der Quiltor-Server bekommt ihn nie.
 - **Welches Modell antwortet:** Ohne Eintrag ist es `gpt-6-luna` bei OpenAI, `openai/gpt-6-luna` bei
   OpenRouter und `claude-haiku-5-5` bei Anthropic. Im Feld „Modell“ kannst du ein anderes nennen.

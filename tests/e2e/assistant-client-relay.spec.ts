@@ -147,7 +147,7 @@ async function showAssistant(page: Page): Promise<Locator> {
       ? page.getByRole("dialog", { name: "Lokaler Assistent" })
       : page.getByRole("complementary", { name: "Lokaler Assistent" });
   await expect(drawer.getByRole("radio", { name: "Server-KI" })).toBeDisabled();
-  await expect(drawer.getByRole("radio", { name: "Eigener Schlüssel" })).toBeChecked();
+  await drawer.getByRole("radio", { name: "Eigener Schlüssel" }).check();
   await expect(drawer.getByText("Eigener Schlüssel · nur Vorschläge")).toBeVisible();
   return drawer;
 }

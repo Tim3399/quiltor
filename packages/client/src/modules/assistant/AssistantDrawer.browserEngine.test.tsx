@@ -204,10 +204,11 @@ describe("a stored browser choice survives a missing WebGPU (D-205, T-275 F4)", 
     expect(screen.queryByRole("radiogroup", { name: "KI-Engine" })).not.toBeInTheDocument();
   });
 
-  it("changes nothing without the premium role", async () => {
+  it("stays without the premium role too, and sends nothing (T-264-F1)", async () => {
     renderDrawer({ stored: "webllm", serverAi: false });
     expect(await screen.findByText(NO_WEBGPU)).toBeInTheDocument();
-    expect(screen.queryByRole("radio", { name: "Im Browser" })).not.toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: "Im Browser" })).toBeChecked();
+    expect(screen.getByPlaceholderText(COMPOSER)).toBeDisabled();
     expect(screen.getByRole("radio", { name: "Server-KI" })).toHaveAttribute(
       "aria-disabled",
       "true",

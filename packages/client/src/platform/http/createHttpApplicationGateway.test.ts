@@ -7,6 +7,8 @@ const WORLD_ID = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
 const platform: PlatformGateway = {
   secrets: {
+    setHolder: () => undefined,
+    subscribe: () => () => undefined,
     get: () => null,
     set: () => undefined,
     remembered: () => false,

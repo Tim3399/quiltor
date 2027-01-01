@@ -85,8 +85,8 @@ export function AssistantStatusPanel({
         ]
       : []),
     ...choice.available.map((kind) => ({ value: kind, label: engineLabels[kind] })),
-    // The chosen browser engine stays in the switch although this browser cannot run it.
-    ...(choice.blocked ? [{ value: "webllm" as const, label: engineLabels.webllm }] : []),
+    // The chosen engine stays in the switch although it cannot run here, or not yet.
+    ...(choice.blocked ? [{ value: choice.engine, label: engineLabels[choice.engine] }] : []),
   ];
   return (
     <>

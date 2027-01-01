@@ -61,6 +61,11 @@ export function useShellStatus({
   const named = who?.sub !== undefined && who.sub !== LOCAL_SUB;
   const account = multiUser || (multiUser === null && named) ? who : null;
   const holder = useMemo(() => holderOf(who, multiUser), [who, multiUser]);
+  // An own key belongs to the account: the next one in this browser finds none (T-264-F1).
+  useEffect(() => {
+    const whose = holder?.kind === "user" ? `user:${holder.sub}` : (holder?.kind ?? null);
+    quiltorClient.platform.secrets.setHolder(whose);
+  }, [holder]);
   const [version, setVersion] = useState("");
   const asking = useRef(false);
 

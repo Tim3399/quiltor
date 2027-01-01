@@ -65,7 +65,8 @@ export function assistantState(facts: AssistantFacts): AssistantState {
   if (facts.unsendable) {
     // Not known yet, be it the GPU or what this server offers.
     if (facts.probing || !facts.browserUnsupported) return "checking";
-    return available.includes("server") && serverCanCome ? "step" : "none";
+    const another = available.includes("cloud") || (available.includes("server") && serverCanCome);
+    return another ? "step" : "none";
   }
   if (facts.modelUnready) {
     if (facts.downloading) return "working";

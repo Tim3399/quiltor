@@ -95,7 +95,7 @@ async function openDrawer(page: Page, worldId: string): Promise<Locator> {
     (page.viewportSize()?.width || 0) < 720
       ? page.getByRole("dialog", { name: "Lokaler Assistent" })
       : page.getByRole("complementary", { name: "Lokaler Assistent" });
-  await expect(drawer.getByRole("radio", { name: "Eigener Schlüssel" })).toBeChecked();
+  await drawer.getByRole("radio", { name: "Eigener Schlüssel" }).check();
   return drawer;
 }
 

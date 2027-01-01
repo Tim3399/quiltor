@@ -111,6 +111,13 @@ describe("an own key's engine (T-264)", () => {
     });
   });
 
+  it("names a used-up balance at Anthropic also when it comes as a 400 (F-264s1-1)", async () => {
+    const body = { type: "error", error: { message: "Your credit balance is too low" } };
+    await expect(setUp("anthropic", [answered({ status: 400, body })]).run()).resolves.toEqual({
+      error: { code: "provider_error", status: 402, detail: "provider takes no more requests" },
+    });
+  });
+
   it("calls an answer without text what it is", async () => {
     const empty = {
       error: { code: "provider_error", status: 502, detail: "provider gave no answer text" },

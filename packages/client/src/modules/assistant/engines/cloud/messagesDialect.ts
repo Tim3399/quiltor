@@ -97,7 +97,10 @@ export const ANTHROPIC_DIALECT: CloudDialect = {
   // https://platform.claude.com/docs/en/api/errors
   failure(status, body) {
     const { message } = errorOf(body);
-    const long = typeof message === "string" && /prompt is too long/i.test(message);
+    const says = (words: RegExp) => typeof message === "string" && words.test(message);
+    const long = says(/prompt is too long/i);
+    // A used-up balance is a 402 there; it has come as a 400 as well (F-264s1-1).
+    if (status === 400 && says(/credit balance/i)) return failureOf(402);
     return status === 413 || (status === 400 && long) ? tooLarge(status) : failureOf(status);
   },
   // A schema it finds too complex to compile, or a rule of it that it does not know.

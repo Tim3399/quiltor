@@ -23,12 +23,14 @@ describe("PlatformGateway", () => {
 
   it("forgets at the sign-out what was not to stay on this device (T-264)", () => {
     const { secrets } = createPlatformGateway();
+    secrets.setHolder("local");
     secrets.set("for-the-tab", "a", { remember: false });
     secrets.set("for-the-device", "b", { remember: true });
     secrets.endSession();
     expect(secrets.get("for-the-tab")).toBeNull();
     expect(secrets.get("for-the-device")).toBe("b");
     secrets.remove("for-the-device");
+    secrets.setHolder(null);
   });
 
   it.each([
