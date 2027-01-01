@@ -108,3 +108,14 @@
 .detail-panel .storyboard-range-conflict {
   margin: 0 0 var(--space-14);
 }
+/* In the panel the note is narrow: icon and text share a row, the action takes its own below. */
+.detail-panel .storyboard-chapter-usage,
+.detail-panel .storyboard-range-conflict {
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+}
+.detail-panel .storyboard-chapter-usage > .storyboard-chapter-action,
+.detail-panel .storyboard-range-conflict > .storyboard-chapter-action {
+  grid-column: 1 / -1;
+  justify-self: start;
+}
