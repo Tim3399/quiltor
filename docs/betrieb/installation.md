@@ -340,18 +340,19 @@ Rest wiederherstellen (bei gestopptem Container).
 
 ### Reverse Proxy und Grenzen je Konto (ab 3.26)
 
-| Variable                              | Zweck                                                                                                                                             |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `QUILTOR_TRUSTED_PROXIES`             | IP-Adressen der Reverse Proxies vor Quiltor, durch Kommas getrennt; Standard: keiner                                                              |
-| `QUILTOR_MAX_WORLDS_PER_ACCOUNT`      | Welten je Konto, der Papierkorb zählt mit; Standard `50`                                                                                          |
-| `QUILTOR_MAX_PREVIEWS_PER_ACCOUNT`    | Gleichzeitig offene, unveränderte Beispielwelten je Konto; Standard `5` (ab 3.27)                                                                 |
-| `QUILTOR_MAX_PDF_RENDERS`             | Gleichzeitig erzeugte Buch-PDFs, je Konto höchstens eines; Standard `1` (ab 3.27)                                                                 |
-| `QUILTOR_MIN_FREE_BYTES`              | Freier Platz, unter dem nichts Neues angenommen wird, auch keine Karte und kein festgehaltener Stand (Speichern geht); Standard 512 MiB (ab 3.27) |
-| `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT` | Speicher aller Welten eines Kontos in Byte; Standard 2 GiB                                                                                        |
-| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Gleichzeitige Grammatikprüfungen je Konto; Standard `2`. Eine Stilprüfung zählt als eine Prüfung und schickt zwei Anfragen zugleich               |
-| `QUILTOR_GRAMMAR_MAX_PER_MINUTE`      | Grammatikprüfungen je Konto und Minute; Standard `30`                                                                                             |
-| `QUILTOR_MAX_HANDLER_THREADS`         | Anfrage-Threads des Web-Servers; Standard `128`                                                                                                   |
-| `QUILTOR_ASSISTANT_CLIENT_JOBS`       | Gleichzeitige Assistenten-Aufträge mit Browser-KI; Standard `8`, höchstens `16` sinnvoll                                                          |
+| Variable                                 | Zweck                                                                                                                                             |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `QUILTOR_TRUSTED_PROXIES`                | IP-Adressen der Reverse Proxies vor Quiltor, durch Kommas getrennt; Standard: keiner                                                              |
+| `QUILTOR_MAX_WORLDS_PER_ACCOUNT`         | Welten je Konto, der Papierkorb zählt mit; Standard `50`                                                                                          |
+| `QUILTOR_MAX_PREVIEWS_PER_ACCOUNT`       | Gleichzeitig offene, unveränderte Beispielwelten je Konto; Standard `5` (ab 3.27)                                                                 |
+| `QUILTOR_MAX_PDF_RENDERS`                | Gleichzeitig erzeugte Buch-PDFs, je Konto höchstens eines; Standard `1` (ab 3.27)                                                                 |
+| `QUILTOR_MIN_FREE_BYTES`                 | Freier Platz, unter dem nichts Neues angenommen wird, auch keine Karte und kein festgehaltener Stand (Speichern geht); Standard 512 MiB (ab 3.27) |
+| `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT`    | Speicher aller Welten eines Kontos in Byte; Standard 2 GiB                                                                                        |
+| `QUILTOR_MAX_PERIODIC_BYTES_PER_ACCOUNT` | Kontingent der automatischen Versionen eines Kontos, neben der Grenze darüber, in Byte; Standard ein Viertel davon; `0` schaltet sie ab           |
+| `QUILTOR_GRAMMAR_MAX_CONCURRENT`         | Gleichzeitige Grammatikprüfungen je Konto; Standard `2`. Eine Stilprüfung zählt als eine Prüfung und schickt zwei Anfragen zugleich               |
+| `QUILTOR_GRAMMAR_MAX_PER_MINUTE`         | Grammatikprüfungen je Konto und Minute; Standard `30`                                                                                             |
+| `QUILTOR_MAX_HANDLER_THREADS`            | Anfrage-Threads des Web-Servers; Standard `128`                                                                                                   |
+| `QUILTOR_ASSISTANT_CLIENT_JOBS`          | Gleichzeitige Assistenten-Aufträge mit Browser-KI; Standard `8`, höchstens `16` sinnvoll                                                          |
 
 - **`QUILTOR_TRUSTED_PROXIES` gehört zu jedem Betrieb hinter einem Proxy.** Nur diesen
   Adressen glaubt Quiltor das `X-Forwarded-For`. Ohne sie zählt jede Anfrage als Anfrage des
@@ -384,7 +385,9 @@ Wiederherstellen mit `403 world.quota` ab. Ungespeicherter Text bleibt als Entwu
 Gerät. Lesen und Löschen bleiben erlaubt. Platz schafft nur eines: Welt löschen und Papierkorb
 leeren (im Papierkorb „Endgültig löschen“). Eine gelöschte Welt zählt im Papierkorb weiter mit; erst das Leeren entfernt sie
 endgültig, und mit ihr ihre Sicherungen, Spiegel-Ordner und alle gespeicherten Versionen.
-Einzelne alte Versionen lassen sich nicht entfernen.
+Einzelne alte Versionen lassen sich nicht von Hand entfernen. Was nur automatische Versionen
+halten, zählt nicht zur Grenze: Sie haben daneben ein eigenes Kontingent, ein Konto kann auf dem
+Datenträger also die Grenze plus dieses Kontingent belegen.
 
 Ebenfalls nur gehostet: Ist auf dem Datenträger weniger frei als `QUILTOR_MIN_FREE_BYTES`,
 antwortet Quiltor auf eine neue Welt, einen neuen Assistenten-Auftrag, ein Kartenbild und

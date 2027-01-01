@@ -59,7 +59,7 @@ class LocalRemoteIndependenceTests(unittest.TestCase):
 
                 with patch("urllib.request.OpenerDirector.open", side_effect=failure) as transport:
                     with self.assertRaises(BackupGatewayError) as caught:
-                        services.backups.commit(
+                        services.backups._history.commit(
                             context,
                             "Lokaler Stand",
                             push=True,

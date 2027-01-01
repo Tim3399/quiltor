@@ -16,7 +16,8 @@
         "before-restore",
         "cloud-sync",
         "before-cloud-sync",
-        "cloud-sync-conflict"
+        "cloud-sync-conflict",
+        "periodic"
       ]
     }
   }

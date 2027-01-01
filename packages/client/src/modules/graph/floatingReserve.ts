@@ -4,8 +4,9 @@ import { MINIMAP_GAP } from "./minimapFit";
 type Padding = NonNullable<FitViewOptions["padding"]>;
 type Side = "top" | "right" | "bottom" | "left";
 
-/** A wide canvas below this height has no room for a row of controls under a board (D-859). */
-const LOW_CANVAS = 500;
+/** Below this height, that of a phone on its side, a row of controls lies over a board's lower
+ * cards on a wide canvas too. On a higher one it keeps to its corner (D-859). */
+const LOW_CANVAS = 320;
 
 /** No side gives up more than this share of the canvas: on a low one the board would else fit at
  * its smallest zoom, and what floats may then lie over a card that panning frees. */
@@ -55,19 +56,4 @@ export function clearOfFloating(canvas: HTMLElement | null, around: Padding): Pa
       `${Math.ceil(Math.max(taken[side] ?? 0, asked(around, side, size(side))))}px` as const,
   );
   return { top, right, bottom, left };
-}
-
-/** Whether a card of the board lies past the edge of its canvas. */
-export function cardPastCanvas(canvas: HTMLElement | null | undefined): boolean {
-  const frame = canvas?.getBoundingClientRect();
-  if (!canvas || !frame) return false;
-  return [...canvas.querySelectorAll(".react-flow__node")].some((card) => {
-    const box = card.getBoundingClientRect();
-    return (
-      box.left < frame.left - 1 ||
-      box.right > frame.right + 1 ||
-      box.top < frame.top - 1 ||
-      box.bottom > frame.bottom + 1
-    );
-  });
 }

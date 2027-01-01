@@ -146,6 +146,9 @@ class ApplicationServices:
     # The worlds' locks across processes on this data folder (T-536).
     world_locks: WorldFileLocks
     map_image_sweep: MapImageSweep
+    # For the thread that keeps automatic versions (T-233).
+    history_store: SnapshotStore
+    sync_states: JsonSyncStateStore
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,12 +230,13 @@ def build_application_services(
         check_copy=check_copy,
         is_damage=is_damage,
     )
+    sync_states = JsonSyncStateStore(lambda: worlds.data_directory / "synchronization")
     synchronization = SynchronizationUseCases(
         worlds,
         documents,
         history,
         remote_backups,
-        JsonSyncStateStore(lambda: worlds.data_directory / "synchronization"),
+        sync_states,
     )
     world_use_cases = WorldUseCases(worlds, observer)
     document_use_cases = DocumentUseCases(
@@ -250,6 +254,8 @@ def build_application_services(
     )
     return ApplicationServices(
         world_locks=world_locks,
+        history_store=history,
+        sync_states=sync_states,
         worlds=world_use_cases,
         documents=document_use_cases,
         place_maps=place_map_use_cases,
@@ -574,12 +580,13 @@ def _server_engine(
     data: Path,
     capabilities: FeatureAvailability,
     observability: ObservabilityServices,
+    before_start: Callable[[str], bool] | None,
 ) -> InferenceEngine:
     """The server engine QUILTOR_AI_PROVIDER names: unset, the local or OpenAI-compatible one;
     `anthropic`, Claude (T-712). Another value is refused like a faulty Claude setting."""
     provider = os.environ.get(PROVIDER_VARIABLE, "").strip()
     if not provider:
-        return LocalInferenceEngine(base, data, capabilities)
+        return LocalInferenceEngine(base, data, capabilities, before_start)
     return AnthropicInferenceEngine(capabilities, observability.logger)
 
 
@@ -595,6 +602,8 @@ def build_assistant_services(
     # The web application's world_lifecycle; taken before `lock` (T-501).
     lifecycle: WorldLifecycleLocks | None = None,
     server_job_gate: Callable[[str], bool] | None = None,
+    # AssistantInstallation.update_runtime, asked before the sidecar starts (T-273).
+    before_start: Callable[[str], bool] | None = None,
 ) -> AssistantServices:
     progress = SQLiteAssistantProgressStore(
         data / "assistant-progress.sqlite3", ttl_seconds=ASSISTANT_PROGRESS_SECONDS
@@ -604,7 +613,7 @@ def build_assistant_services(
     runtime = AssistantRuntime(
         base,
         data,
-        inference or _server_engine(base, data, capabilities, observability),
+        inference or _server_engine(base, data, capabilities, observability, before_start),
         progress=progress,
         read_tools=read_tools,
         token_cache=BoundedTokenCountCache(),

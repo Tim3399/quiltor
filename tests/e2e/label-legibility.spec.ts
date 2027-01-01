@@ -32,6 +32,11 @@ const cases: [string, string, RegExp][] = [
     /^covered: "Nordhafen am Meer" in span by div$/,
   ],
   [
+    "a covered label on a board in the overview that is no circle",
+    `<div class="flow-area zoom-overview"><span style="${box}">Nordhafen</span><div style="position:absolute;inset:0;background:#000"></div></div>`,
+    /^covered: "Nordhafen" in span by div$/,
+  ],
+  [
     "a covered label that lets the pointer through",
     `<span style="${box};pointer-events:none">Nordhafen</span><div style="position:absolute;inset:0;background:#000"></div>`,
     /^covered: "Nordhafen" in span by div$/,

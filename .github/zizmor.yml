@@ -19,10 +19,12 @@ rules:
       # by its components line and a comment, moving it down by 2.
       # Re-justified for T-574: still unchanged; the shorter release-plan decision moved it up by 5.
       # Re-justified for T-559: still unchanged; design_on_every_system in the tests call moved it down by 1.
-      - release.yml:619
-      - release.yml:621
+      # Re-justified for T-341: still unchanged; the tests' verdict and attempt, all through env,
+      # moved it down by 3 and, below the source revision, by 6.
       - release.yml:622
-      - release.yml:623
-      - release.yml:624
       - release.yml:627
+      - release.yml:628
+      - release.yml:629
       - release.yml:630
+      - release.yml:633
+      - release.yml:636

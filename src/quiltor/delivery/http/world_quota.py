@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from types import SimpleNamespace
 
+from quiltor.application.backups.periodic_bytes import periodic_bytes
 from quiltor.application.errors import ServerStorageLow
 from quiltor.delivery.http import errors as http_errors
 
@@ -106,8 +107,11 @@ def _world_bytes(app, world_id: str) -> int:
     for folder in (documents.manuscript_mirrors, documents.story_world_mirrors):
         total += _tree_bytes(folder)
     # "Keep version" writes its blobs here, outside the three folders above (F-268-18).
-    total += _tree_bytes(app.worlds.data_directory / "history" / world_id)
-    return total
+    history = app.worlds.data_directory / "history" / world_id
+    kept = _tree_bytes(history)
+    # Automatic versions have an allowance of their own: nobody asked for them, so what only they
+    # hold never refuses a save (T-233 R6b).
+    return total + kept - min(kept, periodic_bytes(history))
 
 
 def _over_bytes(app, owner: str, worlds: list) -> bool:

@@ -1,7 +1,8 @@
+import { translateUiMessage } from "../../i18n";
 import type { ApplicationErrorCategory } from "../../shared";
 import { ApplicationGatewayError, NetworkFailure } from "../application";
 import { askAgainWhileExporting } from "./askAgain";
-import { currentMessages } from "./locale";
+import { currentMessages, currentUiLocale } from "./locale";
 
 export { newRequestKey } from "../application/requestKeys";
 
@@ -110,6 +111,7 @@ const MESSAGE_OF_CODE = new Map<string, keyof ReturnType<typeof currentMessages>
   ["storage.full", "errorStorageFull"],
   ["pdf.render_busy", "errorPdfRenderBusy"],
   ["history.comparison_busy", "errorHistoryComparisonBusy"],
+  ["history.comparison_unavailable", "errorHistoryComparisonUnavailable"],
   ["server.storage_low", "errorServerStorageLow"],
   ["storage.locked", "errorStorageLocked"],
   ["storage.unavailable", "errorStorageUnavailable"],
@@ -164,7 +166,7 @@ function localizedStructuredErrorMessage(
     // the category's generic message is the honest answer.
     const limit = params.limit;
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1) return undefined;
-    return messages.errorAssistantTooManyJobs.replace("{limit}", String(limit));
+    return translateUiMessage(currentUiLocale(), "errorAssistantTooManyJobs", { limit });
   }
   // Retrying cannot help: the file of the world is broken (T-439).
   if (code === "world.damaged") {

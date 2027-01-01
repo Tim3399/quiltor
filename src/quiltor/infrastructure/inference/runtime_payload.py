@@ -34,8 +34,19 @@ _GGML_BASE = re.compile(r"(?:lib)?ggml-base\b", re.IGNORECASE)
 _GGML_CPU = re.compile(r"(?:lib)?ggml-cpu", re.IGNORECASE)
 
 
-def write_note(folder: Path, sizes: dict[str, int]) -> None:
-    (folder / NOTE).write_text(json.dumps({"files": sizes}, indent=2), encoding="utf-8")
+def write_note(folder: Path, sizes: dict[str, int], release: str = "") -> None:
+    note: dict[str, object] = {"files": sizes}
+    if release:
+        note["release"] = release
+    (folder / NOTE).write_text(json.dumps(note, indent=2), encoding="utf-8")
+
+
+def installed_release(folder: Path) -> str | None:
+    """The llama.cpp release the note names; None without a note or without a release in it."""
+    try:
+        return str(json.loads((folder / NOTE).read_text(encoding="utf-8"))["release"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
 
 
 def installed_binary(runtime: Path, binary_name: str) -> Path | None:
@@ -260,6 +271,7 @@ __all__ = [
     "absent",
     "foreign_changes",
     "installed_binary",
+    "installed_release",
     "missing_files",
     "missing_libraries",
     "write_note",

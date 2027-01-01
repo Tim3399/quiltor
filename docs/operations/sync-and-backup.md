@@ -227,6 +227,10 @@ Quiltor reads that metadata before sign-in.
 - Revision checks prevent stale browser tabs from overwriting newer changes.
 - Every world keeps local version history.
 - Snapshots are content-addressed, so unchanged chapters do not need to be stored repeatedly.
+- **Automatic versions.** The first save of a day, or after a pause of half an hour, keeps the state before it, dated with its last save. All of them stay for a week, then the newest of each day for a month, of each week for a year and of each month after that, at most 200 per world. Versions you keep, and versions a sync or a restore made, always stay.
+- They have an allowance of their own: 1 GiB per world on your own machine; on a hosted instance a quarter of the account's byte limit for all its worlds, those in the trash included (see [installation](installation.md)). Counted are the compressed bytes only automatic versions hold. A version of a world with map pictures holds those pictures, so such a world thins out sooner; a replaced picture is gone once the versions that hold it are.
+- When the allowance is full and nothing older can go, no further automatic version is made until there is room. None is made either while the disk is nearly full, for a world above 48 MiB (database and mirrors), on storage without file locks, or while data of the history cannot be read. The Versions dialog says which.
+- If the log says `history.sync_state_unreadable`, nothing is thinned and no automatic version is made anywhere. Repair or remove the named file in `data/synchronization/`.
 - Remote backup is optional.
 - If restoring a missing world keeps failing and the log names a file `.<world-id>.claim`, it is left over from an interrupted attempt (only on file systems without hard links): stop Quiltor, delete the file in `data/worlds/` and restore again.
 - World content, models, backups, and history are excluded from public version control.

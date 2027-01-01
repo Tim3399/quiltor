@@ -119,7 +119,10 @@ export function OverlayHost({
   currentChapterId: string;
   figures: FigureState;
   storyboards: StoryboardState;
-  onAssistantFiguresChange: (figures: FigureState) => void;
+  onAssistantFiguresChange: (
+    figures: FigureState,
+    options: { separateHistoryStep: boolean },
+  ) => void;
   onShowFigures: () => void;
   onNavigate: (target: WorkspaceTarget) => void;
   onWorkspace: (workspace: Workspace) => void;
@@ -175,7 +178,9 @@ export function OverlayHost({
               const result = applyAssistantProposalsWithResult(figures, proposals, t, shown);
               // Nothing changed is no step to undo, and it would drop what can be redone. A
               // proposal left partly open may have changed something all the same.
-              if (result.changed) onAssistantFiguresChange(result.state);
+              // A step of its own: undoing one accept leaves the one before it and what was typed.
+              if (result.changed)
+                onAssistantFiguresChange(result.state, { separateHistoryStep: true });
               if (result.changed || result.appliedIndices.length) onShowFigures();
               return result;
             }}

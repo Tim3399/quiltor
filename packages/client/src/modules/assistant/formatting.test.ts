@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Translate } from "../../i18n";
+import { type Translate, translateUiMessage } from "../../i18n";
 import { replyReferences, resolveAssistantMessage } from "./formatting";
 import type { AssistantReply } from "./model";
 
@@ -30,6 +30,25 @@ describe("assistant reply formatting", () => {
     ).toBe(
       "Items: translated:findMissingFigures; translated:checkTimeline\n\ntranslated:manuscriptReadOnlyNote",
     );
+  });
+
+  it("does not tell a book of one chapter about all its chapters", () => {
+    const text = (locale: "de" | "en", chapterCount: number) =>
+      resolveAssistantMessage(
+        baseReply({
+          messageKey: "broadScopeMessage",
+          messageParams: { chapterCount, minMinutes: "2", maxMinutes: "3" },
+        }),
+        (key, params) => translateUiMessage(locale, key, params),
+      );
+    expect(text("de", 1)).toMatch(
+      /^Das betrifft dein ganzes Kapitel\. .* das Kapitel in Teilen lesen\.$/,
+    );
+    expect(text("en", 1)).toMatch(
+      /^This affects your whole chapter\. .* read the chapter in parts\.$/,
+    );
+    expect(text("de", 2)).toMatch(/^Das betrifft alle 2 Kapitel\. /);
+    expect(text("en", 2)).toMatch(/^This affects all 2 chapters\. /);
   });
 
   it("deduplicates source and proposal targets for machine-readable history", () => {

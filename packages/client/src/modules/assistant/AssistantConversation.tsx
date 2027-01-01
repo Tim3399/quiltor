@@ -32,15 +32,15 @@ import type {
   AssistantSource,
 } from "./model";
 import { ProposalChangeList } from "./ProposalChangeList";
-import { cardChanges, proposalChanges } from "./proposalChanges";
+import { proposalChanges } from "./proposalChanges";
 import {
   type AssistantProposalSkipReason,
   newElement,
   overLimit,
   type ProposalChange,
-  proposalId,
   proposalLabel,
   proposedNames,
+  referredId,
 } from "./proposals";
 import "./AssistantConversation.css";
 
@@ -63,44 +63,46 @@ type Card = { shown: ProposalChange[]; onSuggestion?: string };
  * that writes to an element another open proposal makes is worked out against that element as
  * proposed, and says so. */
 function proposalCards(
-  indices: number[],
-  change: (index: number) => AssistantProposal | null,
-  original: (index: number) => [AssistantProposal, AssistantProposal],
+  proposals: AssistantProposal[],
+  edits: Record<number, AssistantProposal>,
+  choices: ReturnType<typeof proposalChoices>,
+  settled: number[],
   names: Map<string, string>,
   figures: FigureState,
   t: Translate,
 ): Map<number, Card> {
-  const open = indices.flatMap((index) => {
-    const proposal = change(index);
-    return proposal ? [{ index, proposal }] : [];
+  const open = proposals.flatMap((made, index) => {
+    if (settled.includes(index)) return [];
+    const edited = edits[index] || made;
+    const proposal = choices.change(index, edited);
+    return proposal ? [{ index, made, edited, proposal }] : [];
   });
   return new Map(
-    open.map(({ index, proposal }) => {
+    open.map(({ index, made, edited, proposal }) => {
       let world = figures;
       let onSuggestion: string | undefined;
       if (proposal.kind === "update_element") {
-        const id = proposal.elementId.startsWith("new:")
-          ? proposalId(proposal.elementId, "n")
-          : proposal.elementId;
+        const id = referredId(proposal.elementId);
         const maker = figures.nodes.some((node) => node.id === id)
           ? undefined
           : open
               .map((item) => item.proposal)
               .find(
                 (item) =>
-                  item.kind === "create_element" &&
-                  !item.into &&
-                  proposalId(item.tempId, "n") === id,
+                  item.kind === "create_element" && !item.into && referredId(item.tempId) === id,
               );
         if (maker?.kind === "create_element") {
-          const made = newElement(maker.element, id, t);
-          onSuggestion = made.name;
-          world = { ...figures, nodes: [...figures.nodes, { id, x: 0, y: 0, ...made }] };
+          const element = newElement(maker.element, id, t);
+          onSuggestion = element.name;
+          world = { ...figures, nodes: [...figures.nodes, { id, x: 0, y: 0, ...element }] };
         }
       }
-      const [made, edited] = original(index);
-      const entries = proposalChanges(world, proposal, t, { names });
-      return [index, { shown: cardChanges(entries, overLimit(made, edited).ai), onSuggestion }];
+      // The author's own text over a limit is never cut: the card asks to shorten it instead.
+      const authors = overLimit(made, edited).authors.map((text) => text.field);
+      const shown = proposalChanges(world, proposal, t, { names }).map((entry) =>
+        authors.some((field) => field === entry.field) ? { ...entry, cut: undefined } : entry,
+      );
+      return [index, { shown, onSuggestion }];
     }),
   );
 }
@@ -410,7 +412,11 @@ function AssistantExchange({
                     disabled={sending || unsendable}
                     onClick={() => onRunBatch(entry.id)}
                   >
-                    {t("readAllChaptersInParts")}
+                    {t(
+                      reply.broadScope.chapterCount === 1
+                        ? "readOneChapterInParts"
+                        : "readAllChaptersInParts",
+                    )}
                   </Button>
                 </div>
               </div>
@@ -541,7 +547,7 @@ function ProposalList({
   onChooseCandidate = () => {},
   onEditProposal = () => {},
 }: {
-  leftOpen?: number;
+  leftOpen?: Record<number, number>;
   entryId: string;
   reply: AssistantReply;
   appliedIndices: number[];
@@ -600,23 +606,19 @@ function ProposalList({
     [reply, proposalEdits],
   );
   // What a choice alone settles changes nothing, so its card names no field.
-  const cards = useMemo(() => {
-    const open = reply.proposals.flatMap((_proposal, index) =>
-      appliedIndices.includes(index) || dismissedIndices.includes(index) ? [] : [index],
-    );
-    return proposalCards(
-      open,
-      (index) => choices.change(index, proposalEdits[index] || reply.proposals[index]),
-      (index) =>
-        [reply.proposals[index], proposalEdits[index] || reply.proposals[index]] as [
-          AssistantProposal,
-          AssistantProposal,
-        ],
-      names,
-      figures,
-      t,
-    );
-  }, [reply, appliedIndices, dismissedIndices, proposalEdits, choices, names, figures, t]);
+  const cards = useMemo(
+    () =>
+      proposalCards(
+        reply.proposals,
+        proposalEdits,
+        choices,
+        [...appliedIndices, ...dismissedIndices],
+        names,
+        figures,
+        t,
+      ),
+    [reply, appliedIndices, dismissedIndices, proposalEdits, choices, names, figures, t],
+  );
   const accept = (indices: number[]) =>
     onApply(
       entryId,
@@ -633,6 +635,16 @@ function ProposalList({
     return "";
   };
   const allPending = applicable(proposals.map((_proposal, index) => index));
+  // Counted from the cards an accept left and that are still open.
+  const stillOpen = pending(Object.keys(leftOpen ?? {}).map(Number)).reduce(
+    (sum, index) => sum + (leftOpen?.[index] ?? 0),
+    0,
+  );
+  // A package is whole until one of its cards is applied or left; then each card is its own.
+  const members = reply.proposalGroup?.proposalIndexes ?? [];
+  const grouped =
+    members.length > 1 &&
+    !members.some((index) => appliedIndices.includes(index) || leftOpen?.[index]);
   return (
     <section className="assistant-proposals">
       <header className="assistant-proposal-heading">
@@ -651,7 +663,7 @@ function ProposalList({
           </Button>
         </Lockable>
       </header>
-      {!!leftOpen && <Alert role="status">{t("proposalLeftOpen", { n: leftOpen })}</Alert>}
+      {!!stillOpen && <Alert role="status">{t("proposalLeftOpen", { n: stillOpen })}</Alert>}
       {groups.map((group) => {
         const groupPending = applicable(group.proposalIndexes);
         return (
@@ -674,7 +686,6 @@ function ProposalList({
             )}
             {group.proposalIndexes.map((index) => {
               const proposal = effective(index);
-              const grouped = (reply.proposalGroup?.proposalIndexes.length || 0) > 1;
               const applied = appliedIndices.includes(index);
               const dismissed = dismissedIndices.includes(index);
               const envelope = reply.proposalEnvelopes?.[index];

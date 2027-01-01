@@ -71,6 +71,11 @@ _AREAS = (
         ("history", _WORLD, "blobs", re.compile(r"[0-9a-f]{2}")),
         re.compile(r"(\.quiltor-blob-[A-Za-z0-9_]{8})()?"),
     ),
+    # A history's index or labels that were being written anew (backup/snapshots.py, T-233).
+    _Area(
+        ("history", _WORLD),
+        re.compile(r"(\.quiltor-history-[0-9a-f]{8})()?"),
+    ),
     # A log or journal that restoring set aside beside no database (persistence/installing.py).
     _Area(
         ("worlds",),

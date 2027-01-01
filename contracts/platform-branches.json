@@ -59,7 +59,7 @@
   },
   "baseline": {
     "os": 66,
-    "cpu-arch": 12,
+    "cpu-arch": 13,
     "webview-engine": 1,
     "desktop-vs-browser": 8
   },
@@ -261,6 +261,14 @@
       "pattern": "is_apple_silicon()",
       "count": 1,
       "reason": "MLX is the faster runtime on Apple Silicon; everything else uses llama.cpp."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "runtime_outdated",
+      "kind": "cpu-arch",
+      "pattern": "is_apple_silicon()",
+      "count": 1,
+      "reason": "Apple Silicon starts an installed MLX first, so an older llama.cpp beside it is not the one in use."
     },
     {
       "file": "src/quiltor/infrastructure/inference/select.py",

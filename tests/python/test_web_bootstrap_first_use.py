@@ -48,6 +48,23 @@ class WebBootstrapFirstUseTests(unittest.TestCase):
             finally:
                 app.close()
 
+    def test_the_sidecar_start_asks_the_installation_for_a_runtime_update(self):
+        installation = MagicMock()
+        with (
+            tempfile.TemporaryDirectory() as temporary,
+            patch(
+                "quiltor.bootstrap.web.build_assistant_installation",
+                return_value=installation,
+            ),
+            patch("quiltor.bootstrap.application.LocalInferenceEngine") as engine,
+        ):
+            app = build_web_application(
+                identity=build_identity(oidc_enabled=False, master_token="a" * 64),
+                app_directories=make_directories(Path(temporary), "data"),
+            )
+            app.close()
+        self.assertIs(engine.call_args.args[3], installation.update_runtime)
+
 
 if __name__ == "__main__":
     unittest.main()

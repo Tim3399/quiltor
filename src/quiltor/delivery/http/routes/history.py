@@ -13,7 +13,11 @@ from quiltor.delivery.http.world_quota import refuse_growth_over_quota
 @get("/api/history", world=True)
 def entries(handler, request: Request, app) -> None:
     with app.lock:
-        handler.send_json({"ok": True, "commits": app.history.entries(request.world.backup)})
+        answer = {"ok": True, "commits": app.history.entries(request.world.backup)}
+        stopped = app.automatic_stopped(request.world.id)
+        if stopped is not None:
+            answer["automaticStopped"] = stopped
+        handler.send_json(answer)
 
 
 @get("/api/history/diff", world=True)
@@ -136,7 +140,7 @@ def restore(handler, request: Request, app) -> None:
     world = request.world
     request_key = parse_request_key(handler.headers.get("Idempotency-Key"))
     try:
-        with app.lock:
+        with app.history_lock(world.id):
             # A repeat whose answer was lost changes nothing any more, so it is not asked for
             # room; what came after the restore itself may still be owed (T-446).
             earlier = app.version_restored(world.document_location, revision_id, request_key)

@@ -34,6 +34,8 @@ $env:PYTHONPATH = "src"
 python -m unittest discover -s tests/python -t tests/python -v
 ```
 
+`python tools/dev/backend-tests.py` runs the same tests in parallel, on half the processors.
+
 Use the interpreter from the environment in which you installed the project dependencies.
 Inside an activated virtual environment, `python` refers to that environment. For a
 launcher-based installation outside a virtual environment, use `py -3.12` for both

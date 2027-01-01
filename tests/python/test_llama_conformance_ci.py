@@ -217,9 +217,9 @@ class PinTests(unittest.TestCase):
         from quiltor.infrastructure.inference import install_manifest
 
         seen = self.run_install(LLAMA_CPP_RELEASE)
-        self.assertEqual(seen["release"], "b10218")
+        self.assertEqual(seen["release"], "b12360")
         self.assertEqual(seen["digests"], install_manifest.LLAMA_CPP_ASSET_SHA256)
-        self.assertTrue(all(name.startswith("llama-b10218-") for name in seen["digests"]))
+        self.assertTrue(all(name.startswith("llama-b12360-") for name in seen["digests"]))
 
     def test_another_release_without_a_digest_stops_before_any_download(self):
         with self.assertRaisesRegex(ValueError, "b12183 has no pinned digest"):
@@ -258,7 +258,10 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "llama-conformance"
 
 
 class RecordedRunTests(unittest.TestCase):
-    """The first real run (42884579021), replayed and graded exactly as CI grades it."""
+    """Recorded real runs, replayed and graded exactly as CI grades them.
+
+    b10218 and b12183: run 42884579021; b12360: a gate container on linux-arm64 (T-273).
+    """
 
     def replay(self, release: str) -> tuple[int, str]:
         output = io.StringIO()
@@ -269,7 +272,7 @@ class RecordedRunTests(unittest.TestCase):
         return code, output.getvalue()
 
     def test_each_pin_is_conformant_with_known_deviations(self):
-        for release in ("b10218", "b12183"):
+        for release in ("b10218", "b12183", "b12360"):
             with self.subTest(release=release):
                 code, summary = self.replay(release)
                 self.assertEqual(code, 0, summary)
@@ -287,7 +290,7 @@ class RecordedRunTests(unittest.TestCase):
 
     def test_the_recorded_context_error_shows_n1_to_n3_on_each_pin(self):
         """C20 as recorded: the context error comes back, but not in the contract envelope."""
-        for release in ("b10218", "b12183"):
+        for release in ("b10218", "b12183", "b12360"):
             with self.subTest(release=release):
                 _, summary = self.replay(release)
                 self.assertRegex(
@@ -296,8 +299,8 @@ class RecordedRunTests(unittest.TestCase):
                 )
 
     def test_the_recorded_broken_body_is_refused_outside_the_envelope_on_each_pin(self):
-        """C22 as recorded in run 43020642393: b12183 answers 400, b10218 500 (N24)."""
-        expected = {"b10218": (500, "N1, N24"), "b12183": (400, "N1")}
+        """C22 as recorded: b10218 answers 500 (N24), b12183 and b12360 answer 400."""
+        expected = {"b10218": (500, "N1, N24"), "b12183": (400, "N1"), "b12360": (400, "N1")}
         for release, (status, known) in expected.items():
             with self.subTest(release=release):
                 line = next(
@@ -313,7 +316,7 @@ class RecordedRunTests(unittest.TestCase):
 
     def test_a_deviation_dropped_from_the_list_turns_the_run_red(self):
         pins = script.load_pins()
-        for release in ("b10218", "b12183"):
+        for release in ("b10218", "b12183", "b12360"):
             for case in pins["known_deviations"][release]:
                 with self.subTest(release=release, case=case):
                     fewer = json.loads(json.dumps(pins))
@@ -343,8 +346,8 @@ class StartTests(unittest.TestCase):
             (models / "m.gguf").write_bytes(b"")
             captured: dict = {}
 
-            def spawn(argv, data, log_name, env=None):
-                captured.update(argv=argv, env=env)
+            def spawn(argv, data, log_name, env=None, drop_env_prefixes=()):
+                captured.update(argv=argv, env=env, dropped=drop_env_prefixes)
                 return object(), data / log_name
 
             with (
@@ -360,6 +363,7 @@ class StartTests(unittest.TestCase):
             self.assertIn(expected, argv)
         self.assertNotIn("sekret", " ".join(argv))
         self.assertEqual(captured["env"], {"LLAMA_API_KEY": "sekret"})
+        self.assertEqual(captured["dropped"], ("LLAMA_ARG_",))
 
 
 class PipelineTests(unittest.TestCase):

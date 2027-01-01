@@ -51,13 +51,67 @@ function endingAt(caret: number, change: TextChange, current: string, next: stri
   return { from: start, to: caret, insert: insert && next.slice(start, start + length) };
 }
 
+type Selection = { anchor: number; head: number };
+
 /**
- * Where a caret stands after the change: at the same words, and behind the change if it stood at
- * its edge. Inside a passage that became another one no words are left to stay at.
+ * Where a caret or a selection stands after `change` turned `current` into `next`: at its words.
+ *
+ * - A caret at the edge of the change goes behind it, where an undo or a redo has just worked.
+ * - A selection takes in what changed inside it, and nothing that comes in at its edge: the next
+ *   key would write over words the author did not select (D-872).
  */
-export function throughChange(position: number, { from, to, insert }: TextChange): number {
-  if (position < from) return position;
-  const after = from + insert.length;
-  if (position > from && position < to) return Math.min(position, after);
-  return position + after - to > after ? position + after - to : after;
+export function throughChange(
+  { anchor, head }: Selection,
+  change: TextChange,
+  current: string,
+  next: string,
+): Selection {
+  const { from, to, insert } = change;
+  const shift = insert.length - (to - from);
+  const inside = (position: number) => insideChange(position, change, current, next);
+  // The front end of a selection, and a caret: behind what comes in at this place.
+  const front = (position: number) => {
+    if (position < from) return position;
+    return position >= to ? position + shift : inside(position);
+  };
+  if (anchor === head) {
+    const caret = head === from ? from + insert.length : front(head);
+    return { anchor: caret, head: caret };
+  }
+  const back = (position: number) => {
+    if (position <= from) return position;
+    return position >= to ? position + shift : inside(position);
+  };
+  const first = front(Math.min(anchor, head));
+  const last = back(Math.max(anchor, head));
+  return anchor < head ? { anchor: first, head: last } : { anchor: last, head: first };
+}
+
+/**
+ * A place inside a passage that became another one. The passage may be all the text between two
+ * changes far apart, so with as many paragraphs as before the place keeps its paragraph and its
+ * distance from the start of it. Else no words are left to stay at, and it keeps its number.
+ */
+function insideChange(
+  position: number,
+  { from, to, insert }: TextChange,
+  current: string,
+  next: string,
+): number {
+  const end = from + insert.length;
+  let place = Math.min(position, end);
+  const before = current.slice(from, position).split("\n").length - 1;
+  if (
+    insert &&
+    before &&
+    current.slice(from, to).split("\n").length === insert.split("\n").length
+  ) {
+    let start = from;
+    for (let line = 0; line < before; line += 1) start = next.indexOf("\n", start) + 1;
+    const lineEnd = next.indexOf("\n", start);
+    const distance = position - current.lastIndexOf("\n", position - 1) - 1;
+    place = Math.min(start + distance, lineEnd < 0 ? next.length : lineEnd);
+  }
+  // Never between the halves of an emoji.
+  return isLow(next, place) ? place + 1 : place;
 }

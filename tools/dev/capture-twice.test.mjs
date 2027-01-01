@@ -9,6 +9,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -85,7 +86,7 @@ test("a new baseline that comes out the same twice passes, though the generator 
   writeFileSync(join(root, "snaps", "new.png"), "stable");
   const result = run();
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /all 1 new baseline\(s\) came out identical twice/);
+  assert.match(result.stdout, /all 1 new baseline\(s\) came out the same twice/);
 });
 
 test("a new baseline that differs on the second take fails and keeps both", (t) => {
@@ -100,6 +101,30 @@ test("a new baseline that differs on the second take fails and keeps both", (t) 
   assert.notEqual(readFileSync(join(kept, "new.second-take.png"), "utf8"), "first");
   assert.deepEqual(readdirSync(join(root, "snaps")).sort(), ["new.png", "old.png"]);
 });
+
+const { PNG } = createRequire(import.meta.url)("playwright-core/lib/utilsBundle");
+
+for (const [step, status] of [
+  [2, 0],
+  [3, 1],
+]) {
+  test(`a colour value ${step} of 255 apart on the second take ends with ${status}`, (t) => {
+    const { root, generator, run } = repository(t);
+    const image = (value) => {
+      const png = new PNG({ width: 2, height: 1 });
+      png.data.fill(255);
+      png.data[4] = value;
+      return PNG.sync.write(png);
+    };
+    writeFileSync(join(root, "snaps", "new.png"), image(100));
+    writeFileSync(join(root, "second.png"), image(100 + step));
+    writeFileSync(
+      generator,
+      "import { copyFileSync } from 'node:fs';\ncopyFileSync('second.png', 'snaps/new.png');\n",
+    );
+    assert.equal(run().status, status);
+  });
+}
 
 test("a new baseline the second take does not write fails", (t) => {
   const { root, run } = repository(t);

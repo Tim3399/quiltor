@@ -12,9 +12,10 @@ the process lock is not re-entrant, and what it does then is covered by what it 
 from __future__ import annotations
 
 import hashlib
+import sys
 import threading
-from collections.abc import Iterator
-from contextlib import ExitStack, contextmanager, suppress
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
 from pathlib import Path
 
 from quiltor.infrastructure.persistence.sqlite.world_state import world_held
@@ -34,12 +35,48 @@ def world_key(world_id: str) -> int:
     return int.from_bytes(digest, "big") & 0x7FFFFFFF
 
 
+def _history_of(world_id: str) -> str:
+    """The name of the second lock of a world, beside the world's own."""
+    return f"history:{world_id}"
+
+
+class HistoryThenApplication:
+    """A request's two locks for writing a history, in their one order. May be entered again and
+    by several threads, as the application lock it stands in for."""
+
+    def __init__(
+        self,
+        history: Callable[[], AbstractContextManager[None]],
+        application: AbstractContextManager[object],
+    ) -> None:
+        self._history = history
+        self._application = application
+        self._entered = threading.local()
+
+    def __enter__(self) -> None:
+        stack = ExitStack()
+        try:
+            stack.enter_context(self._history())
+            stack.enter_context(self._application)
+        except BaseException:
+            stack.__exit__(*sys.exc_info())
+            raise
+        self._entered.__dict__.setdefault("stacks", []).append(stack)
+
+    def __exit__(self, *failure: object) -> None:
+        self._entered.stacks.pop().__exit__(*failure)
+
+
 class WorldFileLocks:
     def __init__(self, data: Path, locks: ProcessLocks, wait: float = WAIT_SECONDS) -> None:
         self._data = data
         self._locks = locks
         self._wait = wait
         self._mine = threading.local()
+
+    @property
+    def process_locks(self) -> ProcessLocks:
+        return self._locks
 
     @property
     def lock_file(self) -> Path:
@@ -69,6 +106,35 @@ class WorldFileLocks:
                 yield state
             finally:
                 del held[world_id]
+
+    @contextmanager
+    def writing_history(self, world_id: str) -> Iterator[None]:
+        """Held by a request that may write the world's history (T-233 R9), taken after the
+        world's lock and before the application lock. Shared: requests do not exclude each other
+        here, only the thread that appends or prunes on its own."""
+
+        name = _history_of(world_id)
+        if self._held_here(name) is not None:
+            yield
+            return
+        with self.hold(name, shared=True):
+            yield
+
+    @contextmanager
+    def changing_history(self, world_id: str) -> Iterator[bool]:
+        """Whether this thread may now append to or thin out the history on its own: no request
+        writes it, here or in another process, and no removal of the world is under way. Never
+        waits; False without working locks."""
+
+        with ExitStack() as stack:
+            try:
+                states = [
+                    stack.enter_context(self.hold(world_id, shared=True, wait=0)),
+                    stack.enter_context(self.hold(_history_of(world_id), shared=False, wait=0)),
+                ]
+            except ProcessLockTimeout:
+                states = []
+            yield states == ["held", "held"]
 
     @contextmanager
     def moving(self, world_id: str) -> Iterator[bool]:
@@ -122,4 +188,11 @@ class WorldFileLocks:
         return True
 
 
-__all__ = ["LOCK_FILE_NAME", "MOVES_FILE_NAME", "WAIT_SECONDS", "WorldFileLocks", "world_key"]
+__all__ = [
+    "LOCK_FILE_NAME",
+    "MOVES_FILE_NAME",
+    "WAIT_SECONDS",
+    "HistoryThenApplication",
+    "WorldFileLocks",
+    "world_key",
+]

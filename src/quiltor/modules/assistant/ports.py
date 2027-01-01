@@ -150,6 +150,11 @@ class AssistantInstallation(Protocol):
 
     def start_async(self) -> bool: ...
 
+    def update_runtime(self, url: str) -> bool:
+        """Start replacing an outdated runtime; True while a start has to wait for it."""
+
+        ...
+
     def install_selected(self, runtime: str = "auto") -> str:
         """Install a selected local runtime synchronously and return its name."""
 

@@ -97,6 +97,10 @@ def chat_body(**overrides: Any) -> dict[str, Any]:
 # The request of C01 without its closing brace: nothing but the JSON itself is wrong.
 BROKEN_JSON = json.dumps(chat_body()).encode()[:-1]
 
+# C01 asks for a finished answer, so it takes sampling out: without seed and temperature a small
+# model ran into max_tokens in 13 to 21 of 100 identical requests (T-273).
+C01_REQUEST = chat_body(seed=1, temperature=0)
+
 
 def assert_envelope(case: unittest.TestCase, answer: Answer) -> dict[str, Any]:
     """The error envelope of contract 3.1, returned for further checks."""
@@ -145,7 +149,7 @@ class ServerCases(_Mixin):
         return answer
 
     def test_c01_minimal_completion(self):
-        answer = self.call("C01", "POST", "/v1/chat/completions", chat_body())
+        answer = self.call("C01", "POST", "/v1/chat/completions", C01_REQUEST)
         self.assertEqual(answer.status, 200, answer.raw)
         body = answer.json()
         self.assertIsInstance(body["id"], str)

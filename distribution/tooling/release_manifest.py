@@ -61,7 +61,9 @@ class ManifestError(ValueError):
     pass
 
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
+# The one verdict of test.yml a release builds on (T-345).
+RELEASE_VERDICT = "full-success"
 WRITING_DATA_REGISTRY = REPO_ROOT / "src/quiltor/modules/writing_assistance/registry.py"
 _UNSET: Any = object()
 
@@ -258,6 +260,26 @@ def _artifact_records(version: str, artifacts: list[Path], repo_root: Path) -> l
     ]
 
 
+def release_test_evidence(value: object) -> dict[str, object]:
+    """
+    The verdict the release was built on, with the run and the attempt that reached it.
+
+    Refused unless it is a green full matrix. runAttempt is the attempt the tests passed in, so a
+    release that needed a rerun of red tests says so.
+    """
+
+    fields = ("verdict", "runId", "runAttempt")
+    if not isinstance(value, Mapping) or set(value) != set(fields):
+        raise ManifestError("release test evidence must carry exactly " + ", ".join(fields))
+    if value["verdict"] != RELEASE_VERDICT:
+        raise ManifestError(f"release test verdict is {value['verdict']!r}, not {RELEASE_VERDICT}")
+    for field in ("runId", "runAttempt"):
+        number = value[field]
+        if type(number) is not int or number < 1:
+            raise ManifestError(f"release test {field} must be a positive integer, not {number!r}")
+    return {field: value[field] for field in fields}
+
+
 def create(
     version: str,
     source_revision: str,
@@ -265,15 +287,18 @@ def create(
     artifacts: list[Path],
     repo_root: Path = REPO_ROOT,
     *,
+    tests: Mapping[str, object],
     data: dict[str, Any] | None = _UNSET,
 ) -> dict[str, object]:
     _validate_identity(version, source_revision)
+    evidence = release_test_evidence(tests)
     image_output = image_records(images)
     artifact_output = _artifact_records(version, artifacts, repo_root)
     return {
         "schemaVersion": SCHEMA_VERSION,
         "version": version,
         "sourceRevision": source_revision,
+        "testEvidence": evidence,
         "profiles": _published_profiles(repo_root),
         "artifacts": artifact_output,
         "images": image_output,
@@ -359,6 +384,7 @@ def load(
         "schemaVersion",
         "version",
         "sourceRevision",
+        "testEvidence",
         "profiles",
         "artifacts",
         "images",
@@ -369,6 +395,7 @@ def load(
     if not isinstance(manifest, dict) or set(manifest) != expected_keys:
         raise ManifestError("release manifest has missing or unknown fields")
     _validate_identity(manifest["version"], manifest["sourceRevision"])
+    evidence = release_test_evidence(manifest["testEvidence"])
     images = _canonical_loaded_images(manifest["images"])
     artifacts = _canonical_loaded_artifacts(manifest["version"], manifest["artifacts"], repo_root)
     locks = dependency_lock_records()
@@ -378,6 +405,7 @@ def load(
         "schemaVersion": SCHEMA_VERSION,
         "version": manifest["version"],
         "sourceRevision": manifest["sourceRevision"],
+        "testEvidence": evidence,
         "profiles": _published_profiles(repo_root),
         "artifacts": artifacts,
         "images": images,
@@ -498,6 +526,9 @@ def _parser() -> argparse.ArgumentParser:
     create_command = commands.add_parser("create")
     create_command.add_argument("--version", required=True)
     create_command.add_argument("--source-revision", required=True)
+    create_command.add_argument("--test-verdict", required=True)
+    create_command.add_argument("--test-run-id", type=int, required=True)
+    create_command.add_argument("--test-run-attempt", type=int, required=True)
     create_command.add_argument("--web-image", required=True)
     create_command.add_argument("--backup-image", required=True)
     create_command.add_argument("--artifact", action="append", type=Path, required=True)
@@ -537,6 +568,11 @@ def main(argv: list[str] | None = None, *, repo_root: Path = REPO_ROOT) -> int:
                 },
                 args.artifact,
                 repo_root,
+                tests={
+                    "verdict": args.test_verdict,
+                    "runId": args.test_run_id,
+                    "runAttempt": args.test_run_attempt,
+                },
             )
             args.output.parent.mkdir(parents=True, exist_ok=True)
             args.output.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

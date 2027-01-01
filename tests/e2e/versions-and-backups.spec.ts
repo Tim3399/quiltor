@@ -114,12 +114,14 @@ test("A held version restores the exact earlier text and keeps the state it repl
   const held = states.getByRole("button", { name: /· Hafen am Morgen/ });
   await expect(held).toHaveCount(1);
   // Holding on again without a change records nothing, says so and keeps the note.
-  const stateCount = await states.getByRole("button").count();
+  // Quiltor makes a version of its own beside these (T-233), whenever its worker gets to it.
+  const own = { hasNotText: /Automatische Sicherung/ };
+  const stateCount = await states.getByRole("button").filter(own).count();
   await dialog.getByLabel("Was hat sich geändert?").fill("Nochmal");
   await holdVersion(page, dialog);
   await expect(dialog).toContainText("Seit der letzten Version hat sich nichts geändert.");
   await expect(dialog.getByLabel("Was hat sich geändert?")).toHaveValue("Nochmal");
-  await expect(states.getByRole("button")).toHaveCount(stateCount);
+  await expect(states.getByRole("button").filter(own)).toHaveCount(stateCount);
   await dialog.getByLabel("Was hat sich geändert?").fill("");
   await dialog.getByRole("button", { name: "Dialog schließen", exact: true }).click();
   await expect(dialog).toHaveCount(0);
@@ -148,7 +150,7 @@ test("A held version restores the exact earlier text and keeps the state it repl
   await restored;
   await expect(dialog).toContainText("Version wiederhergestellt.");
   // The replaced state is a version of its own: the held one plus one more, named for what it is.
-  await expect(states.getByRole("button")).toHaveCount(3);
+  await expect(states.getByRole("button").filter(own)).toHaveCount(3);
   await expect(
     states.getByText(/^Vor Wiederherstellung, \d{2}\.\d{2}\.\d{4}, \d{2}:\d{2}$/),
   ).toHaveCount(1);
@@ -158,9 +160,9 @@ test("A held version restores the exact earlier text and keeps the state it repl
   // One line of the editor per line of the chapter, and no text between them.
   await expect(editor).toHaveText(world.original.replaceAll("\n", ""));
   const again = await openFromMenu(page);
-  await expect(again.getByRole("navigation", { name: "Stände" }).getByRole("button")).toHaveCount(
-    3,
-  );
+  await expect(
+    again.getByRole("navigation", { name: "Stände" }).getByRole("button").filter(own),
+  ).toHaveCount(3);
 });
 
 test("The automatic backups tab explains its interval and restores a backup", async ({ page }) => {
