@@ -3,12 +3,11 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, ConfirmDialog, DetailPanel, Toast, useMediaMatch } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { applicationErrorMessage, quiltorClient, type StoredMapImage } from "../../../platform";
-import type { Workspace } from "../../../shared";
+import { deleteConfirmProps, type Workspace } from "../../../shared";
 import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { prunePresence } from "../figures/presence";
 import type { FigureNode, FigureState, MapScale } from "../model";
-import { storyShortcutLabel } from "../shortcutLabels";
 import { PlaceCanvas } from "./PlaceCanvas";
 import { PlaceInspector } from "./PlaceInspector";
 import type { MapBox } from "./PlaceMapNode";
@@ -669,12 +668,11 @@ function PlacesWorkspaceInner({
       </div>
       {deletePlace && (
         <ConfirmDialog
-          title={t("deletePlace")}
-          description={t("deletePlaceDescription", { name: deletePlace.name })}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", t) })}
-          closeLabel={t("closeDialog")}
-          cancelLabel={t("cancel")}
-          confirmLabel={t("deletePlace")}
+          {...deleteConfirmProps(
+            t,
+            t("deletePlace"),
+            t("deletePlaceDescription", { name: deletePlace.name }),
+          )}
           onClose={() => setDeletePlace(null)}
           onConfirm={removePlace}
         />

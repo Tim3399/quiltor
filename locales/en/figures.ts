@@ -65,7 +65,6 @@ export const figures = {
   inspector: "Inspector",
   closeSelection: "Close selection",
   closeMessage: "Close message",
-  deleteElement: "Delete element",
   deleteElementDescription: "“{name}” and every relationship to it will be removed.",
   importDiagram: "Import character board",
   importDiagramDescription:

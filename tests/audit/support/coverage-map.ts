@@ -441,7 +441,7 @@ export const COVERAGE_MAP: CoverageMapEntry[] = [
     "workspace.figures/dialog.delete-element",
     {
       role: "alertdialog",
-      name: "Element löschen",
+      name: "Figur löschen",
     },
   ),
   component(

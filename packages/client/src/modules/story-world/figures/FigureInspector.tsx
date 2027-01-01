@@ -8,7 +8,7 @@ import {
   TabPanel,
 } from "../../../design";
 import { useI18n } from "../../../i18n";
-import { shortcut } from "../../../shared";
+import { deleteConfirmProps } from "../../../shared";
 import type { FigureEdge, FigureNode, FigureState } from "../model";
 import { FigureCardPanel } from "./FigureCardPanel";
 import { FigureProfilePanel } from "./FigureProfilePanel";
@@ -95,12 +95,11 @@ export function FigureInspector({
       </div>
       {deleteEdge && (
         <ConfirmDialog
-          title={t("deleteConnection")}
-          description={t("deleteConnectionDescription", { name: deleteEdge.name })}
-          supportingText={t("undoHint", { shortcut: shortcut("Z", t) })}
-          closeLabel={t("closeDialog")}
-          cancelLabel={t("cancel")}
-          confirmLabel={t("deleteConnection")}
+          {...deleteConfirmProps(
+            t,
+            t("deleteConnection"),
+            t("deleteConnectionDescription", { name: deleteEdge.name }),
+          )}
           onConfirm={() =>
             onState({
               ...state,

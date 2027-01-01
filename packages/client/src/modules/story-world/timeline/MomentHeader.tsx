@@ -9,8 +9,8 @@ import {
   MoreHorizontal,
   PanelRightOpen,
 } from "lucide-react";
-import { Button, DropdownMenu, IconButton, MenuItem } from "../../../design";
 import type { ReactNode } from "react";
+import { Button, DropdownMenu, IconButton, MenuItem } from "../../../design";
 import type { Translate } from "../../../i18n";
 import type { TimelineMoment } from "../model";
 import "./MomentHeader.css";

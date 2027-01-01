@@ -2796,7 +2796,7 @@ test("Element types are consistently reachable and deleting confirms without a h
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText(/rückgängig machen/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Abbrechen" })).toBeFocused();
-  await dialog.getByRole("button", { name: "Element löschen" }).click();
+  await dialog.getByRole("button", { name: "Figur löschen" }).click();
   await expect(page.locator(".story-node")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.locator(".story-node")).toHaveCount(1);

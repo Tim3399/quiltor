@@ -2,7 +2,7 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Checkbox, ConfirmDialog, DetailPanel, DetailPanelBody, Toast } from "../../../design";
 import { useI18n } from "../../../i18n";
-import { shortcut } from "../../../shared";
+import { deleteConfirmProps } from "../../../shared";
 import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { uid } from "../../../shared/id";
@@ -451,24 +451,22 @@ function FigureWorkspaceInner({
       )}
       {selected && confirmDelete && (
         <ConfirmDialog
-          title={t("deleteElement")}
-          description={t("deleteElementDescription", { name: selected.name })}
-          supportingText={t("undoHint", { shortcut: shortcut("Z", t) })}
-          closeLabel={t("closeDialog")}
-          cancelLabel={t("cancel")}
-          confirmLabel={t("deleteElement")}
+          {...deleteConfirmProps(
+            t,
+            t("deleteKind").replace("{kind}", kindLabel(selected.type, t)),
+            t("deleteElementDescription", { name: selected.name }),
+          )}
           onConfirm={removeSelected}
           onClose={() => setConfirmDelete(false)}
         />
       )}
       {deleteMoment && (
         <ConfirmDialog
-          title={t("deleteMoment")}
-          description={t("deleteTimeMomentDescription", { title: deleteMoment.title })}
-          supportingText={t("undoHint", { shortcut: shortcut("Z", t) })}
-          closeLabel={t("closeDialog")}
-          cancelLabel={t("cancel")}
-          confirmLabel={t("deleteMoment")}
+          {...deleteConfirmProps(
+            t,
+            t("deleteMoment"),
+            t("deleteTimeMomentDescription", { title: deleteMoment.title }),
+          )}
           onConfirm={() => {
             if (chaptersUsingMoment(deleteMoment.id).length) {
               setDeleteMoment(null);

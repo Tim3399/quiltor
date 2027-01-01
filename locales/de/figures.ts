@@ -65,7 +65,6 @@ export const figures = {
   inspector: "Inspector",
   closeSelection: "Auswahl schließen",
   closeMessage: "Meldung schließen",
-  deleteElement: "Element löschen",
   deleteElementDescription: "„{name}“ und alle Beziehungen dorthin werden entfernt.",
   importDiagram: "Figurenboard importieren",
   importDiagramDescription:

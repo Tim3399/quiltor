@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { ConfirmDialog, DetailPanelDeleteButton, useDetailCompact } from "../../../design";
 import { useI18n } from "../../../i18n";
-import { shortcut } from "../../../shared";
+import { deleteConfirmProps } from "../../../shared";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
 import { type Chapter, type Manuscript, orderedChapters } from "../../manuscript";
@@ -419,15 +419,14 @@ export function TimelineWorkspace({
       )}
       {deleteMoment && (
         <ConfirmDialog
-          title={t("deleteMoment")}
-          description={t("timelineDeleteDescription", {
-            title: deleteMoment.title,
-            count: countMomentChanges(state, deleteMoment.id),
-          })}
-          supportingText={t("undoHint", { shortcut: shortcut("Z", t) })}
-          closeLabel={t("closeDialog")}
-          cancelLabel={t("cancel")}
-          confirmLabel={t("deleteMoment")}
+          {...deleteConfirmProps(
+            t,
+            t("deleteMoment"),
+            t("timelineDeleteDescription", {
+              title: deleteMoment.title,
+              count: countMomentChanges(state, deleteMoment.id),
+            }),
+          )}
           onClose={() => setDeleteMoment(null)}
           onConfirm={confirmDelete}
         />
