@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 
+# A finding of a rule this version does not name; no switch belongs to it.
 OTHER = "other"
 
 STYLE_RULES: Mapping[str, tuple[str, ...]] = {
@@ -32,7 +33,7 @@ STYLE_RULES: Mapping[str, tuple[str, ...]] = {
     "indefiniteMan": ("SENTENCE_WITH_MAN_DE",),
     "conjunctionBeginning": ("SENTENCE_BEGINNING_WITH_CONJUNCTION_DE",),
     "simpleText": ("READABILITY_RULE_SIMPLE_DE",),
-    OTHER: ("STYLE_REPEATED_SHORT_SENTENCES",),
+    "shortSentences": ("STYLE_REPEATED_SHORT_SENTENCES",),
 }
 
 # LanguageTool runs its rule for long sentences on this level only, also when the rule is asked
@@ -58,9 +59,10 @@ _EVERY_PLACE = (
     "SENTENCE_BEGINNING_WITH_CONJUNCTION_DE",
 )
 
-# LanguageTool gives only one of two finds that overlap. These mark a whole sentence or paragraph,
-# so any word in it would hide them, or they would hide the word.
-_WIDE = ("TOO_LONG_SENTENCE_DE", "READABILITY_RULE_SIMPLE_DE")
+# LanguageTool gives only one of two finds that overlap. The first two mark a whole sentence or
+# paragraph and the third the last word of a sentence with its full stop, so each would hide the
+# finds of other rules there or be hidden by them.
+_ALONE = ("TOO_LONG_SENTENCE_DE", "READABILITY_RULE_SIMPLE_DE", "STYLE_REPEATED_SHORT_SENTENCES")
 
 _CATEGORIES = {rule: category for category, rules in STYLE_RULES.items() for rule in rules}
 
@@ -80,9 +82,9 @@ def style_rules(groups_off: Collection[object]) -> list[str]:
 
 
 def style_requests(rules: Collection[str]) -> list[list[str]]:
-    """The rules in the requests they are asked for with: a wide one alone, the others together."""
-    together = [rule for rule in rules if rule not in _WIDE]
-    return [*([rule] for rule in _WIDE if rule in rules), *([together] if together else [])]
+    """The rules in the requests they are asked for with: those of `_ALONE` each in its own."""
+    together = [rule for rule in rules if rule not in _ALONE]
+    return [*([rule] for rule in _ALONE if rule in rules), *([together] if together else [])]
 
 
 def style_values(rules: Collection[str], thresholds: Mapping[str, object]) -> list[str]:

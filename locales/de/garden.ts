@@ -7,6 +7,7 @@ export const garden = {
   gardenGrownMore: "Mehr als 1.000 Tage gewachsen",
   gardenWordsLeft: "Noch {words} Wörter, dann wächst etwas.",
   gardenWordsLeftOne: "Noch 1 Wort, dann wächst etwas.",
+  gardenRevised: "Überarbeiten gehört dazu. Es geht nichts verloren.",
   gardenTodayDone: "Heute ist etwas gewachsen.",
   gardenResting: "Der Garten ruht.",
   gardenRestingHelp:

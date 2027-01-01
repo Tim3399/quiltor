@@ -55,6 +55,11 @@ test("The first day over the minimum lets the garden appear, and it stays", asyn
   await page.keyboard.press("Escape");
   await expect(large(page)).toHaveCount(0);
   await expect(small(page)).toBeFocused();
+  await small(page).click();
+  await large(page).getByRole("button", { name: "Tagesminimum ändern" }).click();
+  await expect(page.getByLabel("Tagesminimum für den Garten")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(small(page)).toBeFocused();
 
   await expect
     .poll(async () => {
@@ -112,6 +117,8 @@ test("Menu and palette open it before anything has grown, and give the focus bac
   await seedManuscriptWorld(page, "Schreibgarten", BOOK);
   const menu = await openToolbarOverflow(page, "Manuskript", "Schreibgarten");
   await expect(large(page).getByText(/^Hier wächst etwas/)).toBeVisible();
+  await large(page).getByRole("button", { name: "Tagesminimum ändern" }).click();
+  await expect(page.getByLabel("Tagesminimum für den Garten")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toBeFocused();
 
@@ -127,6 +134,82 @@ test("Menu and palette open it before anything has grown, and give the focus bac
   await expect(goals).toHaveCount(0);
   await expect(text(page)).toBeFocused();
 });
+
+test("Nothing of the garden is asked for before the text of the book is there", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "What is loaded does not depend on the window.");
+  await setDay(page, 11);
+  const world = await seedManuscriptWorld(page, "Schreibgarten", grown(10), { open: false });
+  const garden = /SmallGarden|GardenDialog|gardenText/;
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    if (garden.test(request.url())) asked.push(request.url());
+  });
+  let arrive = () => {};
+  const held = new Promise<void>((resolve) => {
+    arrive = resolve;
+  });
+  await page.route(/\/api\/manuscript\?/, async (route) => {
+    await held;
+    await route.continue();
+  });
+  const book = page.waitForRequest(/\/api\/manuscript\?/);
+  await page.goto(`/?world=${world.id}`);
+  await book;
+  // Long enough for everything the page asks for by itself.
+  await page.waitForLoadState("load");
+  await page.waitForTimeout(1500);
+  expect(asked).toEqual([]);
+  arrive();
+  await openChapters(page);
+  await expect(small(page)).toBeVisible();
+  expect(asked).not.toEqual([]);
+});
+
+for (const [width, height, shown] of [
+  [667, 375, false],
+  [844, 390, false],
+  [390, 640, true],
+  [1280, 620, true],
+  [1366, 650, true],
+] as const)
+  test(`The chapters keep their room in a window of ${width} x ${height}`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "wide", "The spec sets the size of the window itself.");
+    await setDay(page, 11);
+    const chapters = Array.from({ length: 30 }, (_, at) => ({
+      id: `c${at}`,
+      title: `Kapitel Nummer ${at + 1}`,
+      body: "Ein Satz.",
+      note: "",
+    }));
+    const world = await seedManuscriptWorld(
+      page,
+      "Schreibgarten",
+      { ...grown(10), chapters },
+      { open: false },
+    );
+    await page.setViewportSize({ width, height });
+    await page.goto(`/?world=${world.id}`);
+    await openChapters(page);
+    if (shown) await expect(small(page)).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: "Papierkorb" })).toBeInViewport({ ratio: 1 });
+    await expect(small(page)).toHaveCount(shown ? 1 : 0);
+    const list = page.getByRole("list", { name: "Kapitelstruktur" }).first();
+    const room = await list.evaluate((element) => element.clientHeight);
+    expect(room).toBeGreaterThanOrEqual(shown ? 160 : 40);
+    await testInfo.attach(`garden-room-${width}x${height}`, {
+      body: await page.screenshot(),
+      contentType: "image/png",
+    });
+    await page
+      .getByRole("button", { name: /Kapitel Nummer 30/ })
+      .first()
+      .click();
+    await expect(text(page)).toBeVisible();
+  });
 
 test("The goal of the day and the garden say two different things", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "Only there both are visible at once.");
@@ -154,9 +237,15 @@ for (const [language, title, chapters] of [
   ["de", "Schreibgarten", "Kapitel"],
   ["en", "Writing garden", "Chapters"],
 ] as const)
-  for (const width of [320, 390])
+  for (const [width, day] of [
+    [320, 23],
+    [390, 23],
+    [320, 28],
+    // Beside the text the list is narrower than on a phone.
+    [1280, 23],
+  ] as const)
     for (const theme of ["light", "dark"] as const)
-      test(`Nothing of the garden is cut off at ${width} px, ${language}, ${theme}`, async ({
+      test(`Nothing of the garden is cut off at ${width} px, ${day === 28 ? "at rest" : "awake"}, ${language}, ${theme}`, async ({
         page,
       }, testInfo) => {
         test.skip(
@@ -170,20 +259,23 @@ for (const [language, title, chapters] of [
           },
           [language, theme],
         );
-        await setDay(page, 28);
+        await setDay(page, day);
         const world = await seedManuscriptWorld(
           page,
           "Schreibgarten",
           grown(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22),
           { open: false },
         );
-        await page.setViewportSize({ width, height: 640 });
+        // High enough for the list and the garden; a lower window leaves the garden out.
+        await page.setViewportSize({ width, height: 844 });
         await page.goto(`/?world=${world.id}`);
-        await page.getByRole("button", { name: chapters, exact: true }).first().click();
+        const toggle = page.getByRole("button", { name: chapters, exact: true }).first();
+        await toggle.waitFor();
+        if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
         const button = page.getByRole("button", { name: new RegExp(`^${title}: `) });
         await expect(button).toBeVisible();
         const picture = async (name: string) =>
-          testInfo.attach(`garden-${name}-${width}-${language}-${theme}`, {
+          testInfo.attach(`garden-${name}-${width}-${day}-${language}-${theme}`, {
             body: await page.screenshot(),
             contentType: "image/png",
           });
@@ -196,7 +288,13 @@ for (const [language, title, chapters] of [
             ]
               .filter((part) => {
                 const box = part.getBoundingClientRect();
-                return box.width > 1 && (box.left < 0 || box.right > window.innerWidth + 1);
+                return (
+                  box.width > 1 &&
+                  (box.left < 0 ||
+                    box.right > window.innerWidth + 1 ||
+                    // Cut by its own frame.
+                    (part.clientWidth > 0 && part.scrollWidth > part.clientWidth))
+                );
               })
               .map((part) => part.outerHTML.slice(0, 80)),
           );

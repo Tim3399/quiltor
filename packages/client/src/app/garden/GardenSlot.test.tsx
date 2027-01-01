@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { GardenSlot } from "./GardenSlot";
+import { loadGarden } from "./gardenParts";
 
 const loadSmallGarden = vi.hoisted(() => vi.fn());
 vi.mock("../../modules/garden", async (original) => {
@@ -32,7 +33,6 @@ const slot = (more: Partial<typeof garden> = {}, textReady = true) => (
 );
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
 
-// A part is loaded once per page: the order of these tests counts.
 it("keeps the place of the small garden and asks for nothing before the text stands", async () => {
   const view = render(slot({}, false));
   await settle();
@@ -46,7 +46,8 @@ it("keeps the place of the small garden and asks for nothing before the text sta
   expect(onOpen).toHaveBeenCalledOnce();
 });
 
-it("shows the garden at once when the list opens again, and nothing before the first day", () => {
+it("shows the garden at once when the list opens again, and nothing before the first day", async () => {
+  await loadGarden();
   const view = render(slot());
   expect(screen.getByRole("button", { name: /^Schreibgarten/ })).toBeInTheDocument();
   view.rerender(slot({ grown: 0 }));

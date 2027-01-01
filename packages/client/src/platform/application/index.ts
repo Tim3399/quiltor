@@ -120,6 +120,7 @@ export type {
 export type { WorldLookUp, WorldsGateway } from "./worlds";
 export type {
   GrammarStatus,
+  ParagraphsChecked,
   WritingAssistanceGateway,
   WritingAssistanceLookupResult,
   WritingAssistanceStatus,

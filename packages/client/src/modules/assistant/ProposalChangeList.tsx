@@ -6,23 +6,23 @@ import type { ProposalChange } from "./proposals";
  * the proposed one and is replaced only where ticked. */
 export function ProposalChangeList({
   changes,
-  replace = [],
+  replace = {},
   disabled,
   onReplaceChange,
 }: {
   changes: ProposalChange[];
-  replace?: string[];
+  replace?: Record<string, string>;
   disabled?: boolean;
-  onReplaceChange: (replace: string[]) => void;
+  onReplaceChange: (replace: Record<string, string>) => void;
 }) {
   const { t } = useI18n();
   if (!changes.length) return null;
   return (
     <dl className="assistant-proposal-changes">
-      {changes.map(({ key, field, before, after, choose, cut }) => {
+      {changes.map(({ place, field, before, after, choose, cut }) => {
         const name = typeof field === "string" ? t(field) : field.name;
         return (
-          <div key={key}>
+          <div key={place}>
             <dt>{name}</dt>
             {before !== undefined && (
               <dd className="assistant-proposal-change-before">
@@ -43,15 +43,15 @@ export function ProposalChangeList({
                 <Checkbox
                   label={t("proposalReplace")}
                   aria-label={`${t("proposalReplace")}: ${name}`}
-                  checked={replace.includes(key)}
+                  // The tick is for this text: it does not stand beside another one.
+                  checked={replace[place] === before}
                   disabled={disabled}
-                  onChange={() =>
+                  onChange={() => {
+                    const { [place]: ticked, ...rest } = replace;
                     onReplaceChange(
-                      replace.includes(key)
-                        ? replace.filter((item) => item !== key)
-                        : [...replace, key],
-                    )
-                  }
+                      ticked === before ? rest : { ...rest, [place]: before as string },
+                    );
+                  }}
                 />
               </dd>
             )}

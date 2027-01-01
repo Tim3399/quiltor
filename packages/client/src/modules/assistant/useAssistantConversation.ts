@@ -18,7 +18,11 @@ import { replyReferences, resolveAssistantMessage } from "./formatting";
 import { openJob, readAssistantHistory, writeAssistantHistory } from "./historyStore";
 import type { AssistantClaimStatus, AssistantProposal, AssistantReply } from "./model";
 import { onceSaved } from "./onceSaved";
-import { type AssistantProposalApplyResult, scopeAssistantProposals } from "./proposals";
+import {
+  type AssistantProposalApplyResult,
+  type ProposalChange,
+  scopeAssistantProposals,
+} from "./proposals";
 import { useBatchProgress } from "./useBatchProgress";
 import { useRelayLoop } from "./useRelayLoop";
 import { useResumeClientJob } from "./useResumeClientJob";
@@ -49,21 +53,6 @@ function markLeft(entries: AssistantEntry[], t: Translate): AssistantEntry[] {
   );
 }
 
-/** Another target starts without ticks: the proposal's own, and those of what hangs on it. */
-function withoutTicks(entry: AssistantEntry, index: number) {
-  const made = entry.reply?.proposals[index];
-  const tempId = made && "tempId" in made ? made.tempId : undefined;
-  return Object.fromEntries(
-    Object.entries(entry.proposalEdits || {}).map(([at, proposal]) => {
-      const hangs =
-        Number(at) === index || (!!tempId && JSON.stringify(proposal).includes(`"${tempId}"`));
-      if (!hangs || !("replace" in proposal)) return [at, proposal];
-      const { replace: _, ...rest } = proposal;
-      return [at, rest as AssistantProposal];
-    }),
-  );
-}
-
 export function useAssistantConversation({
   worldId,
   accountSub,
@@ -83,7 +72,11 @@ export function useAssistantConversation({
   /** The world the proposals are applied to. */
   figures: FigureState;
   forcedChapterIds: string[];
-  onApply: (proposals: AssistantProposal[]) => AssistantProposalApplyResult;
+  /** `shown` holds the entries of each proposal's card. */
+  onApply: (
+    proposals: AssistantProposal[],
+    shown: ProposalChange[][],
+  ) => AssistantProposalApplyResult;
   onBeforeSend: () => Promise<void>;
   t: Translate;
 }) {
@@ -474,12 +467,21 @@ export function useAssistantConversation({
   }, [relayLoop]);
 
   const apply = useCallback(
-    (entryId: string, proposals: AssistantProposal[], indices: number[]) => {
+    (
+      entryId: string,
+      proposals: AssistantProposal[],
+      indices: number[],
+      shown: ProposalChange[][],
+    ) => {
       const entry = entriesRef.current.find((item) => item.id === entryId);
       if (!entry?.reply) return;
       const choices = proposalChoices(entry, figuresRef.current);
       const accepted = proposals
-        .map((proposal, offset) => ({ proposal, index: indices[offset] }))
+        .map((proposal, offset) => ({
+          proposal,
+          index: indices[offset],
+          card: shown[offset] ?? [],
+        }))
         .filter(
           ({ index }) =>
             index !== undefined &&
@@ -492,12 +494,15 @@ export function useAssistantConversation({
         );
       if (!accepted.length) return;
       const existing = accepted.filter(({ index, proposal }) => !choices.change(index, proposal));
-      const sent = accepted.flatMap(({ index, proposal }) => {
+      const sent = accepted.flatMap(({ index, proposal, card }) => {
         const change = choices.change(index, proposal);
-        return change ? [{ index, change }] : [];
+        return change ? [{ index, change, card }] : [];
       });
       const result = sent.length
-        ? onApply(sent.map(({ change }) => change))
+        ? onApply(
+            sent.map(({ change }) => change),
+            sent.map(({ card }) => card),
+          )
         : { appliedIndices: [], skipped: [] };
       const acceptedIndices = [
         ...result.appliedIndices.map((offset) => sent[offset].index),
@@ -519,6 +524,7 @@ export function useAssistantConversation({
             applied: [...new Set([...entry.applied, ...acceptedIndices])],
             candidateChoices,
             proposalErrors,
+            leftOpen: result.left || undefined,
           };
         }),
       );
@@ -577,7 +583,6 @@ export function useAssistantConversation({
             ? {
                 ...entry,
                 candidateChoices: { ...(entry.candidateChoices || {}), [index]: choice },
-                proposalEdits: withoutTicks(entry, index),
               }
             : entry,
         ),

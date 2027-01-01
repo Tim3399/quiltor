@@ -144,8 +144,8 @@ export const tools = {
   backupChapterCount: "{count} Kapitel",
   backupSetAsideCount: "{count} zurückgestellt",
   backupTrashCount: "{count} im Papierkorb",
-  backupFigureCount: "{count} Figuren und Orte",
-  backupBoardCount: "{count} Storyboards",
+  backupFigureCount: "{count} {count|Figur oder Ort|Figuren und Orte}",
+  backupBoardCount: "{count} {count|Storyboard|Storyboards}",
   backupEmptyChapter: "Kein Kapiteltext",
   backupMirrorWarning:
     "Die Sicherung wurde wiederhergestellt, aber die zusätzlichen Spiegeldateien konnten nicht aktualisiert werden.",

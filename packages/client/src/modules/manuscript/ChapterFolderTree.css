@@ -28,6 +28,20 @@
   padding: var(--space-4) var(--space-7) var(--space-8);
   list-style: none;
 }
+.binder-tree-room {
+  container: binder-tree-room / size;
+  min-height: 0;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+/* The small garden goes before the list has less than 160 px: 293 px are those and its own
+   height, --height-garden-small. A query takes no custom property. */
+@container binder-tree-room (height < 293px) {
+  .binder-tree-garden {
+    display: none;
+  }
+}
 .binder-tree-shell {
   min-height: 0;
   position: relative;

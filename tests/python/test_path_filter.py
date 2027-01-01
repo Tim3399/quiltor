@@ -219,6 +219,9 @@ class ConfigTests(unittest.TestCase):
         selecting = (
             "src/quiltor/hosts/desktop/window_storage.py",
             "src/quiltor/infrastructure/pdf/webview2.py",
+            "src/quiltor/infrastructure/platform/system.py",
+            "src/quiltor/infrastructure/platform/adapters/macos.py",
+            "src/quiltor/infrastructure/platform/adapters/windows.py",
             "src/quiltor/modules/identity/service.py",
             "src/quiltor/bootstrap/web.py",
             "src/quiltor/bootstrap/csp-policy.json",

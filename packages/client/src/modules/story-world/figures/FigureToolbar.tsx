@@ -293,9 +293,10 @@ export function FigureToolbar({
       {pendingImport && (
         <ConfirmDialog
           title={t("importDiagram")}
-          description={t("importDiagramDescription")
-            .replace("{nodes}", String(pendingImport.nodes.length))
-            .replace("{edges}", String(pendingImport.edges.length))}
+          description={t("importDiagramDescription", {
+            nodes: pendingImport.nodes.length,
+            edges: pendingImport.edges.length,
+          })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("importAction")}

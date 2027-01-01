@@ -12,10 +12,7 @@ import {
 } from "./catalogs";
 
 export type { MessageKey, UiLocale } from "./catalogs";
-export {
-  availableLocales,
-  messageCatalog,
-} from "./catalogs";
+export { availableLocales, messageCatalog } from "./catalogs";
 
 export const uiLocaleStorageKey = "quiltor-interface-language";
 export type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -30,8 +27,15 @@ function translate(locale: UiLocale, key: MessageKey, params?: Record<string, st
   const message = messageCatalog(locale)[key];
   if (!params) return message;
   // In one pass and with a function: nothing in a value is read as a placeholder or as `$&`.
-  return message.replace(/\{(\w+)\}/g, (placeholder, name: string) =>
-    Object.hasOwn(params, name) ? String(params[name]) : placeholder,
+  // `{n|Wort|Wörter}` is the noun for the number passed as `n`: the first for exactly one.
+  return message.replace(
+    /\{(\w+)(?:\|([^{}|]*)\|([^{}|]*))?\}/g,
+    (placeholder, name: string, one?: string, many?: string) => {
+      if (!Object.hasOwn(params, name)) return placeholder;
+      const value = String(params[name]);
+      if (one === undefined) return value;
+      return value === "1" ? one : (many as string);
+    },
   );
 }
 

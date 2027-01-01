@@ -11,6 +11,7 @@ import type {
 } from "../story-world";
 import {
   insertTimelineMoment,
+  kindLabel,
   LEGACY_PROFILE_FIELD_KEYS,
   normalizeProfile,
   normalizeProfileFields,
@@ -34,6 +35,8 @@ export type AssistantProposalSkipReason =
 export type AssistantProposalApplyResult = {
   appliedIndices: number[];
   skipped: Array<{ index: number; reason: AssistantProposalSkipReason }>;
+  /** Entries not carried out because their place no longer held what the card showed. */
+  left?: number;
 };
 
 /** The first `limit` characters. A cut by code units could halve one, and that text cannot be saved. */
@@ -104,157 +107,277 @@ function gridPosition(index: number): { x: number; y: number } {
 export function applyAssistantProposals(
   state: FigureState,
   proposals: AssistantProposal[],
-  t: (key: MessageKey) => string,
+  t: Translate,
 ): FigureState {
   return applyAssistantProposalsWithResult(state, proposals, t).state;
 }
 
+/**
+ * Carries out the entries the cards showed, `shown` by the index of its proposal. An entry is
+ * carried out only while its place still holds the text it was shown with; one that does not is
+ * counted in `left`, and its proposal stays open. Without `shown` a proposal is carried out as its
+ * card would read now.
+ */
 export function applyAssistantProposalsWithResult(
   state: FigureState,
   proposals: AssistantProposal[],
-  t: (key: MessageKey) => string,
-  /** For the cards: sees the world as each proposal meets it. */
-  observe?: (index: number, state: FigureState, resolve: ResolveId) => void,
-  /** Whether proposal `index` is applied, or only observed. */
-  accepts: (index: number) => boolean = () => true,
-): AssistantProposalApplyResult & { state: FigureState; changed: boolean } {
+  t: Translate,
+  shown?: ReadonlyArray<readonly ProposalChange[] | undefined>,
+): AssistantProposalApplyResult & { state: FigureState; changed: boolean; left: number } {
   const next: FigureState = structuredClone(state);
   const appliedIndices: number[] = [];
   const skipped: AssistantProposalApplyResult["skipped"] = [];
+  let left = 0;
   next.timeline ||= [];
   const before = JSON.stringify(next);
   const references = new Map<string, string>();
-  const resolve: ResolveId = (value, prefix = "n") =>
-    references.get(value) || (value.startsWith("new:") ? proposalId(value, prefix) : value);
+  const context: CarryContext = {
+    t,
+    names: proposedNames(proposals),
+    resolve: (value, prefix = "n") =>
+      references.get(value) || (value.startsWith("new:") ? proposalId(value, prefix) : value),
+    refer: (tempId, id) => references.set(tempId, id),
+  };
   // Only reorder proposals the author selected. Unselected dependencies must remain
   // suggestions; accepting a relationship never implicitly creates its endpoints.
   const creationRank = (proposal: AssistantProposal) =>
     proposal.kind === "create_element" || proposal.kind === "create_timeline_moment" ? 0 : 1;
   const ordered = proposals
     .map((proposal, index) => ({ proposal, index }))
-    .sort((left, right) => creationRank(left.proposal) - creationRank(right.proposal));
+    .sort((first, second) => creationRank(first.proposal) - creationRank(second.proposal));
   for (const { proposal, index } of ordered) {
-    observe?.(index, next, resolve);
-    if (!accepts(index)) continue;
-    const missing = missingProposalDependency(next, proposal, resolve);
+    const missing = missingProposalDependency(next, proposal, context.resolve);
     if (missing) {
       skipped.push({ index, reason: missing });
       continue;
     }
-    if (proposal.kind === "create_element" && proposal.into) {
-      const { into, element } = proposal;
-      references.set(proposal.tempId, into.id);
-      next.nodes = next.nodes.map((node) =>
-        node.id === into.id ? mergeElement(node, element, t, proposal.replace).after : node,
-      );
-    } else if (proposal.kind === "create_element") {
-      const id = proposalId(proposal.tempId, "n");
-      references.set(proposal.tempId, id);
-      if (next.nodes.some((node) => node.id === id)) {
-        appliedIndices.push(index);
-        continue;
+    const card = shown?.[index];
+    const seen = card && new Map(card.map((change) => [change.place, change]));
+    let refused = 0;
+    const reason = carryOut(next, proposal, context, (change) => {
+      if (change.info) return false;
+      const there = seen?.get(change.place);
+      if (seen && (!there || there.before !== change.before)) {
+        refused += 1;
+        return false;
       }
-      const node: FigureNode = {
-        id,
-        ...gridPosition(next.nodes.length),
-        ...newElement(proposal.element, id, t),
-      };
-      next.nodes.push(node);
-    } else if (proposal.kind === "update_element") {
-      const id = resolve(proposal.elementId);
-      next.nodes = next.nodes.map((node) =>
-        node.id === id ? mergeElement(node, proposal.patch, t, proposal.replace).after : node,
-      );
-    } else if (proposal.kind === "create_timeline_moment" && proposal.into) {
-      const { into, moment } = proposal;
-      references.set(proposal.tempId, into.id);
-      next.timeline = next.timeline.map((item) =>
-        item.id === into.id ? mergeMoment(item, moment, proposal.replace).after : item,
-      );
-    } else if (proposal.kind === "create_timeline_moment") {
-      const id = proposalId(proposal.tempId, "t");
-      references.set(proposal.tempId, id);
-      if (next.timeline.some((moment) => moment.id === id)) {
-        appliedIndices.push(index);
-        continue;
-      }
-      const moment = { id, ...newMoment(proposal.moment, t("newMoment")) };
-      next.timeline = insertTimelineMoment(next.timeline, moment, next.timeline.length);
-    } else if (proposal.kind === "create_relationship") {
-      const from = resolve(proposal.relationship.from),
-        to = resolve(proposal.relationship.to);
-      if (from === to) {
-        skipped.push({ index, reason: "invalid_relationship" });
-        continue;
-      }
-      const directed = !!proposal.relationship.directed;
-      const duplicate = next.edges.some((edge) =>
-        directed
-          ? edge.from === from && edge.to === to && !!edge.directed
-          : !edge.directed &&
-            new Set([edge.from, edge.to]).has(from) &&
-            new Set([edge.from, edge.to]).has(to),
-      );
-      if (duplicate) {
-        skipped.push({ index, reason: "relationship_exists" });
-        continue;
-      }
-      next.edges.push({
-        id: uid("e"),
-        from,
-        to,
-        label: cut(proposal.relationship.label || "", 160),
-        directed: directed,
-        ...relationshipAppearance(proposal.relationship),
-      });
-    } else if (proposal.kind === "set_relationship_at_moment") {
-      const relationshipId = resolve(proposal.relationshipId),
-        momentId = resolve(proposal.momentId, "t");
-      next.edges = next.edges.map((edge) => {
-        if (edge.id !== relationshipId) return edge;
-        const version = mergeVersion(
-          edge,
-          next.timeline || [],
-          momentId,
-          proposal.patch,
-          proposal.replace,
-        ).after;
-        return {
-          ...edge,
-          versions: [
-            ...(edge.versions || []).filter((item) => item.momentId !== momentId),
-            version,
-          ],
-        };
-      });
-    } else if (proposal.kind === "mark_deceased") {
-      const elementId = resolve(proposal.elementId),
-        momentId = resolve(proposal.momentId, "t");
-      next.nodes = next.nodes.map((node) =>
-        node.id === elementId ? { ...node, diedMomentId: momentId } : node,
-      );
-    } else if (proposal.kind === "set_presence") {
-      const elementId = resolve(proposal.elementId),
-        placeId = resolve(proposal.placeId),
-        momentId = proposal.momentId ? resolve(proposal.momentId, "t") : undefined;
-      next.presence ||= [];
-      next.presence = [
-        ...next.presence.filter(
-          (entry) => !(entry.elementId === elementId && (entry.momentId || undefined) === momentId),
-        ),
-        { id: uid("p"), elementId, placeId, ...(momentId ? { momentId } : {}) },
-      ];
-    } else if (proposal.kind === "arrange_elements") {
-      next.nodes = arrangeNodes(next.nodes, next.edges, proposal.strategy);
-    }
-    appliedIndices.push(index);
+      const ticks = "replace" in proposal ? proposal.replace : undefined;
+      return !change.choose || ticks?.[change.place] === change.before;
+    });
+    left += refused;
+    if (reason) skipped.push({ index, reason });
+    else if (!refused) appliedIndices.push(index);
   }
   return {
     state: next,
     changed: JSON.stringify(next) !== before,
-    appliedIndices: appliedIndices.sort((left, right) => left - right),
+    appliedIndices: appliedIndices.sort((first, second) => first - second),
     skipped,
+    left,
   };
+}
+
+type CarryContext = {
+  t: Translate;
+  /** The id a proposal's reference stands for. */
+  resolve: ResolveId;
+  /** The names of what the answer makes (`proposedNames`). */
+  names: Map<string, string>;
+  refer: (tempId: string, id: string) => void;
+};
+
+/** Says of one entry whether it is carried out. */
+type Take = (change: ProposalChange) => boolean;
+
+const LINE = {
+  solid: "edgeLineSolid",
+  dashed: "edgeLineDashed",
+  dotted: "edgeLineDotted",
+} as const;
+const COLOR = {
+  auto: "edgeColorAuto",
+  ink: "edgeColorInk",
+  gold: "edgeColorGold",
+  rose: "edgeColorRose",
+  moss: "edgeColorMoss",
+  blue: "edgeColorBlue",
+} as const;
+
+/** The proposed name of what is not there yet; a second one of a name has ``:again``. */
+const proposed = (names: Map<string, string>, id: string) =>
+  names.get(id) ?? names.get(id.replace(/:again$/, ""));
+
+/** Every entry of a proposal against `next`, each carried out where `take` says so. This one
+ * walk is what a card lists and what accepting does. */
+export function carryOut(
+  next: FigureState,
+  proposal: AssistantProposal,
+  { t, resolve, names, refer }: CarryContext,
+  take: Take,
+): AssistantProposalSkipReason | null {
+  const timeline = next.timeline || [];
+  const element = (id: string) => next.nodes.find((node) => node.id === id);
+  const moment = (id: string) => timeline.find((item) => item.id === id);
+  // Never an id: what is new and not accepted yet by its proposed name, what is gone as a word.
+  const momentName = (value: string | undefined) =>
+    value
+      ? moment(resolve(value, "t"))?.title || proposed(names, value) || t("proposalGone")
+      : t("proposalNoMoment");
+  const yes = (value: boolean) => t(value ? "proposalYes" : "proposalNo");
+  /** The entries of what is made anew, which is made whole or not at all. */
+  const whole = (id: string, entries: Array<[string, ProposalChange["field"], string]>) =>
+    entries
+      .filter(([, , after]) => after)
+      .map(([key, field, after]) => take({ place: `${id}:${key}`, key, field, after }))
+      .every(Boolean);
+
+  if (proposal.kind === "create_element") {
+    if (proposal.into) {
+      const { into, element: added, tempId } = proposal;
+      refer(tempId, into.id);
+      next.nodes = next.nodes.map((node) =>
+        node.id === into.id ? mergeElement(node, added, t, take) : node,
+      );
+      return null;
+    }
+    const id = proposalId(proposal.tempId, "n");
+    refer(proposal.tempId, id);
+    if (element(id)) return null;
+    const made = newElement(proposal.element, id, t);
+    const accepted = whole(id, [
+      ["type", "proposalType", kindLabel(made.type, t)],
+      ["label", "proposalLabel", made.label || ""],
+      ["sub", "proposalDescription", made.sub || ""],
+      ...(made.profile?.fields || []).map((field): [string, ProposalChange["field"], string] => [
+        field.id,
+        { name: field.key },
+        field.value,
+      ]),
+      ["notes", "proposalNotes", made.profile?.notes || ""],
+      ["aliases", "proposalAliases", made.aliases?.map((item) => item.alias).join(", ") || ""],
+    ]);
+    if (accepted) next.nodes = [...next.nodes, { id, ...gridPosition(next.nodes.length), ...made }];
+  } else if (proposal.kind === "update_element") {
+    const id = resolve(proposal.elementId);
+    next.nodes = next.nodes.map((node) =>
+      node.id === id ? mergeElement(node, proposal.patch, t, take) : node,
+    );
+  } else if (proposal.kind === "create_timeline_moment") {
+    if (proposal.into) {
+      const { into, moment: added, tempId } = proposal;
+      refer(tempId, into.id);
+      next.timeline = timeline.map((item) =>
+        item.id === into.id ? mergeMoment(item, added, take) : item,
+      );
+      return null;
+    }
+    const id = proposalId(proposal.tempId, "t");
+    refer(proposal.tempId, id);
+    if (moment(id)) return null;
+    const made = newMoment(proposal.moment, t("newMoment"));
+    const accepted = whole(id, [
+      ["date", "proposalDate", made.date || ""],
+      ["note", "proposalNote", made.note || ""],
+    ]);
+    if (accepted) next.timeline = insertTimelineMoment(timeline, { id, ...made }, timeline.length);
+  } else if (proposal.kind === "create_relationship") {
+    const from = resolve(proposal.relationship.from),
+      to = resolve(proposal.relationship.to);
+    const directed = !!proposal.relationship.directed;
+    // As accepting reads it, the old `style` of a stored proposal among it.
+    const appearance = relationshipAppearance(proposal.relationship);
+    const label = cut(proposal.relationship.label || "", LIMITS.label);
+    const accepted = whole(`${from}>${to}`, [
+      ["label", "proposalLabel", label],
+      ["directed", "proposalDirected", yes(directed)],
+      ...(appearance.lineStyle !== "solid"
+        ? ([["lineStyle", "edgeLineStyle", t(LINE[appearance.lineStyle])]] as const)
+        : []),
+      ...(appearance.color !== "auto"
+        ? ([["color", "edgeColor", t(COLOR[appearance.color])]] as const)
+        : []),
+      ...(appearance.relationshipKind !== "general"
+        ? ([["kinship", "kinship", yes(true)]] as const)
+        : []),
+    ] as Array<[string, ProposalChange["field"], string]>);
+    if (from === to) return "invalid_relationship";
+    const duplicate = next.edges.some((edge) =>
+      directed
+        ? edge.from === from && edge.to === to && !!edge.directed
+        : !edge.directed &&
+          new Set([edge.from, edge.to]).has(from) &&
+          new Set([edge.from, edge.to]).has(to),
+    );
+    if (duplicate) return "relationship_exists";
+    if (accepted)
+      next.edges = [...next.edges, { id: uid("e"), from, to, label, directed, ...appearance }];
+  } else if (proposal.kind === "set_relationship_at_moment") {
+    const relationshipId = resolve(proposal.relationshipId),
+      momentId = resolve(proposal.momentId, "t");
+    const patch = proposal.patch;
+    if (!next.edges.some((edge) => edge.id === relationshipId)) {
+      whole(relationshipId, [["label", "proposalLabel", cut(patch.label || "", LIMITS.label)]]);
+      return null;
+    }
+    next.edges = next.edges.map((edge) =>
+      edge.id === relationshipId ? mergeVersion(edge, timeline, momentId, patch, t, take) : edge,
+    );
+  } else if (proposal.kind === "mark_deceased") {
+    const elementId = resolve(proposal.elementId),
+      momentId = resolve(proposal.momentId, "t");
+    const old = element(elementId)?.diedMomentId;
+    if (old === momentId) return null;
+    const accepted = take({
+      place: `${elementId}:death`,
+      key: "death",
+      field: "proposalDeath",
+      after: momentName(proposal.momentId),
+      ...(old ? { before: momentName(old) } : {}),
+    });
+    if (accepted)
+      next.nodes = next.nodes.map((node) =>
+        node.id === elementId ? { ...node, diedMomentId: momentId } : node,
+      );
+  } else if (proposal.kind === "set_presence") {
+    const elementId = resolve(proposal.elementId),
+      placeId = resolve(proposal.placeId),
+      momentId = proposal.momentId ? resolve(proposal.momentId, "t") : undefined;
+    const there = (entry: { elementId: string; momentId?: string }) =>
+      entry.elementId === elementId && (entry.momentId || undefined) === momentId;
+    const old = next.presence?.find(there)?.placeId;
+    const placeName = (id: string, value = id) =>
+      element(id)?.name || proposed(names, value) || t("proposalGone");
+    const accepted =
+      old !== placeId &&
+      take({
+        place: `${elementId}@${momentId ?? ""}:place`,
+        key: "place",
+        field: "proposalPlace",
+        after: placeName(placeId, proposal.placeId),
+        ...(old ? { before: placeName(old) } : {}),
+      });
+    take({
+      place: `${elementId}@${momentId ?? ""}:moment`,
+      key: "moment",
+      field: "proposalMoment",
+      after: momentName(proposal.momentId),
+      info: true,
+    });
+    if (accepted)
+      next.presence = [
+        ...(next.presence || []).filter((entry) => !there(entry)),
+        { id: uid("p"), elementId, placeId, ...(momentId ? { momentId } : {}) },
+      ];
+  } else if (proposal.kind === "arrange_elements") {
+    const accepted = take({
+      place: "positions",
+      key: "positions",
+      field: "proposalPositions",
+      after: t("proposalYes"),
+    });
+    if (accepted) next.nodes = arrangeNodes(next.nodes, next.edges, proposal.strategy);
+  }
+  return null;
 }
 
 function missingProposalDependency(
@@ -327,7 +450,11 @@ export function isSame(left: Named, right: Named): boolean {
 
 /** Whether two other names are one, as the contract compares them. */
 function sameAlias(left: string, right: string): boolean {
-  return normalizeEntityAliasV1(left) === normalizeEntityAliasV1(right);
+  // The contract lowers ASCII only: the key covers the author's umlauts and odd spaces.
+  return (
+    nameKey(left) === nameKey(right) ||
+    normalizeEntityAliasV1(left) === normalizeEntityAliasV1(right)
+  );
 }
 
 function filledAliases(current: FigureNode["aliases"] = [], proposed: FigureNode["aliases"]) {
@@ -338,7 +465,8 @@ function filledAliases(current: FigureNode["aliases"] = [], proposed: FigureNode
 
 /** One thing accepting a proposal does, as its card names it. */
 export type ProposalChange = {
-  /** Stable; `replace` of the proposal names it. */
+  /** What the entry is about: the field, and the thing it is a field of. A tick names it. */
+  place: string;
   key: string;
   field: MessageKey | { name: string };
   /** What is there now and would be gone. */
@@ -348,27 +476,23 @@ export type ProposalChange = {
   choose?: boolean;
   /** The limit the AI's text is cut to. */
   cut?: number;
+  /** Only said, nothing to carry out. */
+  info?: boolean;
 };
-
-type Merged<T> = { after: T; changes: ProposalChange[] };
 
 /** What a proposed text does to the one that is there: an empty one nothing, an empty place is
  * filled, a different text replaces only where ticked. */
 function text(
-  changes: ProposalChange[],
+  take: Take,
+  place: string,
   key: string,
   field: ProposalChange["field"],
   current: string | undefined,
-  proposed: string | undefined,
-  replace: readonly string[],
+  after: string | undefined,
 ): string | undefined {
-  if (!proposed?.trim() || proposed === current) return current;
-  if (!current?.trim()) {
-    changes.push({ key, field, after: proposed });
-    return proposed;
-  }
-  changes.push({ key, field, before: current, after: proposed, choose: true });
-  return replace.includes(key) ? proposed : current;
+  if (!after?.trim() || after === current) return current;
+  const written = current?.trim() ? { before: current, choose: true } : {};
+  return take({ place, key, field, after, ...written }) ? after : current;
 }
 
 type ProposedElement = Partial<Pick<FigureNode, "name" | "label" | "sub" | "aliases">> & {
@@ -384,14 +508,13 @@ function fieldKey(name: string): string {
   return template ? `recommended:${template.legacyKey}` : key;
 }
 
-/** An element after a proposal was added to it, and what that changes. What is there stays. */
-export function mergeElement(
+/** An element with what `take` accepts of a proposal. What is there stays. */
+function mergeElement(
   node: FigureNode,
-  proposed: ProposedElement,
+  added: ProposedElement,
   t: (key: MessageKey) => string,
-  replace: readonly string[] = [],
-): Merged<FigureNode> {
-  const changes: ProposalChange[] = [];
+  take: Take,
+): FigureNode {
   const after: FigureNode = { ...node };
   const limits = [
     ["name", "proposalName", 160],
@@ -399,15 +522,22 @@ export function mergeElement(
     ["sub", "proposalDescription", 1000],
   ] as const;
   for (const [key, field, limit] of limits) {
-    const value = text(changes, key, field, node[key], cut(proposed[key] || "", limit), replace);
+    const value = text(
+      take,
+      `${node.id}:${key}`,
+      key,
+      field,
+      node[key],
+      cut(added[key] || "", limit),
+    );
     if (value !== node[key]) after[key] = value as string;
   }
-  const patch = sanitizeProfilePatch(proposed.profile, node.id, t);
+  const patch = sanitizeProfilePatch(added.profile, node.id, t);
   if (patch.fields?.length || patch.notes) {
     const current = normalizeProfile(node.profile || {}, node.id);
     const fields = [...(current.fields || [])];
     const named = ({ id, key }: ProfileField) => ({ id, key: fieldKey(key) });
-    const before = changes.length;
+    let written = false;
     // What the AI names by a recommended field carries that in its id, in any language.
     const proposedName = ({ id, key }: ProfileField) => {
       const legacy = /:legacy:([a-z]+)$/.exec(id)?.[1];
@@ -417,19 +547,27 @@ export function mergeElement(
       const at = fields.findIndex((there) => isSame(named(there), proposedName(field)));
       const there = fields[at];
       const value = text(
-        changes,
+        take,
+        `${node.id}:field:${proposedName(field).key}`,
         `field:${there?.id ?? field.id}`,
         { name: there?.key ?? field.key },
         there?.value,
         field.value,
-        replace,
       );
-      if (!there) {
-        if (value) fields.push(field);
-      } else if (value !== there.value) fields[at] = { ...there, value: value as string };
+      if (value === there?.value || !value) continue;
+      written = true;
+      if (there) fields[at] = { ...there, value };
+      else fields.push(field);
     }
-    const notes = text(changes, "notes", "proposalNotes", current.notes, patch.notes, replace);
-    if (changes.length > before) {
+    const notes = text(
+      take,
+      `${node.id}:notes`,
+      "notes",
+      "proposalNotes",
+      current.notes,
+      patch.notes,
+    );
+    if (written || notes !== current.notes) {
       after.profile = { ...current, fields, ...(notes ? { notes } : {}) };
       // References and marks are positions in the notes: they do not hold in another text.
       if (notes !== current.notes) {
@@ -438,40 +576,50 @@ export function mergeElement(
       }
     }
   }
-  const aliases = filledAliases(node.aliases, proposed.aliases);
-  const added = aliases.slice(node.aliases?.length || 0);
-  if (added.length) {
-    after.aliases = aliases;
-    changes.push({
-      key: "aliases",
-      field: "proposalAliases",
-      after: added.map((item) => item.alias).join(", "),
-    });
-  }
-  return { after, changes };
+  const aliases = filledAliases(node.aliases, added.aliases)
+    .slice(node.aliases?.length || 0)
+    .filter(({ alias }) =>
+      take({
+        place: `${node.id}:alias:${nameKey(alias)}`,
+        key: "aliases",
+        field: "proposalAliases",
+        after: alias,
+      }),
+    );
+  if (aliases.length) after.aliases = [...(node.aliases || []), ...aliases];
+  return after;
 }
 
 /** As `mergeElement`, for a moment. */
-export function mergeMoment(
+function mergeMoment(
   moment: TimelineMoment,
-  proposed: Partial<Pick<TimelineMoment, "date" | "note">>,
-  replace: readonly string[] = [],
-): Merged<TimelineMoment> {
-  const changes: ProposalChange[] = [];
-  const date = cut(proposed.date || "", 20);
-  const note = cut(proposed.note || "", 1000);
+  added: Partial<Pick<TimelineMoment, "date" | "note">>,
+  take: Take,
+): TimelineMoment {
   const after = { ...moment };
-  const merged = {
-    date: text(changes, "date", "proposalDate", moment.date, date, replace),
-    note: text(changes, "note", "proposalNote", moment.note, note, replace),
-  };
-  if (merged.date !== moment.date) after.date = merged.date;
-  if (merged.note !== moment.note) {
-    after.note = merged.note;
+  const date = text(
+    take,
+    `${moment.id}:date`,
+    "date",
+    "proposalDate",
+    moment.date,
+    cut(added.date || "", 20),
+  );
+  const note = text(
+    take,
+    `${moment.id}:note`,
+    "note",
+    "proposalNote",
+    moment.note,
+    cut(added.note || "", 1000),
+  );
+  if (date !== moment.date) after.date = date;
+  if (note !== moment.note) {
+    after.note = note;
     delete after.noteReferences;
     delete after.noteMarks;
   }
-  return { after, changes };
+  return after;
 }
 
 /** The element a proposal makes, without its place on the board. */
@@ -490,7 +638,7 @@ export function newElement(
   };
 }
 
-export function newMoment(
+function newMoment(
   proposed: Partial<Pick<TimelineMoment, "title" | "date" | "note">>,
   untitled: string,
 ): Omit<TimelineMoment, "id"> {
@@ -506,35 +654,72 @@ type RelationshipPatch = Extract<
   { kind: "set_relationship_at_moment" }
 >["patch"];
 
-/** The version of a relationship at a moment after a proposal. A version that is there is the
- * base, so what the proposal does not speak of stays, a reversed direction among it. */
-export function mergeVersion(
+/** A relationship with what `take` accepts of a proposal for one moment. A version that is there
+ * is the base, so what the proposal does not speak of stays, a reversed direction among it. */
+function mergeVersion(
   edge: FigureEdge,
   timeline: TimelineMoment[],
   momentId: string,
   patch: RelationshipPatch,
-  replace: readonly string[] = [],
-) {
-  const existing = edge.versions?.find((item) => item.momentId === momentId);
+  t: Translate,
+  take: Take,
+): FigureEdge {
+  const at = edge.versions?.findIndex((item) => item.momentId === momentId) ?? -1;
+  const existing = edge.versions?.[at];
   const current = relationshipStateAtMoment(edge, timeline, momentId);
-  const changes: ProposalChange[] = [];
-  const label = cut(patch.label || "", 160);
+  const place = (key: string) => `${edge.id}@${momentId}:${key}`;
   // Inherited from an earlier moment it stays there; only this moment's own label is replaced.
-  const own = text(changes, "label", "proposalLabel", existing?.label, label, replace);
+  const own = text(
+    take,
+    place("label"),
+    "label",
+    "proposalLabel",
+    existing?.label,
+    cut(patch.label || "", 160),
+  );
+  let changed = own !== existing?.label;
+  const set = (key: string, field: MessageKey, before: string, after: string) => {
+    if (before === after) return false;
+    const taken = take({ place: place(key), key, field, before, after });
+    changed ||= taken;
+    return taken;
+  };
+  const yes = (value: boolean) => t(value ? "proposalYes" : "proposalNo");
+  const next = applyRelationshipAppearance(current.appearance, patch);
+  const flag = (key: "active" | "directed", field: MessageKey) => {
+    const value = patch[key] ?? current[key];
+    return set(key, field, yes(current[key]), yes(value)) ? value : current[key];
+  };
+  const active = flag("active", "proposalActive");
+  const directed = flag("directed", "proposalDirected");
+  const old = current.appearance;
+  const appearance = { ...old };
+  if (set("lineStyle", "edgeLineStyle", t(LINE[old.lineStyle]), t(LINE[next.lineStyle])))
+    appearance.lineStyle = next.lineStyle;
+  if (set("color", "edgeColor", t(COLOR[old.color]), t(COLOR[next.color])))
+    appearance.color = next.color;
+  if (
+    set(
+      "kinship",
+      "kinship",
+      yes(old.relationshipKind === "kinship"),
+      yes(next.relationshipKind === "kinship"),
+    )
+  )
+    appearance.relationshipKind = next.relationshipKind;
+  if (!changed) return edge;
   const version = {
     ...existing,
     momentId,
     label: own || current.label,
-    active: patch.active ?? current.active,
-    directed: patch.directed ?? current.directed,
-    ...applyRelationshipAppearance(current.appearance, patch),
+    active,
+    directed,
+    ...appearance,
   };
-  const before = {
-    active: current.active,
-    directed: current.directed,
-    ...current.appearance,
-  };
-  return { after: version, changes, before };
+  const versions = [...(edge.versions || [])];
+  if (existing) versions[at] = version;
+  else versions.push(version);
+  return { ...edge, versions };
 }
 
 export function proposalId(value: string, prefix: "n" | "t") {
@@ -691,7 +876,7 @@ function applyRelationshipAppearance(
   return next;
 }
 
-export function relationshipAppearance(
+function relationshipAppearance(
   source: Partial<RelationshipAppearanceSource>,
 ): RelationshipAppearance {
   return applyRelationshipAppearance(DEFAULT_RELATIONSHIP_APPEARANCE, source);
@@ -817,14 +1002,14 @@ export function proposalLabel(
   names = new Map<string, string>(),
 ) {
   const nodeName = (id: string) => {
-    const made = names.get(id);
+    const made = proposed(names, id);
     return (
       state.nodes.find((node) => node.id === id)?.name ||
       (made
         ? `${t("newPrefix")}: ${made}`
         : id.startsWith("new:")
           ? id.replace("new:", `${t("newPrefix")}: `)
-          : id)
+          : t("proposalGone"))
     );
   };
   if (proposal.kind === "create_element")

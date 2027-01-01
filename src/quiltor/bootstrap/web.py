@@ -324,23 +324,19 @@ CSP_MODES = ("report-only", "enforce", "off")
 _CSP_ORIGIN = re.compile(r"https://[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*(?::[0-9]{1,5})?")
 
 
-def csp_mode(configured: str, profile: str = "local") -> str:
-    """QUILTOR_CSP: `enforce`, `report-only` or `off`, with a default per operation profile.
+def csp_mode(configured: str) -> str:
+    """QUILTOR_CSP: `enforce`, `report-only` or `off`; `enforce` where nobody set it.
 
-    D-198 (S269-1). The default comes from the profile, so an instance enforces without anyone
-    setting a variable: hosted and every web instance without identity (local, self-hosted).
-    An operator may step back to `report-only` while a blocked resource is reported, or widen
-    connect-src with QUILTOR_CSP_CONNECT_EXTRA when a model host changes (D-197); both are the
-    documented ways out (docker-compose.yml). The desktop window stays on `report-only` until an
-    export under `enforce` has been proven in WebView2 and WKWebView. pywebview evaluates text
-    in the page for a function it offers there; since T-277 it offers none.
+    D-198 (S269-1): so every instance enforces without a variable. The desktop app does since
+    T-277, when its bridge stopped needing `eval`; `tests/desktop/window_smoke.py` runs it that
+    way in all three web views. An operator may step back to `report-only` while a blocked
+    resource is reported, or widen connect-src with QUILTOR_CSP_CONNECT_EXTRA when a model host
+    changes (D-197).
     """
     configured = configured.strip()
     if configured and configured not in CSP_MODES:
         raise RuntimeError("QUILTOR_CSP must be report-only, enforce or off.")
-    if configured:
-        return configured
-    return "report-only" if profile == DESKTOP else "enforce"
+    return configured or "enforce"
 
 
 def csp_connect_extra(configured: str) -> tuple[str, ...]:
@@ -371,7 +367,8 @@ def content_security_policy(
         return None
     policy = json.loads(CSP_POLICY_FILE.read_text(encoding="utf-8"))
     directives = {name: list(values) for name, values in policy["directives"].items()}
-    if client_ai:  # the model hosts are only there for the browser's own AI (T-287)
+    if client_ai:  # both are only there for the browser's own AI (T-287, T-277)
+        directives["script-src"] += policy["clientAiScriptSrc"]
         directives["connect-src"] += policy["webllmHosts"]
     if test_hooks:
         directives["connect-src"].append(policy["testHooksOrigin"])
@@ -1029,7 +1026,7 @@ def build_web_application(
         assistant_client_ai=assistant_client_ai(os.environ.get("QUILTOR_ASSISTANT_CLIENT_AI", "")),
         trusted_proxies=trusted_proxies(os.environ.get("QUILTOR_TRUSTED_PROXIES", "")),
         content_security_policy=content_security_policy(
-            csp_mode(os.environ.get("QUILTOR_CSP", ""), operation_profile),
+            csp_mode(os.environ.get("QUILTOR_CSP", "")),
             connect_extra=csp_connect_extra(os.environ.get("QUILTOR_CSP_CONNECT_EXTRA", "")),
             test_hooks=test_hooks,
             client_ai=assistant_client_ai(os.environ.get("QUILTOR_ASSISTANT_CLIENT_AI", "")),

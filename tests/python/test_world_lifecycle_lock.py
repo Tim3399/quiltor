@@ -154,9 +154,6 @@ NETWORK = {
     "fetch_blob",
     "restore_remote",
 }
-# Named exceptions, rebuilt the same way in T-526: keeping a version with `push` (C) and
-# /api/backup/restore (D) still talk to the server under app.lock.
-NETWORK_UNDER_LOCK_UNTIL_T526 = {"snapshot", "restore_from_endpoint"}
 
 
 def _functions(tree: ast.AST) -> dict[str, ast.FunctionDef]:
@@ -223,7 +220,7 @@ def _network_under_a_lock(tree: ast.AST) -> list[str]:
 
     found: list[str] = []
     for function in functions.values():
-        if function.name in NETWORK_UNDER_LOCK_UNTIL_T526 or function.name in helpers:
+        if function.name in helpers:
             continue
         found.extend(
             f"{function.name}:{node.lineno} {_name(node.func)}"
@@ -247,7 +244,7 @@ class LockOrderTests(unittest.TestCase):
             ("def f():\n    with app.lock:\n        app.gather(p)\n", True),
             ("def f():\n    with holding(w), app.lock:\n        remote_section(c)\n", True),
             ("def f():\n    with app.lock:\n        x = 1\n    gather(p)\n", False),
-            ("def snapshot():\n    with app.lock:\n        gather(p)\n", False),
+            ("def snapshot():\n    with app.lock:\n        gather(p)\n", True),
             # F-525-2: a helper that takes the locks, sources() under app.lock, a restore
             # that may go to the server, and a helper that asks the server.
             (_HELPER + "def f():\n    with _locks(app, w):\n        gather(p)\n", True),

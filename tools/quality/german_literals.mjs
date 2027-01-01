@@ -33,18 +33,27 @@ const IN_TEXT = new RegExp(
   "u",
 );
 // A member (`profile.Rolle`) or a call is a name, and so is a key with a small letter (`den:`).
+// In JSX text a noun may follow a hyphen: "EPUB-Datei". One before a bracket is taken for a call.
 const IN_CODE = new RegExp(
-  `${LETTERS}|(?<![\\w$.-])(?:(?:Quiltor-)?(?:${CAPITALISED})(?![\\w$(])|(?:${COMMON})(?![\\w$(:]|\\??:))`,
+  `${LETTERS}|(?<![\\w$.])(?:${CAPITALISED})(?![\\w$(])|(?<![\\w$.-])(?:${COMMON})(?![\\w$(:]|\\??:)`,
 );
 
 const blank = (text) => text.replace(/[^\n]/g, " ");
+/** An escape is no letter before a word: "\u00a0Kapitel". */
+const ESCAPE = /\\(?:u\{[^}]*\}|u[\da-fA-F]{4}|x[\da-fA-F]{2}|[\s\S])/y;
+function escapeAt(source, at) {
+  ESCAPE.lastIndex = at;
+  return ESCAPE.exec(source)?.[0] ?? "";
+}
+const ESCAPES = new RegExp(ESCAPE, "g");
+const withoutEscapes = (text) => text.replace(ESCAPES, blank);
 
 /** What stands at `at`: a comment, a string on one line, a regular expression, or nothing. */
 function pieceAt(source, at) {
   const comment = /\/\*[\s\S]*?\*\/|(?<=^|\s)\/\/[^\n]*/y;
   const string = /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/y;
   const regex =
-    /(?<=(?:^|[(,=:[!&|?{;]|\breturn)\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\//y;
+    /(?<=(?:^|[(,=:[!&|?{;]|=>|\breturn)\s*)\/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+\//y;
   for (const [kind, pattern] of Object.entries({ comment, string, regex })) {
     pattern.lastIndex = at;
     const found = pattern.exec(source);
@@ -69,8 +78,9 @@ function textAndCode(source) {
     if (inTemplate) {
       const end = char === "`";
       const expression = source.startsWith("${", at);
-      const piece = expression || char === "\\" ? source.slice(at, at + 2) : char;
-      if (end || expression) add(blank(piece), blank(piece));
+      const escaped = escapeAt(source, at);
+      const piece = expression ? "${" : escaped || char;
+      if (end || expression || escaped) add(blank(piece), blank(piece));
       else add(piece, blank(piece));
       if (end || expression) inTemplate = false;
       if (expression) open.push(0);
@@ -81,7 +91,7 @@ function textAndCode(source) {
     if (piece) {
       const { kind } = piece;
       add(
-        kind === "string" ? piece.text : blank(piece.text),
+        kind === "string" ? withoutEscapes(piece.text) : blank(piece.text),
         kind === "regex" ? piece.text : blank(piece.text),
       );
       at += piece.text.length;

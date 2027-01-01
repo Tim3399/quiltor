@@ -14,6 +14,14 @@ export const manuscript = {
   words: "Wörter",
   characters: "Zeichen",
   standardPages: "Normseiten",
+  readability: "Lesbarkeit",
+  readabilityEasy: "leicht zu lesen",
+  readabilityMedium: "mittelschwer zu lesen",
+  readabilityNamed: "Lesbarkeit: {step}",
+  readabilityLegend: "Lesbarkeit am Rand",
+  readabilityHard: "schwer zu lesen",
+  readabilityExplained:
+    "Von 0 bis 100 aus Satzlänge und Silben je Wort: je höher, desto leichter. Zur Orientierung beim Überarbeiten.",
   inspectorRegister: "Kapitel oder Schreibhilfe",
   inspectorPanel: "Details",
   openInspector: "Details öffnen",
@@ -287,7 +295,8 @@ export const manuscript = {
     "Das Buch-PDF konnte nicht erzeugt werden: Der Server erlaubt dem PDF-Renderer die Sandbox nicht. Die Betreiberin oder der Betreiber muss das Container-Profil anpassen oder QUILTOR_PDF_SANDBOX=off setzen.",
   ambiguousMentions: "Mehrdeutige Verknüpfungen",
   worldObject: "Weltobjekt",
-  orphanedMentionsRemoved: "{count} verwaiste Verknüpfungen wurden entfernt.",
+  orphanedMentionsRemoved:
+    "{count} {count|verwaiste Verknüpfung wurde|verwaiste Verknüpfungen wurden} entfernt.",
   updateEntityMentions: "Manuskript aktualisieren?",
   updateEntityMentionsDescription:
     "„{from}“ wurde in „{to}“ umbenannt. Sollen alle verknüpften Vorkommen im Manuskript ersetzt werden?",

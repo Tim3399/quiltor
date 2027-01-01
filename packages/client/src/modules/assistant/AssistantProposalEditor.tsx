@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { createPortal } from "react-dom";
 import { Button, Checkbox, Dialog, ListboxSelect, TextArea, TextField } from "../../design";
 import { useI18n } from "../../i18n";
@@ -26,8 +25,6 @@ export function AssistantProposalEditor({
   onClose: () => void;
 }) {
   const { t } = useI18n();
-  // What the editor was opened with: a tick holds for the target it was set for.
-  const [opened] = useState(draft);
   const nodes = figures.nodes.map((node) => ({ value: node.id, label: node.name || node.id }));
   const places = figures.nodes
     .filter((node) => node.type === "ort")
@@ -256,7 +253,7 @@ export function AssistantProposalEditor({
             appearance="primary"
             disabled={tooLong}
             onClick={() => {
-              onSave(withoutMovedTicks(opened, withTypedNames(draft)));
+              onSave(withTypedNames(draft));
               onClose();
             }}
           >
@@ -267,17 +264,6 @@ export function AssistantProposalEditor({
     </Dialog>
   );
   return insideSheet ? createPortal(editor, document.body) : editor;
-}
-
-function withoutMovedTicks(opened: AssistantProposal, draft: AssistantProposal): AssistantProposal {
-  if (
-    opened.kind !== "set_relationship_at_moment" ||
-    draft.kind !== "set_relationship_at_moment" ||
-    (opened.relationshipId === draft.relationshipId && opened.momentId === draft.momentId)
-  )
-    return draft;
-  const { replace: _, ...proposal } = draft;
-  return proposal;
 }
 
 /** The names as typed, split at the commas. */

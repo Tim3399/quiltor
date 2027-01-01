@@ -16,6 +16,8 @@ const singleViewportSpecs = [
   // The label check goes through its sizes itself, and its own self-test needs none (T-373).
   "**/example-world-labels.spec.ts",
   "**/label-legibility.spec.ts",
+  // Writing in a long note: wheel and finger, at one size.
+  "**/storyboard-note-scroll.spec.ts",
   // The clipboard and the https hint at a plain http address: no viewport changes either.
   "**/plain-http-copy.spec.ts",
   // Every block sets its own viewport and isMobile through test.use, so the three projects
@@ -91,6 +93,8 @@ const singleViewportSpecs = [
   "**/storyboard-library-search.spec.ts",
   // Sets the phone and desktop size it measures itself (T-452).
   "**/overlay-landmarks.spec.ts",
+  // Sets each window width it measures itself (T-301); the three projects would repeat it.
+  "**/canvas-pointer-targets.spec.ts",
   // The preset writes two stored preferences before the page loads and the theme attribute
   // follows the stored one (T-640): nothing in that path reads the viewport.
   "**/interface-preset.spec.ts",

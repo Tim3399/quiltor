@@ -41,3 +41,21 @@
     min-width: 0;
   }
 }
+
+/* On the narrowest phones the buttons fill the row, and the select would show its arrow alone:
+   the row gives up its spacing to it, not its one line (T-373, D-859, T-104). */
+@media (max-width: 359px) {
+  .storyboard-toolbar.storyboard-toolbar {
+    padding-inline: var(--space-4);
+  }
+
+  .storyboard-toolbar .storyboard-toolbar__actions fieldset {
+    padding-inline: 0;
+    border-inline-start: 0;
+  }
+
+  /* Four letters and the ellipsis come before the arrow. */
+  .storyboard-board-select svg {
+    display: none;
+  }
+}

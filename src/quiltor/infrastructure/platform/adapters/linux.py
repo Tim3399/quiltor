@@ -7,8 +7,9 @@ import os
 import platform
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 from quiltor.infrastructure.platform.adapters.no_follow import DescriptorFolders
 from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, PosixRanges
@@ -60,6 +61,11 @@ def executable_name(stem: str) -> str:
 def ask_author(title: str, texts: Mapping[str, str]) -> bool:
     """Only Windows asks before there is a window."""
     return False
+
+
+def take_page_messages(window: Any, take: Callable[[Any], None]) -> None:
+    """Nothing to replace: GTK logs an error of the handler and goes on."""
+    return None
 
 
 def strip_quarantine(path: Path) -> None:

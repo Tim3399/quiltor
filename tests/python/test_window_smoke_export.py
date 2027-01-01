@@ -1,6 +1,6 @@
 """Step E of the window smoke after a failed PDF (T-460, F-460-6).
 
-Runs `run()` of tests/desktop/window_smoke.py with canned results for the six window starts, so
+Runs `run()` of tests/desktop/window_smoke.py with canned results for the seven window starts, so
 no window opens and nothing needs pywebview. Only the export start differs between the cases.
 """
 
@@ -57,6 +57,40 @@ PORT: dict[str, Any] = {
 }
 
 
+#: The table of the papers, with one that is only shown: macOS told the paper as it is.
+PAPERS: list[dict[str, Any]] = [
+    {"paper": paper, "told": "by the rule", "status": 200, "sheets": 3, "pages": 3}
+    for paper in ([152.4, 228.6], [148, 210], [139.7, 215.9], [180, 255], [210, 148])
+] + [{"paper": [148, 210], "told": "as it is", "status": 200, "sheets": 3, "pages": 6}]
+
+#: What a start under the enforced policy reports when all is well.
+CLEAN: dict[str, Any] = {
+    "policies": ["Content-Security-Policy"],
+    "refused": [],
+    "control": ["/", "/?code"],
+}
+PROBED: dict[str, Any] = {
+    "refusedBefore": [],
+    "refusedBetween": [],
+    "probe": {"page": "runs", "worker": "runs", "shipped": "started"},
+    "inline": "undefined",
+    "refused": [
+        {
+            "policy": "enforce",
+            "document": "/",
+            "directive": "script-src-elem",
+            "blocked": "inline",
+        }
+    ],
+}
+NO_AI: dict[str, Any] = {
+    "refusedBefore": [],
+    "refusedBetween": [],
+    "probe": {"page": "refused", "worker": "refused", "shipped": "started"},
+    "eval": "refused",
+}
+
+
 def _load() -> Any:
     spec = importlib.util.spec_from_file_location("window_smoke_under_test", SMOKE)
     assert spec and spec.loader
@@ -66,10 +100,11 @@ def _load() -> Any:
 
 
 def _starts(export: dict[str, Any]) -> dict[str, dict[str, Any]]:
-    healthy = {"whoami": 200, "closed": True}
+    healthy = {"whoami": 200, "closed": True, **CLEAN}
+    printed = {"control": ["/", "/?bookRender&renderToken&world"]}
     return {
         "1-store": {**healthy, "origin": USUAL, "stored": "kept", "kept": True},
-        "2-read": {**healthy, "origin": USUAL, "value": "kept"},
+        "2-read": {**healthy, "origin": USUAL, "value": "kept", **PROBED},
         "3-other-port": {
             **healthy,
             "origin": "http://127.0.0.1:50000",
@@ -77,7 +112,8 @@ def _starts(export: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "kept": False,
         },
         "4-read-again": {**healthy, "origin": USUAL, "value": "kept"},
-        "5-export": {**healthy, **export},
+        "5-export": {**healthy, **printed, "papers": PAPERS, **export},
+        "7-no-ai": {**healthy, **NO_AI},
         "6-reopen": {
             **healthy,
             "whoamiEnded": 401,
@@ -108,7 +144,7 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
             patch.object(smoke, "WINDOWS", system == "windows"),
             patch.object(smoke, "taken_port", contextlib.nullcontext),
             patch.object(
-                smoke, "start_once", lambda _home, name, _step, _watch: dict(canned[name])
+                smoke, "start_once", lambda _home, name, _step, _watch, _reports: dict(canned[name])
             ),
             contextlib.redirect_stdout(output),
         ):
@@ -163,6 +199,83 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
             with self.subTest(pages=pages, sheets=sheets):
                 code, text = self._run("linux", {**kept, "pdfPages": pages, "pdfSheets": sheets})
                 self.assertEqual(code, expected, text)
+
+    def test_every_paper_needs_a_page_for_each_sheet(self):
+        """T-619-F3: the rule holds for every paper the app offers, not for A5 alone."""
+        made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3, "pdfSheets": 3}
+        healthy = {**made, "saveAfter": 200, "whoamiAfter": 200}
+        self.assertEqual(self._run("macos", healthy)[0], 0)
+        for at, row in enumerate(PAPERS[:5]):
+            for wrong in ([], [{**row, "pages": 6}], [{**row, "status": 500}]):
+                with self.subTest(paper=row["paper"], wrong=wrong):
+                    papers = PAPERS[:at] + wrong + PAPERS[at + 1 :]
+                    code, text = self._run("macos", {**healthy, "papers": papers})
+                    self.assertEqual(code, 1, text)
+                    self.assertIn(f"FAIL  E: on {row['paper'][0]} x {row['paper'][1]} mm", text)
+
+    def test_what_the_policy_refuses_or_leaves_unsaid_is_red(self):
+        """T-277, part 5: a web view that sends no report at all must not look like a clean one."""
+        made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3, "pdfSheets": 3}
+        healthy = {**made, "saveAfter": 200, "whoamiAfter": 200}
+        self.assertEqual(self._run("macos", healthy)[0], 0)
+        style = {
+            "policy": "enforce",
+            "document": "/",
+            "directive": "style-src",
+            "blocked": "inline",
+        }
+        for where, wrong in (
+            (CLEAN, {"control": []}),
+            (CLEAN, {"refused": [style]}),
+            (CLEAN, {"policies": ["Content-Security-Policy-Report-Only"]}),
+            (CLEAN, {"policies": ["Content-Security-Policy", "none"]}),
+            (PROBED, {"refused": []}),
+            (PROBED, {"refused": [*PROBED["refused"], style]}),
+            (PROBED, {"refusedBefore": [style]}),
+            (PROBED, {"refusedBetween": [style]}),
+            (PROBED, {"inline": "number"}),
+            (PROBED, {"probe": {**PROBED["probe"], "worker": "refused"}}),
+            (PROBED, {"probe": {**PROBED["probe"], "page": "refused"}}),
+            (PROBED, {"probe": {**PROBED["probe"], "shipped": "error: x"}}),
+            (NO_AI, {"eval": "ran"}),
+            (NO_AI, {"probe": {"page": "runs", "worker": "refused"}}),
+            (NO_AI, {"probe": {"page": "refused", "worker": "runs"}}),
+        ):
+            with self.subTest(wrong=wrong), patch.dict(where, wrong):
+                self.assertEqual(self._run("macos", healthy)[0], 1)
+        code, text = self._run("macos", {**healthy, "control": ["/"]})
+        self.assertEqual(code, 1)
+        self.assertIn("FAIL  P: start with the export: and from the book that is printed", text)
+
+    def test_a_report_is_read_in_both_forms_and_without_the_values_of_an_address(self):
+        policy = self.smoke.window_policy
+        old = {
+            "csp-report": {
+                "document-uri": "http://127.0.0.1:8843/?code=geheim",
+                "violated-directive": "script-src-elem 'self'",
+                "blocked-uri": "inline",
+            }
+        }
+        new = [
+            {
+                "type": "csp-violation",
+                "body": {
+                    "documentURL": "http://127.0.0.1:8843/?code=geheim",
+                    "effectiveDirective": "script-src-elem",
+                    "blockedURL": "inline",
+                },
+            }
+        ]
+        wanted = {
+            "policy": "enforce",
+            "document": "/?code",
+            "directive": "script-src-elem",
+            "blocked": "inline",
+        }
+        for form in (old, new):
+            with self.subTest(form=type(form).__name__):
+                found = list(policy.read_report("enforce", json.dumps(form).encode()))
+                self.assertEqual(found, [wanted])
 
     def test_a_large_save_accepted_too_late_and_a_step_that_broke_off_are_red(self):
         made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3, "pdfSheets": 3}

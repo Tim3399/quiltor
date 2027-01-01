@@ -349,7 +349,7 @@ Rest wiederherstellen (bei gestopptem Container).
 | `QUILTOR_MIN_FREE_BYTES`                 | Freier Platz, unter dem nichts Neues angenommen wird, auch keine Karte und kein festgehaltener Stand (Speichern geht); Standard 512 MiB (ab 3.27) |
 | `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT`    | Speicher aller Welten eines Kontos in Byte; Standard 2 GiB                                                                                        |
 | `QUILTOR_MAX_PERIODIC_BYTES_PER_ACCOUNT` | Kontingent der automatischen Versionen eines Kontos, neben der Grenze darüber, in Byte; Standard ein Viertel davon; `0` schaltet sie ab           |
-| `QUILTOR_GRAMMAR_MAX_CONCURRENT`         | Gleichzeitige Grammatikprüfungen je Konto; Standard `2`                                                                                           |
+| `QUILTOR_GRAMMAR_MAX_CONCURRENT`         | Gleichzeitige Grammatikprüfungen je Konto; Standard `2`. Eine Stilprüfung zählt als eine Prüfung und schickt zwei Anfragen zugleich               |
 | `QUILTOR_GRAMMAR_MAX_PER_MINUTE`         | Grammatikprüfungen je Konto und Minute; Standard `30`                                                                                             |
 | `QUILTOR_MAX_HANDLER_THREADS`            | Anfrage-Threads des Web-Servers; Standard `128`                                                                                                   |
 | `QUILTOR_ASSISTANT_CLIENT_JOBS`          | Gleichzeitige Assistenten-Aufträge mit Browser-KI; Standard `8`, höchstens `16` sinnvoll                                                          |
@@ -367,7 +367,9 @@ Rest wiederherstellen (bei gestopptem Container).
   `QUILTOR_TRUSTED_PROXIES` gesetzt ist; ohne die Angabe kann ein einzelner Client alle 8 belegen.
   Von großen Anfragen (über 256 KiB) dürfen die angekommenen Bytes je Konto 80 MiB und zusammen
   128 MiB belegen, von JSON-Anfragen eines Kontos zugleich höchstens 16 MiB. Was darüber liegt,
-  bekommt `503` mit `Retry-After`, und die Verbindung wird geschlossen.
+  bekommt `503` mit `Retry-After`, und die Verbindung wird geschlossen. Fertige Vergleiche von
+  Versionen, die noch niemand abgeholt hat, dürfen je Konto 40 MiB und zusammen 80 MiB belegen;
+  ein weiterer bekommt `503`.
 - **Was der Proxy davor übernehmen muss:** Ein einzelner Client ohne Konto kann den Anteil für
   Anfragen ohne Konto allein belegen und so anderen nicht angemeldeten Lesern die Seite
   nehmen. Grenzen je Client-Adresse für Verbindungen und Anfragen gehören in den Proxy.
@@ -398,11 +400,11 @@ eigenen Welt werden.
 Jede Seite trägt eine Content Security Policy und `X-Frame-Options: DENY`. Den Modus wählt
 `QUILTOR_CSP`:
 
-| Betriebsart                                 | Standard      | Ausweg                                                 |
-| ------------------------------------------- | ------------- | ------------------------------------------------------ |
-| Gehostet (mit Keycloak)                     | `enforce`     | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
-| Web ohne Keycloak (lokal, selbst betrieben) | `enforce`     | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
-| Desktop-App                                 | `report-only` | –                                                      |
+| Betriebsart                                 | Standard  | Ausweg                                                 |
+| ------------------------------------------- | --------- | ------------------------------------------------------ |
+| Gehostet (mit Keycloak)                     | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
+| Web ohne Keycloak (lokal, selbst betrieben) | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
+| Desktop-App (ab 3.27)                       | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
 
 - `enforce` blockiert, was die Policy nicht erlaubt. `report-only` meldet es nur in der
   Browser-Konsole. Das ist ein Ausweg, solange du ein Problem meldest, keine Einstellung auf
@@ -412,6 +414,11 @@ Jede Seite trägt eine Content Security Policy und `X-Frame-Options: DENY`. Den 
 - **Hugging Face wechselt seine Download-Hosts gelegentlich.** Lädt der Assistent im Browser
   sein Modell nicht mehr und die Konsole zeigt einen CSP-Fehler, trag die blockierte Adresse
   aus der Konsole in `QUILTOR_CSP_CONNECT_EXTRA` ein.
+- **Das Fenster der Desktop-App hat keine Konsole** und kann eine blockierte Adresse nicht zeigen.
+  Blockiert die Policy dort etwas, starte die App mit `QUILTOR_CSP=report-only`, bis eine neue
+  Fassung das Problem behebt. Unter macOS geht das für einen Start im Terminal mit
+  `open -a Quiltor --env QUILTOR_CSP=report-only`. Unter Windows legst du die Variable in den
+  Umgebungsvariablen deines Kontos an, startest Quiltor neu und löschst sie nach dem Update wieder.
 - Unabhängig vom Modus lässt sich Quiltor nicht in eine fremde Seite einbetten.
 
 Start:

@@ -16,6 +16,7 @@ export function buildPolicy({ design = false, policy = readPolicy() } = {}) {
   const directives = Object.fromEntries(
     Object.entries(policy.directives).map(([name, values]) => [name, [...values]]),
   );
+  directives["script-src"].push(...policy.clientAiScriptSrc);
   directives["connect-src"].push(...policy.webllmHosts);
   if (design) directives["script-src"].push(...policy.designScriptSrcExtra);
   return Object.entries(directives)

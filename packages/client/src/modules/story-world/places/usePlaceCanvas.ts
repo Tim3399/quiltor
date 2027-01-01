@@ -5,6 +5,7 @@ import {
   type FitViewOptions,
   type NodeChange,
   type ReactFlowInstance,
+  useStoreApi,
   useUpdateNodeInternals,
   type Viewport,
 } from "@xyflow/react";
@@ -13,6 +14,8 @@ import { useI18n } from "../../../i18n";
 import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
 import {
+  cardPastCanvas,
+  clearOfFloating,
   keepMovedCards,
   type MeasuredSizes,
   NO_MEASURED_SIZES,
@@ -23,7 +26,12 @@ import {
   withMeasured,
 } from "../../graph";
 import { roundedBoardZoom } from "../boardZoom";
-import { GRID_SIZE, type SemanticZoomTier, semanticZoomTier } from "../figures/relationships";
+import {
+  GRID_SIZE,
+  SEMANTIC_ZOOM_TIER_STARTS,
+  type SemanticZoomTier,
+  semanticZoomTier,
+} from "../figures/relationships";
 import type { FigureNode, FigureState, MapScale } from "../model";
 import type { PlaceGroundNode } from "./PlaceGround";
 import type { MapBox, PlaceMapFlowNode } from "./PlaceMapNode";
@@ -180,6 +188,7 @@ export function usePlaceCanvas({
   const [boundToGround, setBoundToGround] = useState(true);
   const flow = useRef<ReactFlowInstance<PlaceFlowNode, Edge> | null>(null);
   const updateNodeInternals = useUpdateNodeInternals();
+  const store = useStoreApi();
   const latestStateRef = useLatest(state);
   const changeState = useChangeAhead(latestStateRef, onChange);
 
@@ -488,15 +497,36 @@ export function usePlaceCanvas({
     // the strip there only slid the sheet up and showed its lower edge (T-572).
     () => {
       const reserve = ground && boundToGround ? 0 : minimapReserve;
+      const around = reserve ? { x: 0.12, top: 0.12, bottom: `${reserve}px` as const } : 0.12;
       return {
-        padding: reserve ? { x: 0.12, top: 0.12, bottom: `${reserve}px` as const } : 0.12,
+        // Read at each fit: the dock is measured where it stands then (D-859). A sheet that is
+        // all there is stays centred (T-572).
+        get padding() {
+          return ground && boundToGround
+            ? around
+            : clearOfFloating(store.getState().domNode, around);
+        },
         maxZoom: 1,
         ...(fitTargets.length ? { nodes: fitTargets } : {}),
       };
     },
-    [fitTargets, ground, boundToGround, minimapReserve],
+    [fitTargets, ground, boundToGround, minimapReserve, store],
   );
   const latestFitOptionsRef = useLatest(fitViewOptions);
+  /* Place cards grow on the board as the zoom falls, so a fit reckoned with their old size can
+     leave one past the edge: asked once more when the new size is measured (T-373). */
+  const fitAgainIfCut = () => {
+    window.setTimeout(() => {
+      if (latestGroundRef.current || !cardPastCanvas(store.getState().domNode)) return;
+      // Narrower sides, and never a coarser tier: the names stay (D-811).
+      const zoom = flow.current?.getZoom() ?? 0;
+      const minZoom = Math.max(0, ...SEMANTIC_ZOOM_TIER_STARTS.filter((start) => start <= zoom));
+      const padding = clearOfFloating(store.getState().domNode, { x: "4px", y: 0.12 });
+      bounds.whileFitting(() =>
+        flow.current?.fitView({ ...latestFitOptionsRef.current, padding, minZoom }),
+      );
+    }, 250);
+  };
 
   // Keyed on what the flow actually renders rather than on what was derived for
   // it: the derived list changes a commit earlier, and fitting then would frame
@@ -521,6 +551,7 @@ export function usePlaceCanvas({
     const settle = window.setTimeout(() => {
       setPendingFit(false);
       bounds.whileFitting(() => flow.current?.fitView(latestFitOptionsRef.current));
+      fitAgainIfCut();
     }, 60);
     return () => window.clearTimeout(settle);
   }, [nodes, maps.length]);
@@ -683,6 +714,7 @@ export function usePlaceCanvas({
       setViewportZoom(zoom);
       setZoomTier(semanticZoomTier(zoom));
       bounds.openedAt(zoom);
+      fitAgainIfCut();
     },
     onMove: (viewport) => {
       const zoom = roundedBoardZoom(viewport.zoom, 10_000);

@@ -1,8 +1,16 @@
-import { type Range, StateEffect, type StateEffectType, StateField } from "@codemirror/state";
-import { Decoration, EditorView, WidgetType } from "@codemirror/view";
+import {
+  type Range,
+  StateEffect,
+  type StateEffectType,
+  StateField,
+  type Text,
+} from "@codemirror/state";
+import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import type { VersionDiffProjection } from "../history";
 import { normalizeMarks } from "./marks";
 import type { EntityMention, TextMark, WritingIssue } from "./model";
+import { type ReadabilityStep, readParagraph } from "./readability";
+import "./readabilityForms.css";
 
 type SearchDecorationState = {
   matches: Array<{ from: number; to: number }>;
@@ -74,6 +82,58 @@ const issueDecorations = decorationField(setIssueDecorations, (issues, length) =
       }).range(issue.from, issue.to),
     ),
 );
+
+/** The words for the three steps; `null` takes the bars away. */
+export const setReadabilityBars = StateEffect.define<Record<ReadabilityStep, string> | null>();
+
+/** The bars of the lines `first` to `last`; a short paragraph says too little to have one. */
+function barsOf(doc: Text, labels: Record<ReadabilityStep, string>, first: number, last: number) {
+  const found: Range<Decoration>[] = [];
+  for (let number = first; number <= last; number++) {
+    const { from, text } = doc.line(number);
+    const read = readParagraph(text);
+    if (!read) continue;
+    // Drawn by the line itself: an element in the text would stand between the caret and the
+    // letter before it, where the browser's own Backspace and arrow keys meet it (D-872).
+    const bar = {
+      class: `has-readability is-${read.step}`,
+      attributes: { "aria-description": labels[read.step] },
+    };
+    found.push(Decoration.line(bar).range(from));
+  }
+  return found;
+}
+
+export const readabilityBars = StateField.define<{
+  labels: Record<ReadabilityStep, string> | null;
+  bars: DecorationSet;
+}>({
+  create: () => ({ labels: null, bars: Decoration.none }),
+  update(value, transaction) {
+    const doc = transaction.state.doc;
+    let { labels } = value;
+    for (const each of transaction.effects) if (each.is(setReadabilityBars)) labels = each.value;
+    if (!labels) return value.labels ? { labels, bars: Decoration.none } : value;
+    if (labels !== value.labels)
+      return { labels, bars: Decoration.set(barsOf(doc, labels, 1, doc.lines), true) };
+    if (!transaction.docChanged) return value;
+    // Only the paragraphs a change touched are read again: a key press in a long chapter is one.
+    let bars = value.bars.map(transaction.changes);
+    const words = labels;
+    transaction.changes.iterChangedRanges((_fromBefore, _toBefore, from, to) => {
+      const [first, last] = [doc.lineAt(from), doc.lineAt(to)];
+      bars = bars.update({
+        filterFrom: first.from,
+        filterTo: last.to,
+        filter: () => false,
+        add: barsOf(doc, words, first.number, last.number),
+        sort: true,
+      });
+    });
+    return { labels, bars };
+  },
+  provide: (field) => EditorView.decorations.from(field, (value) => value.bars),
+});
 
 const heldSelectionDecoration = decorationField(setHeldSelection, (held, length) =>
   held && held.to > held.from && held.to <= length
@@ -193,6 +253,7 @@ export const editorDecorationExtensions = [
   markDecorations,
   issueDecorations,
   heldSelectionDecoration,
+  readabilityBars,
   searchDecorations,
   versionDiffDecorations,
 ];

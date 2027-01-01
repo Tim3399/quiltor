@@ -1,0 +1,15 @@
+/* The three steps differ in line form, not in colour, so they stay apart without it and in
+   forced colours. The bar beside a paragraph and the legend share them. Dots, not dashes: a dash
+   fills the height of one line and looks solid there. */
+.readability-form,
+.has-readability::before {
+  border-inline-start: var(--space-2) solid var(--muted);
+}
+.readability-form.is-medium,
+.has-readability.is-medium::before {
+  border-inline-start: var(--space-4) dotted var(--muted);
+}
+.readability-form.is-hard,
+.has-readability.is-hard::before {
+  border-inline-start: var(--space-6) double var(--muted);
+}

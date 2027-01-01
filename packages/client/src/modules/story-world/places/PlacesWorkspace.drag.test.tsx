@@ -67,6 +67,7 @@ vi.mock("@xyflow/react", () => ({
       return change?.position ? { ...node, position: change.position } : node;
     }),
   useUpdateNodeInternals: () => vi.fn(),
+  useStoreApi: () => ({ getState: () => ({}) }),
 }));
 
 afterEach(cleanup);

@@ -294,11 +294,12 @@ export const shared = {
   searchTerm: "Search term",
   // Counters carry the whole phrase so components never concatenate number and word themselves
   // -- otherwise English lower-casing is not controllable from the catalog.
-  nWordsTotal: "{n} words in total",
-  nChapters: "{n} chapters",
-  nStandardPages: "{n} standard pages",
-  nElements: "{n} elements",
-  nRelationships: "{n} relationships",
-  nMoments: "{n} moments",
-  nChanges: "{n} changes",
+  nWords: "{n} {n|word|words}",
+  nWordsTotal: "{n} {n|word|words} in total",
+  nChapters: "{n} {n|chapter|chapters}",
+  nStandardPages: "{n} {n|standard page|standard pages}",
+  nElements: "{n} {n|element|elements}",
+  nRelationships: "{n} {n|relationship|relationships}",
+  nMoments: "{n} {n|moment|moments}",
+  nChanges: "{n} {n|change|changes}",
 } as const;

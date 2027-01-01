@@ -22,6 +22,7 @@ export type {
   ManuscriptImportSelection,
   ManuscriptImportSource,
   ManuscriptImportWarningCode,
+  ParagraphsChecked,
   ProjectTransferPreview,
   ProviderAnswer,
   ProviderProfileId,

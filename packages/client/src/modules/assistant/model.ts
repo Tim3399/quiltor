@@ -54,8 +54,9 @@ export type AssistantProposal =
       };
       /** Not from the server: the author adds it to this element instead (D-838). */
       into?: { id: string };
-      /** Not from the server: the texts of the author's the author chose to replace. */
-      replace?: string[];
+      /** Not from the server: the texts of the author's the author chose to replace, each
+       * text by the place it was at. */
+      replace?: Record<string, string>;
       /** Only in the editor's draft: the other names as typed. */
       aliasText?: string;
     }
@@ -63,7 +64,7 @@ export type AssistantProposal =
       kind: "update_element";
       elementId: string;
       patch: Partial<Pick<FigureNode, "name" | "label" | "sub" | "profile" | "aliases">>;
-      replace?: string[];
+      replace?: Record<string, string>;
       aliasText?: string;
     }
   | {
@@ -72,7 +73,7 @@ export type AssistantProposal =
       moment: Partial<Pick<TimelineMoment, "title" | "date" | "note">>;
       /** As for an element. */
       into?: { id: string };
-      replace?: string[];
+      replace?: Record<string, string>;
     }
   | {
       kind: "create_relationship";
@@ -102,7 +103,7 @@ export type AssistantProposal =
         /** @deprecated Accepted only for v1 assistant responses. */
         style?: FigureEdge["style"];
       };
-      replace?: string[];
+      replace?: Record<string, string>;
     }
   | { kind: "mark_deceased"; elementId: string; momentId: string }
   | { kind: "set_presence"; elementId: string; placeId: string; momentId?: string }

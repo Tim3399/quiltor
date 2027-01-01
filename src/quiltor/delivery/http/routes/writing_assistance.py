@@ -28,8 +28,8 @@ GRAMMAR_RATE_WINDOW_SECONDS = 60.0
 # other's place (F-268-28). The id is only a key, never a credential: anything that is not a
 # short token falls back to the session's one anonymous key, without an error.
 GRAMMAR_TAB_HEADER = "X-Quiltor-Tab"
-# What a check asks of the writing assistance: (app, language, text, payload) -> answer.
-_Run = Callable[[Any, str, str, dict], dict]
+# What a check asks of the writing assistance: (app, language, text, payload, stopped) -> answer.
+_Run = Callable[[Any, str, str, dict, Callable[[], bool]], dict]
 _TAB_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 
 
@@ -55,7 +55,9 @@ class GrammarLimiter:
     """Concurrent and per-minute limits per account; `acquire` returns a slot or a retry delay.
 
     The concurrent limit counts calls running inside LanguageTool, whichever session sent
-    them. Per account, session and tab only the newest check's result counts: a newer check marks
+    them. A style run is one call here and sends two requests at once (STYLE_REQUESTS_AT_ONCE),
+    so a limit of two can put four on a shared LanguageTool; that is meant (F-199s2-3).
+    Per account, session and tab only the newest check's result counts: a newer check marks
     the older one `superseded`, but the older one keeps its place until its call has returned,
     because the server cannot interrupt a thread inside LanguageTool (F-268-24). When the
     limit is full, a newer check of the same session is refused at once like any other.
@@ -68,18 +70,19 @@ class GrammarLimiter:
         self._starts: dict[str, deque[float]] = defaultdict(deque)
         self._latest: dict[tuple[str, str], GrammarSlot] = {}
 
-    def acquire(self, sub: str, key: str = "") -> GrammarSlot | int:
-        """A slot when the check may start (pass it to `release`), else seconds to wait."""
+    def acquire(self, sub: str, key: str = "", *, limited: bool = True) -> GrammarSlot | int:
+        """A slot when the check may start (pass it to `release`), else seconds to wait. Without
+        `limited` it always starts, and only the older check of its key hears of it."""
         now = self._clock()
         with self._lock:
             starts = self._starts[sub]
             while starts and now - starts[0] >= GRAMMAR_RATE_WINDOW_SECONDS:
                 starts.popleft()
-            if self._running[sub] >= positive_env_int(
+            if limited and self._running[sub] >= positive_env_int(
                 GRAMMAR_MAX_CONCURRENT_ENV, DEFAULT_GRAMMAR_MAX_CONCURRENT
             ):
                 return 5
-            if len(starts) >= positive_env_int(
+            if limited and len(starts) >= positive_env_int(
                 GRAMMAR_MAX_PER_MINUTE_ENV, DEFAULT_GRAMMAR_MAX_PER_MINUTE
             ):
                 return max(1, int(GRAMMAR_RATE_WINDOW_SECONDS - (now - starts[0])) + 1)
@@ -166,14 +169,15 @@ def check_style(handler, request: Request, app) -> None:
 
 def _run_check(handler, request: Request, app, run: _Run, kind: str = "") -> None:
     # Only a shared (hosted) server has someone to protect; locally the one user is not
-    # throttled. Taken before the body is read, so a refused call costs no parsing.
+    # throttled. Taken before the body is read, so a refused call costs no parsing. A style run
+    # takes a slot everywhere: one that was replaced has requests left that it need not send.
     limited = not getattr(app, "installable", True)
     slot = None
-    if limited:
+    if limited or run is _style:
         session = request.session
         tab = handler.headers.get(GRAMMAR_TAB_HEADER)
         key = grammar_key(session.session_id or session.sub, tab, kind)
-        granted = grammar_limiter.acquire(session.sub, key)
+        granted = grammar_limiter.acquire(session.sub, key, limited=limited)
         if isinstance(granted, int):
             handler._discard_unread_body()
             return _rate_limited(handler, granted)
@@ -197,7 +201,7 @@ def _superseded(handler) -> None:
     handler.send_json(error.payload(), error.status)
 
 
-def _grammar(app, language: str, text: str, payload: dict) -> dict:
+def _grammar(app, language: str, text: str, payload: dict, _stopped: Callable[[], bool]) -> dict:
     words = payload.get("customWords", [])
     groups_off = payload.get("groupsOff", [])
     if not isinstance(words, list):
@@ -207,18 +211,24 @@ def _grammar(app, language: str, text: str, payload: dict) -> dict:
     return app.writing_assistance.check(language, text, words[:5000], groups_off)
 
 
-def _style(app, language: str, text: str, payload: dict) -> dict:
+def _style(app, language: str, text: str, payload: dict, stopped: Callable[[], bool]) -> dict:
     groups_off = payload.get("groupsOff", [])
     thresholds = payload.get("thresholds", {})
     if not isinstance(groups_off, list) or not isinstance(thresholds, dict):
         raise RequestInvalid("invalid style check")
-    return app.writing_assistance.check_style(language, text, groups_off, thresholds)
+    return app.writing_assistance.check_style(language, text, groups_off, thresholds, stopped)
 
 
 def _check(handler, app, run: _Run, slot: GrammarSlot | None) -> None:
     try:
         payload = json_object(handler._read_json_body())
-        result = run(app, str(payload.get("language", "")), str(payload.get("text", "")), payload)
+        result = run(
+            app,
+            str(payload.get("language", "")),
+            str(payload.get("text", "")),
+            payload,
+            lambda: slot is not None and slot.superseded,
+        )
         if slot is not None and slot.superseded:
             # A newer check of this tab took the place; this answer is stale. Say so with a
             # code of its own rather than hand back text the editor has moved past.

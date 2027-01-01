@@ -28,7 +28,7 @@ import _isolation  # noqa: F401
 
 from quiltor.bootstrap import LOOPBACK_HOSTS, build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
-from quiltor.bootstrap.web import DESKTOP, HOSTED, LOCAL, content_security_policy, csp_mode
+from quiltor.bootstrap.web import DESKTOP, content_security_policy, csp_mode
 from quiltor.hosts.desktop import app as desktop_app
 from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, NativeBridge, port
 from quiltor.hosts.web import server
@@ -111,20 +111,27 @@ class ContentSecurityPolicyTests(unittest.TestCase):
             with self.subTest(origin=origin), self.assertRaises(RuntimeError):
                 csp_connect_extra(origin)
 
-    def test_s269_1_hosted_enforces_without_any_variable(self):
-        """S269-1, D-198: the default comes from the operation profile, not from the infra."""
-        self.assertEqual(csp_mode("", HOSTED), "enforce")
-        # The documented way out in docker-compose.yml stays open.
-        self.assertEqual(csp_mode("report-only", HOSTED), "report-only")
+    def test_s269_1_every_deployment_enforces_by_default(self):
+        """S269-1, D-198, and the desktop app since T-277; report-only stays the way out."""
+        self.assertEqual(csp_mode(""), "enforce")
+        self.assertEqual(csp_mode("report-only"), "report-only")
 
-    def test_s269_1_a_web_instance_without_identity_enforces_by_default(self):
-        """S269-1, D-198: local and self-hosted enforce; report-only stays the way out."""
-        self.assertEqual(csp_mode("", LOCAL), "enforce")
-        self.assertEqual(csp_mode("report-only", LOCAL), "report-only")
-
-    def test_s269_1_the_desktop_window_stays_report_only(self):
-        """D-198: enforce is unproven there. Nothing of ours needs `eval` any more (T-277)."""
-        self.assertEqual(csp_mode("", DESKTOP), "report-only")
+    def test_s269_1_the_desktop_app_enforces_without_any_variable(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict(os.environ, {"QUILTOR_CSP": "", "QUILTOR_RUNTIME_HOST": "desktop"}),
+            patch(
+                "quiltor.bootstrap.web.build_assistant_services",
+                return_value=AssistantServices(MagicMock(), MagicMock()),
+            ),
+        ):
+            application = build_web_application(
+                identity=build_identity(False), app_directories=make_directories(Path(folder))
+            )
+            application.close()
+        self.assertEqual(application.operation_profile, DESKTOP)
+        name, _ = application.content_security_policy or ("", "")
+        self.assertEqual(name, "Content-Security-Policy")
 
 
 class ResponseHeaderTests(_LocalServer):

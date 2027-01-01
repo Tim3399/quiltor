@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../i18n";
-import { quiltorClient, type WritingAssistanceStatus } from "../../platform";
+import {
+  type ParagraphsChecked,
+  quiltorClient,
+  type WritingAssistanceStatus,
+} from "../../platform";
 import type { Chapter, Manuscript, WritingIssue } from "./model";
 import { isSuperseded, writingAssistanceErrorMessage } from "./writingAssistanceErrors";
 import {
@@ -20,6 +24,8 @@ type StyleResult = {
   /** The settings the run was made with, to say when they have changed since. */
   settings: string;
   issues: WritingIssue[];
+  /** How far the run came, when it did not reach the end of the chapter. */
+  unfinished: ParagraphsChecked | null;
   edited: boolean;
 };
 
@@ -76,8 +82,9 @@ export function useStyleCheck(
     request.current?.abort();
     const own = new AbortController();
     request.current = own;
-    const answered = (issues: WritingIssue[]) => {
-      const answer = { body, settings: settingsKey, issues, edited: false };
+    const answered = (issues: WritingIssue[], paragraphs?: ParagraphsChecked) => {
+      const unfinished = paragraphs && paragraphs.checked < paragraphs.total ? paragraphs : null;
+      const answer = { body, settings: settingsKey, issues, unfinished, edited: false };
       setResults((all) => ({ ...all, [chapterId]: answer }));
       setRun(null);
     };
@@ -90,7 +97,7 @@ export function useStyleCheck(
     void quiltorClient.application.writingAssistance
       .checkStyle(body, settings, own.signal)
       .then((answer) => {
-        if (request.current === own) answered(answer.issues);
+        if (request.current === own) answered(answer.issues, answer.paragraphs);
       })
       .catch((error) => {
         if (request.current !== own || own.signal.aborted) return;
@@ -148,6 +155,7 @@ export function useStyleCheck(
     error: ownRun?.error ?? "",
     /** A run has answered for this chapter. */
     checked: shown !== null,
+    unfinished: shown?.unfinished ?? null,
     /** Text or settings are not those of the run any more. */
     outdated: shown !== null && (shown.edited || shown.settings !== settingsKey),
     check,

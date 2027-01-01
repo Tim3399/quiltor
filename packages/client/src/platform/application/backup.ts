@@ -26,10 +26,7 @@ export type BackupLoginStart = {
 
 export interface BackupGateway {
   status(): Promise<BackupStatus>;
-  saveSnapshot(
-    message: string,
-    upload: boolean,
-  ): Promise<{
+  saveSnapshot(message: string): Promise<{
     ok: true;
     /** Whether this request wrote a version; false when nothing had changed. */
     created: boolean;

@@ -19,9 +19,12 @@ export function useGardenText({ grown, resting, wordsLeft, minimum, grewToday }:
     ? t("gardenResting")
     : grewToday
       ? t("gardenTodayDone")
-      : t(wordsLeft === 1 ? "gardenWordsLeftOne" : "gardenWordsLeft", {
-          words: number(wordsLeft),
-        });
+      : // More was cut than written today: no sum to make up for (D-860).
+        wordsLeft > minimum
+        ? t("gardenRevised")
+        : t(wordsLeft === 1 ? "gardenWordsLeftOne" : "gardenWordsLeft", {
+            words: number(wordsLeft),
+          });
   return {
     grown:
       grown > FULL_DAYS

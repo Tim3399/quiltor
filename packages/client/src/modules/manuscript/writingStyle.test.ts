@@ -6,6 +6,7 @@ import {
   findWords,
   GRAMMAR_GROUPS,
   STYLE_CATEGORIES,
+  STYLE_OFF_AT_FIRST,
   STYLE_THRESHOLDS,
   STYLE_WORDS,
   styleCategory,
@@ -41,7 +42,7 @@ describe("the categories of the style run", () => {
       "longSentence",
       "repeatedWord",
       "phrase",
-      "other",
+      "shortSentences",
     ]);
     expect(thresholds).toEqual({
       longSentence: 40,
@@ -58,6 +59,15 @@ describe("the categories of the style run", () => {
       groupsOff: [],
       thresholds: { longSentence: 40, fillerWord: 0, passive: 5, repeatedWord: 1, phrase: 0 },
     });
+  });
+
+  it("are the same settings again once a rule was switched on and off", () => {
+    const first = { chapters: [] };
+    const on = { chapters: [], styleGroupsOff: withGroup(STYLE_OFF_AT_FIRST, "passive", true) };
+    const off = { chapters: [], styleGroupsOff: withGroup(on.styleGroupsOff, "passive", false) };
+    expect(off.styleGroupsOff).not.toEqual(STYLE_OFF_AT_FIRST);
+    expect(styleSettings(on)).not.toEqual(styleSettings(first));
+    expect(styleSettings(off)).toEqual(styleSettings(first));
   });
 
   it("stand beside the groups of the grammar check", () => {

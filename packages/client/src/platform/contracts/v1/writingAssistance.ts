@@ -1,6 +1,7 @@
 import type { WritingIssue } from "../../../modules/manuscript";
 import type {
   GrammarStatus,
+  ParagraphsChecked,
   WritingAssistanceLookupResult,
   WritingAssistanceStatus,
   WritingDataRelease,
@@ -80,7 +81,14 @@ export function decodeGrammarCheckV1(wire: GrammarCheckWireV1) {
   return { ...rest, locale: language, issues: wire.issues.map((issue) => ({ ...issue })) };
 }
 
-export function decodeStyleCheckV1(wire: GrammarCheckWireV1) {
+/** `paragraphs` is missing on servers before 3.27.0. */
+export type StyleCheckWireV1 = GrammarCheckWireV1 & { paragraphs?: ParagraphsChecked };
+
+export function decodeStyleCheckV1(wire: StyleCheckWireV1) {
   const decoded = decodeGrammarCheckV1(wire);
-  return { ...decoded, issues: decoded.issues.map((issue) => ({ ...issue, style: true })) };
+  return {
+    ...decoded,
+    paragraphs: wire.paragraphs,
+    issues: decoded.issues.map((issue) => ({ ...issue, style: true })),
+  };
 }

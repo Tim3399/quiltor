@@ -172,21 +172,10 @@ def snapshot(handler, request: Request, app) -> None:
         # A number or a list failed with a 500 (F-538-3).
         return handler.send_exception(RequestInvalid(params={"field": "message"}))
     message = message.strip()
-    push = bool(payload.get("push"))
-    if push and not app.syncable:
-        # Keeping a version stays open; uploading it to an endpoint is device sync,
-        # refused on a hosted server like the routes marked `device_sync` (D-61).
-        # Decided here because only the body says so.
-        return handler.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
-
-    try:
-        authorization = (
-            app.backup_authorization(world.backup.endpoint_url, request.session, retry_now=True)
-            if push
-            else None
-        )
-    except (PermissionError, RuntimeError) as exc:
-        return _send_unauthorized(handler, exc, "upload")
+    if payload.get("push"):
+        # Uploading a version while it is kept held app.lock over the network and no client
+        # asked for it; device sync uploads (T-526, D-880).
+        return handler.send_exception(RequestInvalid(params={"field": "push"}))
     if refuse_on_full_disk(handler):
         return
     try:
@@ -194,7 +183,7 @@ def snapshot(handler, request: Request, app) -> None:
             # The blobs of a version are the bulk of what an account stores (F-268-18).
             if refuse_growth_over_quota(handler, request):
                 return
-            result = app.backups.commit(world.backup, message, push, authorization)
+            result = app.backups.commit(world.backup, message)
     except ApplicationError as exc:
         _observe_failure(app, "backup.snapshot_failed", exc)
         return handler.send_exception(exc)
@@ -202,46 +191,6 @@ def snapshot(handler, request: Request, app) -> None:
     for line in result.get("log", []):
         print(f"  · {datetime.now():%H:%M:%S}  {line}")
     handler.send_json(result)
-
-
-@save("/api/backup/restore", device_sync=True)
-def restore_from_endpoint(handler, request: Request, app) -> None:
-    try:
-        payload = json_object(handler._read_json_body())
-    except Exception:
-        payload = {}
-    world_id = str(payload.get("worldId", ""))
-    snapshot_id = str(payload.get("snapshotId", ""))
-    if not app.worlds.is_valid_id(world_id):
-        return handler.send_exception(BackupRequestInvalid(params={"field": "worldId"}))
-    endpoint = app.backups.default_endpoint()
-    if not endpoint:
-        return handler.send_exception(BackupEndpointNotConfigured())
-    try:
-        authorization = app.backup_authorization(endpoint, request.session, retry_now=True)
-    except (PermissionError, RuntimeError) as exc:
-        return _send_unauthorized(handler, exc, "restore_remote")
-    restored = []
-    with _server_failures_answered(handler, app, "backup.remote_restore_failed", "restore_remote"):
-        with app.history_lock(world_id):
-            result = app.backups.restore_remote(
-                world_id,
-                request.session.sub,
-                snapshot_id,
-                endpoint,
-                authorization,
-                parse_request_key(handler.headers.get("Idempotency-Key")),
-                restored=restored,
-            )
-        for context, entry in restored:
-            locked = app.history_lock(context.root.name)
-            # The restore is done: a history that stays busy costs the label, not the answer.
-            try:
-                app.backups.adopt_remote_label(context, entry, authorization, locked)
-            except OSError as exc:
-                _observe_failure(app, "backup.label_failed", exc)
-        app.forget_world_damage(world_id)
-        handler.send_json(result)
 
 
 @save("/api/backups/restore")

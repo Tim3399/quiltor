@@ -38,6 +38,10 @@ const allowedGerman = [
   { file: "modules/manuscript/WritingInsertPanel.tsx", text: "“" },
   // Letters that make the browser load the glyphs of a German book.
   { file: "modules/manuscript/bookFonts.ts", text: "Buch ÄÖÜäöüß" },
+  // The rules by which the sentences and syllables of a German manuscript are counted.
+  { file: "modules/manuscript/readability.ts", text: "(?:Der|Die|Das|" },
+  { file: "modules/manuscript/readability.ts", text: "const SENTENCE_END = " },
+  { file: "modules/manuscript/readability.ts", text: "const VOWELS = " },
   // The captions old worlds carry as data, German and English.
   { file: "modules/story-world/figures/figureLabel.ts", text: "new Set([" },
   // The field names the server writes for old profiles (domain/story_world/profile.py).
@@ -55,6 +59,7 @@ const allowedGerman = [
   // Scenes of the design gallery, not of the product.
   { file: "modules/story-world/StoryNodeFavouritesScene.tsx", text: "" },
   { file: "modules/manuscript/WritingStyleScene.tsx", text: "" },
+  { file: "modules/story-world/timeline/TimelineFormScene.tsx", text: "" },
 ];
 
 const humanText = /[A-Za-zÄÖÜäöüß]/;

@@ -91,7 +91,7 @@ export const places = {
   perHundredPx: "pro 100px",
   unitLabelField: "Einheit",
   unitsDefault: "Einheiten",
-  unitsNoScale: "{n} Einheiten (kein Maßstab gesetzt)",
+  unitsNoScale: "{n} {n|Einheit|Einheiten} (kein Maßstab gesetzt)",
   noPlacesYet: "Noch keine Orte",
   noPlacesYetBody: "Orte halten fest, wer wann wo war.",
   placesInspectorLabel: "Orte-Inspector",

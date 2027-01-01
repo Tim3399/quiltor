@@ -75,12 +75,12 @@ describe("assistant proposal acceptance", () => {
         t: (key) => key,
       }),
     );
-    await act(async () => result.current.apply("entry", [proposals[2]], [2]));
+    await act(async () => result.current.apply("entry", [proposals[2]], [2], []));
     expect(result.current.entries[0].applied).toEqual([]);
     expect(result.current.entries[0].proposalErrors).toEqual({ 2: "missing_element" });
     expect(state.nodes).toHaveLength(0);
-    await act(async () => result.current.apply("entry", proposals.slice(0, 2), [0, 1]));
-    await act(async () => result.current.apply("entry", [proposals[2]], [2]));
+    await act(async () => result.current.apply("entry", proposals.slice(0, 2), [0, 1], []));
+    await act(async () => result.current.apply("entry", [proposals[2]], [2], []));
     expect(state.nodes).toHaveLength(2);
     expect(state.edges).toHaveLength(1);
     expect(result.current.entries[0].applied).toEqual([0, 1, 2]);
@@ -119,12 +119,12 @@ describe("assistant proposal acceptance", () => {
         t: (key) => key,
       }),
     );
-    await act(async () => result.current.apply("entry", [proposal], [0]));
+    await act(async () => result.current.apply("entry", [proposal], [0], []));
     expect(result.current.entries[0].applied).toEqual([]);
-    await act(async () => result.current.apply("entry", [proposal], [0]));
+    await act(async () => result.current.apply("entry", [proposal], [0], []));
     expect(result.current.entries[0].applied).toEqual([0]);
     expect(onApply).toHaveBeenCalledTimes(2);
-    await act(async () => result.current.apply("entry", [proposal], [0]));
+    await act(async () => result.current.apply("entry", [proposal], [0], []));
     expect(onApply).toHaveBeenCalledTimes(2);
   });
 });

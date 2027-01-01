@@ -7,7 +7,13 @@ import type { FigureState } from "../story-world";
 import { AssistantProposalEditor } from "./AssistantProposalEditor";
 import type { AssistantProposal } from "./model";
 import { cardChanges, proposalChanges } from "./proposalChanges";
-import { applyAssistantProposalsWithResult, overLimit, proposedNames } from "./proposals";
+import {
+  applyAssistantProposalsWithResult,
+  overLimit,
+  proposalLabel,
+  proposedNames,
+} from "./proposals";
+import { ticked } from "./proposalTicks.testSupport";
 
 afterEach(cleanup);
 Element.prototype.scrollIntoView = vi.fn();
@@ -38,12 +44,8 @@ const applied = (proposal: AssistantProposal, world = WORLD) =>
 const changes = (proposal: AssistantProposal, world = WORLD) => proposalChanges(world, proposal, t);
 
 describe("an update of an element (F-N20s11-1)", () => {
-  const update = (patch: object, replace?: string[]): AssistantProposal => ({
-    kind: "update_element",
-    elementId: "oda",
-    patch,
-    replace,
-  });
+  const update = (patch: object, ...keys: string[]): AssistantProposal =>
+    ticked(WORLD, { kind: "update_element", elementId: "oda", patch }, ...keys);
   const rewrite = {
     sub: "Wirtin",
     profile: { alter: "40", notes: "Führt das Gasthaus" },
@@ -66,7 +68,7 @@ describe("an update of an element (F-N20s11-1)", () => {
   });
 
   it("replaces what the author ticked and nothing else", () => {
-    const [node] = applied(update(rewrite, ["field:own"])).nodes;
+    const [node] = applied(update(rewrite, "field:own")).nodes;
     expect([node.sub, node.profile?.notes]).toEqual(["Meine Beschreibung", "Meine Notiz"]);
     // One field "Alter", under the id the author's has.
     expect(node.profile?.fields).toEqual([{ id: "own", key: "Alter", value: "40" }]);
@@ -110,7 +112,7 @@ it("keeps the reversed direction of a moment, and replaces its label on the tick
     to: "oda",
   });
   expect(changes(proposal, world)).toMatchObject([{ before: "Gast", choose: true }]);
-  expect(applied({ ...proposal, replace: ["label"] }, world).edges[0].versions?.[0]).toMatchObject({
+  expect(applied(ticked(world, proposal, "label"), world).edges[0].versions?.[0]).toMatchObject({
     label: "Verbündet",
     from: "inn",
     to: "oda",
@@ -212,7 +214,7 @@ describe("the proposal editor", () => {
   });
 });
 
-describe("several proposals of one answer (T-707 F1)", () => {
+describe("several proposals of one answer (T-707 F2)", () => {
   const empty: FigureState = {
     nodes: [{ id: "ada", x: 0, y: 0, name: "Ada", type: "person", sub: "" }],
     edges: [],
@@ -222,61 +224,48 @@ describe("several proposals of one answer (T-707 F1)", () => {
     elementId: "ada",
     patch: { sub: text },
   });
-  /** As the conversation does it: each card meets the world the ones before it leave. */
-  const cards = (world: FigureState, proposals: AssistantProposal[]) => {
-    const names = proposedNames(proposals);
-    const listed: ReturnType<typeof proposalChanges>[] = [];
-    const result = applyAssistantProposalsWithResult(world, proposals, t, (at, state, resolve) => {
-      listed[at] = proposalChanges(state, proposals[at] as AssistantProposal, t, {
-        resolve,
-        names,
-      });
-    });
-    return { ...result, listed };
-  };
 
-  it("shows the choice on the second of two for one empty field", () => {
-    const { state, listed } = cards(empty, [sub("Archivarin"), sub("Leitet das Archiv")]);
-    expect(listed[1]).toMatchObject([
-      { before: "Archivarin", after: "Leitet das Archiv", choose: true },
-    ]);
-    expect(state.nodes[0]?.sub).toBe("Archivarin");
-  });
-
-  it("names the fields of an update of what the same answer creates", () => {
-    const { state, listed } = cards(empty, [
-      { kind: "create_element", tempId: "new:oda", element: { name: "Oda", sub: "Wirtin" } },
-      {
-        kind: "update_element",
-        elementId: "new:oda",
-        patch: { label: "Köchin", sub: "Führt das Gasthaus" },
-      },
-    ]);
-    expect(listed[1]?.map(({ key, before, choose }) => [key, before, choose])).toEqual([
-      ["label", undefined, undefined],
-      ["sub", "Wirtin", true],
-    ]);
-    expect(state.nodes[1]).toMatchObject({ label: "Köchin", sub: "Wirtin" });
-  });
-
-  it("names a new moment and place instead of their ids", () => {
+  it("names a new moment and place instead of their ids, a second one of a name too", () => {
     const proposals: AssistantProposal[] = [
       { kind: "create_timeline_moment", tempId: "new:moment:p", moment: { title: "Der Prozess" } },
       { kind: "create_element", tempId: "new:h", element: { name: "Hafen", type: "ort" } },
-      { kind: "set_presence", elementId: "ada", placeId: "new:h", momentId: "new:moment:p" },
-      { kind: "mark_deceased", elementId: "ada", momentId: "new:moment:p" },
     ];
     const names = proposedNames(proposals);
-    // Also where the card is not after the ones that make them.
-    for (const listed of [
-      cards(empty, proposals).listed,
-      [2, 3].map((at) => proposalChanges(empty, proposals[at] as AssistantProposal, t, { names })),
-    ]) {
-      const shown = JSON.stringify(listed.slice(-2));
+    for (const again of ["", ":again"]) {
+      const shown = JSON.stringify([
+        proposalChanges(
+          empty,
+          {
+            kind: "set_presence",
+            elementId: "ada",
+            placeId: `new:h${again}`,
+            momentId: `new:moment:p${again}`,
+          },
+          t,
+          { names },
+        ),
+        proposalChanges(
+          empty,
+          { kind: "mark_deceased", elementId: "ada", momentId: `new:moment:p${again}` },
+          t,
+          { names },
+        ),
+      ]);
       expect(shown).toContain("Der Prozess");
       expect(shown).toContain("Hafen");
       expect(shown).not.toContain("new:");
+      expect(shown).not.toContain("proposalGone");
     }
+  });
+
+  it("heads a card of a deleted element with the word, not its id (F-707s2-7)", () => {
+    expect(
+      proposalLabel(
+        { kind: "update_element", elementId: "n8f3", patch: {} },
+        empty,
+        (key, values) => (values ? `${key} ${values.name}` : key),
+      ),
+    ).toBe("updateElementLabel proposalGone");
   });
 
   it("changes nothing, and says so, where only different texts are left unticked", () => {
@@ -285,6 +274,59 @@ describe("several proposals of one answer (T-707 F1)", () => {
     expect(applyAssistantProposalsWithResult(world, [sub("y")], t).state.nodes[0]?.sub).toBe("x");
     expect(applyAssistantProposalsWithResult(empty, [sub("y")], t).changed).toBe(true);
   });
+
+  it("makes no step of an unticked label of a relationship at a moment (F-707s2-6)", () => {
+    const world: FigureState = {
+      nodes: WORLD.nodes,
+      edges: [
+        {
+          id: "e",
+          from: "oda",
+          to: "inn",
+          versions: [
+            { momentId: "fair", label: "Gast", active: true },
+            { momentId: "later", label: "Wirtin", active: true },
+          ],
+        },
+      ],
+      timeline: [
+        { id: "fair", title: "Der Markt" },
+        { id: "later", title: "Danach" },
+      ],
+    };
+    const result = applyAssistantProposalsWithResult(
+      world,
+      [
+        {
+          kind: "set_relationship_at_moment",
+          relationshipId: "e",
+          momentId: "fair",
+          patch: { label: "Verbündet" },
+        },
+      ],
+      t,
+    );
+    expect([result.changed, result.left, result.state]).toEqual([false, 0, world]);
+  });
+});
+
+it("takes another name that differs in an umlaut's case or a space for the same (F-707s2-4)", () => {
+  const known = [{ alias: "ältere Schwester", source: "manual" as const }];
+  const world: FigureState = { nodes: [{ ...ODA, aliases: known }], edges: [] };
+  const again = ["Ältere Schwester", "ältere\u00a0Schwester"].map((alias) => ({
+    alias,
+    source: "assistant" as const,
+  }));
+  expect(
+    applied({ kind: "update_element", elementId: "oda", patch: { aliases: again } }, world).nodes[0]
+      ?.aliases,
+  ).toEqual(known);
+  const made = applied({
+    kind: "create_element",
+    tempId: "new:o",
+    element: { name: "Bo", aliases: [...known, ...again] },
+  });
+  expect(made.nodes.at(-1)?.aliases?.map((item) => item.alias)).toEqual(["ältere Schwester"]);
 });
 
 it("finds the author's recommended field in either language (F-707s1-6)", () => {
@@ -319,7 +361,7 @@ it("tells the AI's text over a limit from the author's (F-707s1-3)", () => {
   expect(overLimit(made, edited)).toMatchObject({ authors: [{ key: "date" }], ai: [] });
   // Counted as it is cut: twenty signs outside the basic plane fit.
   expect(overLimit({ ...made, moment: { date: "😀".repeat(20) } }).ai).toEqual([]);
-  expect(cardChanges(changes(made), [], overLimit(made).ai)).toMatchObject([
+  expect(cardChanges(changes(made), overLimit(made).ai)).toMatchObject([
     { key: "date", after: "x".repeat(20), cut: 20 },
   ]);
 });

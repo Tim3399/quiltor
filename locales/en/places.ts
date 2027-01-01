@@ -88,7 +88,7 @@ export const places = {
   perHundredPx: "per 100px",
   unitLabelField: "Unit",
   unitsDefault: "units",
-  unitsNoScale: "{n} units (no scale set)",
+  unitsNoScale: "{n} {n|unit|units} (no scale set)",
   noPlacesYet: "No places yet",
   noPlacesYetBody: "Places record who was where, and when.",
   placesInspectorLabel: "Place inspector",

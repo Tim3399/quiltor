@@ -10,7 +10,7 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import cast, get_args
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
@@ -21,12 +21,10 @@ from quiltor.application.backup_manifest import (
 )
 from quiltor.application.history import HistoryComparisonUnavailable, HistoryRevisionNotFound
 from quiltor.delivery.http import routes
-from quiltor.delivery.http.routes import backup as backup_routes
 from quiltor.infrastructure.backup import snapshots
 from quiltor.infrastructure.backup.pruning import LEVELS, Version, WorldVersions, fit, thin
 from quiltor.infrastructure.persistence.world_locks import LOCK_FILE_NAME, world_key
 from quiltor.infrastructure.platform.adapters import no_follow
-from quiltor.infrastructure.platform.ports import ProcessLockTimeout
 from tests.python.test_backup_snapshots import SnapshotStoreCase
 from tests.python.test_damaged_world_recovery import _World
 from tests.python.test_history_thinning_apply import RoutesHoldTheHistoryTests
@@ -457,30 +455,12 @@ class RoutesUnderThinningTests(_World, unittest.TestCase):
         self.assertEqual((404, "history.comparison_unavailable"), (status, answer["error"]["code"]))
 
 
-class RemoteRestoreLabelTests(unittest.TestCase):
-    """The version is restored by the time its label is asked for."""
-
-    def test_a_history_that_stays_busy_costs_the_label_not_the_answer(self):
-        app, handler, request = MagicMock(), MagicMock(), MagicMock()
-        handler._read_json_body.return_value = {"worldId": "w1", "snapshotId": "a"}
-
-        def restored_one(*_args, restored, **_kwargs):
-            restored.append((MagicMock(), {}))
-            return {"ok": True}
-
-        app.backups.restore_remote.side_effect = restored_one
-        app.backups.adopt_remote_label.side_effect = ProcessLockTimeout()
-        backup_routes.restore_from_endpoint(handler, request, app)
-        handler.send_json.assert_called_once_with({"ok": True})
-        app.forget_world_damage.assert_called_once_with("w1")
-
-
 class EveryHistoryWriterHoldsItTests(unittest.TestCase):
     """The routes that reach the endpoint first are read rather than driven."""
 
     def test_each_route_that_writes_a_history_takes_its_history_lock(self):
         writers = {
-            "backup.py": {"snapshot", "restore_from_endpoint", "restore_local", "_world_locks"},
+            "backup.py": {"snapshot", "restore_local", "_world_locks"},
             "history.py": {"restore"},
             "synchronization.py": {"sync_status", "synchronize"},
         }

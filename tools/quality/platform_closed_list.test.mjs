@@ -938,6 +938,7 @@ test("a spelling counts only as its own token", () => {
   assert.equal(holdsSpelling('require("node:os");', "os"), false);
   assert.equal(holdsSpelling('import os from "os";', "os"), true);
   assert.equal(holdsSpelling("let _ = consts::OS;", "OS"), true);
+  assert.equal(holdsSpelling("return $WIN;", "$"), true);
 });
 
 test("a line without a finding does not hold a spelling", () => {

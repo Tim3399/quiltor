@@ -270,6 +270,16 @@ class ConnectSrcTests(unittest.TestCase):
             [*policy["directives"]["connect-src"], "https://hf.example"],
         )
 
+    def test_only_the_browser_ai_brings_webassembly(self):
+        """T-277: for the page and the model's worker together, and never `eval` of text."""
+        for flag, wanted in (("", "'self' 'wasm-unsafe-eval'"), ("0", "'self'")):
+            live = LiveServer(self, {"QUILTOR_ASSISTANT_CLIENT_AI": flag})
+            worker = next((live.app.public_assets / "assets").glob("browserAi.worker-*.js"))
+            for path in ("/", f"/assets/{worker.name}"):
+                with self.subTest(flag=flag, path=path):
+                    policy = str(live.get(path).getheader(ENFORCE)).split("; ")
+                    self.assertIn(f"script-src {wanted}", policy)
+
     def test_test_hooks_and_extra_origins_are_appended(self):
         policy = policy_file()
         response = LiveServer(

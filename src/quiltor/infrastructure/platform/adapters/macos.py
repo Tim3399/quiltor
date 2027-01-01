@@ -3,18 +3,22 @@
 from __future__ import annotations
 
 import functools
+import logging
 import os
 import platform
 import subprocess
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
+from typing import Any
 
 from quiltor.infrastructure.platform.adapters.linux import ps_start, run_ps
 from quiltor.infrastructure.platform.adapters.no_follow import DescriptorFolders
 from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, PosixRanges
 from quiltor.infrastructure.platform.constants import APP_NAME
 from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
+
+_LOG = logging.getLogger(__name__)
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = False
 WEB_VIEW_CAN_BE_MISSING = False
@@ -69,6 +73,52 @@ def executable_name(stem: str) -> str:
 def ask_author(title: str, texts: Mapping[str, str]) -> bool:
     """Only Windows asks before there is a window."""
     return False
+
+
+def take_page_messages(window: Any, take: Callable[[Any], None]) -> None:
+    """Hand every message of the page to `take`, which must not raise, instead of to pywebview.
+
+    pywebview's own handler has no `try`, and an error in it, called by WebKit, ends the process.
+    WebKit lets the handler of a name be replaced; pywebview sets its own while it builds the
+    window, on the main thread, and then waits for `before_show` before it loads a page. Where
+    that fails, the window opens all the same and the log says so: pywebview's own line goes to
+    a stderr the installed app does not have.
+    """
+
+    def replace() -> None:
+        from webview.platforms.cocoa import (  # pyright: ignore[reportMissingImports] -- desktop extra
+            BrowserView,
+        )
+
+        handler = _page_messages().alloc().init()
+        handler.take = take
+        view = BrowserView.instances[window.uid].webview
+        controller = view.configuration().userContentController()
+        controller.removeScriptMessageHandlerForName_("jsBridge")
+        controller.addScriptMessageHandler_name_(handler, "jsBridge")  # and keeps it
+
+    def replace_or_say_so() -> None:
+        try:
+            replace()
+        except Exception as error:  # noqa: BLE001 - whatever a changed pywebview or WebKit raises
+            _LOG.error(
+                "The handler of the page's messages could not be replaced (%s).",
+                type(error).__name__,
+            )
+
+    window.events.before_show += replace_or_say_so
+
+
+@functools.lru_cache(maxsize=1)
+def _page_messages() -> Any:
+    """Once: a second class of the same name in one process is an error."""
+    from Foundation import NSObject  # pyright: ignore[reportMissingImports] -- pyobjc
+
+    class QuiltorPageMessages(NSObject):  # pyright: ignore[reportUntypedBaseClass]
+        def userContentController_didReceiveScriptMessage_(self, _controller, message) -> None:
+            self.take(message.body())
+
+    return QuiltorPageMessages
 
 
 def strip_quarantine(path: Path) -> None:

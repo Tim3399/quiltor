@@ -40,13 +40,17 @@ function StoryboardNodeBody({ children }: { children: ReactNode }) {
     // than its content: a note's format bar hangs out over the card's edge, and there is
     // nothing to scroll above it -- a `nowheel` on the body would have swallowed the
     // canvas zoom there.
-    for (const element of body.querySelectorAll<HTMLElement>(".nowheel")) {
+    // Only what was marked here: the written note holds the wheel by its own class.
+    for (const element of body.querySelectorAll<HTMLElement>("[data-scrolls]")) {
       element.classList.remove("nowheel");
+      delete element.dataset.scrolls;
     }
     for (const element of body.querySelectorAll<HTMLElement>("*")) {
       if (!overflows(element)) continue;
       const overflowY = getComputedStyle(element).overflowY;
-      if (overflowY === "auto" || overflowY === "scroll") element.classList.add("nowheel");
+      if (overflowY !== "auto" && overflowY !== "scroll") continue;
+      element.classList.add("nowheel");
+      element.dataset.scrolls = "";
     }
     setScrollable(overflows(body));
   }, []);
@@ -227,12 +231,41 @@ function useOverflowing() {
   return { ref, overflowing };
 }
 
+/**
+ * Scrolls the written note under a finger. The canvas takes the browser's own touch scrolling
+ * (`touch-action: none`), and its gestures stop the event before React hears of it.
+ */
+function useTouchScroll(written: HTMLElement | null) {
+  useEffect(() => {
+    if (!written) return undefined;
+    let finger = 0;
+    const start = (event: TouchEvent) => {
+      finger = event.touches[0].clientY;
+    };
+    const move = (event: TouchEvent) => {
+      const scroller = written.querySelector<HTMLElement>(".cm-scroller");
+      if (!scroller || event.touches.length !== 1) return;
+      const zoom = scroller.getBoundingClientRect().height / scroller.offsetHeight || 1;
+      scroller.scrollTop += (finger - event.touches[0].clientY) / zoom;
+      finger = event.touches[0].clientY;
+    };
+    written.addEventListener("touchstart", start, { passive: true });
+    written.addEventListener("touchmove", move, { passive: true });
+    return () => {
+      written.removeEventListener("touchstart", start);
+      written.removeEventListener("touchmove", move);
+    };
+  }, [written]);
+}
+
 function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   const { t } = useI18n();
   const { item } = data;
   const isNoteCard = item.kind === "note";
   const { ref: noteRef, overflowing } = useOverflowing();
-  const [writing, setWriting] = useState(false);
+  // The note's wrapper while it is written in.
+  const [written, setWritten] = useState<HTMLElement | null>(null);
+  useTouchScroll(written);
   // A reference or storyboard card is called what its title line says (T-662).
   const name =
     item.kind === "reference" || item.kind === "storyboard"
@@ -275,10 +308,10 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
     <div
       ref={isNoteCard ? undefined : noteRef}
       // While the note is written in, the wheel scrolls its text and not the board.
-      className={writing ? `${className} nowheel` : className}
-      onFocus={() => setWriting(true)}
+      className={written ? `${className} nowheel` : className}
+      onFocus={(event) => setWritten(event.currentTarget)}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setWriting(false);
+        if (!event.currentTarget.contains(event.relatedTarget)) setWritten(null);
       }}
       data-title-heading-lines={hiddenLines || undefined}
       data-overflowing={(!isNoteCard && overflowing) || undefined}

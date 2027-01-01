@@ -143,11 +143,11 @@ export function parseScaleInput(text: string, locale: string): number | undefine
 
 export function formatDistance(
   distance: number,
-  t: (key: MessageKey) => string,
+  t: (key: MessageKey, params?: Record<string, string | number>) => string,
   scale: { unitsPer100px: number; unitLabel: string } | undefined,
   locale: string,
 ): string {
-  if (!scale) return t("unitsNoScale").replace("{n}", String(Math.round(distance)));
+  if (!scale) return t("unitsNoScale", { n: Math.round(distance) });
   const units = (distance / 100) * scale.unitsPer100px;
   return `${formatPlaceNumber(units, locale, { fraction: 2 })} ${scale.unitLabel}`;
 }

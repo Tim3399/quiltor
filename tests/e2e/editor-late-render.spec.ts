@@ -132,3 +132,19 @@ test("a chapter note keeps every character typed through late renders", async ({
   await expect(note).toHaveText(text);
   await expect.poll(async () => (await stored(page, world.id)).note).toBe(text);
 });
+
+test("an undo that overtakes the late render of a note stays done", async ({ page }) => {
+  await delayRenders(page, 250);
+  const { world } = await openChapter(page, "Späte Notiz zurück");
+  const note = page.locator(".note-editor .cm-content").first();
+  await note.click();
+  await page.keyboard.insertText("Wer");
+  await page.waitForTimeout(1500);
+  await page.keyboard.insertText(" war es?");
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(note).toHaveText("Wer");
+  // Longer than the editor waits before it reports a text that did not arrive.
+  await page.waitForTimeout(1500);
+  await expect(note).toHaveText("Wer");
+  await expect.poll(async () => (await stored(page, world.id)).note).toBe("Wer");
+});

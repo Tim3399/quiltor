@@ -361,7 +361,7 @@ spend limits at the provider bound the overspend. Where you can, keep the curren
 | `QUILTOR_MIN_FREE_BYTES`                 | Free disk below which nothing new is taken, no map or kept version either (saving goes on); default 512 MiB (from 3.27)      |
 | `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT`    | Storage of all worlds of one account in bytes; default 2 GiB                                                                 |
 | `QUILTOR_MAX_PERIODIC_BYTES_PER_ACCOUNT` | Allowance of one account's automatic versions, beside the limit above, in bytes; default a quarter of it; `0` turns them off |
-| `QUILTOR_GRAMMAR_MAX_CONCURRENT`         | Grammar checks per account at once; default `2`                                                                              |
+| `QUILTOR_GRAMMAR_MAX_CONCURRENT`         | Grammar checks per account at once; default `2`. A style run counts as one check and sends two requests at once              |
 | `QUILTOR_GRAMMAR_MAX_PER_MINUTE`         | Grammar checks per account and minute; default `30`                                                                          |
 | `QUILTOR_MAX_HANDLER_THREADS`            | Request threads of the web server; default `128`                                                                             |
 | `QUILTOR_ASSISTANT_CLIENT_JOBS`          | Assistant jobs with the in-browser AI at once; default `8`, at most `16` makes sense                                         |
@@ -379,7 +379,9 @@ spend limits at the provider bound the overspend. Where you can, keep the curren
   `QUILTOR_TRUSTED_PROXIES` set; without it one client can take all 8. Of large request bodies
   (over 256 KiB), the bytes that have arrived may take 80 MiB per account and 128 MiB in all, and
   the JSON bodies of one account that are in work at once no more than 16 MiB. What goes beyond
-  that gets `503` with `Retry-After`, and the connection is closed.
+  that gets `503` with `Retry-After`, and the connection is closed. Comparisons of versions that
+  are made and not yet read may take 40 MiB per account and 80 MiB in all; a further one gets
+  `503`.
 - **What belongs to the proxy in front:** one client without an account can hold the whole share
   for requests without one and so take the page away from other readers who are not signed in.
   Limits per client address on connections and requests belong in the proxy.
@@ -407,11 +409,11 @@ as worlds once they become the account's own.
 Every page carries a Content Security Policy and `X-Frame-Options: DENY`. `QUILTOR_CSP`
 picks the mode:
 
-| Deployment                                | Default       | Way out                                                |
-| ----------------------------------------- | ------------- | ------------------------------------------------------ |
-| Hosted (with Keycloak)                    | `enforce`     | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
-| Web without Keycloak (local, self-hosted) | `enforce`     | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
-| Desktop app                               | `report-only` | –                                                      |
+| Deployment                                | Default   | Way out                                                |
+| ----------------------------------------- | --------- | ------------------------------------------------------ |
+| Hosted (with Keycloak)                    | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
+| Web without Keycloak (local, self-hosted) | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
+| Desktop app (from 3.27)                   | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
 
 - `enforce` blocks what the policy does not allow. `report-only` only reports it in the
   browser console: a way out while you report a problem, not a setting to keep. `off` sends
@@ -421,6 +423,11 @@ picks the mode:
 - **Hugging Face changes its download hosts from time to time.** When the in-browser
   assistant stops loading its model and the console shows a CSP error, add the blocked
   origin from the console to `QUILTOR_CSP_CONNECT_EXTRA`.
+- **The desktop app's window has no console**, so it cannot show a blocked address. If the policy
+  blocks something there, start the app with `QUILTOR_CSP=report-only` until a new version solves
+  the problem. On macOS, `open -a Quiltor --env QUILTOR_CSP=report-only` in the Terminal does it
+  for one start. On Windows, add the variable to the environment variables of your account,
+  restart Quiltor, and delete the variable again after the update.
 - Whatever the mode, Quiltor cannot be embedded in another site's page.
 
 Start:

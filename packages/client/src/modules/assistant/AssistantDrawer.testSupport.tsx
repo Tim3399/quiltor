@@ -86,8 +86,9 @@ export function setup(
   const onApply = vi.fn(
     (
       proposals: Parameters<typeof applyAssistantProposalsWithResult>[1],
+      shown: Parameters<typeof applyAssistantProposalsWithResult>[3],
     ): AssistantProposalApplyResult =>
-      applyAssistantProposalsWithResult(FIGURES, proposals, (key) => key),
+      applyAssistantProposalsWithResult(FIGURES, proposals, (key) => key, shown),
   );
   const onNavigate = vi.fn();
   const onClose = vi.fn();

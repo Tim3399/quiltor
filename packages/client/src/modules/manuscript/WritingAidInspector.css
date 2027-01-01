@@ -298,6 +298,11 @@
   text-decoration-color: var(--style-underline);
   text-decoration-thickness: 2px;
 }
+/* A find inside another one, such as a repeated word in a long sentence: both lines fall on each
+   other, so the inner one is told apart by its ground. */
+.writing-issue .writing-issue {
+  background-color: color-mix(in srgb, var(--style-underline) 24%, transparent);
+}
 .helper-section-heading {
   display: flex;
   align-items: baseline;

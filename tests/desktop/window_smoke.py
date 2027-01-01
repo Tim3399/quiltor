@@ -11,7 +11,8 @@ to get a thread that drives the page, and nothing else.
      (T-476: on every platform, macOS included, where the store outlives the window but the port
      does not)
   E  a book of two chapters in A5 comes out as a PDF of several pages, one for each sheet, and
-     95 s later -- longer than a render session lives -- the page still saves
+     95 s later -- longer than a render session lives -- the page still saves. Then the same book
+     on the other papers the app offers, one 32 bits are too few for, and one on its side
 
   F  after the window lost its session (the cookie is gone and the process no longer knows it),
      the page asks the native bridge for a fresh open code, spends it on its own origin, and the
@@ -32,6 +33,10 @@ to get a thread that drives the page, and nothing else.
      what is typed then comes out as a file through "Entwurf retten", the app's own button signs in
      again and the text is saved. The host wrote the file. This step asks the shipped `dist/`: with
      one older than the client's sources it is red.
+
+  P  every start runs under the enforced content policy, and nothing is refused in it; the second
+     and a seventh start, without the browser AI, try what it allows and what not
+     (`window_policy.py`).
 
 A window that never loads is a failure too: nothing was measured.
 
@@ -61,11 +66,14 @@ import webbrowser
 import zlib
 from collections.abc import Callable
 from contextlib import suppress
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "src"))
+sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
+import window_policy  # noqa: E402 -- beside this file
+
 from quiltor.infrastructure.pdf.read_page import read_page  # noqa: E402 -- the checkout's own
 from quiltor.infrastructure.platform import system  # noqa: E402
 
@@ -76,6 +84,17 @@ VALUE = "kept"
 LOAD_SECONDS = 90
 START_SECONDS = 180
 PDF_SECONDS = 130
+#: The papers the book offers by name, one that 32 bits make too small, and one that lies on its
+#: side; in millimetres.
+PAPERS = (
+    ("6x9", 152.4, 228.6),
+    ("a5", 148, 210),
+    ("5.5x8.5", 139.7, 215.9),
+    ("custom", 180, 255),
+    ("custom", 210, 148),
+)
+#: What printing them adds to the start with the export.
+PAPERS_SECONDS = 300
 #: What the port adds to the start that loses its session: two loads and a save of 100 MB.
 PORT_SECONDS = 240
 #: The page gives a save of 100 MB 20 s until it is accepted (`desktopPort.ts`); this leaves room.
@@ -91,13 +110,27 @@ class NotMeasured(Exception):
 # ------------------------------------------------------------------ the window process
 
 
-def pdf_pages(data: bytes) -> int:
-    """How many page objects a PDF has, in the open or in a compressed stream."""
+def pdf_parts(data: bytes) -> list[bytes]:
+    """A PDF's objects, in the open or in a compressed stream."""
     parts = [data]
     for stream in re.finditer(rb"stream\r?\n(.*?)endstream", data, re.DOTALL):
         with suppress(zlib.error):
             parts.append(zlib.decompressobj().decompress(stream[1]))
-    return sum(len(re.findall(rb"/Type\s*/Page(?![a-zA-Z])", part)) for part in parts)
+    return parts
+
+
+def pdf_pages(data: bytes) -> int:
+    """How many page objects a PDF has."""
+    pattern = rb"/Type\s*/Page(?![a-zA-Z])"
+    return sum(len(re.findall(pattern, part)) for part in pdf_parts(data))
+
+
+def pdf_boxes(data: bytes) -> list[str]:
+    """The sizes of the pages a PDF names, in points."""
+    pattern = rb"/MediaBox\s*\[\s*([^\]]*?)\s*\]"
+    return sorted(
+        {m.decode("latin1") for part in pdf_parts(data) for m in re.findall(pattern, part)}
+    )
 
 
 class Page:
@@ -152,8 +185,9 @@ class Page:
         }
         text = answer.pop("text", None)
         file = answer.pop("file", None)
-        pages = pdf_pages(base64.b64decode(file)) if file else 0
-        return {**answer, "pages": pages, "json": json.loads(text) if text else None}
+        data = base64.b64decode(file) if file else b""
+        measured = {"pages": pdf_pages(data), "boxes": pdf_boxes(data)}
+        return {**answer, **measured, "json": json.loads(text) if text else None}
 
     def status(self, method: str, url: str, body: object = None) -> object:
         answer = self.call(method, url, body)
@@ -403,7 +437,8 @@ def client(page: Page, result: dict[str, Any], world: str) -> None:
 
 
 def malformed(page: Page, result: dict[str, Any]) -> None:
-    """Messages pywebview fails on before the port sees them. On macOS its handler has no `try`."""
+    """Messages pywebview fails on before the port sees them. On macOS its own handler would end
+    the app; ours takes its place (`bridge/messages.py`)."""
     page.listen()
     result["afterMalformed"] = "the app ended"
     keep(result)
@@ -557,6 +592,40 @@ def export(page: Page, result: dict[str, Any], watch_seconds: float) -> None:
     time.sleep(watch_seconds)
     result["saveAfter"] = save().get("status")
     result["whoamiAfter"] = page.status("GET", "/api/whoami")
+    keep(result)
+
+    def printed(name: str, width: float, height: float) -> dict:
+        size = {"pageFormat": name, "pageWidthMm": width, "pageHeightMm": height}
+        payload["bookLayout"] = {**layout, **size}
+        if (saved := save()).get("status") != 200:
+            raise NotMeasured(f"saving the paper {width} x {height} failed: {saved}")
+        for old in ("sheets", "appkit"):
+            RUNNING.pop(old, None)
+        return page.call("POST", "/api/book.pdf", {"worldId": world}, PDF_SECONDS)
+
+    stage("papers", result, partial(print_the_papers, printed, result))
+
+
+def print_the_papers(printed: Callable[[str, float, float], dict], result: dict[str, Any]) -> None:
+    """The book on every paper. On macOS a second time with the paper told as it is, not judged:
+    it shows what WebKit and AppKit make of it."""
+    rows = result["papers"] = []
+    for exact in (False, True) if system.os_name() == "macos" else (False,):
+        RUNNING["exact"] = exact
+        for name, width, height in PAPERS:
+            answer = printed(name, width, height)
+            rows.append(
+                {
+                    "paper": [width, height],
+                    "told": "as it is" if exact else "by the rule",
+                    "status": answer.get("status") or answer.get("error"),
+                    "sheets": RUNNING.get("sheets"),
+                    "pages": answer.get("pages"),
+                    "boxes": answer.get("boxes"),
+                    "appkit": RUNNING.get("appkit"),
+                }
+            )
+            keep(result)
 
 
 def drive(window: Any, step: str, report: Path, watch_seconds: float) -> None:
@@ -570,12 +639,15 @@ def drive(window: Any, step: str, report: Path, watch_seconds: float) -> None:
             export(page, result, watch_seconds)
         if step == "reopen":
             reopen(page, result)
+        if step in ("policy", "no-ai"):
+            window_policy.probe(page, step, result, RUNNING["reports"])
         result["finished"] = True
     except NotMeasured as error:
         result["notMeasured"] = str(error)
     except Exception:
         result["notMeasured"] = traceback.format_exc()
     finally:
+        result["policies"] = sorted(RUNNING.get("policies", ()))
         report.write_text(json.dumps(result), encoding="utf-8")
         # A window that does not close must not hold the run up.
         watchdog = threading.Timer(30, lambda: os._exit(0))
@@ -605,6 +677,32 @@ def count_the_sheets() -> None:
     for module in (hidden_window, wkwebview):
         setattr(module, "RENDER_STATE_JS", script)  # noqa: B010 -- a stand-in
         setattr(module, "render_state", render_state)  # noqa: B010 -- a stand-in
+
+
+def watch_the_paper() -> None:
+    """Note on macOS what AppKit makes of the paper the print is told, or tell it the paper as it
+    is. In this process only."""
+    from quiltor.infrastructure.pdf import wkwebview
+
+    by_the_rule = wkwebview.webkit_paper_points
+
+    def points(paper_mm: tuple[float, float]) -> tuple[float, float]:
+        import AppKit  # pyright: ignore[reportMissingImports] -- pyobjc
+
+        told = by_the_rule(paper_mm)
+        if RUNNING.get("exact"):
+            told = (paper_mm[0] * 72 / 25.4, paper_mm[1] * 72 / 25.4)
+        info = AppKit.NSPrintInfo.sharedPrintInfo().copy()
+        info.setPaperSize_(AppKit.NSMakeSize(*told))
+        size, bounds = info.paperSize(), info.imageablePageBounds().size
+        RUNNING["appkit"] = {
+            "told": told,
+            "paper": [size.width, size.height],
+            "imageable": [bounds.width, bounds.height],
+        }
+        return told
+
+    setattr(wkwebview, "webkit_paper_points", points)  # noqa: B010 -- a stand-in
 
 
 def count_what_the_bridge_does(app: Any, folder: Path) -> None:
@@ -656,6 +754,7 @@ def window_main(step: str, report: Path, watch_seconds: float) -> None:
 
     from quiltor.hosts.desktop import app
 
+    window_policy.install(os.environ["SMOKE_REPORTS"], RUNNING)
     if step == "reopen":
         make_url = app.owner_url
 
@@ -668,7 +767,17 @@ def window_main(step: str, report: Path, watch_seconds: float) -> None:
 
     if step == "export":
         count_the_sheets()
+        watch_the_paper()
 
+    def ask_author(title: str, _texts: Any) -> bool:
+        # The app's own start, but nobody is here to answer: a message would hold it for minutes.
+        report.write_text(
+            json.dumps({"notMeasured": f"{title} says that the web view is missing"}),
+            encoding="utf-8",
+        )
+        return False
+
+    system.ask_author = ask_author
     start = webview.start
 
     def watched(*args: Any, **kwargs: Any) -> None:
@@ -692,9 +801,14 @@ def kill_tree(process: subprocess.Popen[bytes]) -> None:
     process.wait(20)
 
 
-def start_once(home: Path, name: str, step: str, watch_seconds: float) -> dict[str, Any]:
+def start_once(
+    home: Path, name: str, step: str, watch_seconds: float, reports: window_policy.Reports
+) -> dict[str, Any]:
     report = home.parent / f"{name}.json"
     environment = os.environ | {"QUILTOR_HOME": str(home), "PYTHONUTF8": "1"}
+    environment["SMOKE_REPORTS"] = reports.url
+    environment.pop("QUILTOR_CSP", None)  # the policy as it ships
+    environment["QUILTOR_ASSISTANT_CLIENT_AI"] = "0" if step == "no-ai" else "1"
     environment.pop("QUILTOR_DATA_DIR", None)
     environment.pop("QUILTOR_MODELS_DIR", None)
     command = [sys.executable, str(Path(__file__).resolve()), "--window", step]
@@ -702,7 +816,7 @@ def start_once(home: Path, name: str, step: str, watch_seconds: float) -> dict[s
     if os.environ.get("SMOKE_DIAGNOSE") == "1":
         diagnose(name)
     process = subprocess.Popen(command, env=environment, stdin=subprocess.DEVNULL)
-    more = {"export": PDF_SECONDS + watch_seconds, "reopen": PORT_SECONDS}
+    more = {"export": PDF_SECONDS + watch_seconds + PAPERS_SECONDS, "reopen": PORT_SECONDS}
     limit = START_SECONDS + more.get(step, 0)
     try:
         process.wait(limit)
@@ -712,8 +826,9 @@ def start_once(home: Path, name: str, step: str, watch_seconds: float) -> dict[s
     with suppress(OSError, ValueError):
         result = json.loads(report.read_text(encoding="utf-8"))
     result["closed"] = report.with_suffix(".closed").exists()
-    print(f"{name}: {json.dumps(result)}", flush=True)
     time.sleep(3)  # the web view's own processes end a moment later
+    result |= reports.take()
+    print(f"{name}: {json.dumps(result)}", flush=True)
     return result
 
 
@@ -814,6 +929,22 @@ def check_port(failures: list[str], result: dict[str, Any]) -> None:
     holds("afterMalformed", "alive", "messages pywebview cannot read leave the window alive")
 
 
+def check_papers(failures: list[str], result: dict[str, Any]) -> None:
+    rows = result.get("papers") or []
+    for row in rows:
+        print("paper " + json.dumps(row), flush=True)
+    judged = {tuple(row["paper"]): row for row in rows if row["told"] == "by the rule"}
+    for _, width, height in PAPERS:
+        row = judged.get((width, height), {})
+        pages, sheets = row.get("pages"), row.get("sheets")
+        check(
+            failures,
+            row.get("status") == 200 and bool(pages) and pages == sheets,
+            f"E: on {width} x {height} mm one page for each sheet"
+            f" ({row.get('status')}, {pages} pages for {sheets} sheets)",
+        )
+
+
 def run(watch_seconds: float) -> int:
     failures: list[str] = []
     usual = f"http://127.0.0.1:{USUAL_PORT}"
@@ -822,28 +953,36 @@ def run(watch_seconds: float) -> int:
     folder = Path(tempfile.mkdtemp(prefix="quiltor-smoke-"))
     home = folder / "home"
     try:
-        first = start_once(home, "1-store", "store", watch_seconds)
-        second = start_once(home, "2-read", "read", watch_seconds)
-        with taken_port():
-            other = start_once(home, "3-other-port", "read", watch_seconds)
-        third = start_once(home, "4-read-again", "read", watch_seconds)
-        exported = start_once(home, "5-export", "export", watch_seconds)
-        reopened = start_once(home, "6-reopen", "reopen", watch_seconds)
+        with window_policy.Reports() as reports:
+
+            def start(name: str, step: str) -> dict[str, Any]:
+                return start_once(home, name, step, watch_seconds, reports)
+
+            first = start("1-store", "store")
+            second = start("2-read", "policy")
+            with taken_port():
+                other = start("3-other-port", "read")
+            third = start("4-read-again", "read")
+            exported = start("5-export", "export")
+            reopened = start("6-reopen", "reopen")
+            without_ai = start("7-no-ai", "no-ai")
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
-    for name, result in (
-        ("first start", first),
-        ("second start", second),
-        ("start on another port", other),
-        ("start after that", third),
-        ("start with the export", exported),
-        ("start that loses its session", reopened),
+    for name, step, result in (
+        ("first start", "store", first),
+        ("second start", "policy", second),
+        ("start on another port", "read", other),
+        ("start after that", "read", third),
+        ("start with the export", "export", exported),
+        ("start that loses its session", "reopen", reopened),
+        ("start without the browser AI", "no-ai", without_ai),
     ):
         reason = result.get("notMeasured")
         check(failures, not reason, f"{name}: measured{f' -- {reason}' if reason else ''}")
         check(failures, result.get("whoami") == 200, f"{name}: signed in")
         check(failures, result["closed"], f"{name}: the window closed and the app ended")
+        window_policy.judge(step, name, result, partial(check, failures))
     check(failures, first.get("stored") == VALUE, "A: the page could store something")
     check(failures, second.get("origin") == first.get("origin") == usual, "A: both on 8843")
     check(failures, second.get("value") == VALUE, "A: it is there after closing and starting")
@@ -899,6 +1038,7 @@ def run(watch_seconds: float) -> int:
         bool(exported.get("pdfPages")) and exported["pdfPages"] == exported.get("pdfSheets"),
         f"E: with one page for each sheet ({summary})",
     )
+    check_papers(failures, exported)
     return 1 if failures else 0
 
 
@@ -906,7 +1046,9 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--watch-seconds", type=float, default=95)
     parser.add_argument(
-        "--window", choices=["store", "read", "export", "reopen"], help=argparse.SUPPRESS
+        "--window",
+        choices=["store", "read", "policy", "export", "reopen", "no-ai"],
+        help=argparse.SUPPRESS,
     )
     parser.add_argument("--report", type=Path, help=argparse.SUPPRESS)
     arguments = parser.parse_args()
