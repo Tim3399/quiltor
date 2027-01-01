@@ -2,12 +2,16 @@ import { ArrowLeftRight, ChevronDown, ChevronRight, Skull, Undo2, X } from "luci
 import { type ReactNode, useMemo, useState } from "react";
 import {
   Button,
+  DetailPanel,
+  DetailPanelBody,
+  DetailPanelFooter,
+  DetailPanelTabs,
   IconButton,
   SegmentedControl,
   Select,
-  Sheet,
+  TabPanel,
   TextField,
-  useCompactLayout,
+  useDetailCompact,
 } from "../../../design";
 import type { Translate } from "../../../i18n";
 import { patchPresence } from "../figures/presence";
@@ -22,17 +26,36 @@ import "./StateChangePanels.css";
 
 type BoardMode = "changes" | "state";
 
+/** What the moment's detail panel is made of; the workspace owns it and the open state. */
+export interface MomentPanelProps {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** The moment's name, in the panel's header. */
+  title: string;
+  /** The "…" of the header. */
+  menu: ReactNode;
+  /** The moment's form. */
+  form: ReactNode;
+  /** A refused change, while the panel covers the slim line. */
+  notice: ReactNode;
+  /** The delete button. */
+  footer: ReactNode;
+}
+
 export function MomentStateWorkspace({
   state,
   onChange,
   moment,
-  editor,
+  slim,
+  panel,
   t,
 }: {
   state: FigureState;
   onChange: (value: FigureState) => void;
   moment: TimelineMoment;
-  editor: ReactNode;
+  /** The slim line above the state changes. */
+  slim: ReactNode;
+  panel: MomentPanelProps;
   t: Translate;
 }) {
   const timeline = state.timeline || [];
@@ -40,7 +63,8 @@ export function MomentStateWorkspace({
   const [mode, setMode] = useState<BoardMode>("changes");
   const [openSections, setOpenSections] = useState(() => new Set(["relationships"]));
   const [selectedLifeId, setSelectedLifeId] = useState<string | null>(null);
-  const compact = useCompactLayout();
+  const compact = useDetailCompact();
+  const [panelTab, setPanelTab] = useState<"moment" | "relationship">("moment");
   // Changing the active moment closes its relationship inspector. Adjusted during render, so
   // the old moment's inspector is never painted next to the new moment.
   const [inspectedMomentId, setInspectedMomentId] = useState(moment.id);
@@ -82,11 +106,17 @@ export function MomentStateWorkspace({
           : item,
       ),
     });
+  // A relationship opens the moment's panel on its own tab.
+  const openRelationship = (edgeId: string) => {
+    setSelectedEdgeId(edgeId);
+    setPanelTab("relationship");
+    panel.onOpenChange(true);
+  };
   const addRelationshipChange = (edgeId: string) => {
     const edge = state.edges.find((item) => item.id === edgeId);
     if (!edge) return;
     patchEdge(edge, {});
-    setSelectedEdgeId(edge.id);
+    openRelationship(edge.id);
   };
   const markDeath = (nodeId: string) => {
     onChange({
@@ -124,185 +154,205 @@ export function MomentStateWorkspace({
     />
   );
 
+  const activeTab = selectedEdge ? panelTab : "moment";
   return (
-    <>
-      <div className={`state-change-layout ${selectedEdge ? "has-inspector" : ""}`}>
-        <main className="state-change-main">
-          {editor}
-          <ManagerSection
-            id="relationships"
-            title={t("relationships")}
-            count={edgeChanges.length}
-            description={
-              mode === "changes" ? t("timelineRelationsChanged") : t("timelineRelationsState")
-            }
-            open={openSections.has("relationships")}
-            onToggle={() => toggleSection("relationships")}
-          >
-            <div className="state-change-mode-row">
-              <span>{t("timelineRelationshipView")}</span>
-              <SegmentedControl<BoardMode>
-                className="state-change-mode"
-                label={t("timelineView")}
-                value={mode}
-                options={[
-                  { value: "changes", label: t("timelineOnlyChanges") },
-                  { value: "state", label: t("timelineWholeState") },
-                ]}
-                onChange={setMode}
-                size="compact"
-              />
-            </div>
-            <div className="relationship-add">
-              <Select
-                className="relationship-add-select"
-                label={t("timelineChangeRelation")}
-                labelHidden
-                defaultValue=""
-                onChange={(event) => {
-                  if (event.target.value) addRelationshipChange(event.target.value);
-                  event.target.value = "";
-                }}
-              >
-                <option value="">{t("timelineChangeRelation")}</option>
-                {state.edges
-                  .filter((edge) => !edgeChanges.includes(edge))
-                  .map((edge) => (
-                    <option value={edge.id} key={edge.id}>
-                      {relationshipName(edge, state.nodes, timeline, moment.id, t)}
-                    </option>
-                  ))}
-              </Select>
-            </div>
-            <div className="relationship-change-list">
-              {visibleEdges.map((edge) => (
-                <RelationshipCard
-                  key={edge.id}
-                  edge={edge}
-                  nodes={state.nodes}
-                  timeline={timeline}
-                  momentId={moment.id}
-                  explicit={edgeChanges.includes(edge)}
-                  selected={edge.id === selectedEdgeId}
-                  onSelect={() => setSelectedEdgeId(edge.id)}
-                  t={t}
-                />
-              ))}
-              {!visibleEdges.length && (
-                <p className="timeline-section-empty">{t("timelineNoRelationChanges")}</p>
-              )}
-            </div>
-          </ManagerSection>
-
-          <ManagerSection
-            id="presence"
-            title={t("timelinePresence")}
-            count={presenceChanges.length}
-            description={t("timelinePresenceHelp")}
-            open={openSections.has("presence")}
-            onToggle={() => toggleSection("presence")}
-          >
-            <PresenceBoard
-              nodes={lifeNodes}
-              places={places}
-              presence={presence}
-              timeline={timeline}
-              momentId={moment.id}
-              onPatch={(nodeId, placeId) =>
-                onChange({
-                  ...state,
-                  presence: patchPresence(presence, nodeId, moment.id, placeId || null),
-                })
-              }
+    <div className={`state-change-layout ${panel.open && !compact ? "has-panel" : ""}`}>
+      <main className="state-change-main">
+        {slim}
+        <ManagerSection
+          id="relationships"
+          title={t("relationships")}
+          count={edgeChanges.length}
+          description={
+            mode === "changes" ? t("timelineRelationsChanged") : t("timelineRelationsState")
+          }
+          open={openSections.has("relationships")}
+          onToggle={() => toggleSection("relationships")}
+        >
+          <div className="state-change-mode-row">
+            <span>{t("timelineRelationshipView")}</span>
+            <SegmentedControl<BoardMode>
+              className="state-change-mode"
+              label={t("timelineView")}
+              value={mode}
+              options={[
+                { value: "changes", label: t("timelineOnlyChanges") },
+                { value: "state", label: t("timelineWholeState") },
+              ]}
+              onChange={setMode}
+              size="compact"
             />
-          </ManagerSection>
+          </div>
+          <div className="relationship-add">
+            <Select
+              className="relationship-add-select"
+              label={t("timelineChangeRelation")}
+              labelHidden
+              defaultValue=""
+              onChange={(event) => {
+                if (event.target.value) addRelationshipChange(event.target.value);
+                event.target.value = "";
+              }}
+            >
+              <option value="">{t("timelineChangeRelation")}</option>
+              {state.edges
+                .filter((edge) => !edgeChanges.includes(edge))
+                .map((edge) => (
+                  <option value={edge.id} key={edge.id}>
+                    {relationshipName(edge, state.nodes, timeline, moment.id, t)}
+                  </option>
+                ))}
+            </Select>
+          </div>
+          <div className="relationship-change-list">
+            {visibleEdges.map((edge) => (
+              <RelationshipCard
+                key={edge.id}
+                edge={edge}
+                nodes={state.nodes}
+                timeline={timeline}
+                momentId={moment.id}
+                explicit={edgeChanges.includes(edge)}
+                selected={edge.id === selectedEdgeId}
+                onSelect={() => openRelationship(edge.id)}
+                t={t}
+              />
+            ))}
+            {!visibleEdges.length && (
+              <p className="timeline-section-empty">{t("timelineNoRelationChanges")}</p>
+            )}
+          </div>
+        </ManagerSection>
 
-          <ManagerSection
-            id="life"
-            title={t("timelineLife")}
-            count={lifeChanges.length}
-            description={t("timelineLifeHelp")}
-            open={openSections.has("life")}
-            onToggle={() => toggleSection("life")}
-          >
-            <div className="life-event-board">
-              <div className="life-event-roster">
-                {lifeNodes.map((node) => (
+        <ManagerSection
+          id="presence"
+          title={t("timelinePresence")}
+          count={presenceChanges.length}
+          description={t("timelinePresenceHelp")}
+          open={openSections.has("presence")}
+          onToggle={() => toggleSection("presence")}
+        >
+          <PresenceBoard
+            nodes={lifeNodes}
+            places={places}
+            presence={presence}
+            timeline={timeline}
+            momentId={moment.id}
+            onPatch={(nodeId, placeId) =>
+              onChange({
+                ...state,
+                presence: patchPresence(presence, nodeId, moment.id, placeId || null),
+              })
+            }
+          />
+        </ManagerSection>
+
+        <ManagerSection
+          id="life"
+          title={t("timelineLife")}
+          count={lifeChanges.length}
+          description={t("timelineLifeHelp")}
+          open={openSections.has("life")}
+          onToggle={() => toggleSection("life")}
+        >
+          <div className="life-event-board">
+            <div className="life-event-roster">
+              {lifeNodes.map((node) => (
+                <Button
+                  key={node.id}
+                  draggable
+                  className={`life-event-person ${selectedLifeId === node.id ? "selected" : ""}`}
+                  aria-pressed={selectedLifeId === node.id}
+                  onDragStart={(event) =>
+                    event.dataTransfer.setData("application/x-quiltor-life", node.id)
+                  }
+                  onClick={() => setSelectedLifeId((value) => (value === node.id ? null : node.id))}
+                >
+                  <span className="life-event-person-copy">
+                    <strong>{node.name}</strong>
+                    <small>{node.type === "tier" ? t("animal") : t("figure")}</small>
+                  </span>
+                </Button>
+              ))}
+            </div>
+            <Button
+              className="death-dropzone"
+              appearance="secondary"
+              tone="danger"
+              icon={<Skull />}
+              onDragOver={(event) => event.preventDefault()}
+              onDrop={(event) => {
+                event.preventDefault();
+                const id = event.dataTransfer.getData("application/x-quiltor-life");
+                if (id) markDeath(id);
+              }}
+              onClick={() => selectedLifeId && markDeath(selectedLifeId)}
+            >
+              <span className="death-dropzone-copy">
+                <strong>{t("timelineDeathHere")}</strong>
+                <small>
+                  {selectedLifeId ? t("timelineDeathSelected") : t("timelineDeathHelp")}
+                </small>
+              </span>
+            </Button>
+            {!!lifeChanges.length && (
+              <div className="life-change-list">
+                {lifeChanges.map((node) => (
                   <Button
                     key={node.id}
-                    draggable
-                    className={`life-event-person ${selectedLifeId === node.id ? "selected" : ""}`}
-                    aria-pressed={selectedLifeId === node.id}
-                    onDragStart={(event) =>
-                      event.dataTransfer.setData("application/x-quiltor-life", node.id)
-                    }
-                    onClick={() =>
-                      setSelectedLifeId((value) => (value === node.id ? null : node.id))
-                    }
+                    className="life-change-action"
+                    icon={<Skull />}
+                    onClick={() => markDeath(node.id)}
                   >
-                    <span className="life-event-person-copy">
-                      <strong>{node.name}</strong>
-                      <small>{node.type === "tier" ? t("animal") : t("figure")}</small>
+                    <span className="life-change-content">
+                      <span className="life-change-copy">
+                        <strong>{node.name}</strong>
+                        <small>{t("removeDeathMarker")}</small>
+                      </span>
+                      <X />
                     </span>
                   </Button>
                 ))}
               </div>
-              <Button
-                className="death-dropzone"
-                appearance="secondary"
-                tone="danger"
-                icon={<Skull />}
-                onDragOver={(event) => event.preventDefault()}
-                onDrop={(event) => {
-                  event.preventDefault();
-                  const id = event.dataTransfer.getData("application/x-quiltor-life");
-                  if (id) markDeath(id);
-                }}
-                onClick={() => selectedLifeId && markDeath(selectedLifeId)}
-              >
-                <span className="death-dropzone-copy">
-                  <strong>{t("timelineDeathHere")}</strong>
-                  <small>
-                    {selectedLifeId ? t("timelineDeathSelected") : t("timelineDeathHelp")}
-                  </small>
-                </span>
-              </Button>
-              {!!lifeChanges.length && (
-                <div className="life-change-list">
-                  {lifeChanges.map((node) => (
-                    <Button
-                      key={node.id}
-                      className="life-change-action"
-                      icon={<Skull />}
-                      onClick={() => markDeath(node.id)}
-                    >
-                      <span className="life-change-content">
-                        <span className="life-change-copy">
-                          <strong>{node.name}</strong>
-                          <small>{t("removeDeathMarker")}</small>
-                        </span>
-                        <X />
-                      </span>
-                    </Button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </ManagerSection>
-        </main>
-        {selectedEdge && !compact && inspector}
-      </div>
-      {selectedEdge && compact && (
-        <Sheet
-          open
-          className="state-change-inspector-sheet"
-          label={t("relationship")}
-          onClose={closeInspector}
-        >
-          {inspector}
-        </Sheet>
-      )}
-    </>
+            )}
+          </div>
+        </ManagerSection>
+      </main>
+      <DetailPanel
+        className="timeline-panel"
+        label={t("timelineInspectorLabel")}
+        open={panel.open}
+        eyebrow={t("timelineMomentKind")}
+        title={panel.title || t("untitled")}
+        headerActions={panel.menu}
+        closeLabel={t("timelineClosePanel")}
+        onClose={() => panel.onOpenChange(false)}
+      >
+        {selectedEdge ? (
+          <DetailPanelTabs
+            label={t("timelineInspectorLabel")}
+            value={activeTab}
+            onValueChange={(value) => setPanelTab(value as "moment" | "relationship")}
+            tabs={[
+              { value: "moment", label: t("timelineMomentKind") },
+              { value: "relationship", label: t("relationship") },
+            ]}
+          >
+            <DetailPanelBody>
+              {panel.notice}
+              <TabPanel value="moment">{panel.form}</TabPanel>
+              <TabPanel value="relationship">{inspector}</TabPanel>
+            </DetailPanelBody>
+          </DetailPanelTabs>
+        ) : (
+          <DetailPanelBody>
+            {panel.notice}
+            {panel.form}
+          </DetailPanelBody>
+        )}
+        <DetailPanelFooter>{panel.footer}</DetailPanelFooter>
+      </DetailPanel>
+    </div>
   );
 }
 
@@ -442,7 +492,7 @@ function RelationshipInspector({
   const from = nodes.find((node) => node.id === resolved.from),
     to = nodes.find((node) => node.id === resolved.to);
   return (
-    <aside className="state-change-inspector" aria-label={t("relationship")}>
+    <section className="state-change-inspector" aria-label={t("relationship")}>
       <header>
         <div>
           <span>{t("relationship")}</span>
@@ -501,7 +551,7 @@ function RelationshipInspector({
           <p className="inherited-note">{t("timelineInheritedHelp")}</p>
         )}
       </div>
-    </aside>
+    </section>
   );
 }
 

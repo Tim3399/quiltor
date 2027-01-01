@@ -491,7 +491,7 @@ export const COVERAGE_MAP: CoverageMapEntry[] = [
     "modules/story-world/timeline/StateChangePanels.tsx",
     "timeline.relationship",
     {
-      role: ["complementary", "dialog"],
+      role: "region",
       name: "Beziehung",
     },
   ),

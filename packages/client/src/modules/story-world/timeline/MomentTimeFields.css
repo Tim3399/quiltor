@@ -70,10 +70,6 @@
   gap: var(--space-8);
 }
 @media (max-width: 640px) {
-  .timeline-meta-card {
-    grid-template-columns: 1fr;
-    padding: var(--space-14);
-  }
   .timeline-relative-position {
     grid-template-columns: 1fr;
   }

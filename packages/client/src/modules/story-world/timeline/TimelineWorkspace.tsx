@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ConfirmDialog } from "../../../design";
+import { ConfirmDialog, DetailPanelDeleteButton, useDetailCompact } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { shortcut } from "../../../shared";
 import { useLatest } from "../../../shared/hooks/useLatest";
@@ -8,7 +8,14 @@ import { type Chapter, type Manuscript, orderedChapters } from "../../manuscript
 import type { FigureState, TimelineMoment, TimeSystem, TimeSystemKind } from "../model";
 import { MomentBoard } from "./MomentBoard";
 import { MomentEditor } from "./MomentEditor";
-import type { TimelineChapterReference } from "./MomentHeader";
+import {
+  MomentChapterUsage,
+  MomentPanelMenu,
+  MomentRangeConflict,
+  MomentSlimLine,
+  type TimelineChapterReference,
+  timelineMomentUsageText,
+} from "./MomentHeader";
 import {
   insertTimelineMoment,
   insertTimelineMomentAtTime,
@@ -95,6 +102,11 @@ export function TimelineWorkspace({
     () => targetId || timeline[0]?.id || null,
   );
   const selectedId = chosenId || timeline[0]?.id || null;
+  // Choosing a moment and opening its panel are two things: on a narrow surface the panel is a
+  // drawer over the work and starts shut; wide, it stands beside it from the start.
+  const detailCompact = useDetailCompact();
+  const [panelOpen, setPanelOpen] = useState(() => !detailCompact && timeline.length > 0);
+  const [focusNameId, setFocusNameId] = useState<string | null>(null);
   const [deleteMoment, setDeleteMoment] = useState<TimelineMoment | null>(null);
   const [rangeConflict, setRangeConflict] = useState<TimelineChapterReference | null>(null);
   const [relativeAmount, setRelativeAmount] = useState(1);
@@ -111,8 +123,10 @@ export function TimelineWorkspace({
     // The ID is an event identity: a newer request must replay selection even when its target is
     // textually identical to the previous request.
     void targetRequestId;
-    if (targetId && latestTimelineRef.current.some((moment) => moment.id === targetId))
+    if (targetId && latestTimelineRef.current.some((moment) => moment.id === targetId)) {
       setSelectedId(targetId);
+      setPanelOpen(true);
+    }
   }, [targetId, targetRequestId]);
   // The placement fields start from the selected moment's neighbour and are refilled whenever
   // the selection or the timeline changes; the user edits them in between. Adjusted during
@@ -147,6 +161,8 @@ export function TimelineWorkspace({
         : insertTimelineMomentAtTime(timeline, moment, index, preferredTime);
     onChange({ ...state, timeline: next });
     setSelectedId(moment.id);
+    setPanelOpen(true);
+    setFocusNameId(moment.id);
   };
   const addMoment = () => {
     const lastTime = timeline.length ? timeOfMoment(timeline[timeline.length - 1]) : -1;
@@ -279,43 +295,89 @@ export function TimelineWorkspace({
     setDeleteMoment(null);
   };
 
-  const editor = selected ? (
-    <MomentEditor
-      state={state}
-      timeline={timeline}
-      system={timeSystem}
+  const drawerCovers = detailCompact && panelOpen;
+  const conflictNotice = (
+    <MomentRangeConflict conflict={rangeConflict} onOpenChapter={onOpenChapter} t={t} />
+  );
+  const slim = selected ? (
+    <MomentSlimLine
       moment={selected}
       index={selectedIndex}
-      relativeAmount={relativeAmount}
-      relativeDirection={relativeDirection}
-      relativeBaseId={relativeBaseId}
-      chapterReferences={selectedChapterReferences}
-      rangeConflict={rangeConflict}
-      locale={locale}
-      t={t}
-      onOpenChapter={onOpenChapter}
+      total={timeline.length}
+      changeCount={countMomentChanges(state, selected.id)}
+      panelOpen={panelOpen}
+      notice={drawerCovers ? null : conflictNotice}
       onSelectPrevious={() => setSelectedId(timeline[selectedIndex - 1]?.id)}
       onSelectNext={() => setSelectedId(timeline[selectedIndex + 1]?.id)}
-      onMoveEarlier={() => moveMoment(-1)}
-      onMoveLater={() => moveMoment(1)}
-      onDuplicate={duplicateMoment}
-      onDelete={() => {
-        if (!selectedChapterReferences.length) setDeleteMoment(selected);
-      }}
-      onPatch={patchMoment}
-      onStartChange={(time, precision) =>
-        patchMomentTime(time, {
-          precision,
-          ...(Number.isSafeInteger(selected.endTime) && (selected.endTime as number) < time
-            ? { endTime: time }
-            : {}),
-        })
-      }
-      onEndChange={(endTime, endPrecision) => patchMoment({ endTime, endPrecision })}
-      onClearEnd={() => patchMoment({ endTime: undefined, endPrecision: undefined })}
-      onRelativeChange={patchRelativePlacement}
+      onOpenPanel={() => setPanelOpen(true)}
+      t={t}
     />
   ) : null;
+  const panel = selected
+    ? {
+        open: panelOpen,
+        onOpenChange: setPanelOpen,
+        title: selected.title,
+        menu: (
+          <MomentPanelMenu
+            index={selectedIndex}
+            total={timeline.length}
+            onMoveEarlier={() => moveMoment(-1)}
+            onMoveLater={() => moveMoment(1)}
+            onDuplicate={duplicateMoment}
+            t={t}
+          />
+        ),
+        form: (
+          <>
+            <MomentChapterUsage
+              chapterReferences={selectedChapterReferences}
+              onOpenChapter={onOpenChapter}
+              t={t}
+            />
+            <MomentEditor
+              key={selected.id}
+              timeline={timeline}
+              system={timeSystem}
+              moment={selected}
+              index={selectedIndex}
+              relativeAmount={relativeAmount}
+              relativeDirection={relativeDirection}
+              relativeBaseId={relativeBaseId}
+              locale={locale}
+              t={t}
+              focusName={focusNameId === selected.id}
+              onNameFocused={() => setFocusNameId(null)}
+              onPatch={patchMoment}
+              onStartChange={(time, precision) =>
+                patchMomentTime(time, {
+                  precision,
+                  ...(Number.isSafeInteger(selected.endTime) && (selected.endTime as number) < time
+                    ? { endTime: time }
+                    : {}),
+                })
+              }
+              onEndChange={(endTime, endPrecision) => patchMoment({ endTime, endPrecision })}
+              onClearEnd={() => patchMoment({ endTime: undefined, endPrecision: undefined })}
+              onRelativeChange={patchRelativePlacement}
+            />
+          </>
+        ),
+        notice: drawerCovers ? conflictNotice : null,
+        footer: (
+          <DetailPanelDeleteButton
+            label={t("deleteMoment")}
+            disabled={selectedChapterReferences.length > 0}
+            disabledReason={
+              selectedChapterReferences.length
+                ? timelineMomentUsageText(t, selectedChapterReferences)
+                : undefined
+            }
+            onClick={() => setDeleteMoment(selected)}
+          />
+        ),
+      }
+    : null;
 
   return (
     <section className="timeline-workspace" aria-label={t("timeline")}>
@@ -338,16 +400,20 @@ export function TimelineWorkspace({
         timeline={timeline}
         system={timeSystem}
         selectedId={selectedId}
-        onSelect={setSelectedId}
+        onSelect={(id) => {
+          setSelectedId(id);
+          setPanelOpen(true);
+        }}
         onMove={moveMomentTo}
         t={t}
       />
-      {selected && editor && (
+      {selected && slim && panel && (
         <MomentStateWorkspace
           state={state}
           onChange={onChange}
           moment={selected}
-          editor={editor}
+          slim={slim}
+          panel={panel}
           t={t}
         />
       )}

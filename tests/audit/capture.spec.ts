@@ -779,8 +779,9 @@ async function timelineScenario(s: Session): Promise<void> {
     // The first moment changes no relationship; "Alle Beziehungen" lists every card.
     await s.tap(page.getByRole("radio", { name: "Alle Beziehungen" }));
     await s.tap(page.locator(".relationship-change-card").first());
+    // The relationship is a tab of the moment's panel (T-258); its editor is a region.
     await expect(
-      page.getByRole(s.layout === "compact" ? "dialog" : "complementary", { name: "Beziehung" }),
+      page.locator('[aria-label="Beziehung"]').filter({ visible: true }).last(),
     ).toBeVisible();
   };
   await s.step("timeline.relationship", async () => {
@@ -807,8 +808,10 @@ async function timelineScenario(s: Session): Promise<void> {
   await s.step("workspace.timeline/dialog.delete-moment", async () => {
     await toLastMoment();
     await s.opened("workspace.timeline/dialog.delete-moment", "dialog", toLastMoment, async () => {
-      await s.tap(s.button("Aktionen"));
-      await s.tap(page.getByRole("menuitem", { name: "Löschen", exact: true }));
+      // Deleting has one place, the end of the moment's panel (T-258); a phone opens it first.
+      const open = page.getByRole("button", { name: "Zeitpunkt öffnen" });
+      if (await appears(open, 500)) await s.tap(open);
+      await s.tap(page.getByRole("button", { name: "Zeitpunkt löschen", exact: true }));
     });
     await s.closeAll();
   });

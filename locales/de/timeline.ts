@@ -46,6 +46,10 @@ export const timeline = {
     "„{title}“ und {count} {count|eigene Änderung|eigene Änderungen} werden entfernt. Spätere Zeitpunkte erben dadurch einen anderen Stand.",
   deleteTimeMomentDescription:
     "„{title}“ wird aus der Timeline entfernt. Beziehungsänderungen an diesem Zeitpunkt fallen auf den vorherigen Stand zurück.",
+  timelineInspectorLabel: "Zeitpunkt-Inspector",
+  timelineMomentKind: "Zeitpunkt",
+  timelineOpenPanel: "Zeitpunkt öffnen",
+  timelineClosePanel: "Zeitpunkt schließen",
   timelineCloseRelation: "Beziehungs-Inspector schließen",
   timelineLabelFromHere: "Bezeichnung ab hier",
   timelineInherited: "Geerbt: {value}",
