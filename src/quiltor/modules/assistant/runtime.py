@@ -79,19 +79,28 @@ class AssistantRuntime:
             kept = whole(exc)
         headroom = MODEL_CONTEXT_TOKENS - prompt_tokens - RUNTIME_CONFIG.template_reserve
         full = limit is not None and len(kept) >= limit
+        # An engine that adds room to think to the answer room grows both (T-712).
+        thinks = getattr(self.inference, "grows_thinking_room", False) is True
+        cut_twice = False
         if headroom > payload["max_tokens"] and not full:
             grown = {**payload, "max_tokens": min(headroom, payload["max_tokens"] * 2)}
+            if thinks:
+                grown["thinking_scale"] = 2
             try:
                 return self._invoke(grown)
             except IncompleteInferenceResponse as exc:
                 kept = max(kept, whole(exc), key=len)
+                cut_twice = True
             except Exception as exc:
                 if not kept or is_cancelled(exc) or not is_expected(exc):
                     raise
         if not kept:
-            raise InferenceValidationError(
+            invalid = InferenceValidationError(
                 "The local model did not return a valid structured response."
             )
+            # Twice cut with all the room there is: a repair would pay for the same again.
+            invalid.repairable = not (thinks and cut_twice)
+            raise invalid
         return self._checked(payload, {"proposals": kept, "citations": [], "message": ""})
 
     def complete(

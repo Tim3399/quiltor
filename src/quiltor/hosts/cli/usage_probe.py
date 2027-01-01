@@ -1,12 +1,13 @@
-"""`quiltor usage probe`: one small real call to Claude, to see that the engine works (T-712).
+"""`quiltor usage probe`: two small real calls to Claude, to see that the engine works (T-712).
 
 Runs inside the container as `python3 -m quiltor.hosts.cli.usage_probe`, with the settings of
 the server (`QUILTOR_AI_PROVIDER`, `QUILTOR_AI_MODEL_NAME`, `QUILTOR_AI_EFFORT`,
-`QUILTOR_AI_KEY_FILE`, `QUILTOR_ASSISTANT_LIMITS_FILE`). It prints the model, the four token
-classes and their price; never the key. The provider bills the call. It is not recorded in the
-usage ledger, so it counts against no account and no host limit.
+`QUILTOR_AI_KEY_FILE`, `QUILTOR_ASSISTANT_LIMITS_FILE`). It sends the world-update schema and
+the full chat-step schema with a tiny prompt, and prints the model and one line per schema with
+the four token classes and their price; never the key. The provider bills the calls. They are not
+recorded in the usage ledger, so they count against no account and no host limit.
 
-Exit codes: 0 answered; 1 the settings refuse the engine, or the call failed.
+Exit codes: 0 both answered; 1 the settings refuse the engine, or a call failed.
 """
 
 from __future__ import annotations
@@ -21,20 +22,21 @@ from quiltor.infrastructure.inference.anthropic_engine import (
     PROVIDER,
     PROVIDER_VARIABLE,
     AnthropicInferenceEngine,
+    reply_schemas,
 )
-from quiltor.modules.assistant.ports import InferenceRefusedError
+from quiltor.modules.assistant.ports import (
+    IncompleteInferenceResponse,
+    InferenceConnectionLostError,
+    InferenceRefusedError,
+)
 from quiltor.modules.assistant.schemas import json_schema_format
 from quiltor.modules.assistant.usage_cost import call_cost_micro
 from quiltor.modules.assistant.usage_meter import UsageRefused, reported_usage
 
-# A small question with a small answer: the call is for the connection, not for the text.
-_ANSWER_TOKENS = 50
-_SCHEMA = {
-    "type": "object",
-    "additionalProperties": False,
-    "required": ["ok"],
-    "properties": {"ok": {"type": "boolean"}},
-}
+# A small question with a small answer: the call is for the connection and the schema, not
+# for the text.
+_ANSWER_TOKENS = 100
+_PROMPT = "This is a connection test. Answer as briefly as the format allows, with empty lists."
 
 
 class _Log:
@@ -73,33 +75,56 @@ def run(
         if not status["available"]:
             print(status["reason"], file=problems)
             return 1
-        try:
-            result = engine.invoke(
-                {
-                    "max_tokens": _ANSWER_TOKENS,
-                    "messages": [{"role": "user", "content": 'Answer with "ok": true.'}],
-                    "response_format": json_schema_format(_SCHEMA),
-                }
-            )
-        except (RuntimeError, UsageRefused, InferenceRefusedError) as error:
-            print(f"The call failed: {error}", file=problems)
-            return 1
-        usage = reported_usage(result)
-        price = engine.limits_source.current().price_for(engine.model)
-        if usage is None or price is None:
-            print("The call gave no usage or no price is left for the model.", file=problems)
-            return 1
-        print(f"model:              {engine.model} (effort {engine.effort})", file=printed)
-        print(f"input tokens:       {usage.input_tokens}", file=printed)
-        print(f"output tokens:      {usage.output_tokens}", file=printed)
-        print(f"cache read tokens:  {usage.cache_read}", file=printed)
-        print(f"cache write tokens: {usage.cache_write}", file=printed)
-        cost = call_cost_micro(price, usage) / 1_000_000
-        print(f"cost:               ${cost:.6f} (price {price.version})", file=printed)
+        print(f"model: {engine.model} (effort {engine.effort})", file=printed)
+        # The two largest schemas the assistant sends: whether the API takes them for this
+        # model is only seen in a call.
+        accepted = [
+            _probe(engine, title, schema, printed, problems) for title, schema in reply_schemas()
+        ]
         print("Not recorded in the usage ledger.", file=printed)
-        return 0
+        return 0 if all(accepted) else 1
     finally:
         engine.close()
+
+
+def _probe(
+    engine: AnthropicInferenceEngine,
+    title: str,
+    schema: dict[str, Any],
+    printed: TextIO,
+    problems: TextIO,
+) -> bool:
+    """One call with one of the assistant's schemas, and one line about it."""
+
+    answer = "accepted"
+    try:
+        result = engine.invoke(
+            {
+                "max_tokens": _ANSWER_TOKENS,
+                "messages": [{"role": "user", "content": _PROMPT}],
+                "response_format": json_schema_format(schema),
+            }
+        )
+        usage = reported_usage(result)
+    except IncompleteInferenceResponse as error:
+        # Served and billed: the schema was taken, only the answer did not fit.
+        answer = "accepted (answer cut off)"
+        usage = error.usage
+    except (RuntimeError, UsageRefused, InferenceRefusedError, InferenceConnectionLostError) as e:
+        print(f"{title} schema: failed: {e}", file=problems)
+        return False
+    price = engine.limits_source.current().price_for(engine.model)
+    if usage is None or price is None:
+        print(f"{title} schema: no usage, or no price is left for the model.", file=problems)
+        return False
+    cost = call_cost_micro(price, usage) / 1_000_000
+    print(
+        f"{title} schema: {answer}; input {usage.input_tokens}, output {usage.output_tokens}, "
+        f"cache read {usage.cache_read}, cache write {usage.cache_write} tokens; "
+        f"${cost:.6f} (price {price.version})",
+        file=printed,
+    )
+    return True
 
 
 def main() -> None:

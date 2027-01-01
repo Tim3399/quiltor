@@ -24,6 +24,7 @@ from quiltor.modules.assistant.ports import (
     ExtractionPartFailedError,
     IncompleteInferenceResponse,
     InferenceBusyError,
+    InferenceConnectionLostError,
     InferenceContextTooLargeError,
     InferenceDeadlineError,
     InferenceRefusedError,
@@ -59,6 +60,7 @@ def may_retry(exc: Exception) -> bool:
     if is_cancelled(exc) or isinstance(
         exc,
         (
+            InferenceConnectionLostError,
             InferenceDeadlineError,
             InferenceContextTooLargeError,
             InferenceRefusedError,
@@ -100,7 +102,7 @@ def reason_of(exc: Exception) -> str:
         if exc.code == "client_unavailable":
             return "not_picked_up"
         return "engine" if exc.code in {"engine_unavailable", "provider_error"} else "other"
-    if isinstance(exc, InferenceUnavailableError):
+    if isinstance(exc, (InferenceUnavailableError, InferenceConnectionLostError)):
         return "engine"
     if isinstance(exc, ExtractionIncompleteError):
         return "other"
@@ -118,6 +120,7 @@ def is_expected(exc: BaseException) -> bool:
         (
             ExtractionPartFailedError,
             IncompleteInferenceResponse,
+            InferenceConnectionLostError,
             InferenceContextTooLargeError,
             InferenceRefusedError,
             InferenceTimeoutError,

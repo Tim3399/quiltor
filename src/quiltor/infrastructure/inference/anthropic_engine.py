@@ -10,7 +10,10 @@ It takes the same request payload as they do and answers in the same form:
   room to think (`sent_max_tokens`), which is also what the usage ledger holds;
 - the system prompt (with the tool instructions appended to it) is marked for the prompt cache;
   what changes per call stands behind it, in the messages;
-- the SDK never retries, so every request is one call in the ledger.
+- the SDK never retries and follows no redirect, so every request is one call in the ledger,
+  and the key goes to `API_URL` only.
+
+A model for which Claude documents a limit the reply schemas pass is refused at the start.
 
 A configuration that cannot serve does not stop the start: the engine is then refused, and its
 status names the variable. Nothing the provider writes is quoted into an error, a status or a
@@ -34,6 +37,7 @@ from typing import Any
 
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.observability import StructuredLogger
+from quiltor.application.story_world import read_tool_catalog
 from quiltor.infrastructure.inference.endpoint import (
     MAX_MODEL_NAME_LENGTH,
     InferenceEndpoint,
@@ -50,12 +54,19 @@ from quiltor.infrastructure.inference.usage_limits_file import (
 )
 from quiltor.modules.assistant.ports import (
     IncompleteInferenceResponse,
+    InferenceConnectionLostError,
     InferenceContextTooLargeError,
     InferenceRefusedError,
     InferenceTimeoutError,
     InferenceUnavailableError,
     InferenceValidationError,
     ProviderBusyError,
+)
+from quiltor.modules.assistant.schemas import (
+    KINDS,
+    json_schema_format,
+    tool_step_schema,
+    world_update_schema,
 )
 from quiltor.modules.assistant.usage_cost import UsageTokens
 from quiltor.modules.assistant.usage_meter import BUDGET_EXHAUSTED, UsageRefused
@@ -69,6 +80,14 @@ API_URL = "https://api.anthropic.com"
 # only what it needs; the whole of it is held in the ledger until the call is settled.
 THINKING_ROOM = {"low": 2_000, "medium": 4_000, "high": 8_000, "xhigh": 16_000, "max": 32_000}
 DEFAULT_EFFORT = "medium"
+
+# What the structured outputs of Claude 5.5 and earlier models take in one output schema:
+# optional parameters, and parameters with union types (anyOf or a list of types). Later
+# models have no documented number.
+EARLIER_MODEL_LIMITS = (24, 16)
+_LAST_LIMITED_VERSION = (5, 5)
+# Version numbers in a model name: claude-sonnet-5-6, claude-haiku-4-5-20251001.
+_VERSION_NUMBER = re.compile(r"-(\d{1,2})(?=-|$)")
 
 # When an answer says it is busy without saying for how long.
 DEFAULT_RETRY_SECONDS = 60
@@ -124,6 +143,75 @@ def claude_schema(schema: Any) -> Any:
     return wire
 
 
+def reply_schemas() -> tuple[tuple[str, dict[str, Any]], ...]:
+    """The two largest reply schemas the assistant sends: a world update, and a chat step
+    that offers every read tool and every kind of proposal."""
+
+    return (
+        ("world update", world_update_schema()),
+        ("chat step", tool_step_schema(read_tool_catalog(), KINDS)),
+    )
+
+
+def schema_size(schema: Any) -> tuple[int, int]:
+    """The optional parameters and the parameters with union types of a schema."""
+
+    optional = unions = 0
+    if isinstance(schema, dict):
+        properties = schema.get("properties")
+        if isinstance(properties, dict):
+            optional = len(properties.keys() - set(schema.get("required") or ()))
+        unions = int("anyOf" in schema or isinstance(schema.get("type"), list))
+        children = [
+            item
+            for key, value in schema.items()
+            if key not in _DATA_KEYWORDS
+            for item in (value.values() if key in _NAMED_SCHEMAS else [value])
+        ]
+    else:
+        children = schema if isinstance(schema, list) else []
+    for child in children:
+        below = schema_size(child)
+        optional, unions = optional + below[0], unions + below[1]
+    return optional, unions
+
+
+def documented_limits(model: str) -> tuple[int, int] | None:
+    """The documented schema limits of a model, or None where there is no number."""
+
+    numbers = [int(number) for number in _VERSION_NUMBER.findall(model)]
+    if model != "claude-mythos-preview" and (
+        not numbers or (*numbers, 0)[:2] > _LAST_LIMITED_VERSION
+    ):
+        return None
+    return EARLIER_MODEL_LIMITS
+
+
+def _schema_problem(model: str) -> str:
+    """Why the reply schemas are too large for the model; "" when nothing says so."""
+
+    limits = documented_limits(model)
+    if limits is None:
+        return ""
+    named = ("optional parameters", "parameters with union types")
+    for title, schema in reply_schemas():
+        size = schema_size(claude_schema(json_schema_format(schema)["json_schema"]["schema"]))
+        for name, has, most in zip(named, size, limits, strict=True):
+            if has > most:
+                return (
+                    f"QUILTOR_AI_MODEL_NAME={model}: Claude takes at most {most} {name} in a "
+                    f"schema for this model, and the {title} of the assistant has {has}."
+                )
+    return ""
+
+
+def _max_tokens(payload: Mapping[str, Any], effort: str) -> int:
+    """The answer room of the payload plus room to think; `thinking_scale` is set by the
+    runtime when it asks a cut answer again."""
+
+    return payload["max_tokens"] + THINKING_ROOM[effort] * payload.get("thinking_scale", 1)
+
+
 def messages_request(payload: Mapping[str, Any], *, model: str, effort: str) -> dict[str, Any]:
     """The Messages request of one payload of the assistant."""
 
@@ -137,6 +225,10 @@ def messages_request(payload: Mapping[str, Any], *, model: str, effort: str) -> 
             system.append({"type": "text", "text": content})
         else:
             messages.append({"role": message["role"], "content": content})
+    # The history is cut by length, so what is left of it may begin with an answer; the API
+    # takes a conversation that starts with the user only.
+    while messages and messages[0]["role"] == "assistant":
+        del messages[0]
     output_config: dict[str, Any] = {"effort": effort}
     response_format = payload.get("response_format")
     if isinstance(response_format, Mapping) and "json_schema" in response_format:
@@ -146,7 +238,7 @@ def messages_request(payload: Mapping[str, Any], *, model: str, effort: str) -> 
         }
     request: dict[str, Any] = {
         "model": model,
-        "max_tokens": payload["max_tokens"] + THINKING_ROOM[effort],
+        "max_tokens": _max_tokens(payload, effort),
         "messages": messages,
         "output_config": output_config,
     }
@@ -186,6 +278,9 @@ def read_settings(environ: Mapping[str, str]) -> AnthropicSettings:
     if not problem and (not model or model == "local" or len(model) > MAX_MODEL_NAME_LENGTH):
         variable = "QUILTOR_AI_MODEL_NAME"
         problem = "QUILTOR_AI_MODEL_NAME must name a Claude model, for example claude-sonnet-5-6."
+    if not problem:
+        problem = _schema_problem(model)
+        variable = "QUILTOR_AI_MODEL_NAME" if problem else ""
     if not problem and effort not in THINKING_ROOM:
         variable = EFFORT_VARIABLE
         problem = f"{EFFORT_VARIABLE} must be one of {', '.join(THINKING_ROOM)}."
@@ -212,6 +307,9 @@ def read_settings(environ: Mapping[str, str]) -> AnthropicSettings:
 
 class AnthropicInferenceEngine:
     """The `InferenceEngine` of the Claude API."""
+
+    #: Its `max_tokens` holds room to think too, which grows with a cut answer.
+    grows_thinking_room = True
 
     def __init__(
         self,
@@ -255,6 +353,8 @@ class AnthropicInferenceEngine:
                     base_url=base_url,
                     max_retries=0,
                     timeout=self._timeout,
+                    # A redirect would carry the key and the text to another address.
+                    http_client=anthropic.DefaultHttpxClient(follow_redirects=False),
                 )
         if not self._problem:
             self._problem = self._limits_problem()
@@ -305,22 +405,32 @@ class AnthropicInferenceEngine:
     def sent_max_tokens(self, payload: Mapping[str, Any]) -> int:
         """The `max_tokens` of the request made of ``payload``."""
 
-        return payload["max_tokens"] + THINKING_ROOM[self.effort]
+        return _max_tokens(payload, self.effort)
 
     def invoke(self, payload: dict[str, Any]) -> dict[str, Any]:
         reason = self._refusal()
         if reason:
             raise InferenceUnavailableError(reason)
         import anthropic
+        import httpx2
 
+        # Only a connection that was never made proves that nothing was served.
+        never_sent = (httpx2.ConnectError, httpx2.ConnectTimeout)
+        unreachable = "The Claude API cannot be reached."
         request = messages_request(payload, model=self.model, effort=self.effort)
         started = time.monotonic()
         try:
             message = self._client.messages.create(**request)
-        except anthropic.APITimeoutError:
+        except anthropic.APITimeoutError as error:
+            if isinstance(error.__cause__, never_sent):
+                raise InferenceUnavailableError(unreachable) from None
             raise InferenceTimeoutError(self._timeout) from None
-        except anthropic.APIConnectionError:
-            raise InferenceUnavailableError("The Claude API cannot be reached.") from None
+        except anthropic.APIConnectionError as error:
+            if isinstance(error.__cause__, never_sent):
+                raise InferenceUnavailableError(unreachable) from None
+            raise InferenceConnectionLostError(
+                "The connection to the Claude API broke before the answer arrived."
+            ) from None
         except anthropic.APIStatusError as error:
             raise self._failure(error) from None
         except Exception as error:  # noqa: BLE001 -- an unreadable answer, never quoted
@@ -444,6 +554,9 @@ __all__ = [
     "AnthropicInferenceEngine",
     "AnthropicSettings",
     "claude_schema",
+    "documented_limits",
     "messages_request",
     "read_settings",
+    "reply_schemas",
+    "schema_size",
 ]

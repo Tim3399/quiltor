@@ -300,10 +300,11 @@ def reported_usage(result: Mapping[str, Any]) -> UsageTokens | None:
     """The usage an engine reported in `_runtime`, or None when it reported none.
 
     An engine that names its cache classes (the Claude API, T-712) counts them inside
-    `promptTokens`; they are taken out of the input here. The OpenAI-compatible reply the engines read has prompt and completion tokens only; the
-    prompt count includes any cached tokens, so the whole prompt is priced as input (never
-    cheaper than the provider bills it). The cache classes are not reported separately, so
-    they are None (NULL in the ledger), not 0.
+    `promptTokens`; they are taken out of the input here. The OpenAI-compatible reply the
+    engines read has prompt and completion tokens only; the prompt count includes any cached
+    tokens, so the whole prompt is priced as input (never cheaper than the provider bills it).
+    The cache classes are not reported separately, so they are None (NULL in the ledger),
+    not 0.
     """
     metadata = result.get("_runtime")
     if not isinstance(metadata, dict):

@@ -142,21 +142,23 @@ that layer. The Claude engine is part of the self-hosted image; the desktop buil
 | Variable                        | Purpose                                                                                                 |
 | ------------------------------- | ------------------------------------------------------------------------------------------------------- |
 | `QUILTOR_AI_PROVIDER`           | `anthropic`. Unset: the local or OpenAI-compatible engine above.                                        |
-| `QUILTOR_AI_MODEL_NAME`         | The Claude model, e.g. `claude-sonnet-5-6` or the cheaper `claude-haiku-5-5`.                           |
+| `QUILTOR_AI_MODEL_NAME`         | The Claude model, e.g. `claude-sonnet-5-6`.                                                             |
 | `QUILTOR_AI_EFFORT`             | How hard the model thinks: `low`, `medium`, `high`, `xhigh` or `max`. Default `medium`.                 |
 | `QUILTOR_AI_KEY_FILE`           | File holding the API key (a Docker secret). The only way to give the key.                               |
 | `QUILTOR_ASSISTANT_LIMITS_FILE` | The limits file, with a price entry for the model (see `assistant-limits.example.json`). Required here. |
 
 - With Docker, uncomment `QUILTOR_AI_MODEL_NAME` in `docker-compose.yml`.
-- The address is fixed to `https://api.anthropic.com`. `QUILTOR_AI_URL` or `QUILTOR_AI_KEY` together with this provider is refused.
+- Claude 5.5 and earlier models take fewer optional fields in a reply schema than Quiltor's schemas have. Such a model is refused; the status names `QUILTOR_AI_MODEL_NAME` and the reason.
+- The address is fixed to `https://api.anthropic.com`, and no redirect is followed. `QUILTOR_AI_URL` or `QUILTOR_AI_KEY` together with this provider is refused.
 - Without a valid limits file, a price for the model or a readable key file the server AI is refused; its status names the variable, and the rest of Quiltor starts. Prices change; compare them with Anthropic's price page.
 - Thinking counts towards the answer limit of a call, so every call asks for room to think on top of the answer, and the usage ledger holds that worst case until the call is settled with what it used.
 - The system prompt is marked for the prompt cache. The ledger records input, output, cache read and cache write tokens apart.
-- A declined request, a used-up credit or spend limit, a busy API (429, 529) and a refused key each have their own message. Quiltor does not retry a call by itself.
+- A declined request, a used-up credit or spend limit, a busy API (429, 529) and a refused key each have their own message. The client library retries nothing. Quiltor asks again in some cases: a world update asks a failed part once more, and waits first when the API is busy (at most two waits of 60 seconds per part); an answer cut off at its limit is asked again with more room. A chat question does not wait. A connection that breaks after the request was sent counts with its worst-case cost and is not asked again.
 - The key appears neither in the status, nor in the log, nor in error messages.
 
-To see that it works, one command makes one small call and prints model, token classes and cost,
-never the key. Anthropic bills the call; the usage ledger does not record it.
+To see that it works, one command makes two small calls, one with each of the two large reply
+schemas, and prints the model and for each schema the token classes and cost, never the key.
+Anthropic bills the calls; the usage ledger does not record them.
 
 ```bash
 docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_probe

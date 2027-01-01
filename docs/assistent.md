@@ -143,7 +143,7 @@ Desktop-Programme enthalten sie nicht.
 | Variable                        | Zweck                                                                                                          |
 | ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `QUILTOR_AI_PROVIDER`           | `anthropic`. Nicht gesetzt: die lokale oder OpenAI-kompatible KI von oben.                                     |
-| `QUILTOR_AI_MODEL_NAME`         | Das Claude-Modell, z. B. `claude-sonnet-5-6` oder das günstigere `claude-haiku-5-5`.                           |
+| `QUILTOR_AI_MODEL_NAME`         | Das Claude-Modell, z. B. `claude-sonnet-5-6`.                                                                  |
 | `QUILTOR_AI_EFFORT`             | Wie gründlich das Modell nachdenkt: `low`, `medium`, `high`, `xhigh` oder `max`. Standard `medium`.            |
 | `QUILTOR_AI_KEY_FILE`           | Datei mit dem API-Schlüssel (ein Docker-Secret). Nur so wird der Schlüssel übergeben.                          |
 | `QUILTOR_ASSISTANT_LIMITS_FILE` | Die Grenzen-Datei mit einem Preiseintrag für das Modell (siehe `assistant-limits.example.json`). Hier Pflicht. |
@@ -153,12 +153,12 @@ Desktop-Programme enthalten sie nicht.
 - Ohne gültige Grenzen-Datei, ohne Preis für das Modell oder ohne lesbare Schlüsseldatei wird die KI des Servers abgelehnt. Ihr Status nennt die Variable, alles Übrige in Quiltor startet. Preise ändern sich; vergleiche sie mit Anthropics Preisseite.
 - Das Nachdenken zählt zum Antwortlimit eines Aufrufs. Deshalb verlangt jeder Aufruf zusätzlich zur Antwort Platz zum Nachdenken, und das Verbrauchsbuch hält diesen schlimmsten Fall fest, bis der Aufruf mit dem tatsächlichen Verbrauch abgerechnet ist.
 - Der System-Prompt ist für den Prompt-Cache markiert. Das Verbrauchsbuch führt Eingabe, Ausgabe, Cache-Lesen und Cache-Schreiben getrennt.
-- Eine abgelehnte Anfrage, aufgebrauchtes Guthaben oder Ausgabenlimit, eine ausgelastete API (429, 529) und ein abgewiesener Schlüssel haben je eine eigene Meldung. Quiltor wiederholt einen Aufruf nicht von selbst.
+- Eine abgelehnte Anfrage, aufgebrauchtes Guthaben oder Ausgabenlimit, eine ausgelastete API (429, 529) und ein abgewiesener Schlüssel haben je eine eigene Meldung. Die Client-Bibliothek wiederholt nichts. Quiltor fragt in einigen Fällen erneut: Eine Welt-Aktualisierung fragt einen gescheiterten Teil noch einmal und wartet vorher, wenn die API ausgelastet ist (höchstens zwei Wartezeiten von 60 Sekunden je Teil); eine am Limit abgeschnittene Antwort wird mit mehr Platz neu angefragt. Eine Chat-Frage wartet nicht. Bricht die Verbindung ab, nachdem die Anfrage gesendet war, zählt sie mit ihren höchstmöglichen Kosten und wird nicht erneut gestellt.
 - Der Schlüssel erscheint weder im Status noch im Log noch in Fehlermeldungen.
 
-Ob alles funktioniert, zeigt ein Befehl: Er macht einen kleinen Aufruf und nennt Modell,
-Token-Arten und Kosten, nie den Schlüssel. Anthropic berechnet den Aufruf; im Verbrauchsbuch
-steht er nicht.
+Ob alles funktioniert, zeigt ein Befehl: Er macht zwei kleine Aufrufe, je einen mit den beiden
+großen Antwortschemas, und nennt das Modell und je Schema Token-Arten und Kosten, nie den
+Schlüssel. Anthropic berechnet die Aufrufe; im Verbrauchsbuch stehen sie nicht.
 
 ```bash
 docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_probe

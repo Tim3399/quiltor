@@ -164,7 +164,7 @@ class ValidFileTests(unittest.TestCase):
         )
         self.assertEqual(limits.host_limits().hard_micro, 180000000)
         self.assertLess(limits.host_limits().admission_micro, 180000000)
-        self.assertEqual(sorted(limits.prices), ["claude-haiku-5-5", "claude-sonnet-5-6", "local"])
+        self.assertEqual(sorted(limits.prices), ["claude-sonnet-5-6", "local"])
 
 
 class InvalidFileTests(unittest.TestCase):

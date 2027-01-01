@@ -26,23 +26,6 @@
       "cacheReadMicroPerMTok": 100000,
       "cacheWriteMicroPerMTok": 2500000,
       "inputSafetyFactor": 1.5
-    },
-    "claude-haiku-5-5": {
-      "version": "anthropic-2027-01-01",
-      "inputMicroPerMTok": 100000,
-      "outputMicroPerMTok": 500000,
-      "cacheReadMicroPerMTok": 10000,
-      "cacheWriteMicroPerMTok": 125000,
-      "inputSafetyFactor": 1.5,
-      "tiers": [
-        {
-          "abovePromptTokens": 100000,
-          "inputMicroPerMTok": 500000,
-          "outputMicroPerMTok": 2500000,
-          "cacheReadMicroPerMTok": 50000,
-          "cacheWriteMicroPerMTok": 625000
-        }
-      ]
     }
   }
 }

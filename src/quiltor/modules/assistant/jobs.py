@@ -23,6 +23,7 @@ from quiltor.modules.assistant.ports import (
     ExtractionPartFailedError,
     IdempotencyConflict,
     IncompleteInferenceResponse,
+    InferenceConnectionLostError,
     InferenceContextTooLargeError,
     InferenceDeadlineError,
     InferenceRefusedError,
@@ -93,6 +94,10 @@ class _DeadlineInference:
         if self._clock() >= self._deadline:
             raise InferenceDeadlineError(self._seconds)
         return self._inference.invoke(payload)
+
+    def seconds_left(self) -> float:
+        """The job's time that remains, for a wait between two calls (T-712)."""
+        return self._deadline - self._clock()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inference, name)
@@ -200,7 +205,7 @@ def classify_assistant_error(exc: Exception) -> str:
         return "engine_busy"
     if isinstance(exc, InferenceRefusedError):
         return "response_refused"
-    if isinstance(exc, InferenceUnavailableError):
+    if isinstance(exc, (InferenceUnavailableError, InferenceConnectionLostError)):
         return "runtime_unavailable"
     if isinstance(exc, ChapterTooLongError):
         return "chapter_too_long"

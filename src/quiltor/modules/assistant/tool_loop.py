@@ -293,8 +293,8 @@ def _answer_only(loop: _Loop, reply: dict[str, Any]) -> ToolLoopResult:
         response_format.trim_proposals = limit if isinstance(limit, int) else None
         try:
             final = loop.ask(response_format)
-        except InferenceValidationError:
-            if repairs >= ANSWER_ONLY_REPAIRS:
+        except InferenceValidationError as exc:
+            if not exc.repairable or repairs >= ANSWER_ONLY_REPAIRS:
                 raise
             repairs += 1
             loop.trace.append({"step": "answer_invalid", "count": repairs})
@@ -446,8 +446,8 @@ def run_tool_loop(
             return loop.failed("tool_context_limit")
         try:
             wrapped = loop.ask(json_schema_format(schema, "quiltor_read_tool_step"))
-        except InferenceValidationError:
-            if second_chance():
+        except InferenceValidationError as exc:
+            if exc.repairable and second_chance():
                 continue
             raise
         # The schema's root is an object; the step itself sits one level down.

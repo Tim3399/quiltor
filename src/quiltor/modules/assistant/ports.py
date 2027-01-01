@@ -82,6 +82,16 @@ class InferenceValidationError(RuntimeError):
 
     #: What the provider billed for it, where the engine knows it (T-712).
     usage: UsageTokens | None = None
+    #: False when asking again would only buy the same answer (T-712).
+    repairable: bool = True
+
+
+class InferenceConnectionLostError(Exception):
+    """The connection to a provider broke after the request may have reached it (T-712).
+
+    It may have been served and billed, so it is not asked again by itself. Not a
+    RuntimeError, like `InferenceRefusedError`: nothing goes on past it with another call.
+    """
 
 
 class ProviderBusyError(InferenceBusyError):

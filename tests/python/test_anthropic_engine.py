@@ -2,7 +2,8 @@
 
 No call leaves this machine and no real key exists: the key is the made-up `KEY`, and the
 fake answers what each test gives it. The fake refuses what the real API refuses: sampling
-and thinking fields, and the schema keywords structured outputs do not take.
+and thinking fields, the schema keywords structured outputs do not take, a conversation that
+starts with an answer, and for Haiku a schema with too many optional fields.
 """
 
 from __future__ import annotations
@@ -29,11 +30,19 @@ from quiltor.bootstrap.application import AssistantServices
 from quiltor.hosts.cli import usage_probe
 from quiltor.infrastructure.inference import anthropic_engine
 from quiltor.infrastructure.inference.anthropic_engine import AnthropicInferenceEngine
+from quiltor.infrastructure.inference.shared.contract import InferenceHTTPError
 from quiltor.infrastructure.inference.token_cache import BoundedTokenCountCache
 from quiltor.modules.assistant.jobs import (
+    _DeadlineInference,
     assistant_error_status,
     classify_assistant_error,
     reset_at_of,
+)
+from quiltor.modules.assistant.ports import (
+    InferenceConnectionLostError,
+    InferenceUnavailableError,
+    InferenceValidationError,
+    ProviderBusyError,
 )
 from quiltor.modules.assistant.runtime import AssistantRuntime
 from quiltor.modules.assistant.schemas import json_schema_format
@@ -143,6 +152,15 @@ def schema_faults(schema: Any, path: str = "$") -> list[str]:
     return faults
 
 
+def optional_fields(schema: Any) -> int:
+    if isinstance(schema, list):
+        return sum(optional_fields(item) for item in schema)
+    if not isinstance(schema, dict):
+        return 0
+    own = len(set(schema.get("properties", {})) - set(schema.get("required", [])))
+    return own + sum(optional_fields(item) for item in schema.values())
+
+
 class FakeApi:
     """POST /v1/messages on loopback: records each request and answers from its queue."""
 
@@ -151,6 +169,8 @@ class FakeApi:
         self.queue: list[tuple[int, dict[str, Any], dict[str, str]]] = []
         self.default = answer()
         self.delay = 0.0
+        #: Read the request, then close the connection without an answer.
+        self.drop = False
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -162,10 +182,17 @@ class FakeApi:
                 headers = {key.lower(): value for key, value in self.headers.items()}
                 fake.requests.append((self.path, headers, body))
                 time.sleep(fake.delay)
+                if fake.drop:
+                    self.close_connection = True
+                    return
                 status, reply, extra = fake.queue.pop(0) if fake.queue else fake.default
                 wrong = [key for key in ("temperature", "top_p", "thinking") if key in body]
                 output = body.get("output_config", {}).get("format", {})
                 wrong += schema_faults(output.get("schema", {}))
+                if body["messages"][0]["role"] != "user":
+                    wrong.append("first message must be user")
+                if "haiku" in body["model"] and optional_fields(output.get("schema", {})) > 24:
+                    wrong.append("too many optional parameters")
                 if wrong:
                     status, reply, extra = failure(400, "invalid_request_error", str(wrong))
                 data = json.dumps(reply).encode("utf-8")
@@ -403,6 +430,11 @@ class StartTests(unittest.TestCase):
             ("QUILTOR_AI_KEY", {"QUILTOR_AI_KEY": KEY}, None),
             ("QUILTOR_AI_MODEL_NAME", {"QUILTOR_AI_MODEL_NAME": ""}, None),
             ("QUILTOR_AI_EFFORT", {"QUILTOR_AI_EFFORT": "none"}, None),
+            (
+                "QUILTOR_AI_MODEL_NAME",
+                {"QUILTOR_AI_MODEL_NAME": "claude-haiku-5-5"},
+                {"claude-haiku-5-5": PRICE},
+            ),
             ("QUILTOR_AI_KEY_FILE", {"QUILTOR_AI_KEY_FILE": ""}, None),
             ("QUILTOR_AI_KEY_FILE", {"QUILTOR_AI_KEY_FILE": str(self.folder / "no")}, None),
             ("QUILTOR_AI_KEY_FILE", {"QUILTOR_AI_KEY_FILE": str(empty)}, None),
@@ -425,6 +457,25 @@ class StartTests(unittest.TestCase):
                 with self.assertRaises(Exception) as raised:
                     engine.invoke(payload())
                 self.assertEqual(classify_assistant_error(raised.exception), "runtime_unavailable")
+
+    def test_a_model_whose_schema_limit_the_schemas_pass_is_refused(self):
+        environ = settings(
+            self.folder,
+            {"claude-haiku-5-5": PRICE},
+            QUILTOR_AI_MODEL_NAME="claude-haiku-5-5",
+        )
+        engine = AnthropicInferenceEngine(None, RecordingLogger(), environ=environ)
+        self.addCleanup(engine.close)
+        self.assertEqual(
+            engine.status()["reason"],
+            "QUILTOR_AI_MODEL_NAME=claude-haiku-5-5: Claude takes at most 24 optional parameters "
+            "in a schema for this model, and the world update of the assistant has 30.",
+        )
+        self.assertIsNone(anthropic_engine.documented_limits(MODEL))
+        sizes = [
+            anthropic_engine.schema_size(schema) for _, schema in anthropic_engine.reply_schemas()
+        ]
+        self.assertEqual(sizes, [(30, 1), (44, 3)])
 
     def test_the_rest_of_quiltor_starts_and_the_status_says_why(self):
         environ = {"QUILTOR_AI_PROVIDER": "anthropic", "QUILTOR_AI_MODEL_NAME": MODEL}
@@ -453,11 +504,11 @@ class StartTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_SDK, NEEDS_SDK)
 class AssistantThroughTheAdapterTests(_Claude):
-    def runtime(self) -> AssistantRuntime:
+    def runtime(self, inference: Any = None) -> AssistantRuntime:
         return AssistantRuntime(
             Path("."),
             Path("."),
-            self.engine(),
+            inference or self.engine(),
             progress=cast(Any, _Progress()),
             read_tools=StoryWorldReadTools(),
             token_cache=BoundedTokenCountCache(),
@@ -503,6 +554,115 @@ class AssistantThroughTheAdapterTests(_Claude):
         # The tool instructions are part of the cached front, which the rounds share.
         self.assertIn("search_manuscript", first["system"][-1]["text"])
         self.assertEqual(first["system"], second["system"])
+
+    def ask(self, runtime: AssistantRuntime, **options: Any) -> dict[str, Any]:
+        return runtime.complete(
+            "Suche die Manuskriptstellen.",
+            {"chapters": [{"id": "c1", "title": "Eins", "body": "Die Glocke klingt."}]},
+            {"nodes": [], "edges": [], "timeline": []},
+            world_revision=1,
+            **options,
+        )
+
+    def update(self, runtime: AssistantRuntime, **options: Any) -> dict[str, Any]:
+        """A world update of one chapter, in parts."""
+        return self.ask(runtime, chapter_ids=["c1"], mode="world_extraction", **options)
+
+    def test_a_history_cut_between_question_and_answer_starts_with_the_user(self):
+        self.api.default = answer({"step": {"action": "final", "final": REPLY}})
+        history = [
+            {"role": "user", "content": "Lange Frage. " * 600},
+            {"role": "assistant", "content": "Kurze Antwort."},
+        ]
+        self.ask(self.runtime(), history=history)
+        sent = self.api.requests[0][2]["messages"]
+        self.assertEqual(sent[0]["role"], "user")
+        self.assertNotIn("Lange Frage.", json.dumps(sent))
+        self.assertNotIn("Kurze Antwort.", json.dumps(sent))
+
+    def test_a_world_update_waits_twice_for_a_busy_api_and_a_question_does_not(self):
+        busy = failure(529, "overloaded_error", headers={"retry-after": "1"})
+        self.api.queue = [busy, busy]
+        self.api.default = answer(REPLY)
+        started = time.monotonic()
+        self.update(self.runtime())
+        self.assertGreaterEqual(time.monotonic() - started, 1.8)
+        self.assertEqual(len(self.api.requests), 3)
+        # A third busy answer ends the part.
+        self.api.requests.clear()
+        self.api.queue = [busy, busy, busy]
+        with self.assertRaises(ProviderBusyError):
+            self.update(self.runtime())
+        self.assertEqual(len(self.api.requests), 3)
+        # A chat question does not wait: it says when to try again.
+        self.api.requests.clear()
+        self.api.queue = []
+        self.api.default = failure(529, "overloaded_error", headers={"retry-after": "30"})
+        started = time.monotonic()
+        with self.assertRaises(ProviderBusyError):
+            self.ask(self.runtime())
+        self.assertLess(time.monotonic() - started, 10)
+
+    def test_the_wait_for_a_busy_api_can_be_cancelled_and_keeps_the_jobs_time(self):
+        self.api.default = failure(529, "overloaded_error", headers={"retry-after": "30"})
+        started = time.monotonic()
+        with self.assertRaises(InferenceUnavailableError) as raised:
+            self.update(self.runtime(), should_stop=lambda: time.monotonic() - started > 1)
+        self.assertEqual(str(raised.exception), "cancelled")
+        self.assertLess(time.monotonic() - started, 10)
+        # Ten seconds of the job are left: a wait of thirty is not begun.
+        self.api.requests.clear()
+        job = _DeadlineInference(self.engine(), 10.0, 10.0, lambda: 0.0)
+        started = time.monotonic()
+        with self.assertRaises(ProviderBusyError):
+            self.update(self.runtime(job))
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual(len(self.api.requests), 1)
+
+    def test_a_cut_answer_gets_more_thinking_room_and_twice_cut_is_not_repaired(self):
+        self.api.default = answer('{"proposals": [', "max_tokens")
+        engine = self.engine()
+        metered = self.metered(engine)
+        with self.assertRaises(InferenceValidationError):
+            self.update(self.runtime(metered))
+        room = anthropic_engine.THINKING_ROOM["medium"]
+        first, second, *rest = (body["max_tokens"] for _, _, body in self.api.requests)
+        self.assertEqual(second, 2 * first)
+        self.assertGreater(first, room)
+        # The part is asked once more with its growth, and nothing repairs either: four calls.
+        self.assertEqual(rest, [first, second])
+        held = [row["held_micro"] for row in rows(self.data)]
+        self.assertGreater(held[1] - held[0], room * PRICE["outputMicroPerMTok"] // 1_000_000)
+
+    def test_a_connection_that_breaks_costs_the_hold_and_is_not_asked_again(self):
+        self.api.drop = True
+        with self.assertRaises(InferenceConnectionLostError) as raised:
+            self.update(self.runtime(self.metered(self.engine())))
+        self.assertEqual(classify_assistant_error(raised.exception), "runtime_unavailable")
+        self.assertEqual(len(self.api.requests), 1)
+        [row] = rows(self.data)
+        self.assertEqual(row["cost_micro"], row["held_micro"])
+        self.assertGreater(row["held_micro"], 0)
+        # A connection that was never made costs nothing.
+        closed = FakeApi()
+        closed.close()
+        engine = AnthropicInferenceEngine(
+            None, self.log, environ=settings(self.data), base_url=closed.url
+        )
+        self.addCleanup(engine.close)
+        with self.assertRaises(InferenceUnavailableError):
+            self.metered(engine, job="refused").invoke(payload())
+        [row] = [row for row in rows(self.data) if row["job_id"] == "refused"]
+        self.assertEqual((row["state"], row["cost_micro"]), ("settled", 0))
+
+    def test_a_redirect_is_not_followed(self):
+        elsewhere = FakeApi()
+        self.addCleanup(elsewhere.close)
+        self.api.default = (307, {}, {"location": f"{elsewhere.url}/v1/messages"})
+        with self.assertRaises(InferenceHTTPError):
+            self.engine().invoke(payload())
+        self.assertEqual(len(self.api.requests), 1)
+        self.assertEqual(elsewhere.requests, [])
 
 
 @unittest.skipUnless(HAS_SDK, NEEDS_SDK)
@@ -590,21 +750,34 @@ class ProbeTests(_Claude):
         return code, out.getvalue()
 
     @unittest.skipUnless(HAS_SDK, NEEDS_SDK)
-    def test_the_probe_prints_model_tokens_and_cost_and_no_key(self):
-        self.api.default = answer({"ok": True})
+    def test_the_probe_sends_both_real_schemas_and_prints_one_line_each_and_no_key(self):
         code, text = self.probe()
         self.assertEqual(code, 0, text)
-        price = self.price()
-        for line in (
-            f"model:              {MODEL} (effort medium)",
-            "input tokens:       100",
-            "output tokens:      40",
-            "cache read tokens:  600",
-            "cache write tokens: 50",
-            f"cost:               ${call_cost_micro(price, USED) / 1_000_000:.6f}",
-        ):
-            self.assertIn(line, text)
+        sent = [body["output_config"]["format"]["schema"] for _, _, body in self.api.requests]
+        self.assertEqual(
+            sent,
+            [
+                anthropic_engine.claude_schema(json_schema_format(schema)["json_schema"]["schema"])
+                for _, schema in anthropic_engine.reply_schemas()
+            ],
+        )
+        self.assertEqual([optional_fields(schema) for schema in sent], [30, 44])
+        cost = call_cost_micro(self.price(), USED) / 1_000_000
+        self.assertIn(f"model: {MODEL} (effort medium)", text)
+        for title in ("world update", "chat step"):
+            self.assertIn(
+                f"{title} schema: accepted; input 100, output 40, cache read 600, "
+                f"cache write 50 tokens; ${cost:.6f} (price anthropic-test)\n",
+                text,
+            )
         self.assertNotIn(KEY, text)
+        # A refused schema is named, and the other one is still tried.
+        self.api.requests.clear()
+        self.api.queue = [failure(400, "invalid_request_error", "Schema is too complex")]
+        code, text = self.probe()
+        self.assertEqual(code, 1, text)
+        self.assertIn("world update schema: failed: The Claude API answered HTTP 400", text)
+        self.assertIn("chat step schema: accepted", text)
 
     def test_the_probe_says_why_it_cannot_call(self):
         code, text = self.probe(QUILTOR_AI_KEY_FILE="")
