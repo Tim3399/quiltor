@@ -8,13 +8,16 @@ scores 1.0 everywhere; world.test.mjs asserts that.
 The expectations go through the runner's own adaptation (`goldset_run.gold_entry`).
 """
 
+import importlib.util
 import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/evaluation/assistant"))
-import goldset_match as gm
-from goldset_run import gold_entry
+RUNNER = Path(__file__).resolve().parents[2] / "tools/evaluation/assistant/goldset_run.py"
+_spec = importlib.util.spec_from_file_location("goldset_run", RUNNER)
+assert _spec is not None and _spec.loader is not None
+run = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(run)
 
 dump = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 gold = dump["evaluation"]["gold"]
@@ -28,7 +31,7 @@ presence = {entry["id"]: entry for entry in dump["presence"]}
 def own_entries_as_proposals(entries):
     proposals = []
     for entry in entries:
-        if entry["category"] in gm.ELEMENT_CATEGORIES:
+        if entry["category"] in run.ELEMENT_CATEGORIES:
             node = nodes[entry["ref"]]
             proposals.append(
                 {
@@ -86,14 +89,14 @@ for chapter in sorted({entry["chapterId"] for entry in gold if entry["task"] == 
         "id": f"extract:{chapter}",
         "kind": "extract",
         "mode": "A",
-        "gold": [gold_entry(e) for e in entries],
+        "gold": [run.gold_entry(e) for e in entries],
         "titles": titles,
     }
-    result = gm.match_task(task, own_entries_as_proposals(entries))
-    per_category = gm.run_metrics([result], [task])["perCategory"]
+    result = run.match_task(task, own_entries_as_proposals(entries))
+    per_category = run.run_metrics([result], [task])["perCategory"]
     report[chapter] = {
         category: per_category[category]["f1"]
-        for category in gm.CATEGORIES
+        for category in run.CATEGORIES
         if any(result["counts"][category].values())
     }
 print(json.dumps(report))

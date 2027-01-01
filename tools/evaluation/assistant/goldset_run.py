@@ -272,7 +272,9 @@ def commit() -> str:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        description="Run the AI gold set against one engine and write F1 per category."
+    )
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--model", required=True, help="Name of the model, for the report.")
     parser.add_argument("--quantization", default="")

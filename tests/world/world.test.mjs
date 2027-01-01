@@ -1003,6 +1003,16 @@ test("the sentence bank's two languages match and its placeholders stand where G
   );
 });
 
+test("the large map stands beside the base maps, not far away from them (T-394)", () => {
+  const { nodes } = buildExampleWorld("de", { include: ["base", "large"] }).figures;
+  const map = nodes.find((node) => node.id === "l-map");
+  const harbour = nodes.find((node) => node.id === "nordhafen");
+  // Far apart, one view of both shrinks the pins on the map until they lie on each other.
+  assert.ok(map.mapX >= harbour.mapX + harbour.mapWidth, "the two sheets overlap");
+  assert.ok(map.mapX - harbour.mapX - harbour.mapWidth <= 300, "a gap between the sheets");
+  assert.equal(map.mapY, harbour.mapY);
+});
+
 test("the large part exports its novel as Markdown and text", () => {
   const markdown = exportWorld({ include: ["base", "large"], format: "md", folder: "l-novel" });
   const text = exportWorld({ include: ["base", "large"], format: "txt", folder: "l-novel" });

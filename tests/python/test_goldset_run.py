@@ -10,7 +10,6 @@ import contextlib
 import io
 import json
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -19,11 +18,13 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
+from tests.python.module_loader import load_module_from_path
 from tests.python.test_server_assistant import _LiveServerTestCase
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / "tools/evaluation/assistant"))
-import goldset_run  # noqa: E402
+goldset_run = load_module_from_path(
+    "goldset_run", ROOT / "tools/evaluation/assistant/goldset_run.py"
+)
 
 
 class ObedientModel:
