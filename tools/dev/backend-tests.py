@@ -45,11 +45,14 @@ DURATIONS = "durations.json"
 ALONE = frozenset(
     {
         "test_assistant_relay_engine.py",
+        "test_backup_damaged_network.py",
         "test_backup_login.py",
         "test_held_world.py",
         "test_inference_sidecar_key.py",
         "test_request_limits.py",
+        "test_server_guard.py",
         "test_two_processes.py",
+        "test_world_process_locks.py",
     }
 )
 # Named like a test module, but only fixtures other modules import.
@@ -57,6 +60,9 @@ SUPPORT_SUFFIX = "_support.py"
 
 # A module expected to take longer than this many seconds is split into one unit per class.
 SPLIT_SECONDS = 30.0
+
+# A unit still running after this many seconds hangs: it is ended and named, and the rest goes on.
+UNIT_TIMEOUT = 900.0
 
 RAN = re.compile(r"^Ran (\d+) tests? in ", re.MULTILINE)
 SKIPPED = re.compile(r"skipped=(\d+)")
@@ -156,7 +162,9 @@ def plan(modules: dict[str, Counter[str]], durations: dict[str, float]) -> list[
     return sorted(units, key=lambda unit: (-unit.seconds, unit.name))
 
 
-def run_unit(unit: Unit, start: Path, environment: dict[str, str]) -> Result:
+def run_unit(
+    unit: Unit, start: Path, environment: dict[str, str], timeout: float = UNIT_TIMEOUT
+) -> Result:
     command = [sys.executable, "-m", "unittest", "discover", "-v"]
     command += ["-s", str(start), "-t", str(start), "-p", unit.file]
     if unit.test_class:
@@ -164,19 +172,23 @@ def run_unit(unit: Unit, start: Path, environment: dict[str, str]) -> Result:
     began = time.monotonic()
     # A file, not a pipe: a process a test leaves behind would keep a pipe open for ever.
     with tempfile.TemporaryFile() as log:
-        code = subprocess.run(
-            command,
-            env=environment,
-            stdin=subprocess.DEVNULL,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            check=False,
-        ).returncode
+        try:
+            code = subprocess.run(
+                command,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                check=False,
+                timeout=timeout,
+            ).returncode
+            problems = [f"exit code {code}"] if code else []
+        except subprocess.TimeoutExpired:
+            problems = [f"still running after {timeout:.0f} s, ended"]
         log.seek(0)
         output = log.read().decode("utf-8", errors="replace").replace("\r\n", "\n")
     seconds = time.monotonic() - began
 
-    problems = [f"exit code {code}"] if code else []
     summaries = list(RAN.finditer(output))
     ran = int(summaries[-1][1]) if summaries else 0
     skipped = SKIPPED.search(output, summaries[-1].end()) if summaries else None
@@ -191,13 +203,18 @@ def run_unit(unit: Unit, start: Path, environment: dict[str, str]) -> Result:
 
 
 def run_all(
-    units: list[Unit], start: Path, environment: dict[str, str], workers: int, verbose: bool
+    units: list[Unit],
+    start: Path,
+    environment: dict[str, str],
+    workers: int,
+    verbose: bool,
+    timeout: float,
 ) -> list[Result]:
     results: list[Result] = []
 
     def run_group(group: list[Unit], size: int) -> None:
         with concurrent.futures.ThreadPoolExecutor(size) as pool:
-            futures = [pool.submit(run_unit, unit, start, environment) for unit in group]
+            futures = [pool.submit(run_unit, unit, start, environment, timeout) for unit in group]
             for future in concurrent.futures.as_completed(futures):
                 result = future.result()
                 results.append(result)
@@ -231,6 +248,12 @@ def main() -> int:
         default=max(1, (os.cpu_count() or 2) // 2),
         help="processes at once; 0 is one per processor (default: half the processors)",
     )
+    parser.add_argument(
+        "--unit-timeout",
+        type=float,
+        default=UNIT_TIMEOUT,
+        help="seconds after which a unit counts as hanging (default: %(default).0f)",
+    )
     parser.add_argument("--start", type=Path, default=START, help="the folder with the tests")
     parser.add_argument(
         "-v", "--verbose", action="store_true", help="print the output of green units too"
@@ -249,7 +272,7 @@ def main() -> int:
     environment = os.environ | {"PYTHONPATH": os.pathsep.join(filter(None, source_path))}
     modules, expected = discover(args.start)
     units = plan(modules, load_durations(args.start))
-    results = run_all(units, args.start, environment, workers, args.verbose)
+    results = run_all(units, args.start, environment, workers, args.verbose, args.unit_timeout)
     if args.write_durations:
         write_durations(args.start, results)
 

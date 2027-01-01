@@ -51,6 +51,15 @@ class Crash(unittest.TestCase):
         os._exit(3)
 """
 
+HANGING = """
+import time
+import unittest
+
+class Hangs(unittest.TestCase):
+    def test_waits(self):
+        time.sleep(300)
+"""
+
 # The second class is skipped as a whole: unittest leaves its two tests out of "Ran".
 SKIPPED_CLASS = """
 import unittest
@@ -100,7 +109,12 @@ class Environment(unittest.TestCase):
 
 
 class BackendRunnerTests(unittest.TestCase):
-    def run_suite(self, modules: dict[str, str], durations: dict[str, float] | None = None):
+    def run_suite(
+        self,
+        modules: dict[str, str],
+        durations: dict[str, float] | None = None,
+        options: tuple[str, ...] = (),
+    ):
         """Exit code and output of the runner on a suite of these files."""
         tests = Path(self.enterContext(tempfile.TemporaryDirectory())) / "tests"
         for name, source in modules.items():
@@ -110,7 +124,7 @@ class BackendRunnerTests(unittest.TestCase):
         if durations is not None:
             (tests / "durations.json").write_text(json.dumps({"units": durations}))
         completed = subprocess.run(
-            [sys.executable, str(RUNNER), "--start", str(tests), "--workers", "2"],
+            [sys.executable, str(RUNNER), "--start", str(tests), "--workers", "2", *options],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -168,6 +182,12 @@ class BackendRunnerTests(unittest.TestCase):
             {"test_crash.py": CRASHING},
             "FAILED unit test_crash: exit code 3; reported no 'Ran N tests' line",
         )
+
+    def test_a_module_that_hangs_is_ended_and_named(self):
+        code, output = self.run_suite({"test_hanging.py": HANGING}, options=("--unit-timeout", "8"))
+        self.assertEqual(code, 1, output)
+        self.assertIn("FAILED unit test_hanging: still running after 8 s, ended", output)
+        self.assertIn("test_waits (test_hanging.Hangs", output)
 
     def test_a_unit_that_loses_a_test_fails_the_run(self):
         self.assert_red(

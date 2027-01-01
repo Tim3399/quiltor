@@ -417,6 +417,7 @@ test.yml:
   no test is red. `tests/python/durations.json` puts the long modules first; a module without an
   entry counts with the average time per test, and `--write-durations` records a run. Modules
   that need the machine to themselves stand in `ALONE` in the runner and run last, one at a time.
+  A module still running after 15 minutes is ended and named as hanging; the others go on.
   The fallback is the serial command, which finds the same tests:
   `python -m unittest discover -s tests/python -t tests/python`.
 - **The desktop window runs inside Core** (T-458), ahead of the backend suite since T-277, so that a
