@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { uiLocaleStorageKey } from "../../i18n";
 import { quiltorClient } from "../../platform";
@@ -15,6 +15,35 @@ import {
 } from "./TextWorkspace.testSupport";
 
 describe("TextWorkspace chapter binder", () => {
+  it("keeps a chapter chosen before the effects of the first picture ran (T-714)", () => {
+    const first = requireValue(manuscript.chapters[0]);
+    const two: Manuscript = {
+      ...manuscript,
+      chapters: [first, { ...first, id: "chosen", title: "Gewählt" }],
+    };
+    let open = "";
+    function App() {
+      const [chapterId, setChapterId] = useState(first.id);
+      open = chapterId;
+      // The choice comes right after the commit, as a click on a slow machine does.
+      useLayoutEffect(() => setChapterId("chosen"), []);
+      return (
+        <TextWorkspace
+          manuscript={two}
+          figures={figures}
+          onChange={vi.fn()}
+          focus={false}
+          onFocus={vi.fn()}
+          currentChapterId={chapterId}
+          onCurrentChapterId={setChapterId}
+        />
+      );
+    }
+    render(<App />, { wrapper: TestProviders });
+    expect(open).toBe("chosen");
+    expect(screen.getByLabelText("Kapiteltitel")).toHaveValue("Gewählt");
+  });
+
   it("saves the chapter note from the right column", () => {
     const onChange = vi.fn();
     const view = renderWorkspace({

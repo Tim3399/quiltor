@@ -125,6 +125,14 @@ test("undo and redo reach the editor through late renders", async ({ page }) => 
   await expect(editor).toHaveText("Erster Satz. Zweiter Satz. Dritter.");
 });
 
+test("a chapter clicked right after the world opens is opened (T-714)", async ({ page }) => {
+  // Long enough that the click always comes before the effects of the first picture.
+  await delayRenders(page, 1000);
+  const { editor } = await openChapter(page, "Früher Klick");
+  await page.waitForTimeout(1500);
+  await expect(editor).toHaveText("Schreib los …");
+});
+
 test("a chapter note keeps every character typed through late renders", async ({ page }) => {
   await delayRenders(page, 35);
   const { world } = await openChapter(page, "Späte Notiz");
