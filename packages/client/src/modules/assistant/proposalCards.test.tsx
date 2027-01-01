@@ -274,6 +274,15 @@ describe("several at once (D-863)", () => {
     expect(node()?.sub).toBe("Archivarin");
   });
 
+  it("opens a package of which nothing was applied once a card of it is left", () => {
+    open(ada(), [update({ sub: "A" }), update({ sub: "B" }), update({ sub: "C" })], {
+      reply: { proposalGroup: { id: "p", proposalIndexes: [1, 2] } },
+    });
+    press("Alle übernehmen");
+    expect(card(1).getByRole("button", { name: "Ignorieren" })).toBeEnabled();
+    expect(card(2).getByRole("button", { name: "Übernehmen" })).toBeEnabled();
+  });
+
   it("does the same for a group", () => {
     const { node } = open(ada(), both, {
       reply: { proposalGroups: [{ id: "updates", proposalIndexes: [0, 1] }] },
