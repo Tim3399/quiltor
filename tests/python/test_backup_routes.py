@@ -165,6 +165,21 @@ class LocalLoginRouteTests(BackupRouteTestCase):
         )
         return answer["world"]["id"]
 
+    def test_keeping_a_version_never_uploads_it(self):
+        """T-526: `push` held app.lock over the network and no client sent it; it is refused."""
+        world_id = self.create_world()
+        self.sign_in()
+        seen = len(self.endpoint.seen)
+        status, _, raw = self.request(
+            "POST", "/api/backup", body={"worldId": world_id, "message": "m", "push": True}
+        )
+        self.assertEqual(status, 400, raw)
+        self.assertEqual(json.loads(raw)["error"]["code"], "request.invalid")
+        self.assertEqual(self.endpoint.seen[seen:], [])
+        status, _, raw = self.request("POST", "/api/backup", body={"worldId": world_id})
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(self.endpoint.seen[seen:], [])
+
     # ---------- status ----------
 
     def test_before_signing_in_the_dialog_is_told_where_it_stands(self):
@@ -293,8 +308,6 @@ class LocalLoginRouteTests(BackupRouteTestCase):
         seen = len(self.endpoint.seen)
         for method, path, body in (
             ("GET", "/api/backup/remote", None),
-            ("POST", "/api/backup", {"worldId": world_id, "message": "m", "push": True}),
-            ("POST", "/api/backup/restore", {"worldId": world_id, "snapshotId": "s"}),
             ("GET", f"/api/sync?world={world_id}", None),
             ("GET", f"/api/sync/preview?world={world_id}", None),
             ("POST", "/api/sync", {"worldId": world_id, "action": "sync"}),
@@ -313,8 +326,6 @@ class LocalLoginRouteTests(BackupRouteTestCase):
             lambda *_args, authorization, **_kwargs: authorization(),
         )
         for path, body in (
-            ("/api/backup", {"worldId": world_id, "message": "m", "push": True}),
-            ("/api/backup/restore", {"worldId": world_id, "snapshotId": "s"}),
             ("/api/backups/damaged/restore", {"worldId": world_id, "source": "server"}),
         ):
             with self.subTest(attempt=path), damaged:
@@ -336,8 +347,6 @@ class LocalLoginRouteTests(BackupRouteTestCase):
         )
         routes = (
             ("GET", "/api/backup/remote", None),
-            ("POST", "/api/backup", {"worldId": world_id, "message": "m", "push": True}),
-            ("POST", "/api/backup/restore", {"worldId": world_id, "snapshotId": "s"}),
             ("POST", "/api/backups/damaged/restore", {"worldId": world_id, "source": "server"}),
         )
         for refusal, expected in (

@@ -60,7 +60,7 @@ import time
 import traceback
 import webbrowser
 from collections.abc import Callable, Iterator
-from contextlib import ExitStack, contextmanager, suppress
+from contextlib import AbstractContextManager, ExitStack, contextmanager, suppress
 from email.utils import parsedate_to_datetime
 from functools import partial
 from hashlib import sha256
@@ -112,6 +112,10 @@ MAX_BODY_BYTES = 128 * 1024 * 1024
 # A smaller body is not counted against these, so that a note or a short save never waits for
 # an import. A larger one can be refused as busy, and the client sends it again by itself.
 UNCOUNTED_BODY_BYTES = 256 * 1024
+# Large answers in memory until their last byte is sent, for a client that reads slowly or not at
+# all: the largest comparison takes 24 MiB as JSON, or 32 where every letter is a quote.
+MAX_ANSWER_BYTES_PER_ACCOUNT = 40 * 1024 * 1024
+MAX_ANSWER_BYTES = 80 * 1024 * 1024
 # At most this many handler threads at once; a further connection is answered 503 with
 # Retry-After on the accepting thread. Overridable for an operator who sized the host.
 MAX_HANDLER_THREADS = int(os.environ.get("QUILTOR_MAX_HANDLER_THREADS", "128") or "128")
@@ -521,7 +525,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             request = log_schema.current_request.get()
             if request is not None:
                 obj = {**obj, "error": {**obj["error"], "requestId": request.request_id}}
-        body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        self.send_json_bytes(self.json_bytes(obj), code, headers)
+
+    @staticmethod
+    def json_bytes(obj) -> bytes:
+        return json.dumps(obj, ensure_ascii=False).encode("utf-8")
+
+    def answers_being_sent(self, account: str) -> AbstractContextManager[Hold]:
+        """What large answers of this account take of the server's memory until they are sent."""
+        return cast(Server, self.server).answers.growing(account)
+
+    def send_json_bytes(self, body: bytes, code: int = 200, headers: dict | None = None) -> None:
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
@@ -1787,6 +1801,7 @@ class Server(socketserver.ThreadingTCPServer):
         self.reserve = Shares(RESERVED_THREADS_PER_ADDRESS, RESERVED_THREADS)
         self.documents = Shares(MAX_BODY)
         self.bodies = Shares(MAX_BODY_BYTES_PER_ACCOUNT, MAX_BODY_BYTES)
+        self.answers = Shares(MAX_ANSWER_BYTES_PER_ACCOUNT, MAX_ANSWER_BYTES)
         # Connections with a thread and no whole request yet, and since when.
         self._waiting: dict[object, float] = {}
         self._waiting_lock = threading.Lock()

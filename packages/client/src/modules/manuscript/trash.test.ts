@@ -68,6 +68,23 @@ describe("manuscript chapter trash", () => {
     });
   });
 
+  it("closes the gap a chapter leaves among its siblings", () => {
+    const source = manuscript();
+    source.chapters.push({ id: "c3", title: "Zuletzt", body: "", note: "" });
+    source.structure?.items.push({
+      id: "chapter:c3",
+      kind: "chapter",
+      chapterId: "c3",
+      position: 2,
+    });
+    const items = moveChapterToTrash(source, "c2").structure?.items;
+    expect(items?.map(({ id, position }) => [id, position])).toEqual([
+      ["folder:f1", 0],
+      ["chapter:c1", 0],
+      ["chapter:c3", 1],
+    ]);
+  });
+
   it("falls back to root after the original folder is removed", () => {
     const deleted = moveChapterToTrash(manuscript(), "c1");
     deleted.structure = {

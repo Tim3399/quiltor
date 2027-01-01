@@ -127,10 +127,10 @@ describe("the replace in the whole book", () => {
   it("saves, keeps a version, replaces, and one undo takes everything back", async () => {
     const order: string[] = [];
     save.mockImplementation(async () => void order.push("save"));
-    snapshot.mockImplementation(async (name, upload) => {
+    snapshot.mockImplementation(async (name) => {
       order.push("keep");
       expect(bodies()).toEqual(START);
-      expect([name, upload]).toEqual(["Vor dem Ersetzen: „Tor“ → „Tür“", false]);
+      expect(name).toBe("Vor dem Ersetzen: „Tor“ → „Tür“");
       return { ok: true, created: true, log: [] } as unknown as Saved;
     });
     await openDialog("Tor", "Tür");

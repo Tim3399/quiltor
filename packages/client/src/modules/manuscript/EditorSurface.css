@@ -177,15 +177,15 @@
 .prose-editor .cm-line {
   padding: 0;
 }
-/* How a paragraph reads, at its edge. Wider than its line, so that a pointer finds the title. */
+/* How a paragraph reads, at its edge. */
 .prose-editor .cm-line.has-readability {
   position: relative;
 }
-.prose-editor .readability-bar {
+.prose-editor .has-readability::before {
+  content: "";
   position: absolute;
   inset-block: var(--space-2);
   inset-inline-start: calc(-1 * var(--space-14));
-  width: var(--space-12);
 }
 .prose-editor .cm-placeholder {
   color: var(--muted);
