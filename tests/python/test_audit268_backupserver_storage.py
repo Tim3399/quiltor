@@ -123,7 +123,7 @@ class PathHandlingTest(BackupServerCase):
                     body = b"" if method == "PUT" else None
                     status, _, _ = self.request(method, path, body)
                     self.assertIn(status, {400, 404, 405}, f"{method} {path}")
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     def test_world_name_cannot_collide_with_internal_names(self) -> None:
         # Worlds named like the lock file, the quarantine or the sync head are legal names
@@ -200,17 +200,17 @@ class SizeAndQuotaTest(BackupServerCase):
         self.assertTrue(self._put_head("-1").startswith(b"HTTP/1.0 413"))
         self.assertTrue(self._put_head("101", b"x" * 101).startswith(b"HTTP/1.0 413"))
         self.assertTrue(self._put_head("abc").startswith(b"HTTP/1.0 400"))
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     def test_truncated_body_is_refused(self) -> None:
         answer = self._put_head("10", b"abc")
         self.assertTrue(answer.startswith(b"HTTP/1.0 400"))
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     def test_body_must_hash_to_its_name(self) -> None:
         status, _, _ = self.request("PUT", f"/v1/worlds/w/blobs/{DIGEST}", b"not the preimage")
         self.assertEqual(status, 400)
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     def test_explicit_quota_is_enforced_and_counts_orphan_blobs(self) -> None:
         self.server_module.POLICIES = {
@@ -430,7 +430,7 @@ class StreamedUploadTest(BackupServerCase):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and self.stored_files():
             time.sleep(0.05)
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
 
 class SocketTimeoutTest(BackupServerCase):
@@ -574,7 +574,7 @@ class PolicyTest(BackupServerCase):
         status, _, answer = self.request("PUT", f"/v1/worlds/w/blobs/{DIGEST}", b"")
         self.assertEqual(status, 403)
         self.assertEqual(json.loads(answer)["code"], "cloud.read_only")
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     def test_expiry_during_a_slow_upload_is_caught_under_the_account_lock(self) -> None:
         self._policy(deleteAfter=self._iso(100))
@@ -592,7 +592,7 @@ class PolicyTest(BackupServerCase):
         status, _, answer = self.request("PUT", f"/v1/worlds/w/blobs/{digest}", payload)
         self.assertEqual(status, 403)
         self.assertEqual(json.loads(answer)["code"], "cloud.account_expired")
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
 
 class ResponseHygieneTest(BackupServerCase):
@@ -650,7 +650,7 @@ class ResponseHygieneTest(BackupServerCase):
             with self.subTest(method=method):
                 status, _, _ = self.request(method, f"/v1/worlds/w/blobs/{DIGEST}", None)
                 self.assertEqual(status, 501)
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     def test_access_log_never_contains_the_token_or_the_body(self) -> None:
         payload = b"Der Morgen lag still ueber dem Hafen."

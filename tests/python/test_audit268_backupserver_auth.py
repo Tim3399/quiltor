@@ -101,7 +101,7 @@ class IntrospectionFailClosedTest(BackupServerCase):
         with self.assertRaises(OSError):
             status, _, _ = self.request("GET", ACCOUNT_PATH)
             self.fail(f"a garbled issuer answer must not yield a response, got {status}")
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
 
 class AudienceAndAuthorizedPartyTest(BackupServerCase):
@@ -151,7 +151,7 @@ class AudienceAndAuthorizedPartyTest(BackupServerCase):
         digest = hashlib.sha256(payload).hexdigest()
         status, _, _ = self.request("PUT", f"/v1/worlds/w/blobs/{digest}", payload)
         self.assertIn(status, {401, 403})
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     # S268-200 (token type): introspection of a refresh or ID token is also active:true.
     # Nothing looks at `typ` or `token_type`, so such a token works as a bearer.
@@ -291,7 +291,7 @@ class SubjectIsolationTest(BackupServerCase):
                 self.server_module._tokens.clear()
                 status, _, _ = self.request("PUT", f"/v1/worlds/w/blobs/{DIGEST}", b"")
                 self.assertEqual(status, 403)
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
         self.assertEqual([p for p in self.root.iterdir()], [])
 
     def test_valid_but_odd_subjects_stay_inside_root(self) -> None:
