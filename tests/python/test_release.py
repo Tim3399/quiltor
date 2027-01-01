@@ -852,6 +852,9 @@ class RegenerateDependencyLocksTests(unittest.TestCase):
             self.assertEqual(written["locks"][0]["sha256"], hashlib.sha256(content).hexdigest())
 
 
+TEST_EVIDENCE = {"verdict": "full-success", "runId": 41738619319, "runAttempt": 2}
+
+
 class ReleaseManifestTests(unittest.TestCase):
     MARKERS: ClassVar[dict[str, str]] = {
         "macos_direct": "distribution/release-targets/macos-direct.enabled",
@@ -960,12 +963,14 @@ class ReleaseManifestTests(unittest.TestCase):
                     self._images(),
                     self._artifacts(artifact_root, repo_root=repo_root),
                     repo_root,
+                    tests=TEST_EVIDENCE,
                 )
                 self.assertEqual(release_manifest.native_targets(repo_root), targets)
                 self.assertEqual(manifest["profiles"], profiles)
                 self.assertEqual([item["name"] for item in manifest["artifacts"]], names)
                 self.assertEqual({item["scheme"] for item in manifest["signatures"]}, schemes)
-                self.assertEqual(manifest["schemaVersion"], 7)
+                self.assertEqual(manifest["schemaVersion"], 8)
+                self.assertEqual(manifest["testEvidence"], TEST_EVIDENCE)
                 self.assertEqual(manifest["dataAssets"], release_manifest.data_asset_records())
                 self.assertEqual(manifest["sourceRevision"], "a" * 40)
                 self.assertTrue(all(len(item["sha256"]) == 64 for item in manifest["artifacts"]))
@@ -1023,7 +1028,9 @@ class ReleaseManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 release_manifest.ManifestError, "missing Quiltor-3.3.1.dmg"
             ):
-                release_manifest.create("3.3.1", "a" * 40, self._images(), artifacts, repo_root)
+                release_manifest.create(
+                    "3.3.1", "a" * 40, self._images(), artifacts, repo_root, tests=TEST_EVIDENCE
+                )
 
     def test_files_cli_lists_only_canonical_artifacts_and_signature_records(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1036,6 +1043,7 @@ class ReleaseManifestTests(unittest.TestCase):
                 self._images(),
                 self._artifacts(artifact_root, repo_root=repo_root),
                 repo_root,
+                tests=TEST_EVIDENCE,
             )
             manifest_path = artifact_root / "release-manifest.json"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -1057,14 +1065,42 @@ class ReleaseManifestTests(unittest.TestCase):
                 ],
             )
 
+    def test_only_a_green_full_matrix_with_its_attempt_makes_a_manifest(self):
+        """T-345: the manifest says which attempt the tests passed in, and accepts no other verdict."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            arguments = ["create", "--version", "3.3.1", "--source-revision", "a" * 40]
+            for artifact in self._artifacts(root):
+                arguments += ["--artifact", str(artifact)]
+            images = self._images()
+            path = root / "release-manifest.json"
+            arguments += ["--web-image", images["web-self-hosted"]]
+            arguments += ["--backup-image", images["backup-service"], "--output", str(path)]
+            arguments += ["--test-run-id", "41738619319", "--test-run-attempt", "2"]
+            status = release_manifest.main([*arguments, "--test-verdict", "full-success"])
+            self.assertEqual(status, 0)
+            manifest = release_manifest.load(path)
+            self.assertEqual(manifest["testEvidence"], TEST_EVIDENCE)
+
+            for name, evidence, error in (
+                ("reduced", {**TEST_EVIDENCE, "verdict": "reduced-success"}, "verdict"),
+                ("design left out", {**TEST_EVIDENCE, "verdict": "full-matrix-x"}, "verdict"),
+                ("a red gate", {**TEST_EVIDENCE, "verdict": ""}, "verdict"),
+                ("no attempt", {"verdict": "full-success", "runId": 1}, "exactly"),
+                ("attempt as text", {**TEST_EVIDENCE, "runAttempt": "2"}, "runAttempt"),
+                ("attempt zero", {**TEST_EVIDENCE, "runAttempt": 0}, "runAttempt"),
+                ("a truth value", {**TEST_EVIDENCE, "runId": True}, "runId"),
+            ):
+                with self.subTest(name=name):
+                    path.write_text(json.dumps({**manifest, "testEvidence": evidence}), "utf-8")
+                    with self.assertRaisesRegex(release_manifest.ManifestError, error):
+                        release_manifest.load(path)
+
     def test_verification_rejects_a_missing_artifact(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             manifest: dict[str, Any] = release_manifest.create(
-                "3.3.1",
-                "a" * 40,
-                self._images(),
-                self._artifacts(root),
+                "3.3.1", "a" * 40, self._images(), self._artifacts(root), tests=TEST_EVIDENCE
             )
             (root / "quiltor-3.3.1.tar.gz").unlink()
             path = root / "release-manifest.json"
@@ -1080,10 +1116,7 @@ class ReleaseManifestTests(unittest.TestCase):
             artifacts[-1] = root / "quiltor-3.3.1-source.tar.gz"
             with self.assertRaisesRegex(release_manifest.ManifestError, "canonical"):
                 release_manifest.create(
-                    "3.3.1",
-                    "a" * 40,
-                    self._images(),
-                    artifacts,
+                    "3.3.1", "a" * 40, self._images(), artifacts, tests=TEST_EVIDENCE
                 )
 
     def test_mac_attestation_requires_native_verification_and_notarization(self):
@@ -1116,6 +1149,7 @@ class ReleaseManifestTests(unittest.TestCase):
                 self._images(),
                 self._artifacts(artifact_root, repo_root=repo_root),
                 repo_root,
+                tests=TEST_EVIDENCE,
             )
             self._attest_signatures(manifest, artifact_root)
             manifest_path = artifact_root / "release-manifest.json"
@@ -1136,11 +1170,7 @@ class ReleaseManifestTests(unittest.TestCase):
             revision = "a" * 40
             artifacts = self._artifacts(artifact_root, version, repo_root)
             manifest: dict[str, Any] = release_manifest.create(
-                version,
-                revision,
-                self._images(),
-                artifacts,
-                repo_root,
+                version, revision, self._images(), artifacts, repo_root, tests=TEST_EVIDENCE
             )
             self._attest_signatures(manifest, artifact_root)
             manifest_path = artifact_root / "release-manifest.json"
@@ -1165,10 +1195,7 @@ class ReleaseManifestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             manifest: dict[str, Any] = release_manifest.create(
-                "3.3.1",
-                "a" * 40,
-                self._images(),
-                self._artifacts(root),
+                "3.3.1", "a" * 40, self._images(), self._artifacts(root), tests=TEST_EVIDENCE
             )
             manifest_path = root / "release-manifest.json"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -1186,25 +1213,28 @@ class ReleaseManifestTests(unittest.TestCase):
                     "backup-service": "ghcr.io/example/quiltor-backup:3.3.1",
                 },
                 [],
+                tests=TEST_EVIDENCE,
             )
 
     def test_manifest_rejects_unnamed_or_misbound_oci_images(self):
         with self.assertRaisesRegex(release_manifest.ManifestError, "named"):
             # Deliberately the wrong shape: values without their image names.
-            release_manifest.create("3.3.1", "a" * 40, cast(Any, self._images().values()), [])
+            release_manifest.create(
+                "3.3.1", "a" * 40, cast(Any, self._images().values()), [], tests=TEST_EVIDENCE
+            )
         swapped = self._images()
         swapped["web-self-hosted"], swapped["backup-service"] = (
             swapped["backup-service"],
             swapped["web-self-hosted"],
         )
         with self.assertRaisesRegex(release_manifest.ManifestError, "repository"):
-            release_manifest.create("3.3.1", "a" * 40, swapped, [])
+            release_manifest.create("3.3.1", "a" * 40, swapped, [], tests=TEST_EVIDENCE)
 
     def test_loaded_manifest_rejects_role_contract_or_digest_retargeting(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             manifest: dict[str, Any] = release_manifest.create(
-                "3.3.1", "a" * 40, self._images(), self._artifacts(root)
+                "3.3.1", "a" * 40, self._images(), self._artifacts(root), tests=TEST_EVIDENCE
             )
             manifest_path = root / "release-manifest.json"
             for field, value, error in (
@@ -1227,8 +1257,12 @@ class ReleaseManifestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             artifacts = self._artifacts(root)
-            first = release_manifest.create("3.3.1", "a" * 40, self._images("1", "2"), artifacts)
-            second = release_manifest.create("3.3.1", "a" * 40, self._images("3", "4"), artifacts)
+            first = release_manifest.create(
+                "3.3.1", "a" * 40, self._images("1", "2"), artifacts, tests=TEST_EVIDENCE
+            )
+            second = release_manifest.create(
+                "3.3.1", "a" * 40, self._images("3", "4"), artifacts, tests=TEST_EVIDENCE
+            )
             self.assertNotEqual(first["images"], second["images"])
             manifest_path = root / "first-run-manifest.json"
             manifest_path.write_text(json.dumps(first), encoding="utf-8")
@@ -4384,6 +4418,7 @@ class BaselineTriggerContractTests(unittest.TestCase):
             ("no filter", paths.group(0), "", "push paths"),
             ("the client", '      - "packages/client/**"\n', "", "packages/client/"),
             ("the texts", '      - "locales/**"\n', "", "locales/"),
+            ("the compiler settings", '      - "tsconfig*.json"\n', "", "tsconfig.app.json"),
             ("the world", '      - "tests/world/**"\n', "", "tests/world/"),
             ("the spec", '      - "tests/e2e/visual-baseline.spec.ts"\n', "", "baseline.spec.ts"),
             (
@@ -4613,14 +4648,14 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         """Full mode with a deselected job is red; a reduced run with a chosen skip passes."""
         code, output, written = run_gate_script(self.workflow, gate_values("true"))
         self.assertEqual(code, 0, output)
-        self.assertEqual(written, "verdict=full-success\n")
+        self.assertEqual(written, "verdict=full-success\nrun_attempt=2\n")
 
         # Without the design suite on every system a full matrix is no release evidence (T-559).
         for chosen in ("false", ""):
             values = {**gate_values("true"), "DESIGN_ON_EVERY_SYSTEM": chosen}
             code, output, written = run_gate_script(self.workflow, values)
             self.assertEqual(code, 0, output)
-            self.assertEqual(written, "verdict=full-matrix-design-on-linux-only\n")
+            self.assertEqual(written, "verdict=full-matrix-design-on-linux-only\nrun_attempt=2\n")
 
         values = gate_values("true", selected={"cross-platform-native": "false"}, results={})
         code, output, written = run_gate_script(self.workflow, values)
@@ -4637,7 +4672,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         code, output, written = run_gate_script(self.workflow, values)
         self.assertEqual(code, 0, output)
         self.assertIn("portable-core: skipped, not selected by the plan", output)
-        self.assertEqual(written, "verdict=reduced-success\n")
+        self.assertEqual(written, "verdict=reduced-success\nrun_attempt=2\n")
 
         values = gate_values("true", results={"frontend": "failure"})
         code, output, written = run_gate_script(self.workflow, values)
@@ -4695,6 +4730,31 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.assert_mutation_fails(validate, original, replacement, "concurrency")
+
+    def test_no_workflow_cancels_a_run_on_main(self):
+        """D-700: CodeQL cancelled the analysis of the push before."""
+        validate = workflow_contract.validate_only_pull_requests_cancel
+        validate(self.sources)
+        codeql = TEST_WORKFLOW.parent / "codeql.yml"
+        source = self.sources[codeql]
+        cancel = "cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+        group = "github.event_name == 'pull_request' && github.ref || github.run_id"
+        for name, original, replacement in (
+            ("every run cancels", cancel, "cancel-in-progress: true\n"),
+            ("every push cancels", cancel, cancel.replace("== 'pull_request'", "== 'push'")),
+            ("one group per branch", group, "github.ref"),
+            (
+                "a job of its own cancels",
+                "    runs-on: ubuntu-24.04\n",
+                "    runs-on: ubuntu-24.04\n    concurrency:\n      group: x\n"
+                "      cancel-in-progress: true\n",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(source.count(original), 1)
+                mutated = {**self.sources, codeql: source.replace(original, replacement)}
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "codeql.yml"):
+                    validate(mutated)
 
     def test_c13_a_test_reading_the_attempt_fails(self):
         validate = workflow_contract.validate_no_attempt_dependent_tests
@@ -5045,6 +5105,14 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 web_if,
                 web_if.replace("      && needs.tests.outputs.verdict == 'full-success'\n", ""),
                 "web-image must run only on: needs.tests.outputs.verdict",
+            ),
+            (
+                "the manifest invents the attempt",
+                w.validate_artifact_edges,
+                BUILD_WORKFLOW,
+                "          TEST_RUN_ATTEMPT: ${{ needs.tests.outputs.run_attempt }}\n",
+                "          TEST_RUN_ATTEMPT: '1'\n",
+                "must name the tests it builds on",
             ),
             # C-7
             (
@@ -6151,6 +6219,7 @@ class WritingDataReleaseContractTests(unittest.TestCase):
             ReleaseManifestTests._images(),
             ReleaseManifestTests._artifacts(artifact_root),
             data=data,
+            tests=TEST_EVIDENCE,
         )
         ReleaseManifestTests._attest_signatures(manifest, artifact_root)
         path = artifact_root / "release-manifest.json"
@@ -6161,7 +6230,7 @@ class WritingDataReleaseContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = self._manifest(Path(directory), WRITING_DATA_PIN)
             manifest = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(manifest["schemaVersion"], 7)
+            self.assertEqual(manifest["schemaVersion"], 8)
             self.assertEqual(
                 manifest["dataAssets"],
                 [

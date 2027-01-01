@@ -125,7 +125,8 @@ name and no step. Its annotations say why:
 Nothing in this repository cancelled it:
 
 - no `timeout-minutes` in `test.yml`, and a timeout counts execution, not queue time;
-- `test.yml`'s concurrency cancels only pull requests, and `release.yml` has none;
+- `test.yml`'s concurrency cancels only pull requests, and `release.yml` has none (see "What may be
+  cancelled");
 - every matrix has `fail-fast: false`, and the browser slot that failed at 23:35:51 is in another
   job;
 - `browser-e2e` started at 23:37:30, after the cancellation, and only reads results.
@@ -271,14 +272,18 @@ suite always runs.
 Left out, each slot says so in its log and in the run's summary, and the verdict is
 `full-matrix-design-on-linux-only`, never `full-success`: such a run is no release evidence. The
 planner assigns the product suite first and the design suite onto what is left, so the slots stay
-even without it: `test-shards.mjs plan` on the suites of v3.27.0 gives 3.1 minutes of product and
-unit tests on every Windows slot and 7.6 on every macOS slot, with 1.2 and 3.4 minutes of design
-tests on top when they run.
+even without it: `test-shards.mjs plan` prints the minutes of both suites for every slot.
 
 **Reading a run afterwards** (T-345). GitHub gives the inputs of a manual run back nowhere, so its
 name carries them: `Test of <branch>: full matrix`, `full matrix, design on Linux only` or
 `reduced matrix` (`display_title` in the API). `browser-e2e` writes the verdict into the summary
-with the run and its attempt.
+with the run and its attempt, and a release keeps them for good: `release-manifest.json` carries
+`testEvidence` with `verdict`, `runId` and `runAttempt`. The attempt is the one the tests passed in,
+so a release whose tests needed a rerun says so; rerunning a later job does not change it.
+`release_manifest.py` makes and loads no manifest with another verdict than `full-success`.
+
+No run is cut short because its tree was tested before: every run tests for itself, and the verdict
+always speaks of its own jobs.
 
 **On request only.** Two jobs start with a manual run that asks for them, and no gate waits for
 them: `llama_conformance` (`docs/architecture/local-ai-conformance.md`) and `pdf_sandbox_profile`
@@ -740,7 +745,7 @@ the checkout (`persist-credentials: false`).
 ### The gate: `browser-e2e`
 
 `browser-e2e` keeps its name (no branch-protection change) and now gates every filtered job. It
-needs `plan` and all nine filtered jobs, runs `if: always()`, and per job passes only `success`,
+needs `plan` and every filtered job, runs `if: always()`, and per job passes only `success`,
 or `skipped` when the plan did not select it. A selection is written as `!= 'false'`, so a
 missing plan output counts as selected and its skip is red. Failure, cancellation, a failed plan
 and any other skip are red. `FILTERED_JOBS` in `workflow_contract.py` is the list; a new job in
@@ -756,12 +761,19 @@ filtered job to be selected except the reduced-only smoke test (`REDUCED_ONLY`),
 `verdict=full-success` only after that and only with the design suite on every system; `workflow_call.outputs.verdict` points at it, with
 `permissions: {}`. A push to main no longer starts this workflow: `release.yml` calls it with
 `full_matrix: true` and `design_on_every_system: true`, so the check is reported as `Full test matrix / browser-e2e` there and as
-`browser-e2e` on a pull request. Only pull requests cancel superseded runs; every other run has a
-group of its own (before, 13 of the last 60 main pushes were cancelled by a newer push). The
-release now runs the full matrix once, beside its own gate, instead of twice at the same time.
-`workflow_contract.py` holds the verdict, the expansions (6 Linux slots, 2 core runners, 22
-cross-platform browser slots), the triggers, the concurrency, the allowed step conditions and
-that a full-mode run skips nothing.
+`browser-e2e` on a pull request. The release now runs the full matrix once, beside its own gate, instead of twice at the same time.
+`workflow_contract.py` holds the verdict, the expansions (`FULL_MATRIX_EXPANSIONS`), the triggers,
+the concurrency, the allowed step conditions and that a full-mode run skips nothing.
+
+### What may be cancelled
+
+Only a pull request's superseded run. A push to main, a manual run and a scheduled one are never
+cancelled by a newer one (D-700); before, 13 of the last 60 main pushes were. In Test, the llama
+conformance, the AppArmor profile and CodeQL each of them has a group of its own, so two manual runs
+on one branch, with the same inputs or not, both finish. Release Build has no group at all. Release
+Publish, the writing data and the visual baselines run one after another: a running one is never
+cancelled, only one that still waits gives way to a newer one.
+`validate_only_pull_requests_cancel` in `workflow_contract.py` holds this for every workflow.
 
 ### Browser jobs start beside `frontend` (T-46)
 
@@ -1011,9 +1023,9 @@ The workflow used to start on every push outside `main`; with one push per task 
 stood in the queue in one night. It now starts
 
 - on a push that changes what the pictures are made from: the client, the texts, the test world,
-  the spec with its pictures, and the tools and configurations that take them. The workflow lists
-  the paths; `validate_bootstrap_triggers` derives them from the imports and is red when one is
-  missing;
+  the spec with its pictures, and the tools and configurations that take them, the `tsconfig` files
+  included. The workflow lists the paths; `validate_bootstrap_triggers` derives them from the
+  imports and is red when one is missing;
 - and only when that push brings a commit no earlier push had. A reset, or a new branch on a
   commit that was already pushed, shows a skipped run and takes no runner;
 - on a dispatch, always.

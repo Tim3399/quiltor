@@ -1957,6 +1957,9 @@ VERDICT_OUTPUT = (
     "      verdict:\n"
     '        description: "full-success only when every job the full matrix requires succeeded"\n'
     "        value: ${{ jobs.browser-e2e.outputs.verdict }}\n"
+    "      run_attempt:\n"
+    '        description: "The attempt of the run that reached the verdict"\n'
+    "        value: ${{ jobs.browser-e2e.outputs.run_attempt }}\n"
 )
 TEST_CONCURRENCY = (
     "\nconcurrency:\n"
@@ -1988,9 +1991,11 @@ GATE_TAIL = (
     "          fi\n"
     "          # The attempt belongs to the evidence: a rerun of red jobs reaches a verdict too"
     " (T-345).\n"
+    "          # The release manifest carries it; a later rerun of other jobs keeps this output.\n"
     '          echo "- Verdict: \\`$verdict\\`, run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT"'
     ' >> "$GITHUB_STEP_SUMMARY"\n'
     '          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"\n'
+    '          echo "run_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"\n'
 )
 
 
@@ -2105,7 +2110,8 @@ def validate_full_matrix_verdict(sources: dict[Path, str]) -> None:
     aggregator = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "browser-e2e")
     for evidence in (
         "    permissions: {}\n",
-        "    outputs:\n      verdict: ${{ steps.gate.outputs.verdict }}\n",
+        "    outputs:\n      verdict: ${{ steps.gate.outputs.verdict }}\n"
+        "      run_attempt: ${{ steps.gate.outputs.run_attempt }}\n",
         "        id: gate\n",
         "          FULL_MATRIX: ${{ needs.plan.outputs.full_matrix }}\n",
         "          DESIGN_ON_EVERY_SYSTEM: ${{ needs.plan.outputs.design_on_every_system }}\n",
@@ -2131,7 +2137,7 @@ def validate_full_matrix_verdict(sources: dict[Path, str]) -> None:
         raise WorkflowContractError(
             "browser-e2e must end with the verdict, written only after every check passed"
         )
-    if aggregator.count("GITHUB_OUTPUT") != 1 or aggregator.count("full-success") != 1:
+    if aggregator.count("GITHUB_OUTPUT") != 2 or aggregator.count("full-success") != 1:
         raise WorkflowContractError("browser-e2e may write its verdict in exactly one place")
 
 
@@ -3128,6 +3134,17 @@ def validate_tests_call_permissions(sources: dict[Path, str]) -> None:
         raise WorkflowContractError("release.yml:tests may hand no secrets to test.yml")
 
 
+# The manifest names the tests the release was built on (T-345): the values of the called matrix,
+# never this job's own attempt.
+MANIFEST_TEST_EVIDENCE = (
+    "          TEST_VERDICT: ${{ needs.tests.outputs.verdict }}\n",
+    "          TEST_RUN_ATTEMPT: ${{ needs.tests.outputs.run_attempt }}\n",
+    '            --test-verdict "$TEST_VERDICT"\n',
+    '            --test-run-id "$GITHUB_RUN_ID"\n',
+    '            --test-run-attempt "$TEST_RUN_ATTEMPT"\n',
+)
+
+
 def validate_artifact_edges(sources: dict[Path, str]) -> None:
     """
     C-6: every artifact job needs the release jobs and the tests, and runs on full-success.
@@ -3150,8 +3167,14 @@ def validate_artifact_edges(sources: dict[Path, str]) -> None:
                 raise WorkflowContractError(f"release.yml:{name} must run only on: {term}")
     if "tests" in _needs(_job_body(build, "release-gate")):
         raise WorkflowContractError("release-gate runs beside the tests and may not need them")
-    if VERDICT_TERM not in (_and_terms(_job_condition(_job_body(build, "release-manifest"))) or []):
+    manifest = _job_body(build, "release-manifest")
+    if VERDICT_TERM not in (_and_terms(_job_condition(manifest)) or []):
         raise WorkflowContractError("release-manifest must run only on: " + VERDICT_TERM)
+    for evidence in MANIFEST_TEST_EVIDENCE:
+        if manifest.count(evidence) != 1:
+            raise WorkflowContractError(
+                f"release-manifest must name the tests it builds on: {evidence.strip()}"
+            )
     complete = _job_body(build, "release-complete")
     for evidence in (
         "    if: ${{ always() && needs.release-plan.outputs.release == 'true' }}\n",
@@ -3202,6 +3225,34 @@ def validate_single_entry(sources: dict[Path, str]) -> None:
             raise WorkflowContractError(
                 f"release.yml:{name} decides release; only release-plan may"
             )
+
+
+PULL_REQUEST_ONLY = "${{ github.event_name == 'pull_request' }}"
+
+
+def validate_only_pull_requests_cancel(sources: dict[Path, str]) -> None:
+    """
+    D-700: no workflow cancels a run on main, or a manual or scheduled one.
+
+    `cancel-in-progress` is false or holds for a pull request only. In the second case every
+    other run needs a group of its own: in a shared one a newer run still replaces a waiting one.
+    """
+
+    for path, source in sources.items():
+        code = _without_comments(source)
+        for block in re.findall(r"^ *concurrency:(.*\n(?: +.*\n)*)", code + "\n", re.MULTILINE):
+            cancel = re.search(r"cancel-in-progress: *([^\n]*?) *$", block, re.MULTILINE)
+            if cancel is None or cancel.group(1) == "false":
+                continue
+            group = re.search(r"^ *group: *([^\n]*)", block, re.MULTILINE)
+            own = (
+                group is not None and "|| " in group.group(1) and "github.run_id" in group.group(1)
+            )
+            if cancel.group(1) != PULL_REQUEST_ONLY or not own:
+                raise WorkflowContractError(
+                    f"{path.name} may cancel a superseded pull request only, and gives every "
+                    "other run a group of its own"
+                )
 
 
 def validate_release_concurrency(sources: dict[Path, str]) -> None:
@@ -3543,6 +3594,7 @@ BOOTSTRAP_READ = (
     "package-lock.json",
     "package.json",
     "tests/e2e/visual-baseline.spec.ts-snapshots/",
+    "tsconfig",  # Vite and Playwright compile with them
 )
 JS_IMPORT = re.compile(r"""(?:\bfrom|\bimport|\bimport\()\s*["'](\.[^"'\n]+)["']""")
 
@@ -3790,6 +3842,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_tests_call_permissions(sources)
         validate_artifact_edges(sources)
         validate_single_entry(sources)
+        validate_only_pull_requests_cancel(sources)
         validate_release_concurrency(sources)
         validate_dry_run_boundary(sources)
         validate_publish_selection(sources)
