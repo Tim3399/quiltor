@@ -53,6 +53,7 @@ on:
       - "tools/dev/warm-vite.mjs"
       - "tools/quality/check_visual_baseline_reach.mjs"
       - "tools/quality/visual_baseline_reach.mjs"
+      - "tsconfig*.json"
       - "vite.config.ts"
   workflow_dispatch:
     inputs:
