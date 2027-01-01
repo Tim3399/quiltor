@@ -403,7 +403,7 @@ class LocalLoginRouteTests(BackupRouteTestCase):
             status, headers, raw = self.request(
                 "POST",
                 "/api/backup",
-                body={"worldId": world_id, "message": "Test", "push": True},
+                body={"worldId": world_id, "message": "Test"},
             )
 
         self.assertEqual(status, 502)
