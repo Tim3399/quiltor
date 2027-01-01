@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
+
+from quiltor.modules.assistant.usage_cost import UsageTokens
 
 
 class TooManyOpenJobs(RuntimeError):
@@ -43,6 +46,9 @@ class IdempotencyConflict(RuntimeError):
 
 
 class IncompleteInferenceResponse(RuntimeError):
+    #: What the provider billed for the cut answer, where the engine knows it (T-712).
+    usage: UsageTokens | None = None
+
     def __init__(self, raw_content: str, finish_reason: str):
         super().__init__("The local model did not finish the response before its output limit.")
         self.raw_content = raw_content
@@ -73,6 +79,29 @@ class InferenceBusyError(InferenceUnavailableError):
 
 class InferenceValidationError(RuntimeError):
     """The runtime returned a response outside the required inference contract."""
+
+    #: What the provider billed for it, where the engine knows it (T-712).
+    usage: UsageTokens | None = None
+
+
+class ProviderBusyError(InferenceBusyError):
+    """A provider answered that it takes no call now, and from when it may again (T-712)."""
+
+    def __init__(self, message: str, retry_at: datetime) -> None:
+        super().__init__(message)
+        self.retry_at = retry_at
+
+
+class InferenceRefusedError(Exception):
+    """The model declined the request. Served and billed, so it carries its usage (T-712).
+
+    Not a RuntimeError, like `UsageRefused`: the planner and the tool loop go on without a
+    failed call, and a refusal must end the job instead.
+    """
+
+    def __init__(self, *, usage: UsageTokens | None = None) -> None:
+        super().__init__("The model declined to answer this request.")
+        self.usage = usage
 
 
 class InferenceContextTooLargeError(RuntimeError):

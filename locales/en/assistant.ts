@@ -54,6 +54,10 @@ export const assistant = {
     "The answer did not arrive in time. Try again, or ask a narrower question about fewer chapters.",
   assistantJobErrorRuntimeUnavailable:
     "The language model cannot be reached right now. Try again in a moment.",
+  assistantJobErrorBusy: "The server AI is busy right now. Try again in a moment.",
+  assistantJobBusyRetryAt: "From {time} at the earliest.",
+  assistantJobErrorRefused:
+    "The language model declined this request. Phrase it differently or choose another passage.",
   assistantJobErrorContextTooLarge:
     "That was too much text at once for the language model. Another AI may manage it. For a question in the chat, a narrower question or a new chat helps too.",
   assistantJobErrorTruncated:

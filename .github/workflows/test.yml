@@ -190,6 +190,11 @@ jobs:
       - name: Install declared Python dependencies
         run: python -m pip install --quiet -e .
 
+      # The Claude engine of the hosted image (T-712) is not a core dependency: its tests run
+      # against the SDK the image locks.
+      - name: Install the image's hash-checked lock
+        run: python -m pip install --quiet --require-hashes -r distribution/web/self-hosted/requirements.lock
+
       # test_restore_full_disk needs a small disk to fill (T-436). Ubuntu 24.04 forbids the
       # user namespace it would otherwise mount one in, so the job mounts it and names it.
       # A failed mount ends nothing here: the test then skips, and the report below warns.
@@ -331,6 +336,10 @@ jobs:
       # check:python-guards imports quiltor through the same install.
       - name: Install the project for the type check and the Python guards
         run: python -m pip install --quiet -e . "pystray>=0.19" "Pillow>=10" "hatchling==1.31.0"
+
+      # pyright resolves the Claude engine's SDK (T-712) from the image's lock.
+      - name: Install the image's hash-checked lock for the type check
+        run: python -m pip install --quiet --require-hashes -r distribution/web/self-hosted/requirements.lock
 
       # make_brand.py and make_icons.py draw the brand files, and test_make_brand and
       # test_make_icons compare the checked-in ones with a fresh drawing. Both modules skip

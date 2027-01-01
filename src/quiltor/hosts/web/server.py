@@ -39,7 +39,8 @@ refresh; QUILTOR_ASSISTANT_MAX_OPEN_JOBS (default 3, 1-100) bounds the open jobs
 account. A key in QUILTOR_AI_KEY or QUILTOR_AI_KEY_FILE sends inference to the
 OpenAI-compatible endpoint at QUILTOR_AI_URL instead of a local runtime, with
 QUILTOR_AI_MODEL_NAME as the model and QUILTOR_AI_JSON_MODE=json_object for providers
-that ignore json_schema. See the README for all of them.
+that ignore json_schema. QUILTOR_AI_PROVIDER=anthropic instead sends it to Claude's own
+API, with the key from QUILTOR_AI_KEY_FILE only. See the README for all of them.
 """
 
 import errno

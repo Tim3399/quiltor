@@ -33,7 +33,7 @@ app = typer.Typer(
 )
 config_app = typer.Typer(help="Read or write persisted QUILTOR_* settings (~/.quiltor/config.env).")
 app.add_typer(config_app, name="config")
-usage_app = typer.Typer(help="Reports of the assistant usage ledger of this host (operators).")
+usage_app = typer.Typer(help="Usage ledger and Claude engine of this host (operators).")
 app.add_typer(usage_app, name="usage")
 
 DEFAULT_HOME = Path.home() / ".quiltor"
@@ -46,6 +46,15 @@ KNOWN_KEYS: dict[str, str] = {
     "QUILTOR_OIDC_CLIENT_SECRET": "OIDC client secret.",
     "QUILTOR_PUBLIC_URL": "Public base URL Quiltor is reachable at (must match the OIDC redirect URI).",
     "QUILTOR_COOKIE_SECURE": "Session cookie Secure flag: auto (default), 0, or 1.",
+    "QUILTOR_AI_PROVIDER": (
+        "anthropic = the server AI is Claude, over Anthropic's own API at a fixed address; the key "
+        "comes from QUILTOR_AI_KEY_FILE only, and QUILTOR_AI_URL and QUILTOR_AI_KEY stay unset. "
+        "Needs QUILTOR_AI_MODEL_NAME and a limits file with a price for that model. Unset = the "
+        "local or OpenAI-compatible engine."
+    ),
+    "QUILTOR_AI_EFFORT": (
+        "How hard Claude thinks: low, medium, high, xhigh or max. Default: medium."
+    ),
     "QUILTOR_AI_URL": (
         "Inference endpoint: base URL without /v1. Unset = spawn the bundled local runtime. "
         "With QUILTOR_AI_KEY it is an external OpenAI-compatible provider and must be https."
@@ -54,11 +63,11 @@ KNOWN_KEYS: dict[str, str] = {
         "API key of an external OpenAI-compatible provider at QUILTOR_AI_URL. Set = external mode, "
         "no local runtime. Not together with QUILTOR_AI_KEY_FILE."
     ),
-    "QUILTOR_AI_KEY_FILE": "File holding that API key instead (e.g. a Docker secret).",
-    "QUILTOR_AI_MODEL_NAME": "The request's model field for the endpoint, e.g. gpt-4o-mini. Default: local.",
+    "QUILTOR_AI_KEY_FILE": "File holding that API key, or the Claude key (e.g. a Docker secret).",
+    "QUILTOR_AI_MODEL_NAME": "The request's model field, e.g. gpt-4o-mini or claude-sonnet-5-6. Default: local.",
     "QUILTOR_AI_JSON_MODE": (
-        "json_object for providers that ignore response_format json_schema (Anthropic); the "
-        "schema then goes into the prompt."
+        "json_object for providers that ignore response_format json_schema; the schema then "
+        "goes into the prompt."
     ),
     "QUILTOR_TRUSTED_PROXIES": (
         "Comma-separated IP addresses of the reverse proxies in front of Quiltor. Only their "
@@ -477,6 +486,15 @@ def usage_report(
     if limits:
         argv += ["--limits", limits]
     raise typer.Exit(code=run_usage_report(argv))
+
+
+@usage_app.command("probe")
+def usage_probe() -> None:
+    """One small real call to Claude: model, token classes and cost; the provider bills it."""
+    _load_config()
+    from quiltor.hosts.cli.usage_probe import run as run_usage_probe
+
+    raise typer.Exit(code=run_usage_probe([]))
 
 
 def main_entry() -> None:

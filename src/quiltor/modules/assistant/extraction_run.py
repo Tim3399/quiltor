@@ -26,6 +26,7 @@ from quiltor.modules.assistant.ports import (
     InferenceBusyError,
     InferenceContextTooLargeError,
     InferenceDeadlineError,
+    InferenceRefusedError,
     InferenceTimeoutError,
     InferenceUnavailableError,
     InferenceValidationError,
@@ -56,7 +57,13 @@ def is_cancelled(exc: BaseException) -> bool:
 def may_retry(exc: Exception) -> bool:
     """Whether the same part can pass on a second try with the same input."""
     if is_cancelled(exc) or isinstance(
-        exc, (InferenceDeadlineError, InferenceContextTooLargeError, UsageRefused)
+        exc,
+        (
+            InferenceDeadlineError,
+            InferenceContextTooLargeError,
+            InferenceRefusedError,
+            UsageRefused,
+        ),
     ):
         return False
     return not (isinstance(exc, ClientEngineFailure) and exc.code == "client_unavailable")
@@ -112,6 +119,7 @@ def is_expected(exc: BaseException) -> bool:
             ExtractionPartFailedError,
             IncompleteInferenceResponse,
             InferenceContextTooLargeError,
+            InferenceRefusedError,
             InferenceTimeoutError,
             InferenceUnavailableError,
             InferenceValidationError,

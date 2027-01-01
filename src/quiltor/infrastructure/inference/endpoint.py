@@ -39,23 +39,29 @@ def _has_control_characters(value: str) -> bool:
     return any(ord(character) < 32 or ord(character) == 127 for character in value)
 
 
+def read_key_file(path: Path) -> str:
+    """The key that QUILTOR_AI_KEY_FILE holds; the errors name the variable, never the value."""
+    try:
+        if path.stat().st_size > MAX_KEY_LENGTH:
+            raise RuntimeError("QUILTOR_AI_KEY_FILE is larger than 4096 bytes.")
+        key = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise RuntimeError("QUILTOR_AI_KEY_FILE cannot be read.") from exc
+    if not key:
+        raise RuntimeError("QUILTOR_AI_KEY_FILE is empty.")
+    if _has_control_characters(key):
+        raise RuntimeError("QUILTOR_AI_KEY_FILE contains control characters.")
+    return key
+
+
 def _read_key(environ: Mapping[str, str]) -> str:
     inline = environ.get("QUILTOR_AI_KEY", "")
     key_file = environ.get("QUILTOR_AI_KEY_FILE", "")
     if inline and key_file:
         raise RuntimeError("Set QUILTOR_AI_KEY or QUILTOR_AI_KEY_FILE, not both.")
     if key_file:
-        path = Path(key_file)
-        try:
-            if path.stat().st_size > MAX_KEY_LENGTH:
-                raise RuntimeError("QUILTOR_AI_KEY_FILE is larger than 4096 bytes.")
-            key = path.read_text(encoding="utf-8").strip()
-        except (OSError, UnicodeDecodeError) as exc:
-            raise RuntimeError("QUILTOR_AI_KEY_FILE cannot be read.") from exc
-        if not key:
-            raise RuntimeError("QUILTOR_AI_KEY_FILE is empty.")
-    else:
-        key = inline
+        return read_key_file(Path(key_file))
+    key = inline
     if len(key) > MAX_KEY_LENGTH:
         raise RuntimeError("QUILTOR_AI_KEY is longer than 4096 characters.")
     if _has_control_characters(key):
@@ -106,4 +112,4 @@ def resolve_endpoint(environ: Mapping[str, str] = os.environ) -> InferenceEndpoi
     return InferenceEndpoint(url=url.rstrip("/"), api_key=key, external=True, model_name=model_name)
 
 
-__all__ = ["DEFAULT_INFERENCE_URL", "InferenceEndpoint", "resolve_endpoint"]
+__all__ = ["DEFAULT_INFERENCE_URL", "InferenceEndpoint", "read_key_file", "resolve_endpoint"]

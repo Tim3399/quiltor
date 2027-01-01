@@ -106,7 +106,7 @@ Es gibt drei Fälle:
 
 ### Externer KI-Endpunkt (OpenAI-kompatibel)
 
-Mit einem API-Schlüssel spricht Quiltor einen OpenAI-kompatiblen Anbieter an, etwa OpenAI, OpenRouter oder Anthropics OpenAI-kompatiblen Endpunkt. Dann startet keine lokale Runtime.
+Mit einem API-Schlüssel spricht Quiltor einen OpenAI-kompatiblen Anbieter an, etwa OpenAI oder OpenRouter. Dann startet keine lokale Runtime. Für Claude siehe unten.
 
 | Variable                | Zweck                                                                                                                                                                          |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -114,7 +114,7 @@ Mit einem API-Schlüssel spricht Quiltor einen OpenAI-kompatiblen Anbieter an, e
 | `QUILTOR_AI_KEY`        | API-Schlüssel des Anbieters. Schaltet den externen Modus ein.                                                                                                                  |
 | `QUILTOR_AI_KEY_FILE`   | Alternativ: Datei, die den Schlüssel enthält (z. B. ein Docker-Secret). Nicht zusammen mit `QUILTOR_AI_KEY`.                                                                   |
 | `QUILTOR_AI_MODEL_NAME` | Feld `model` im Request, z. B. `gpt-4o-mini`. Standard `local`.                                                                                                                |
-| `QUILTOR_AI_JSON_MODE`  | `json_object`, wenn der Anbieter `response_format: json_schema` stillschweigend ignoriert (Anthropic).                                                                         |
+| `QUILTOR_AI_JSON_MODE`  | `json_object`, wenn der Anbieter `response_format: json_schema` stillschweigend ignoriert.                                                                         |
 
 Im externen Modus gilt:
 
@@ -131,6 +131,36 @@ QUILTOR_AI_URL=https://api.openai.com \
 QUILTOR_AI_KEY_FILE=/run/secrets/quiltor_ai_key \
 QUILTOR_AI_MODEL_NAME=gpt-4o-mini \
 python3 apps/web/server.py
+```
+
+### Claude als Server-KI
+
+Eine gehostete Instanz kann die KI des Servers auf Claude laufen lassen, über Anthropics eigene
+Messages-API. Anthropics OpenAI-kompatibler Endpunkt ist dafür kein Weg: Aktuelle Claude-Modelle
+lehnen die Anfragen dieser Schicht ab. Die Claude-Anbindung steckt im selbst gehosteten Image; die
+Desktop-Programme enthalten sie nicht.
+
+| Variable                        | Zweck                                                                                                          |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `QUILTOR_AI_PROVIDER`           | `anthropic`. Nicht gesetzt: die lokale oder OpenAI-kompatible KI von oben.                                     |
+| `QUILTOR_AI_MODEL_NAME`         | Das Claude-Modell, z. B. `claude-sonnet-5-6` oder das günstigere `claude-haiku-5-5`.                           |
+| `QUILTOR_AI_EFFORT`             | Wie gründlich das Modell nachdenkt: `low`, `medium`, `high`, `xhigh` oder `max`. Standard `medium`.            |
+| `QUILTOR_AI_KEY_FILE`           | Datei mit dem API-Schlüssel (ein Docker-Secret). Nur so wird der Schlüssel übergeben.                          |
+| `QUILTOR_ASSISTANT_LIMITS_FILE` | Die Grenzen-Datei mit einem Preiseintrag für das Modell (siehe `assistant-limits.example.json`). Hier Pflicht. |
+
+- Die Adresse ist fest `https://api.anthropic.com`. `QUILTOR_AI_URL` oder `QUILTOR_AI_KEY` zusammen mit diesem Anbieter werden abgelehnt.
+- Ohne gültige Grenzen-Datei, ohne Preis für das Modell oder ohne lesbare Schlüsseldatei wird die KI des Servers abgelehnt. Ihr Status nennt die Variable, alles Übrige in Quiltor startet. Preise ändern sich; vergleiche sie mit Anthropics Preisseite.
+- Das Nachdenken zählt zum Antwortlimit eines Aufrufs. Deshalb verlangt jeder Aufruf zusätzlich zur Antwort Platz zum Nachdenken, und das Verbrauchsbuch hält diesen schlimmsten Fall fest, bis der Aufruf mit dem tatsächlichen Verbrauch abgerechnet ist.
+- Der System-Prompt ist für den Prompt-Cache markiert. Das Verbrauchsbuch führt Eingabe, Ausgabe, Cache-Lesen und Cache-Schreiben getrennt.
+- Eine abgelehnte Anfrage, aufgebrauchtes Guthaben oder Ausgabenlimit, eine ausgelastete API (429, 529) und ein abgewiesener Schlüssel haben je eine eigene Meldung. Quiltor wiederholt einen Aufruf nicht von selbst.
+- Der Schlüssel erscheint weder im Status noch im Log noch in Fehlermeldungen.
+
+Ob alles funktioniert, zeigt ein Befehl: Er macht einen kleinen Aufruf und nennt Modell,
+Token-Arten und Kosten, nie den Schlüssel. Anthropic berechnet den Aufruf; im Verbrauchsbuch
+steht er nicht.
+
+```bash
+docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_probe
 ```
 
 Die gebündelten Runtime-Backends verwenden aktuell ein Kontextfenster von 8192 Tokens. Anfragen an die gebündelte Runtime bleiben auf Loopback.

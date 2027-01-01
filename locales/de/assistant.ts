@@ -56,6 +56,11 @@ export const assistant = {
     "Die Antwort kam nicht rechtzeitig. Versuche es noch einmal, oder stelle eine engere Frage zu weniger Kapiteln.",
   assistantJobErrorRuntimeUnavailable:
     "Das Sprachmodell ist gerade nicht erreichbar. Versuche es gleich noch einmal.",
+  assistantJobErrorBusy:
+    "Die KI des Servers ist gerade ausgelastet. Versuche es gleich noch einmal.",
+  assistantJobBusyRetryAt: "Frühestens ab {time}.",
+  assistantJobErrorRefused:
+    "Das Sprachmodell hat diese Anfrage abgelehnt. Formuliere sie anders oder wähle eine andere Textstelle.",
   assistantJobErrorContextTooLarge:
     "Das war zu viel Text auf einmal für das Sprachmodell. Eine andere KI schafft es vielleicht. Bei einer Frage im Chat hilft auch eine engere Frage oder ein neuer Chat.",
   assistantJobErrorTruncated:

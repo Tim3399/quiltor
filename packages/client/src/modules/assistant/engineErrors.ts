@@ -34,6 +34,9 @@ const JOB_MESSAGES: Readonly<Record<string, MessageKey>> = {
   response_truncated: "assistantJobErrorTruncated",
   validation_error: "assistantJobErrorValidation",
   assistant_error: "assistantJobErrorUnknown",
+  // The server AI on a provider's API (T-712): it is busy, or the model declined.
+  engine_busy: "assistantJobErrorBusy",
+  response_refused: "assistantJobErrorRefused",
   // The server sends these as engineError; the words are the same either way.
   chapter_too_long: "assistantErrorChapterTooLong",
   extraction_incomplete: "assistantErrorExtractionIncomplete",
@@ -130,6 +133,10 @@ export function assistantErrorMessage(
     if (jobError.detail) console.warn("assistant job:", jobError.code, jobError.detail);
     if (isUsageRefusal(jobError.code)) {
       return usageRefusalMessage(jobError.code, jobError.resetAt, t, browserOffered);
+    }
+    if (jobError.code === "engine_busy" && jobError.resetAt) {
+      const time = formatMoment(jobError.resetAt, readUiLocale());
+      return `${t("assistantJobErrorBusy")} ${t("assistantJobBusyRetryAt", { time })}`;
     }
     return t(JOB_MESSAGES[jobError.code] ?? "assistantJobErrorUnknown");
   }

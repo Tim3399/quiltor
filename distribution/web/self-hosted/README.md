@@ -20,5 +20,11 @@ the period per model, accounts above 50 % of their month limit) runs inside the 
 read-only: `docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_report`.
 Restoring the data folder from an older backup winds the usage ledger back with it; see
 "Usage report" in `docs/operations/installation.md`. An external OpenAI-compatible
-provider is set with `QUILTOR_AI_URL`, `QUILTOR_AI_KEY` or `QUILTOR_AI_KEY_FILE`,
-`QUILTOR_AI_MODEL_NAME` and, for Anthropic, `QUILTOR_AI_JSON_MODE=json_object`.
+provider is set with `QUILTOR_AI_URL`, `QUILTOR_AI_KEY` or `QUILTOR_AI_KEY_FILE` and
+`QUILTOR_AI_MODEL_NAME`.
+
+For Claude set `QUILTOR_AI_PROVIDER=anthropic`, `QUILTOR_AI_MODEL_NAME` (e.g.
+`claude-sonnet-5-6`), `QUILTOR_AI_KEY_FILE` (the key, as a Docker secret) and a limits file with
+a price for the model; `QUILTOR_AI_EFFORT` is optional (default `medium`). Check it with one
+small, billed call: `docker compose exec quiltor python3 -m quiltor.hosts.cli.usage_probe`.
+Details: "Claude as the server engine" in `docs/assistant.md`.
