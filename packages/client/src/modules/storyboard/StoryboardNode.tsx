@@ -231,41 +231,12 @@ function useOverflowing() {
   return { ref, overflowing };
 }
 
-/**
- * Scrolls the written note under a finger. The canvas takes the browser's own touch scrolling
- * (`touch-action: none`), and its gestures stop the event before React hears of it.
- */
-function useTouchScroll(written: HTMLElement | null) {
-  useEffect(() => {
-    if (!written) return undefined;
-    let finger = 0;
-    const start = (event: TouchEvent) => {
-      finger = event.touches[0].clientY;
-    };
-    const move = (event: TouchEvent) => {
-      const scroller = written.querySelector<HTMLElement>(".cm-scroller");
-      if (!scroller || event.touches.length !== 1) return;
-      const zoom = scroller.getBoundingClientRect().height / scroller.offsetHeight || 1;
-      scroller.scrollTop += (finger - event.touches[0].clientY) / zoom;
-      finger = event.touches[0].clientY;
-    };
-    written.addEventListener("touchstart", start, { passive: true });
-    written.addEventListener("touchmove", move, { passive: true });
-    return () => {
-      written.removeEventListener("touchstart", start);
-      written.removeEventListener("touchmove", move);
-    };
-  }, [written]);
-}
-
 function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
   const { t } = useI18n();
   const { item } = data;
   const isNoteCard = item.kind === "note";
   const { ref: noteRef, overflowing } = useOverflowing();
-  // The note's wrapper while it is written in.
-  const [written, setWritten] = useState<HTMLElement | null>(null);
-  useTouchScroll(written);
+  const [written, setWritten] = useState(false);
   // A reference or storyboard card is called what its title line says (T-662).
   const name =
     item.kind === "reference" || item.kind === "storyboard"
@@ -309,9 +280,9 @@ function StoryboardNodeNoteEditor({ data }: { data: StoryboardFlowNodeData }) {
       ref={isNoteCard ? undefined : noteRef}
       // While the note is written in, the wheel scrolls its text and not the board.
       className={written ? `${className} nowheel` : className}
-      onFocus={(event) => setWritten(event.currentTarget)}
+      onFocus={() => setWritten(true)}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget)) setWritten(null);
+        if (!event.currentTarget.contains(event.relatedTarget)) setWritten(false);
       }}
       data-title-heading-lines={hiddenLines || undefined}
       data-overflowing={(!isNoteCard && overflowing) || undefined}

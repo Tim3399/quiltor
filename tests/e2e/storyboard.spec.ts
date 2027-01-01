@@ -932,9 +932,11 @@ test("the mouse wheel scrolls a storyboard card's content instead of zooming", a
   const pane = page.locator(".storyboard-flow .react-flow__pane");
   const paneBounds = await pane.boundingBox();
   if (!paneBounds) throw new Error("Storyboard pane has no browser bounds");
+  const cardBounds = await card.boundingBox();
+  if (!cardBounds) throw new Error("The note card has no browser bounds");
   const freePoint = {
-    x: paneBounds.x + Math.round(paneBounds.width * 0.68),
-    y: paneBounds.y + Math.round(paneBounds.height * 0.26),
+    x: Math.round((paneBounds.x + cardBounds.x) / 2),
+    y: Math.round(cardBounds.y + cardBounds.height / 2),
   };
   expect(
     await page.evaluate(({ x, y }) => {
@@ -942,7 +944,8 @@ test("the mouse wheel scrolls a storyboard card's content instead of zooming", a
       return Boolean(
         target?.closest(".react-flow__pane") &&
           !target.closest(
-            ".storyboard-empty-state, .storyboard-breadcrumb-panel, .react-flow__controls, .react-flow__minimap",
+            // The cards lie inside the pane's element, so the pane alone does not mean free.
+            ".react-flow__node, .storyboard-empty-state, .storyboard-breadcrumb-panel, .react-flow__controls, .react-flow__minimap",
           ),
       );
     }, freePoint),
