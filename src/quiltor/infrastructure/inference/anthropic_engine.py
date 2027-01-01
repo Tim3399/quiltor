@@ -22,6 +22,7 @@ The `anthropic` package is imported only here and only when this provider is set
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
@@ -245,6 +246,10 @@ class AnthropicInferenceEngine:
                     "which this installation does not include."
                 )
             else:
+                # Their debug lines quote what was sent and answered -- the author's text and
+                # whatever the provider echoes. Also with ANTHROPIC_LOG set, they stay quiet.
+                for name in ("anthropic", "httpx2", "httpcore2"):
+                    logging.getLogger(name).setLevel(logging.WARNING)
                 self._client = anthropic.Anthropic(
                     api_key=settings.api_key,
                     base_url=base_url,
