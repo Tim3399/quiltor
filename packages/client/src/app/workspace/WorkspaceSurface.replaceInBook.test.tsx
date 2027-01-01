@@ -150,7 +150,7 @@ describe("the replace in the whole book", () => {
     await openDialog("Tor", "Pforte");
     const text = editorViewOf(await screen.findByLabelText("Kapiteltext"));
     const at = () => text.state.doc.sliceString(text.state.selection.main.head);
-    act(() => text.dispatch({ selection: { anchor: START[0].indexOf("nd ") } }));
+    act(() => text.dispatch({ selection: { anchor: START[0].indexOf("und ") } }));
     const words = at().slice(0, 3);
     fireEvent.click(confirm());
     await closed();

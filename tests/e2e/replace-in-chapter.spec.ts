@@ -178,9 +178,10 @@ test("A redraw while the palette loads does not widen the selected word", async 
   await page.keyboard.press("ControlOrMeta+k");
   await expect(text(page)).not.toBeFocused();
   // What a hint does that arrives now: its redraw moves one end to the start of the text.
+  // Through the range: `extend` would take the focus too, and the palette would close.
   await page.evaluate(() => {
     const line = document.querySelector('[aria-label="Kapiteltext"] .cm-line');
-    if (line) document.getSelection()?.extend(line, 0);
+    if (line) document.getSelection()?.getRangeAt(0).setStart(line, 0);
   });
   arrive();
   await page.getByLabel("Suchbegriff").fill("ersetzen");

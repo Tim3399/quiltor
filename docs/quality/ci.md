@@ -306,9 +306,9 @@ test.yml with GitHub's comparison rules for these cases:
 | OIDC browser sessions (on a pull request only when it reaches them) | 1                           | 1                      |
 | Core on macOS and Windows                                           | 2                           | 2                      |
 | Linux browser slots + `browser-e2e` aggregator                      | 6 + 1                       | 6 + 1                  |
-| Browser on Windows (18 slots) and macOS (4 slots)                   | 22                          | --                     |
+| Browser on Windows (19 slots) and macOS (4 slots)                   | 23                          | --                     |
 | Smoke on Windows and macOS                                          | --                          | 2                      |
-| **Total**                                                           | **38** (was 23)             | **18** (was 23)        |
+| **Total**                                                           | **39** (was 23)             | **18** (was 23)        |
 
 Why this cut:
 
@@ -320,7 +320,7 @@ Why this cut:
   with slots 2 and 3 (6.5). Windows has run the whole product suite that way for a long time, so
   the tests do not depend on each other's order there. **Should the first CI run show
   order-dependent failures on Linux anyway, they belong to T-34 (flakes), not back into T-33.**
-- **Windows has eighteen slots since T-696, after fourteen (T-539, D-661), thirteen (T-439-2, D-590), twelve, ten (T-266), nine (T-220) and eight.** Chromium exhausted the Windows runner's network buffers after
+- **Windows has nineteen slots since T-711, after eighteen (T-696), fourteen (T-539, D-661), thirteen (T-439-2, D-590), twelve, ten (T-266), nine (T-220) and eight.** Chromium exhausted the Windows runner's network buffers after
   more than 115 product tests, even with serialized contexts. The slots keep each product
   process below that; the design shard runs as its own process afterwards.
 - **Fewer setups, the same tests.** Product and design used to have separate Windows and macOS
@@ -377,8 +377,8 @@ path`), plus a wall factor per suite and system: wall time of the slots over the
   (2.5 min), the audit rules in Linux slot 6 (9 s), measured in the run on 15e0b43.
 - **Windows** keeps its cap: at most 100 product tests per slot (the network buffers ran out
   above 115). The slots grew with the suite: eight, then nine (T-220), ten (T-266, D-188),
-  twelve (D-392, D-443), thirteen (T-439-2, D-590), fourteen (T-528, D-661) and eighteen (T-696, four at once so that
-  waiting branches fit too), each time because
+  twelve (D-392, D-443), thirteen (T-439-2, D-590), fourteen (T-528, D-661), eighteen (T-696, four at once so that
+  waiting branches fit too) and nineteen (T-711), each time because
   the product suite no longer fitted the slots below it at the cap. The cap stays at 100, because
   it is measured, not chosen. No count of tests is kept here: the planner refuses a suite that
   does not fit (`N tests do not fit S slots of at most 100`), and `tools/dev/test-shards.test.mjs`
@@ -597,8 +597,8 @@ Every check that ran for a commit on main still runs for it, in the same or a me
 | Unit tests on macOS, Windows                     | 9 Product jobs, each               | Browser slot 1 per system (main); Smoke (PR)                                     | main: all; PR: smoke |
 | Product suite on macOS                           | Product on macos-15 (whole)        | Browser on macos-15 slots 1–4                                                    | main                 |
 | Design suite on macOS                            | Design on macos-15                 | Browser on macos-15 slots 1–4                                                    | main                 |
-| Product suite on Windows                         | Product on windows-2025 shards 1–8 | Browser on windows-2025 slots 1–18                                               | main                 |
-| Design suite on Windows                          | Design on windows-2025             | Browser on windows-2025 slots 1–18                                               | main                 |
+| Product suite on Windows                         | Product on windows-2025 shards 1–8 | Browser on windows-2025 slots 1–19                                               | main                 |
+| Design suite on Windows                          | Design on windows-2025             | Browser on windows-2025 slots 1–19                                               | main                 |
 | Product and design suites on macOS, Windows      | the same jobs as on main           | Smoke: visual baseline, world gate, chapter navigation, manuscript import/export | PR                   |
 
 On pull requests the product and design suites on macOS and Windows shrink to the smoke specs.
@@ -750,7 +750,7 @@ filtered job to be selected except the reduced-only smoke test (`REDUCED_ONLY`),
 `browser-e2e` on a pull request. Only pull requests cancel superseded runs; every other run has a
 group of its own (before, 13 of the last 60 main pushes were cancelled by a newer push). The
 release now runs the full matrix once, beside its own gate, instead of twice at the same time.
-`workflow_contract.py` holds the verdict, the expansions (6 Linux slots, 2 core runners, 22
+`workflow_contract.py` holds the verdict, the expansions (6 Linux slots, 2 core runners, 23
 cross-platform browser slots), the triggers, the concurrency, the allowed step conditions and
 that a full-mode run skips nothing.
 

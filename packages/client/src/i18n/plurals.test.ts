@@ -136,10 +136,10 @@ describe("counted things", () => {
       "You already have 1 open job. Wait until it is finished.",
     );
     expect(say("de", "styleUnfinished", { checked: 0, total: 1 })).toBe(
-      "0 von 1 Absatz geprüft. Für ihn kam rechtzeitig keine Antwort.",
+      "0 von 1 Absatz geprüft. Für ihn kam keine Antwort.",
     );
     expect(say("en", "styleUnfinished", { checked: 0, total: 1 })).toBe(
-      "0 of 1 paragraph checked. There was no answer in time for it.",
+      "0 of 1 paragraph checked. There was no answer for it.",
     );
   });
 });

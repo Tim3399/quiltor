@@ -75,11 +75,9 @@
     padding: var(--space-14);
   }
   /* One below the other: the label of the name needs no row of buttons beside it. */
-  .timeline-title-field {
+  .timeline-meta-card > .timeline-title-field {
+    --field-label-height: auto;
     margin-bottom: var(--space-14);
-  }
-  .timeline-title-field > .ui-field__label {
-    min-height: 0;
   }
   .timeline-relative-position {
     grid-template-columns: 1fr;

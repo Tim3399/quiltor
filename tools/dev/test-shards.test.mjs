@@ -13,9 +13,9 @@ import {
   partitionErrors,
   planSlots,
   readDurations,
+  ShardError,
   selectionErrors,
   serialGroups,
-  ShardError,
   testId,
   testsFromReport,
   updateDurations,
@@ -287,7 +287,7 @@ test("the workflow names a slot shape for every system", () => {
     workflowShapes().map(({ os, slots, maxTests }) => [os, slots, maxTests]),
     [
       ["linux", 6, Infinity],
-      ["windows", 18, 100],
+      ["windows", 19, 100],
       ["macos", 4, Infinity],
     ],
   );

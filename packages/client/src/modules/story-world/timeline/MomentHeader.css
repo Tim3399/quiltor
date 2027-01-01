@@ -92,10 +92,8 @@
 }
 /* The label of the note stands in one row with its format buttons. The one of the name takes the
    height of that row, so that labels and boxes of both begin at the same height. */
-.timeline-title-field > .ui-field__label {
-  min-height: var(--control-compact);
-  display: flex;
-  align-items: center;
+.timeline-meta-card > .timeline-title-field {
+  --field-label-height: var(--control-compact);
 }
 .timeline-note-control {
   min-height: 68px;
