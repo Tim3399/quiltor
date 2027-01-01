@@ -562,7 +562,7 @@ class KeyStaysSecretTests(_UsageServer):
                 _, submitted = self.submit(world, f"key-{number}")
                 job = submitted["job"]["id"]
                 present(self.runner.wait(job, "alice", world, timeout=JOB_WAIT_SECONDS))
-                answered = self.get(f"/api/assistant/job?world={world}&job={job}")
+                answered = self.get(f"/api/assistant/job?world={world}&id={job}")
                 self.assertIn('"failed"', answered)
                 seen.append(answered)
                 seen.append(self.get(f"/api/assistant/relay/next?world={world}&job={job}"))
