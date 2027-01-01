@@ -1,13 +1,15 @@
 #!/usr/bin/env node
 /*
- * Takes every newly generated baseline a second time and fails unless both are identical.
+ * Takes every newly generated baseline a second time and fails unless both look the same.
  *
  *   node tools/dev/capture-twice.mjs <snapshot-dir> -- <command that generates them> ...
  *
  * "New" means untracked by git in <snapshot-dir>. Those files are set aside, the command runs
- * again and writes them anew, and each pair is compared byte for byte. A baseline that comes
+ * again and writes them anew, and each pair is compared pixel by pixel. A baseline that comes
  * out differently from one page load to the next would make every later comparison a coin
- * toss, so it must never be checked in (T-231). Both takes of a differing image are kept in
+ * toss, so it must never be checked in (T-231). A colour value may differ by MAX_STEP of 255:
+ * the smoothed edges of the overview map do so now and then, and Playwright's own comparison
+ * does not see it. Both takes of a differing image are kept in
  * test-results/capture-twice. The command's own exit status is not the
  * verdict -- a bootstrap pass reports missing images as failures by design -- but an image it
  * does not write again is.
@@ -16,8 +18,26 @@
  */
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+
+const MAX_STEP = 2;
+// Part of the pinned Playwright, which wrote the images.
+const { PNG } = createRequire(import.meta.url)("playwright-core/lib/utilsBundle");
+
+function looksTheSame(first, second) {
+  if (first.equals(second)) return true;
+  let images;
+  try {
+    images = [PNG.sync.read(first), PNG.sync.read(second)];
+  } catch {
+    return false; // not an image: only the same bytes are the same
+  }
+  const [a, b] = images;
+  if (a.width !== b.width || a.height !== b.height) return false;
+  return a.data.every((value, index) => Math.abs(value - b.data[index]) <= MAX_STEP);
+}
 
 function usage(message) {
   console.error(`capture-twice: ${message}`);
@@ -60,7 +80,7 @@ for (const file of fresh) {
     // Put the first take back so the run's diagnostics still show it.
     copyFileSync(join(firstTake, basename(file)), file);
     differing.push(`${file}: not written by the second take`);
-  } else if (!first.equals(readFileSync(file))) {
+  } else if (!looksTheSame(first, readFileSync(file))) {
     // Both takes go where the CI uploads its diagnostics: test-results/**, not the snapshot
     // directory, which no artifact carries.
     mkdirSync(KEEP, { recursive: true });
@@ -79,4 +99,4 @@ if (differing.length > 0) {
   );
   process.exit(1);
 }
-console.log(`capture-twice: all ${fresh.length} new baseline(s) came out identical twice.`);
+console.log(`capture-twice: all ${fresh.length} new baseline(s) came out the same twice.`);

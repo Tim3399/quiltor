@@ -90,14 +90,15 @@ export async function hitSizes(controls: Locator, reach: number): Promise<HitSiz
         const box = control.getBoundingClientRect();
         return [box.left + box.width / 2, box.top + box.height / 2] as const;
       };
-      // A control out of sight is scrolled to, as a user would, and everything is put back.
+      // A control out of sight, or cut by the edge of a list, is scrolled to, as a user would, and
+      // everything is put back. A canvas is not scrolled: there only what is out of sight is.
       const scrolled: [Element, number, number][] = [];
       let [x, y] = middle();
-      if (!hits(x, y)) {
+      if (!hits(x, y) || !control.closest(".react-flow")) {
         for (let element = control.parentElement; element; element = element.parentElement) {
           scrolled.push([element, element.scrollLeft, element.scrollTop]);
         }
-        control.scrollIntoView({ block: "center", inline: "center" });
+        control.scrollIntoView({ block: "center", inline: "center", behavior: "instant" });
         [x, y] = middle();
       }
       const walk = (fromX: number, fromY: number, stepX: number, stepY: number) => {

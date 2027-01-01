@@ -52,16 +52,48 @@ describe("minimalChange at a caret (T-455)", () => {
   });
 });
 
+/** Marks `[` the anchor and `]` the head of a selection, `|` a caret. */
+function marked(text: string) {
+  const plain = text.replace(/[[\]|]/g, "");
+  const at = (mark: string, other: string) =>
+    text.slice(0, text.indexOf(mark)).replace(other, "").length;
+  const caret = at("|", "|");
+  return text.includes("|")
+    ? { plain, anchor: caret, head: caret }
+    : { plain, anchor: at("[", "]"), head: at("]", "[") };
+}
+
 describe("throughChange", () => {
   it.each([
-    ["before the change", 3, { from: 5, to: 9, insert: "" }, 3],
-    ["at its start", 5, { from: 5, to: 9, insert: "neu" }, 8],
-    ["where something comes in", 5, { from: 5, to: 5, insert: "neu" }, 8],
-    ["in what goes", 7, { from: 5, to: 9, insert: "" }, 5],
-    ["in what becomes another passage", 7, { from: 5, to: 9, insert: "länger als" }, 7],
-    ["at its end", 9, { from: 5, to: 9, insert: "neu" }, 8],
-    ["behind it", 12, { from: 5, to: 9, insert: "" }, 8],
-  ])("leads a caret %s", (_where, at, change, expected) => {
-    expect(throughChange(at, change)).toBe(expected);
+    // A caret
+    ["Der| Hafen", "Der| alte Hafen lag"],
+    ["Der |Hafen", "Der alte |Hafen"],
+    ["Der al|te Hafen", "Der |Hafen"],
+    ["Der alte| Hafen", "Der uralte| Hafen"],
+    ["Der |alt Hafen", "Der neu| Hafen"],
+    ["Der al|te Hafen", "Der kl|eine Hafen"],
+    ["Der alte Hafen|.", "Der Hafen|."],
+    // A selection: what changes inside belongs to it, what comes in at its edge does not
+    ["Der [Hafen]", "Der [Hafen] liegt still"],
+    ["Der ]Hafen[", "Der ]Hafen[ liegt still"],
+    ["Der [Hafen]", "Der alte [Hafen]"],
+    ["[Eins.]\nZwei.", "[Eins.]\nNeu.\nZwei."],
+    ["Der [alte] Hafen", "Der [neue] Hafen"],
+    ["Der [alte] Hafen", "Der [kleine und graue] Hafen"],
+    ["Der [Hafen liegt] still", "Der [Hafen dort liegt] still"],
+    ["[Der alte Hafen] liegt", "[Der Hafen] liegt"],
+    ["Der alte [Hafen liegt] still", "Der [Hafen liegt] still"],
+    // Two changes far apart are one passage: the place keeps its paragraph
+    ["Eins a.\nZw|ei b.\nDrei a.", "Eins lang.\nZw|ei b.\nDrei lang."],
+    ["Eins a.\n[Zwei] b.\nDrei a.", "Eins lang.\n[Zwei] b.\nDrei lang."],
+    ["Eins a.\nZwei b|.\nDrei a.", "Eins lang.\nZw.|\nDrei lang."],
+    ["Eins a.\nZw|ei b.\nDrei a.", "Eins lang.|\nNeu.\nZwei b.\nDrei lang."],
+    // Never between the halves of an emoji
+    ["Der a|lten Hafen", "Der 😀|😀😀 Hafen"],
+  ])("leads %j to %j", (from, to) => {
+    const { plain: current, ...selection } = marked(from);
+    const { plain: next, ...expected } = marked(to);
+    const change = minimalChange(current, next, selection.head);
+    expect(throughChange(selection, change, current, next)).toEqual(expected);
   });
 });

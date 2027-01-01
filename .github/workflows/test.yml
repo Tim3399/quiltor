@@ -71,6 +71,9 @@ on:
       verdict:
         description: "full-success only when every job the full matrix requires succeeded"
         value: ${{ jobs.browser-e2e.outputs.verdict }}
+      run_attempt:
+        description: "The attempt of the run that reached the verdict"
+        value: ${{ jobs.browser-e2e.outputs.run_attempt }}
 
 # Pull requests cancel their superseded runs. Every other run -- a dispatch, or the call from
 # release.yml for a push to main -- gets a group of its own, so no run can cancel another run's
@@ -687,6 +690,7 @@ jobs:
     # is written only after every check below passed; a red gate leaves it empty.
     outputs:
       verdict: ${{ steps.gate.outputs.verdict }}
+      run_attempt: ${{ steps.gate.outputs.run_attempt }}
     steps:
       - name: Require every selected job
         id: gate
@@ -767,8 +771,10 @@ jobs:
             verdict=reduced-success
           fi
           # The attempt belongs to the evidence: a rerun of red jobs reaches a verdict too (T-345).
+          # The release manifest carries it; a later rerun of other jobs keeps this output.
           echo "- Verdict: \`$verdict\`, run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          echo "run_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   # When a platform has no baseline set, visual-baseline.spec.ts skips itself there -- and
   # the suite reports green while comparing not a single pixel. This check names the gap

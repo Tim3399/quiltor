@@ -3,6 +3,7 @@ import { extname, join, relative } from "node:path";
 import { unlistedGermanLiterals } from "./german_literals.mjs";
 import { findDeadKeys, readSearchedCode } from "./locale_dead_keys.mjs";
 import { analyzeLocaleRegistry, closeLocaleRegistryParser } from "./locale_registry.mjs";
+import { pluralFormSlips } from "./plural_forms.mjs";
 import { findForbiddenSpellings, stringsInSource } from "./term_spelling.mjs";
 
 const root = process.cwd();
@@ -201,6 +202,11 @@ for (const locale of locales) {
   }
   catalogs.set(locale, catalog(directory));
 }
+
+for (const [locale, { messages }] of catalogs)
+  for (const [key, message] of messages)
+    for (const slip of pluralFormSlips(message))
+      failures.push(`locales/${locale}: ${key}: ${slip}`);
 
 const base = catalogs.get(baseLocale);
 if (base) {

@@ -54,11 +54,13 @@ describe("The caret when the text comes from outside (T-455)", () => {
     ["undone typing", "Der alte Hafen", 9, "Der Hafen", 4],
     ["typing done again", "Der Hafen", 4, "Der alte Hafen", 9],
     ["an undone deletion", "Der Hafen", 4, "Der alte Hafen", 9],
-    ["an undone replacement", "Der neue Hafen", 8, "Der alte Hafen", 8],
+    ["an undone replacement", "Der uralte Hafen", 10, "Der neue Hafen", 8],
+    ["a replacement done again", "Der neue Hafen", 8, "Der uralte Hafen", 10],
     ["undone typing of what stands there already", "ja ja ja ja", 6, "ja ja ja", 3],
     ["an undone emoji", "Ah 😀😃 oh", 7, "Ah 😀 oh", 5],
     ["a change further back", "Der alte Hafen", 14, "Der Hafen", 9],
-    ["a change further on", "Der alte Hafen", 2, "Der Hafen", 2],
+    ["nothing, for a change further on,", "Der alte Hafen", 2, "Der Hafen", 2],
+    ["nothing, inside a passage that becomes another,", "Der alte Hafen", 6, "Der kleine Hafen", 6],
   ])("follows %s", (_what, from, caret, to, expected) => {
     const editor = owned(from);
     editor.select(caret);
@@ -72,6 +74,22 @@ describe("The caret when the text comes from outside (T-455)", () => {
     editor.select(14, 9);
     editor.replaceBy("Der Hafen liegt still");
     expect(editor.selection()).toEqual([9, 4]);
+  });
+
+  it("does not select the words that come back beside a selection", () => {
+    const editor = owned("Der Hafen");
+    editor.select(4, 9);
+    editor.replaceBy("Der Hafen liegt still");
+    expect(editor.selection()).toEqual([4, 9]);
+  });
+
+  it("stays in its paragraph when the text changes before and behind it", () => {
+    const lines = (word: string) =>
+      Array.from({ length: 40 }, (_, at) => `Zeile ${at} liegt ${word} am Wasser.`).join("\n");
+    const editor = owned(lines("ganz und gar still"));
+    editor.select(lines("ganz und gar still").indexOf("Zeile 10") + 8);
+    editor.replaceBy(lines("still"));
+    expect(editor.selection()[1]).toBe(lines("still").indexOf("Zeile 10") + 8);
   });
 
   it("keeps its number in a historical version, and comes back where it stood", () => {
