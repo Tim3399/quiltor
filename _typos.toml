@@ -81,6 +81,8 @@ extend-ignore-re = [
   "\\(\\?:Der\\|[^)]*\\)",
   # The plural forms the count test looks for (i18n/plurals.test.ts).
   "\\|Tage\\|",
+  # A German word with its soft hyphens written out (the book's hyphenation tests, T-336).
+  '"[^"\n]*\\u00ad[^"\n]*"',
 
   # The German half of the bilingual SECURITY.md, up to its English heading.
   "(?s)\n## Deutsch\n.*?\n## English\n",
