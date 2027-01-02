@@ -922,16 +922,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return f"__Host-{name}" if prefixable and hosted else None
 
     def _cookie_value(self, name: str) -> str | None:
-        raw = self.headers.get("Cookie")
-        if not raw:
-            return None
-        jar = http.cookies.SimpleCookie()
-        try:
-            jar.load(raw)
-        except Exception:  # noqa: BLE001 - an unreadable cookie header means "no cookie"
-            return None
-        morsel = jar.get(name)
-        return morsel.value if morsel else None
+        # A browser ends a cookie at ";" only. A reader that also ends one at a space, as
+        # SimpleCookie does, takes a second cookie out of a neighbour's value (T-713).
+        found = None
+        for part in (self.headers.get("Cookie") or "").split(";"):
+            key, separator, value = part.partition("=")
+            # Not strip(): it also removes \x85 and \xa0, which a browser keeps in a name.
+            if separator and key.strip(" \t") == name:
+                # The last one: ours has Path=/, and a browser lists longer paths before it.
+                found = value.strip(" \t")
+        return found
 
     def server_bound_to_loopback(self) -> bool:
         """Whether this process listens on loopback only.

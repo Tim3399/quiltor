@@ -210,6 +210,23 @@ class StateAndPkceTests(HostedHarness):
             self.gateway._pending[state]["redirect_uri"], f"{PUBLIC_URL}/auth/callback"
         )
 
+    def test_a_state_cookie_inside_another_cookies_value_is_not_read(self) -> None:
+        """T-713: a neighbouring subdomain may set a cookie `a` whose value looks like a
+        second one; the browser sends it as one cookie."""
+        self.provider.add_account("mallory")
+        location, state, cookie = self.begin_login()
+        code = self.provider.authorize(location, "mallory")
+        for label, prefix in (("a space", "a=b "), ("no-break space", "\xa0")):
+            with self.subTest(label):
+                _, headers, _, set_cookies = self.request(
+                    "GET",
+                    f"/auth/callback?code={code}&state={state}",
+                    headers={"Cookie": f"{prefix}{STATE_COOKIE}={cookie}"},
+                )
+                self.assertNotEqual(headers["location"], "/")
+                self.assertFalse([c for c in set_cookies if c.startswith(SESSION_COOKIE + "=")])
+
+
 
 class IdTokenVerificationTests(HostedHarness):
     """1.5: a token that is not the provider's, not for us, or not valid now gives no session."""
@@ -477,6 +494,25 @@ class CookieAndLogoutTests(HostedHarness):
         names = [cookie.split("=", 1)[0] for cookie in cookies]
         self.assertTrue(any("quiltor_login_state" in name for name in names), names)
         self.assertIn("__Host-quiltor_login_state", names)
+
+    def _whoami(self, cookie_header: str) -> int:
+        return self.request("GET", "/api/whoami", headers={"Cookie": cookie_header})[0]
+
+    def test_a_session_cookie_inside_another_cookies_value_is_not_read(self) -> None:
+        """T-713: as the login-state cookie above, for a planted session."""
+        session = self.login("mallory")
+        for label, prefix in (("a space", "a=b "), ("no-break space", "\xa0")):
+            with self.subTest(label):
+                self.assertEqual(self._whoami(f"{prefix}{SESSION_COOKIE}={session}"), 401)
+
+    def test_a_strange_part_beside_our_cookie_does_not_hide_it(self) -> None:
+        session = self.login("alice")
+        ours = f"{SESSION_COOKIE}={session}"
+        for strange in ("", "junk", "=v", 'x="open', "a b=c", "k\xe9=\xfc", "{}=[]"):
+            for header in (f"{strange}; {ours}", f"{ours}; {strange}"):
+                with self.subTest(header.replace(session, "<id>")):
+                    self.assertEqual(self._whoami(header), 200)
+
 
 
 class LoginCapacityTests(HostedHarness):
