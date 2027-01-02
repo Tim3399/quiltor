@@ -84,6 +84,7 @@ test("The menu groups the actions and keeps none of the old entries", async ({ p
   const menu = page.getByRole("menu");
   await expect(menu.getByRole("menuitem")).toHaveText([
     "Zur Weltauswahl",
+    "Welt umbenennen",
     DIALOG,
     "Projekt exportieren",
     "Erste Schritte",
