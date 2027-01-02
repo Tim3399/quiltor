@@ -26,14 +26,15 @@ import {
   createRelationshipFlowEdges,
 } from "./figureCanvasModel";
 import { figureCardsAtZoom } from "./figureCardsAtZoom";
+import { type HiddenKinds, isShownKind } from "./figureTypeFilter";
 import { FIGURE_ELEMENT_TYPES } from "./figureTypes";
 import { presenceByPlace } from "./presence";
 import {
   activeRelationshipLike,
-  newRelationship,
   alignNodesToGrid,
   connectionKind,
   GRID_SIZE,
+  newRelationship,
   type SemanticZoomTier,
   semanticZoomTier,
 } from "./relationships";
@@ -64,6 +65,8 @@ export type UseFigureCanvasOptions = {
   activeMomentId: string | null;
   journeyOverlayOpen: boolean;
   relationshipsVisible: boolean;
+  /** Types the board leaves out; the document keeps them (T-664). */
+  hiddenKinds: HiddenKinds;
   selectedEdgeId: string | null;
   onSelectNode: (id: string) => void;
   onDeselectNode: () => void;
@@ -114,6 +117,7 @@ export function useFigureCanvas({
   activeMomentId,
   journeyOverlayOpen,
   relationshipsVisible,
+  hiddenKinds,
   selectedEdgeId,
   onSelectNode,
   onDeselectNode,
@@ -158,7 +162,11 @@ export function useFigureCanvas({
   // written from the board's own zoom (nodeZoom), so a step of the wheel inside a tier renders
   // neither a card nor the board (T-372). The tier reaches the cards through the canvas: a new
   // tier keeps these nodes, their measured sizes and the edges between them (T-393).
-  const derivedNodes = useMemo(() => createFigureFlowNodes(state.nodes, t), [state.nodes, t]);
+  const shownNodes = useMemo(
+    () => state.nodes.filter((node) => isShownKind(node, hiddenKinds)),
+    [state.nodes, hiddenKinds],
+  );
+  const derivedNodes = useMemo(() => createFigureFlowNodes(shownNodes, t), [shownNodes, t]);
   // Read only, by the derivedNodes effect below.
   const nodeContextRef = useLatest({ timeline, activeMomentId, guestsByPlace });
   const [nodes, setFlowNodes] = useState<FigureFlowNode[]>(() =>
@@ -272,10 +280,10 @@ export function useFigureCanvas({
     [state, selected, timeline, presence, activeMomentId, journeyOverlayOpen, t],
   );
   // A relationship to a map can exist -- it is not drawn here, or one of its ends would
-  // hang in nothing.
+  // hang in nothing. The same holds for an end whose type is hidden.
   const onTheBoard = useMemo(
-    () => new Set(state.nodes.filter(belongsOnFigureBoard).map((node) => node.id)),
-    [state.nodes],
+    () => new Set(shownNodes.filter(belongsOnFigureBoard).map((node) => node.id)),
+    [shownNodes],
   );
   const edges = useMemo(
     () =>

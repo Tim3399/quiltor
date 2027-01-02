@@ -2,14 +2,21 @@ import { ReactFlowProvider } from "@xyflow/react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Checkbox, ConfirmDialog, DetailPanel, DetailPanelBody, Toast } from "../../../design";
 import { useI18n } from "../../../i18n";
-import { cardOf } from "../cardFocus";
 import { deleteConfirmProps } from "../../../shared";
 import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { uid } from "../../../shared/id";
 import { GraphEdgeInspector, graphEdgeLineStyle, graphRelationshipKind } from "../../graph";
 import type { Manuscript } from "../../manuscript";
-import type { FigureEdge, FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
+import { cardOf } from "../cardFocus";
+import type {
+  FigureEdge,
+  FigureKind,
+  FigureNode,
+  FigureState,
+  PresenceEntry,
+  TimelineMoment,
+} from "../model";
 import { timelineMomentUsageText } from "../timeline/MomentHeader";
 import { insertTimelineMoment, removeTimelineMoment } from "../timeline/order";
 import { chaptersUsingTimelineMoment } from "../timeline/TimelineWorkspace";
@@ -17,6 +24,9 @@ import { FigureCanvas } from "./FigureCanvas";
 import { FigureInspector } from "./FigureInspector";
 import { FigureNodeContextMenu, type FigureNodeMenuState } from "./FigureNodeContextMenu";
 import { FigureToolbar } from "./FigureToolbar";
+import { belongsOnFigureBoard, countBoardElements } from "./figureCanvasModel";
+import { isShownKind, kindOf, useFigureTypeFilter } from "./figureTypeFilter";
+import { FIGURE_ELEMENT_TYPES } from "./figureTypes";
 import { prunePresence } from "./presence";
 import {
   kindLabel,
@@ -78,6 +88,8 @@ function FigureWorkspaceInner({
   const [connecting, setConnecting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [relationshipsVisible, setRelationshipsVisible] = useState(true);
+  const typeFilter = useFigureTypeFilter(worldId);
+  const { hidden: hiddenKinds, setKindHidden, showAll: showAllKinds } = typeFilter;
   const [nodeMenu, setNodeMenu] = useState<FigureNodeMenuState | null>(null);
   const [activeMomentId, setActiveMomentId] = useState<string | null>(null);
   const [timelineOpen, setTimelineOpen] = useState(() => !!state.timeline?.length);
@@ -103,10 +115,27 @@ function FigureWorkspaceInner({
   const chaptersUsingMoment = (momentId: string) =>
     manuscript ? chaptersUsingTimelineMoment(manuscript, momentId) : [];
   const activeMomentChapters = activeMomentId ? chaptersUsingMoment(activeMomentId) : [];
+  // An element that is asked for shows itself: its type is shown again (T-664). Read through
+  // a ref, so the callbacks below keep their identity.
+  const revealKindRef = useLatest((id: string) => {
+    const node = latestStateRef.current.nodes.find((candidate) => candidate.id === id);
+    if (node) setKindHidden(kindOf(node), false);
+  });
   const selectNode = useCallback((id: string) => {
+    revealKindRef.current(id);
     setSelectedId(id);
     setSelectedEdgeId(null);
   }, []);
+  const hideKind = (kind: FigureKind, hide: boolean) => {
+    setKindHidden(kind, hide);
+    if (!hide) return;
+    if (selected && kindOf(selected) === kind) setSelectedId(null);
+    const ofKind = (id: string) =>
+      state.nodes.some((node) => node.id === id && kindOf(node) === kind);
+    if (selectedEdge && (ofKind(selectedEdge.from) || ofKind(selectedEdge.to))) {
+      setSelectedEdgeId(null);
+    }
+  };
   const edgePanelOpen = Boolean(visibleSelectedEdge);
   const nodeName = (id: string) => state.nodes.find((node) => node.id === id)?.name ?? t("unknown");
   const relationshipEnds = (edge: FigureEdge) =>
@@ -135,6 +164,7 @@ function FigureWorkspaceInner({
     activeMomentId,
     journeyOverlayOpen,
     relationshipsVisible,
+    hiddenKinds,
     selectedEdgeId,
     onSelectNode: selectNode,
     onDeselectNode: () => setSelectedId(null),
@@ -162,6 +192,7 @@ function FigureWorkspaceInner({
     const current = latestStateRef.current;
     const item = current.nodes.find((node) => node.id === targetId);
     if (item) {
+      revealKindRef.current(targetId);
       setSelectedId(targetId);
       setSelectedEdgeId(null);
       centerOnNodeRef.current(item);
@@ -242,7 +273,13 @@ function FigureWorkspaceInner({
         journeyOverlayOpen={journeyOverlayOpen}
         canUndo={canUndo}
         canRedo={canRedo}
-        onAddNode={canvas.addNode}
+        hiddenKinds={hiddenKinds}
+        onKindHiddenChange={hideKind}
+        onShowAllKinds={showAllKinds}
+        onAddNode={(kind) => {
+          setKindHidden(kind, false);
+          canvas.addNode(kind);
+        }}
         onConnectingChange={setConnecting}
         onSnapToGridChange={canvas.setSnapToGrid}
         onAlignAllNodes={canvas.alignAllNodes}
@@ -318,6 +355,21 @@ function FigureWorkspaceInner({
           )}
           <FigureCanvas
             controller={canvas}
+            filter={
+              hiddenKinds.size
+                ? {
+                    hiddenTypes: FIGURE_ELEMENT_TYPES.filter(({ kind }) =>
+                      hiddenKinds.has(kind),
+                    ).map(({ label }) => t(label)),
+                    allHidden:
+                      countBoardElements(state.nodes) > 0 &&
+                      !state.nodes.some(
+                        (node) => belongsOnFigureBoard(node) && isShownKind(node, hiddenKinds),
+                      ),
+                    onShowAll: showAllKinds,
+                  }
+                : undefined
+            }
             connecting={connecting}
             playing={playing}
             onCancelConnecting={() => setConnecting(false)}

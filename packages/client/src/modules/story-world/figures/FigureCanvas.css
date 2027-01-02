@@ -176,3 +176,42 @@
     padding: var(--space-20);
   }
 }
+
+/* The note that a type is hidden is a small chip on the bottom edge of the board, at the height
+   of the zoom bar and right of it, clear of the cards and of the minimap (T-664). Where the
+   minimap is wide it lies above the bar instead, and on a phone, without a minimap, across. */
+.figure-filter-note {
+  position: absolute;
+  z-index: var(--z-float);
+  bottom: 18px;
+  left: 190px;
+  max-width: calc(100% - 440px);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+
+.figure-filter-note .design-chip-list {
+  width: auto;
+  min-width: 0;
+}
+
+.figure-filter-note__icon {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+
+@media (max-width: 900px) {
+  .figure-filter-note {
+    bottom: 72px;
+    left: var(--space-12);
+    max-width: calc(100% - 240px);
+  }
+}
+
+@media (max-width: 640px) {
+  .figure-filter-note {
+    max-width: calc(100% - var(--space-24));
+  }
+}

@@ -1,6 +1,7 @@
 import {
   Clock3,
   Download,
+  Funnel,
   Grid3X3,
   LayoutGrid,
   Link2,
@@ -15,6 +16,7 @@ import {
   DropdownMenu,
   MenuItem,
   MenuSeparator,
+  MenuSubmenu,
   TextField,
   Toast,
   ToolbarButton,
@@ -29,9 +31,10 @@ import {
 import { useI18n } from "../../../i18n";
 import { applicationErrorMessage } from "../../../platform";
 import type { FigureKind, FigureState } from "../model";
-import { countBoardElements } from "./figureCanvasModel";
+import { belongsOnFigureBoard, countBoardElements } from "./figureCanvasModel";
 import { parseFigureState, saveFigureProfiles, saveFigureState } from "./figureTransfer";
-import { FIGURE_ELEMENT_TYPES } from "./figureTypes";
+import { type HiddenKinds, isShownKind } from "./figureTypeFilter";
+import { FIGURE_ELEMENT_TYPES, FIGURE_KIND_ICON } from "./figureTypes";
 import "./FigureToolbar.css";
 
 export type FigureToolbarProps = {
@@ -39,11 +42,14 @@ export type FigureToolbarProps = {
   connecting: boolean;
   snapToGrid: boolean;
   relationshipsVisible: boolean;
+  hiddenKinds: HiddenKinds;
   timelineOpen: boolean;
   journeyOverlayOpen: boolean;
   canUndo: boolean;
   canRedo: boolean;
   onAddNode: (kind: FigureKind) => void;
+  onKindHiddenChange: (kind: FigureKind, hidden: boolean) => void;
+  onShowAllKinds: () => void;
   onConnectingChange: (value: boolean) => void;
   onSnapToGridChange: (value: boolean) => void;
   onAlignAllNodes: () => void;
@@ -62,17 +68,23 @@ const NARROW_TOOLBAR_QUERY = "(max-width: 479px)";
 /* With undo and redo in the row down to 320px, the relationships toggle too waits in "Verwalten"
    on the smallest phones (T-258, D-881): the row must not push the menu itself out of view. */
 const TINY_TOOLBAR_QUERY = "(max-width: 379px)";
+/* The type filter is a tenth control: below this width it waits in "Verwalten" as a submenu
+   (T-664). */
+const FILTER_TOOLBAR_QUERY = "(max-width: 559px)";
 
 export function FigureToolbar({
   state,
   connecting,
   snapToGrid,
   relationshipsVisible,
+  hiddenKinds,
   timelineOpen,
   journeyOverlayOpen,
   canUndo,
   canRedo,
   onAddNode,
+  onKindHiddenChange,
+  onShowAllKinds,
   onConnectingChange,
   onSnapToGridChange,
   onAlignAllNodes,
@@ -90,6 +102,34 @@ export function FigureToolbar({
   const input = useRef<HTMLInputElement>(null);
   const narrow = useMediaMatch(NARROW_TOOLBAR_QUERY);
   const tiny = useMediaMatch(TINY_TOOLBAR_QUERY);
+  const filterInMenu = useMediaMatch(FILTER_TOOLBAR_QUERY);
+  const shownCount = state.nodes.filter(
+    (node) => belongsOnFigureBoard(node) && isShownKind(node, hiddenKinds),
+  ).length;
+  const totalCount = countBoardElements(state.nodes);
+  const typeItems = (
+    <>
+      {FIGURE_ELEMENT_TYPES.map(({ kind, label }) => {
+        const Icon = FIGURE_KIND_ICON[kind];
+        return (
+          <MenuItem
+            key={kind}
+            icon={<Icon />}
+            checked={!hiddenKinds.has(kind)}
+            closeOnSelect={false}
+            label={t(label)}
+            onSelect={() => onKindHiddenChange(kind, !hiddenKinds.has(kind))}
+          />
+        );
+      })}
+      <MenuSeparator />
+      <MenuItem
+        disabled={!hiddenKinds.size}
+        label={t("typeFilterShowAll")}
+        onSelect={onShowAllKinds}
+      />
+    </>
+  );
   const viewItems = (
     <>
       <MenuItem
@@ -113,6 +153,11 @@ export function FigureToolbar({
           label={t("relationshipsToggle")}
           onSelect={() => onRelationshipsVisibleChange(!relationshipsVisible)}
         />
+      )}
+      {filterInMenu && (
+        <MenuSubmenu icon={<Funnel />} label={t("typeFilterMenu")}>
+          {typeItems}
+        </MenuSubmenu>
       )}
       {narrow && (
         <MenuItem
@@ -148,8 +193,10 @@ export function FigureToolbar({
           title={t("figuresWorld")}
           detail={
             <>
-              {t("nElements", { n: countBoardElements(state.nodes) })} ·{" "}
-              {t("nRelationships", { n: state.edges.length })}
+              {hiddenKinds.size
+                ? t("nElementsOfTotal", { n: shownCount, total: totalCount })
+                : t("nElements", { n: totalCount })}{" "}
+              · {t("nRelationships", { n: state.edges.length })}
             </>
           }
         />
@@ -198,6 +245,29 @@ export function FigureToolbar({
                   onClick={() => onTimelineOpenChange(!timelineOpen)}
                 />
               </WorkspaceToolbarGroup>
+              {!filterInMenu && (
+                <WorkspaceToolbarGroup label={t("typeFilterMenu")}>
+                  <DropdownMenu
+                    label={t("typeFilterMenu")}
+                    renderTrigger={({ ref, ...triggerProps }) => (
+                      <ToolbarButton
+                        ref={ref}
+                        {...triggerProps}
+                        label={
+                          hiddenKinds.size
+                            ? t("typeFilterMenuActive", { n: hiddenKinds.size })
+                            : t("typeFilterMenu")
+                        }
+                        collapseAt="medium"
+                        icon={<Funnel />}
+                        appearance={hiddenKinds.size ? "secondary" : "ghost"}
+                      />
+                    )}
+                  >
+                    {typeItems}
+                  </DropdownMenu>
+                </WorkspaceToolbarGroup>
+              )}
               {!tiny && (
                 <WorkspaceToolbarGroup label={t("relationshipsToggle")}>
                   <ToolbarButton

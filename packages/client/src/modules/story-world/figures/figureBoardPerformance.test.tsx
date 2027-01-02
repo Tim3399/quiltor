@@ -8,6 +8,7 @@ import { GRAPH_RELATIONSHIP_EDGE_TYPE, positionGraphRelationshipEdgeLabels } fro
 import type { FigureState } from "../model";
 import { useFigureEdgeLabels } from "./FigureCanvas";
 import { type FigureFlowNode, storyNodePropsEqual } from "./FigureNode";
+import { NO_HIDDEN_KINDS } from "./figureTypeFilter";
 import { semanticZoomTier } from "./relationships";
 import { useFigureCanvas } from "./useFigureCanvas";
 
@@ -49,6 +50,7 @@ function renderFigureCanvas() {
         activeMomentId: null,
         journeyOverlayOpen: false,
         relationshipsVisible: true,
+        hiddenKinds: NO_HIDDEN_KINDS,
         selectedEdgeId: null,
         onSelectNode: vi.fn(),
         onDeselectNode: vi.fn(),
