@@ -29,8 +29,13 @@ PAPER = {"pageFormat": "custom", "pageWidthMm": 105, "pageHeightMm": 120}
 
 #: The lines of every page's part of the chapter, read from the boxes of its letters, and whether
 #: the web view would break a German word itself. An expression, as RENDER_STATE_JS is.
-#: `torn` holds the boxes around a line that ends inside a word without a hyphen: a letter that
-#: really stands on the next line pushes its neighbour to the right, a box told wrongly does not.
+#: `torn` holds the boxes around a line that ends inside a word without a hyphen.
+#:
+#: The WebKit of macOS 15 tells the boxes of some text nodes two letters late: every letter gets the
+#: box of the one two places on, while the page is drawn as it should be (T-336-F2). So where a word
+#: seems torn, the boxes are compared with the widths the letters have in that font. Only if they do
+#: not fit, and all of them fit a few places on, the node is read by these; `shifted` counts such
+#: nodes. A word that is really torn has boxes that fit its letters, and stays torn.
 LINES_JS = """
 (function () {
   var parts = document.querySelectorAll('[data-chapter-id="lange-woerter"] .book-paragraph');
@@ -44,42 +49,73 @@ LINES_JS = """
   var own = probe.offsetHeight > 25;
   probe.remove();
   var torn = [];
-  function boxesAround(node, at) {
-    var found = [];
-    for (var i = Math.max(0, at - 3); i < Math.min(node.length, at + 4); i += 1) {
+  var shifted = 0;
+  var pen = document.createElement('canvas').getContext('2d');
+  function boxesOf(node) {
+    var boxes = [];
+    for (var at = 0; at < node.length; at += 1) {
       var sign = document.createRange();
-      sign.setStart(node, i);
-      sign.setEnd(node, i + 1);
-      found.push([node.data[i], Array.from(sign.getClientRects()).map(function (box) {
-        return [box.left, box.top, box.width, box.height].map(Math.round);
-      })]);
+      sign.setStart(node, at);
+      sign.setEnd(node, at + 1);
+      boxes.push(Array.from(sign.getClientRects()));
     }
-    return found;
+    return boxes;
+  }
+  function boxesAround(node, boxes, at) {
+    return boxes.slice(Math.max(0, at - 3), at + 4).map(function (found, index) {
+      return [node.data[Math.max(0, at - 3) + index], found.map(function (box) {
+        return [box.left, box.top, box.width, box.height].map(Math.round);
+      })];
+    });
+  }
+  function linesOf(node, boxes, shift, before, bottom) {
+    var lines = before.slice(), tornAt = -1;
+    for (var at = 0; at < node.length; at += 1) {
+      var found = boxes[Math.max(0, at - shift)], box = found[found.length - 1];
+      if (box && box.width && node.data[at] !== '\\u00ad' &&
+          !(Math.abs(box.bottom - bottom) < box.height / 2)) {
+        if (bottom === bottom) {
+          if (/[a-z\\u00e4\\u00f6\\u00fc\\u00df]{2}$/i.test(lines[lines.length - 1].slice(-1) + node.data[at]))
+            tornAt = at;
+          lines.push('');
+        }
+        bottom = box.bottom;
+      }
+      lines[lines.length - 1] += node.data[at];
+    }
+    return { lines: lines, bottom: bottom, tornAt: tornAt };
+  }
+  function fit(node, boxes, shift) {
+    var style = getComputedStyle(node.parentElement);
+    // Put together here: WebKit leaves the short form empty for this text.
+    pen.font = [style.fontStyle, style.fontWeight, style.fontSize, style.fontFamily].join(' ');
+    for (var at = shift; at < node.length; at += 1) {
+      var found = boxes[at - shift], box = found[found.length - 1];
+      if (/\\S/.test(node.data[at]) && node.data[at] !== '\\u00ad' &&
+          !(box && Math.abs(box.width - pen.measureText(node.data[at]).width) < 2.5)) return false;
+    }
+    return true;
   }
   var read = Array.from(parts).map(function (part) {
     var lines = [''], bottom = NaN, node;
     var walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
     while ((node = walker.nextNode())) {
-      for (var at = 0; at < node.length; at += 1) {
-        var letter = document.createRange();
-        letter.setStart(node, at);
-        letter.setEnd(node, at + 1);
-        var boxes = letter.getClientRects(), box = boxes[boxes.length - 1];
-        if (box && box.width && node.data[at] !== '\\u00ad' &&
-            !(Math.abs(box.bottom - bottom) < box.height / 2)) {
-          if (bottom === bottom) {
-            if (/[a-zäöüß]{2}$/i.test(lines[lines.length - 1].slice(-1) + node.data[at]))
-              torn.push(boxesAround(node, at));
-            lines.push('');
-          }
-          bottom = box.bottom;
+      var boxes = boxesOf(node), got = linesOf(node, boxes, 0, lines, bottom);
+      if (got.tornAt >= 0) {
+        torn.push(boxesAround(node, boxes, got.tornAt));
+        var shift = [0, 1, 2, 3].find(function (shift) { return fit(node, boxes, shift); });
+        if (shift) {
+          shifted += 1;
+          got = linesOf(node, boxes, shift, lines, bottom);
         }
-        lines[lines.length - 1] += node.data[at];
       }
+      lines = got.lines;
+      bottom = got.bottom;
     }
     return lines;
   });
-  return JSON.stringify({ own: own, parts: read, torn: torn.slice(0, 3) });
+  return JSON.stringify({ own: own, parts: read, torn: torn.slice(0, 3),
+    shifted: shifted });
 })()
 """
 
@@ -142,6 +178,7 @@ def judge(answer: str | None, body: str) -> dict[str, Any]:
         "beforeUmlaut": before_umlaut,
         "ownHyphenation": read.get("own"),
         "torn": read.get("torn") or [],
+        "shifted": read.get("shifted") or 0,
     }
 
 

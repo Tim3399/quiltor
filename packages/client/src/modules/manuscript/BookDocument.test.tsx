@@ -126,6 +126,16 @@ describe("BookDocument in a page nobody sees (T-459)", () => {
     expect(noFrames).not.toHaveBeenCalled();
   });
 
+  it("finishes the book in a page that calls itself visible and gets no frame", async () => {
+    seen("visible");
+    const view = render(<BookDocument manuscript={manuscript} />);
+    await passDebounce();
+    await vi.waitFor(() => expect(status(view)).toBe("true"), { timeout: 2000 });
+    const book = view.container.querySelector(".print-document");
+    expect(book?.getAttribute("data-book-frames")).toBe("late");
+    expect(book?.getAttribute("data-book-step")).toBe("finishing");
+  });
+
   it("puts the page's own frames back once the book is done, and after a failure", async () => {
     seen("hidden");
     const view = render(<BookDocument manuscript={manuscript} />);

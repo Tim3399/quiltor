@@ -10,12 +10,14 @@ import contextlib
 import importlib.util
 import io
 import json
+import shutil
+import subprocess
 import tempfile
 import unittest
 import zlib
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
@@ -70,6 +72,52 @@ WORDS: dict[str, Any] = {
     "pageEnds": 40,
     "beforeUmlaut": 9,
 }
+
+NODE = shutil.which("node")
+#: One text node of the book as macOS draws it: left, top and width of each letter's box, and how
+#: wide the letters are in that font. Read in WebKit on macOS 27.
+DRAWN_TEXT = " 206 auch Treppenhaus\u00f6ffnung 207 in der Ar\u00adbeits"
+DRAWN: list[list[int]] = json.loads("""
+[[75, 6464, 0], [75, 6464, 7], [81, 6464, 8], [88, 6464, 8], [95, 6464, 5], [99, 6464, 7],
+[105, 6464, 8], [113, 6464, 6], [118, 6464, 9], [126, 6464, 5], [130, 6464, 9], [138, 6464, 6],
+[143, 6464, 6], [148, 6464, 9], [156, 6464, 8], [163, 6464, 7], [169, 6464, 8], [176, 6464, 9],
+[184, 6464, 6], [189, 6464, 9], [197, 6464, 6], [202, 6464, 8], [209, 6464, 5], [213, 6464, 6],
+[218, 6464, 8], [225, 6464, 9], [233, 6464, 9], [241, 6464, 7], [247, 6464, 5], [251, 6464, 8],
+[258, 6464, 8], [265, 6464, 8], [272, 6464, 5], [276, 6464, 4], [279, 6464, 9], [287, 6464, 5],
+[291, 6464, 8], [298, 6464, 7], [304, 6464, 5], [308, 6464, 6], [313, 6464, 10], [322, 6464, 4],
+[325, 6464, 7], [75, 6486, 8], [82, 6486, 6], [87, 6486, 5], [91, 6486, 5], [95, 6486, 6]]
+""")
+WIDTHS: dict[str, float] = json.loads("""
+{"0": 6.9, "2": 6.9, "6": 6.9, "7": 6.9, " ": 2.9, "a": 5.7, "u": 7.6, "c": 5.8, "h": 7.4, "T": 9.6, "r": 4.8, "e": 5.6, "p": 7.4, "n": 7.6,
+"s": 4.6, "\\u00f6": 7.1, "f": 4.6, "g": 6.2, "i": 3.5, "d": 7.3, "A": 9.9, "\\u00ad": 0, "b": 7.4, "t": 4.5}
+""")
+#: The least of a page that LINES_JS needs, with these boxes.
+LINES_RUNNER = """
+const { script, text, boxes, widths } = JSON.parse(require("node:fs").readFileSync(0, "utf8"));
+const node = { data: text, length: text.length, parentElement: {} };
+const document = {
+  body: { appendChild() {} },
+  fonts: {},
+  querySelectorAll: () => [{}],
+  createElement: () => ({
+    style: {}, offsetHeight: 20, remove() {},
+    getContext: () => ({ measureText: (letter) => ({ width: widths[letter] }) }),
+  }),
+  createTreeWalker: () => { const nodes = [node]; return { nextNode: () => nodes.shift() }; },
+  createRange: () => ({
+    setStart(_, at) { this.at = at; },
+    setEnd() {},
+    getClientRects() {
+      const box = boxes[this.at];
+      if (!box) return [];
+      const [left, top, width] = box;
+      return [{ left, top, width, height: 19, bottom: top + 19 }];
+    },
+  }),
+};
+const page = { document, NodeFilter: {}, getComputedStyle: () => ({}) };
+process.stdout.write(require("node:vm").runInNewContext(script, page));
+"""
 
 #: What a start under the enforced policy reports when all is well.
 CLEAN: dict[str, Any] = {
@@ -275,6 +323,63 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
         self.assertIn("page end without one hyphen", page["wrong"][0])
         self.assertEqual((line["pageEnds"], page["pageEnds"]), (0, 1))
         self.assertEqual((line["torn"], page["torn"]), (boxes, []))
+
+    @unittest.skipUnless(NODE, "Node.js required to run the script")
+    def test_boxes_told_two_letters_late_are_no_torn_word_and_a_torn_word_is_one(self):
+        """T-336-F2: the WebKit of macOS 15 draws the line rightly and tells its boxes wrongly."""
+
+        def read(boxes: list[list[int]]) -> dict[str, Any]:
+            page = {"text": DRAWN_TEXT, "boxes": boxes, "widths": WIDTHS}
+            page["script"] = self.smoke.window_book.LINES_JS
+            done = subprocess.run(
+                [str(NODE), "-e", LINES_RUNNER],
+                input=json.dumps(page),
+                capture_output=True,
+                encoding="utf-8",
+                check=True,
+            )
+            return json.loads(done.stdout)
+
+        lines = [" 206 auch Treppenhaus\u00f6ffnung 207 in der Ar\u00ad", "beits"]
+        right = read(DRAWN)
+        self.assertEqual((right["parts"], right["shifted"], right["torn"]), ([lines], 0, []))
+        late = read(DRAWN[2:])
+        self.assertEqual((late["parts"], late["shifted"]), ([lines], 1))
+        # As the macOS run told them: the "r" with the box of the "b".
+        self.assertIn(["r", [[75, 6486, 8, 19]]], late["torn"][0])
+        # The "r" itself, as wide as it is, on the next line.
+        at = DRAWN_TEXT.index("r\u00ad")
+        torn = read([*DRAWN[:at], [75, 6486, 4], *DRAWN[at + 1 :]])
+        self.assertEqual(torn["shifted"], 0)
+        self.assertEqual(torn["parts"][0][1], "r\u00adbeits")
+
+    def test_an_export_that_hangs_tells_what_the_page_was_doing(self):
+        """T-336-F2: states and kinds of errors, and no word of an error, which could quote the page."""
+        from quiltor.infrastructure.pdf import hidden_window, wkwebview
+
+        view = {"visible": "visible", "step": "pages", "frames": None}
+        answers = MagicMock(
+            side_effect=[
+                {"state": "waiting", "view": view},
+                hidden_window.PageScriptError("the title of a book"),
+            ]
+        )
+        running = self.smoke.RUNNING
+        with (
+            patch.object(hidden_window, "read_page", answers),
+            patch.object(hidden_window, "RENDER_STATE_JS"),
+            patch.object(hidden_window, "render_state"),
+            patch.object(wkwebview, "RENDER_STATE_JS"),
+            patch.object(wkwebview, "render_state"),
+            patch.dict(running),
+        ):
+            self.smoke.count_the_sheets()
+            hidden_window.render_state(hidden_window.read_page(None, "1", 1))
+            with self.assertRaises(hidden_window.PageScriptError):
+                hidden_window.read_page(None, "1", 1)
+            self.assertEqual(
+                running["wait"], {"answers": 1, "view": view, "failed": "PageScriptError"}
+            )
 
     def test_what_the_policy_refuses_or_leaves_unsaid_is_red(self):
         """T-277, part 5: a web view that sends no report at all must not look like a clean one."""
