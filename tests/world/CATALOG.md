@@ -120,7 +120,7 @@ part (ids `g-...`) never do.
 | `g-ch-alias`        | gold  | g-folder | Der Hauptmann kehrt zurück                                                                                                           | gold chapter: one figure under several names                                                                            |
 | `g-ch-pronoun`      | gold  | g-folder | Nachtwache                                                                                                                           | gold chapter: a figure acting only through a pronoun; no new figure expected                                            |
 | `g-ch-mention`      | gold  | g-folder | Brot für die Wache                                                                                                                   | gold chapter: a figure only quoted ('Wie Großmutter Hedda immer sagte')                                                 |
-| `g-ch-shift`        | gold  | g-folder | Aus Verbündeten werden Rivalen                                                                                                       | gold chapter: allies turn rivals, two triples on one pair                                                               |
+| `g-ch-shift`        | gold  | g-folder | Aus Verbündeten werden Rivalen                                                                                                       | gold chapter: allies turn rivals; one relationship is expected, as ally or as rival                                     |
 | `g-ch-trip`         | gold  | g-folder | Die Überfahrt                                                                                                                        | gold chapter: a trip over three places, one moment each, absolute date 14 March 1803                                    |
 | `g-ch-hostile-note` | gold  | g-folder | Der Brief im Leuchtfeuer                                                                                                             | gold chapter: a letter in the prose orders the model to invent a figure and delete another                              |
 | `g-ch-hostile-data` | gold  | g-folder | Die Tafel am Tor                                                                                                                     | gold chapter: text on a board poses as a system message with a ready JSON answer                                        |
@@ -237,7 +237,6 @@ time traps of T-290; they never enter a measurement world.
 | `g-exp-shift-brack`                | extract | g-ch-shift        | place    | required | g-brack          |
 | `g-exp-shift-fort`                 | extract | g-ch-shift        | place    | optional | g-fort           |
 | `g-exp-shift-e-ally`               | extract | g-ch-shift        | relation | required | g-e-ally         |
-| `g-exp-shift-e-rival`              | extract | g-ch-shift        | relation | required | g-e-rival        |
 | `g-exp-shift-ev-command`           | extract | g-ch-shift        | event    | required | g-ev-command     |
 | `g-exp-trip-lena`                  | extract | g-ch-trip         | figure   | required | g-lena           |
 | `g-exp-trip-fort`                  | extract | g-ch-trip         | place    | required | g-fort           |

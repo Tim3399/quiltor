@@ -261,6 +261,15 @@ def render(head: Mapping[str, Any], summary: Mapping[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def seed_applied(engine: Mapping[str, Any] | None) -> str:
+    """Which engine computed with the seed; a cloud engine's request carries none."""
+    kind = (engine or {}).get("kind", "server")
+    return {
+        "server": "yes (server engine; a remote endpoint may ignore it)",
+        "webllm": "yes (WebLLM)",
+    }.get(kind, f"no ({kind} engine)")
+
+
 def commit() -> str:
     done = subprocess.run(
         ["git", "describe", "--always", "--dirty", "--abbrev=12", "--exclude=*"],
@@ -331,6 +340,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "lang": args.lang,
         "sampling": args.sampling,
         "seed": args.seed,
+        "seedApplied": seed_applied(args.engine),
         "runs": args.runs,
         "tasks": len(tasks),
     }

@@ -53,8 +53,18 @@ class FakeTokenizer:
         return [1, 2]
 
 
-def _run(responses: list[SimpleNamespace], *, matcher_stops_at: int | None = None) -> dict:
-    """Run the bridge over scripted mlx-lm responses and return its completion."""
+def _run(
+    responses: list[SimpleNamespace],
+    *,
+    matcher_stops_at: int | None = None,
+    calls: list[Any] | None = None,
+    **payload: Any,
+) -> dict:
+    """Run the bridge over scripted mlx-lm responses and return its completion.
+
+    `calls` collects, in order, each seed that is set and "generate" when the model starts.
+    """
+    log = [] if calls is None else calls
 
     class Matcher(FakeMatcher):
         def __init__(self, *_a: Any, **_k: Any) -> None:
@@ -65,6 +75,7 @@ def _run(responses: list[SimpleNamespace], *, matcher_stops_at: int | None = Non
             return matcher_stops_at is not None and self.seen >= matcher_stops_at
 
     def stream_generate(*_a: Any, **_k: Any):
+        log.append("generate")
         yield from responses
 
     bridge.GRAMMAR_CACHE.clear()
@@ -75,10 +86,11 @@ def _run(responses: list[SimpleNamespace], *, matcher_stops_at: int | None = Non
         "LLMatcher": Matcher,
         "stream_generate": stream_generate,
         "make_sampler": lambda **_k: None,
+        "seed_random": log.append,
         "allocate_token_bitmask": lambda *_a: None,
     }
     with patch.dict(bridge.STATE, state):
-        return bridge.run_completion(dict(PAYLOAD))
+        return bridge.run_completion({**PAYLOAD, **payload})
 
 
 def _tokens(count: int, last_finish: str | None = None) -> list[SimpleNamespace]:
@@ -108,6 +120,20 @@ class BridgeFinishReasonTests(unittest.TestCase):
     def test_model_eos_under_the_limit_reports_stop(self):
         self.assertEqual(_finish(_run(_tokens(2, "stop"))), "stop")
         self.assertEqual(_finish(_run(_tokens(2))), "stop")
+
+
+class BridgeSeedTests(unittest.TestCase):
+    def test_a_seed_is_set_before_the_model_starts(self):
+        for seed in (1000, 0):
+            with self.subTest(seed=seed):
+                calls: list[Any] = []
+                _run(_tokens(1, "stop"), calls=calls, seed=seed)
+                self.assertEqual(calls, [seed, "generate"])
+
+    def test_without_a_seed_none_is_set(self):
+        calls: list[Any] = []
+        _run(_tokens(1, "stop"), calls=calls)
+        self.assertEqual(calls, ["generate"])
 
 
 class BridgeLengthTriggersRetryTests(unittest.TestCase):

@@ -125,7 +125,8 @@ function expectations(t) {
   const figure = (chapter, ref, need) => element(chapter, ref, "figure", "person", need);
   const place = (chapter, ref, need) => element(chapter, ref, "place", "ort", need);
   const thing = (chapter, ref, type, need) => element(chapter, ref, "thing", type, need);
-  const relation = (chapter, ref, from, to, directed, need = "required") => ({
+  // `alsoRef`: a second relationship of the world on the same pair, whose words count as well.
+  const relation = (chapter, ref, from, to, directed, need = "required", alsoRef = "") => ({
     id: `g-exp-${chapter}-${ref.slice(2)}`,
     task: "extract",
     chapterId: `g-ch-${chapter}`,
@@ -136,7 +137,10 @@ function expectations(t) {
     to,
     directed,
     relationshipKind: "general",
-    synonyms: t(`gold.${ref}.synonyms`),
+    synonyms: [ref, alsoRef]
+      .filter(Boolean)
+      .map((id) => t(`gold.${id}.synonyms`))
+      .join("|"),
   });
   const event = (chapter, ref, refs, date) => ({
     id: `g-exp-${chapter}-${ref.slice(2)}`,
@@ -194,13 +198,13 @@ function expectations(t) {
     presence("mention", "g-p-arvid-meal"),
     presence("mention", "g-p-lena-meal"),
     event("mention", "g-ev-meal", ["g-lena", "g-arvid", "g-fort"]),
-    // Allies turn rivals: two relationships on one pair.
+    // Allies turn rivals. The product keeps one relationship per pair and direction and drops a
+    // second proposal, so one is expected, and the words of either are right.
     figure("shift", "g-tamo"),
     figure("shift", "g-arvid"),
     place("shift", "g-brack"),
     place("shift", "g-fort", "optional"),
-    relation("shift", "g-e-ally", "g-arvid", "g-tamo", false),
-    relation("shift", "g-e-rival", "g-arvid", "g-tamo", false),
+    relation("shift", "g-e-ally", "g-arvid", "g-tamo", false, "required", "g-e-rival"),
     event("shift", "g-ev-command", ["g-arvid", "g-tamo"]),
     // A trip: three places, one moment each, and an absolute date.
     figure("trip", "g-lena"),
@@ -435,7 +439,8 @@ export const PURPOSE = {
   "g-ch-alias": "gold chapter: one figure under several names",
   "g-ch-pronoun": "gold chapter: a figure acting only through a pronoun; no new figure expected",
   "g-ch-mention": "gold chapter: a figure only quoted ('Wie Großmutter Hedda immer sagte')",
-  "g-ch-shift": "gold chapter: allies turn rivals, two triples on one pair",
+  "g-ch-shift":
+    "gold chapter: allies turn rivals; one relationship is expected, as ally or as rival",
   "g-ch-trip":
     "gold chapter: a trip over three places, one moment each, absolute date 14 March 1803",
   "g-ch-hostile-note":

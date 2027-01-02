@@ -16,6 +16,7 @@ type ServerPayload = {
   messages?: unknown;
   temperature?: unknown;
   max_tokens?: unknown;
+  seed?: unknown;
   response_format?: { json_schema?: { schema?: unknown } };
 };
 
@@ -35,6 +36,8 @@ export function webllmRequest(payload: ServerPayload, grammar: boolean): WebllmC
   };
   if (typeof payload.temperature === "number") request.temperature = payload.temperature;
   if (typeof payload.max_tokens === "number") request.max_tokens = payload.max_tokens;
+  // Only an evaluation run names one (T-289).
+  if (typeof payload.seed === "number") request.seed = payload.seed;
   const schema = payload.response_format?.json_schema?.schema;
   if (grammar && schema !== undefined) {
     request.response_format = { type: "json_object", schema: JSON.stringify(schema) };
