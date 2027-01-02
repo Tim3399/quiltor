@@ -184,6 +184,7 @@ def fake_state(bridge: Any, *, script_tokens: int = 5, fail_with: str | None = N
         "LLMatcher": Matcher,
         "stream_generate": stream_generate,
         "make_sampler": lambda **_k: None,
+        "seed_random": lambda _seed: None,
         "allocate_token_bitmask": lambda *_a: None,
     }
 

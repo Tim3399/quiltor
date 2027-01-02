@@ -79,6 +79,10 @@ const NEVER_ONE: Partial<Record<MessageKey, string>> = {
   proposalCut: "the length limit of a field",
   proposalShorten: "the length limit of a field",
   proposalShortenAlias: "the length limit of a field",
+  cloudNotice: "the placeholder is the name of a provider",
+  cloudKeyHint: "the placeholder is the name of a provider",
+  cloudKeyOther: "the placeholder is the name of a provider",
+  cloudModelHint: "the placeholder is the name of a model",
 };
 
 /** The keys whose message says a plain word behind a number: `{n} Wörter`, not `{n} {n|…|…}`. */

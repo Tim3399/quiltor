@@ -102,7 +102,7 @@ class _Runtime:
     def _invoke_with_growth(self, payload: dict[str, Any], prompt_tokens: int) -> dict[str, Any]:
         raise Captured(payload)
 
-    def _plan(self, question: str, context: list[Any]) -> dict[str, Any]:
+    def _plan(self, question: str, context: list[Any], *_: Any) -> dict[str, Any]:
         return {"goal": question, "steps": [], "searchQueries": [], "requiredKinds": []}
 
     def _forced_proposal(self, *_: Any) -> None:

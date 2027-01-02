@@ -298,5 +298,5 @@ export const assistant = {
   errorAssistantConsentOutdated:
     "The notice about the server AI has changed. Reload the page and read it again.",
   errorAssistantRateLimited:
-    "That was a lot of requests in a short time. Try again in {seconds} seconds.",
+    "That was a lot of requests in a short time. Try again in {seconds} {seconds|second|seconds}.",
 } as const;

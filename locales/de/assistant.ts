@@ -307,5 +307,5 @@ export const assistant = {
   errorAssistantConsentOutdated:
     "Der Hinweis zur Server-KI hat sich geändert. Lade die Seite neu und lies ihn noch einmal.",
   errorAssistantRateLimited:
-    "Das waren viele Anfragen in kurzer Zeit. Versuche es in {seconds} Sekunden noch einmal.",
+    "Das waren viele Anfragen in kurzer Zeit. Versuche es in {seconds} {seconds|Sekunde|Sekunden} noch einmal.",
 } as const;
