@@ -35,7 +35,7 @@ export type BoardCard = CourseCard & {
 export type BoardLine = CourseLine & { label?: GraphSize };
 
 /** Where a label lies, and the path of the line it was placed on. */
-export type PlannedLabel = {
+type PlannedLabel = {
   at: GraphPoint;
   size: GraphSize;
   /** Where along its line it lies, from 0 to 1. */

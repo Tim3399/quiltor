@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { type Arrangement, type ArrangeRequest, arrangeCards } from "./arrangeCards";
 import { type BoardCard, type BoardLine, type BoardPlan, planBoard } from "./boardPlan";
-import type { BoardPlanRequest } from "./boardPlan.worker";
+
+/** What boardPlan.worker.ts is asked. */
+export type BoardPlanRequest =
+  | { kind: "plan"; cards: readonly BoardCard[]; lines: readonly BoardLine[] }
+  | ({ kind: "arrange" } & ArrangeRequest);
 
 /** A board with at most this many lines is worked out in the page: it takes a few milliseconds. */
 const LINES_IN_PAGE = 40;

@@ -3,8 +3,7 @@ import { type Edge, type ReactFlowInstance, ReactFlowProvider } from "@xyflow/re
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
-import { arrangeCards } from "../../graph";
-import type { BoardPlanRequest } from "../../graph/boardPlan.worker";
+import { arrangeCards, type BoardPlanRequest } from "../../graph";
 import type { FigureKind, FigureNode, FigureState, TimelineMoment } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
 import { type HiddenKinds, NO_HIDDEN_KINDS } from "./figureTypeFilter";

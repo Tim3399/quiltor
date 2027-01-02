@@ -419,25 +419,27 @@ export function useFigureCanvas({
   const hiddenKindsRef = useLatest(hiddenKinds);
   const alignAllNodes = useCallback(() => {
     const { nodes } = latestStateRef.current;
-    const request = figureArrangeRequest(latestStateRef.current, hiddenKindsRef.current);
-    arrange(request, ({ places }) => {
-      // A card the author moved, added or removed meanwhile: what was worked out is for a board
-      // that is no more.
-      const now = figureArrangeRequest(latestStateRef.current, hiddenKindsRef.current).cards;
-      if (JSON.stringify(now) !== JSON.stringify(request.cards)) {
-        alignAllRef.current();
-        return;
-      }
-      changeState((current) => ({ ...current, nodes: atPlaces(current.nodes, places) }));
-      window.requestAnimationFrame(() => {
-        updateNodeInternals(nodes.map((node) => node.id));
-        // Tidying up can push cards out of the viewport. Whoever arranges wants to see the
-        // result, so the viewport follows the new arrangement.
-        flow.current?.fitView(cornerFitOptions(ALIGNED_PADDING, { duration: 350 }));
+    const ask = () => {
+      const board = () => figureArrangeRequest(latestStateRef.current, hiddenKindsRef.current);
+      const request = board();
+      arrange(request, ({ places }) => {
+        // A card the author moved, added or removed meanwhile: what was worked out is for a
+        // board that is no more.
+        if (JSON.stringify(board().cards) !== JSON.stringify(request.cards)) {
+          ask();
+          return;
+        }
+        changeState((current) => ({ ...current, nodes: atPlaces(current.nodes, places) }));
+        window.requestAnimationFrame(() => {
+          updateNodeInternals(nodes.map((node) => node.id));
+          // Tidying up can push cards out of the viewport. Whoever arranges wants to see the
+          // result, so the viewport follows the new arrangement.
+          flow.current?.fitView(cornerFitOptions(ALIGNED_PADDING, { duration: 350 }));
+        });
       });
-    });
+    };
+    ask();
   }, [arrange, cornerFitOptions, changeState, updateNodeInternals]);
-  const alignAllRef = useLatest(alignAllNodes);
   const addNode = useCallback(
     (kind: FigureKind) => {
       const center = flow.current?.screenToFlowPosition({

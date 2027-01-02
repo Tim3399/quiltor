@@ -2,8 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { arrangeCards } from "./arrangeCards";
 import { type BoardCard, type BoardLine, planBoard } from "./boardPlan";
-import type { BoardPlanRequest } from "./boardPlan.worker";
-import { PLAN_PATIENCE_MS, useBoardPlan } from "./useBoardPlan";
+import { type BoardPlanRequest, PLAN_PATIENCE_MS, useBoardPlan } from "./useBoardPlan";
 
 /** Answers when the test says so. */
 class FakeWorker {

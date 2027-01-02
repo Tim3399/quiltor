@@ -1,9 +1,6 @@
-import { type ArrangeRequest, arrangeCards } from "./arrangeCards";
-import { type BoardCard, type BoardLine, type BoardPlan, planBoard } from "./boardPlan";
-
-export type BoardPlanRequest =
-  | { kind: "plan"; cards: readonly BoardCard[]; lines: readonly BoardLine[] }
-  | ({ kind: "arrange" } & ArrangeRequest);
+import { arrangeCards } from "./arrangeCards";
+import { type BoardPlan, planBoard } from "./boardPlan";
+import type { BoardPlanRequest } from "./useBoardPlan";
 
 // Each board asks a worker of its own, so the plan before is always that of the same board.
 let last: BoardPlan | undefined;
