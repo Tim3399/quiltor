@@ -177,13 +177,21 @@
   }
 }
 
-/* The note that a type is hidden sits over the top edge of the board, out of the way of the
-   cards and of the minimap in the corner (T-664). */
+/* The note that a type is hidden sits over the bottom edge of the board between the zoom
+   controls and the minimap, clear of the cards and of the toolbar (T-664). On a phone the
+   controls take the bottom row, so it lies above them. */
 .figure-filter-note {
   position: absolute;
   z-index: var(--z-float);
-  top: var(--space-12);
+  bottom: var(--space-12);
   left: 50%;
-  width: min(480px, calc(100% - var(--space-32)));
+  width: min(380px, calc(100% - 400px));
   transform: translateX(-50%);
+}
+
+@media (max-width: 900px) {
+  .figure-filter-note {
+    bottom: 72px;
+    width: min(380px, calc(100% - var(--space-32)));
+  }
 }
