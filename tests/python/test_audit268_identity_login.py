@@ -413,12 +413,19 @@ class CookieAndLogoutTests(HostedHarness):
         status, _, _, _ = self.json_request("GET", "/api/whoami", cookies={SESSION_COOKIE: session})
         self.assertEqual(status, 200)
 
-    @unittest.expectedFailure
-    def test_cookie_names_carry_the_host_prefix(self) -> None:
-        """S268-1: without `__Host-` a sibling subdomain can toss `quiltor_login_state`
-        (Domain=quiltor.app) and so pin a victim's callback to the attacker's login."""
+    def test_the_session_cookie_carries_the_host_prefix(self) -> None:
+        """T-713: no neighbouring subdomain can set a session."""
         header = self._session_cookie_header()
         self.assertTrue(header.startswith("__Host-"), header.split("=", 1)[0])
+
+    @unittest.expectedFailure
+    def test_the_login_state_cookie_carries_the_host_prefix(self) -> None:
+        """S268-1: without `__Host-` a sibling subdomain can toss `quiltor_login_state`
+        (Domain=quiltor.app) and so pin a victim's callback to the attacker's login."""
+        _, _, _, cookies = self.request("GET", "/login")
+        names = [cookie.split("=", 1)[0] for cookie in cookies]
+        self.assertTrue(any("quiltor_login_state" in name for name in names), names)
+        self.assertIn("__Host-quiltor_login_state", names)
 
 
 class LoginCapacityTests(HostedHarness):

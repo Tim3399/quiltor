@@ -22,8 +22,8 @@ export function ServerAiNotice({
   const { consent, busy, error } = control;
   if (!consent?.required) return null;
   // The button that was pressed goes with the answer; the focus stays here, not on the page.
-  const then = (change: () => Promise<boolean>) => () => {
-    void change().then((done) => done && sectionRef.current?.focus());
+  const answer = async (change: () => Promise<boolean>) => {
+    if (await change()) sectionRef.current?.focus();
   };
   return (
     <section
@@ -43,7 +43,7 @@ export function ServerAiNotice({
             size="compact"
             appearance="secondary"
             disabled={busy}
-            onClick={then(control.withdraw)}
+            onClick={() => void answer(control.withdraw)}
           >
             {t("assistantConsentWithdraw")}
           </Button>
@@ -60,7 +60,7 @@ export function ServerAiNotice({
           <p>{t("assistantConsentWhere")}</p>
           <p>{t("assistantConsentWithout")}</p>
           <div className="assistant-consent-actions">
-            <Button size="compact" disabled={busy} onClick={then(control.agree)}>
+            <Button size="compact" disabled={busy} onClick={() => void answer(control.agree)}>
               {t("assistantConsentAgree")}
             </Button>
             {onUseBrowser && (

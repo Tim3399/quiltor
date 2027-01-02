@@ -33,7 +33,8 @@ export type RelayAnswered = { kind: "ok" } | { kind: "ended"; status: number };
 
 /** A job taken up again, with the engine it runs on, or the status that refused it (T-421). */
 export type RelayResumed =
-  { kind: "ok"; engine: RelayEngineV1 } | { kind: "ended"; status: number };
+  | { kind: "ok"; engine: RelayEngineV1 }
+  | { kind: "ended"; status: number };
 
 /** The browser's half of a client job: take the next model call, send its answer. */
 export interface AssistantRelayGateway {
@@ -52,7 +53,8 @@ export type ProviderProfileId = "openai" | "openrouter" | "anthropic";
 
 /** A provider's answer as it came, or `network` when no answer arrived (refused, CORS). */
 export type ProviderAnswer =
-  { kind: "answer"; status: number; body: unknown } | { kind: "network" };
+  | { kind: "answer"; status: number; body: unknown }
+  | { kind: "network" };
 
 export interface AssistantProviderGateway {
   /** POST `body` (JSON) to the profile's endpoint. Rejects only on abort. */

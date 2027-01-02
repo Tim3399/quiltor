@@ -718,7 +718,7 @@ class KeyStaysSecretTests(_UsageServer):
         self.limits_path.write_text(json.dumps(document), encoding="utf-8")
 
     def get(self, path: str) -> str:
-        _, _, body, _ = self._request("GET", path, cookies={"quiltor_session": self.session})
+        _, _, body, _ = self._request("GET", path, cookies={"__Host-quiltor_session": self.session})
         return body.decode("utf-8") if isinstance(body, bytes) else body
 
     def test_an_echoed_key_goes_nowhere(self):
