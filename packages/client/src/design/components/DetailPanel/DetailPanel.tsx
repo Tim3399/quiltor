@@ -1,11 +1,5 @@
 import { Trash2, X } from "lucide-react";
-import {
-  type HTMLAttributes,
-  type KeyboardEvent,
-  type ReactNode,
-  type RefObject,
-  useId,
-} from "react";
+import { type HTMLAttributes, type KeyboardEvent, type ReactNode, useId } from "react";
 import { Button } from "../../primitives/Button";
 import { IconButton } from "../../primitives/IconButton";
 import { Tab, TabList, Tabs } from "../Tabs";
@@ -45,7 +39,7 @@ export interface DetailPanelProps extends Omit<HTMLAttributes<HTMLElement>, "tit
   /** Overrides the width query, for hosts that already know their layout. */
   compact?: boolean;
   /** Receives focus after the panel was closed from inside, so keyboard work continues there. */
-  returnFocusRef?: RefObject<HTMLElement | null>;
+  returnFocus?: () => HTMLElement | null | undefined;
 }
 
 /**
@@ -67,7 +61,7 @@ export function DetailPanel({
   headerActions,
   empty,
   compact: compactOverride,
-  returnFocusRef,
+  returnFocus,
   className,
   children,
   onKeyDown,
@@ -81,7 +75,7 @@ export function DetailPanel({
   const close = () => {
     onClose();
     // After the host has rendered the closed state: the target may be what the closing brings back.
-    queueMicrotask(() => returnFocusRef?.current?.focus());
+    queueMicrotask(() => returnFocus?.()?.focus());
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     onKeyDown?.(event);

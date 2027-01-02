@@ -59,7 +59,6 @@ export const figures = {
   elementActions: "Element actions",
   openInInspector: "Open in inspector",
   showGrid: "Show grid",
-  hideGrid: "Hide grid",
   figureNodeLabel: "{kind}: {name}",
   figureInspectorLabel: "Character inspector",
   inspector: "Inspector",

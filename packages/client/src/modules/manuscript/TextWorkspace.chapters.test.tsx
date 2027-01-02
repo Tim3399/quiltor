@@ -383,7 +383,12 @@ describe("TextWorkspace chapter binder", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Kapitel löschen" }));
     expect(await screen.findByText(/Kapitel wurde in den Papierkorb verschoben/)).toBeVisible();
     // The undo button sits in the toast's action slot (right edge), not inline after the text.
-    expect(screen.getByRole("button", { name: "Rückgängig" }).parentElement).toHaveClass(
+    const notice = within(
+      screen
+        .getByText(/Kapitel wurde in den Papierkorb verschoben/)
+        .closest(".design-toast") as HTMLElement,
+    );
+    expect(notice.getByRole("button", { name: "Rückgängig" }).parentElement).toHaveClass(
       "design-toast__action",
     );
 

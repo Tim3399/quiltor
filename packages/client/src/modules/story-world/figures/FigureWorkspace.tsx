@@ -1,8 +1,8 @@
 import { ReactFlowProvider } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Checkbox, ConfirmDialog, DetailPanel, DetailPanelBody, Toast } from "../../../design";
 import { useI18n } from "../../../i18n";
-import { cardFocusRef } from "../cardFocus";
+import { cardOf } from "../cardFocus";
 import { deleteConfirmProps } from "../../../shared";
 import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
@@ -75,14 +75,6 @@ function FigureWorkspaceInner({
   // focus and hands it back there. A new object per opening, so the same entry works twice.
   const [openedFrom, setOpenedFrom] = useState<{ entry: HTMLElement } | null>(null);
   const edgePanelRef = useRef<HTMLElement>(null);
-  // Closing the panel gives the focus back to the card that was selected; a relationship's panel
-  // hands it to the entry of the list instead (below), so it asks nothing here.
-  const lastCardId = useRef<string | null>(null);
-  const edgeClosing = useRef(false);
-  const returnFocusRef = useMemo(
-    () => cardFocusRef(() => (edgeClosing.current ? null : lastCardId.current)),
-    [],
-  );
   const [connecting, setConnecting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [relationshipsVisible, setRelationshipsVisible] = useState(true);
@@ -97,7 +89,6 @@ function FigureWorkspaceInner({
   const changeState = useChangeAhead(latestStateRef, onChange);
 
   const selected = state.nodes.find((node) => node.id === selectedId) ?? null;
-  if (selected) lastCardId.current = selected.id;
   const timeline = state.timeline ?? EMPTY_TIMELINE;
   const presence = state.presence ?? EMPTY_PRESENCE;
   const selectedEdge = state.edges.find((edge) => edge.id === selectedEdgeId) ?? null;
@@ -355,9 +346,10 @@ function FigureWorkspaceInner({
               : selected?.name
           }
           closeLabel={t("closeSelection")}
-          returnFocusRef={returnFocusRef}
+          // The card that was selected gets the focus back; a relationship's panel hands it to
+          // the entry of the list instead (below), so it asks nothing here.
+          returnFocus={() => (edgePanelOpen ? null : cardOf(selected?.id))}
           onClose={() => {
-            edgeClosing.current = edgePanelOpen;
             if (edgePanelOpen) setSelectedEdgeId(null);
             else setSelectedId(null);
           }}

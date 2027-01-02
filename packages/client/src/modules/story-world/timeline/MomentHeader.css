@@ -104,18 +104,13 @@
 .timeline-note-control {
   min-height: 68px;
 }
-.detail-panel .storyboard-chapter-usage,
-.detail-panel .storyboard-range-conflict {
-  margin: 0 0 var(--space-14);
-}
-/* In the panel the note is narrow: icon and text share a row, the action takes its own below. */
-.detail-panel .storyboard-chapter-usage,
-.detail-panel .storyboard-range-conflict {
+/* The notes of the moment panel: narrow, so icon and text share a row and the action takes its own. */
+.moment-note {
   grid-template-columns: auto minmax(0, 1fr);
   align-items: start;
+  margin: 0 0 var(--space-14);
 }
-.detail-panel .storyboard-chapter-usage > .storyboard-chapter-action,
-.detail-panel .storyboard-range-conflict > .storyboard-chapter-action {
+.moment-note > .moment-note__action {
   grid-column: 1 / -1;
   justify-self: start;
 }

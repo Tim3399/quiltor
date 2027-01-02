@@ -1,8 +1,8 @@
 import { ReactFlowProvider } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, ConfirmDialog, DetailPanel, Toast, useMediaMatch } from "../../../design";
 import { useI18n } from "../../../i18n";
-import { cardFocusRef } from "../cardFocus";
+import { cardOf } from "../cardFocus";
 import { applicationErrorMessage, quiltorClient, type StoredMapImage } from "../../../platform";
 import { deleteConfirmProps, type Workspace } from "../../../shared";
 import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
@@ -177,10 +177,6 @@ function PlacesWorkspaceInner({
   const selected = selectedId
     ? (state.nodes.find((node) => node.id === selectedId && isPlace(node)) ?? null)
     : null;
-  // Closing the panel gives the focus back to the card of the place that was selected.
-  const lastCardId = useRef<string | null>(null);
-  if (selected) lastCardId.current = selected.id;
-  const returnFocusRef = useMemo(() => cardFocusRef(() => lastCardId.current), []);
   // A drawer over the canvas gives way while a stretch is measured on it.
   const placesInspectorOpen = !!places.length && !!selected && !(compact && measuring);
   const hintedMap = rescaleHint
@@ -649,7 +645,7 @@ function PlacesWorkspaceInner({
           eyebrow={selected?.mapImageId ? t("mapKind") : t("place")}
           title={selected?.name}
           closeLabel={t("closeSelection")}
-          returnFocusRef={returnFocusRef}
+          returnFocus={() => cardOf(selected?.id)}
           onClose={() => setSelectedId(null)}
         >
           {selected && (
