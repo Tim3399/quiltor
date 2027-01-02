@@ -26,7 +26,10 @@
   min-height: 12rem;
   overflow-y: auto;
 }
-.assistant-drawer:has(.cloud-panel > details[open]) > .assistant-messages {
+/* The same for the notice that still waits for an answer (T-713): the veiled conversation gives
+   way, and a long one does not squeeze the notice. Once agreed, nothing changes. */
+.assistant-drawer:has(.cloud-panel > details[open]) > .assistant-messages,
+.assistant-drawer:has(.assistant-consent-ask) > .assistant-messages {
   flex-basis: 0;
 }
 .assistant-drawer-sheet .assistant-drawer {

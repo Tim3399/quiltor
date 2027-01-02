@@ -1,4 +1,7 @@
 .assistant-messages {
+  /* Holds what is positioned inside it: a long conversation would else make the drawer itself
+     scrollable, and following the newest entry would push its head and the notice away (T-713). */
+  position: relative;
   min-height: 0;
   overflow-y: auto;
   padding: var(--space-14) var(--space-12);
