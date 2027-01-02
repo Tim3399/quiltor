@@ -103,6 +103,9 @@ def _after_death_issue_entries(
 def _moment_date_order_issue_entries(timeline: Sequence[Mapping[str, object]]) -> list[_Issue]:
     """One finding per step back in time between two dated moments that follow each other.
 
+    The date is the one of the figure board (`date`). The Timeline page shows `time`, which can
+    say otherwise, so the sentence names the place.
+
     Undated moments and dates that cannot be read are stepped over. Only neighbours are
     compared, so a single wrong date is not reported again for every moment after it.
     """
@@ -120,8 +123,8 @@ def _moment_date_order_issue_entries(timeline: Sequence[Mapping[str, object]]) -
         earlier, moment = _moment_name(previous), _moment_name(current)
         entries.append(
             _issue(
-                f"Zeitpunkt „{moment}“ steht in der Timeline nach „{earlier}“, trägt aber "
-                "ein früheres Datum",
+                f"Zeitpunkt „{moment}“ steht in der Timeline nach „{earlier}“, trägt im "
+                "Figurenboard aber ein früheres Datum",
                 "issueMomentDateOrder",
                 moment=moment,
                 previous=earlier,

@@ -218,7 +218,7 @@ export const assistant = {
   issuePresenceAfterDeath:
     "{name} ist laut Anwesenheit am Zeitpunkt „{moment}“ noch an einem Ort, stirbt aber schon am Zeitpunkt „{death}“",
   issueMomentDateOrder:
-    "Zeitpunkt „{moment}“ steht in der Timeline nach „{previous}“, trägt aber ein früheres Datum",
+    "Zeitpunkt „{moment}“ steht in der Timeline nach „{previous}“, trägt im Figurenboard aber ein früheres Datum",
   kindCreateElement: "neues Element",
   kindUpdateElement: "Element aktualisieren",
   kindCreateTimelineMoment: "neuer Zeitpunkt",
