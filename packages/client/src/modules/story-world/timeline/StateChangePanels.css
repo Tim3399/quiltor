@@ -63,11 +63,9 @@
 }
 /* A button keeps its label on one line; this one holds a heading and a sentence, and on a phone
    the sentence needs two (T-258-F3). */
-.timeline-manager-section .timeline-section-toggle.ui-button {
-  white-space: normal;
-}
 .timeline-section-toggle > span:first-child {
   flex: 1;
+  white-space: normal;
 }
 .timeline-section-content {
   min-width: 0;
