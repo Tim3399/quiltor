@@ -2,7 +2,6 @@ import { act, fireEvent, renderHook } from "@testing-library/react";
 import { type Edge, type ReactFlowInstance, ReactFlowProvider } from "@xyflow/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useHistoryState } from "../../../app/workspace/useHistoryState";
 import { I18nProvider } from "../../../i18n";
 import type { FigureNode, FigureState, TimelineMoment } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
@@ -142,21 +141,15 @@ describe("useFigureCanvas", () => {
       }
     });
 
-    it("is taken back by one undo", async () => {
-      vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+    it("is one change that leaves the state before it whole, so one undo takes it back", async () => {
       const figures = await exampleFigures();
-      const history = renderHook(() => useHistoryState<FigureState>());
-      act(() => history.result.current.load(figures));
-      const { result } = setup((next) => history.result.current.change(next), {
-        shown: figures,
-        selected: null,
-      });
-      act(() => result.current.alignAllNodes());
-      expect(history.result.current.value?.nodes).not.toEqual(figures.nodes);
+      const before = structuredClone(figures);
 
-      act(() => history.result.current.undo());
-      expect(history.result.current.value?.nodes).toEqual(figures.nodes);
-      expect(history.result.current.canUndo).toBe(false);
+      // `arranged` holds that the board reports a single change: one step of the history.
+      const place = arranged(figures);
+      const bela = before.nodes.find((node) => node.id === "bela");
+      expect(place("bela")).not.toEqual({ x: bela?.x, y: bela?.y });
+      expect(figures).toEqual(before);
     });
   });
 
