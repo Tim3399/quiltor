@@ -104,6 +104,9 @@ NOT_FOR_OPERATORS = {
     "QUILTOR_OIDC_ALLOW_INSECURE_LOOPBACK",
     "QUILTOR_BACKUP_OIDC_ALLOW_INSECURE_LOOPBACK",
     "QUILTOR_TEST_HOOKS",
+    # The gold-set runner (T-289); a hosted server does not start with them.
+    "QUILTOR_EVAL",
+    "QUILTOR_EVAL_SAMPLING",
     # The user's own machine.
     "QUILTOR_AI_RUNTIME",
     "QUILTOR_BACKUP_TOKEN",
