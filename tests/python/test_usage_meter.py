@@ -785,7 +785,7 @@ class _UnusableLedgerServer(HostedHarness):
         session = self.login("alice", roles=(DEFAULT_PREMIUM_ROLE,))
         self.create_world(session)
         status, body, _, _ = self.json_request(
-            "GET", "/api/assistant/usage", cookies={"quiltor_session": session}
+            "GET", "/api/assistant/usage", cookies={"__Host-quiltor_session": session}
         )
         self.assertEqual((status, body["error"]["code"]), (503, USAGE_UNAVAILABLE))
 

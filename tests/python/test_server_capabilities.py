@@ -206,7 +206,7 @@ class HostedCapabilitiesTest(_LiveAuthServerTestCase):
     def test_a_premium_user_gets_the_hosted_premium_fixture(self):
         session_value = self._login("user-alice")
         status, headers, body, _ = self._request(
-            "GET", "/api/capabilities", cookies={"quiltor_session": session_value}
+            "GET", "/api/capabilities", cookies={"__Host-quiltor_session": session_value}
         )
         self.assertEqual(status, 200)
         self.assertEqual({k.lower(): v for k, v in headers.items()}["cache-control"], "no-store")
@@ -215,7 +215,7 @@ class HostedCapabilitiesTest(_LiveAuthServerTestCase):
     def test_without_the_premium_role_the_server_ai_is_not_allowed(self):
         session_value = self._login("user-bob", roles=())
         _, _, body, _ = self._request(
-            "GET", "/api/capabilities", cookies={"quiltor_session": session_value}
+            "GET", "/api/capabilities", cookies={"__Host-quiltor_session": session_value}
         )
         self.assertEqual(json.loads(body), _fixture("hosted"))
 

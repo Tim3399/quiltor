@@ -13,6 +13,9 @@ Der Assistent kann eine Antwort auf drei Wegen rechnen lassen:
   API-Schlüssel der Autorin oder des Autors direkt beim Anbieter aufruft, siehe
   [Eigener Schlüssel](#eigener-schlüssel).
 
+Ist die Server-KI ein Anbieter von außen (Claude von Anthropic), stimmt jedes Konto vor der
+ersten Nutzung zu: [Welche Daten die Server-KI an Anthropic sendet](datenverarbeitung-server-ki.md).
+
 Welche Engines zur Wahl stehen, hängt vom Betrieb und von der Berechtigung ab:
 
 | Betrieb                                 | Engines                                                                        |

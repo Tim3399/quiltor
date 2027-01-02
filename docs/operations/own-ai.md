@@ -12,6 +12,9 @@ The assistant can have an answer computed in three ways:
 - **Your own key:** a model of OpenAI, OpenRouter or Anthropic that the browser calls straight at the
   provider with the author's API key, see [Your own key](#your-own-key).
 
+Where the server AI is an outside provider (Claude by Anthropic), every account agrees before
+its first use: [Which data the server AI sends to Anthropic](data-handling-server-ai.md).
+
 Which engines can be chosen depends on the setup and on what the account may use:
 
 | Setup                                 | Engines                                                                     |

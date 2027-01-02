@@ -6,6 +6,7 @@ import type {
   AssistantMode,
   AssistantReply,
   AssistantUsage,
+  ServerAiConsent,
 } from "../../modules/assistant";
 import type { RelayAnswerV1, RelayEngineV1, RelayRequestV1 } from "../contracts/v1/assistantRelay";
 
@@ -32,8 +33,7 @@ export type RelayAnswered = { kind: "ok" } | { kind: "ended"; status: number };
 
 /** A job taken up again, with the engine it runs on, or the status that refused it (T-421). */
 export type RelayResumed =
-  | { kind: "ok"; engine: RelayEngineV1 }
-  | { kind: "ended"; status: number };
+  { kind: "ok"; engine: RelayEngineV1 } | { kind: "ended"; status: number };
 
 /** The browser's half of a client job: take the next model call, send its answer. */
 export interface AssistantRelayGateway {
@@ -52,8 +52,7 @@ export type ProviderProfileId = "openai" | "openrouter" | "anthropic";
 
 /** A provider's answer as it came, or `network` when no answer arrived (refused, CORS). */
 export type ProviderAnswer =
-  | { kind: "answer"; status: number; body: unknown }
-  | { kind: "network" };
+  { kind: "answer"; status: number; body: unknown } | { kind: "network" };
 
 export interface AssistantProviderGateway {
   /** POST `body` (JSON) to the profile's endpoint. Rejects only on abort. */
@@ -86,6 +85,11 @@ export interface AssistantGateway extends AssistantRelayGateway, AssistantProvid
   } | null>;
   /** The share of the server engine's day and month limit used (T-584); never an amount. */
   usage(): Promise<AssistantUsage | null>;
+  /** Whether the account must agree to an outside AI provider, and has (T-713). */
+  consent(): Promise<ServerAiConsent>;
+  /** `noticeVersion` is the version of the notice she was shown. */
+  agreeToServerAi(noticeVersion: number): Promise<ServerAiConsent>;
+  withdrawServerAiConsent(): Promise<ServerAiConsent>;
   install(): Promise<{ ok: boolean; started: boolean }>;
   installStatus(): Promise<{
     ok: boolean;

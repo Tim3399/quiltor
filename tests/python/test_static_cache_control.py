@@ -20,7 +20,7 @@ import _isolation  # noqa: F401
 
 from quiltor.hosts.web import server
 from tests.python.request_timeout import REQUEST_TIMEOUT
-from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
+from tests.python.test_audit268_identity_support import PLAIN_COOKIE, HostedHarness
 from tests.python.test_example_world_preview import _Server as LocalServer
 
 IMMUTABLE = "public, max-age=31536000, immutable"
@@ -119,7 +119,7 @@ class StaticAnswerWithACookieTests(unittest.TestCase):
             with self.subTest(path=path):
                 status, headers, _ = local.request("GET", path)
                 self.assertEqual(status, 200)
-                self.assertIn(f"{SESSION_COOKIE}=", headers["Set-Cookie"])
+                self.assertIn(f"{PLAIN_COOKIE}=", headers["Set-Cookie"])
                 self.assertEqual(headers["Cache-Control"], policy)
 
 

@@ -60,7 +60,7 @@ class PremiumGateAtSubmitTests(_LiveAuthServerTestCase):
             "/api/assistant/jobs",
             body=body,
             headers={"Idempotency-Key": "audit-268"},
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )
         return status, json.loads(raw)
 

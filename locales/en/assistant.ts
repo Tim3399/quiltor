@@ -281,4 +281,22 @@ export const assistant = {
     "The AI assistant on this server is only available with premium access.",
   errorAssistantTooManyJobs:
     "You already have {limit} {limit|open job|open jobs}. Wait until {limit|it|one} is finished.",
+  assistantConsentLabel: "Agreement to the server AI",
+  assistantConsentTitle: "Before the server AI gets your texts",
+  assistantConsentWhat:
+    "For every request, your question, the conversation so far and the parts of your manuscript, world and storyboards selected for it go to Claude by Anthropic (contracting company in Europe: Anthropic Ireland, Limited). If you have the world updated from the manuscript, the chosen chapters go there in full.",
+  assistantConsentWhere:
+    "The texts are processed outside the European Union, for example in the United States.",
+  assistantConsentWithout:
+    "You do not have to agree: the AI in the browser works without Anthropic. It computes on your device and needs a suitable browser for that.",
+  assistantConsentAgree: "I agree",
+  assistantConsentUseBrowser: "Use the AI in the browser",
+  assistantConsentAgreed: "Agreed on {time}: the server AI sends texts to Anthropic.",
+  assistantConsentWithdraw: "Withdraw agreement",
+  errorAssistantConsentRequired:
+    "The server AI needs your agreement first. The question is at the top of the assistant.",
+  errorAssistantConsentOutdated:
+    "The notice about the server AI has changed. Reload the page and read it again.",
+  errorAssistantRateLimited:
+    "That was a lot of requests in a short time. Try again in {seconds} seconds.",
 } as const;

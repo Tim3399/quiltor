@@ -9,7 +9,9 @@ import { type EngineChoice, useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels } from "./engines/useEngineLabels";
 import { installPercent, installStepLabel } from "./installPhase";
 import type { AssistantUsage } from "./model";
+import { ServerAiNotice } from "./ServerAiNotice";
 import type { AssistantAvailability, AssistantInstallState } from "./useAssistantAvailability";
+import type { ServerAiConsentControl } from "./useServerAiConsent";
 import "./AssistantStatusPanel.css";
 
 // From this share of either limit the panel says that the server engine nears its end (D-711).
@@ -24,6 +26,7 @@ export function AssistantStatusPanel({
   onRetry,
   onInstall,
   usage = null,
+  consent,
 }: {
   status: AssistantAvailability | null;
   /** What the drawer worked out; a panel on its own speaks of an assistant that answers. */
@@ -36,6 +39,8 @@ export function AssistantStatusPanel({
   onInstall: () => void;
   /** The server engine's usage on a hosted server; null or unmetered shows nothing (T-584). */
   usage?: AssistantUsage | null;
+  /** The agreement to an outside provider, on a hosted server (T-713). */
+  consent?: ServerAiConsentControl;
 }) {
   const { t, locale } = useI18n();
   const capabilities = useInstanceCapabilities();
@@ -124,6 +129,12 @@ export function AssistantStatusPanel({
             </small>
           )}
         </div>
+      )}
+      {consent && onServer && serverAi && (
+        <ServerAiNotice
+          control={consent}
+          onUseBrowser={choice.available.includes("webllm") ? () => choice.choose("webllm") : null}
+        />
       )}
       {/* No model download where the model cannot run: the note above says why (F-275-2). */}
       {EnginePanel && !choice.blocked && <EnginePanel />}

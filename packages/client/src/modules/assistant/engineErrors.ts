@@ -37,6 +37,7 @@ const MESSAGES: Readonly<Record<string, MessageKey>> = {
 // server engine or after a browser's answer was late, cut off or unusable (T-420).
 const JOB_MESSAGES: Readonly<Record<string, MessageKey>> = {
   premium_required: "errorAssistantPremiumRequired",
+  consent_required: "errorAssistantConsentRequired",
   timeout: "assistantJobErrorTimeout",
   runtime_unavailable: "assistantJobErrorRuntimeUnavailable",
   context_too_large: "assistantJobErrorContextTooLarge",

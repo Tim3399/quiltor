@@ -11,6 +11,7 @@ import type {
   AssistantSource,
   AssistantUsage,
   AssistantUsageShare,
+  ServerAiConsent,
   ExtractionMissing,
 } from "../../../modules/assistant";
 import type { ApplicationErrorCategory } from "../../../shared";
@@ -205,4 +206,21 @@ export function decodeAssistantUsageV1(wire: unknown): AssistantUsage | null {
     }
   }
   throw new Error("Not an assistant usage v1 answer.");
+}
+
+/** The answer of GET and POST /api/assistant/consent (T-713); throws on anything else. */
+export function decodeServerAiConsentV1(wire: unknown): ServerAiConsent {
+  if (isRecord(wire) && wire.ok === true) {
+    if (wire.required === false) return { required: false };
+    const { required, version, agreed, agreedAt } = wire;
+    if (required === true && typeof version === "number" && typeof agreed === "boolean") {
+      return {
+        required,
+        version,
+        agreed,
+        ...(typeof agreedAt === "string" ? { agreedAt } : {}),
+      };
+    }
+  }
+  throw new Error("Not a server AI consent answer.");
 }

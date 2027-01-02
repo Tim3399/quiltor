@@ -723,8 +723,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         QUILTOR_PUBLIC_URL set, a write (anything but GET and HEAD) that carries an
         Origin must carry exactly the public URL's scheme, host and port, with the
         default port normalised; `null` is refused. A write without an Origin passes
-        -- curl and the CLI send none, and a browser always sends one cross-site --
-        and so does every read. Without QUILTOR_PUBLIC_URL there is nothing to
+        where one person owns the server (curl and the CLI send none) and is refused
+        where accounts do (T-713); every read passes. Without QUILTOR_PUBLIC_URL there is nothing to
         compare with and the proxied case stays a no-op."""
         if not self.application.bound_to_loopback:
             return self._reject_foreign_public_origin()
@@ -750,7 +750,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return False
         origin = (self.headers.get("Origin") or "").strip()
         if not origin:
-            return False
+            # Every browser names its origin on a write. A hosted server has no other
+            # writer, so one without it is refused there (T-713, D-711).
+            return self.application.identity.multi_user and self._refuse_untrusted_origin()
         if origin == "null" or _origin_of(origin, allow_path=False) != public_origin:
             if self._is_own_render_request(origin):
                 return False
@@ -899,6 +901,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     # ---------- Auth helpers ----------
 
     def get_cookie(self, name: str) -> str | None:
+        prefixed = self._host_cookie_name(name)
+        if prefixed is None:
+            return self._cookie_value(name)
+        value = self._cookie_value(prefixed)
+        if value is not None:
+            return value
+        # The PDF render's own session keeps the plain name: its page is on the loopback
+        # address, not on the public one. No other session counts under it (T-713).
+        plain = self._cookie_value(name)
+        return plain if self.application.identity.is_render_session(plain) else None
+
+    def _host_cookie_name(self, name: str) -> str | None:
+        """`__Host-` and the name, for the session cookie of a hosted server on HTTPS: the
+        browser then takes it only with Secure, from this very host and for the whole of it,
+        so no neighbouring subdomain can set one (T-713, D-711). None: the name stays."""
+        hosted = self.application.identity.multi_user and self.cookie_secure()
+        return f"__Host-{name}" if name == SESSION_COOKIE and hosted else None
+
+    def _cookie_value(self, name: str) -> str | None:
         raw = self.headers.get("Cookie")
         if not raw:
             return None
@@ -933,6 +954,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return False
 
     def cookie_header(self, name: str, value: str, max_age: int | None) -> tuple[str, str]:
+        prefixed = self._host_cookie_name(name)
+        if prefixed is not None and not self.application.identity.is_render_session(value):
+            name = prefixed
         morsel = http.cookies.SimpleCookie()
         morsel[name] = value
         morsel[name]["path"] = "/"

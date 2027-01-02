@@ -26,6 +26,7 @@ from quiltor.hosts.web import server
 from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.serving import serve
 from tests.python.test_audit268_identity_support import (
+    PUBLIC_URL,
     SESSION_COOKIE,
     GrammarHarness,
     HostedHarness,
@@ -353,6 +354,7 @@ class BodyTimeoutTests(HostedHarness):
                 sock.sendall(
                     (
                         f"POST /api/state?world={world} HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+                        f"Origin: {PUBLIC_URL}\r\n"
                         f"Cookie: {SESSION_COOKIE}={alice}\r\n"
                         "Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n{"
                     ).encode()

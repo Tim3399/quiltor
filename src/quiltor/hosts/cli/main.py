@@ -49,8 +49,9 @@ KNOWN_KEYS: dict[str, str] = {
     "QUILTOR_AI_PROVIDER": (
         "anthropic = the server AI is Claude, over Anthropic's own API at a fixed address; the key "
         "comes from QUILTOR_AI_KEY_FILE only, and QUILTOR_AI_URL and QUILTOR_AI_KEY stay unset. "
-        "Needs QUILTOR_AI_MODEL_NAME and a limits file with a price for that model. Unset = the "
-        "local or OpenAI-compatible engine."
+        "Needs QUILTOR_AI_MODEL_NAME and a limits file with a price for that model. A hosted "
+        "account is asked to agree before its texts go there. Unset = the local or "
+        "OpenAI-compatible engine."
     ),
     "QUILTOR_AI_EFFORT": (
         "How hard Claude thinks: low, medium, high, xhigh or max. Default: medium."

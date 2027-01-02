@@ -105,6 +105,7 @@ const INPUTS: { [Key in keyof AssistantFacts]-?: AssistantFacts[Key][] } = {
   probing: bools,
   status: [null, { available: true }, { available: false, installed: true }, down],
   serverAi: bools,
+  consentMissing: bools,
   modelUnready: bools,
   downloading: bools,
   removing: bools,
@@ -121,6 +122,7 @@ const elsewhere = (f: AssistantFacts) => f.available.some((kind) => kind !== "se
 
 // D-824 as a decision table: the first line that holds decides.
 const RULES: [(f: AssistantFacts) => boolean, AssistantState][] = [
+  [(f) => onServer(f) && f.serverAi && f.consentMissing === true, "step"],
   [(f) => onServer(f) && f.serverAi && !off(f), "ready"],
   [(f) => onServer(f) && f.probing, "checking"],
   [(f) => onServer(f) && elsewhere(f), "step"],

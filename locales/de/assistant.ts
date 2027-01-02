@@ -290,4 +290,22 @@ export const assistant = {
     "Der KI-Assistent auf diesem Server steht nur mit Premium-Berechtigung zur Verfügung.",
   errorAssistantTooManyJobs:
     "Du hast schon {limit} {limit|offenen Auftrag|offene Aufträge}. Warte, bis {limit|er|einer} fertig ist.",
+  assistantConsentLabel: "Zustimmung zur Server-KI",
+  assistantConsentTitle: "Bevor die Server-KI deine Texte bekommt",
+  assistantConsentWhat:
+    "Für jede Anfrage gehen deine Frage, der bisherige Gesprächsverlauf und die dazu ausgewählten Teile aus Manuskript, Welt und Storyboards an Claude von Anthropic (Vertragspartner in Europa: Anthropic Ireland, Limited). Lässt du die Welt aus dem Manuskript ergänzen, gehen die gewählten Kapitel ganz dorthin.",
+  assistantConsentWhere:
+    "Die Texte werden außerhalb der Europäischen Union verarbeitet, zum Beispiel in den USA.",
+  assistantConsentWithout:
+    "Du musst nicht zustimmen: Die KI im Browser kommt ohne Anthropic aus. Sie rechnet auf deinem Gerät und braucht dafür einen passenden Browser.",
+  assistantConsentAgree: "Zustimmen",
+  assistantConsentUseBrowser: "KI im Browser verwenden",
+  assistantConsentAgreed: "Zugestimmt am {time}: Die Server-KI sendet Texte an Anthropic.",
+  assistantConsentWithdraw: "Zustimmung widerrufen",
+  errorAssistantConsentRequired:
+    "Die Server-KI braucht zuerst deine Zustimmung. Du findest die Frage oben im Assistenten.",
+  errorAssistantConsentOutdated:
+    "Der Hinweis zur Server-KI hat sich geändert. Lade die Seite neu und lies ihn noch einmal.",
+  errorAssistantRateLimited:
+    "Das waren viele Anfragen in kurzer Zeit. Versuche es in {seconds} Sekunden noch einmal.",
 } as const;

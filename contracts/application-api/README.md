@@ -266,6 +266,15 @@ job submit answers 429 `assistant.quota_exceeded` (`params.scope` `day` or `mont
 `assistant.account_blocked` or 503 `assistant.usage_unavailable`, all with `retryable: false`;
 a failed job carries the same `resetAt` as a field of the job.
 
+`GET /api/assistant/consent` says whether this account must agree before the server engine sees
+its texts: `{ ok: true, required: false }`, or `required: true` with `version` (of the notice),
+`agreed` and, once agreed, `agreedAt` (UTC, `…Z`). `POST /api/assistant/consent` takes
+`{ agree: true, version }` or `{ agree: false }` and answers the same; another version is 409
+`assistant.consent_outdated`. Without the agreement a job submit for the server engine answers
+403 `assistant.consent_required`, and a queued job fails with that reason as `consent_required`.
+A hosted server limits job submits per session and per address: 429 `assistant.rate_limited`
+with `params.retryAfter` (seconds) and a `Retry-After` header.
+
 `GET /api/assistant/usage` and `GET /api/assistant/status` are polled by an open drawer and
 refresh no token. While an account's roles are too old to say whether it has the premium role,
 both answer `{ ok: true, state: "unknown" }` and nothing else: neither `premium: false` nor

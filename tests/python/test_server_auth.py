@@ -175,7 +175,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
             "POST",
             "/api/worlds/create",
             body={"title": title, "backupUrl": ""},
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )
         self.assertEqual(status, 200, body)
         return json.loads(body)["world"]["id"]
@@ -205,7 +205,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
         claims.update(extra_claims or {})
         status, _, set_cookies = self._callback(claims, {"access_token": "at"})
         self.assertEqual(status, 302)
-        session_cookie = next(c for c in set_cookies if c.startswith("quiltor_session="))
+        session_cookie = next(c for c in set_cookies if c.startswith("__Host-quiltor_session="))
         _, session_value = _cookie_name_value(session_cookie)
         return session_value
 
@@ -359,7 +359,7 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
         self.assertEqual(self.auth.session_count, len(sessions))
         for number, session in enumerate(sessions):
             status, _, _, _ = self._request(
-                "GET", "/api/whoami", cookies={"quiltor_session": session}
+                "GET", "/api/whoami", cookies={"__Host-quiltor_session": session}
             )
             self.assertEqual(status, 200, f"session {number}")
 
@@ -379,7 +379,9 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
                 status, headers, set_cookies = self._callback(self._claims("user-alice"), answer)
                 self.assertEqual(status, 302)
                 self.assertEqual(headers["Location"], "/?authError=exchange")
-                self.assertFalse([c for c in set_cookies if c.startswith("quiltor_session=")])
+                self.assertFalse(
+                    [c for c in set_cookies if c.startswith("__Host-quiltor_session=")]
+                )
                 lines = [json.loads(line) for line in log.getvalue().splitlines()]
                 refusals = [
                     line for line in lines if line["event"] == "identity.token_exchange_failed"
@@ -408,7 +410,9 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
                         self._claims("user-alice"), {"access_token": "at"}
                     )
                 self.assertEqual(status, 500)
-                self.assertFalse([c for c in set_cookies if c.startswith("quiltor_session=")])
+                self.assertFalse(
+                    [c for c in set_cookies if c.startswith("__Host-quiltor_session=")]
+                )
                 events = [json.loads(line)["event"] for line in log.getvalue().splitlines()]
                 self.assertIn("http.unhandled", events)
                 self.assertNotIn("identity.token_exchange_failed", events)
@@ -437,7 +441,7 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
     def test_login_then_whoami_returns_the_session_identity(self):
         session_value = self._login("user-alice", email="alice@example.com", name="Alice")
         status, _, body, _ = self._request(
-            "GET", "/api/whoami", cookies={"quiltor_session": session_value}
+            "GET", "/api/whoami", cookies={"__Host-quiltor_session": session_value}
         )
         self.assertEqual(status, 200)
         payload = json.loads(body)
@@ -461,12 +465,12 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
     def test_logout_clears_the_session(self):
         session_value = self._login("user-alice")
         status, _, body, _ = self._request(
-            "POST", "/logout", body={}, cookies={"quiltor_session": session_value}
+            "POST", "/logout", body={}, cookies={"__Host-quiltor_session": session_value}
         )
         self.assertEqual(status, 200)
         self.assertTrue(json.loads(body)["ok"])
         status, _, body, _ = self._request(
-            "GET", "/api/whoami", cookies={"quiltor_session": session_value}
+            "GET", "/api/whoami", cookies={"__Host-quiltor_session": session_value}
         )
         # /api/whoami is no longer anonymous: with the session gone, the request
         # has no identity at all and the dispatch answers before the route runs.
@@ -477,7 +481,7 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
         session_value = self._login("user-alice")
         self.discovery["end_session_endpoint"] = "https://kc.example.com/logout"
         status, _, body, _ = self._request(
-            "POST", "/logout", body={}, cookies={"quiltor_session": session_value}
+            "POST", "/logout", body={}, cookies={"__Host-quiltor_session": session_value}
         )
         payload = json.loads(body)
         self.assertEqual(status, 200)
@@ -495,15 +499,19 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
             "POST",
             "/api/worlds/create",
             body={"title": "Alice's World", "backupUrl": ""},
-            cookies={"quiltor_session": alice},
+            cookies={"__Host-quiltor_session": alice},
         )
         self.assertEqual(status, 200)
         world = json.loads(body)["world"]
 
-        status, _, body, _ = self._request("GET", "/api/worlds", cookies={"quiltor_session": alice})
+        status, _, body, _ = self._request(
+            "GET", "/api/worlds", cookies={"__Host-quiltor_session": alice}
+        )
         self.assertEqual([w["id"] for w in json.loads(body)["worlds"]], [world["id"]])
 
-        status, _, body, _ = self._request("GET", "/api/worlds", cookies={"quiltor_session": bob})
+        status, _, body, _ = self._request(
+            "GET", "/api/worlds", cookies={"__Host-quiltor_session": bob}
+        )
         self.assertEqual(json.loads(body)["worlds"], [])
 
     def test_bob_cannot_open_alices_world(self):
@@ -513,12 +521,15 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
             "POST",
             "/api/worlds/create",
             body={"title": "Alice's World", "backupUrl": ""},
-            cookies={"quiltor_session": alice},
+            cookies={"__Host-quiltor_session": alice},
         )
         world = json.loads(body)["world"]
 
         status, _, _, _ = self._request(
-            "POST", "/api/worlds/open", body={"id": world["id"]}, cookies={"quiltor_session": bob}
+            "POST",
+            "/api/worlds/open",
+            body={"id": world["id"]},
+            cookies={"__Host-quiltor_session": bob},
         )
         self.assertIn(status, (403, 404))
 
@@ -529,7 +540,7 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
             "POST",
             "/api/worlds/create",
             body={"title": "Alice's World", "backupUrl": ""},
-            cookies={"quiltor_session": alice},
+            cookies={"__Host-quiltor_session": alice},
         )
         world = json.loads(body)["world"]
 
@@ -547,12 +558,12 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
                 },
             },
             headers={"If-Match": '"0"'},
-            cookies={"quiltor_session": bob},
+            cookies={"__Host-quiltor_session": bob},
         )
         self.assertIn(status, (403, 404))
 
         status, _, body, _ = self._request(
-            "GET", f"/api/manuscript?world={world['id']}", cookies={"quiltor_session": alice}
+            "GET", f"/api/manuscript?world={world['id']}", cookies={"__Host-quiltor_session": alice}
         )
         self.assertEqual(status, 200)
         manuscript = json.loads(body)
@@ -564,7 +575,7 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
             "POST",
             "/api/worlds/create",
             body={"title": "Alice's World", "backupUrl": ""},
-            cookies={"quiltor_session": alice},
+            cookies={"__Host-quiltor_session": alice},
         )
         world = json.loads(body)["world"]
 
@@ -580,12 +591,12 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
                 },
             },
             headers={"If-Match": '"0"'},
-            cookies={"quiltor_session": alice},
+            cookies={"__Host-quiltor_session": alice},
         )
         self.assertEqual(status, 200)
 
         status, _, body, _ = self._request(
-            "GET", f"/api/manuscript?world={world['id']}", cookies={"quiltor_session": alice}
+            "GET", f"/api/manuscript?world={world['id']}", cookies={"__Host-quiltor_session": alice}
         )
         manuscript = json.loads(body)
         self.assertEqual(manuscript["payload"]["chapters"][0]["body"], "Alice's own text")
@@ -625,12 +636,12 @@ class ClientEngineJobTests(_LiveAuthServerTestCase):
             "/api/assistant/jobs",
             body={**_job_body(world_id), "engine": engine},
             headers={"Idempotency-Key": key},
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )
         return status, json.loads(body)
 
     def _get(self, session: str, path: str):
-        status, _, body, _ = self._request("GET", path, cookies={"quiltor_session": session})
+        status, _, body, _ = self._request("GET", path, cookies={"__Host-quiltor_session": session})
         return status, json.loads(body)
 
     def test_the_same_key_with_another_engine_is_a_conflict(self):
@@ -670,7 +681,7 @@ class ClientEngineJobTests(_LiveAuthServerTestCase):
             "POST",
             "/api/assistant/job/cancel",
             body={"worldId": bob_world, "id": job_id},
-            cookies={"quiltor_session": bob},
+            cookies={"__Host-quiltor_session": bob},
         )
         self.assertEqual(status, 404, body)
 
@@ -688,7 +699,7 @@ class PremiumGateTests(_LiveAuthServerTestCase):
             "/api/assistant/jobs",
             body=_job_body(world_id),
             headers={"Idempotency-Key": "key-1"},
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )
         return status, json.loads(body)
 
@@ -710,7 +721,7 @@ class PremiumGateTests(_LiveAuthServerTestCase):
             "/api/assistant/jobs",
             body={"worldId": "no-such-world", "question": "Wer?", "engine": {"kind": "server"}},
             headers={"Idempotency-Key": "key-probe"},
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )
         self.assertEqual(status, 403, body)
         self.assertEqual(json.loads(body)["error"]["code"], "assistant.premium_required")
@@ -739,7 +750,7 @@ class PremiumGateTests(_LiveAuthServerTestCase):
         headers = {
             "Content-Type": "application/json",
             "Idempotency-Key": "key-late",
-            "Cookie": f"quiltor_session={session}",
+            "Cookie": f"__Host-quiltor_session={session}",
         }
         body = json.dumps(_job_body(world_id)).encode("utf-8")
         for attempt in range(30):
@@ -763,7 +774,7 @@ class PremiumGateTests(_LiveAuthServerTestCase):
             "/api/assistant/jobs",
             body=body,
             headers={"Idempotency-Key": key},
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )
         return status, json.loads(answer)
 
@@ -849,7 +860,7 @@ class PremiumGateTests(_LiveAuthServerTestCase):
         status, _, body, _ = self._request(
             "GET",
             f"/api/assistant/status?world={world_id}",
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )
         self.assertEqual(status, 200, body)
 
@@ -1190,7 +1201,7 @@ class RefusedRequestBodyAuthTests(_LiveAuthServerTestCase):
         return late_body.send(self.port, "POST", path, headers=headers, body=self.BODY)
 
     def _alice_world(self):
-        alice = {"quiltor_session": self._login("alice")}
+        alice = {"__Host-quiltor_session": self._login("alice")}
         status, _, raw, _ = self._request(
             "POST", "/api/worlds/create", {"title": "Alices Welt", "backupUrl": ""}, cookies=alice
         )
@@ -1214,7 +1225,7 @@ class RefusedRequestBodyAuthTests(_LiveAuthServerTestCase):
 
     def test_someone_elses_world_gets_its_whole_403(self):
         world = self._alice_world()
-        bob = {"quiltor_session": self._login("bob")}
+        bob = {"__Host-quiltor_session": self._login("bob")}
         for attempt in range(30):
             with self.subTest(attempt=attempt):
                 answer = self._send(f"/api/manuscript-export/preview?world={world}", bob)
@@ -1222,7 +1233,7 @@ class RefusedRequestBodyAuthTests(_LiveAuthServerTestCase):
                 self.assertFalse(answer.json()["ok"])
 
     def test_an_unknown_world_gets_its_whole_404(self):
-        alice = {"quiltor_session": self._login("alice")}
+        alice = {"__Host-quiltor_session": self._login("alice")}
         for attempt in range(30):
             with self.subTest(attempt=attempt):
                 answer = self._send(f"/api/manuscript-export/preview?world={'0' * 32}", alice)
@@ -1242,7 +1253,7 @@ class RefreshFollowsTheProviderTests(_LiveAuthServerTestCase):
             "POST",
             "/api/worlds/create",
             body={"title": "Welt", "backupUrl": ""},
-            cookies={"quiltor_session": self.session},
+            cookies={"__Host-quiltor_session": self.session},
         )
         self.assertEqual(status, 200, body)
         self.world_id = json.loads(body)["world"]["id"]
@@ -1283,13 +1294,13 @@ class RefreshFollowsTheProviderTests(_LiveAuthServerTestCase):
             "/api/assistant/jobs",
             body=_job_body(self.world_id),
             headers={"Idempotency-Key": f"key-{self.refresh_calls}"},
-            cookies={"quiltor_session": self.session},
+            cookies={"__Host-quiltor_session": self.session},
         )
         return status, json.loads(body)
 
     def _whoami(self):
         status, _, body, _ = self._request(
-            "GET", "/api/whoami", cookies={"quiltor_session": self.session}
+            "GET", "/api/whoami", cookies={"__Host-quiltor_session": self.session}
         )
         return status, json.loads(body)
 
@@ -1362,7 +1373,7 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
             "/api/assistant/jobs",
             body=_job_body(world_id),
             headers={"Idempotency-Key": key},
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )
         return status, json.loads(body)
 
@@ -1370,7 +1381,7 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
         status, _, body, _ = self._request(
             "GET",
             f"/api/assistant/status?world={world_id}",
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )
         return status, json.loads(body)
 
@@ -1391,7 +1402,7 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
         world_id = self._create_world(session)
         status, body = self._job(session, world_id, "accepted")
         self.assertEqual(status, 202, body)
-        cookies = {"quiltor_session": session}
+        cookies = {"__Host-quiltor_session": session}
         path = f"/api/manuscript?world={world_id}"
         status, headers, document, _ = self._request("GET", path, cookies=cookies)
         self.assertEqual(status, 200)
@@ -1492,7 +1503,7 @@ class AssistantLimitsHostedTests(_LiveAuthServerTestCase):
                     "POST",
                     "/api/assistant/install",
                     body={},
-                    cookies={"quiltor_session": session},
+                    cookies={"__Host-quiltor_session": session},
                 )
                 self.assertEqual(status, 403, body)
                 self.assertEqual(json.loads(body)["error"]["code"], "install.forbidden_hosted")
@@ -1556,7 +1567,7 @@ class OneHostedAccountOverTimeTests(_LiveAuthServerTestCase):
             path,
             body=body,
             headers={"Idempotency-Key": key} if key else None,
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )
         return status, json.loads(raw)
 

@@ -33,6 +33,7 @@ import type { AssistantProposalApplyResult, ProposalChange } from "./proposals";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAssistantConversation } from "./useAssistantConversation";
 import { useAssistantUsage } from "./useAssistantUsage";
+import { useServerAiConsent } from "./useServerAiConsent";
 import "./AssistantDrawer.css";
 
 export function AssistantDrawer({
@@ -91,23 +92,6 @@ export function AssistantDrawer({
   const downloading = useEngineDownloading(engineChoice.slot);
   const removing = useEngineRemoving(engineChoice.slot);
   const instance = useInstanceCapabilities();
-  // The one reading of what the assistant can do; the veil, the locks, the texts and the focus
-  // follow it (D-824).
-  const state = assistantState({
-    engine: engineChoice.engine,
-    available: engineChoice.available,
-    unsendable: engineChoice.unsendable,
-    browserUnsupported: engineChoice.browserUnsupported,
-    probing: engineChoice.probing,
-    status,
-    serverAi,
-    modelUnready: unready,
-    downloading,
-    removing,
-    installing: Boolean(installState?.running),
-    operatorInstalls: instance ? instance.assistantInstall === false : null,
-  });
-  const sendLocked = STATE_LOCKS[state].send;
   const {
     entries,
     sending,
@@ -131,6 +115,29 @@ export function AssistantDrawer({
     t,
   });
 
+  // Only a hosted server asks for an agreement, and only an account that may use its AI (T-713).
+  const consent = useServerAiConsent(
+    open && serverAi && instance?.assistantInstall === false,
+    sending,
+  );
+  // The one reading of what the assistant can do; the veil, the locks, the texts and the focus
+  // follow it (D-824).
+  const state = assistantState({
+    engine: engineChoice.engine,
+    available: engineChoice.available,
+    unsendable: engineChoice.unsendable,
+    browserUnsupported: engineChoice.browserUnsupported,
+    probing: engineChoice.probing,
+    status,
+    serverAi,
+    consentMissing: consent.missing,
+    modelUnready: unready,
+    downloading,
+    removing,
+    installing: Boolean(installState?.running),
+    operatorInstalls: instance ? instance.assistantInstall === false : null,
+  });
+  const sendLocked = STATE_LOCKS[state].send;
   // Without anything that could answer yet, the area below the status is veiled and takes no
   // input; the status above says what to do next (T-288). A running job keeps everything.
   const locked = !sending && STATE_LOCKS[state].veil;
@@ -281,6 +288,7 @@ export function AssistantDrawer({
           onRetry={checkStatus}
           onInstall={startInstall}
           usage={usage}
+          consent={consent}
         />
       </div>
       {/* Only the state is read out; the source count and the usage below it are not. */}

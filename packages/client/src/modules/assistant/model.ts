@@ -181,12 +181,15 @@ export type ExtractionResume = { jobId: string; part: number };
 export type AssistantEngineError = { code: string; detail?: string; resetAt?: string };
 
 /** One window of the server engine's usage limit: the share used and when it resets (T-584). */
+/** Whether this account must agree before the server AI sees its texts, and has (T-713). */
+export type ServerAiConsent =
+  { required: false } | { required: true; version: number; agreed: boolean; agreedAt?: string };
+
 export type AssistantUsageShare = { percent: number; resetAt: string };
 
 /** GET /api/assistant/usage: never an amount. Unmetered for the local owner (T-584 F-584-1). */
 export type AssistantUsage =
-  | { metered: false }
-  | { metered: true; day: AssistantUsageShare; month: AssistantUsageShare };
+  { metered: false } | { metered: true; day: AssistantUsageShare; month: AssistantUsageShare };
 
 export type AssistantJobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 

@@ -357,8 +357,8 @@ class ManuscriptExportAuthorizationTests(_LiveAuthServerTestCase):
     def test_preview_and_download_are_owner_scoped_and_read_only(self):
         from quiltor.infrastructure.importing.docx import parse_docx
 
-        alice = {"quiltor_session": self._login("alice")}
-        bob = {"quiltor_session": self._login("bob")}
+        alice = {"__Host-quiltor_session": self._login("alice")}
+        bob = {"__Host-quiltor_session": self._login("bob")}
         status, _, raw, _ = self._request(
             "POST", "/api/worlds/create", {"title": "Exportprüfung"}, cookies=alice
         )

@@ -32,6 +32,8 @@ export interface AssistantFacts {
   status: { available: boolean; installed?: boolean } | null;
   /** The account may use the server's assistant. */
   serverAi: boolean;
+  /** The server's AI is an outside provider she has not agreed to yet (T-713). */
+  consentMissing?: boolean;
   /** The chosen browser engine has no model on this device. */
   modelUnready: boolean;
   downloading: boolean;
@@ -52,6 +54,8 @@ export function assistantState(facts: AssistantFacts): AssistantState {
     !facts.operatorInstalls;
 
   if (engine === "server") {
+    // The step is the notice above, whatever else the server still needs.
+    if (serverAi && facts.consentMissing) return "step";
     if (serverAnswers) return "ready";
     if (facts.probing) return "checking";
     if (available.some((kind) => kind !== "server")) return "step";

@@ -87,7 +87,7 @@ class BodyReadingTests(_LiveAuthServerTestCase):
             body=conn_body,
             headers={
                 "Content-Type": "application/json",
-                "Cookie": f"quiltor_session={session}",
+                "Cookie": f"__Host-quiltor_session={session}",
             },
         )
         status = conn.getresponse().status
@@ -98,7 +98,7 @@ class BodyReadingTests(_LiveAuthServerTestCase):
     def test_a_document_nested_deeper_than_the_copy_goes_is_a_400(self):
         session = self._login("user-nested-save")
         world = self._create_world(session)
-        cookies = {"quiltor_session": session}
+        cookies = {"__Host-quiltor_session": session}
         nested: list = []
         for _ in range(1_000):
             nested = [nested]
@@ -132,7 +132,7 @@ class BodyReadingTests(_LiveAuthServerTestCase):
                 "POST",
                 f"/api/state?world={world}",
                 body={"elements": []},
-                cookies={"quiltor_session": session},
+                cookies={"__Host-quiltor_session": session},
             )
         self.assertTrue(seen, body)
         self.assertIsNotNone(seen[0])
