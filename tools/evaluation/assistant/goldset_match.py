@@ -90,12 +90,46 @@ def contains_sequence(haystack: Sequence[str], needle: Sequence[str]) -> bool:
 # compound. Both sides lose their umlauts first.
 COMPOUND_MIN_KEY = 4
 GENITIVE_ENDINGS = ("es", "s")
+
+# What is left of a compound beside the key must be a member of its own: one or two letters are
+# none ("f" + "light", "h" + "offnung"), unless they are an ending or a prefix of the same word
+# ("Insel" + "n", "ge" + "öffnet").
+COMPOUND_MIN_MEMBER = 3
+INFLECTIONS = frozenset({"e", "n", "en", "er", "em", "ed"})
+SHORT_PREFIXES = frozenset({"er", "ge"})
+
+# Words that hold a key by chance although the rest is long enough, alone or as the last member
+# of a longer word ("Handtasche", "preflight"); "iessen" stands for "fließen", "schließen" and
+# their kin. A word the length rule refuses alone does not belong here unless it forms such longer
+# words: "plight" would refuse "lamplight". Found by running the gold keys over the vocabulary of the test world, the locales
+# and an English word list.
+CHANCE_WORDS_DE = (
+    "vergessen messen iessen interessen adressen pressen fressen prozessen exzessen besessen "
+    "gesessen indessen stattdessen währenddessen unterdessen infolgedessen essenzen "
+    "tasche flasche masche schwache hoffnung bordell"
+)
+CHANCE_WORDS_EN = (
+    "flight lightning frigate navigate investigate interrogate delegate lampoon disembark piecemeal"
+)
 _UMLAUTS = str.maketrans({"ä": "a", "ö": "o", "ü": "u"})
 
 
 def fold(word: str) -> str:
     """The comparable form of one token: umlauts to their base letter (ß is ss already)."""
     return word.translate(_UMLAUTS)
+
+
+CHANCE_WORDS = tuple(fold(word) for word in f"{CHANCE_WORDS_DE} {CHANCE_WORDS_EN}".split())
+
+
+def compound_holds(word: str, key: str) -> bool:
+    """Whether the folded `word` is a compound with `key` as its first or last member."""
+    if any(len(chance) > len(key) and word.endswith(chance) for chance in CHANCE_WORDS):
+        return False
+    rest = len(word) - len(key)
+    if word.startswith(key) and (rest >= COMPOUND_MIN_MEMBER or word[len(key) :] in INFLECTIONS):
+        return True
+    return word.endswith(key) and (rest >= COMPOUND_MIN_MEMBER or word[:rest] in SHORT_PREFIXES)
 
 
 def word_matches(word: str, key: str, compound: bool) -> bool:
@@ -106,9 +140,7 @@ def word_matches(word: str, key: str, compound: bool) -> bool:
         return True
     if any(word == key + ending for ending in GENITIVE_ENDINGS):
         return True
-    return (
-        compound and len(key) >= COMPOUND_MIN_KEY and (word.startswith(key) or word.endswith(key))
-    )
+    return compound and len(key) >= COMPOUND_MIN_KEY and compound_holds(word, key)
 
 
 def contains_form(haystack: Sequence[str], needle: Sequence[str], compound: bool = False) -> bool:
