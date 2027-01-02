@@ -1,23 +1,29 @@
 /** The raster the cards of a story board stand on. */
 export const GRID_SIZE = 48;
 
-type GridCard = { x: number; y: number; pinned?: boolean };
+type GridCard = { x: number; y: number; width?: number; height?: number; pinned?: boolean };
+type Spot = Omit<GridCard, "pinned">;
 
-/*
- * A card is 200x96 (see .story-node). Two cards clear each other once they are a card plus
- * a gutter apart; both distances are multiples of GRID_SIZE so a nudged card still sits on
- * the same grid a single drag snaps to.
- */
-const CARD_CLEARANCE_X = 5 * GRID_SIZE;
-const CARD_CLEARANCE_Y = 3 * GRID_SIZE;
+/** A card without a size of its own is 200x96 (see .story-node); a favourite is larger. */
+const CARD = { width: 200, height: 96 };
+/** Between two cards there is at least this much room, so that a line gets past them. */
+const GUTTER = 40;
+
+/** From where the next card may stand: a grid step, so a nudged card still sits on the grid. */
+const clearance = (size: number) => Math.ceil((size + GUTTER) / GRID_SIZE) * GRID_SIZE;
 
 /** Snap to the grid. The `|| 0` folds the negative zero that -24 would otherwise produce. */
 function snap(value: number) {
   return Math.round(value / GRID_SIZE) * GRID_SIZE || 0;
 }
 
-function overlaps(a: { x: number; y: number }, b: { x: number; y: number }) {
-  return Math.abs(a.x - b.x) < CARD_CLEARANCE_X && Math.abs(a.y - b.y) < CARD_CLEARANCE_Y;
+function overlaps(a: Spot, b: Spot) {
+  const [left, right] = a.x < b.x ? [a, b] : [b, a];
+  const [upper, lower] = a.y < b.y ? [a, b] : [b, a];
+  return (
+    right.x - left.x < clearance(left.width ?? CARD.width) &&
+    lower.y - upper.y < clearance(upper.height ?? CARD.height)
+  );
 }
 
 /** Grid offsets ordered by how far they move a card, nearest first. */
@@ -52,17 +58,18 @@ export function alignNodesToGrid<Card extends GridCard>(nodes: readonly Card[]):
       (left, right) =>
         left.node.y - right.node.y || left.node.x - right.node.x || left.index - right.index,
     );
-  const placed: Array<{ x: number; y: number }> = nodes.filter((node) => node.pinned);
+  const placed: Spot[] = nodes.filter((node) => node.pinned);
   const positions = new Map<number, { x: number; y: number }>();
 
   for (const { node, index } of order) {
     const snapped = { x: snap(node.x), y: snap(node.y) };
     let spot = snapped;
+    const { width, height } = node;
     for (const offset of nearbyCells()) {
       spot = { x: snapped.x + offset.x, y: snapped.y + offset.y };
-      if (!placed.some((other) => overlaps(spot, other))) break;
+      if (!placed.some((other) => overlaps({ ...spot, width, height }, other))) break;
     }
-    placed.push(spot);
+    placed.push({ ...spot, width, height });
     positions.set(index, spot);
   }
 

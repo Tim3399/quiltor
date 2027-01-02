@@ -60,6 +60,14 @@ const MISSING_LANES = 4;
 /** Room beside a label, both sides together. */
 const LABEL_ROOM = 72;
 const MOST_ROUNDS = 12;
+/** How far a gap is opened for a label that lies on a card, in grid cells. */
+const MOST_CELLS = 3;
+/** So many boards are looked at for a better one, and fewer where a board has many lines. */
+const MOST_TRIES = 48;
+const LEAST_TRIES = 4;
+const LINES_TRIED = 1_200;
+/** With more labels on cards than this, room is first made for all of them together. */
+const LABELS_ONE_BY_ONE = 4;
 
 type Run = { level: boolean; at: number; from: number; to: number };
 
@@ -160,8 +168,7 @@ const pushed = (value: number, growth: Growth) => {
 function settle(cards: readonly ArrangeCard[]): ArrangeCard[] {
   const aligned = alignNodesToGrid(
     cards.map(({ rect, pinned, hidden }) => ({
-      x: rect.x,
-      y: rect.y,
+      ...rect,
       pinned: !!(pinned || hidden),
     })),
   );
@@ -171,8 +178,18 @@ function settle(cards: readonly ArrangeCard[]): ArrangeCard[] {
   });
 }
 
-/** The same request always gives the same places. */
-export function arrangeCards({ cards, lines, elsewhere = [] }: ArrangeRequest): Arrangement {
+/** Everything from those places on moves, but for pinned and hidden cards. */
+const moveOn = (cards: readonly ArrangeCard[], across: Growth, down: Growth) =>
+  cards.map((card) => {
+    if (card.pinned || card.hidden) return card;
+    const { x, y } = card.rect;
+    return { ...card, rect: { ...card.rect, x: pushed(x, across), y: pushed(y, down) } };
+  });
+
+type Board = { placed: readonly ArrangeCard[]; plan: BoardPlan };
+
+/** The cards apart, and the gaps between them as wide as their lines need. */
+function layOut(cards: readonly ArrangeCard[], { lines, elsewhere = [] }: ArrangeRequest): Board {
   let placed = settle(cards);
   let plan = NO_BOARD_PLAN;
   for (let round = 0; ; round += 1) {
@@ -208,21 +225,77 @@ export function arrangeCards({ cards, lines, elsewhere = [] }: ArrangeRequest): 
       across = narrowGaps(shown, plan);
       if (!across.size) break;
     }
-    placed = settle(
-      placed.map((card) =>
-        card.pinned || card.hidden
-          ? card
-          : {
-              ...card,
-              rect: {
-                ...card.rect,
-                x: pushed(card.rect.x, across),
-                y: pushed(card.rect.y, down),
-              },
-            },
-      ),
-    );
+    placed = settle(moveOn(placed, across, down));
   }
+  return { placed, plan };
+}
+
+/** The labels that lie on a card. */
+const buriedLabels = ({ placed, plan }: Board): GraphRect[] =>
+  [...plan.labels.values()]
+    .map(({ at, size }) => ({ x: at.x - size.width / 2, y: at.y - size.height / 2, ...size }))
+    .filter((label) => placed.some((card) => !card.hidden && rectsOverlap(card.rect, label)));
+
+type Opening = { across: Growth; down: Growth };
+
+/** The places next to a label from which everything can move on by `room`. */
+function waysToOpen(placed: readonly ArrangeCard[], label: GraphRect, room: number): Opening[] {
+  return (["x", "y"] as const).flatMap((axis) => {
+    const middle = axis === "x" ? label.x + label.width / 2 : label.y + label.height / 2;
+    const starts = [...new Set(placed.map((card) => spanOf(card, axis).from))].sort(
+      (a, b) => a - b,
+    );
+    const next = starts.findIndex((start) => start > middle);
+    if (next < 0) return [];
+    return starts
+      .slice(Math.max(next - 1, 0), next + 1)
+      .filter((from) => opens(placed, axis, from, room))
+      .map((from): Opening => {
+        const growth: Growth = new Map([[from, room]]);
+        return axis === "x"
+          ? { across: growth, down: new Map() }
+          : { across: new Map(), down: growth };
+      });
+  });
+}
+
+/** The first board with fewer labels on cards that a little more room somewhere gives. */
+function withRoomForLabels({ placed, plan }: Board, request: ArrangeRequest): Board | undefined {
+  const buried = buriedLabels({ placed, plan });
+  const share = Math.floor(LINES_TRIED / Math.max(request.lines.length, 1));
+  let tries = Math.min(Math.max(share, LEAST_TRIES), MOST_TRIES);
+  for (let cells = 1; cells <= MOST_CELLS; cells += 1) {
+    const ways = buried.map((label) => waysToOpen(placed, label, cells * GRID_SIZE));
+    // On a large board one label at a time would take minutes, so first all of them at once.
+    const together =
+      buried.length > LABELS_ONE_BY_ONE
+        ? [{ across: merged(ways, "across"), down: merged(ways, "down") }]
+        : [];
+    for (const { across, down } of [...together, ...ways.flat()]) {
+      if (tries === 0) return undefined;
+      tries -= 1;
+      const wider = layOut(moveOn(placed, across, down), request);
+      if (buriedLabels(wider).length < buried.length) return wider;
+    }
+  }
+  return undefined;
+}
+
+const merged = (ways: readonly Opening[][], side: keyof Opening): Growth =>
+  new Map(ways.flat().flatMap((way) => [...way[side]]));
+
+/**
+ * The same request always gives the same places. Where several lines leave a card together, what
+ * a line has to itself can be a short piece beside the other card, too close for its label. No
+ * gap says so beforehand, so more room is tried there, and kept where it helps (F-663s1-2).
+ * An arranged board is one that no such try makes better, so arranging it again moves no card.
+ */
+export function arrangeCards(request: ArrangeRequest): Arrangement {
+  let board = layOut(request.cards, request);
+  for (let next: Board | undefined = board; next; next = withRoomForLabels(board, request)) {
+    board = next;
+  }
+  const { placed, plan } = board;
   return {
     places: new Map(placed.map(({ id, rect: { x, y } }) => [id, { x, y }])),
     plan,

@@ -155,5 +155,14 @@ describe("the courses of a board in use (T-663)", () => {
       // The lines are there with the new places, before the planner has looked at them.
       expect(result.current.plan?.cards.get("a0")?.x).toBe(48);
     });
+
+    it("goes by the lines it is asked about, not by those the board shows (F-663s1-3)", () => {
+      const { result } = render({ ...board(60), lines: [] });
+      const done = vi.fn();
+      act(() => result.current.arrange(request(60), done));
+      expect(done).not.toHaveBeenCalled();
+      FakeWorker.made[0]?.answer();
+      expect(done).toHaveBeenCalledOnce();
+    });
   });
 });

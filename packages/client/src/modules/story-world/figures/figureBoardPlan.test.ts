@@ -103,6 +103,53 @@ describe("the plan of the figure board (T-663)", () => {
     });
   });
 
+  describe("on small, close boards", () => {
+    const figure = (id: string, x: number, y: number, important = false): FigureNode => ({
+      ...{ id, x, y, important },
+      name: id,
+      type: "person",
+    });
+    const knows = (from: string, to: string, directed: boolean) => ({
+      ...{ id: `${from}-${to}`, from, to, directed },
+      label: "kennt",
+    });
+    const arrange = (nodes: FigureNode[], edges: FigureState["edges"]) => {
+      const arrangement = arrangeCards(figureArrangeRequest({ nodes, edges }, NO_HIDDEN_KINDS));
+      const result = arranged({ nodes, edges }, arrangement);
+      const again = arrangeCards(figureArrangeRequest(result.after, NO_HIDDEN_KINDS));
+      expect(atPlaces(result.after.nodes, again.places)).toBe(result.after.nodes);
+      return { ...result, courses: arrangement.plan.courses.size };
+    };
+
+    it("leaves a lane beside a favourite, whose card is larger (F-663s1-1)", () => {
+      const nodes = [figure("mara", 0, 0, true), figure("b", 240, 0), figure("c", 720, 0)];
+      const { overlaps: covered, courses } = arrange(nodes, [knows("mara", "c", true)]);
+      expect(courses).toBe(1);
+      expect(covered).toEqual(NO_OVERLAPS);
+    });
+
+    // New figures all land on the same spot; eight lines leave the first card together.
+    it.each([
+      { important: false, directed: false },
+      { important: false, directed: true },
+      { important: true, directed: false },
+      { important: true, directed: true },
+    ])(
+      "finds room for the labels of a pile of new cards, $important $directed (F-663s1-2)",
+      (kind) => {
+        const others = ["b", "c", "d", "e", "f", "g", "h", "i"];
+        const nodes = [
+          figure("mara", 288, 240, kind.important),
+          ...others.map((id) => figure(id, 288, 240)),
+        ];
+        const edges = others.map((id) => knows("mara", id, kind.directed));
+        const { overlaps: covered, courses } = arrange(nodes, edges);
+        expect(courses).toBe(8);
+        expect({ ...covered, labelLine: 0 }).toEqual(NO_OVERLAPS);
+      },
+    );
+  });
+
   describe("on the large world", () => {
     let figures: FigureState;
     let first: Arrangement;

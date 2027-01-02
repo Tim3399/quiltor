@@ -9,6 +9,8 @@ export type BoardPlanRequest =
 
 /** A board with at most this many lines is worked out in the page: it takes a few milliseconds. */
 const LINES_IN_PAGE = 40;
+/** Arranging tries many plans, so it leaves the page to itself from fewer lines on. */
+const LINES_ARRANGED_IN_PAGE = 12;
 /** How long a board that is opened may wait for its plan before it shows plain lines. */
 export const PLAN_PATIENCE_MS = 500;
 
@@ -113,7 +115,8 @@ export function useBoardPlan(
   const arrange = useCallback<BoardPlanner["arrange"]>(
     (request, done) => {
       const here = () => done(arrangeCards(request));
-      if (inPage) {
+      // By the lines of the request: a board that hides its relationships draws none (F-663s1-3).
+      if (failed || request.lines.length <= LINES_ARRANGED_IN_PAGE) {
         here();
         return;
       }
@@ -135,7 +138,7 @@ export function useBoardPlan(
       };
       worker.postMessage({ kind: "arrange", ...request } satisfies BoardPlanRequest);
     },
-    [inPage],
+    [failed],
   );
   useEffect(
     () => () => {
