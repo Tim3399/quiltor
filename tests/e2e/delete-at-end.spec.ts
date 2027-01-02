@@ -48,6 +48,8 @@ for (const width of [1440, 390]) {
       }
       expect(await STRAY(page)).toEqual([]);
 
+      // Narrow, the panel is a drawer over the board: close it to reach the card.
+      await panel.getByRole("button", { name: "Auswahl schließen" }).click();
       await card.click({ button: "right" });
       const menu = page.getByRole("menu", { name: "Elementaktionen" });
       await expect(menu).toBeVisible();

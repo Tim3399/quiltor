@@ -69,7 +69,7 @@ async function expectKeyboardMenuContract(page: Page, triggerName: string, menuN
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
   await expect(trigger).toHaveAttribute("aria-controls", menuId ?? "");
   await expect(
-    menu.locator('[role="menuitem"]:not([disabled]):not([aria-disabled="true"])').first(),
+    menu.locator('[role^="menuitem"]:not([disabled]):not([aria-disabled="true"])').first(),
   ).toBeFocused();
 
   await page.keyboard.press("Escape");
