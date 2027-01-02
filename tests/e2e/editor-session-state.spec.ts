@@ -1,6 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import { mockRequiredWorldDocuments } from "./support/application-api";
 import { returnToWorldSelection } from "./support/interface";
+import { lineEndKey, lineStartKey } from "./support/line-keys";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 const longMiddleChapter = [
@@ -153,9 +154,6 @@ async function pressRepeatedly(page: Page, key: string, count: number) {
     await page.keyboard.press(key, { delay: 20 });
   }
 }
-
-const lineStartKey = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
-const lineEndKey = process.platform === "darwin" ? "Meta+ArrowRight" : "End";
 
 async function switchWorkspace(page: Page, name: "Text" | "Figuren" | "Storyboard") {
   await page.getByRole("button", { name, exact: true }).click();

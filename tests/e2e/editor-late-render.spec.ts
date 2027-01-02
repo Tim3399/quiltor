@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { WORLD } from "../world/ids.generated";
 import { seedExampleWorld } from "./support/example-world";
+import { lineStartKey } from "./support/line-keys";
 import { expect, test } from "./support/world-fixture";
 
 /**
@@ -175,9 +176,6 @@ async function readCaretsLate(page: Page) {
   });
 }
 
-// Home does not move the caret on macOS (D-589).
-const lineStart = process.platform === "darwin" ? "Meta+ArrowLeft" : "Home";
-
 const wordRight =
   process.platform === "darwin" ? "Alt+Shift+ArrowRight" : "Control+Shift+ArrowRight";
 
@@ -208,13 +206,13 @@ const INPUTS: Record<
   { leave: string; put: (page: Page) => Promise<unknown>; text: string; bold: string }
 > = {
   "a dictated word": {
-    leave: lineStart,
+    leave: lineStartKey,
     put: (page) => page.keyboard.insertText("a "),
     text: "a fett",
     bold: "fett",
   },
   "a composed letter": {
-    leave: lineStart,
+    leave: lineStartKey,
     put: async (page) => {
       await pressUnnamedKey(page);
       await compose(page);
@@ -223,13 +221,13 @@ const INPUTS: Record<
     bold: "fett",
   },
   "a composition without any key": {
-    leave: lineStart,
+    leave: lineStartKey,
     put: compose,
     text: "éfett",
     bold: "fett",
   },
   "a pasted word": {
-    leave: lineStart,
+    leave: lineStartKey,
     put: (page) =>
       page.evaluate(() => {
         const clipboardData = new DataTransfer();
@@ -242,7 +240,7 @@ const INPUTS: Record<
     bold: "fett",
   },
   "the Delete key": {
-    leave: lineStart,
+    leave: lineStartKey,
     put: (page) => page.keyboard.press("Delete"),
     text: "ett",
     bold: "ett",
@@ -254,7 +252,7 @@ const INPUTS: Record<
     bold: "fet",
   },
   "a phone's deletion forwards": {
-    leave: lineStart,
+    leave: lineStartKey,
     put: (page) => pressUnnamedKey(page, ["deleteForward"]),
     text: "ett",
     bold: "ett",
@@ -328,7 +326,7 @@ for (const [where, { content, bold }] of Object.entries(EDITORS)) {
     await page.keyboard.press("Shift+Home");
     await expect.poll(() => page.evaluate(() => getSelection()?.toString())).toBe("fett gedruckt");
     await readCaretsLate(page);
-    await page.keyboard.press(lineStart);
+    await page.keyboard.press(lineStartKey);
     await page.keyboard.insertText("a ");
     await expect(editor).toHaveText("a fett gedruckt");
     await expect(editor.locator(bold)).toHaveText("fett");
