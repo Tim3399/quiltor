@@ -46,7 +46,7 @@ const COUNTED: [MessageKey, string, string[], string[]][] = [
 
 /** Placeholders that stand for a name, a date or a text, not for a number of things. */
 const NO_NUMBER =
-  /^(?:name|kind|field|id|momentId|from|word|family|world|label|titles|counts|shortcut|code|time|date|version|value|excerpt|unit)$/;
+  /^(?:name|kind|field|id|momentId|from|word|family|world|label|titles|counts|shortcut|code|time|date|version|value|excerpt|unit|company|model)$/;
 
 /** Words behind a number that are the same for one and for many, or do not name the things. */
 const SAME_FOR_ONE = {
