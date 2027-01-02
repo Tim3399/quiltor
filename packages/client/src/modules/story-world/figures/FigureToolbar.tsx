@@ -61,7 +61,7 @@ export type FigureToolbarProps = {
 const NARROW_TOOLBAR_QUERY = "(max-width: 479px)";
 /* With undo and redo in the row down to 320px, the relationships toggle too waits in "Verwalten"
    on the smallest phones (T-258, D-881): the row must not push the menu itself out of view. */
-const TINY_TOOLBAR_QUERY = "(max-width: 399px)";
+const TINY_TOOLBAR_QUERY = "(max-width: 379px)";
 
 export function FigureToolbar({
   state,
