@@ -377,12 +377,9 @@ try {
     await page.getByPlaceholder(ui.versionNote).fill(note);
     await page.getByRole("button", { name: ui.holdVersion, exact: true }).click();
   }
-  // Holding a version runs Git; on a busy machine that takes longer than the default 5 s.
-  const versionsHeld = (count) =>
-    expect.poll(async () => (await historyCommits()).length, { timeout: 60_000 }).toBe(count);
   await page.getByRole("button", { name: ui.text, exact: true }).click();
   await holdVersion(ui.firstVersion);
-  await versionsHeld(1);
+  await expect.poll(async () => (await historyCommits()).length).toBe(1);
   await page.keyboard.press("Escape");
   await page.getByLabel(ui.chapterText, { exact: true }).click();
   await page.keyboard.press("Control+End");
@@ -391,7 +388,7 @@ try {
     ui.addedSentence.trim(),
   );
   await holdVersion(ui.secondVersion);
-  await versionsHeld(2);
+  await expect.poll(async () => (await historyCommits()).length).toBe(2);
   await capture("versions");
   if (captures.join() !== README_VIEWS.join() || failures.length)
     throw new Error(`Incomplete capture: ${failures.join("\n")}`);
