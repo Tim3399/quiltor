@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Alert, Button, EmptyState } from "../../../design";
+import { Button, Chip, EmptyState } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import {
@@ -29,6 +29,13 @@ import {
 import { GRID_SIZE } from "./relationships";
 import type { FigureCanvasController } from "./useFigureCanvas";
 import "./FigureCanvas.css";
+
+/** Two names and how many more, so a long list stays one short chip. */
+function shortList(names: readonly string[]): string {
+  return names.length > 2
+    ? `${names.slice(0, 2).join(", ")} +${names.length - 2}`
+    : names.join(", ");
+}
 
 export type FigureCanvasProps = {
   controller: FigureCanvasController;
@@ -331,18 +338,19 @@ export function FigureCanvas({
         </EmptyState>
       )}
       {filter && !filter.allHidden && (
-        <div className="figure-filter-note">
-          <Alert
-            tone="info"
-            role="status"
-            action={
-              <Button size="compact" onClick={filter.onShowAll}>
-                {t("typeFilterShowAll")}
-              </Button>
-            }
-          >
+        <div className="figure-filter-note" role="status">
+          <span className="sr-only">
             {t("typeFilterHidden", { types: filter.hiddenTypes.join(", ") })}
-          </Alert>
+          </span>
+          <ul className="design-chip-list" aria-hidden="true">
+            <Chip title={filter.hiddenTypes.join(", ")}>
+              <Funnel className="figure-filter-note__icon" />
+              {t("typeFilterHidden", { types: shortList(filter.hiddenTypes) })}
+            </Chip>
+          </ul>
+          <Button size="compact" appearance="ghost" onClick={filter.onShowAll}>
+            {t("typeFilterShowAll")}
+          </Button>
         </div>
       )}
       {!nodes.length && !filter?.allHidden && (

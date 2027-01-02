@@ -273,6 +273,18 @@ describe("showing and hiding element types on the figure board", () => {
     expect(quiltorClient.platform.preferences.get(KEY)).toBeNull();
   });
 
+  it("cuts a long list of hidden types for the eye and keeps it whole for a screen reader", () => {
+    render(<Harness />);
+    openTypeMenu();
+    for (const name of ["Ort", "Konzept", "Tier", "Organisation"]) fireEvent.click(typeItem(name));
+    const chip = note() as HTMLElement;
+    expect(chip.querySelector(".sr-only")).toHaveTextContent(
+      "Ausgeblendet: Ort, Konzept, Tier, Organisation",
+    );
+    expect(chip.querySelector(".design-chip")).toHaveTextContent("Ausgeblendet: Ort, Konzept +2");
+    expect(chip.querySelector("ul")).toHaveAttribute("aria-hidden", "true");
+  });
+
   it("does not look like an empty world when everything is hidden", () => {
     render(<Harness />);
     openTypeMenu();
