@@ -90,6 +90,69 @@ describe("useFigureCanvas", () => {
     }
   });
 
+  describe("arranging the example world (T-716)", () => {
+    async function exampleFigures() {
+      const { buildExampleWorld } = await import("../../../../../../tests/world/index.mjs");
+      return (buildExampleWorld("de") as { figures: FigureState }).figures;
+    }
+
+    function arranged(shown: FigureState) {
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+      const onChange = vi.fn();
+      const { result } = setup(onChange, { shown, selected: null });
+      act(() => result.current.alignAllNodes());
+      expect(onChange).toHaveBeenCalledTimes(1);
+      const { nodes } = onChange.mock.calls[0][0] as FigureState;
+      return (id: string) => {
+        const node = nodes.find((candidate) => candidate.id === id);
+        if (!node) throw new Error(`no node "${id}"`);
+        return { x: node.x, y: node.y };
+      };
+    }
+
+    it("makes no room for a map sheet, which the board does not show", async () => {
+      const figures = await exampleFigures();
+      const sheet = figures.nodes.find((node) => node.id === "nordhafen");
+      expect(sheet?.mapImageId).toBeTruthy();
+      const place = arranged(figures);
+
+      // Bela stands where the sheet has its place, and goes to the nearest grid cell only.
+      expect(place("bela")).toEqual({ x: 480, y: 768 });
+      expect(place("nordhafen")).toEqual({ x: sheet?.x, y: sheet?.y });
+    });
+
+    it("leaves a pinned card where it is and lays no other card under it", async () => {
+      const figures = await exampleFigures();
+      const pinned = { x: 130, y: 110 };
+      // Lower than Oda, whom it covers: the order from top to bottom alone would not spare it.
+      const place = arranged({
+        ...figures,
+        nodes: figures.nodes.map((node) =>
+          node.id === "salzmarkt" ? { ...node, ...pinned, pinned: true } : node,
+        ),
+      });
+
+      expect(place("salzmarkt")).toEqual(pinned);
+      for (const { id, mapImageId } of figures.nodes) {
+        if (id === "salzmarkt" || mapImageId) continue;
+        const { x, y } = place(id);
+        const apart = Math.abs(x - pinned.x) >= 240 || Math.abs(y - pinned.y) >= 112;
+        expect(apart, `${id} lies under the pinned card`).toBe(true);
+      }
+    });
+
+    it("is one change that leaves the state before it whole, so one undo takes it back", async () => {
+      const figures = await exampleFigures();
+      const before = structuredClone(figures);
+
+      // `arranged` holds that the board reports a single change: one step of the history.
+      const place = arranged(figures);
+      const bela = before.nodes.find((node) => node.id === "bela");
+      expect(place("bela")).not.toEqual({ x: bela?.x, y: bela?.y });
+      expect(figures).toEqual(before);
+    });
+  });
+
   it("builds a second drag end on the first when both land before the next commit", () => {
     vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
     const onChange = vi.fn();
