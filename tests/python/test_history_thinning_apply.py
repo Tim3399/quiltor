@@ -218,6 +218,8 @@ class RoutesHoldTheHistoryTests(_World, unittest.TestCase):
         self.data = Path(temp.name)
         self.server = _Server(self.data)
         self.addCleanup(self.server.close)
+        # A worker of this server would hold the history when the other process asks for it.
+        self.server.application.periodic_versions = None
         self.paths = config.SQLitePaths.from_data_directory(self.data)
         self._make()
 
@@ -225,6 +227,7 @@ class RoutesHoldTheHistoryTests(_World, unittest.TestCase):
         key = world_key(f"history:{self.world}")
         helper = Helper(self.data / LOCK_FILE_NAME, key, shared=False)
         self.addCleanup(helper.kill)
+        self.assertEqual("held", helper.answer)
         status, answer, _ = self.server.json("POST", "/api/backup", {"worldId": self.world})
         self.assertEqual((503, "storage.locked"), (status, answer.get("error", {}).get("code")))
         helper.release()

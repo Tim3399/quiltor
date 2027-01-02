@@ -41,6 +41,9 @@ class WorldHeldByAnotherProcessTests(_World, unittest.TestCase):
         self.data = Path(self.temp.name)
         self.server = _Server(self.data)
         self.addCleanup(self.server.close)
+        # Not about automatic versions: the worker lists the worlds as well, and that list may
+        # put a file back before the other process holds it (T-233).
+        self.server.application.periodic_versions = None
         self.paths = config.SQLitePaths.from_data_directory(self.data)
         self._make()
 
