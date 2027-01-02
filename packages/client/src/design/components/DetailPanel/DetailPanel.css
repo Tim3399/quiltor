@@ -116,3 +116,27 @@
 .detail-panel:focus {
   outline: none;
 }
+
+/* A phone lying down has no room for the footer under the header: there the whole panel scrolls
+   and only the header, with the way out, stays (T-258-F3). */
+@media (max-height: 520px) {
+  .detail-panel {
+    overflow-y: auto;
+  }
+
+  .detail-panel__header {
+    position: sticky;
+    z-index: 1;
+    top: 0;
+    background: var(--panel);
+  }
+
+  .detail-panel__tabs,
+  .detail-panel__body {
+    flex: none;
+  }
+
+  .detail-panel__body {
+    overflow: visible;
+  }
+}
