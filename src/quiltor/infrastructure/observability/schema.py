@@ -276,6 +276,12 @@ EVENTS: dict[str, frozenset[str]] = {
     # bootstrap/web.py, once, when the usage ledger cannot be used: the operator's path and the
     # reason (newer_version, unreadable). The server engine is refused, the server runs (T-584).
     "assistant.usage_ledger_unavailable": frozenset({"file", "reason"}),
+    # infrastructure/inference/anthropic_engine.py (T-712). The first says which variable
+    # refuses the engine; the status carries the sentence. The others say once what the
+    # provider refused: the access (status, variable) or the money (status).
+    "assistant.engine_refused": frozenset({"variable"}),
+    "assistant.provider_access_refused": frozenset({"status", "variable"}),
+    "assistant.provider_out_of_credit": frozenset({"status"}),
 }
 
 # Events written before the schema existed. Their fields are not filtered, so their

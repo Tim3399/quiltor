@@ -6,6 +6,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
+from datetime import UTC
 from typing import Any
 
 from quiltor.application.observability import Metrics, StructuredLogger
@@ -22,12 +23,15 @@ from quiltor.modules.assistant.ports import (
     ExtractionPartFailedError,
     IdempotencyConflict,
     IncompleteInferenceResponse,
+    InferenceConnectionLostError,
     InferenceContextTooLargeError,
     InferenceDeadlineError,
+    InferenceRefusedError,
     InferenceTimeoutError,
     InferenceUnavailableError,
     InferenceValidationError,
     JobStoreFactory,
+    ProviderBusyError,
     TooManyOpenJobs,
 )
 from quiltor.modules.assistant.sampling import EvalSampling
@@ -91,6 +95,10 @@ class _DeadlineInference:
         if self._clock() >= self._deadline:
             raise InferenceDeadlineError(self._seconds)
         return self._inference.invoke(payload)
+
+    def seconds_left(self) -> float:
+        """The job's time that remains, for a wait between two calls (T-712)."""
+        return self._deadline - self._clock()
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._inference, name)
@@ -204,7 +212,11 @@ def classify_assistant_error(exc: Exception) -> str:
         return "premium_required"
     if isinstance(exc, InferenceTimeoutError):
         return "timeout"
-    if isinstance(exc, InferenceUnavailableError):
+    if isinstance(exc, ProviderBusyError):
+        return "engine_busy"
+    if isinstance(exc, InferenceRefusedError):
+        return "response_refused"
+    if isinstance(exc, (InferenceUnavailableError, InferenceConnectionLostError)):
         return "runtime_unavailable"
     if isinstance(exc, ChapterTooLongError):
         return "chapter_too_long"
@@ -247,10 +259,13 @@ def failure_fields(exc: Exception) -> tuple[str, str]:
 
 
 def reset_at_of(exc: Exception) -> str:
-    """When the usage limit that refused a job resets; empty for every other failure (T-584)."""
+    """When the usage limit that refused a job resets (T-584), or a busy provider may be
+    asked again (T-712); empty for every other failure."""
     if isinstance(exc, UsageRefused):
         value = exc.params.get("resetAt")
         return value if isinstance(value, str) else ""
+    if isinstance(exc, ProviderBusyError):
+        return exc.retry_at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     return ""
 
 

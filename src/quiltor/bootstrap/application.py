@@ -46,6 +46,10 @@ from quiltor.infrastructure.identity import (
     SQLiteOwnerIdentityStore,
     StdlibIdentityGateway,
 )
+from quiltor.infrastructure.inference.anthropic_engine import (
+    PROVIDER_VARIABLE,
+    AnthropicInferenceEngine,
+)
 from quiltor.infrastructure.inference.engine import LocalInferenceEngine
 from quiltor.infrastructure.inference.installation import LocalAssistantInstallation
 from quiltor.infrastructure.inference.relay import RelayInferenceEngine, RelayTicketStore
@@ -571,6 +575,21 @@ def client_runtime_factory(
     return build
 
 
+def _server_engine(
+    base: Path,
+    data: Path,
+    capabilities: FeatureAvailability,
+    observability: ObservabilityServices,
+    before_start: Callable[[str], bool] | None,
+) -> InferenceEngine:
+    """The server engine QUILTOR_AI_PROVIDER names: unset, the local or OpenAI-compatible one;
+    `anthropic`, Claude (T-712). Another value is refused like a faulty Claude setting."""
+    provider = os.environ.get(PROVIDER_VARIABLE, "").strip()
+    if not provider:
+        return LocalInferenceEngine(base, data, capabilities, before_start)
+    return AnthropicInferenceEngine(capabilities, observability.logger)
+
+
 def build_assistant_services(
     *,
     base: Path,
@@ -594,7 +613,7 @@ def build_assistant_services(
     runtime = AssistantRuntime(
         base,
         data,
-        inference or LocalInferenceEngine(base, data, capabilities, before_start),
+        inference or _server_engine(base, data, capabilities, observability, before_start),
         progress=progress,
         read_tools=read_tools,
         token_cache=BoundedTokenCountCache(),

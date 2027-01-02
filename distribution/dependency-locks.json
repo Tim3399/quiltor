@@ -143,7 +143,7 @@
       "sources": ["distribution/web/self-hosted/requirements.in"],
       "extras": [],
       "path": "distribution/web/self-hosted/requirements.lock",
-      "sha256": "3ef127e5697a47a4ee6ff929af6912cd2cf7abbc9cee7491130e4e2a34083e47"
+      "sha256": "5a9bbf66c836c49f5a8b9a30c778b7d8cf7f5c2a3ccf5e3a336f0581632ecf15"
     }
   ]
 }

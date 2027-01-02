@@ -18,6 +18,14 @@
       "cacheReadMicroPerMTok": 0,
       "cacheWriteMicroPerMTok": 0,
       "inputSafetyFactor": 1
+    },
+    "claude-sonnet-5-6": {
+      "version": "anthropic-2027-01-01",
+      "inputMicroPerMTok": 2000000,
+      "outputMicroPerMTok": 10000000,
+      "cacheReadMicroPerMTok": 100000,
+      "cacheWriteMicroPerMTok": 2500000,
+      "inputSafetyFactor": 1.5
     }
   }
 }

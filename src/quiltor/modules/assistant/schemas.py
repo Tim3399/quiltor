@@ -6,6 +6,7 @@ import copy
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from quiltor.modules.assistant.budget import EXTRACTION_PART_PROPOSALS
 from quiltor.modules.assistant.relationship_appearance import (
     EDGE_COLORS,
     LINE_STYLES,
@@ -80,6 +81,8 @@ KINDS = (
     "arrange_elements",
     "set_presence",
 )
+# A world update reads the text; where the cards stand on the board is no part of it.
+EXTRACTION_PROPOSAL_KINDS = tuple(kind for kind in KINDS if kind != "arrange_elements")
 PROFILE_PROPERTIES = {
     key: {"type": "string", "maxLength": 1000}
     for key in ("alter", "rolle", "aussehen", "herkunft", "stimme", "notes")
@@ -272,6 +275,17 @@ def reply_schema(
     # settles there that nothing is new and leaves proposals empty (T-369).
     order = ["proposals", "citations", "message"] if proposals_first else list(fields)
     return _object(order, {key: fields[key] for key in order})
+
+
+def world_update_schema() -> dict[str, Any]:
+    """The reply of one part of a world update."""
+
+    return reply_schema(
+        EXTRACTION_PROPOSAL_KINDS,
+        max_proposals=EXTRACTION_PART_PROPOSALS,
+        typed_elements=True,
+        proposals_first=True,
+    )
 
 
 def tool_step_schema(

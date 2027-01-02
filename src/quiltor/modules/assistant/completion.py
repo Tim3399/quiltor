@@ -10,6 +10,7 @@ import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import KW_ONLY, dataclass, field
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 from quiltor.domain.story_world.knowledge import (
@@ -28,7 +29,6 @@ from quiltor.modules.assistant.batch import (
     without_open_candidates,
 )
 from quiltor.modules.assistant.budget import (
-    EXTRACTION_PART_PROPOSALS,
     RAG_FLOOR,
     PromptBudget,
     output_headroom,
@@ -81,6 +81,7 @@ from quiltor.modules.assistant.ports import (
     InferenceContextTooLargeError,
     InferenceEngine,
     InferenceUnavailableError,
+    ProviderBusyError,
     TokenCountCache,
 )
 from quiltor.modules.assistant.prompts import (
@@ -102,7 +103,13 @@ from quiltor.modules.assistant.proposal_resolution import (
 from quiltor.modules.assistant.proposals import missing_items, set_deterministic_message
 from quiltor.modules.assistant.references import resolve_reference
 from quiltor.modules.assistant.sampling import EvalSampling, apply_sampling
-from quiltor.modules.assistant.schemas import KINDS, json_schema_format, reply_schema
+from quiltor.modules.assistant.schemas import (
+    EXTRACTION_PROPOSAL_KINDS,
+    KINDS,
+    json_schema_format,
+    reply_schema,
+    world_update_schema,
+)
 from quiltor.modules.assistant.tool_loop import ToolLoopResult, run_tool_loop, tool_instructions
 from quiltor.modules.assistant.world_selection import select_world_state
 
@@ -244,7 +251,6 @@ def _resolve_proposal_attempt(
 
 
 WORLD_EXTRACTION_MODE = "world_extraction"
-EXTRACTION_PROPOSAL_KINDS = tuple(kind for kind in KINDS if kind != "arrange_elements")
 
 
 def _world_extraction_contract(question: str, figures: dict[str, Any]) -> dict[str, Any]:
@@ -680,6 +686,9 @@ def complete_request(
                 result = _run_part(
                     lambda current=current, world=world, done=done: once(current, world, done),
                     again,
+                    lambda retry_at: _wait_until(
+                        retry_at, check_stop, getattr(runtime.inference, "seconds_left", None)
+                    ),
                 )
             except Exception as exc:
                 if is_cancelled(exc):
@@ -833,17 +842,50 @@ def _parts_needed(needed: int, carried: int) -> int:
     return math.ceil(needed / carried) if carried else 0
 
 
+#: A part waits for a busy provider this often and at most this long each time (T-712).
+BUSY_WAITS_PER_PART = 2
+MAX_BUSY_WAIT_SECONDS = 60
+
+
+def _wait_until(
+    retry_at: datetime, check_stop: Callable[[], None], seconds_left: Callable[[], float] | None
+) -> bool:
+    """Wait until ``retry_at``, at most MAX_BUSY_WAIT_SECONDS, looking for a cancel each second.
+    False, without waiting, when the job's time is over before that."""
+    seconds = min(max((retry_at - datetime.now(UTC)).total_seconds(), 0), MAX_BUSY_WAIT_SECONDS)
+    if seconds_left is not None and seconds >= seconds_left():
+        return False
+    end = time.monotonic() + seconds
+    while (remaining := end - time.monotonic()) > 0:
+        check_stop()
+        time.sleep(min(remaining, 1.0))
+    check_stop()
+    return True
+
+
 def _run_part(
-    call: Callable[[], dict[str, Any]], again: Callable[[Exception], bool] = may_retry
+    call: Callable[[], dict[str, Any]],
+    again: Callable[[Exception], bool] = may_retry,
+    wait: Callable[[datetime], bool] | None = None,
 ) -> dict[str, Any]:
     """One part, once more when ``again`` allows it for its failure (D-248): a late or broken
-    answer can pass on a second try with the same input. Raises what the last try ended with."""
-    try:
-        return call()
-    except Exception as exc:
-        if not again(exc):
-            raise
-    return call()
+    answer can pass on a second try with the same input. A busy provider is waited for first,
+    and does not use that try up (T-712). Raises what the last try ended with."""
+    waits = 0
+    retried = False
+    while True:
+        try:
+            return call()
+        except ProviderBusyError as exc:
+            if wait is None or waits >= BUSY_WAITS_PER_PART or not again(exc):
+                raise
+            if not wait(exc.retry_at):
+                raise
+            waits += 1
+        except Exception as exc:
+            if retried or not again(exc):
+                raise
+            retried = True
 
 
 def _metrics_step(
@@ -1409,12 +1451,7 @@ def _framed(call: _Call, plan: dict[str, Any]) -> _Frame:
     allowed_kinds: Collection[str]
     if request.extraction:
         allowed_kinds = EXTRACTION_PROPOSAL_KINDS
-        schema = reply_schema(
-            allowed_kinds,
-            max_proposals=EXTRACTION_PART_PROPOSALS,
-            typed_elements=True,
-            proposals_first=True,
-        )
+        schema = world_update_schema()
         prompt = prompt.replace(REPLY_KEYS, EXTRACTION_REPLY_KEYS) + EXTRACTION_INSTRUCTION
     else:
         allowed_kinds = contract["requiredKinds"] or (KINDS if call.mutation_requested else [])

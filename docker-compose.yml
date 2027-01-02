@@ -117,11 +117,17 @@ services:
       QUILTOR_AI_KEY: ${QUILTOR_AI_KEY:-}
       QUILTOR_AI_KEY_FILE: ${QUILTOR_AI_KEY_FILE:-}
       QUILTOR_AI_JSON_MODE: ${QUILTOR_AI_JSON_MODE:-}
+      # Claude over its own API instead (anthropic; see distribution/web/self-hosted/README.md).
+      # Needs QUILTOR_AI_KEY_FILE, a limits file and QUILTOR_AI_MODEL_NAME (uncomment it below).
+      QUILTOR_AI_PROVIDER: ${QUILTOR_AI_PROVIDER:-}
+      # low, medium, high, xhigh or max. Empty: medium. Read with the provider only.
+      QUILTOR_AI_EFFORT: ${QUILTOR_AI_EFFORT:-}
       # Seconds one request to the AI may take. Empty: the default.
       QUILTOR_AI_TIMEOUT: ${QUILTOR_AI_TIMEOUT:-}
       # Only together with a key, and uncommented: an empty URL or model name would
       # count as set and break the local runtime or the start.
       # QUILTOR_AI_URL: ${QUILTOR_AI_URL}
+      # Claude needs the model name too, e.g. claude-sonnet-5-6.
       # QUILTOR_AI_MODEL_NAME: ${QUILTOR_AI_MODEL_NAME}
     logging:
       # Docker's default json-file driver never rotates; bound the container log.

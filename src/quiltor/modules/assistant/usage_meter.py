@@ -55,6 +55,7 @@ from quiltor.modules.assistant.budget import prompt_text
 from quiltor.modules.assistant.ports import (
     IncompleteInferenceResponse,
     InferenceContextTooLargeError,
+    InferenceRefusedError,
     InferenceTimeoutError,
     InferenceUnavailableError,
 )
@@ -298,10 +299,12 @@ def _count(value: Any) -> int | None:
 def reported_usage(result: Mapping[str, Any]) -> UsageTokens | None:
     """The usage an engine reported in `_runtime`, or None when it reported none.
 
-    The OpenAI-compatible reply the engines read has prompt and completion tokens only; the
-    prompt count includes any cached tokens, so the whole prompt is priced as input (never
-    cheaper than the provider bills it). The cache classes are not reported separately, so
-    they are None (NULL in the ledger), not 0.
+    An engine that names its cache classes (the Claude API, T-712) counts them inside
+    `promptTokens`; they are taken out of the input here. The OpenAI-compatible reply the
+    engines read has prompt and completion tokens only; the prompt count includes any cached
+    tokens, so the whole prompt is priced as input (never cheaper than the provider bills it).
+    The cache classes are not reported separately, so they are None (NULL in the ledger),
+    not 0.
     """
     metadata = result.get("_runtime")
     if not isinstance(metadata, dict):
@@ -310,11 +313,13 @@ def reported_usage(result: Mapping[str, Any]) -> UsageTokens | None:
     completion = _count(metadata.get("completionTokens"))
     if prompt is None or completion is None:
         return None
+    read = _count(metadata.get("cacheReadTokens"))
+    write = _count(metadata.get("cacheWriteTokens"))
     return UsageTokens(
-        input_tokens=prompt,
+        input_tokens=max(0, prompt - (read or 0) - (write or 0)),
         output_tokens=completion,
-        cache_read_tokens=None,
-        cache_write_tokens=None,
+        cache_read_tokens=read,
+        cache_write_tokens=write,
     )
 
 
@@ -378,7 +383,10 @@ class MeteredInference:
             held, version = 0, UNMETERED_PRICE_VERSION
         else:
             estimated = self._inference.count_tokens(prompt_text(payload))
-            max_tokens = _count(payload.get("max_tokens")) or 0
+            # An engine that asks for more than the payload says so (room to think, T-712).
+            sent = getattr(self._inference, "sent_max_tokens", None)
+            max_tokens = sent(payload) if callable(sent) else payload.get("max_tokens")
+            max_tokens = _count(max_tokens) or 0
             held, version = hold_micro(price, estimated, max_tokens), price.version
         with self._lock:
             self._calls += 1
@@ -400,10 +408,28 @@ class MeteredInference:
             refusal = reservation.refusal
             raise refusal if isinstance(refusal, UsageRefused) else UsageRefused(USAGE_UNAVAILABLE)
         call_id = reservation.call_id
+
+        def billed(exc: Exception, outcome: str) -> None:
+            # A served answer is settled with what it used, where the engine reports it
+            # (T-712); else with the hold.
+            usage = getattr(exc, "usage", None)
+            if not isinstance(usage, UsageTokens):
+                meter.ledger.settle(call_id, None, held, outcome)
+                return
+            cost = 0 if price is None else call_cost_micro(price, usage)
+            meter.ledger.settle(call_id, usage, cost, outcome)
+
         try:
             result = self._inference.invoke(payload)
-        except IncompleteInferenceResponse:
-            meter.ledger.settle(call_id, None, held, "incomplete")
+        except IncompleteInferenceResponse as exc:
+            billed(exc, "incomplete")
+            raise
+        except InferenceRefusedError as exc:
+            billed(exc, "error")
+            raise
+        except UsageRefused:
+            # The provider takes nothing more: the call was not served.
+            meter.ledger.settle(call_id, None, 0, "error")
             raise
         except InferenceTimeoutError:
             meter.ledger.settle(call_id, None, held, "timeout")
@@ -412,7 +438,7 @@ class MeteredInference:
             if _not_served(exc):
                 meter.ledger.settle(call_id, None, 0, "error")
             else:
-                meter.ledger.settle(call_id, None, held, "error")
+                billed(exc, "error")
             raise
         tokens = reported_usage(result)
         if tokens is None:

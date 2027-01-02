@@ -938,7 +938,10 @@ def build_usage_meter(
     """
     endpoint = getattr(inference, "endpoint", None)
     model = getattr(endpoint, "model_name", None)
-    limits = UsageLimitsSource.from_environment(os.environ, observability.logger)
+    # The Claude engine reads the limits file itself (T-712): one source, one log line.
+    limits = getattr(inference, "limits_source", None)
+    if not isinstance(limits, UsageLimitsSource):
+        limits = UsageLimitsSource.from_environment(os.environ, observability.logger)
     path = ledger_path(data)
     ledger = AssistantUsageLedger(
         path,

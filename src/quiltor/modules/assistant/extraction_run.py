@@ -24,8 +24,10 @@ from quiltor.modules.assistant.ports import (
     ExtractionPartFailedError,
     IncompleteInferenceResponse,
     InferenceBusyError,
+    InferenceConnectionLostError,
     InferenceContextTooLargeError,
     InferenceDeadlineError,
+    InferenceRefusedError,
     InferenceTimeoutError,
     InferenceUnavailableError,
     InferenceValidationError,
@@ -56,7 +58,14 @@ def is_cancelled(exc: BaseException) -> bool:
 def may_retry(exc: Exception) -> bool:
     """Whether the same part can pass on a second try with the same input."""
     if is_cancelled(exc) or isinstance(
-        exc, (InferenceDeadlineError, InferenceContextTooLargeError, UsageRefused)
+        exc,
+        (
+            InferenceConnectionLostError,
+            InferenceDeadlineError,
+            InferenceContextTooLargeError,
+            InferenceRefusedError,
+            UsageRefused,
+        ),
     ):
         return False
     return not (isinstance(exc, ClientEngineFailure) and exc.code == "client_unavailable")
@@ -93,7 +102,7 @@ def reason_of(exc: Exception) -> str:
         if exc.code == "client_unavailable":
             return "not_picked_up"
         return "engine" if exc.code in {"engine_unavailable", "provider_error"} else "other"
-    if isinstance(exc, InferenceUnavailableError):
+    if isinstance(exc, (InferenceUnavailableError, InferenceConnectionLostError)):
         return "engine"
     if isinstance(exc, ExtractionIncompleteError):
         return "other"
@@ -111,7 +120,9 @@ def is_expected(exc: BaseException) -> bool:
         (
             ExtractionPartFailedError,
             IncompleteInferenceResponse,
+            InferenceConnectionLostError,
             InferenceContextTooLargeError,
+            InferenceRefusedError,
             InferenceTimeoutError,
             InferenceUnavailableError,
             InferenceValidationError,
