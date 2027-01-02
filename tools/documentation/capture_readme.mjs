@@ -230,9 +230,11 @@ try {
     );
   }
 
-  async function historyCommits() {
+  // Quiltor keeps an automatic version of its own before a sitting; only the held ones count.
+  async function heldVersions() {
     const response = await context.request.get(`/api/history?world=${encodeURIComponent(worldId)}`);
-    return (await checkedJson(response, "Read history")).commits;
+    const { commits } = await checkedJson(response, "Read history");
+    return commits.filter((commit) => commit.kind === "manual");
   }
 
   async function capture(name) {
@@ -379,7 +381,7 @@ try {
   }
   await page.getByRole("button", { name: ui.text, exact: true }).click();
   await holdVersion(ui.firstVersion);
-  await expect.poll(async () => (await historyCommits()).length).toBe(1);
+  await expect.poll(async () => (await heldVersions()).length).toBe(1);
   await page.keyboard.press("Escape");
   await page.getByLabel(ui.chapterText, { exact: true }).click();
   await page.keyboard.press("Control+End");
@@ -388,7 +390,7 @@ try {
     ui.addedSentence.trim(),
   );
   await holdVersion(ui.secondVersion);
-  await expect.poll(async () => (await historyCommits()).length).toBe(2);
+  await expect.poll(async () => (await heldVersions()).length).toBe(2);
   await capture("versions");
   if (captures.join() !== README_VIEWS.join() || failures.length)
     throw new Error(`Incomplete capture: ${failures.join("\n")}`);
