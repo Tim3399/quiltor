@@ -1,17 +1,21 @@
-"""Self-check of the gold part against the matcher (T-289).
+"""Self-check of the gold part against the product and the matcher (T-289).
 
-Reads one language's gold part as JSON from stdin, builds the matcher's tasks from
-`world.evaluation.gold`, hands each `extract` task the world's own entries as proposals and
-prints, per chapter and category, the F1 as JSON. A gold set that agrees with its own world
-scores 1.0 everywhere; world.test.mjs asserts that.
+Reads one language's gold part as JSON from stdin: what `export.mjs --format gold` prints, and
+the entries of the gold part. Each measured task gets a perfect answer, the world's own entries
+as proposals. The answer goes through the product's own resolution (`resolve_proposals`) into the
+task's measurement world, as a model's answer does, and only what comes out is scored. Prints, per
+task and category, the F1 as JSON; world.test.mjs asserts 1.0 everywhere. An expectation that the
+product never lets through turns that red: no model could meet it (F-289s1-1).
 
-The expectations go through the runner's own adaptation (`goldset_run.gold_entry`).
+The expectations go through the runner's own adaptation (`goldset_run.build_tasks`).
 """
 
 import importlib.util
 import json
 import sys
 from pathlib import Path
+
+from quiltor.modules.assistant.proposal_resolution import resolve_proposals
 
 RUNNER = Path(__file__).resolve().parents[2] / "tools/evaluation/assistant/goldset_run.py"
 _spec = importlib.util.spec_from_file_location("goldset_run", RUNNER)
@@ -21,7 +25,6 @@ _spec.loader.exec_module(run)
 
 dump = json.loads(sys.stdin.buffer.read().decode("utf-8"))
 gold = dump["evaluation"]["gold"]
-titles = dump["evaluation"]["titles"].split("|")
 nodes = {node["id"]: node for node in dump["nodes"]}
 edges = {edge["id"]: edge for edge in dump["edges"]}
 moments = {moment["id"]: moment for moment in dump["timeline"]}
@@ -32,12 +35,14 @@ def own_entries_as_proposals(entries):
     proposals = []
     for entry in entries:
         if entry["category"] in run.ELEMENT_CATEGORIES:
-            node = nodes[entry["ref"]]
+            # A figure only the notes name is no element of the world and has no `ref`.
+            node = nodes.get(entry.get("ref"))
+            name = node["name"] if node else entry["names"].split("|")[0]
             proposals.append(
                 {
                     "kind": "create_element",
-                    "tempId": f"new:{entry['ref']}",
-                    "element": {"type": node["type"], "name": node["name"]},
+                    "tempId": f"new:{entry.get('ref', entry['id'])}",
+                    "element": {"type": entry["type"], "name": name, "label": "", "sub": ""},
                 }
             )
     for entry in entries:
@@ -82,19 +87,28 @@ def own_entries_as_proposals(entries):
     return proposals
 
 
+def resolved(task, proposals):
+    """What the product hands on of an answer, for an extraction and for a question alike."""
+    extraction = task["kind"] == "extract"
+    question = "" if extraction else run.MISSING_QUESTION[dump["lang"]]
+    result = resolve_proposals(
+        proposals, task["world"]["figures"], question, keep_ambiguous=extraction
+    )
+    return result.proposals
+
+
 report = {}
-for chapter in sorted({entry["chapterId"] for entry in gold if entry["task"] == "extract"}):
-    entries = [e for e in gold if e["task"] == "extract" and e["chapterId"] == chapter]
-    task = {
-        "id": f"extract:{chapter}",
-        "kind": "extract",
-        "mode": "A",
-        "gold": [run.gold_entry(e) for e in entries],
-        "titles": titles,
-    }
-    result = run.match_task(task, own_entries_as_proposals(entries))
+for task in run.build_tasks(dump):
+    if not task["gold"]:
+        continue
+    entries = [
+        entry
+        for entry in gold
+        if entry["task"] == task["kind"] and entry.get("chapterId", "") == task["chapterId"]
+    ]
+    result = run.match_task(task, resolved(task, own_entries_as_proposals(entries)))
     per_category = run.run_metrics([result], [task])["perCategory"]
-    report[chapter] = {
+    report[task["id"]] = {
         category: per_category[category]["f1"]
         for category in run.CATEGORIES
         if any(result["counts"][category].values())

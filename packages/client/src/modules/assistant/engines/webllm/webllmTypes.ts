@@ -8,6 +8,7 @@ export type WebllmCompletionRequest = {
   messages: unknown[];
   temperature?: number;
   max_tokens?: number;
+  seed?: number;
   stream: false;
   response_format?: { type: "json_object"; schema: string };
   extra_body?: { enable_thinking: boolean };

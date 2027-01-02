@@ -580,20 +580,7 @@
       "need": "required",
       "ref": "g-e-ally",
       "relationshipKind": "general",
-      "synonyms": "⟦gold.g-e-ally.synonyms⟧",
-      "task": "extract",
-      "to": "g-tamo"
-    },
-    "world.evaluation.gold[g-exp-shift-e-rival]": {
-      "category": "relation",
-      "chapterId": "g-ch-shift",
-      "directed": false,
-      "from": "g-arvid",
-      "id": "g-exp-shift-e-rival",
-      "need": "required",
-      "ref": "g-e-rival",
-      "relationshipKind": "general",
-      "synonyms": "⟦gold.g-e-rival.synonyms⟧",
+      "synonyms": "⟦gold.g-e-ally.synonyms⟧|⟦gold.g-e-rival.synonyms⟧",
       "task": "extract",
       "to": "g-tamo"
     },

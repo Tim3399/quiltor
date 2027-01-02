@@ -313,6 +313,12 @@ describe("webllm request", () => {
     });
   });
 
+  it("passes the seed of an evaluation run on, zero included, and names none without one", () => {
+    expect(webllmRequest({ ...PAYLOAD, seed: 1000 }, true).seed).toBe(1000);
+    expect(webllmRequest({ ...PAYLOAD, seed: 0 }, true).seed).toBe(0);
+    expect(webllmRequest(PAYLOAD, true)).not.toHaveProperty("seed");
+  });
+
   it("sends no response format without grammar", () => {
     expect(webllmRequest(PAYLOAD, false).response_format).toBeUndefined();
   });

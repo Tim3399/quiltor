@@ -63,6 +63,11 @@ QUILTOR_EVAL_SAMPLING='{"temperature": 0.2, "max_tokens": 2048}' \
   --model Qwen3-4B --quantization Q4_K_M --runtime "llama.cpp <release>" --runs 3
 ```
 
+- Repetition n runs with seed `--seed` + n. llama.cpp, MLX and WebLLM compute with it; a cloud
+  engine (`{"kind": "cloud", ...}`) never gets it, so its repetitions differ on their own. The
+  line `seedApplied` of the report says which of the two a run was.
+- The gold set expects what the product can propose. It keeps one relationship per pair and
+  direction, so allies who turn rivals are one expected relationship, and either word is right.
 - `--engine '{"kind": "webllm"}'` measures a browser engine. The model then computes in a
   Quiltor window open on the same server.
 - Each run writes `<time>.json` and `<time>.md` to `reports/goldset/` and appends one line to

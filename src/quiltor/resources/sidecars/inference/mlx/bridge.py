@@ -139,6 +139,7 @@ def _resolve_apply_bitmask() -> Any:
 def load_model(model_dir: str) -> None:
     try:
         import llguidance.hf
+        import mlx.core as mx
         from llguidance import LLMatcher, LLTokenizer
         from llguidance.numpy import allocate_token_bitmask, fill_next_token_bitmask
         from mlx_lm import load, stream_generate
@@ -155,6 +156,7 @@ def load_model(model_dir: str) -> None:
             LLMatcher=LLMatcher,
             stream_generate=stream_generate,
             make_sampler=make_sampler,
+            seed_random=mx.random.seed,
             allocate_token_bitmask=allocate_token_bitmask,
             fill_next_token_bitmask=fill_next_token_bitmask,
             apply_bitmask=_resolve_apply_bitmask(),
@@ -206,6 +208,7 @@ def run_completion(payload: dict[str, Any]) -> dict[str, Any]:
     messages = payload.get("messages") or []
     temperature = float(payload.get("temperature", 0.2))
     max_tokens = int(payload.get("max_tokens", 900))
+    seed = payload.get("seed")
     response_format = payload.get("response_format") or {}
     schema = (response_format.get("json_schema") or {}).get("schema")
     if not isinstance(schema, dict):
@@ -224,6 +227,10 @@ def run_completion(payload: dict[str, Any]) -> dict[str, Any]:
     sampler = make_sampler(temp=temperature)
 
     with GENERATION_LOCK:
+        # MLX draws from one global random state, so the seed is set where no other generation
+        # can draw in between. Only an evaluation run names one (T-289).
+        if seed is not None:
+            STATE["seed_random"](int(seed))
         text = ""
         completion_tokens = 0
         reported_finish: str | None = None

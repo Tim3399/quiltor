@@ -865,14 +865,17 @@ test("the late checkpoints lie in the last fifth, the others are spread over the
   }
 });
 
-test("the gold set agrees with itself: its own entries as proposals score F1 = 1.0", () => {
+test("the gold set can be met: a perfect answer scores F1 = 1.0 through the product's resolution", () => {
   // The matcher compares German word forms (a genitive, a compound); a gold part whose own
-  // moment is not found by its own keywords would put a floor under the German event score.
+  // moment is not found by its own keywords would put a floor under the German event score. The
+  // same holds for an entry the product drops before the runner sees it (F-289s1-1).
   const isGold = (item) => typeof item.id === "string" && item.id.startsWith("g-");
   for (const lang of LANGUAGES) {
     const world = buildExampleWorld(lang, { include: ["gold"] });
     const dump = {
+      lang,
       evaluation: world.evaluation,
+      worlds: measurementWorlds(world),
       nodes: world.figures.nodes.filter(isGold),
       edges: world.figures.edges.filter(isGold),
       timeline: world.figures.timeline.filter(isGold),
@@ -883,14 +886,20 @@ test("the gold set agrees with itself: its own entries as proposals score F1 = 1
       [
         join(repositoryRoot, "tools/dev/python.mjs"),
         "--needs",
-        "json",
+        "quiltor",
         join(repositoryRoot, "tests/world/gold_selfcheck.py"),
       ],
-      { cwd: repositoryRoot, input: JSON.stringify(dump), encoding: "utf8" },
+      {
+        cwd: repositoryRoot,
+        input: JSON.stringify(dump),
+        encoding: "utf8",
+        env: { ...process.env, PYTHONPATH: join(repositoryRoot, "src") },
+      },
     );
     assert.equal(result.status, 0, result.stderr);
     const report = JSON.parse(result.stdout.trim().split("\n").at(-1));
-    assert.ok(Object.keys(report).length >= 5, `${lang}: only ${Object.keys(report)} chapters`);
+    // Seven chapters and the question for missing figures in two worlds.
+    assert.equal(Object.keys(report).length, 9, `${lang}: ${Object.keys(report)}`);
     for (const [chapter, categories] of Object.entries(report)) {
       for (const [category, f1] of Object.entries(categories)) {
         assert.equal(f1, 1, `${lang} ${chapter} ${category}: F1 ${f1}`);

@@ -105,6 +105,9 @@ class GoldsetRunTests(_LiveServerTestCase):
         for field in ("date", "model", "quantization", "runtime", "commit", "sampling", "seconds"):
             self.assertIn(field, line)
         self.assertEqual(self.model.seeds, [40, 41])
+        self.assertEqual(
+            line["seedApplied"], "yes (server engine; a remote endpoint may ignore it)"
+        )
         report = next(self.out.glob("*.md")).read_text(encoding="utf-8")
         self.assertIn("| figure | 1.00 ± 0.00 | 1.00 ± 0.00 | 1.00 ± 0.00 |", report)
 
@@ -116,6 +119,11 @@ class GoldsetTaskTests(unittest.TestCase):
         self.assertNotIn("time-check", tasks)
         self.assertEqual(tasks["extract-B-g-ch-alias"]["gold"], [])
         self.assertEqual(len(tasks["missing-A"]["gold"]), 2)
+
+    def test_the_report_says_that_a_cloud_engine_gets_no_seed(self):
+        cloud = {"kind": "cloud", "provider": "openai"}
+        self.assertEqual(goldset_run.seed_applied(cloud), "no (cloud engine)")
+        self.assertEqual(goldset_run.seed_applied({"kind": "webllm"}), "yes (WebLLM)")
 
     def test_the_missing_figures_question_is_the_one_the_product_sends(self):
         for lang, question in goldset_run.MISSING_QUESTION.items():

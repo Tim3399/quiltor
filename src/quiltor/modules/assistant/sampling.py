@@ -50,8 +50,9 @@ def apply_sampling(
     """Overlay `sampling` on one engine payload in place and return it.
 
     `max_tokens` never exceeds the ceiling the caller computed (the context headroom, or
-    the planner's 500). Without a seed the key stays absent: MLX and WebLLM ask whether it
-    is present, not whether it is None.
+    the planner's 500). Without a seed the key stays absent, and every engine draws as it does
+    in the product. llama.cpp, the MLX bridge and WebLLM compute with the seed; the cloud
+    engines do not send it on (OpenAI, OpenRouter, Anthropic).
     """
 
     if sampling is None:
