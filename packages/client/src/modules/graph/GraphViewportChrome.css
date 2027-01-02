@@ -1,3 +1,10 @@
+/* A disabled control swallows the release of the mouse: a drag that began on a canvas and ends
+   over one would never end, and a resized map was drawn but not stored (T-258-F3). While the
+   mouse is down on a canvas, disabled controls let it through. */
+:root:has(.react-flow:active) :disabled {
+  pointer-events: none;
+}
+
 /* The shell of every canvas: world graph, places and storyboard sit inside it. Whatever
    keep-clear areas arise here apply to all three -- a corner that only fits the storyboard
    belongs in that one's own stylesheet. */
