@@ -56,6 +56,20 @@ const LONG_QUESTION = `Wer ist Mara? ${"Erzähle mir alles über sie. ".repeat(1
 const height = async (drawer: Locator) =>
   (await drawer.locator(".assistant-messages").boundingBox())?.height ?? 0;
 
+const overflow = (page: Page) =>
+  page
+    .locator(".assistant-drawer")
+    .evaluate((element) => element.scrollHeight - element.clientHeight);
+
+/** The notice is whole in front of her, without focus or scrolling. */
+async function expectWholeNotice(drawer: Locator): Promise<void> {
+  const asked = notice(drawer);
+  await expect(asked.getByText("außerhalb der Europäischen Union")).toBeInViewport({ ratio: 1 });
+  await expect(asked.getByRole("button", { name: "Zustimmen", exact: true })).toBeInViewport({
+    ratio: 1,
+  });
+}
+
 /** Notice, agree, one answer, withdraw -- every step with the keyboard. */
 async function agreeAskWithdraw(page: Page, drawer: Locator): Promise<void> {
   const asked = notice(drawer);
@@ -82,6 +96,10 @@ async function agreeAskWithdraw(page: Page, drawer: Locator): Promise<void> {
   console.log(
     `conversation, agreed, ${page.viewportSize()?.width} px wide: ${await height(drawer)}`,
   );
+  // The drawer itself does not scroll: only its conversation does.
+  if ((page.viewportSize()?.width ?? 0) >= 720) {
+    await expect.poll(() => overflow(page)).toBe(0);
+  }
   await page.screenshot({ path: test.info().outputPath("consent-agreed.png") });
 
   const withdraw = asked.getByRole("button", { name: "Zustimmung widerrufen" });
@@ -96,12 +114,14 @@ test("A hosted account agrees, gets an answer and withdraws", async ({ page, hos
   await page.setViewportSize({ width: 1440, height: 900 });
   const drawer = await open(page, hosted, "e2e-consent-wide");
   await agreeAskWithdraw(page, drawer);
-  // With the long conversation behind it, the notice is whole without focus or scrolling.
-  const asked = notice(drawer);
-  await expect(asked.getByText("außerhalb der Europäischen Union")).toBeInViewport({ ratio: 1 });
-  await expect(asked.getByRole("button", { name: "Zustimmen", exact: true })).toBeInViewport({
-    ratio: 1,
-  });
+  await expectWholeNotice(drawer);
+
+  // The same where she comes back to a stored conversation.
+  await page.reload();
+  const again = await openAssistantDrawer(page);
+  await expect(again.getByText("Mara lebt am Hafen.")).toBeAttached();
+  await expect.poll(() => overflow(page)).toBe(0);
+  await expectWholeNotice(again);
 });
 
 test("The same at 320 px in the dark", async ({ page, hosted }) => {
