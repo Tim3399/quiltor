@@ -38,6 +38,7 @@ from quiltor.infrastructure.persistence.sqlite.schema import (
     holds_world,
     initialize,
 )
+from quiltor.infrastructure.persistence.sqlite.world_title import carry_title
 from quiltor.infrastructure.platform.restore_staging import restore_staging
 
 MAX_BACKUPS = 40
@@ -449,6 +450,7 @@ def restore_backup(
         revisions.advance_restore_revisions(previous_revisions, db_path=staged.path)
         restore_receipts.carry_receipts(staged.path, target, request)
         writing_days.carry_writing_days(staged.path, target)
+        carry_title(staged.path, target)
         # A world whose file was set aside (T-439-2) has nothing to keep: a copy of the missing
         # file would be an empty database, the newest backup (F-439-16).
         if target.is_file():

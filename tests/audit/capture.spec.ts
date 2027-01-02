@@ -626,6 +626,7 @@ async function worldGateScenario(s: Session): Promise<void> {
     ["Importieren", "world-gate/dialog.import-choice"],
     ["Importieren", "world-gate/dialog.manuscript-import", "Manuskript"],
     ["Importieren", "world-gate/dialog.project-import", "Projekt"],
+    ["Ebbe – Welt umbenennen", "world-gate/dialog.rename-world"],
     ["Ebbe – Welt löschen", "world-gate/dialog.delete-world"],
   ];
   for (const [label, state, choice] of dialogs) {

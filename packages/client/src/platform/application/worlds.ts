@@ -18,6 +18,8 @@ export interface WorldsGateway {
   ): Promise<{ ok: boolean; world: WorldInfo }>;
   /** A new key for one create request. */
   createRequestKey(): string;
+  /** Another title; refused with `request.invalid` when it is empty or too long. */
+  rename(id: string, title: string): Promise<{ ok: boolean; world: WorldInfo }>;
   // `already`: the world was where the command wanted it before this call (a repeat after a
   // lost answer); nothing was changed.
   delete(id: string): Promise<{ ok: boolean; already?: boolean }>;

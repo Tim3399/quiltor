@@ -395,6 +395,40 @@ describe("useWorldSession", () => {
     expect(onDocumentsLoaded).toHaveBeenCalledOnce();
   });
 
+  it("shows a new title in the list and in the open world, and keeps both when it is refused", async () => {
+    const {
+      worlds,
+      manuscript: texts,
+      storyWorld,
+      storyboards: boards,
+    } = quiltorClient.application;
+    vi.spyOn(worlds, "list").mockResolvedValue({ ok: true, worlds: [firstWorld, secondWorld] });
+    vi.spyOn(worlds, "open").mockResolvedValue({ ok: true, world: firstWorld });
+    vi.spyOn(texts, "load").mockResolvedValue(manuscript("A"));
+    vi.spyOn(storyWorld, "load").mockResolvedValue(figures);
+    vi.spyOn(boards, "load").mockResolvedValue(storyboards);
+    const renamed = { ...firstWorld, title: "Der Hafen" };
+    vi.spyOn(worlds, "rename")
+      .mockResolvedValueOnce({ ok: true, world: renamed })
+      .mockRejectedValueOnce(new Error("refused"));
+    const loaded = vi.fn();
+    const { result } = renderHook(() => useWorldSession(loaded));
+    await waitFor(() => expect(result.current.worlds).toHaveLength(2));
+    await act(async () => result.current.open(firstWorld.id));
+
+    await act(async () => result.current.rename(firstWorld.id, "Der Hafen"));
+    expect(result.current.world).toEqual(renamed);
+    expect(result.current.worlds).toEqual([renamed, secondWorld]);
+
+    await act(async () => {
+      await expect(result.current.rename(firstWorld.id, "Nein")).rejects.toThrow("refused");
+    });
+    expect(result.current.world).toEqual(renamed);
+    expect(result.current.loadError).toBe("");
+    // The text on the page was not loaded again.
+    expect(loaded).toHaveBeenCalledOnce();
+  });
+
   it("loads trash and refreshes both catalogs after restore", async () => {
     const trashed = { ...firstWorld, deletedAt: "2026-08-24T12:00:00.000Z" };
     vi.spyOn(quiltorClient.application.worlds, "list").mockResolvedValue({

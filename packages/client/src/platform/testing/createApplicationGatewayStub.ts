@@ -64,6 +64,7 @@ export function createApplicationGatewayStub(
       open: () => notStubbed("worlds.open"),
       create: () => notStubbed("worlds.create"),
       createRequestKey: stubRequestKey,
+      rename: () => notStubbed("worlds.rename"),
       delete: () => notStubbed("worlds.delete"),
       restore: () => notStubbed("worlds.restore"),
       purge: () => notStubbed("worlds.purge"),

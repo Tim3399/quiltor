@@ -30,6 +30,7 @@ import {
   type FigureState,
   kindLabel,
   WorldDamagedNotice,
+  WorldRenameDialog,
   type WorldInfo,
 } from "../modules/story-world";
 import type { StoryboardState } from "../modules/storyboard";
@@ -64,6 +65,7 @@ import { type BlockedAction, ShellNotice } from "./shell/ShellNotice";
 import { sessionEndedKey } from "./shell/sessionEndedKey";
 import { useCapabilities } from "./shell/useCapabilities";
 import { useShellStatus } from "./shell/useShellStatus";
+import { useWindowTitle } from "./shell/useWindowTitle";
 import { useTheme } from "./shell/useTheme";
 import { WorkspaceSummary } from "./shell/WorkspaceSummary";
 import { useApplicationShortcuts } from "./shortcuts/useApplicationShortcuts";
@@ -174,6 +176,7 @@ export function App() {
   const [replaceRequest, setReplaceRequest] = useState(0);
   const openReplace = useCallback(() => setReplaceRequest((request) => request + 1), []);
   const replaceRequestTaken = useCallback(() => setReplaceRequest(0), []);
+  const [renameOpen, setRenameOpen] = useState(false);
   const [projectExportOpen, setProjectExportOpen] = useState(false);
   const [gettingStartedOpen, setGettingStartedOpen] = useState(false);
   const [mirrorWarnings, setMirrorWarnings] = useState(() => byFamily(() => false));
@@ -303,6 +306,7 @@ export function App() {
   const serverCapabilities = useCapabilities(overlays.assistantOpen);
   const { instance: capabilities, user: userCapabilities } = serverCapabilities;
   const shell = useShellStatus(serverCapabilities);
+  useWindowTitle(session.world?.title);
   // Whose the conversations with the assistant are; null while that is not known.
   const conversationSub = !shell.holder
     ? null
@@ -1096,6 +1100,7 @@ export function App() {
         onOpenExample={session.openExample}
         onCreate={session.create}
         onDelete={session.remove}
+        onRename={session.rename}
         trash={session.trash}
         trashError={session.trashError}
         onLoadTrash={session.loadTrash}
@@ -1163,6 +1168,7 @@ export function App() {
               onVersions={
                 versionsAvailable ? () => overlays.open("versions", { tab: "versions" }) : undefined
               }
+              onRename={() => setRenameOpen(true)}
               onExportProject={() => setProjectExportOpen(true)}
               onGettingStarted={() => setGettingStartedOpen(true)}
               onAssistant={overlays.toggleAssistant}
@@ -1348,8 +1354,16 @@ export function App() {
             {projectExportOpen && (
               <ProjectExportDialog
                 worldId={session.world.id}
+                worldTitle={session.world.title}
                 flush={flushAll}
                 onClose={() => setProjectExportOpen(false)}
+              />
+            )}
+            {renameOpen && (
+              <WorldRenameDialog
+                world={session.world}
+                onRename={session.rename}
+                onClose={() => setRenameOpen(false)}
               />
             )}
             {gettingStartedOpen && (

@@ -209,6 +209,39 @@ class PreparedWorldTests(RestoreCase):
         self.assertEqual(len(migrated), 1)
 
 
+class TitleTests(RestoreCase):
+    """An older state of the text does not take a rename back (T-655)."""
+
+    def test_a_version_from_before_the_rename_comes_back_under_the_new_title(self):
+        self.write("alt")
+        entry = self.version()
+        self.worlds.rename(self.world, "Neuer Name", "alice")
+        self.write("neu")
+        before = self.revisions()
+        self.history.restore(
+            self.context,
+            entry,
+            prepare=lambda staged: self.worlds.prepare_restore(
+                staged, "alice", before, "r", self.location.database, keep_writing_days=True
+            ),
+        )
+        self.assertEqual(self.text(), "alt")
+        self.assertEqual(self.worlds.open(self.world, "alice").summary.title, "Neuer Name")
+
+    def test_so_does_a_local_backup(self):
+        self.write("alt")
+        backup = restore.backup_if_due(
+            force=True, db_path=self.location.database, backups_dir=self.location.backups
+        )
+        assert backup is not None
+        self.worlds.rename(self.world, "Neuer Name", "alice")
+        self.write("neu")
+        name = restore.list_backups(self.location.backups)[0]["name"]
+        restore.restore_backup(name, self.location.database, self.location.backups)
+        self.assertEqual(self.text(), "alt")
+        self.assertEqual(self.worlds.open(self.world, "alice").summary.title, "Neuer Name")
+
+
 class WritingDaysTests(RestoreCase):
     """What was written stays counted, whatever state of the text comes back (T-204)."""
 

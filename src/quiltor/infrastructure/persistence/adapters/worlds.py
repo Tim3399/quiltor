@@ -43,6 +43,7 @@ from quiltor.infrastructure.persistence.sqlite.world_state import (
     holds_no_world,
     world_held,
 )
+from quiltor.infrastructure.persistence.sqlite.world_title import carry_title
 from quiltor.infrastructure.persistence.world_locks import WorldFileLocks
 
 _log = logging.getLogger(__name__)
@@ -381,6 +382,11 @@ class SQLiteWorldRepository:
         self._remember(world_id)
         return _summary(promoted)
 
+    def rename(self, world_id: str, title: str, owner_sub: str) -> WorldSummary:
+        renamed = world_catalog.rename_world(world_id, title, owner_sub, paths=self.paths)
+        self._remember(world_id)
+        return _summary(renamed)
+
     def set_backup_url(self, world_id: str, backup_url: str) -> str:
         return world_catalog.set_backup_url(world_id, backup_url, paths=self.paths)
 
@@ -510,6 +516,7 @@ class SQLiteWorldRepository:
         restore_receipts.carry_receipts(staged, target, request)
         if keep_writing_days:
             writing_days.carry_writing_days(staged, target)
+            carry_title(staged, target)
 
     def check_restore_target(
         self,

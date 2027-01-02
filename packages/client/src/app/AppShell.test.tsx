@@ -40,6 +40,7 @@ describe("AppShell", () => {
     const versions = vi.fn(),
       exportProject = vi.fn(),
       gettingStarted = vi.fn(),
+      renameWorld = vi.fn(),
       exitWorld = vi.fn();
     render(
       <I18nProvider>
@@ -53,6 +54,7 @@ describe("AppShell", () => {
           onTheme={() => undefined}
           onSearch={() => undefined}
           onVersions={versions}
+          onRename={renameWorld}
           onExportProject={exportProject}
           onGettingStarted={gettingStarted}
           onAssistant={() => undefined}
@@ -73,11 +75,15 @@ describe("AppShell", () => {
     // One entry leads to versions, backups and sync alike; the four it replaced are gone.
     expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
       "Zur Weltauswahl",
+      "Welt umbenennen",
       "Versionen & Sicherungen",
       "Projekt exportieren",
       "Erste Schritte",
       "Dunkel",
     ]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Welt umbenennen" }));
+    expect(renameWorld).toHaveBeenCalledOnce();
+    fireEvent.click(more);
     fireEvent.click(screen.getByRole("menuitem", { name: "Versionen & Sicherungen" }));
     expect(versions).toHaveBeenCalledOnce();
     expect(more).toHaveFocus();

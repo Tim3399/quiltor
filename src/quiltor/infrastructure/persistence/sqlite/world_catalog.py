@@ -28,10 +28,12 @@ from quiltor.infrastructure.persistence.sqlite.world_creation import (
     free_title,
     normalize_backup_url,
     normalize_create_arguments,
+    normalize_title,
     populate_new_world,
 )
 from quiltor.infrastructure.persistence.sqlite.world_listing import listed_meta
 from quiltor.infrastructure.persistence.sqlite.world_state import world_held
+from quiltor.infrastructure.persistence.sqlite.world_title import write_title
 
 # World ids are uuid.uuid4().hex: lowercase hexadecimal, exactly 32 chars.
 WORLD_ID_RE = re.compile(r"[0-9a-f]{32}")
@@ -245,6 +247,24 @@ def set_backup_url(
         else:
             database.execute("DELETE FROM meta WHERE key='backup_endpoint'")
     return repository
+
+
+def rename_world(
+    world_id: str, title: str, owner_sub: str, *, paths: config.SQLitePaths
+) -> dict[str, str]:
+    """Give the owner's world another title; returns its record. One in the trash is not found."""
+
+    path = _require_world(world_id, owner_sub, paths=paths)
+    clean = normalize_title(title)
+    with _open_existing(path) as database:
+        write_title(database, clean)
+    return _listed(world_id, owner_sub, paths=paths)
+
+
+def _listed(world_id: str, owner: str, *, paths: config.SQLitePaths) -> dict[str, str]:
+    for world in list_worlds(owner, paths=paths, preview=None, only=frozenset({world_id})):
+        return world
+    raise world_held()  # written a moment ago, and another program holds it since (T-522)
 
 
 def delete_world(
@@ -466,9 +486,7 @@ def finish_promotion(world_id: str, *, paths: config.SQLitePaths) -> dict[str, s
             database.execute(
                 "INSERT OR REPLACE INTO meta(key,value) VALUES('world_title',?)", (title,)
             )
-    for world in list_worlds(owner, paths=paths, preview=None, only=frozenset({world_id})):
-        return world
-    raise world_held()  # written a moment ago, and another program holds it since (T-522)
+    return _listed(world_id, owner, paths=paths)
 
 
 def _advance_document_revisions(database: sqlite3.Connection) -> None:
@@ -554,6 +572,7 @@ __all__ = [
     "list_worlds",
     "normalize_backup_url",
     "normalize_create_arguments",
+    "rename_world",
     "require_owner",
     "restore_world",
     "set_backup_url",

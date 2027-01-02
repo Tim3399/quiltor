@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useState } from "react";
 import { OverlayLabels } from "../design/components/Sheet/overlayLabels";
-import { PRODUCT_NAME } from "../config/branding";
 import { quiltorClient } from "../platform";
 import {
   defaultUiLocale,
@@ -54,7 +53,6 @@ export function I18nProvider({ children }: { children: React.ReactNode }) {
     const manifest = localeManifest(locale);
     document.documentElement.lang = locale;
     document.documentElement.dir = manifest.direction;
-    document.title = `${PRODUCT_NAME} · ${messageCatalog(locale).authorWorkshop}`;
   }, [locale]);
   const value = useMemo(
     () => ({

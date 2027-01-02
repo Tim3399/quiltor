@@ -17,6 +17,8 @@ export const worlds = {
     "Diese Vorschau ist abgelaufen und lässt sich nicht mehr speichern. Rette deinen Entwurf und lade dann die Seite neu.",
   exampleWorldLabel: "Beispielwelt",
   lastChanged: "Zuletzt geändert",
+  renameWorld: "Welt umbenennen",
+  renameWorldAction: "Umbenennen",
   deleteWorld: "Welt löschen",
   deleteWorldTitle: "Welt in Papierkorb verschieben",
   deleteWorldDescription:

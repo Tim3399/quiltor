@@ -15,6 +15,8 @@ export const worlds = {
     "This preview has expired and can no longer be saved. Rescue your draft, then reload the page.",
   exampleWorldLabel: "Example world",
   lastChanged: "Last changed",
+  renameWorld: "Rename world",
+  renameWorldAction: "Rename",
   deleteWorld: "Delete world",
   deleteWorldTitle: "Move world to trash",
   deleteWorldDescription:

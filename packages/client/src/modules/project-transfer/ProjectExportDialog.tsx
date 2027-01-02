@@ -7,10 +7,13 @@ import "./ProjectTransfer.css";
 
 export function ProjectExportDialog({
   worldId,
+  worldTitle,
   flush,
   onClose,
 }: {
   worldId: string;
+  /** Names the file. */
+  worldTitle: string;
   flush: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -24,10 +27,7 @@ export function ProjectExportDialog({
     try {
       await flush();
       const archive = await quiltorClient.application.projectTransfer.exportProject(worldId);
-      const result = await quiltorClient.platform.files.save(
-        `${t("fileProject")}.quiltor`,
-        archive,
-      );
+      const result = await quiltorClient.platform.files.save(`${worldTitle}.quiltor`, archive);
       if (result.status === "saved") onClose();
       if (result.status === "failed")
         setError(saveFailureMessage(result, t("projectExportFailed")));

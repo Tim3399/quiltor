@@ -54,6 +54,7 @@ export function WorldSessionBoundary({
   onOpenExample,
   onCreate,
   onDelete,
+  onRename,
   trash,
   trashError,
   onLoadTrash,
@@ -81,6 +82,7 @@ export function WorldSessionBoundary({
   onOpenExample?: (lang: string) => Promise<void>;
   onCreate: (title: string, backupUrl: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onRename?: (id: string, title: string) => Promise<void>;
   trash: (WorldInfo & { deletedAt: string })[] | null;
   trashError: string;
   onLoadTrash: () => Promise<void>;
@@ -118,6 +120,7 @@ export function WorldSessionBoundary({
         onOpenExample={onOpenExample}
         onCreate={onCreate}
         onDelete={onDelete}
+        onRename={onRename}
         trash={trash}
         trashError={trashError}
         onLoadTrash={onLoadTrash}

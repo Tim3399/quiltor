@@ -374,6 +374,12 @@ export const COVERAGE_MAP: CoverageMapEntry[] = [
     },
   ),
   component(
+    "WorldRenameDialog",
+    "modules/story-world/worlds/WorldRenameDialog.tsx",
+    "world-gate/dialog.rename-world",
+    { role: "dialog", name: "Welt umbenennen" },
+  ),
+  component(
     "ProjectExportDialog",
     "modules/project-transfer/ProjectExportDialog.tsx",
     "dialog.project-export",

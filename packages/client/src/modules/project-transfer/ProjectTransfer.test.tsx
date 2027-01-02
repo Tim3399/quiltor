@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider, uiLocaleStorageKey } from "../../i18n";
+import { I18nProvider } from "../../i18n";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { ProjectExportDialog } from "./ProjectExportDialog";
 import { ProjectImportDialog } from "./ProjectImportDialog";
@@ -272,39 +272,19 @@ describe("project export", () => {
     const onClose = vi.fn();
     render(
       <I18nProvider>
-        <ProjectExportDialog worldId="world-1" flush={flush} onClose={onClose} />
+        <ProjectExportDialog
+          worldId="world-1"
+          worldTitle="Der Hafen"
+          flush={flush}
+          onClose={onClose}
+        />
       </I18nProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Projektdatei speichern" }));
-    await waitFor(() =>
-      expect(save).toHaveBeenCalledWith("Quiltor-Projekt.quiltor", expect.any(Blob)),
-    );
+    await waitFor(() => expect(save).toHaveBeenCalledWith("Der Hafen.quiltor", expect.any(Blob)));
     expect(flush).toHaveBeenCalledOnce();
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByRole("dialog", { name: "Quiltor-Projekt exportieren" })).toBeInTheDocument();
-  });
-
-  it("names the file in the interface language (T-299)", async () => {
-    localStorage.setItem(uiLocaleStorageKey, "en");
-    try {
-      vi.spyOn(quiltorClient.application.projectTransfer, "exportProject").mockResolvedValue(
-        new Blob(["archive"]),
-      );
-      const save = vi
-        .spyOn(quiltorClient.platform.files, "save")
-        .mockResolvedValue({ status: "saved" });
-      render(
-        <I18nProvider>
-          <ProjectExportDialog worldId="world-1" flush={vi.fn()} onClose={vi.fn()} />
-        </I18nProvider>,
-      );
-      fireEvent.click(screen.getByRole("button", { name: "Save project file" }));
-      await waitFor(() =>
-        expect(save).toHaveBeenCalledWith("Quiltor-Project.quiltor", expect.any(Blob)),
-      );
-    } finally {
-      localStorage.removeItem(uiLocaleStorageKey);
-    }
   });
 
   it("keeps export available after a native save failure", async () => {
@@ -317,7 +297,12 @@ describe("project export", () => {
     });
     render(
       <I18nProvider>
-        <ProjectExportDialog worldId="world-1" flush={vi.fn()} onClose={vi.fn()} />
+        <ProjectExportDialog
+          worldId="world-1"
+          worldTitle="Der Hafen"
+          flush={vi.fn()}
+          onClose={vi.fn()}
+        />
       </I18nProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Projektdatei speichern" }));
@@ -335,7 +320,12 @@ describe("project export", () => {
     });
     render(
       <I18nProvider>
-        <ProjectExportDialog worldId="world-1" flush={vi.fn()} onClose={vi.fn()} />
+        <ProjectExportDialog
+          worldId="world-1"
+          worldTitle="Der Hafen"
+          flush={vi.fn()}
+          onClose={vi.fn()}
+        />
       </I18nProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Projektdatei speichern" }));
@@ -354,7 +344,12 @@ describe("project export", () => {
     });
     render(
       <I18nProvider>
-        <ProjectExportDialog worldId="world-1" flush={vi.fn()} onClose={vi.fn()} />
+        <ProjectExportDialog
+          worldId="world-1"
+          worldTitle="Der Hafen"
+          flush={vi.fn()}
+          onClose={vi.fn()}
+        />
       </I18nProvider>,
     );
     fireEvent.click(screen.getByRole("button", { name: "Projektdatei speichern" }));

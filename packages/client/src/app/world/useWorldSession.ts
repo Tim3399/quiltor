@@ -251,6 +251,17 @@ export function useWorldSession(
       throw error;
     }
   }, []);
+  /** Rejects when it failed: the dialog that asked for the title shows why. */
+  const rename = useCallback(
+    async (id: string, title: string) => {
+      const { world: renamed } = await quiltorClient.application.worlds.rename(id, title);
+      setWorlds(
+        (listed) => listed?.map((entry) => (entry.id === renamed.id ? renamed : entry)) ?? null,
+      );
+      adoptWorld(renamed);
+    },
+    [adoptWorld],
+  );
   const loadTrash = useCallback(async () => {
     setTrash(null);
     setTrashError("");
@@ -387,6 +398,7 @@ export function useWorldSession(
     markPreviewExpired,
     create,
     remove,
+    rename,
     loadTrash,
     restore,
     purge,

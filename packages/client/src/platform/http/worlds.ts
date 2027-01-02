@@ -48,6 +48,7 @@ export function createWorldsHttpGateway(state: HttpApplicationState): WorldsGate
         backupUrl,
         ...(requestKey ? { requestKey } : {}),
       }),
+    rename: (id: string, title: string) => postForWorld("/api/worlds/rename", { id, title }),
     delete: (id: string) =>
       postJson<{ ok: boolean; already?: boolean }>("/api/worlds/delete", { id }),
     restore: (id: string) =>

@@ -81,6 +81,11 @@ class WorldUseCases:
         with self._observer.observe("persistence", "finish_promotion"):
             return self._worlds.finish_promotion(world_id).public()
 
+    def rename(self, world_id: str, title: str, owner_sub: str) -> PublicWorld:
+        """Another title for the owner's world; its documents and their revisions stay."""
+        with self._observer.observe("persistence", "rename_world"):
+            return self._worlds.rename(world_id, title, owner_sub).public()
+
     def set_backup_url(self, world_id: str, backup_url: str) -> str:
         """Store the world's own sync target; empty removes it. Returns the stored value."""
         with self._observer.observe("persistence", "set_backup_url"):

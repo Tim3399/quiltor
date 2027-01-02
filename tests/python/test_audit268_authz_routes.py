@@ -49,6 +49,7 @@ SAVE_NAMING_A_WORLD = {
     "/api/sync",
     "/api/worlds/open",
     "/api/worlds/delete",
+    "/api/worlds/rename",
     "/api/worlds/restore",
     "/api/worlds/purge",
     "/api/worlds/discard-preview",

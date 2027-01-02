@@ -8,6 +8,7 @@ import {
   Moon,
   MoreHorizontal,
   PanelLeft,
+  Pencil,
   Search,
   Sparkles,
   Sun,
@@ -105,6 +106,7 @@ export function AppShell({
   theme,
   onTheme,
   onSearch,
+  onRename,
   onVersions,
   onExportProject,
   onGettingStarted,
@@ -143,6 +145,7 @@ export function AppShell({
   onSearch: () => void;
   /** Left out while the open world is an example preview: it is neither synced nor versioned. */
   onVersions?: () => void;
+  onRename?: () => void;
   onExportProject?: () => void;
   onGettingStarted?: () => void;
   onAssistant: () => void;
@@ -258,6 +261,9 @@ export function AppShell({
               onSelect={onExitWorld}
             />
             <MenuSeparator />
+            {onRename && (
+              <MenuItem icon={<Pencil />} label={t("renameWorld")} onSelect={onRename} />
+            )}
             {onVersions && (
               <MenuItem icon={<History />} label={t("versionsAndBackups")} onSelect={onVersions} />
             )}

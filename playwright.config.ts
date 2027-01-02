@@ -13,6 +13,8 @@ export const baselineViewports = {
  * unless it is added here.
  */
 const singleViewportSpecs = [
+  // Renaming a world sets its own sizes (T-655).
+  "**/world-rename.spec.ts",
   // The label check goes through its sizes itself, and its own self-test needs none (T-373).
   "**/example-world-labels.spec.ts",
   "**/label-legibility.spec.ts",

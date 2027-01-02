@@ -183,6 +183,11 @@
 .world-create-actions {
   display: flex;
   justify-content: flex-end;
+  gap: var(--space-8);
+}
+.world-rename-form {
+  display: grid;
+  gap: var(--space-16);
 }
 
 @media (max-width: 719px) {

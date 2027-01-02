@@ -24,6 +24,7 @@ REFUSING = (
     "/api/worlds/create",
     "/api/worlds/open",
     "/api/worlds/delete",
+    "/api/worlds/rename",
     "/api/worlds/restore",
     "/api/worlds/purge",
     "/api/worlds/purge-damaged",

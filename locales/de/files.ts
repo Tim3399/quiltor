@@ -4,7 +4,6 @@ export const files = {
   fileManuscript: "Quiltor-Manuskript",
   fileStandardPage: "Quiltor-Normseite",
   fileBook: "Quiltor-Buchfassung",
-  fileProject: "Quiltor-Projekt",
   fileFigures: "quiltor-figuren",
   fileProfiles: "Quiltor-Steckbriefe",
   fileManuscriptRescue: "Quiltor-Manuskript-Rettung",

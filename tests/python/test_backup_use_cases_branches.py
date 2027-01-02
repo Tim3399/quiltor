@@ -88,7 +88,8 @@ class RemoteRestoreTests(unittest.TestCase):
                 "ok": True,
                 "restored": "aaa333",
                 "files": 0,
-                "title": "",
+                # The world that is here keeps its title, whatever the version says (T-655).
+                "title": "Hafen",
                 "created": "2026-01-03T00:00:00Z",
             },
         )
@@ -96,8 +97,8 @@ class RemoteRestoreTests(unittest.TestCase):
     def test_a_prefix_restores_the_newest_match(self) -> None:
         ports = Ports()
         self.assertEqual(ports.restore("aaa").get("created"), "2026-01-03T00:00:00Z")
-        self.assertEqual(ports.restore("bbb222").get("title"), "Zweiter Stand")
-        self.assertEqual(ports.restore("aaa111").get("title"), "Erster Stand")
+        self.assertEqual(ports.restore("bbb222").get("restored"), "bbb222")
+        self.assertEqual(ports.restore("aaa111").get("restored"), "aaa111")
 
     def test_an_existing_database_is_committed_before_the_restore(self) -> None:
         ports = Ports()

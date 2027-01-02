@@ -238,7 +238,9 @@ class BackupUseCases:
         # Derived files; what fails here is written when the world is opened.
         with contextlib.suppress(Exception):  # the authoritative restore already committed
             self._worlds.refresh_mirrors(world_id)
-        return {**answer, "title": entry.get("title", "")}
+        # A world that is here keeps its title (T-655).
+        title = opened.summary.title if opened is not None else entry.get("title", "")
+        return {**answer, "title": title}
 
     def adopt_remote_label(
         self,

@@ -1,4 +1,4 @@
-import { BookOpen, ChevronRight, CircleHelp, Plus, Trash2, Upload } from "lucide-react";
+import { BookOpen, ChevronRight, CircleHelp, Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { BrandMark } from "../../../config/BrandMark";
 import { PRODUCT_NAME } from "../../../config/branding";
@@ -27,6 +27,7 @@ import {
   WorldCreateSheet,
   WorldTrashSheet,
 } from "./WorldGateSheets";
+import { WorldRenameDialog } from "./WorldRenameDialog";
 import "./WorldGate.css";
 
 export function WorldGate({
@@ -36,6 +37,7 @@ export function WorldGate({
   onOpenExample,
   onCreate,
   onDelete,
+  onRename,
   trash,
   trashError,
   onLoadTrash,
@@ -56,6 +58,8 @@ export function WorldGate({
   onOpenExample?: (lang: string) => Promise<void>;
   onCreate: (title: string, backupUrl: string) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  /** Rejects when the server refuses the title; the dialog says why. */
+  onRename?: (id: string, title: string) => Promise<void>;
   trash?: TrashedWorld[] | null;
   trashError?: string;
   onLoadTrash?: () => Promise<void>;
@@ -77,6 +81,7 @@ export function WorldGate({
     [backupUrl, setBackupUrl] = useState(""),
     [busy, setBusy] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<WorldInfo | null>(null);
+  const [renameTarget, setRenameTarget] = useState<WorldInfo | null>(null);
   const [purgeTarget, setPurgeTarget] = useState<(WorldInfo & { deletedAt?: string }) | null>(null);
   const [recentlyDeleted, setRecentlyDeleted] = useState<WorldInfo | null>(null);
   const [restoredAfterPurgeBegan, setRestoredAfterPurgeBegan] = useState(false);
@@ -89,6 +94,8 @@ export function WorldGate({
   const [worldQuery, setWorldQuery] = useState("");
   const [helpOpen, setHelpOpen] = useState(false);
   const { locale, setLocale, t } = useI18n();
+  // On a phone the title needs the room of the mark (T-655).
+  const mark = compact ? undefined : <BookOpen />;
   const normalizedQuery = worldQuery.trim().toLocaleLowerCase(locale);
   const visibleWorlds = normalizedQuery
     ? worlds.filter((world) => world.title.toLocaleLowerCase(locale).includes(normalizedQuery))
@@ -281,7 +288,7 @@ export function WorldGate({
                     title={world.title || t("untitledWorld")}
                     description={t("heldWorldLabel")}
                     descriptionLayout="wrap"
-                    leading={<BookOpen />}
+                    leading={mark}
                     indicator={<ChevronRight />}
                     disabled={busy}
                     onSelect={() => void run(() => onOpen(world.id))}
@@ -302,21 +309,33 @@ export function WorldGate({
                     // month it no longer fits one line beside the 10px the list keeps for its
                     // scrollbar, and an ellipsis cut it to "1.12..." (T-444). It breaks instead.
                     descriptionLayout="wrap"
-                    leading={<BookOpen />}
+                    leading={mark}
                     indicator={<ChevronRight />}
                     disabled={busy}
                     onSelect={() => void run(() => onOpen(world.id))}
                     actionsLabel={`${world.title} – ${t("menuActions")}`}
                     actions={
-                      <IconButton
-                        disabled={busy}
-                        tone="danger"
-                        size="regular"
-                        label={`${world.title} – ${t("deleteWorld")}`}
-                        icon={<Trash2 />}
-                        title={t("deleteWorld")}
-                        onClick={() => setDeleteTarget(world)}
-                      />
+                      <>
+                        {onRename && (
+                          <IconButton
+                            disabled={busy}
+                            size="regular"
+                            label={`${world.title} – ${t("renameWorld")}`}
+                            icon={<Pencil />}
+                            title={t("renameWorld")}
+                            onClick={() => setRenameTarget(world)}
+                          />
+                        )}
+                        <IconButton
+                          disabled={busy}
+                          tone="danger"
+                          size="regular"
+                          label={`${world.title} – ${t("deleteWorld")}`}
+                          icon={<Trash2 />}
+                          title={t("deleteWorld")}
+                          onClick={() => setDeleteTarget(world)}
+                        />
+                      </>
                     }
                   />
                 )}
@@ -394,6 +413,13 @@ export function WorldGate({
           onRestore={(world) => void restore(world.id)}
           onPurge={setPurgeTarget}
           onClose={() => setTrashOpen(false)}
+        />
+      )}
+      {renameTarget && onRename && (
+        <WorldRenameDialog
+          world={renameTarget}
+          onRename={onRename}
+          onClose={() => setRenameTarget(null)}
         />
       )}
       {deleteTarget && (

@@ -92,6 +92,33 @@ describe("WorldGate", () => {
     expect(onCreate).toHaveBeenCalledWith("Testwelt", "");
   });
 
+  it("renames a world from its entry by keyboard, and says why when the server refuses", async () => {
+    const onRename = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("refused"))
+      .mockResolvedValue(undefined);
+    renderGate([world("paper", "Alter Titel")], { onRename });
+    const edit = screen.getByRole("button", { name: "Alter Titel – Welt umbenennen" });
+    edit.focus();
+    fireEvent.click(edit);
+    const dialog = screen.getByRole("dialog", { name: "Welt umbenennen" });
+    const field = within(dialog).getByRole("textbox");
+    expect(field).toHaveValue("Alter Titel");
+    expect(field).toHaveFocus();
+    const submit = within(dialog).getByRole("button", { name: "Umbenennen" });
+    fireEvent.change(field, { target: { value: "  " } });
+    expect(submit).toBeDisabled();
+
+    fireEvent.change(field, { target: { value: " Neuer Titel " } });
+    fireEvent.click(submit);
+    expect(await within(dialog).findByRole("alert")).toBeInTheDocument();
+    expect(field).toHaveValue(" Neuer Titel ");
+    fireEvent.click(submit);
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(onRename).toHaveBeenLastCalledWith("paper", "Neuer Titel");
+    expect(edit).toHaveFocus();
+  });
+
   it("creates no world without a title, and keeps a typed one when the sheet is closed", () => {
     const onCreate = vi.fn().mockResolvedValue(undefined);
     renderGate([], { onCreate });

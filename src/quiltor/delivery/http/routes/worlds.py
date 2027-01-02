@@ -45,6 +45,23 @@ def open_world(handler, request: Request, app) -> None:
     _open_or_create(handler, request, app, creating=False)
 
 
+@save("/api/worlds/rename")
+def rename(handler, request: Request, app) -> None:
+    """Give a world another title; only its owner may."""
+    try:
+        payload = json_object(handler._read_json_body())
+        world_id, title = str(payload.get("id", "")), payload.get("title")
+        if not isinstance(title, str):
+            raise RequestInvalid("A title is required.", params={"field": "title"})
+        handler.names_world(world_id)
+        # The world stays where it is, so this is a lookup for the other processes (T-536).
+        with app.world_lifecycle.looking_up(world_id), app.lock:
+            world = app.worlds.rename(world_id, title, request.session.sub)
+    except Exception as exc:
+        return handler.send_exception(exc)
+    handler.send_json({"ok": True, "world": world})
+
+
 @save("/api/worlds/open-example", lifecycle=True)
 def open_example(handler, request: Request, app) -> None:
     """A fresh preview of the example world in the given language (T-214-5a, D-127).
