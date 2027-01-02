@@ -39,9 +39,14 @@ export function useNameDraft(
         event.currentTarget.blur();
       }
       if (event.key === "Escape") {
+        // The field gives the key up to itself: the name comes back, the panel stays, and the
+        // focus goes into it so that the next Escape closes it (D-881).
+        event.preventDefault();
         skipCommit.current = true;
         setDraft(name);
+        const panel = event.currentTarget.closest<HTMLElement>(".detail-panel");
         event.currentTarget.blur();
+        panel?.focus();
       }
     },
   };

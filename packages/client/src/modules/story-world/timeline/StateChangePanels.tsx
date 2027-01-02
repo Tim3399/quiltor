@@ -1,5 +1,5 @@
 import { ArrowLeftRight, ChevronDown, ChevronRight, Skull, Undo2, X } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, type RefObject, useMemo, useState } from "react";
 import {
   Button,
   DetailPanel,
@@ -40,6 +40,8 @@ export interface MomentPanelProps {
   notice: ReactNode;
   /** The delete button. */
   footer: ReactNode;
+  /** Where the focus goes when the panel closes. */
+  returnFocusRef?: RefObject<HTMLElement | null>;
 }
 
 export function MomentStateWorkspace({
@@ -326,6 +328,7 @@ export function MomentStateWorkspace({
         title={panel.title || t("untitled")}
         headerActions={panel.menu}
         closeLabel={t("timelineClosePanel")}
+        returnFocusRef={panel.returnFocusRef}
         onClose={() => panel.onOpenChange(false)}
       >
         {selectedEdge ? (

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createPortal } from "react-dom";
 import { createRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -131,7 +131,7 @@ describe("DetailPanel", () => {
     expect(screen.queryByRole("complementary")).toBeNull();
   });
 
-  it("closes with Escape and with the close button and returns focus to the host", () => {
+  it("closes with Escape and with the close button and returns focus to the host", async () => {
     const close = vi.fn();
     const back = createRef<HTMLButtonElement>();
     render(
@@ -158,7 +158,7 @@ describe("DetailPanel", () => {
     field.focus();
     fireEvent.keyDown(field, { key: "Escape" });
     expect(close).toHaveBeenCalledTimes(1);
-    expect(back.current).toHaveFocus();
+    await waitFor(() => expect(back.current).toHaveFocus());
     fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
     expect(close).toHaveBeenCalledTimes(2);
   });
@@ -189,6 +189,19 @@ describe("DetailPanel", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "Löschen bestätigen" }), {
       key: "Escape",
     });
+    expect(close).not.toHaveBeenCalled();
+  });
+
+  it("leaves an Escape that a question inside the panel received alone (D-883)", () => {
+    const close = vi.fn();
+    render(
+      <DetailPanel label="Figur" open title="Mara" closeLabel="Schließen" onClose={close}>
+        <div role="alertdialog" aria-modal="true" aria-label="Beziehung löschen">
+          <button type="button">Abbrechen</button>
+        </div>
+      </DetailPanel>,
+    );
+    fireEvent.keyDown(screen.getByRole("button", { name: "Abbrechen" }), { key: "Escape" });
     expect(close).not.toHaveBeenCalled();
   });
 

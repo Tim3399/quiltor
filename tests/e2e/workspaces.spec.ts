@@ -2254,7 +2254,11 @@ test("a real figure relationship uses the shared edge editor and is preserved", 
   await clickVisibleGraphEdge(page, relationship);
 
   const inspector = page.getByRole("region", { name: "Beziehung", exact: true });
-  await expect(inspector).toContainText(`${maraName} ↔ ${lumenName}`);
+  await expect(
+    page.getByRole("complementary", { name: "Figuren-Inspector" }).getByRole("heading", {
+      name: `${maraName} ↔ ${lumenName}`,
+    }),
+  ).toBeVisible();
   const inspectorBox = await inspector.boundingBox();
   const minimapBox = await page.locator(".react-flow__minimap").boundingBox();
   const surfacesOverlap = (

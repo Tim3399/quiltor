@@ -466,6 +466,19 @@ describe("FigureWorkspace relationships", () => {
     });
   });
 
+  it("lets an Escape in the name field take the name back and keep the panel open (D-881)", () => {
+    render(<EdgeInspectorHarness initial={initialState} />);
+    fireEvent.click(screen.getByRole("button", { name: "Testauswahl a" }));
+    const panel = screen.getByRole("complementary", { name: "Figuren-Inspector" });
+    const name = within(panel).getByRole("textbox", { name: "Name" });
+    name.focus();
+    fireEvent.change(name, { target: { value: "Ada Verschrieben" } });
+    fireEvent.keyDown(name, { key: "Escape" });
+    expect(name).toHaveValue("Ada");
+    expect(panel).toHaveFocus();
+    expect(screen.getByRole("complementary", { name: "Figuren-Inspector" })).toBeInTheDocument();
+  });
+
   it("lets an Escape in the alias field undo the draft first and close the panel with the next one", () => {
     render(<EdgeInspectorHarness initial={initialState} />);
     fireEvent.click(screen.getByRole("button", { name: "Testauswahl a" }));

@@ -19,6 +19,8 @@ export const timeline = {
     "This moment is used by chapter {chapters}, so it cannot be deleted.",
   timelineMomentUsedByChapters:
     "This moment is used by {count} chapters ({chapters}), so it cannot be deleted.",
+  timelineMomentUsedNote: "Used by chapter {chapters}.",
+  timelineMomentUsedNotePlural: "Used by {count} chapters ({chapters}).",
   timelineOpenChapter: "Open chapter “{chapter}”",
   timelineRangeConflictTitle: "Chapter range remains valid",
   timelineRangeConflictDescription:

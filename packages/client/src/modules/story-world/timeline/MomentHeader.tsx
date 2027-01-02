@@ -24,9 +24,17 @@ export type TimelineChapterReference = Readonly<{
 export function timelineMomentUsageText(
   t: Translate,
   chapterReferences: readonly TimelineChapterReference[],
+  reason = true,
 ): string {
+  const single = chapterReferences.length === 1;
   return t(
-    chapterReferences.length === 1 ? "timelineMomentUsedByChapter" : "timelineMomentUsedByChapters",
+    reason
+      ? single
+        ? "timelineMomentUsedByChapter"
+        : "timelineMomentUsedByChapters"
+      : single
+        ? "timelineMomentUsedNote"
+        : "timelineMomentUsedNotePlural",
     {
       count: chapterReferences.length,
       chapters: chapterReferences
@@ -94,6 +102,7 @@ export function MomentSlimLine({
           className="moment-slim__open"
           appearance="secondary"
           icon={<PanelRightOpen />}
+          data-panel-opener=""
           onClick={onOpenPanel}
         >
           {t("timelineOpenPanel")}
@@ -118,7 +127,8 @@ export function MomentChapterUsage({
   return (
     <div className="storyboard-chapter-usage">
       <BookOpen aria-hidden="true" />
-      <p>{timelineMomentUsageText(t, chapterReferences)}</p>
+      {/* Which chapter uses the moment; why that blocks deleting stands under the delete button. */}
+      <p>{timelineMomentUsageText(t, chapterReferences, false)}</p>
       {onOpenChapter && (
         <Button
           className="storyboard-chapter-action"

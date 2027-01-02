@@ -80,7 +80,8 @@ export function DetailPanel({
 
   const close = () => {
     onClose();
-    returnFocusRef?.current?.focus();
+    // After the host has rendered the closed state: the target may be what the closing brings back.
+    queueMicrotask(() => returnFocusRef?.current?.focus());
   };
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     onKeyDown?.(event);
@@ -88,6 +89,8 @@ export function DetailPanel({
     // React to here: only an Escape that happened inside the panel itself is the panel's.
     if (event.defaultPrevented || event.key !== "Escape" || !open) return;
     if (!event.currentTarget.contains(event.target as Node)) return;
+    // A question inside the panel (a ConfirmDialog renders in place) owns the key (D-883).
+    if ((event.target as Element).closest('[aria-modal="true"]')) return;
     event.preventDefault();
     close();
   };

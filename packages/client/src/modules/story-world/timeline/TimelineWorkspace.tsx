@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ConfirmDialog, DetailPanelDeleteButton, useDetailCompact } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { deleteConfirmProps } from "../../../shared";
@@ -107,6 +107,23 @@ export function TimelineWorkspace({
   const detailCompact = useDetailCompact();
   const [panelChoice, setPanelOpen] = useState<boolean | null>(null);
   const panelOpen = panelChoice ?? !detailCompact;
+  // "Zeitpunkt öffnen" is a deliberate opening: the focus goes into the panel (D-883). Closing
+  // gives it back to that button, which the closed state brings back.
+  const [focusPanel, setFocusPanel] = useState(false);
+  const panelOpener = useMemo(
+    () => ({
+      get current() {
+        return document.querySelector<HTMLElement>("[data-panel-opener]");
+      },
+      set current(_value) {},
+    }),
+    [],
+  );
+  useEffect(() => {
+    if (!focusPanel || !panelOpen) return;
+    document.querySelector<HTMLElement>(".timeline-panel")?.focus();
+    setFocusPanel(false);
+  }, [focusPanel, panelOpen]);
   const [focusNameId, setFocusNameId] = useState<string | null>(null);
   const [deleteMoment, setDeleteMoment] = useState<TimelineMoment | null>(null);
   const [rangeConflict, setRangeConflict] = useState<TimelineChapterReference | null>(null);
@@ -310,7 +327,10 @@ export function TimelineWorkspace({
       notice={drawerCovers ? null : conflictNotice}
       onSelectPrevious={() => setSelectedId(timeline[selectedIndex - 1]?.id)}
       onSelectNext={() => setSelectedId(timeline[selectedIndex + 1]?.id)}
-      onOpenPanel={() => setPanelOpen(true)}
+      onOpenPanel={() => {
+        setPanelOpen(true);
+        setFocusPanel(true);
+      }}
       t={t}
     />
   ) : null;
@@ -318,6 +338,7 @@ export function TimelineWorkspace({
     ? {
         open: panelOpen,
         onOpenChange: setPanelOpen,
+        returnFocusRef: panelOpener,
         title: selected.title,
         menu: (
           <MomentPanelMenu

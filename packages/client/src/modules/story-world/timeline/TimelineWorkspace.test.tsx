@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
 import type { Manuscript } from "../../manuscript";
@@ -263,6 +263,19 @@ describe("TimelineWorkspace moment panel (T-258)", () => {
     expect(panel()).toBeNull();
   });
 
+  it("takes the focus into the panel when the button opens it and hands it back on Escape (D-883)", async () => {
+    narrow();
+    renderTimeline(vi.fn(), two);
+    fireEvent.click(screen.getByRole("button", { name: "Zeitpunkt öffnen" }));
+    const opened = panel() as HTMLElement;
+    await waitFor(() => expect(opened).toHaveFocus());
+    fireEvent.keyDown(opened, { key: "Escape" });
+    expect(panel()).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Zeitpunkt öffnen" })).toHaveFocus(),
+    );
+  });
+
   it("opens on the relationship tab when a relationship card is chosen", () => {
     narrow();
     renderTimeline(vi.fn(), two);
@@ -493,12 +506,13 @@ describe("TimelineWorkspace chapter story-time integrity", () => {
     const onOpenChapter = vi.fn();
     renderTimeline(onChange, anchoredTimeline, manuscript, onOpenChapter);
 
-    // Once in the panel's chapter notice and once as the reason under the disabled delete button.
+    // The note names the chapters; the reason stands once, under the disabled delete button.
+    expect(screen.getByText("Verwendet von 2 Kapiteln („Zeitraum“, „Rückblende“).")).toBeVisible();
     expect(
       screen.getAllByText(
         "Dieser Zeitpunkt wird von 2 Kapiteln verwendet („Zeitraum“, „Rückblende“) und kann deshalb nicht gelöscht werden.",
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Kapitel „Zeitraum“ öffnen" }));
     expect(onOpenChapter).toHaveBeenCalledWith("range");
 
@@ -515,11 +529,7 @@ describe("TimelineWorkspace chapter story-time integrity", () => {
       chapters: [{ ...manuscript.chapters[0], title: "" }],
     });
 
-    expect(
-      screen.getAllByText(
-        "Dieser Zeitpunkt wird von Kapitel „Ohne Titel“ verwendet und kann deshalb nicht gelöscht werden.",
-      )[0],
-    ).toBeVisible();
+    expect(screen.getByText("Verwendet von Kapitel „Ohne Titel“.")).toBeVisible();
   });
 
   it("rejects a move that would reverse a stored chapter range and explains the conflict", () => {

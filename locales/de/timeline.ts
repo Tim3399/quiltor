@@ -20,6 +20,8 @@ export const timeline = {
     "Dieser Zeitpunkt wird von Kapitel {chapters} verwendet und kann deshalb nicht gelöscht werden.",
   timelineMomentUsedByChapters:
     "Dieser Zeitpunkt wird von {count} Kapiteln verwendet ({chapters}) und kann deshalb nicht gelöscht werden.",
+  timelineMomentUsedNote: "Verwendet von Kapitel {chapters}.",
+  timelineMomentUsedNotePlural: "Verwendet von {count} Kapiteln ({chapters}).",
   timelineOpenChapter: "Kapitel „{chapter}“ öffnen",
   timelineRangeConflictTitle: "Kapitelzeitraum bleibt gültig",
   timelineRangeConflictDescription:
