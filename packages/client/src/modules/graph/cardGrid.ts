@@ -17,7 +17,8 @@ function snap(value: number) {
   return Math.round(value / GRID_SIZE) * GRID_SIZE || 0;
 }
 
-function overlaps(a: Spot, b: Spot) {
+/** Whether two cards stand so close that no line gets past between them. */
+export function tooClose(a: Spot, b: Spot) {
   const [left, right] = a.x < b.x ? [a, b] : [b, a];
   const [upper, lower] = a.y < b.y ? [a, b] : [b, a];
   return (
@@ -67,7 +68,7 @@ export function alignNodesToGrid<Card extends GridCard>(nodes: readonly Card[]):
     const { width, height } = node;
     for (const offset of nearbyCells()) {
       spot = { x: snapped.x + offset.x, y: snapped.y + offset.y };
-      if (!placed.some((other) => overlaps({ ...spot, width, height }, other))) break;
+      if (!placed.some((other) => tooClose({ ...spot, width, height }, other))) break;
     }
     placed.push({ ...spot, width, height });
     positions.set(index, spot);

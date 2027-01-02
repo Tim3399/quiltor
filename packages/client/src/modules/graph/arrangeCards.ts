@@ -5,7 +5,7 @@ import {
   planBoard,
   rectsOverlap,
 } from "./boardPlan";
-import { alignNodesToGrid, GRID_SIZE } from "./cardGrid";
+import { alignNodesToGrid, GRID_SIZE, tooClose } from "./cardGrid";
 import { graphConnectionHandles } from "./connectionModel";
 import {
   type GraphPoint,
@@ -101,6 +101,8 @@ function mostBeside(runs: readonly Run[]): number {
   return most;
 }
 
+const shownOf = (cards: readonly ArrangeCard[]) => cards.filter((card) => !card.hidden);
+
 /** By how much everything from a place on has to move, by that place. */
 type Growth = Map<number, number>;
 
@@ -110,17 +112,28 @@ const spanOf = ({ rect }: ArrangeCard, axis: Axis) =>
     ? { from: rect.y, to: rect.y + rect.height }
     : { from: rect.x, to: rect.x + rect.width };
 
-/** Whether moving all but the pinned cards from `from` on opens the gap by `room`. */
-const opens = (cards: readonly ArrangeCard[], axis: Axis, from: number, room: number) =>
-  !cards.some((card) => {
+/**
+ * Whether moving everything from `from` on opens the gap by `room`. Not where a pinned card stands
+ * in it, and not where a card would come to lie on one that stays: it would give way to where it
+ * was, the gap would stay as it is, and every press would move the cards beyond on again.
+ */
+function opens(cards: readonly ArrangeCard[], axis: Axis, from: number, room: number): boolean {
+  const staying = cards.filter((card) => card.pinned || card.hidden);
+  return !cards.some((card) => {
     const start = spanOf(card, axis).from;
-    return card.pinned && start >= from && start < from + room;
+    if (start < from) return false;
+    if (card.pinned) return start < from + room;
+    const moved = { ...card.rect, [axis]: start + room };
+    return !card.hidden && staying.some(({ rect }) => tooClose(moved, rect));
   });
+}
 
 /** The gaps between rows (or columns) of the whole board with too few lanes for their lines. */
 function crowdedGaps(cards: readonly ArrangeCard[], runs: readonly Run[], axis: Axis): Growth {
   const growth: Growth = new Map();
-  const spans = cards.map((card) => spanOf(card, axis)).sort((a, b) => a.from - b.from);
+  const spans = shownOf(cards)
+    .map((card) => spanOf(card, axis))
+    .sort((a, b) => a.from - b.from);
   let end = spans[0]?.to ?? 0;
   for (const { from, to } of spans) {
     if (from > end) {
@@ -139,11 +152,12 @@ function crowdedGaps(cards: readonly ArrangeCard[], runs: readonly Run[], axis: 
 
 /** The gaps between two neighbours in a row that are too narrow for the label between them. */
 function narrowGaps(cards: readonly ArrangeCard[], plan: BoardPlan): Growth {
+  const shown = shownOf(cards);
   const growth: Growth = new Map();
   for (const { at, size } of plan.labels.values()) {
     const label = { x: at.x - size.width / 2, y: at.y - size.height / 2, ...size };
-    if (!cards.some(({ rect }) => rectsOverlap(rect, label))) continue;
-    const row = cards
+    if (!shown.some(({ rect }) => rectsOverlap(rect, label))) continue;
+    const row = shown
       .map(({ rect }) => rect)
       .filter(({ y, height }) => y < label.y + label.height && label.y < y + height);
     const isRight = ({ x, width }: GraphRect) => x + width / 2 > at.x;
@@ -193,7 +207,7 @@ function layOut(cards: readonly ArrangeCard[], { lines, elsewhere = [] }: Arrang
   let placed = settle(cards);
   let plan = NO_BOARD_PLAN;
   for (let round = 0; ; round += 1) {
-    const shown = placed.filter((card) => !card.hidden);
+    const shown = shownOf(placed);
     const nodes = [...placed.map(({ id, rect: { x, y } }) => ({ id, x, y })), ...elsewhere];
     const drawn = lines.map(({ id, source, target, directed, label }): BoardLine => {
       const ends = { sourceId: source, targetId: target, directed };
@@ -217,12 +231,12 @@ function layOut(cards: readonly ArrangeCard[], { lines, elsewhere = [] }: Arrang
       if (!course || !ends) return [];
       return straightRuns(sampleGraphSmoothStepPath(drawCourse(course, ends.source, ends.target)));
     });
-    const down = crowdedGaps(shown, runs, "y");
-    let across = crowdedGaps(shown, runs, "x");
+    const down = crowdedGaps(placed, runs, "y");
+    let across = crowdedGaps(placed, runs, "x");
     if (!down.size && !across.size) {
       // The labels take as long as the lines, so they are looked at once the lines have room.
       plan = planBoard(shown, drawn, plan);
-      across = narrowGaps(shown, plan);
+      across = narrowGaps(placed, plan);
       if (!across.size) break;
     }
     placed = settle(moveOn(placed, across, down));
@@ -230,11 +244,18 @@ function layOut(cards: readonly ArrangeCard[], { lines, elsewhere = [] }: Arrang
   return { placed, plan };
 }
 
-/** The labels that lie on a card. */
-const buriedLabels = ({ placed, plan }: Board): GraphRect[] =>
-  [...plan.labels.values()]
-    .map(({ at, size }) => ({ x: at.x - size.width / 2, y: at.y - size.height / 2, ...size }))
-    .filter((label) => placed.some((card) => !card.hidden && rectsOverlap(card.rect, label)));
+/** The labels that lie on a card or on another label. */
+function coveredLabels({ placed, plan }: Board): GraphRect[] {
+  const labels = [...plan.labels.values()].map(({ at, size }) => ({
+    x: at.x - size.width / 2,
+    y: at.y - size.height / 2,
+    ...size,
+  }));
+  const covers = [...shownOf(placed).map(({ rect }) => rect), ...labels];
+  return labels.filter((label) =>
+    covers.some((cover) => cover !== label && rectsOverlap(cover, label)),
+  );
+}
 
 type Opening = { across: Growth; down: Growth };
 
@@ -259,30 +280,47 @@ function waysToOpen(placed: readonly ArrangeCard[], label: GraphRect, room: numb
   });
 }
 
-/** The first board with fewer labels on cards that a little more room somewhere gives. */
-function withRoomForLabels({ placed, plan }: Board, request: ArrangeRequest): Board | undefined {
-  const buried = buriedLabels({ placed, plan });
+/** More room around the covered labels of a board, the smallest step first. */
+function openings(board: Board): Opening[] {
+  const covered = coveredLabels(board);
+  return Array.from({ length: MOST_CELLS }, (_, index) => (index + 1) * GRID_SIZE).flatMap(
+    (room) => {
+      const ways = covered.map((label) => waysToOpen(board.placed, label, room));
+      // On a large board one label at a time would take minutes, so first all of them at once.
+      const together = covered.length > LABELS_ONE_BY_ONE ? [merged(ways.flat())] : [];
+      // Where no single gap helps, all those around one label may.
+      const around = ways.filter((each) => each.length > 1).map(merged);
+      return [...together, ...ways.flat(), ...around];
+    },
+  );
+}
+
+/**
+ * The first board with fewer covered labels that a little more room gives. Room for one label can
+ * cost another one its place, so the search goes on from boards that are as good.
+ */
+function withRoomForLabels(board: Board, request: ArrangeRequest): Board | undefined {
+  const most = coveredLabels(board).length;
   const share = Math.floor(LINES_TRIED / Math.max(request.lines.length, 1));
   let tries = Math.min(Math.max(share, LEAST_TRIES), MOST_TRIES);
-  for (let cells = 1; cells <= MOST_CELLS; cells += 1) {
-    const ways = buried.map((label) => waysToOpen(placed, label, cells * GRID_SIZE));
-    // On a large board one label at a time would take minutes, so first all of them at once.
-    const together =
-      buried.length > LABELS_ONE_BY_ONE
-        ? [{ across: merged(ways, "across"), down: merged(ways, "down") }]
-        : [];
-    for (const { across, down } of [...together, ...ways.flat()]) {
+  const asGood = [board];
+  for (const from of asGood) {
+    for (const { across, down } of openings(from)) {
       if (tries === 0) return undefined;
       tries -= 1;
-      const wider = layOut(moveOn(placed, across, down), request);
-      if (buriedLabels(wider).length < buried.length) return wider;
+      const wider = layOut(moveOn(from.placed, across, down), request);
+      const left = coveredLabels(wider).length;
+      if (left < most) return wider;
+      if (left === most) asGood.push(wider);
     }
   }
   return undefined;
 }
 
-const merged = (ways: readonly Opening[][], side: keyof Opening): Growth =>
-  new Map(ways.flat().flatMap((way) => [...way[side]]));
+const merged = (ways: readonly Opening[]): Opening => ({
+  across: new Map(ways.flatMap(({ across }) => [...across])),
+  down: new Map(ways.flatMap(({ down }) => [...down])),
+});
 
 /**
  * The same request always gives the same places. Where several lines leave a card together, what

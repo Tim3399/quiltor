@@ -74,6 +74,20 @@ describe("arranging with room for lines and labels (T-663)", () => {
     });
   });
 
+  // Moved on, "b" would lie on a card that stays and go back to its place: the gap never opened,
+  // and "c" went further away with every press.
+  it("moves nothing on for a gap that cards which stay keep closed", () => {
+    const stays = { hidden: true };
+    const cards = [
+      ...[card("a", 0, 0), card("b", 240, 0), card("c", 1200, 0)],
+      ...[card("h1", 528, -144, stays), card("h2", 528, 0, stays), card("h3", 528, 144, stays)],
+      card("h4", 240, -144, stays),
+    ];
+    const { first, second } = again(cards, [line("a", "b", 180)]);
+    expect(first.places.get("c")).toEqual({ x: 1200, y: 0 });
+    expect(second.places).toEqual(first.places);
+  });
+
   it("leaves a hidden card where it is, lays none on it, and runs lines over it", () => {
     const hidden = card("h", 260, 10, { hidden: true });
     const { places, plan } = arrangeCards({
