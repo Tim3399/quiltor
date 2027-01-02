@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, ConfirmDialog, Toast, ToastRegion } from "../../design";
 import { useI18n } from "../../i18n";
 import {
@@ -167,7 +167,9 @@ export function TextWorkspace({
     currentPosition >= 0 && currentPosition < bookChapters.length - 1
       ? bookChapters[currentPosition + 1]
       : undefined;
-  useEffect(() => {
+  // Before the author can click: a passive effect may still wait on a slow machine, and would
+  // then put the chapter shown at first over the one just chosen (T-714).
+  useLayoutEffect(() => {
     onCurrentChapterId?.(current?.id || "");
   }, [current?.id, onCurrentChapterId]);
   // The navigation token is an event carried by a prop: each new value opens the trash once.
