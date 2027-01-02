@@ -2,6 +2,7 @@ import { act, fireEvent, renderHook } from "@testing-library/react";
 import { type Edge, type ReactFlowInstance, ReactFlowProvider } from "@xyflow/react";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { useHistoryState } from "../../../app/workspace/useHistoryState";
 import { I18nProvider } from "../../../i18n";
 import type { FigureNode, FigureState, TimelineMoment } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
@@ -88,6 +89,75 @@ describe("useFigureCanvas", () => {
     for (const options of [result.current.fitViewOptions, fitView.mock.calls[0][0]]) {
       expect(Object.getOwnPropertyDescriptor(options, "padding")?.get).toBeTypeOf("function");
     }
+  });
+
+  describe("arranging the example world (T-716)", () => {
+    async function exampleFigures() {
+      const { buildExampleWorld } = await import("../../../../../../tests/world/index.mjs");
+      return (buildExampleWorld("de") as { figures: FigureState }).figures;
+    }
+
+    function arranged(shown: FigureState) {
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+      const onChange = vi.fn();
+      const { result } = setup(onChange, { shown, selected: null });
+      act(() => result.current.alignAllNodes());
+      expect(onChange).toHaveBeenCalledTimes(1);
+      const { nodes } = onChange.mock.calls[0][0] as FigureState;
+      return (id: string) => {
+        const node = nodes.find((candidate) => candidate.id === id);
+        if (!node) throw new Error(`no node "${id}"`);
+        return { x: node.x, y: node.y };
+      };
+    }
+
+    it("makes no room for a map sheet, which the board does not show", async () => {
+      const figures = await exampleFigures();
+      const sheet = figures.nodes.find((node) => node.id === "nordhafen");
+      expect(sheet?.mapImageId).toBeTruthy();
+      const place = arranged(figures);
+
+      // Bela stands where the sheet has its place, and goes to the nearest grid cell only.
+      expect(place("bela")).toEqual({ x: 480, y: 768 });
+      expect(place("nordhafen")).toEqual({ x: sheet?.x, y: sheet?.y });
+    });
+
+    it("leaves a pinned card where it is and lays no other card under it", async () => {
+      const figures = await exampleFigures();
+      const pinned = { x: 130, y: 110 };
+      // Lower than Oda, whom it covers: the order from top to bottom alone would not spare it.
+      const place = arranged({
+        ...figures,
+        nodes: figures.nodes.map((node) =>
+          node.id === "salzmarkt" ? { ...node, ...pinned, pinned: true } : node,
+        ),
+      });
+
+      expect(place("salzmarkt")).toEqual(pinned);
+      for (const { id, mapImageId } of figures.nodes) {
+        if (id === "salzmarkt" || mapImageId) continue;
+        const { x, y } = place(id);
+        const apart = Math.abs(x - pinned.x) >= 240 || Math.abs(y - pinned.y) >= 112;
+        expect(apart, `${id} lies under the pinned card`).toBe(true);
+      }
+    });
+
+    it("is taken back by one undo", async () => {
+      vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
+      const figures = await exampleFigures();
+      const history = renderHook(() => useHistoryState<FigureState>());
+      act(() => history.result.current.load(figures));
+      const { result } = setup((next) => history.result.current.change(next), {
+        shown: figures,
+        selected: null,
+      });
+      act(() => result.current.alignAllNodes());
+      expect(history.result.current.value?.nodes).not.toEqual(figures.nodes);
+
+      act(() => history.result.current.undo());
+      expect(history.result.current.value?.nodes).toEqual(figures.nodes);
+      expect(history.result.current.canUndo).toBe(false);
+    });
   });
 
   it("builds a second drag end on the first when both land before the next commit", () => {
