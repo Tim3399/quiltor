@@ -29,6 +29,7 @@ from tests.python.serving import serve
 from tests.python.test_audit268_identity_support import (
     PUBLIC_URL,
     SESSION_COOKIE,
+    STATE_COOKIE,
     HostedHarness,
     assistant_fakes,
     make_directories,
@@ -311,7 +312,7 @@ class LoginErrorPageTests(HostedHarness):
         _location, _state, cookie = self.begin_login()
         for query in ("error=%3Cscript%3E", "code=x&state=%3Cscript%3E"):
             status, headers, _, _ = self.request(
-                "GET", f"/auth/callback?{query}", cookies={"quiltor_login_state": cookie}
+                "GET", f"/auth/callback?{query}", cookies={STATE_COOKIE: cookie}
             )
             self.assertEqual(status, 302)
             self.assertIn(headers["location"], {"/?authError=provider", "/?authError=state"})
@@ -326,7 +327,7 @@ class AccessLogTests(HostedHarness):
             self.request(
                 "GET",
                 f"/auth/callback?code={canaries[0]}&state={canaries[1]}",
-                cookies={"quiltor_login_state": canaries[1]},
+                cookies={STATE_COOKIE: canaries[1]},
             )
             self.request("GET", f"/api/state?renderToken={canaries[2]}&token={canaries[3]}")
             self.request(
