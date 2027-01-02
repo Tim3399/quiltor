@@ -4,6 +4,10 @@ Das gilt für einen gehosteten Server mit Anmeldung, dessen Server-KI Claude von
 (`QUILTOR_AI_PROVIDER=anthropic`). Läuft die Server-KI auf einem eigenen Modell des Betreibers,
 oder nutzt du Quiltor auf deinem Rechner, verlangt Quiltor keine Zustimmung.
 
+Auch ein gehosteter Server, dessen KI ein anderer externer Anbieter ist, erreicht über
+`QUILTOR_AI_URL`, fragt nicht nach Zustimmung. Sein Betreiber muss die Konten deshalb selbst
+informieren.
+
 ## Was dorthin geht
 
 Für jede Anfrage an die Server-KI: die Frage, der bisherige Gesprächsverlauf und die dazu

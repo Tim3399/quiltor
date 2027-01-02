@@ -50,7 +50,7 @@ export function ServerAiNotice({
         </div>
       ) : (
         <Alert
-          className="assistant-consent-alert"
+          className="assistant-consent-alert assistant-consent-ask"
           tone="info"
           role="note"
           icon={<ShieldCheck />}

@@ -50,6 +50,12 @@ async function tabTo(page: Page, target: Locator): Promise<void> {
   await expect(target).toBeFocused();
 }
 
+/** A question that makes the conversation longer than the window. */
+const LONG_QUESTION = `Wer ist Mara? ${"Erzähle mir alles über sie. ".repeat(130)}`;
+
+const height = async (drawer: Locator) =>
+  (await drawer.locator(".assistant-messages").boundingBox())?.height ?? 0;
+
 /** Notice, agree, one answer, withdraw -- every step with the keyboard. */
 async function agreeAskWithdraw(page: Page, drawer: Locator): Promise<void> {
   const asked = notice(drawer);
@@ -65,25 +71,49 @@ async function agreeAskWithdraw(page: Page, drawer: Locator): Promise<void> {
   await expect(asked).toContainText("Die Server-KI sendet Texte an Anthropic.");
   await expect(asked).toBeFocused();
 
-  await askAssistant(drawer, "Wer ist Mara?");
+  await askAssistant(drawer, LONG_QUESTION);
   // The first job of a fresh server reads the whole world, which is slow on a busy machine.
   await expect(drawer.getByText("Mara lebt am Hafen.")).toBeVisible({ timeout: 45_000 });
+
+  const conversation = drawer.locator(".assistant-messages");
+  expect(
+    await conversation.evaluate((element) => element.scrollHeight - element.clientHeight),
+  ).toBeGreaterThan(0);
+  console.log(
+    `conversation, agreed, ${page.viewportSize()?.width} px wide: ${await height(drawer)}`,
+  );
+  await page.screenshot({ path: test.info().outputPath("consent-agreed.png") });
 
   const withdraw = asked.getByRole("button", { name: "Zustimmung widerrufen" });
   await withdraw.focus();
   await page.keyboard.press("Enter");
   await expect(asked).toContainText("Bevor die Server-KI deine Texte bekommt");
   await expect(message(drawer)).toBeDisabled();
+  await page.screenshot({ path: test.info().outputPath("consent-asking.png") });
 }
 
 test("A hosted account agrees, gets an answer and withdraws", async ({ page, hosted }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await agreeAskWithdraw(page, await open(page, hosted, "e2e-consent-wide"));
+  const drawer = await open(page, hosted, "e2e-consent-wide");
+  await agreeAskWithdraw(page, drawer);
+  // With the long conversation behind it, the notice is whole without focus or scrolling.
+  const asked = notice(drawer);
+  await expect(asked.getByText("außerhalb der Europäischen Union")).toBeInViewport({ ratio: 1 });
+  await expect(asked.getByRole("button", { name: "Zustimmen", exact: true })).toBeInViewport({
+    ratio: 1,
+  });
 });
 
 test("The same at 320 px in the dark", async ({ page, hosted }) => {
   await page.emulateMedia({ colorScheme: "dark" });
   await page.setViewportSize({ width: 320, height: 568 });
+  // A browser with WebGPU, so that the notice offers both ways.
+  await page.addInitScript(() => {
+    const adapter = { info: { vendor: "nvidia", architecture: "ada", description: "" } };
+    Object.defineProperty(Navigator.prototype, "gpu", {
+      get: () => ({ requestAdapter: async () => adapter }),
+    });
+  });
   const drawer = await open(page, hosted, "e2e-consent-narrow");
   await expect(notice(drawer)).toBeVisible();
   const overflow = await notice(drawer).evaluate(
@@ -91,4 +121,26 @@ test("The same at 320 px in the dark", async ({ page, hosted }) => {
   );
   expect(overflow).toBe(0);
   await agreeAskWithdraw(page, drawer);
+
+  const asked = notice(drawer);
+  const both = [
+    asked.getByRole("button", { name: "Zustimmen", exact: true }),
+    asked.getByRole("button", { name: "KI im Browser verwenden" }),
+  ];
+  const panel = drawer.locator(".assistant-status");
+  expect(await panel.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+  // By scrolling...
+  await panel.evaluate((element) => element.scrollTo(0, 0));
+  await panel.hover();
+  for (const button of both) {
+    await expect(async () => {
+      await page.mouse.wheel(0, 80);
+      await expect(button).toBeInViewport({ ratio: 1, timeout: 200 });
+    }).toPass();
+  }
+  // ... and by keyboard.
+  for (const button of both) {
+    await tabTo(page, button);
+    await expect(button).toBeInViewport({ ratio: 1 });
+  }
 });

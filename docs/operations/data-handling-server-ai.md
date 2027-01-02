@@ -4,6 +4,9 @@ This applies to a hosted server with sign-in whose server AI is Claude by Anthro
 (`QUILTOR_AI_PROVIDER=anthropic`). Where the server AI is a model of the operator's own, or you
 run Quiltor on your own computer, Quiltor asks for no agreement.
 
+A hosted server whose AI is another outside provider, reached through `QUILTOR_AI_URL`, asks for
+no agreement either, so its operator has to inform the accounts.
+
 ## What goes there
 
 For every request to the server AI: the question, the conversation so far and the parts of the
