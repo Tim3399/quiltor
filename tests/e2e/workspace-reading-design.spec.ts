@@ -34,7 +34,13 @@ for (const theme of ["light", "dark"] as const) {
     const momentTitle = world.text("moment.t1.title");
     await page.goto(`/?world=${world.id}`);
     await expect(page.getByLabel("Kapiteltext")).toBeVisible();
-    await page.getByRole("button", { name: "Fokus", exact: true }).click();
+    // Below 360 px the row has no room for the focus toggle; it waits in the menu (T-258).
+    if (testInfo.project.name === "compact") {
+      await page.getByRole("button", { name: "Weitere Aktionen" }).click();
+      await page.getByRole("menuitem", { name: "Fokus", exact: true }).click();
+    } else {
+      await page.getByRole("button", { name: "Fokus", exact: true }).click();
+    }
     const picker = page.getByRole("button", { name: "Kapitelauswahl öffnen" });
     await expect(picker).toHaveAttribute("aria-expanded", "false");
     await picker.click();
