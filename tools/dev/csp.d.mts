@@ -1,7 +1,7 @@
 export declare function readPolicy(): {
   directives: Record<string, string[]>;
   webllmHosts: string[];
-  testHooksOrigin: string;
+  providerHosts: string[];
   designScriptSrcExtra: string[];
 };
 export declare function buildPolicy(options?: {

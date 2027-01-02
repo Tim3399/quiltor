@@ -125,9 +125,15 @@ class SQLiteDocumentRepository:
         error: str,
         database: Path | None,
         engine: str = "server",
+        provider: str = "",
     ) -> str:
         return assistant_history.log_interaction(
-            question, response, error=error, db_path=database, engine=engine
+            question,
+            response,
+            error=error,
+            db_path=database,
+            engine=engine,
+            provider=provider,
         )
 
     def list_assistant_interactions(

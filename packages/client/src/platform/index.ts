@@ -68,4 +68,5 @@ export { decodeStoryWorldV1 } from "./contracts/v1/storyWorld";
 export { createPlatformGateway } from "./createPlatformGateway";
 export { limitWaiting, whileExporting } from "./exportClock";
 export { FileSaveError, saveFailureMessage, saveTextFile } from "./fileSave";
+export type { PlatformGateway } from "./PlatformGateway";
 export { configureQuiltorClient, createQuiltorClient, quiltorClient } from "./QuiltorClient";

@@ -4,6 +4,7 @@ import {
   browserExternalNavigation,
   browserFiles,
   browserPreferences,
+  browserSecrets,
 } from "./browser/browserPlatformGateway";
 import { desktopExternalNavigation } from "./desktop/desktopExternalNavigation";
 import { desktopFileGateway } from "./desktop/desktopFileGateway";
@@ -34,6 +35,7 @@ export function createPlatformGateway(overrides: Partial<PlatformGateway> = {}):
   const selectedFiles = overrides.files ?? hostFiles;
   return {
     preferences: browserPreferences,
+    secrets: browserSecrets,
     clipboard: browserClipboard,
     externalNavigation: desktopExternalNavigation(browserExternalNavigation),
     session: hostSession,

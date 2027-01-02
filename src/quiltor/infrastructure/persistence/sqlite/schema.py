@@ -13,7 +13,7 @@ from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.infrastructure.persistence.sqlite.connection import connection, reading_uri
 from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -270,7 +270,8 @@ CREATE TABLE IF NOT EXISTS assistant_interactions (
   response_json TEXT,
   status TEXT NOT NULL CHECK (status IN ('completed','failed')),
   error TEXT NOT NULL DEFAULT '',
-  engine TEXT NOT NULL DEFAULT 'server'
+  engine TEXT NOT NULL DEFAULT 'server',
+  provider TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS assistant_interactions_created
   ON assistant_interactions(created_at DESC);

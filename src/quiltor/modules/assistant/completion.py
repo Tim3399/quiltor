@@ -101,6 +101,7 @@ from quiltor.modules.assistant.proposal_resolution import (
 )
 from quiltor.modules.assistant.proposals import missing_items, set_deterministic_message
 from quiltor.modules.assistant.references import resolve_reference
+from quiltor.modules.assistant.sampling import EvalSampling, apply_sampling
 from quiltor.modules.assistant.schemas import KINDS, json_schema_format, reply_schema
 from quiltor.modules.assistant.tool_loop import ToolLoopResult, run_tool_loop, tool_instructions
 from quiltor.modules.assistant.world_selection import select_world_state
@@ -128,7 +129,9 @@ class CompletionRuntime(Protocol):
         self, payload: dict[str, Any], prompt_tokens: int
     ) -> dict[str, Any]: ...
 
-    def _plan(self, question: str, context: list[Any]) -> dict[str, Any]: ...
+    def _plan(
+        self, question: str, context: list[Any], sampling: EvalSampling | None = None
+    ) -> dict[str, Any]: ...
 
     def _forced_proposal(
         self, question: str, context_json: str, figures: dict[str, Any]
@@ -149,6 +152,7 @@ class CompletionRuntime(Protocol):
         mode: str = "chat",
         should_stop: Callable[[], bool] | None = None,
         kept: KeptParts | None = None,
+        sampling: EvalSampling | None = None,
     ) -> dict[str, Any]: ...
 
 
@@ -574,6 +578,8 @@ class CompletionRequest:
     world_revision: int = 0
     should_stop: Callable[[], bool] | None = None
     kept: KeptParts | None = None
+    # Evaluation only (T-289): None keeps the product's values.
+    sampling: EvalSampling | None = None
 
     @property
     def extraction(self) -> bool:
@@ -1224,6 +1230,7 @@ def _complete_once(
     if request.extraction:
         _note_part(runtime, context, fitted.world, chosen, call.count, on_estimate)
     payload = _payload(frame, fitted)
+    apply_sampling(payload, request.sampling, max_tokens_ceiling=fitted.max_tokens)
     tool_loop = run_tool_loop(
         payload,
         allowed_proposal_kinds=frame.allowed_kinds,
@@ -1354,6 +1361,7 @@ def _read_in_groups(call: _Call) -> dict[str, Any]:
         chapter_ids=request.chapter_ids,
         mode=request.mode,
         kept=request.kept,
+        sampling=request.sampling,
         **({"should_stop": request.should_stop} if request.should_stop is not None else {}),
     )
 
@@ -1364,7 +1372,7 @@ def _planned(call: _Call, context: list[Any]) -> tuple[dict[str, Any], list[str]
     uses_context = not extraction and not contract["requiredKinds"] and needs_planner(call.question)
     context_classes = _context_classes(context) if uses_context else []
     plan = (
-        call.runtime._plan(call.question, context)
+        call.runtime._plan(call.question, context, call.request.sampling)
         if uses_context
         else {
             "goal": call.question,

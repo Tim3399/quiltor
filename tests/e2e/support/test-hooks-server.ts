@@ -4,9 +4,9 @@ import { freePort, PythonProcesses } from "./python-process";
 
 /**
  * A Quiltor instance of its own with QUILTOR_TEST_HOOKS=1 and QUILTOR_CSP=enforce, serving
- * dist/ (T-61 part 8a, F-61-28). Only there does the client offer the cloud executor's test
- * profile and does connect-src name its origin. The suite's server on :8010 keeps running
- * without test hooks, so every other spec measures the policy that ships.
+ * dist/ (T-61 part 8a, F-61-28). Only there does the client offer an own key for every
+ * provider (T-264). The suite's server on :8010 keeps running without test hooks, so every other
+ * spec measures what ships.
  */
 export interface TestHooksServer {
   url: string;
@@ -16,8 +16,8 @@ export interface TestHooksServer {
 }
 
 /**
- * `testHooks: false` starts the same instance without QUILTOR_TEST_HOOKS, so connect-src is
- * the policy that ships (D-T-61-7-E2E measures the in-browser engine against it).
+ * `testHooks: false` starts the same instance without QUILTOR_TEST_HOOKS, as it ships
+ * (D-T-61-7-E2E measures the in-browser engine against it).
  */
 export async function startTestHooksServer(
   options: { testHooks?: boolean; port?: number; env?: Record<string, string> } = {},

@@ -62,6 +62,8 @@ class AssistantInteraction(TypedDict):
     status: Literal["completed", "failed"]
     error: str
     engine: str
+    # The provider of an own key (T-264), empty for every other engine.
+    provider: str
 
 
 __all__ = [

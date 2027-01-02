@@ -1,16 +1,14 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page, Request, Route } from "@playwright/test";
-import { ROOT } from "./support/python-process";
+import { keepOwnKey, OPENAI_CHAT } from "./support/own-key";
 import { seedManuscriptWorld } from "./support/seed";
 import { startTestHooksServer, type TestHooksServer } from "./support/test-hooks-server";
 import { test as base, createTestWorld, expect } from "./support/world-fixture";
 
 // A job on a browser engine, end to end against dist/ with the cspGuard (T-61 part 6, 8a).
 //
-// The engine is the cloud executor's test profile from T-61 part 8a: offered only when the
-// server reports instance.testHooks, so the spec runs against a Quiltor of its own with
+// The engine is an own key for OpenAI (T-264): every provider is offered when the server
+// reports instance.testHooks, so the spec runs against a Quiltor of its own with
 // QUILTOR_TEST_HOOKS=1 and QUILTOR_CSP=enforce (support/test-hooks-server.ts). The server on
 // :8010 keeps running without them. Playwright answers the provider call through page.route;
 // the relay between browser and server is real.
@@ -57,10 +55,7 @@ test.afterEach(async ({ hooksServer, request }, testInfo) => {
   await testInfo.attach("test-hooks-server", { body: report, contentType: "text/plain" });
 });
 
-const POLICY = JSON.parse(
-  readFileSync(join(ROOT, "src/quiltor/bootstrap/csp-policy.json"), "utf8"),
-) as { testHooksOrigin: string };
-const PROVIDER = `${POLICY.testHooksOrigin}/v1/chat/completions`;
+const PROVIDER = OPENAI_CHAT;
 const CORS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
@@ -120,8 +115,9 @@ async function silentProvider(page: Page): Promise<Route[]> {
 /** Shows this local server to the page as a hosted one without the premium role. */
 async function presentPageAsHosted(page: Page) {
   // Browser engines are offered only on a hosted server (D-205, T-275 Nachtrag 3); this
-  // local server is shown as one, with an account that lacks the premium role, so the test
-  // profile is the engine that is chosen.
+  // local server is shown as one, with an account that lacks the premium role, so the own key
+  // is the engine that is chosen.
+  await keepOwnKey(page);
   await page.route("**/api/capabilities", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
@@ -151,7 +147,7 @@ async function showAssistant(page: Page): Promise<Locator> {
       ? page.getByRole("dialog", { name: "Lokaler Assistent" })
       : page.getByRole("complementary", { name: "Lokaler Assistent" });
   await expect(drawer.getByRole("radio", { name: "Server-KI" })).toBeDisabled();
-  await expect(drawer.getByRole("radio", { name: "Eigener Schlüssel" })).toBeChecked();
+  await drawer.getByRole("radio", { name: "Eigener Schlüssel" }).check();
   await expect(drawer.getByText("Eigener Schlüssel · nur Vorschläge")).toBeVisible();
   return drawer;
 }
@@ -171,8 +167,11 @@ test("The answer of a browser engine appears in the conversation", async ({ page
   );
   const created = page.waitForRequest((request) => isJobsPost(request));
   await send(drawer, "Wo wohnt Ada?");
-  // The executor names "openai", the provider the server accepts for the test profile.
-  expect((await created).postDataJSON().engine).toEqual({ kind: "cloud", provider: "openai" });
+  expect((await created).postDataJSON().engine).toEqual({
+    kind: "cloud",
+    provider: "openai",
+    grammar: false,
+  });
   expect((await call).headers().authorization).toMatch(/^Bearer /);
   await expect(drawer.getByText("Ada wohnt am Hafen.")).toBeVisible();
 });

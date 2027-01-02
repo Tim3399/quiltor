@@ -91,7 +91,15 @@ class FakeAssistant:
 
 class FakeInteractionLogger:
     def record(
-        self, question, response=None, *, error="", owner_sub="", world_id="", engine="server"
+        self,
+        question,
+        response=None,
+        *,
+        error="",
+        owner_sub="",
+        world_id="",
+        engine="server",
+        provider="",
     ):
         return f"interaction-{question}"
 

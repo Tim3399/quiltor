@@ -147,3 +147,29 @@ describe("whose work this page holds (T-427)", () => {
     expect(refresh).toHaveBeenCalledTimes(2);
   });
 });
+
+describe("an own key belongs to the account (T-264-F1)", () => {
+  it("is found by its account alone, in the tab and on the device", async () => {
+    const { secrets } = quiltorClient.platform;
+    const signIn = async (sub: string) => {
+      answering(() => Promise.resolve({ ok: true, sub }));
+      const page = renderHook(() => useShellStatus(server(true)));
+      await waitFor(() => expect(page.result.current.holder).toEqual({ kind: "user", sub }));
+      return page;
+    };
+    const first = await signIn("ada");
+    secrets.set("for-the-tab", "a", { remember: false });
+    secrets.set("for-the-device", "b", { remember: true });
+    first.unmount();
+
+    const second = await signIn("bela");
+    expect([secrets.get("for-the-tab"), secrets.get("for-the-device")]).toEqual([null, null]);
+    second.unmount();
+
+    await signIn("ada");
+    expect([secrets.get("for-the-tab"), secrets.get("for-the-device")]).toEqual(["a", "b"]);
+    secrets.setHolder(null);
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+});

@@ -75,8 +75,10 @@ describe("the drawer's header names the engine that computes (T-275, D-205)", ()
     expect(screen.getByText("Eigener Schlüssel · nur Vorschläge")).toBeInTheDocument();
   });
 
-  it("names the browser engine without the premium role, never the server", async () => {
+  it("names the chosen engine without the premium role, never the server", async () => {
     renderDrawer({ status: ONLINE, multiUser: true, serverAi: false });
+    expect(await screen.findByText("Keine KI verfügbar")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("radio", { name: "Eigener Schlüssel" }));
     expect(await screen.findByText("Eigener Schlüssel · nur Vorschläge")).toBeInTheDocument();
     expect(screen.queryByText("Server-KI · nur Vorschläge")).not.toBeInTheDocument();
   });
@@ -94,6 +96,7 @@ describe("AssistantDrawer without a local model (D-T-61-8a-F2)", () => {
 
   it("keeps the composer usable with the stand-in browser engine", async () => {
     renderDrawer({ multiUser: true, serverAi: false });
+    fireEvent.click(await screen.findByRole("radio", { name: "Eigener Schlüssel" }));
     await screen.findByText("Eigener Schlüssel · nur Vorschläge");
     expect(await screen.findByText("Schlüssel-Panel")).toBeInTheDocument();
     expect(screen.getByPlaceholderText(COMPOSER)).toBeEnabled();

@@ -163,7 +163,12 @@ class HtmlOnlyTests(unittest.TestCase):
         self.assertIn((ENFORCE, "default-src 'none'; sandbox"), sent)
 
 
-PROVIDER_ORIGINS = ("api.openai.com", "openrouter.ai", "api.anthropic.com")
+# Where an author's own key may go (T-264, D-185): these three and nothing else.
+PROVIDER_ORIGINS = [
+    "https://api.openai.com",
+    "https://openrouter.ai",
+    "https://api.anthropic.com",
+]
 
 
 # The hosts WebLLM loads a catalog model from (D-197: the Hugging Face CDN is regional).
@@ -248,15 +253,18 @@ class ConnectSrcTests(unittest.TestCase):
     def test_webllm_hosts_are_the_measured_ones(self):
         self.assertEqual(policy_file()["webllmHosts"], WEBLLM_HOSTS)
 
+    def test_the_provider_origins_are_exactly_the_three(self):
+        self.assertEqual(policy_file()["providerHosts"], PROVIDER_ORIGINS)
+
     def test_connect_src_is_exactly_the_file(self):
         policy = policy_file()
         response = LiveServer(self, {}).get("/")
         self.assertEqual(
             connect_src(str(response.getheader(ENFORCE))),
-            policy["directives"]["connect-src"] + policy["webllmHosts"],
+            policy["directives"]["connect-src"] + WEBLLM_HOSTS + PROVIDER_ORIGINS,
         )
 
-    def test_without_the_browser_ai_no_model_host_is_allowed(self):
+    def test_without_an_own_engine_no_model_host_and_no_provider_is_allowed(self):
         policy = policy_file()
         response = LiveServer(
             self,
@@ -280,7 +288,7 @@ class ConnectSrcTests(unittest.TestCase):
                     policy = str(live.get(path).getheader(ENFORCE)).split("; ")
                     self.assertIn(f"script-src {wanted}", policy)
 
-    def test_test_hooks_and_extra_origins_are_appended(self):
+    def test_extra_origins_are_appended_and_test_hooks_add_none(self):
         policy = policy_file()
         response = LiveServer(
             self,
@@ -294,29 +302,14 @@ class ConnectSrcTests(unittest.TestCase):
             [
                 *policy["directives"]["connect-src"],
                 *policy["webllmHosts"],
-                policy["testHooksOrigin"],
+                *policy["providerHosts"],
                 "https://hf.example",
                 "https://cdn.example:8443",
             ],
         )
 
-    def test_no_provider_origin_even_with_test_hooks(self):
-        # 3.26 lets no browser talk to a provider; T-264 brings the origins back (D-185).
-        for environment in ({}, {"QUILTOR_TEST_HOOKS": "1"}):
-            with self.subTest(environment=environment):
-                response = LiveServer(self, environment).get("/")
-                allowed = connect_src(str(response.getheader(ENFORCE)))
-                for origin in PROVIDER_ORIGINS:
-                    self.assertFalse(
-                        any(origin in entry for entry in allowed), f"{origin} in {allowed}"
-                    )
-
-    def test_test_hooks_other_than_1_add_nothing(self):
-        _, value = content_security_policy("enforce", test_hooks=False) or ("", "")
-        self.assertNotIn(policy_file()["testHooksOrigin"], value)
-
     def test_the_only_wildcard_is_the_hugging_face_cdn_in_connect_src(self):
-        _, value = content_security_policy("enforce", test_hooks=True) or ("", "")
+        _, value = content_security_policy("enforce") or ("", "")
         starred = [
             (item.split(" ")[0], source)
             for item in value.split("; ")

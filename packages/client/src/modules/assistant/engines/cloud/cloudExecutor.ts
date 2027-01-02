@@ -1,82 +1,57 @@
 import type { AssistantProviderGateway, ProviderProfileId } from "../../../../platform";
-import type { ClientEngineExecutor, ClientEngineResult } from "../types";
+import type { ClientEngineExecutor } from "../types";
+import { PROVIDER_KEY_MISSING, PROVIDER_NOT_ANSWERING } from "./cloudErrors";
+import type { CloudStore } from "./cloudStore";
+import { CLOUD_PROFILES } from "./profiles";
 
 /**
- * A provider the cloud executor talks to: an OpenAI-compatible chat completions endpoint,
- * named by its profile id. Where it lives only the transport knows (platform/http/providerCall).
- * T-61 part 8a ships exactly one, the test profile; the real profiles and dialects are T-264.
- */
-export type CloudProfile = {
-  id: ProviderProfileId;
-  key: string;
-  /** The `error.code` of a 400 that means the request does not fit the model's context. */
-  contextErrorCode: string;
-};
-
-type Completion = {
-  choices?: Array<{ message?: { content?: unknown }; finish_reason?: unknown }>;
-  usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };
-  error?: { code?: unknown };
-};
-
-function count(value: unknown): number | undefined {
-  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
-}
-
-/** The error a failed provider answer maps to, the same for every profile. */
-function failure(
-  status: number,
-  body: Completion | null,
-  profile: CloudProfile,
-): ClientEngineResult {
-  if (status >= 500) return { error: { code: "engine_unavailable", status } };
-  if (status === 400 && body?.error?.code === profile.contextErrorCode) {
-    return { error: { code: "context_too_large", status } };
-  }
-  return { error: { code: "provider_error", status } };
-}
-
-/**
- * Sends the server's request body unchanged to the profile and reads the first choice.
+ * Answers the server's model calls through the author's own key (T-264): the request in the
+ * provider's dialect, straight from this browser to the provider.
  * An abort through `signal` rejects: the relay loop sees the abort and answers `cancelled`
  * itself, so nothing is reported to the provider.
  */
 export function createCloudExecutor(
-  profile: CloudProfile,
+  store: Pick<CloudStore, "access" | "getState">,
   transport: AssistantProviderGateway,
 ): ClientEngineExecutor {
+  // Asked again and again, a schema that was refused once would cost a second call every time.
+  const refusedSchemas = new Set<string>();
   return {
-    async execute(payload, signal) {
-      const answer = await transport.callProvider(profile.id, {
-        key: profile.key,
-        body: JSON.stringify(payload),
-        signal,
-      });
+    async execute(payload, signal, limits) {
+      // The provider the job was started with: the author may have picked another one since.
+      const started = limits?.provider;
+      const provider =
+        started && Object.hasOwn(CLOUD_PROFILES, started)
+          ? (started as ProviderProfileId)
+          : store.getState().provider;
+      const { dialect } = CLOUD_PROFILES[provider];
+      const { key, model, ownModel } = store.access(provider);
+      if (!key) return { error: { code: "provider_error", detail: PROVIDER_KEY_MISSING } };
+      const call = (request: Record<string, unknown>) =>
+        transport.callProvider(provider, {
+          key,
+          body: JSON.stringify(dialect.request(request, model, ownModel)),
+          signal,
+        });
+      const { refusedSchema, schemaInText } = dialect;
+      const schema = `${model} ${JSON.stringify(payload.response_format)}`;
+      const inText = schemaInText && refusedSchemas.has(schema);
+      let answer = await call(inText ? schemaInText(payload) : payload);
+      if (
+        !inText &&
+        schemaInText &&
+        payload.response_format &&
+        answer.kind === "answer" &&
+        refusedSchema?.(answer.status, answer.body)
+      ) {
+        refusedSchemas.add(schema);
+        answer = await call(schemaInText(payload));
+      }
       if (answer.kind === "network") {
-        return { error: { code: "engine_unavailable", detail: "network" } };
+        return { error: { code: "engine_unavailable", detail: PROVIDER_NOT_ANSWERING } };
       }
-      const { status } = answer;
-      const body =
-        typeof answer.body === "object" && answer.body !== null
-          ? (answer.body as Completion)
-          : null;
-      if (status < 200 || status >= 300) return failure(status, body, profile);
-      const choice = body?.choices?.[0];
-      const content = choice?.message?.content;
-      if (typeof content !== "string") {
-        return { error: { code: "provider_error", status, detail: "no content" } };
-      }
-      const usage = {
-        promptTokens: count(body?.usage?.prompt_tokens),
-        completionTokens: count(body?.usage?.completion_tokens),
-      };
-      return {
-        content,
-        finishReason: choice?.finish_reason === "length" ? "length" : "stop",
-        ...(usage.promptTokens !== undefined || usage.completionTokens !== undefined
-          ? { usage }
-          : {}),
-      };
+      const { status, body } = answer;
+      return status >= 200 && status < 300 ? dialect.answer(body) : dialect.failure(status, body);
     },
   };
 }
