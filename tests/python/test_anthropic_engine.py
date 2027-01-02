@@ -444,6 +444,8 @@ class StartTests(unittest.TestCase):
         ]
         for variable, changes, prices in cases:
             with self.subTest(variable=variable, changes=changes, prices=prices):
+                if variable == "QUILTOR_ASSISTANT_LIMITS_FILE" and not HAS_SDK:
+                    self.skipTest(NEEDS_SDK)  # the limits are read once the SDK is there
                 log = RecordingLogger()
                 engine = AnthropicInferenceEngine(
                     None, log, environ=settings(self.folder, prices, **changes)
