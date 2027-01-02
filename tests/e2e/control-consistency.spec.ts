@@ -78,6 +78,10 @@ test("priority and timeline controls keep visible states and usable targets", as
     await storedImportant(page, world.id, world.ids.figures.iven, false);
 
     await page.getByRole("button", { name: "Timeline", exact: true }).click();
+    // On a phone the moment's form waits behind one button; wider, the details window is open.
+    if (testInfo.project.name === "compact") {
+      await page.getByRole("button", { name: "Zeitpunkt öffnen" }).click();
+    }
     const addEnd = page.getByRole("button", { name: "Ende hinzufügen" });
     await expect(addEnd).toBeVisible();
     await expect
