@@ -56,7 +56,7 @@ PUBLIC_URL = "https://quiltor.audit.test"
 SESSION_COOKIE = "__Host-quiltor_session"
 # A render session and a server without accounts keep the plain name (T-713).
 PLAIN_COOKIE = "quiltor_session"
-STATE_COOKIE = "quiltor_login_state"
+STATE_COOKIE = "__Host-quiltor_login_state"
 
 
 class FakeClock:

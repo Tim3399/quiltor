@@ -905,7 +905,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if prefixed is None:
             return self._cookie_value(name)
         value = self._cookie_value(prefixed)
-        if value is not None:
+        if value is not None or name != SESSION_COOKIE:
             return value
         # The PDF render's own session keeps the plain name: its page is on the loopback
         # address, not on the public one. No other session counts under it (T-713).
@@ -913,11 +913,13 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return plain if self.application.identity.is_render_session(plain) else None
 
     def _host_cookie_name(self, name: str) -> str | None:
-        """`__Host-` and the name, for the session cookie of a hosted server on HTTPS: the
-        browser then takes it only with Secure, from this very host and for the whole of it,
-        so no neighbouring subdomain can set one (T-713, D-711). None: the name stays."""
+        """`__Host-` and the name, for the session and the login-state cookie of a hosted
+        server on HTTPS: the browser then takes one only with Secure, from this very host and
+        for the whole of it, so no neighbouring subdomain can set one (T-713, D-711).
+        None: the name stays."""
         hosted = self.application.identity.multi_user and self.cookie_secure()
-        return f"__Host-{name}" if name == SESSION_COOKIE and hosted else None
+        prefixable = name in (SESSION_COOKIE, LOGIN_STATE_COOKIE)
+        return f"__Host-{name}" if prefixable and hosted else None
 
     def _cookie_value(self, name: str) -> str | None:
         raw = self.headers.get("Cookie")
@@ -1038,13 +1040,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         # The client names its interface language so the provider's pages -- and
         # the mails of an account registered there -- use it. Only the languages
         # the realm offers pass; anything else is dropped, never forwarded.
-        requested = (parse_qs(urlparse(self.path).query).get("ui_locales") or [""])[0]
+        query = parse_qs(urlparse(self.path).query)
+        requested = (query.get("ui_locales") or [""])[0]
         ui_locale = login_ui_locale(requested)
         try:
             authorize_url, state = self.application.identity.auth.start_login(
                 redirect_uri,
                 ui_locales=ui_locale,
                 client=self.login_client_address(),
+                restarted="restart" in query,
             )
         except (ProviderUnavailable, ProviderAnswerInvalid) as exc:
             self.application.observability.logger.event(
@@ -1071,6 +1075,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         code = (q.get("code") or [""])[0]
         state = (q.get("state") or [""])[0]
         cookie_state = self.get_cookie(LOGIN_STATE_COOKIE)
+        # A login under way while the server was updated has no cookie under the prefixed
+        # name: start it again. Once only, or a browser that keeps no cookie would loop.
+        if (
+            code
+            and state
+            and state.isascii()
+            and not cookie_state
+            and self._host_cookie_name(LOGIN_STATE_COOKIE) is not None
+            and not self.application.identity.auth.login_was_restarted(state)
+        ):
+            return self.send_redirect("/login?restart=1")
         if (
             not code
             or not state

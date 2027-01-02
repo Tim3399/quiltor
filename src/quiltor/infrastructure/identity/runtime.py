@@ -411,6 +411,7 @@ class StdlibIdentityGateway:
         issuer: str | None = None,
         ui_locales: str | None = None,
         client: str = "",
+        restarted: bool = False,
     ) -> tuple[str, str]:
         url, state, checks = self.authorization_request(
             redirect_uri,
@@ -433,8 +434,23 @@ class StdlibIdentityGateway:
             if len(self._pending) >= MAX_PENDING_LOGINS:
                 oldest = min(self._pending, key=lambda key: self._pending[key]["created_at"])
                 self._pending.pop(oldest, None)
-            self._pending[state] = {"client": client, **checks, "created_at": self._clock()}
+            self._pending[state] = {
+                "client": client,
+                "restarted": restarted,
+                **checks,
+                "created_at": self._clock(),
+            }
         return url, state
+
+    def login_was_restarted(self, state: str) -> bool:
+        """Whether this pending login is already a second try; the login stays pending."""
+        with self._lock:
+            purge_pending(self._pending, self._clock(), PENDING_LOGIN_TTL)
+            return any(
+                entry.get("restarted", False)
+                for key, entry in self._pending.items()
+                if hmac.compare_digest(key, state)
+            )
 
     def consume_pending_login(self, state: str) -> dict[str, Any] | None:
         with self._lock:

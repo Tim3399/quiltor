@@ -216,7 +216,9 @@ class _LiveAuthServerTestCase(unittest.TestCase):
         next to the ID token."""
         status, headers, _, set_cookies = self._request("GET", "/login")
         self.assertEqual(status, 302)
-        login_state_cookie = next(c for c in set_cookies if c.startswith("quiltor_login_state="))
+        login_state_cookie = next(
+            c for c in set_cookies if c.startswith("__Host-quiltor_login_state=")
+        )
         _, state_cookie_value = _cookie_name_value(login_state_cookie)
         location = headers["Location"]
         state = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)["state"][0]
@@ -238,7 +240,7 @@ class _LiveAuthServerTestCase(unittest.TestCase):
             status, headers, _, set_cookies = self._request(
                 "GET",
                 f"/auth/callback?code=abc&state={state}",
-                cookies={"quiltor_login_state": state_cookie_value},
+                cookies={"__Host-quiltor_login_state": state_cookie_value},
             )
         return status, headers, set_cookies
 
@@ -276,7 +278,7 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
         self.assertEqual(status, 302)
         self.assertTrue(headers["Location"].startswith("https://kc.example.com/auth?"))
         self.assertIn("code_challenge_method=S256", headers["Location"])
-        self.assertTrue(any(c.startswith("quiltor_login_state=") for c in set_cookies))
+        self.assertTrue(any(c.startswith("__Host-quiltor_login_state=") for c in set_cookies))
 
     def test_login_forwards_a_known_interface_language(self):
         for requested, expected in [("en", "en"), ("de", "de"), ("%20DE%20", "de")]:
@@ -326,12 +328,14 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
         """Sent back to the app, not a JSON dead end -- SignInGate reads
         ?authError off the URL and shows something to read and a retry."""
         status, _, _, set_cookies = self._request("GET", "/login")
-        login_state_cookie = next(c for c in set_cookies if c.startswith("quiltor_login_state="))
+        login_state_cookie = next(
+            c for c in set_cookies if c.startswith("__Host-quiltor_login_state=")
+        )
         _, cookie_value = _cookie_name_value(login_state_cookie)
         status, headers, _, _ = self._request(
             "GET",
             "/auth/callback?code=abc&state=wrong-state",
-            cookies={"quiltor_login_state": cookie_value},
+            cookies={"__Host-quiltor_login_state": cookie_value},
         )
         self.assertEqual(status, 302)
         self.assertEqual(headers["Location"], "/?authError=state")
@@ -431,7 +435,7 @@ class ServerAuthRouteTests(_LiveAuthServerTestCase):
                 status, headers, _, _ = self._request(
                     "GET",
                     f"/auth/callback?code=abc&state={state}",
-                    cookies={"quiltor_login_state": cookie},
+                    cookies={"__Host-quiltor_login_state": cookie},
                 )
                 self.assertEqual(status, 302)
                 self.assertEqual(headers["Location"], "/?authError=state")

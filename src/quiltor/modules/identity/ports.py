@@ -50,7 +50,10 @@ class IdentityGateway(Protocol):
         issuer: str | None = None,
         ui_locales: str | None = None,
         client: str = "",
+        restarted: bool = False,
     ) -> tuple[str, str]: ...
+
+    def login_was_restarted(self, state: str) -> bool: ...
 
     def consume_pending_login(self, state: str) -> dict[str, Any] | None: ...
 

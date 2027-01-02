@@ -53,9 +53,6 @@ async function tabTo(page: Page, target: Locator): Promise<void> {
 /** A question that makes the conversation longer than the window. */
 const LONG_QUESTION = `Wer ist Mara? ${"Erzähle mir alles über sie. ".repeat(130)}`;
 
-const height = async (drawer: Locator) =>
-  (await drawer.locator(".assistant-messages").boundingBox())?.height ?? 0;
-
 const overflow = (page: Page) =>
   page
     .locator(".assistant-drawer")
@@ -93,9 +90,6 @@ async function agreeAskWithdraw(page: Page, drawer: Locator): Promise<void> {
   expect(
     await conversation.evaluate((element) => element.scrollHeight - element.clientHeight),
   ).toBeGreaterThan(0);
-  console.log(
-    `conversation, agreed, ${page.viewportSize()?.width} px wide: ${await height(drawer)}`,
-  );
   // The drawer itself does not scroll: only its conversation does.
   if ((page.viewportSize()?.width ?? 0) >= 720) {
     await expect.poll(() => overflow(page)).toBe(0);
