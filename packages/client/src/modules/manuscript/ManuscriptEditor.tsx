@@ -41,6 +41,7 @@ import {
   setSearchDecorations,
   setVersionDiffDecorations,
 } from "./editorDecorations";
+import { keepInSight } from "./keepInSight";
 import { mapMarks, toggleMark } from "./marks";
 import { mapMentions } from "./mentions";
 import type { EntityMention, TextMark, TextMarkKind, WritingIssue } from "./model";
@@ -868,14 +869,24 @@ export function ManuscriptEditor({
         ? { anchor: given.position, head: given.position }
         : throughChange(main, change, shown, value);
       const selection = EditorSelection.range(start, end);
+      // An undo whose change lies at the caret shows it, wherever the page stands.
+      const show = seen || (atChange && given === null);
       instance.dispatch({
         changes: change,
         // Set during a composition it would break it off (T-161); CodeMirror maps it as well.
         ...(!instance.compositionStarted && { selection }),
         // Not the effect of the same name: CodeMirror clips its place to the text from before.
-        scrollIntoView: seen || (atChange && given === null),
+        scrollIntoView: show,
         annotations: controlledUpdate.of(true),
       });
+      if (show) {
+        const caret = () => instance.state.selection.main.head;
+        keepInSight(
+          instance,
+          () => isReadable(instance, caret()),
+          () => EditorView.scrollIntoView(caret()),
+        );
+      }
     } else {
       instance.dispatch({
         changes: { from: 0, to: instance.state.doc.length, insert: value },

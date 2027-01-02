@@ -130,25 +130,29 @@ test("The caret is in sight after a passage longer than the window is taken back
   await expect(line(page, 60)).toHaveText(`${LINES[60]} Hier.`);
 });
 
-test("The caret is in sight after all replacements of a chapter are taken back", async ({
-  page,
-}) => {
-  await open(page);
-  await caretBehind(page, 60);
-  const apple = await page.evaluate(() => /Mac/i.test(navigator.platform));
-  await page.keyboard.press(apple ? "Meta+Shift+h" : "Control+h");
-  const bar = page.getByRole("search", { name: "Suchen und ersetzen" });
-  await bar.getByRole("textbox", { name: "Suchen", exact: true }).fill("still");
-  await bar
-    .getByRole("textbox", { name: "Ersetzen durch" })
-    .fill("so still, dass man die Möwen weit draußen über der Mole rufen hört, und schwer");
-  await bar.getByRole("button", { name: `Alle im Kapitel ersetzen (${LINES.length})` }).click();
-  await expect(text(page)).toContainText("Möwen");
-  // Closes the bar and gives the text the focus back.
-  await page.keyboard.press("Escape");
-  await expect(text(page)).toBeFocused();
-  await expect.poll(() => caretInSight(page)).toBe(true);
-  await undo(page);
-  await expect(text(page)).not.toContainText("Möwen");
-  await expect.poll(() => caretInSight(page)).toBe(true);
-});
+// The lines above shrink from several rows to one. How far the page then moves on under the caret
+// depends on the line and the width: line 30 went out of sight in the compact window on Linux,
+// line 60 on macOS and Windows.
+for (const at of [30, 60])
+  test(`The caret in line ${at} is in sight after all replacements of a chapter are taken back`, async ({
+    page,
+  }) => {
+    await open(page);
+    await caretBehind(page, at);
+    const apple = await page.evaluate(() => /Mac/i.test(navigator.platform));
+    await page.keyboard.press(apple ? "Meta+Shift+h" : "Control+h");
+    const bar = page.getByRole("search", { name: "Suchen und ersetzen" });
+    await bar.getByRole("textbox", { name: "Suchen", exact: true }).fill("still");
+    await bar
+      .getByRole("textbox", { name: "Ersetzen durch" })
+      .fill("so still, dass man die Möwen weit draußen über der Mole rufen hört, und schwer");
+    await bar.getByRole("button", { name: `Alle im Kapitel ersetzen (${LINES.length})` }).click();
+    await expect(text(page)).toContainText("Möwen");
+    // Closes the bar and gives the text the focus back.
+    await page.keyboard.press("Escape");
+    await expect(text(page)).toBeFocused();
+    await expect.poll(() => caretInSight(page)).toBe(true);
+    await undo(page);
+    await expect(text(page)).not.toContainText("Möwen");
+    await expect.poll(() => caretInSight(page)).toBe(true);
+  });

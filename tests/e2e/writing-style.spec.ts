@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 import { type LanguageToolStub, startLanguageToolStub } from "./support/languagetool-stub";
+import { lineEndKey, lineStartKey } from "./support/line-keys";
 import { seedManuscriptWorld } from "./support/seed";
 import { startTestHooksServer, type TestHooksServer } from "./support/test-hooks-server";
 import { test as base, expect } from "./support/world-fixture";
@@ -356,9 +357,9 @@ test("the keys cross a paragraph's border with the readability bars as without t
   /** Presses `key` at the first border, types a letter to show where the caret is, and undoes it. */
   const typed = async (place: "before" | "after", key: string) => {
     await lines.first().click();
-    await page.keyboard.press("End");
+    await page.keyboard.press(lineEndKey);
     if (place === "after")
-      for (const step of ["ArrowDown", "Home"]) await page.keyboard.press(step);
+      for (const step of ["ArrowDown", lineStartKey]) await page.keyboard.press(step);
     await page.keyboard.press(key);
     await page.keyboard.type("x");
     const text = await lines.allTextContents();
