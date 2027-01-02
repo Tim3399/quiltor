@@ -79,6 +79,10 @@ export const shared = {
   keepHolding: "Keep holding …",
   undoHint: "Can be undone with {shortcut}.",
   keyControl: "Ctrl",
+  partMissingTitle: "“{name}” can't be opened right now",
+  partMissingHelp:
+    "Its files did not arrive: the connection is down, or Quiltor has been updated in the meantime. Your text is still here. If trying again does not help, reload the page.",
+  partMissingReload: "Reload page",
   keyShift: "Shift",
   unsaved: "Unsaved",
   saving: "Saving …",

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo } from "react";
+import { Suspense, useEffect, useMemo } from "react";
 import { ConfirmDialog } from "../../design";
 import { useI18n } from "../../i18n";
 import {
@@ -22,14 +22,15 @@ import type { StoryboardState } from "../../modules/storyboard";
 import type { OutcomeTracking } from "../../platform";
 import type { Workspace, WorkspaceTarget } from "../../shared";
 import { GardenDialog } from "../garden/gardenParts";
+import { missingAssistant, missingDialog } from "./MissingPart";
 import { OverlayWaiting } from "./OverlayWaiting";
 import { preloadable } from "./preloadable";
 import type { Overlay, VersionsRequest } from "./useOverlayController";
 
-const AssistantDrawer = lazy(loadAssistantDrawer);
-const SearchDialog = preloadable(loadSearchDialog);
-const VersionsDialog = preloadable(loadVersionsDialog);
-const WritingGoalsDialog = preloadable(loadWritingGoalsDialog);
+const AssistantDrawer = preloadable(loadAssistantDrawer, missingAssistant);
+const SearchDialog = preloadable(loadSearchDialog, missingDialog("search"));
+const VersionsDialog = preloadable(loadVersionsDialog, missingDialog("versionsAndBackups"));
+const WritingGoalsDialog = preloadable(loadWritingGoalsDialog, missingDialog("writingGoals"));
 
 export type PendingEntityRename = {
   id: string;
@@ -50,8 +51,8 @@ function useOpenAssistantJob(accountSub: string | null | undefined, worldId: str
 }
 
 /**
- * Loads the dialogs ahead once the page is at rest. Not without a connection: a browser may
- * remember a failed file for the life of the page (F-204s17-3).
+ * Loads the dialogs ahead once the page is at rest. Not without a connection, where it can only
+ * fail (F-204s17-3).
  */
 function usePreloadedDialogs() {
   useEffect(() => {

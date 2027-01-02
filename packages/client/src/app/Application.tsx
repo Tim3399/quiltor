@@ -58,6 +58,7 @@ import { AppShell } from "./AppShell";
 import { GardenSlot } from "./garden/GardenSlot";
 import { useGarden } from "./garden/useGarden";
 import { useOutcome } from "./outcome/useOutcome";
+import { SaveBeforeReload } from "./overlays/MissingPart";
 import { OverlayHost, type PendingEntityRename } from "./overlays/OverlayHost";
 import { useOverlayController, versionsOptionsForCommand } from "./overlays/useOverlayController";
 import { type BlockedAction, ShellNotice } from "./shell/ShellNotice";
@@ -1238,46 +1239,48 @@ export function App() {
                 onOpenReference={openNoteReference}
                 onOpenBacklink={openNoteBacklink}
               >
-                <WorkspaceSurface
-                  key={session.world.id}
-                  worldId={session.world.id}
-                  worldTitle={session.world.title}
-                  documentsReady={documentsReady}
-                  workspace={workspace.workspace}
-                  manuscript={manuscript}
-                  figures={figures}
-                  storyboards={storyboards}
-                  orphanedMentions={orphanedMentions}
-                  manuscriptHistory={manuscriptHistory}
-                  figureHistory={figureHistory}
-                  storyboardHistory={storyboardHistory}
-                  referenceCandidates={noteReferenceCandidates}
-                  onFiguresChange={changeFigures}
-                  onElementNoteChange={updateElementNote}
-                  target={workspace.target}
-                  onNavigate={workspace.navigate}
-                  focus={workspace.focus}
-                  onFocus={workspace.setFocus}
-                  onSave={flushAll}
-                  onOpenWritingGoals={() => overlays.open("goals")}
-                  onOpenGarden={() => overlays.open("garden")}
-                  garden={
-                    <GardenSlot
-                      garden={garden}
-                      textReady={documentsReady}
-                      onOpen={() => overlays.open("garden")}
-                    />
-                  }
-                  currentChapterId={currentChapterId}
-                  onCurrentChapterId={setCurrentChapterId}
-                  openChapterTrashToken={openChapterTrashToken}
-                  onChapterTrashOpened={chapterTrashOpened}
-                  replaceRequest={replaceRequest}
-                  onReplaceRequestTaken={replaceRequestTaken}
-                  chapterFilter={chapterFilter}
-                  onChapterFilter={setChapterFilter}
-                  versionsAvailable={versionsAvailable}
-                />
+                <SaveBeforeReload.Provider value={flushAll}>
+                  <WorkspaceSurface
+                    key={session.world.id}
+                    worldId={session.world.id}
+                    worldTitle={session.world.title}
+                    documentsReady={documentsReady}
+                    workspace={workspace.workspace}
+                    manuscript={manuscript}
+                    figures={figures}
+                    storyboards={storyboards}
+                    orphanedMentions={orphanedMentions}
+                    manuscriptHistory={manuscriptHistory}
+                    figureHistory={figureHistory}
+                    storyboardHistory={storyboardHistory}
+                    referenceCandidates={noteReferenceCandidates}
+                    onFiguresChange={changeFigures}
+                    onElementNoteChange={updateElementNote}
+                    target={workspace.target}
+                    onNavigate={workspace.navigate}
+                    focus={workspace.focus}
+                    onFocus={workspace.setFocus}
+                    onSave={flushAll}
+                    onOpenWritingGoals={() => overlays.open("goals")}
+                    onOpenGarden={() => overlays.open("garden")}
+                    garden={
+                      <GardenSlot
+                        garden={garden}
+                        textReady={documentsReady}
+                        onOpen={() => overlays.open("garden")}
+                      />
+                    }
+                    currentChapterId={currentChapterId}
+                    onCurrentChapterId={setCurrentChapterId}
+                    openChapterTrashToken={openChapterTrashToken}
+                    onChapterTrashOpened={chapterTrashOpened}
+                    replaceRequest={replaceRequest}
+                    onReplaceRequestTaken={replaceRequestTaken}
+                    chapterFilter={chapterFilter}
+                    onChapterFilter={setChapterFilter}
+                    versionsAvailable={versionsAvailable}
+                  />
+                </SaveBeforeReload.Provider>
               </NoteReferenceProvider>
             </AppShell>
             {!outcomeInDialog && outcome.announcement}
@@ -1361,48 +1364,50 @@ export function App() {
                 onClose={() => setGettingStartedOpen(false)}
               />
             )}
-            <OverlayHost
-              overlay={overlays.overlay}
-              versions={overlays.versions}
-              onCloseOverlay={overlays.close}
-              assistantOpen={overlays.assistantOpen}
-              assistantEverOpened={overlays.assistantEverOpened}
-              accountSub={conversationSub}
-              onCloseAssistant={overlays.closeAssistant}
-              worldId={session.world.id}
-              manuscript={manuscript}
-              currentChapterId={currentChapterId}
-              figures={figures}
-              storyboards={storyboards}
-              onAssistantFiguresChange={figureHistory.change}
-              onShowFigures={() => workspace.selectWorkspace("figures")}
-              onNavigate={workspace.navigate}
-              onWorkspace={workspace.setWorkspace}
-              onTarget={workspace.setTarget}
-              onCommand={executeCommand}
-              flushAll={flushAll}
-              onDocumentsReplaced={releaseReplacedDocuments}
-              outcome={outcome}
-              syncAvailable={capabilities?.deviceSync === true}
-              versionsAvailable={versionsAvailable}
-              pendingRename={pendingRename}
-              onManuscriptReplace={replaceManuscriptText}
-              onManuscriptUpdate={manuscriptHistory.update}
-              today={today}
-              garden={garden}
-              onChangeGardenMinimum={() => overlays.open("gardenMinimum")}
-              onCloseRename={() => setPendingRename(null)}
-              onShowSetAside={() => {
-                overlays.close();
-                workspace.selectWorkspace("text");
-                setChapterFilter("set-aside");
-              }}
-              onOpenChapterTrash={() => {
-                overlays.close();
-                workspace.selectWorkspace("text");
-                setOpenChapterTrashToken((token) => token + 1);
-              }}
-            />
+            <SaveBeforeReload.Provider value={flushAll}>
+              <OverlayHost
+                overlay={overlays.overlay}
+                versions={overlays.versions}
+                onCloseOverlay={overlays.close}
+                assistantOpen={overlays.assistantOpen}
+                assistantEverOpened={overlays.assistantEverOpened}
+                accountSub={conversationSub}
+                onCloseAssistant={overlays.closeAssistant}
+                worldId={session.world.id}
+                manuscript={manuscript}
+                currentChapterId={currentChapterId}
+                figures={figures}
+                storyboards={storyboards}
+                onAssistantFiguresChange={figureHistory.change}
+                onShowFigures={() => workspace.selectWorkspace("figures")}
+                onNavigate={workspace.navigate}
+                onWorkspace={workspace.setWorkspace}
+                onTarget={workspace.setTarget}
+                onCommand={executeCommand}
+                flushAll={flushAll}
+                onDocumentsReplaced={releaseReplacedDocuments}
+                outcome={outcome}
+                syncAvailable={capabilities?.deviceSync === true}
+                versionsAvailable={versionsAvailable}
+                pendingRename={pendingRename}
+                onManuscriptReplace={replaceManuscriptText}
+                onManuscriptUpdate={manuscriptHistory.update}
+                today={today}
+                garden={garden}
+                onChangeGardenMinimum={() => overlays.open("gardenMinimum")}
+                onCloseRename={() => setPendingRename(null)}
+                onShowSetAside={() => {
+                  overlays.close();
+                  workspace.selectWorkspace("text");
+                  setChapterFilter("set-aside");
+                }}
+                onOpenChapterTrash={() => {
+                  overlays.close();
+                  workspace.selectWorkspace("text");
+                  setOpenChapterTrashToken((token) => token + 1);
+                }}
+              />
+            </SaveBeforeReload.Provider>
           </Suspense>
         )}
       </WorldSessionBoundary>

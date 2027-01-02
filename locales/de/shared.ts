@@ -80,6 +80,10 @@ export const shared = {
   keepHolding: "Weiter halten …",
   undoHint: "Lässt sich mit {shortcut} rückgängig machen.",
   keyControl: "Strg",
+  partMissingTitle: "„{name}“ lässt sich gerade nicht öffnen",
+  partMissingHelp:
+    "Die Dateien dafür sind nicht angekommen: Die Verbindung fehlt, oder Quiltor wurde inzwischen aktualisiert. Dein Text ist weiter da. Hilft ein neuer Versuch nicht, lade die Seite neu.",
+  partMissingReload: "Seite neu laden",
   keyShift: "Umschalt",
   unsaved: "Ungespeichert",
   saving: "Speichert …",

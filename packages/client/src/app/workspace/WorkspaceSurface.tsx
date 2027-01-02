@@ -1,6 +1,5 @@
 import {
   type ComponentProps,
-  lazy,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -26,15 +25,17 @@ import {
   workspaceTargetForReference,
 } from "../../modules/world-references";
 import type { Workspace, WorkspaceTarget } from "../../shared";
+import { missingView } from "../overlays/MissingPart";
+import { preloadable } from "../overlays/preloadable";
 import type { HistoryUpdateOptions } from "./useHistoryState";
 import type { WorkspaceNavigationRequest } from "./useWorkspaceController";
 import { useWorkspaceLayout } from "./useWorkspaceLayout";
 
-const TextWorkspace = lazy(loadTextWorkspace);
-const FigureWorkspace = lazy(loadFigureWorkspace);
-const TimelineWorkspace = lazy(loadTimelineWorkspace);
-const PlacesWorkspace = lazy(loadPlacesWorkspace);
-const StoryboardWorkspace = lazy(loadStoryboardWorkspace);
+const TextWorkspace = preloadable(loadTextWorkspace, missingView("text"));
+const FigureWorkspace = preloadable(loadFigureWorkspace, missingView("figures"));
+const TimelineWorkspace = preloadable(loadTimelineWorkspace, missingView("timeline"));
+const PlacesWorkspace = preloadable(loadPlacesWorkspace, missingView("places"));
+const StoryboardWorkspace = preloadable(loadStoryboardWorkspace, missingView("storyboard"));
 
 type StoredSession = { worldId: string; state: ManuscriptEditorSessionState };
 

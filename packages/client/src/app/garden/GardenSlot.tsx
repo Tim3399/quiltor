@@ -28,7 +28,7 @@ export function GardenSlot({
     let left = false;
     let timer = 0;
     const load = async () => {
-      // Not without a connection: a browser may remember a failed file (F-204s17-3).
+      // Not without a connection, where it can only fail (F-204s17-3).
       const arrived = (navigator.onLine || onThisComputer()) && (await loadGarden());
       if (left) return;
       setLoaded(arrived);

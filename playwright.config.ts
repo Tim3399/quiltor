@@ -104,6 +104,9 @@ const singleViewportSpecs = [
   // The preset writes two stored preferences before the page loads and the theme attribute
   // follows the stored one (T-640): nothing in that path reads the viewport.
   "**/interface-preset.spec.ts",
+  // Files of a part that do not arrive (T-709): what is held back, kept and loaded again does not
+  // depend on the viewport.
+  "**/missing-part.spec.ts",
 ];
 
 export default defineConfig({
