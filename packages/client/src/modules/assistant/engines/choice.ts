@@ -41,13 +41,53 @@ export function availableEngines(offer: EngineOffer): AssistantEngineKind[] {
   return engines;
 }
 
-export function readEngineChoice(preferences: Preferences): AssistantEngineKind | null {
+function readEngineChoice(preferences: Preferences): AssistantEngineKind | null {
   const stored = preferences.get(ENGINE_PREFERENCE_KEY);
   return KINDS.find((kind) => kind === stored) ?? null;
 }
 
-export function writeEngineChoice(preferences: Preferences, kind: AssistantEngineKind): void {
+function writeEngineChoice(preferences: Preferences, kind: AssistantEngineKind): void {
   preferences.set(ENGINE_PREFERENCE_KEY, kind);
+}
+
+/**
+ * The choice this page shows, one for every caller on it, and the one it sends with: another
+ * tab may change the stored one, and a text must not go to an engine this page does not name
+ * (F-264s3-1). It follows the other tab through the `storage` event; a missed event leaves the
+ * shown choice in force.
+ */
+export function createPageChoice(preferences: () => Preferences) {
+  const listeners = new Set<() => void>();
+  let shown: AssistantEngineKind | null = null;
+  const show = (kind: AssistantEngineKind | null) => {
+    shown = kind;
+    for (const listener of listeners) listener();
+  };
+  const follow = (event: StorageEvent) => {
+    // No key: the whole storage was cleared.
+    if (event.key === null || event.key === ENGINE_PREFERENCE_KEY) {
+      show(readEngineChoice(preferences()));
+    }
+  };
+  return {
+    /** Nobody shows a choice while nobody listens: then it is the stored one. */
+    get: () => (listeners.size ? shown : readEngineChoice(preferences())),
+    subscribe(listener: () => void) {
+      if (!listeners.size) {
+        shown = readEngineChoice(preferences());
+        globalThis.addEventListener("storage", follow);
+      }
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+        if (!listeners.size) globalThis.removeEventListener("storage", follow);
+      };
+    },
+    choose(kind: AssistantEngineKind) {
+      writeEngineChoice(preferences(), kind);
+      show(kind);
+    },
+  };
 }
 
 /**
