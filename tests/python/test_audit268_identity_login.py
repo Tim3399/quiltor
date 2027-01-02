@@ -227,7 +227,6 @@ class StateAndPkceTests(HostedHarness):
                 self.assertFalse([c for c in set_cookies if c.startswith(SESSION_COOKIE + "=")])
 
 
-
 class IdTokenVerificationTests(HostedHarness):
     """1.5: a token that is not the provider's, not for us, or not valid now gives no session."""
 
@@ -512,7 +511,6 @@ class CookieAndLogoutTests(HostedHarness):
             for header in (f"{strange}; {ours}", f"{ours}; {strange}"):
                 with self.subTest(header.replace(session, "<id>")):
                     self.assertEqual(self._whoami(header), 200)
-
 
 
 class LoginCapacityTests(HostedHarness):
