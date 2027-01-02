@@ -28,7 +28,11 @@ for (const area of AREAS) {
     for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: 844 });
       await waitForSettledLayout(page);
-      const toolbar = page.getByRole("toolbar").first();
+      // The area's own toolbar: the one that carries the undo button, not the tabs above it.
+      const toolbar = page
+        .getByRole("toolbar")
+        .filter({ has: page.getByRole("button", { name: "Rückgängig", exact: true }) })
+        .first();
       const bar = await toolbar.boundingBox();
       for (const name of ["Rückgängig", "Wiederholen"]) {
         const button = toolbar.getByRole("button", { name, exact: true });

@@ -2323,7 +2323,11 @@ test("a real figure relationship uses the shared edge editor and is preserved", 
     lineStyle: "dotted",
     relationshipKind: "kinship",
   });
-  await expect(inspector).toContainText(`${maraName} → ${lumenName}`);
+  await expect(
+    page.getByRole("complementary", { name: "Figuren-Inspector" }).getByRole("heading", {
+      name: `${maraName} → ${lumenName}`,
+    }),
+  ).toBeVisible();
 
   const reversedSaved = waitForSuccessfulStoryWorldWrite(page, label);
   await inspector.getByRole("button", { name: "Richtung umkehren" }).click();
@@ -2341,7 +2345,11 @@ test("a real figure relationship uses the shared edge editor and is preserved", 
     label,
     directed: true,
   });
-  await expect(inspector).toContainText(`${lumenName} → ${maraName}`);
+  await expect(
+    page.getByRole("complementary", { name: "Figuren-Inspector" }).getByRole("heading", {
+      name: `${lumenName} → ${maraName}`,
+    }),
+  ).toBeVisible();
   await expect(relationship.locator(".react-flow__edge-path")).toHaveAttribute(
     "marker-end",
     /url\(['"]?#/,
