@@ -511,7 +511,8 @@ class LockWidthTests(unittest.TestCase):
         self.assertEqual(answers, [200])
         self.assertTrue(in_time, "the other world waited for the removal")
         self.assertEqual(in_time[0][0], 200)
-        self.assertLess(in_time[0][1], 0.2)
+        # Well before the lock is free, two seconds after the request; a busy machine needs 0.4 s.
+        self.assertLess(in_time[0][1], 1.0)
 
 
 class OpenExampleSweepTests(unittest.TestCase):
