@@ -1,5 +1,5 @@
 import { ConnectionLineType, ConnectionMode, type Edge, type Node } from "@xyflow/react";
-import { Link2, Plus, UserRound } from "lucide-react";
+import { Funnel, Link2, Plus, UserRound } from "lucide-react";
 import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
@@ -9,7 +9,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Button, EmptyState } from "../../../design";
+import { Alert, Button, EmptyState } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import {
@@ -44,6 +44,8 @@ export type FigureCanvasProps = {
   ) => void;
   onClearSelection: () => void;
   edgeInspector?: ReactNode;
+  /** What the type filter leaves out: the board says so and offers to show it (T-664). */
+  filter?: { hiddenTypes: string[]; allHidden: boolean; onShowAll: () => void };
   children?: ReactNode;
 };
 
@@ -138,6 +140,7 @@ export function FigureCanvas({
   onOpenNodeMenu,
   onClearSelection,
   edgeInspector,
+  filter,
   children,
 }: FigureCanvasProps) {
   const { t } = useI18n();
@@ -312,7 +315,37 @@ export function FigureCanvas({
       }}
       flowChildren={edgeInspector}
     >
-      {!nodes.length && (
+      {!nodes.length && filter?.allHidden && (
+        <EmptyState
+          className="figure-empty-state"
+          aria-label={t("typeFilterAllHiddenTitle")}
+          icon={<Funnel className="figure-empty-icon" />}
+          title={t("typeFilterAllHiddenTitle")}
+          actions={
+            <Button appearance="primary" onClick={filter.onShowAll}>
+              {t("typeFilterShowAll")}
+            </Button>
+          }
+        >
+          <p className="figure-empty-copy">{t("typeFilterAllHiddenCopy")}</p>
+        </EmptyState>
+      )}
+      {filter && !filter.allHidden && (
+        <div className="figure-filter-note">
+          <Alert
+            tone="info"
+            role="status"
+            action={
+              <Button size="compact" onClick={filter.onShowAll}>
+                {t("typeFilterShowAll")}
+              </Button>
+            }
+          >
+            {t("typeFilterHidden", { types: filter.hiddenTypes.join(", ") })}
+          </Alert>
+        </div>
+      )}
+      {!nodes.length && !filter?.allHidden && (
         <EmptyState
           className="figure-empty-state"
           aria-label={t("createElementMenu")}

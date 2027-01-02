@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
 import type { FigureNode, FigureState, TimelineMoment } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
+import { NO_HIDDEN_KINDS } from "./figureTypeFilter";
 import { useFigureCanvas } from "./useFigureCanvas";
 
 afterEach(() => vi.restoreAllMocks());
@@ -49,6 +50,7 @@ function setup(
         presence: NO_MOMENTS,
         journeyOverlayOpen: false,
         relationshipsVisible: true,
+        hiddenKinds: NO_HIDDEN_KINDS,
         selectedEdgeId: null,
         onSelectNode,
         onDeselectNode: vi.fn(),

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
 import type { FigureState } from "../model";
 import { FigureCanvas } from "./FigureCanvas";
+import { NO_HIDDEN_KINDS } from "./figureTypeFilter";
 import { type FigureCanvasController, useFigureCanvas } from "./useFigureCanvas";
 import { WorldOverviewPanel } from "./WorldOverviewPanel";
 
@@ -168,6 +169,7 @@ function openBoard() {
       activeMomentId: null,
       journeyOverlayOpen: false,
       relationshipsVisible: true,
+      hiddenKinds: NO_HIDDEN_KINDS,
       selectedEdgeId: edge,
       onSelectNode: setFigure,
       onDeselectNode: () => setFigure(null),

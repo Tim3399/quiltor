@@ -95,6 +95,9 @@ describe("workspace create-action consistency", () => {
         connecting={false}
         snapToGrid={false}
         relationshipsVisible
+        hiddenKinds={new Set()}
+        onKindHiddenChange={vi.fn()}
+        onShowAllKinds={vi.fn()}
         timelineOpen={false}
         journeyOverlayOpen={false}
         canUndo={false}

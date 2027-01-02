@@ -31,7 +31,6 @@ import type { FigureNode, FigureState, MapScale } from "../model";
 import type { PlaceGroundNode } from "./PlaceGround";
 import type { MapBox, PlaceMapFlowNode } from "./PlaceMapNode";
 import { type PlaceCardData, type PlaceFlowNode, placePosition } from "./PlaceNode";
-import { placesFit } from "./placesFit";
 import {
   createGroundNode,
   createPinNodes,
@@ -50,6 +49,7 @@ import {
 } from "./placeDragModel";
 import type { ImageCrop } from "./placeImageCrop";
 import type { ResizeGesture } from "./placeMap";
+import { placesFit } from "./placesFit";
 import { useMapBounds } from "./useMapBounds";
 import { useMapReveal } from "./useMapReveal";
 import { useMeasuredStretches } from "./useMeasuredStretches";

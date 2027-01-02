@@ -176,3 +176,14 @@
     padding: var(--space-20);
   }
 }
+
+/* The note that a type is hidden sits over the top edge of the board, out of the way of the
+   cards and of the minimap in the corner (T-664). */
+.figure-filter-note {
+  position: absolute;
+  z-index: var(--z-float);
+  top: var(--space-12);
+  left: 50%;
+  width: min(480px, calc(100% - var(--space-32)));
+  transform: translateX(-50%);
+}

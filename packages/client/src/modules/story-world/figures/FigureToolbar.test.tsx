@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
 import type { FigureState } from "../model";
 import { FigureToolbar, type FigureToolbarProps } from "./FigureToolbar";
+import { NO_HIDDEN_KINDS } from "./figureTypeFilter";
 
 const state: FigureState = {
   nodes: [
@@ -23,11 +24,14 @@ function renderToolbar(overrides: Partial<FigureToolbarProps> = {}) {
     connecting: false,
     snapToGrid: true,
     relationshipsVisible: true,
+    hiddenKinds: NO_HIDDEN_KINDS,
     timelineOpen: false,
     journeyOverlayOpen: false,
     canUndo: false,
     canRedo: false,
     onAddNode: vi.fn(),
+    onKindHiddenChange: vi.fn(),
+    onShowAllKinds: vi.fn(),
     onConnectingChange: vi.fn(),
     onSnapToGridChange: vi.fn(),
     onAlignAllNodes: vi.fn(),
@@ -152,12 +156,17 @@ describe("FigureToolbar menus", () => {
 });
 
 describe("FigureToolbar at phone width", () => {
-  const stubWidth = (narrow: boolean) =>
+  const stubWidth = (narrow: boolean, filterInMenu = narrow) =>
     vi.stubGlobal(
       "matchMedia",
       (query: string) =>
         ({
-          matches: query === "(max-width: 479px)" ? narrow : false,
+          matches:
+            query === "(max-width: 479px)"
+              ? narrow
+              : query === "(max-width: 559px)"
+                ? filterInMenu
+                : false,
           media: query,
           addEventListener: () => {},
           removeEventListener: () => {},
@@ -174,6 +183,19 @@ describe("FigureToolbar at phone width", () => {
     expect(screen.getByRole("button", { name: "Zeit" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Beziehungen" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Wege" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Anzeigen" })).toBeInTheDocument();
+  });
+
+  it("keeps the type filter in the row down to 560px and then in Verwalten", async () => {
+    stubWidth(false, true);
+    const props = renderToolbar();
+    expect(screen.queryByRole("button", { name: "Anzeigen" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Verwalten" }));
+    const menu = await screen.findByRole("menu", { name: "Verwalten" });
+    fireEvent.click(within(menu).getByRole("menuitem", { name: "Anzeigen" }));
+    const submenu = await screen.findByRole("menu", { name: "Anzeigen" });
+    fireEvent.click(within(submenu).getByRole("menuitemcheckbox", { name: "Ort" }));
+    expect(props.onKindHiddenChange).toHaveBeenCalledWith("ort", true);
   });
 
   it("moves only the paths toggle into Verwalten and keeps the others in the row", async () => {
