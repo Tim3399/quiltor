@@ -886,6 +886,25 @@ function homeOnOwnPart(
   return longest && { stretch: longest, offset: (longest.start + longest.end) / 2 };
 }
 
+/** The middle of the longest straight piece that is the edge's own: there its line is easiest read. */
+function longestOwnPiece(
+  geometry: PathGeometry,
+  stretches: readonly OwnStretch[],
+): { stretch: OwnStretch; offset: number } | undefined {
+  let best: { stretch: OwnStretch; offset: number } | undefined;
+  let longest = 0;
+  for (const piece of straightPieces(geometry)) {
+    for (const stretch of stretches) {
+      const from = Math.max(piece.start, stretch.start);
+      const to = Math.min(piece.end, stretch.end);
+      if (to - from <= longest) continue;
+      longest = to - from;
+      best = { stretch, offset: (from + to) / 2 };
+    }
+  }
+  return best;
+}
+
 /**
  * Places labels exclusively on their own rendered edge. If a dense graph has
  * no collision-free path point, the least-overlapping on-edge point wins and
@@ -907,8 +926,16 @@ export function placeGraphEdgeLabels(
   const normalizedObstacles = obstacles.map(normalizedRect).sort(compareRects);
   const placements = new Map<string, GraphEdgeLabelPlacement>();
   const placedBounds: GraphRect[] = (options.reserved ?? []).map(normalizedRect);
-  const sorted = [...requests].sort((first, second) => first.id.localeCompare(second.id));
-  const requestShapes = sorted.map((request) => requestShape(request, options.metrics));
+  const inOrder = [...requests]
+    .sort((first, second) => first.id.localeCompare(second.id))
+    .map((request) => ({ request, shape: requestShape(request, options.metrics) }));
+  // A short edge has few places for its label, so on a board drawn as planned it comes first.
+  if (options.avoidLines) {
+    const length = (shape: GraphEdgeRouteShape | null) => shape?.geometry.length ?? 0;
+    inOrder.sort((first, second) => length(first.shape) - length(second.shape));
+  }
+  const sorted = inOrder.map(({ request }) => request);
+  const requestShapes = inOrder.map(({ shape }) => shape);
   const otherRoutes = options.otherRoutes ?? [];
   const shapes = [...requestShapes.flatMap((shape) => (shape ? [shape] : [])), ...otherRoutes];
   const index = new RouteIndex(shapes);
@@ -936,7 +963,10 @@ export function placeGraphEdgeLabels(
     if (options.metrics) options.metrics.routePairs += near.length;
     const cards = normalizedObstacles.filter((card) => touches(card, shape.bounds));
     const { stretches, shared } = ownStretches(geometry, near, cards);
-    const aim = shared ? homeOnOwnPart(geometry, stretches, size) : undefined;
+    const aim = shared
+      ? ((options.avoidLines ? longestOwnPiece(geometry, stretches) : undefined) ??
+        homeOnOwnPart(geometry, stretches, size))
+      : undefined;
     const home = aim?.stretch;
     const idealRatio = aim ? aim.offset / geometry.length : nearestPathRatio(geometry, idealCenter);
     const ideal = home ? pathPointAt(geometry, idealRatio) : idealCenter;

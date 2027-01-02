@@ -58,6 +58,10 @@ function arranged(figures: FigureState, { places, plan }: Arrangement) {
   return { after, overlaps: overlaps(cards, edges, plan) };
 }
 
+/** The labels whose area for clicks another label or a card cuts into. */
+const crowded = (plan: BoardPlan) =>
+  [...plan.labels].filter(([, label]) => label.collides).map(([id]) => id);
+
 describe("the plan of the figure board (T-663)", () => {
   it("hands over cards at their full size, guests and larger drawings beside it", () => {
     const figures: FigureNode[] = [
@@ -79,14 +83,23 @@ describe("the plan of the figure board (T-663)", () => {
   });
 
   describe("on the example world", () => {
-    it("leaves nothing covered, before arranging and after", async () => {
+    it("leaves nothing covered once it is arranged, and next to nothing before", async () => {
       const figures = await world("base");
       const { cards, edges } = board(figures);
       expect(edges).toHaveLength(14);
       const plan = planBoard(cards, figureBoardLines(edges));
-      expect(overlaps(cards, edges, plan)).toEqual(NO_OVERLAPS);
+      // As the author left the cards, one label is a unit wider than the gap between two lines.
+      expect(overlaps(cards, edges, plan)).toEqual({ ...NO_OVERLAPS, labelLine: 1 });
+      expect(crowded(plan)).toEqual([]);
       const arrangement = arrangeCards(figureArrangeRequest(figures, NO_HIDDEN_KINDS));
       expect(arranged(figures, arrangement).overlaps).toEqual(NO_OVERLAPS);
+      expect(crowded(arrangement.plan)).toEqual([]);
+      // Two lines leave Tilo together; the label of this one is in the middle of the long level
+      // piece it has for itself, and not in the corner before its card.
+      const runs = figures.edges.find((edge) => edge.label === "betreibt");
+      const at = arrangement.plan.labels.get(runs?.id ?? "")?.at;
+      expect(at?.y).toBe(744);
+      expect(Math.abs((at?.x ?? 0) - 1012)).toBeLessThan(24);
     });
   });
 

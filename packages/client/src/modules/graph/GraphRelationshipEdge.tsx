@@ -18,7 +18,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Button } from "../../design";
-import { type BoardPlan, LABEL_TARGET_SIZE, labelTarget } from "./boardPlan";
+import { type BoardPlan, LABEL_CLEARANCE, LABEL_TARGET_SIZE, labelTarget } from "./boardPlan";
 import { GRAPH_CONNECTION_HANDLES } from "./connectionModel";
 import {
   type GraphEdgeLabelMetrics,
@@ -383,7 +383,7 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
   const placements = placeGraphEdgeLabels(requests, obstacles, {
     reserved,
     otherRoutes,
-    ...(options.plan ? { avoidLines: true } : {}),
+    ...(options.plan ? { avoidLines: true, clearance: LABEL_CLEARANCE } : {}),
     ...(options.metrics ? { metrics: options.metrics } : {}),
   });
   return settle(

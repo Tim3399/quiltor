@@ -25,6 +25,12 @@ import {
 /** The area that takes a label's clicks: 44 screen pixels are 44 canvas units at zoom 1. */
 export const LABEL_TARGET_SIZE = 44;
 
+/**
+ * Room round that area. Lanes run 24 units from the cards of an arranged board, so with more the
+ * long straight piece next to a card would have no place, and the label would go to a corner.
+ */
+export const LABEL_CLEARANCE = 2;
+
 /** A card of the board; a line goes round its full size. */
 export type BoardCard = CourseCard & {
   /** The size it is drawn in where that is not its full one; a label keeps off both. */
@@ -145,6 +151,7 @@ export function planBoard(
     reserved,
     otherRoutes,
     avoidLines: true,
+    clearance: LABEL_CLEARANCE,
   });
   for (const { id, size, pathData } of requests) {
     const placement = placements.get(id);
