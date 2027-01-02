@@ -121,6 +121,16 @@ class TimelineCheckTests(ReplyTestCase):
             [{"moment": "Dated earlier, placed later", "previous": "Dated later, placed earlier"}],
         )
 
+    def test_the_server_says_what_the_german_interface_says(self):
+        locale = (REPO / "locales/de/assistant.ts").read_text(encoding="utf-8")
+        result = self.check(time_check_world("de"))
+        self.assertEqual({item["key"] for item in result["messageItems"]}, TIME_KEYS)
+        for item in result["messageItems"]:
+            with self.subTest(key=item["key"]):
+                found = re.search(rf'{item["key"]}:\s*"([^"]+)"', locale)
+                assert found is not None
+                self.assertIn(found[1].format(**item["params"]), result["message"])
+
     def test_the_base_world_has_no_finding(self):
         for lang in ("de", "en"):
             with self.subTest(lang=lang):

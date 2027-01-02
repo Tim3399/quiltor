@@ -213,7 +213,7 @@ export const assistant = {
   issuePresenceAfterDeath:
     "{name}'s presence still shows a place at the moment “{moment}”, but the death is already at the moment “{death}”",
   issueMomentDateOrder:
-    "Moment “{moment}” comes after “{previous}” in the timeline but has an earlier date",
+    "Moment “{moment}” comes after “{previous}” in the timeline but has an earlier date in the character board",
   kindCreateElement: "new element",
   kindUpdateElement: "update element",
   kindCreateTimelineMoment: "new moment",

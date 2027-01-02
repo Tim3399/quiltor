@@ -268,7 +268,10 @@ class MomentDateOrderTest(unittest.TestCase):
         )
         self.assertEqual(
             result["issues"],
-            ["Zeitpunkt „Flucht“ steht in der Timeline nach „Fest“, trägt aber ein früheres Datum"],
+            [
+                "Zeitpunkt „Flucht“ steht in der Timeline nach „Fest“, trägt im Figurenboard aber "
+                "ein früheres Datum"
+            ],
         )
 
     def test_rising_and_equal_dates_are_fine(self):
