@@ -59,6 +59,9 @@ export type FigureToolbarProps = {
    "Verwalten" as a checked item; "Beziehungen", "Zeit" and "Verbinden" keep their place (T-258,
    T-328, D-262). 479px takes in every phone width up to 478px (one control more than before needs the room). */
 const NARROW_TOOLBAR_QUERY = "(max-width: 479px)";
+/* With undo and redo in the row down to 320px, the relationships toggle too waits in "Verwalten"
+   on the smallest phones (T-258, D-881): the row must not push the menu itself out of view. */
+const TINY_TOOLBAR_QUERY = "(max-width: 399px)";
 
 export function FigureToolbar({
   state,
@@ -86,6 +89,7 @@ export function FigureToolbar({
   const [exportError, setExportError] = useState("");
   const input = useRef<HTMLInputElement>(null);
   const narrow = useMediaMatch(NARROW_TOOLBAR_QUERY);
+  const tiny = useMediaMatch(TINY_TOOLBAR_QUERY);
   const viewItems = (
     <>
       <MenuItem
@@ -101,6 +105,15 @@ export function FigureToolbar({
         onSelect={onAlignAllNodes}
       />
       {/* Below the phone width the row has no room for the paths toggle (T-258). */}
+      {tiny && (
+        <MenuItem
+          icon={<Link2 />}
+          checked={relationshipsVisible}
+          disabled={!state.edges.length}
+          label={t("relationshipsToggle")}
+          onSelect={() => onRelationshipsVisibleChange(!relationshipsVisible)}
+        />
+      )}
       {narrow && (
         <MenuItem
           icon={<MapPin />}
@@ -185,16 +198,18 @@ export function FigureToolbar({
                   onClick={() => onTimelineOpenChange(!timelineOpen)}
                 />
               </WorkspaceToolbarGroup>
-              <WorkspaceToolbarGroup label={t("relationshipsToggle")}>
-                <ToolbarButton
-                  label={t("relationshipsToggle")}
-                  collapseAt="medium"
-                  icon={<Link2 />}
-                  disabled={!state.edges.length}
-                  aria-pressed={relationshipsVisible}
-                  onClick={() => onRelationshipsVisibleChange(!relationshipsVisible)}
-                />
-              </WorkspaceToolbarGroup>
+              {!tiny && (
+                <WorkspaceToolbarGroup label={t("relationshipsToggle")}>
+                  <ToolbarButton
+                    label={t("relationshipsToggle")}
+                    collapseAt="medium"
+                    icon={<Link2 />}
+                    disabled={!state.edges.length}
+                    aria-pressed={relationshipsVisible}
+                    onClick={() => onRelationshipsVisibleChange(!relationshipsVisible)}
+                  />
+                </WorkspaceToolbarGroup>
+              )}
               {!narrow && (
                 <WorkspaceToolbarGroup label={t("pathsToggle")}>
                   <ToolbarButton

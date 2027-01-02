@@ -42,7 +42,7 @@ for (const width of [1440, 390]) {
       await card.click();
       const panel = page.getByRole("complementary", { name: "Figuren-Inspector" });
       await expect(panel).toBeVisible();
-      for (const tab of ["Karte", "Profil", "Beziehungen"]) {
+      for (const tab of ["Karte", "Steckbrief", "Beziehungen"]) {
         await panel.getByRole("tab", { name: tab }).click();
         await expectDeleteLast(panel, /^Figur löschen$/);
       }
