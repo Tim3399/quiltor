@@ -40,6 +40,7 @@ from quiltor.application.backups.errors import BackupSignOutFailed
 from quiltor.application.synchronization.types import SavedSync
 from quiltor.delivery.http import routes as api_routes
 from quiltor.infrastructure.backup import adapters as backup_adapters
+from quiltor.infrastructure.backup import periodic as periodic_module
 from quiltor.infrastructure.backup import snapshots
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
@@ -880,6 +881,25 @@ class _PrivacyServer(_LiveServer):
         ):
             self.request("PUT", self.manuscript_path(), self.envelope())
 
+    def scenario_periodic_versions(self):
+        # An automatic version that fails before its save, and one that meets a synchronization
+        # state it cannot read: the lines carry the error's type and the state's file name only.
+        worker = self.application.periodic_versions
+        assert worker is not None
+        text, path = CANARIES["exception"], CANARIES["file_path"]
+        broken = worker.sync_states.root / "broken.json"
+        broken.parent.mkdir(parents=True, exist_ok=True)
+        broken.write_text(text, encoding="utf-8")
+        self.addCleanup(broken.unlink, missing_ok=True)
+        with patch.object(periodic_module, "due", return_value=True):
+            with patch.object(
+                periodic_module, "stage", side_effect=OSError(errno.EACCES, text, path)
+            ):
+                self.request("PUT", self.manuscript_path(), self.envelope())
+            self.request("PUT", self.manuscript_path(), self.envelope())
+            self.assertTrue(worker.wait_idle())
+        broken.unlink()
+
     def scenario_assistant_result_discarded(self):
         # An orderly end puts the running job back, so the result the model then returns is
         # dropped (T-453): the line names the job's id and nothing of the job's content.
@@ -969,6 +989,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_pdf",
         "scenario_damaged_copy",
         "scenario_backup_rotation",
+        "scenario_periodic_versions",
         "scenario_start_lock",
         "scenario_staging_sweep",
         "scenario_map_images",
@@ -1130,6 +1151,14 @@ class ServerLogPrivacyTests(_PrivacyServer):
         for line in lines:
             self.assertEqual(line["level"], "warning")
             self.assertLessEqual(set(line) - {"event", "level", "timestamp"}, {"request_id"})
+        self.assert_clean()
+
+    def test_a_failed_automatic_version_logs_the_type_and_a_file_name_only(self):
+        self.scenario_periodic_versions()
+        lines = {line["event"]: line for line in self.parsed()}
+        self.assertEqual(lines["history.periodic_failed"]["error_type"], "PermissionError")
+        self.assertEqual(lines["history.periodic_failed"]["world_id"], self.world_id)
+        self.assertEqual(lines["history.sync_state_unreadable"]["file"], "broken.json")
         self.assert_clean()
 
     def test_a_failed_backup_request_drops_a_field_it_does_not_list(self):
