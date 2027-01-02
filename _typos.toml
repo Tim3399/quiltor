@@ -81,6 +81,8 @@ extend-ignore-re = [
   "\\(\\?:Der\\|[^)]*\\)",
   # The plural forms the count test looks for (i18n/plurals.test.ts).
   "\\|Tage\\|",
+  # The server's own sentence on a stay after a death (domain/story_world/integrity.py).
+  "ist laut Anwesenheit am Zeitpunkt",
   # A German word with its soft hyphens written out (the book's hyphenation tests, T-336).
   '"[^"\n]*\\u00ad[^"\n]*"',
 

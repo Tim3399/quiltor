@@ -28,7 +28,7 @@ function letterBox(texts: Text[], at: number): DOMRect | undefined {
   return Array.from(letter.getClientRects()).at(-1);
 }
 
-export function onOneLine(texts: Text[], first: number, second: number) {
+function onOneLine(texts: Text[], first: number, second: number) {
   const a = letterBox(texts, first);
   const b = letterBox(texts, second);
   return Boolean(a && b && Math.abs(a.top - b.top) < a.height / 2 && a.left <= b.left);

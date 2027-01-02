@@ -41,7 +41,7 @@ export type AssistantProposalApplyResult = {
 };
 
 /** The first `limit` characters. A cut by code units could halve one, and that text cannot be saved. */
-export function cut(value: unknown, limit: number): string {
+function cut(value: unknown, limit: number): string {
   return Array.from(String(value)).slice(0, limit).join("");
 }
 

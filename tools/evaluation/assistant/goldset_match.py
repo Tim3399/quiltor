@@ -101,8 +101,8 @@ SHORT_PREFIXES = frozenset({"er", "ge"})
 # Words that hold a key by chance although the rest is long enough, alone or as the last member
 # of a longer word ("Handtasche", "preflight"); "iessen" stands for "fließen", "schließen" and
 # their kin. A word the length rule refuses alone does not belong here unless it forms such longer
-# words: "plight" would refuse "lamplight". Found by running the gold keys over the vocabulary of the test world, the locales
-# and an English word list.
+# words: "plight" would refuse "lamplight". Found by running the gold keys over the vocabulary of
+# the test world, the locales and an English word list.
 CHANCE_WORDS_DE = (
     "vergessen messen iessen interessen adressen pressen fressen prozessen exzessen besessen "
     "gesessen indessen stattdessen währenddessen unterdessen infolgedessen essenzen "
