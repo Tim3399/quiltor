@@ -76,14 +76,11 @@ async function requestDeletion(page: Page, placeId: string) {
   await page
     .locator(`.react-flow__node[data-id="${placeId}"] .story-node`)
     .click({ position: { x: 12, y: 12 } });
-  if ((page.viewportSize()?.width ?? 0) <= 820) {
-    const inspector = page.getByRole("dialog", { name: "Orte-Inspector" });
-    await inspector.getByRole("button", { name: "Ort löschen", exact: true }).click();
-    await expect(inspector).toHaveCount(0);
-    return;
-  }
-  await page.getByRole("button", { name: "Ortsaktionen" }).click();
-  await page.getByRole("menuitem", { name: "Ort löschen" }).click();
+  // Deleting has one place on every width: the end of the panel (T-258).
+  await page
+    .getByRole("complementary", { name: "Orte-Inspector" })
+    .getByRole("button", { name: "Ort löschen", exact: true })
+    .click();
 }
 
 test("an occupied map cannot be deleted and remains intact after reload", async ({
@@ -95,12 +92,14 @@ test("an occupied map cannot be deleted and remains intact after reload", async 
   const seeded = await seedPlaces(page, world.id);
   await openPlaces(page, world.id);
 
-  await requestDeletion(page, occupiedMap.id);
-
-  await expect(page.getByRole("alertdialog", { name: "Ort löschen" })).toHaveCount(0);
-  const warning = page.locator('.story-world-toast[role="status"]');
-  await expect(warning).toContainText("„Weltkarte“ kann noch nicht gelöscht werden.");
-  await expect(warning).toContainText("Darin befindet sich 1 weiterer Ort.");
+  await page
+    .locator(`.react-flow__node[data-id="${occupiedMap.id}"] .story-node`)
+    .click({ position: { x: 12, y: 12 } });
+  const blocked = page
+    .getByRole("complementary", { name: "Orte-Inspector" })
+    .getByRole("button", { name: "Ort löschen", exact: true });
+  await expect(blocked).toBeDisabled();
+  await expect(blocked).toHaveAccessibleDescription(/Darin befindet sich 1 weiterer Ort\./);
   if (testInfo.project.name === "regular" || testInfo.project.name === "compact") {
     const theme = testInfo.project.name === "regular" ? "dark" : "light";
     await page.screenshot({

@@ -402,7 +402,7 @@ test("figures use Quiltor controls for every visible dropdown", async ({ page },
     .filter({ hasText: "Ada mit einem absichtlich langen Namen" })
     .click();
 
-  const inspector = page.locator(".figure-inspector.has-selection");
+  const inspector = page.locator(".figure-inspector");
   await expect(inspector).toBeVisible();
   const relationshipTab = inspector.getByRole("tab", { name: "Beziehungen" });
   const relationshipTabGeometry = await relationshipTab.evaluate((tab) => ({

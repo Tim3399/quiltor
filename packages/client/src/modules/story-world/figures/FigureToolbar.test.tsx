@@ -108,18 +108,30 @@ describe("FigureToolbar menus", () => {
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
-  it("routes every view action through the shared dropdown contract", async () => {
+  it("has no view menu: relationships and paths are pressed toggles in the row (T-258)", () => {
     const props = renderToolbar();
-    const trigger = screen.getByRole("button", { name: "Ansicht" });
-    fireEvent.click(trigger);
-    const menu = screen.getByRole("menu", { name: "Ansicht" });
+    expect(screen.queryByRole("button", { name: "Ansicht" })).not.toBeInTheDocument();
+    const relationships = screen.getByRole("button", { name: "Beziehungen" });
+    expect(relationships).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(relationships);
+    expect(props.onRelationshipsVisibleChange).toHaveBeenCalledWith(false);
+    const paths = screen.getByRole("button", { name: "Wege" });
+    expect(paths).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(paths);
+    expect(props.onJourneyOverlayOpenChange).toHaveBeenCalledWith(true);
+  });
 
+  it("keeps grid and arrange in Verwalten as checked items and structured entries", async () => {
+    const props = renderToolbar();
+    const trigger = screen.getByRole("button", { name: "Verwalten" });
+    fireEvent.click(trigger);
+    const menu = screen.getByRole("menu", { name: "Verwalten" });
     expectStructuredItems(menu);
     expect(within(menu).getByRole("menuitem", { name: "Anordnen" })).toBeEnabled();
-    expect(within(menu).getByRole("menuitem", { name: "Beziehungen ausblenden" })).toBeEnabled();
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Wege einblenden" }));
-
-    expect(props.onJourneyOverlayOpenChange).toHaveBeenCalledWith(true);
+    const grid = within(menu).getByRole("menuitemcheckbox", { name: "Raster" });
+    expect(grid).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(grid);
+    expect(props.onSnapToGridChange).toHaveBeenCalledWith(false);
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
@@ -145,7 +157,7 @@ describe("FigureToolbar at phone width", () => {
       "matchMedia",
       (query: string) =>
         ({
-          matches: query === "(max-width: 429px)" ? narrow : false,
+          matches: query === "(max-width: 479px)" ? narrow : false,
           media: query,
           addEventListener: () => {},
           removeEventListener: () => {},
@@ -156,25 +168,27 @@ describe("FigureToolbar at phone width", () => {
     vi.unstubAllGlobals();
   });
 
-  it("keeps the view menu in the toolbar at desk width", () => {
+  it("keeps relationships and paths in the row at desk width", () => {
     stubWidth(false);
     renderToolbar();
     expect(screen.getByRole("button", { name: "Zeit" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Ansicht" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Beziehungen" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Wege" })).toBeInTheDocument();
   });
 
-  it("adds the view controls to Verwalten as a section and keeps the time toggle", async () => {
+  it("moves only the paths toggle into Verwalten and keeps the others in the row", async () => {
     stubWidth(true);
     const props = renderToolbar();
     expect(screen.getByRole("button", { name: "Zeit" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Ansicht" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Beziehungen" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Wege" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Verwalten" }));
     const menu = await screen.findByRole("menu", { name: "Verwalten" });
     // Its own entries stay, the view controls follow directly -- no submenu to open first.
     expect(within(menu).getByRole("menuitem", { name: "JSON" })).toBeInTheDocument();
     expect(within(menu).queryByRole("menuitem", { name: "Ansicht" })).not.toBeInTheDocument();
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Raster ausblenden" }));
-    expect(props.onSnapToGridChange).toHaveBeenCalledWith(false);
+    fireEvent.click(within(menu).getByRole("menuitemcheckbox", { name: "Wege" }));
+    expect(props.onJourneyOverlayOpenChange).toHaveBeenCalledWith(true);
   });
 });

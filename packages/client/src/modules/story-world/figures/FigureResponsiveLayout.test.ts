@@ -25,7 +25,6 @@ describe("figure workspace responsive layout contracts", () => {
     const canvas = stylesheet("FigureCanvas.css");
     const viewportChrome = stylesheet("../../graph/GraphViewportChrome.css");
     const timeline = stylesheet("TimelineStrip.css");
-    const inspector = stylesheet("FigureInspector.css");
 
     expect(viewportChrome).toMatch(
       /\.graph-viewport-surface \.react-flow__panel\.react-flow__minimap\s*\{[^}]*top:\s*auto;[^}]*right:\s*var\(--graph-viewport-inset\);[^}]*bottom:\s*var\(--graph-viewport-inset\);[^}]*left:\s*auto;[^}]*margin:\s*0;/s,
@@ -52,8 +51,5 @@ describe("figure workspace responsive layout contracts", () => {
     expect(timeline).not.toMatch(/\.timeline-strip\s*\{[^}]*position:\s*absolute/);
     expect(timeline).not.toMatch(/\.timeline-strip\s*\{[^}]*max-height/);
     expect(timeline).toMatch(/\.timeline-strip\s*\{[^}]*overflow-y:\s*auto;/);
-    expect(inspector).toMatch(
-      /@media \(max-width: 640px\)[\s\S]*?\.figure-inspector\s*\{[^}]*top:\s*auto;[^}]*left:\s*0;[^}]*width:\s*100%;[^}]*height:\s*min\(58%, 440px\);/,
-    );
   });
 });

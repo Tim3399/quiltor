@@ -20,7 +20,6 @@ function Form({ timeline, part }: { timeline: TimelineMoment[]; part: string }) 
   return (
     <section data-scene-part={part}>
       <MomentEditor
-        state={{ nodes: [], edges: [], timeline }}
         timeline={timeline}
         system={DEFAULT_TIME_SYSTEM}
         moment={moment}
@@ -28,16 +27,8 @@ function Form({ timeline, part }: { timeline: TimelineMoment[]; part: string }) 
         relativeAmount={1}
         relativeDirection="after"
         relativeBaseId={timeline[1]?.id ?? ""}
-        chapterReferences={[]}
-        rangeConflict={null}
         locale={locale}
         t={t}
-        onSelectPrevious={nothing}
-        onSelectNext={nothing}
-        onMoveEarlier={nothing}
-        onMoveLater={nothing}
-        onDuplicate={nothing}
-        onDelete={nothing}
         onPatch={nothing}
         onStartChange={nothing}
         onEndChange={nothing}

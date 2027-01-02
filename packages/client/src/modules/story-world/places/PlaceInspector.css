@@ -1,5 +1,7 @@
 .places-place-fields {
-  flex: none;
+  display: grid;
+  gap: var(--spacing-regular-base);
+  padding-bottom: var(--spacing-regular-wide);
   border-bottom: 1px solid var(--line);
 }
 
@@ -13,10 +15,6 @@
   width: 100%;
   justify-content: flex-start;
   text-align: start;
-}
-
-.places-inspector-delete {
-  margin-top: var(--space-28);
 }
 
 .places-inspector-body {

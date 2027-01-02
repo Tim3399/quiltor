@@ -193,7 +193,7 @@ test.describe("The dock on the other boards of a phone lying on its side", () =>
         // side it begins closed (T-449); where it is open, put it away to look at the dock.
         const sheet = page.getByRole("complementary", { name: "Elementbibliothek" });
         if (await sheet.isVisible()) {
-          await page.getByRole("button", { name: "Elementbibliothek ein-/ausblenden" }).tap();
+          await page.getByRole("button", { name: "Elementbibliothek" }).tap();
         }
         await expect(sheet).toHaveCount(0);
       }

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider, useI18n } from "../../i18n";
 import { PlaceToolbar } from "./places/PlaceToolbar";
-import { MomentHeader } from "./timeline/MomentHeader";
+import { MomentPanelMenu } from "./timeline/MomentHeader";
 
 afterEach(() => {
   cleanup();
@@ -25,26 +25,19 @@ async function openMenu(triggerName: string, key: "ArrowDown" | "ArrowUp" = "Arr
 function TimelineMenuFixture() {
   const { t } = useI18n();
   return (
-    <MomentHeader
-      moment={{ id: "m1", title: "Ankunft" }}
+    <MomentPanelMenu
       index={1}
       total={3}
-      changeCount={0}
-      onSelectPrevious={vi.fn()}
-      onSelectNext={vi.fn()}
       onMoveEarlier={vi.fn()}
       onMoveLater={vi.fn()}
       onDuplicate={vi.fn()}
-      onDelete={vi.fn()}
-      chapterReferences={[]}
-      rangeConflict={null}
       t={t}
     />
   );
 }
 
 describe("story-world action menu contracts", () => {
-  it("keeps place actions in a compact sheet and separates the dangerous action", async () => {
+  it("keeps place actions in a compact sheet, with no delete among them (T-258)", async () => {
     vi.stubGlobal(
       "matchMedia",
       vi.fn(() => ({
@@ -72,19 +65,17 @@ describe("story-world action menu contracts", () => {
           onBoundToGroundChange={vi.fn()}
           hasGround
           onDuplicate={vi.fn()}
-          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
 
-    const { menu, trigger } = await openMenu("Ortsaktionen");
-    expect(screen.getByRole("dialog", { name: "Ortsaktionen" })).toHaveClass("ui-sheet");
+    const { menu, trigger } = await openMenu("Weitere Aktionen");
+    expect(screen.getByRole("dialog", { name: "Weitere Aktionen" })).toHaveClass("ui-sheet");
     expect(within(menu).getByRole("separator")).toBeVisible();
-    const deleteItem = within(menu).getByRole("menuitem", { name: "Ort löschen" });
-    expect(deleteItem).toHaveAttribute("data-tone", "danger");
-    expect(deleteItem.querySelector(".ui-menu__label")).toHaveTextContent("Ort löschen");
+    const duplicate = within(menu).getByRole("menuitem", { name: "Ort duplizieren" });
+    expect(within(menu).queryByRole("menuitem", { name: "Ort löschen" })).toBeNull();
 
-    fireEvent.keyDown(deleteItem, { key: "Escape" });
+    fireEvent.keyDown(duplicate, { key: "Escape" });
     await waitFor(() => expect(trigger).toHaveFocus());
   });
 
@@ -95,12 +86,12 @@ describe("story-world action menu contracts", () => {
       </I18nProvider>,
     );
 
-    const { menu, trigger } = await openMenu("Aktionen", "ArrowUp");
-    expect(within(menu).getByRole("separator")).toBeVisible();
-    expect(within(menu).getByRole("menuitem", { name: "Löschen" })).toHaveAttribute(
-      "data-tone",
-      "danger",
-    );
+    const { menu, trigger } = await openMenu("Zeitpunktaktionen", "ArrowUp");
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual(["Früher", "Später", "Zeitpunkt duplizieren"]);
 
     fireEvent.pointerDown(document.body);
     await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());

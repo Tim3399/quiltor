@@ -1,17 +1,4 @@
-import {
-  Copy,
-  Ellipsis,
-  Grid3X3,
-  Image,
-  ImageOff,
-  ImagePlus,
-  MapPinPlus,
-  MoreHorizontal,
-  Redo2,
-  Ruler,
-  Trash2,
-  Undo2,
-} from "lucide-react";
+import { Copy, Grid3X3, Image, ImagePlus, MapPinPlus, MoreHorizontal, Ruler } from "lucide-react";
 import {
   DropdownMenu,
   MenuItem,
@@ -48,7 +35,6 @@ export function PlaceToolbar({
   onUndo,
   onRedo,
   onDuplicate,
-  onDelete,
 }: {
   placesCount: number;
   /** Places standing on the level's opened-out maps; named beside the count when there are any. */
@@ -70,11 +56,11 @@ export function PlaceToolbar({
   onUndo?: () => void;
   onRedo?: () => void;
   onDuplicate: () => void;
-  onDelete: () => void;
 }) {
   const { t } = useI18n();
-  // Seven touch buttons need about 366 px here; below 381 px undo and redo move into a menu.
-  const historyInMenu = useMediaMatch("(max-width: 380px)");
+  // Seven touch buttons need about 366 px here; below 381 px "Neue Karte" waits in the menu so
+  // that undo and redo stay in the row (T-258).
+  const mapInMenu = useMediaMatch("(max-width: 380px)");
   return (
     <WorkspaceToolbar className="places-toolbar" label={t("places")}>
       <WorkspaceToolbarTitle
@@ -101,9 +87,11 @@ export function PlaceToolbar({
                 onClick={onAdd}
               />
             </WorkspaceToolbarGroup>
-            <WorkspaceToolbarGroup label={t("newMap")}>
-              <ToolbarButton label={t("newMap")} icon={<ImagePlus />} onClick={onAddMap} />
-            </WorkspaceToolbarGroup>
+            {!mapInMenu && (
+              <WorkspaceToolbarGroup label={t("newMap")}>
+                <ToolbarButton label={t("newMap")} icon={<ImagePlus />} onClick={onAddMap} />
+              </WorkspaceToolbarGroup>
+            )}
           </>
         }
         view={
@@ -111,89 +99,40 @@ export function PlaceToolbar({
             <WorkspaceToolbarGroup label={t("measureDistance")}>
               <ToolbarButton
                 label={t("measureDistance")}
+                collapseAt="medium"
                 appearance="ghost"
                 icon={<Ruler />}
                 aria-pressed={measuring}
                 onClick={onMeasuringToggle}
               />
             </WorkspaceToolbarGroup>
-            <WorkspaceToolbarGroup label={t("placeViewMenu")}>
-              <DropdownMenu
-                label={t("placeViewMenu")}
-                renderTrigger={({ ref, ...triggerProps }) => (
-                  <ToolbarButton
-                    ref={ref}
-                    {...triggerProps}
-                    label={t("placeViewMenu")}
-                    icon={<Grid3X3 />}
-                  />
-                )}
-              >
-                <MenuItem
-                  icon={<Grid3X3 />}
-                  label={snapToGrid ? t("hideGrid") : t("showGrid")}
-                  onSelect={() => onSnapToGridChange(!snapToGrid)}
-                />
-                <MenuItem
-                  icon={picturesVisible ? <ImageOff /> : <Image />}
-                  label={picturesVisible ? t("hideMapPictures") : t("showMapPictures")}
-                  onSelect={() => onPicturesVisibleChange(!picturesVisible)}
-                />
-                <MenuItem
-                  disabled={!hasGround}
-                  checked={boundToGround}
-                  label={t("limitViewToMap")}
-                  onSelect={() => onBoundToGroundChange(!boundToGround)}
-                />
-              </DropdownMenu>
+            <WorkspaceToolbarGroup label={t("mapPicturesToggle")}>
+              <ToolbarButton
+                label={t("mapPicturesToggle")}
+                collapseAt="medium"
+                appearance="ghost"
+                icon={<Image />}
+                aria-pressed={picturesVisible}
+                onClick={() => onPicturesVisibleChange(!picturesVisible)}
+              />
             </WorkspaceToolbarGroup>
           </>
         }
         history={
-          !historyInMenu && (
-            <WorkspaceToolbarGroup label={`${t("undoPlaces")} / ${t("redoPlaces")}`}>
-              <UndoRedoControls
-                label={`${t("undoPlaces")} / ${t("redoPlaces")}`}
-                undoLabel={t("undoPlaces")}
-                redoLabel={t("redoPlaces")}
-                canUndo={canUndo}
-                canRedo={canRedo}
-                onUndo={() => onUndo?.()}
-                onRedo={() => onRedo?.()}
-              />
-            </WorkspaceToolbarGroup>
-          )
-        }
-        actions={
-          <WorkspaceToolbarGroup label={t("placeActions")}>
-            <DropdownMenu
-              label={t("placeActions")}
-              renderTrigger={({ ref, ...triggerProps }) => (
-                <ToolbarButton
-                  {...triggerProps}
-                  ref={ref}
-                  label={t("placeActions")}
-                  icon={<MoreHorizontal />}
-                  labelMode="hidden"
-                  appearance="ghost"
-                  size="regular"
-                  disabled={!selected}
-                />
-              )}
-            >
-              <MenuItem icon={<Copy />} label={t("duplicatePlace")} onSelect={onDuplicate} />
-              <MenuSeparator />
-              <MenuItem
-                icon={<Trash2 />}
-                label={t("deletePlace")}
-                tone="danger"
-                onSelect={onDelete}
-              />
-            </DropdownMenu>
+          <WorkspaceToolbarGroup label={t("placesHistoryLabel")}>
+            <UndoRedoControls
+              label={t("placesHistoryLabel")}
+              undoLabel={t("undoPlaces")}
+              redoLabel={t("redoPlaces")}
+              canUndo={canUndo}
+              canRedo={canRedo}
+              onUndo={() => onUndo?.()}
+              onRedo={() => onRedo?.()}
+            />
           </WorkspaceToolbarGroup>
         }
-        overflow={
-          historyInMenu && (
+        actions={
+          <WorkspaceToolbarGroup label={t("toolbarMoreActions")}>
             <DropdownMenu
               label={t("toolbarMoreActions")}
               renderTrigger={({ ref, ...triggerProps }) => (
@@ -201,25 +140,37 @@ export function PlaceToolbar({
                   {...triggerProps}
                   ref={ref}
                   label={t("toolbarMoreActions")}
+                  icon={<MoreHorizontal />}
                   labelMode="hidden"
-                  icon={<Ellipsis />}
+                  appearance="ghost"
+                  size="regular"
                 />
               )}
             >
+              {mapInMenu && (
+                <MenuItem icon={<ImagePlus />} label={t("newMap")} onSelect={onAddMap} />
+              )}
               <MenuItem
-                icon={<Undo2 />}
-                label={t("undoPlaces")}
-                disabled={!canUndo}
-                onSelect={() => onUndo?.()}
+                icon={<Grid3X3 />}
+                checked={snapToGrid}
+                label={t("gridToggle")}
+                onSelect={() => onSnapToGridChange(!snapToGrid)}
               />
               <MenuItem
-                icon={<Redo2 />}
-                label={t("redoPlaces")}
-                disabled={!canRedo}
-                onSelect={() => onRedo?.()}
+                disabled={!hasGround}
+                checked={boundToGround}
+                label={t("limitViewToMap")}
+                onSelect={() => onBoundToGroundChange(!boundToGround)}
+              />
+              <MenuSeparator />
+              <MenuItem
+                icon={<Copy />}
+                label={t("duplicatePlace")}
+                disabled={!selected}
+                onSelect={onDuplicate}
               />
             </DropdownMenu>
-          )
+          </WorkspaceToolbarGroup>
         }
       />
     </WorkspaceToolbar>

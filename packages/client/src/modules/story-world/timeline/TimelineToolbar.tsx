@@ -89,10 +89,10 @@ export function TimelineToolbar({
         history={
           <WorkspaceToolbarGroup
             className="timeline-history-group"
-            label={`${t("timelineUndo")} / ${t("timelineRedo")}`}
+            label={t("timelineHistoryLabel")}
           >
             <UndoRedoControls
-              label={`${t("timelineUndo")} / ${t("timelineRedo")}`}
+              label={t("timelineHistoryLabel")}
               undoLabel={t("timelineUndo")}
               redoLabel={t("timelineRedo")}
               canUndo={canUndo}

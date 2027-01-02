@@ -122,6 +122,7 @@ export function FigureRelationshipsPanel({
                     )}
                     <IconButton
                       className="relationship-delete-action"
+                      data-delete-scope="row"
                       tone="danger"
                       label={t("deleteConnection")}
                       icon={<Trash2 />}

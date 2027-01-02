@@ -159,7 +159,7 @@ visuellen Zustände werden zusätzlich durch die maschinenlesbare Auditmatrix un
 | `ListboxSelect`    | Tastaturbedienbare Listbox-Auswahl                         |
 | `Menu`             | Menü, Eintrag, Separator, Unter- und Kontextmenü           |
 | `PageState`        | Seitenfüllender Loading-, Error- oder Empty-State          |
-| `DetailPanel`      | Löschknopf und Fußbereich einer Inspektorfläche            |
+| `DetailPanel`      | Detailbereich mit Kopf, Reitern, Fuß und Löschknopf        |
 | `Popover`          | Nicht modales, positioniertes Overlay                      |
 | `ProgressBar`      | Bestimmter oder unbestimmter Fortschritt; `active` = läuft |
 | `SaveStatus`       | Kompakter Speicher- und Synchronisationszustand            |

@@ -687,9 +687,11 @@ async function figuresScenario(s: Session): Promise<void> {
       focus: async () => node("ilse").focus(),
     });
     await recordContextMenu(s, "workspace.figures/context-menu.node", trigger, "figure node");
-    await s.opened("workspace.figures/dialog.delete-element", "dialog", base, async () =>
-      s.tap(page.getByRole("menuitem", { name: "Element löschen" })),
-    );
+    // Deleting has one place, the end of the detail panel (T-258): open it from the menu.
+    await s.opened("workspace.figures/dialog.delete-element", "dialog", base, async () => {
+      await s.tap(page.getByRole("menuitem", { name: "Im Inspector öffnen" }));
+      await s.tap(page.getByRole("button", { name: /löschen$/ }));
+    });
     await s.closeAll();
   });
 
@@ -777,8 +779,9 @@ async function timelineScenario(s: Session): Promise<void> {
     // The first moment changes no relationship; "Alle Beziehungen" lists every card.
     await s.tap(page.getByRole("radio", { name: "Alle Beziehungen" }));
     await s.tap(page.locator(".relationship-change-card").first());
+    // The relationship is a tab of the moment's panel (T-258); its editor is a region.
     await expect(
-      page.getByRole(s.layout === "compact" ? "dialog" : "complementary", { name: "Beziehung" }),
+      page.locator('[aria-label="Beziehung"]').filter({ visible: true }).last(),
     ).toBeVisible();
   };
   await s.step("timeline.relationship", async () => {
@@ -805,8 +808,10 @@ async function timelineScenario(s: Session): Promise<void> {
   await s.step("workspace.timeline/dialog.delete-moment", async () => {
     await toLastMoment();
     await s.opened("workspace.timeline/dialog.delete-moment", "dialog", toLastMoment, async () => {
-      await s.tap(s.button("Aktionen"));
-      await s.tap(page.getByRole("menuitem", { name: "Löschen", exact: true }));
+      // Deleting has one place, the end of the moment's panel (T-258); a phone opens it first.
+      const open = page.getByRole("button", { name: "Zeitpunkt öffnen" });
+      if (await appears(open, 500)) await s.tap(open);
+      await s.tap(page.getByRole("button", { name: "Zeitpunkt löschen", exact: true }));
     });
     await s.closeAll();
   });
@@ -846,7 +851,7 @@ async function placesScenario(s: Session): Promise<void> {
     await s.enumerate("workspace.places/expanded-map", toExpandedMap, { scope: chrome });
   });
 
-  // Selecting a place: side panel on wide screens, sheet up to 820 px (tablet included).
+  // Selecting a place: panel docked on wide screens, drawer up to 820 px (tablet included).
   const toSelected = async () => {
     await base();
     await select("insel");
@@ -859,14 +864,9 @@ async function placesScenario(s: Session): Promise<void> {
     await s.view("places.selected", s.layout === "wide" ? "view" : "overlay");
     await s.enumerate("places.selected", toSelected, { viewportSpecific: true });
     await s.opened("places.selected/dialog.delete-place", "dialog", toSelected, async () => {
-      // The sheet on narrow layouts is modal and carries its own delete button.
-      const sheet = page.getByRole("dialog", { name: "Orte-Inspector" });
-      if (await sheet.isVisible().catch(() => false)) {
-        await s.tap(sheet.getByRole("button", { name: /löschen/ }).first());
-      } else {
-        await s.tap(s.button("Ortsaktionen"));
-        await s.tap(page.getByRole("menuitem", { name: "Ort löschen" }));
-      }
+      // Deleting has one place on every width: the end of the panel (T-258).
+      const panel = page.getByRole("complementary", { name: "Orte-Inspector" });
+      await s.tap(panel.getByRole("button", { name: "Ort löschen", exact: true }));
     });
     await s.closeAll();
   });
@@ -987,7 +987,7 @@ async function storyboardScenario(s: Session): Promise<void> {
   const base = async () => {
     await start();
     if (s.layout !== "wide" && (await appears(library, 500))) {
-      await s.tap(s.button("Elementbibliothek ein-/ausblenden"));
+      await s.tap(s.button("Elementbibliothek"));
       await expect(library).toBeHidden();
       await stillCanvas(page);
     }
@@ -1029,7 +1029,7 @@ async function storyboardScenario(s: Session): Promise<void> {
     await base();
     const library = page.getByRole("complementary", { name: "Elementbibliothek" });
     // Open by default on wide screens, closed on narrow ones.
-    if (!(await appears(library, 500))) await s.tap(s.button("Elementbibliothek ein-/ausblenden"));
+    if (!(await appears(library, 500))) await s.tap(s.button("Elementbibliothek"));
     await expect(library).toBeVisible();
     await s.view("workspace.storyboard/library");
   });

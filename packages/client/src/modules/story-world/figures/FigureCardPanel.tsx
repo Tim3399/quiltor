@@ -85,12 +85,16 @@ function AliasRow({
               event.currentTarget.blur();
             }
             if (event.key === "Escape") {
+              // This Escape undoes the draft; the next one, with the focus back in the panel, closes it.
+              event.preventDefault();
+              const panel = event.currentTarget.closest<HTMLElement>(".detail-panel");
               setDraft(alias.alias);
               setError(null);
               // The blur comes within this call and still sees the discarded draft.
               skipCommit.current = true;
               event.currentTarget.blur();
               skipCommit.current = false;
+              panel?.focus();
             }
           }}
         />
@@ -188,7 +192,12 @@ function AliasEditor({
                   event.preventDefault();
                   add();
                 }
-                if (event.key === "Escape") cancel();
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  const panel = event.currentTarget.closest<HTMLElement>(".detail-panel");
+                  cancel();
+                  panel?.focus();
+                }
               }}
             />
             <small>{t("aliasSourceManual")}</small>

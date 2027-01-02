@@ -1,8 +1,9 @@
 // Timeline-only wording. “Timeline”, “moment”, “relationship”, “directed” and the moment
 // actions live in shared.ts because the character and place areas use them too.
 export const timeline = {
-  timelineUndo: "Undo timeline change",
-  timelineRedo: "Redo timeline change",
+  timelineUndo: "Undo",
+  timelineRedo: "Redo",
+  timelineHistoryLabel: "Timeline history",
   timelineEmptyTitle: "No timeline yet",
   timelineEmptyHelp: "A moment records what changes in the world from that point on.",
   timelinePrevious: "Previous moment",
@@ -18,6 +19,8 @@ export const timeline = {
     "This moment is used by chapter {chapters}, so it cannot be deleted.",
   timelineMomentUsedByChapters:
     "This moment is used by {count} chapters ({chapters}), so it cannot be deleted.",
+  timelineMomentUsedNote: "Used by chapter {chapters}.",
+  timelineMomentUsedNotePlural: "Used by {count} chapters ({chapters}).",
   timelineOpenChapter: "Open chapter “{chapter}”",
   timelineRangeConflictTitle: "Chapter range remains valid",
   timelineRangeConflictDescription:
@@ -43,6 +46,10 @@ export const timeline = {
     "“{title}” and {count} {count|own change|own changes} will be removed. Later moments will inherit a different state as a result.",
   deleteTimeMomentDescription:
     "“{title}” will be removed from the timeline. Relationship changes at this moment fall back to the previous state.",
+  timelineInspectorLabel: "Moment inspector",
+  timelineMomentKind: "Moment",
+  timelineOpenPanel: "Open moment",
+  timelineClosePanel: "Close moment",
   timelineCloseRelation: "Close relationship inspector",
   timelineLabelFromHere: "Label from here",
   timelineInherited: "Inherited: {value}",

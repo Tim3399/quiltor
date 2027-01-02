@@ -308,7 +308,7 @@ for (const viewport of [
 
       await page.locator('.react-flow__node[data-id="x-graufurth"]').click();
       if (viewport.width <= 820) {
-        const sheet = page.getByRole("dialog", { name: "Orte-Inspector" });
+        const sheet = page.getByRole("complementary", { name: "Orte-Inspector" });
         await expect(sheet).toBeVisible();
         await expect
           .poll(
@@ -518,7 +518,7 @@ test("Timeline: the toolbar with a custom calendar keeps undo and redo in view w
     for (const finding of await page.evaluate(toolbarRowFindings, TOLERANCE)) {
       messages.push(`${width}px: ${finding.message}`);
     }
-    for (const name of ["Timeline rückgängig", "Timeline wiederholen"]) {
+    for (const name of ["Rückgängig", "Wiederholen"]) {
       const covered = await page.getByRole("button", { name, exact: true }).evaluate((button) => {
         const box = button.getBoundingClientRect();
         const toolbar = button.closest(".timeline-toolbar")?.getBoundingClientRect();
@@ -565,9 +565,7 @@ test("Timeline: the time system select gives way between 641 and 820px, whatever
     }
     const selectWidth = (await select.boundingBox())?.width ?? 0;
     const settings = await page.locator(".timeline-time-settings-trigger").boundingBox();
-    const undo = await page
-      .getByRole("button", { name: "Timeline rückgängig", exact: true })
-      .boundingBox();
+    const undo = await page.getByRole("button", { name: "Rückgängig", exact: true }).boundingBox();
     if (!settings || !undo) throw new Error(`${width}px: a toolbar button is not rendered`);
     const gap = undo.x - (settings.x + settings.width);
     // The label clips the name itself; the box around it never overflows.

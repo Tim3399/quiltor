@@ -51,14 +51,9 @@ function waitForSuccessfulStoryWorldWrite(page: Page, payloadMarker: string) {
   );
 }
 
-/** Opens the figure board's view controls: the toolbar's view menu, or "Verwalten" at phone
- *  width, where they stand as a section of their own (T-328, D-262). */
+/** Opens "Verwalten", where the figure board keeps its grid and arrange items (T-258: no view
+ *  menu any more). */
 async function openFigureViewMenu(page: Page) {
-  const view = page.getByRole("button", { name: "Ansicht", exact: true });
-  if (await view.isVisible()) {
-    await view.click();
-    return;
-  }
   await page.getByRole("button", { name: "Verwalten", exact: true }).click();
 }
 
@@ -74,7 +69,7 @@ async function expectKeyboardMenuContract(page: Page, triggerName: string, menuN
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
   await expect(trigger).toHaveAttribute("aria-controls", menuId ?? "");
   await expect(
-    menu.locator('[role="menuitem"]:not([disabled]):not([aria-disabled="true"])').first(),
+    menu.locator('[role^="menuitem"]:not([disabled]):not([aria-disabled="true"])').first(),
   ).toBeFocused();
 
   await page.keyboard.press("Escape");
@@ -90,11 +85,11 @@ async function expectOverlayInsideViewport(overlay: Locator, page: Page, label: 
         const settledViewport = page.viewportSize();
         return Boolean(
           settledBox &&
-            settledViewport &&
-            settledBox.x >= 0 &&
-            settledBox.y >= 0 &&
-            settledBox.x + settledBox.width <= settledViewport.width + 1 &&
-            settledBox.y + settledBox.height <= settledViewport.height + 1,
+          settledViewport &&
+          settledBox.x >= 0 &&
+          settledBox.y >= 0 &&
+          settledBox.x + settledBox.width <= settledViewport.width + 1 &&
+          settledBox.y + settledBox.height <= settledViewport.height + 1,
         );
       },
       { message: `${label} is fully inside the viewport after the opening animation` },
@@ -283,13 +278,9 @@ test("Menus and submenus hold the shared keyboard, focus and viewport contract",
 
       await page.getByRole("button", { name: "Figuren", exact: true }).click();
       await expectKeyboardMenuContract(page, "Element", "Element erstellen");
-      if (viewport.width > 429) {
-        await expectKeyboardMenuContract(page, "Ansicht");
-      } else {
-        // At phone width "Zeit" takes the view menu's place and the view menu moves into
-        // "Verwalten" as a submenu (T-328).
-        await expect(page.getByRole("button", { name: "Ansicht", exact: true })).toHaveCount(0);
-      }
+      // The view menu is gone (T-258): relationships and paths are toggles in the row.
+      await expect(page.getByRole("button", { name: "Ansicht", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Beziehungen", exact: true })).toBeVisible();
       await expectKeyboardMenuContract(page, "Verwalten");
 
       await page.getByRole("button", { name: "Timeline", exact: true }).click();
@@ -544,8 +535,11 @@ test("Places keep the full card height at the 820px transition", async ({ page }
   expect(Math.abs(layout.flowHeight - layout.layoutHeight)).toBeLessThanOrEqual(1);
 
   await page.getByRole("group", { name: "Ort: Nordtor", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Orte-Inspector" })).toBeVisible();
-  await expect(page.locator(".places-inspector")).toHaveCount(0);
+  // Up to 820 px the panel is a drawer over the canvas, not a column of the layout.
+  await expect(page.getByRole("complementary", { name: "Orte-Inspector" })).toHaveAttribute(
+    "data-presentation",
+    "drawer",
+  );
 });
 
 test("At overview LOD, places share markers and priority pills with figures", async ({
@@ -2260,7 +2254,11 @@ test("a real figure relationship uses the shared edge editor and is preserved", 
   await clickVisibleGraphEdge(page, relationship);
 
   const inspector = page.getByRole("region", { name: "Beziehung", exact: true });
-  await expect(inspector).toContainText(`${maraName} ↔ ${lumenName}`);
+  await expect(
+    page.getByRole("complementary", { name: "Figuren-Inspector" }).getByRole("heading", {
+      name: `${maraName} ↔ ${lumenName}`,
+    }),
+  ).toBeVisible();
   const inspectorBox = await inspector.boundingBox();
   const minimapBox = await page.locator(".react-flow__minimap").boundingBox();
   const surfacesOverlap = (
@@ -2325,7 +2323,11 @@ test("a real figure relationship uses the shared edge editor and is preserved", 
     lineStyle: "dotted",
     relationshipKind: "kinship",
   });
-  await expect(inspector).toContainText(`${maraName} → ${lumenName}`);
+  await expect(
+    page.getByRole("complementary", { name: "Figuren-Inspector" }).getByRole("heading", {
+      name: `${maraName} → ${lumenName}`,
+    }),
+  ).toBeVisible();
 
   const reversedSaved = waitForSuccessfulStoryWorldWrite(page, label);
   await inspector.getByRole("button", { name: "Richtung umkehren" }).click();
@@ -2343,7 +2345,11 @@ test("a real figure relationship uses the shared edge editor and is preserved", 
     label,
     directed: true,
   });
-  await expect(inspector).toContainText(`${lumenName} → ${maraName}`);
+  await expect(
+    page.getByRole("complementary", { name: "Figuren-Inspector" }).getByRole("heading", {
+      name: `${lumenName} → ${maraName}`,
+    }),
+  ).toBeVisible();
   await expect(relationship.locator(".react-flow__edge-path")).toHaveAttribute(
     "marker-end",
     /url\(['"]?#/,
@@ -2652,7 +2658,7 @@ test("The minimap tells element kinds apart and the grid can be released", async
     .poll(() => page.locator(".react-flow__node").first().getAttribute("style"))
     .toContain("translate(96px, 96px)");
   await openFigureViewMenu(page);
-  await page.getByRole("menuitem", { name: "Raster ausblenden", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Raster", exact: true }).click();
   await expect(page.locator(".react-flow__background")).toHaveCount(0);
 
   const flowArea = page.locator(".figure-workspace .flow-area");
@@ -2802,7 +2808,7 @@ test("Element types are consistently reachable and deleting confirms without a h
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText(/rückgängig machen/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Abbrechen" })).toBeFocused();
-  await dialog.getByRole("button", { name: "Element löschen" }).click();
+  await dialog.getByRole("button", { name: "Figur löschen" }).click();
   await expect(page.locator(".story-node")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.locator(".story-node")).toHaveCount(1);

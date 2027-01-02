@@ -374,6 +374,22 @@ Farben unterscheiden Serien und Zustände, nicht automatisch „gut“ und „sc
 
 Bei Bewertungen sind Abgabe, Hover-Vorschau und tatsächlicher Mittelwert unterschiedliche Zustände. Anzahl und Berechnungsbasis müssen stimmen. Rechenbeispiel: Bei 4,4 von 5 sind vier Sterne ganz und der fünfte zu 40 Prozent gefüllt, nicht zu 44 Prozent.[^D37]
 
+### 7.4 Werkzeugzeile, Detailbereich und Verlauf
+
+Gleiche Handgriffe liegen in jedem Arbeitsbereich am gleichen Platz (T-258, Entscheidungen D-178, D-180, D-881, D-883). Wer ein Element kennt, findet sich in jedem anderen zurecht.
+
+**Werkzeugzeile.** Die Reihenfolge ist immer: Erstellen · Schalter · Verlauf · „Weitere Aktionen“. Ein Arbeitsbereich hat höchstens ein „…“-Menü, und es gibt kein „Ansicht“-Menü.
+
+- **Häufig Ein- und Ausgeblendetes** steht als Schalter in der Zeile: `ToolbarButton` mit Symbol und kurzem, festem Text, `collapseAt="medium"`, Zustand über `aria-pressed`. Der Text wechselt nicht zwischen „einblenden“ und „ausblenden“.
+- **Seltenes** steht im „…“: Einstellungen wie das Raster, einmalige Aktionen wie Anordnen, Export und Import. Einstellungen erscheinen dort als `MenuItem` mit `checked`, festem Namen und Häkchen.
+- **Schmal** passt die Zeile sich an, indem ein Schalter oder eine Erstellen-Aktion mit niedriger Priorität ins „…“ wandert. Rückgängig und Wiederholen wandern nie.
+
+**Detailbereich.** Jedes Element eines Weltbereichs öffnet dasselbe `DetailPanel`. Auf breiten Flächen ist es rechts angedockt, bis 820 px (`DETAIL_COMPACT_QUERY`) eine Schublade über der Fläche, bis 640 px am unteren Rand. Es ist auf jeder Breite ein begleitender Bereich (`complementary`) und nie modal (§7.2): kein Hintergrund, keine Fokusfalle, die Fläche dahinter bleibt bedienbar. Rechts steht immer nur ein Panel. Der Kopf zeigt die Art, den Namen und „Schließen“; seltene Handgriffe des Elements stehen im „…“ des Kopfes. Reiter gibt es ab zwei Inhaltsgruppen; der erste enthält die eigenen Angaben. Escape gehört dem obersten Dialog und dem Feld, das etwas zurücknimmt; erst das nächste Escape schließt das Panel.
+
+**Löschen.** Ein Element löscht man an genau einer Stelle: mit dem roten Knopf „_Art_ löschen“, etwa „Figur löschen“ (`DetailPanelDeleteButton`), im Fuß seines Detailbereichs. Er steht auf jedem Reiter am selben Platz und öffnet immer denselben Bestätigungsdialog, der die Folgen nennt und auf das Rückgängigmachen hinweist. Kontextmenüs, Werkzeugzeilen und Tasten löschen kein ganzes Element. Teile eines Elements (Alias, Feld, Beziehung in einer Liste) dürfen an Ort und Stelle entfernt werden und tragen `data-delete-scope="row"`. Die einzige benannte Ausnahme ist das Symbol „Zeitpunkt löschen“ am Ende der Zeile in der Zeitleiste der Figuren. Ist Löschen gerade nicht möglich, bleibt der Knopf sichtbar, ist deaktiviert und nennt den Grund.
+
+**Verlauf.** Rückgängig und Wiederholen stehen in jedem Arbeitsbereich an derselben Stelle der Werkzeugzeile, immer sichtbar als Symbol, bis 320 px. Die Knöpfe heißen überall „Rückgängig“ und „Wiederholen“; den Bereich nennt die Gruppe („Orte-Verlauf“).
+
 <a id="s08"></a>
 
 ## 8. Zustände, Speicherung und sichere Wiederherstellung

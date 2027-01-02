@@ -112,9 +112,10 @@ export async function waitForMapViewport(page: Page) {
 }
 
 export async function closePlaceSheet(page: Page) {
-  const sheet = page.getByRole("dialog", { name: "Orte-Inspector" });
+  const sheet = page.getByRole("complementary", { name: "Orte-Inspector" });
   if (await sheet.isVisible()) {
-    await page.keyboard.press("Escape");
+    // The panel is not modal: Escape belongs to whatever has the focus, so close it by its button.
+    await sheet.getByRole("button", { name: "Auswahl schließen" }).click();
     await expect(sheet).not.toBeVisible();
   }
 }
@@ -127,7 +128,7 @@ export async function closePlaceSheet(page: Page) {
 export async function placeCardCommand(page: Page, nodeId: string, name: string) {
   const node = page.locator(`.react-flow__node[data-id="${nodeId}"]`);
   if ((page.viewportSize()?.width ?? 0) > 820) return node.getByRole("button", { name });
-  const sheet = page.getByRole("dialog", { name: "Orte-Inspector" });
+  const sheet = page.getByRole("complementary", { name: "Orte-Inspector" });
   if (!(await sheet.isVisible())) await node.click();
   await expect(sheet).toBeVisible();
   return sheet.getByRole("button", { name, exact: true });
@@ -156,7 +157,7 @@ export async function openPlaceLevel(page: Page, nodeId: string, name: string) {
 export async function selectMapChild(page: Page) {
   const child = page.locator('.react-flow__node[data-id="x-graufurth"]');
   await child.click();
-  await expect(page.locator(".places-inspector-header strong")).toHaveText("Graufurth");
+  await expect(page.locator(".places-inspector .detail-panel__title")).toHaveText("Graufurth");
   await closePlaceSheet(page);
   await waitForMapViewport(page);
 }

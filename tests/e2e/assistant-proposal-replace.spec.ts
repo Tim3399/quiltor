@@ -47,6 +47,6 @@ test("A written description is replaced only on the tick, and one undo brings it
   // The drawer lies over the toolbar.
   await drawer.getByRole("button", { name: "Assistent schließen" }).click();
   await expect(drawer).toBeHidden();
-  await page.getByRole("button", { name: "Figurenboard rückgängig" }).click();
+  await page.getByRole("button", { name: "Rückgängig" }).click();
   await expect.poll(stored).toBe(written);
 });

@@ -119,7 +119,7 @@ test("Expanded header keeps crop, lock, enter and collapse actions on the same m
   // choose one of its nested map-action buttons as the first reachable hit target.
   await card.locator("strong").click();
   if ((page.viewportSize()?.width ?? 0) <= 820) {
-    await expect(page.getByRole("dialog", { name: "Orte-Inspector" })).toBeVisible();
+    await expect(page.getByRole("complementary", { name: "Orte-Inspector" })).toBeVisible();
   }
   await closePlaceSheet(page);
   await expect(await placeCardCommand(page, "x-weltkarte", "Weltkarte aufklappen")).toBeVisible();
@@ -205,8 +205,8 @@ test("Unscaled maps and hidden grids report truthful footer metadata", async ({ 
   );
   await expect(footer.locator(".place-map-chrome__scale-bar")).toHaveCount(0);
   await expect(footer.getByRole("button", { name: "Maßstab von Weltkarte" })).toBeVisible();
-  await page.getByRole("button", { name: "Ansicht", exact: true }).click();
-  await page.getByRole("menuitem", { name: "Raster ausblenden" }).click();
+  await page.getByRole("button", { name: "Weitere Aktionen", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Raster" }).click();
   await expect(page.locator(".place-plate__grid")).toHaveCount(0);
   await expect(footer).toContainText("Aus");
 });

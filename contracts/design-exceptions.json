@@ -5,7 +5,7 @@
     "anchor-button": 0,
     "inline-style": 1,
     "portal": 7,
-    "fixed-overlay": 11
+    "fixed-overlay": 10
   },
   "entries": [
     {
@@ -213,16 +213,6 @@
       "reason": "The places workspace repositions the own canvas toast.",
       "decision": "use-existing-later",
       "task": "future: use the design-system Toast (T-282)"
-    },
-    {
-      "file": "packages/client/src/modules/story-world/timeline/StateChangePanels.css",
-      "symbol": ".state-change-inspector",
-      "kind": "fixed-overlay",
-      "pattern": "position: fixed",
-      "count": 1,
-      "reason": "On narrow windows the inspector becomes a fixed sheet; the design system has no responsive Sheet.",
-      "decision": "use-existing-later",
-      "task": "future: responsive Sheet in design/ (T-282)"
     }
   ]
 }

@@ -692,7 +692,7 @@ describe("StoryboardWorkspace interactions", () => {
           candidates={[ada]}
         />,
       );
-      fireEvent.click(screen.getByRole("button", { name: "Elementbibliothek ein-/ausblenden" }));
+      fireEvent.click(screen.getByRole("button", { name: "Elementbibliothek" }));
       expect(library()).not.toBeNull();
       showBoard("Zweiter Akt");
       expect(library(), "she opened it: it stays").not.toBeNull();

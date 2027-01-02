@@ -5,6 +5,7 @@ export {
   leavesTextArea,
   withinBookLayoutLimits,
 } from "./bookLayoutLimits";
+export { deleteConfirmProps } from "./deleteConfirm";
 export {
   ENTITY_ALIAS_NORMALIZATION_V1,
   normalizeEntityAliasV1,

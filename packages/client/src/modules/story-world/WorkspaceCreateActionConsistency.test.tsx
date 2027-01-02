@@ -81,7 +81,6 @@ describe("workspace create-action consistency", () => {
         onUndo={vi.fn()}
         onRedo={vi.fn()}
         onDuplicate={vi.fn()}
-        onDelete={vi.fn()}
       />,
     );
 

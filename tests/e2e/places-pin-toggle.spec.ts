@@ -91,9 +91,9 @@ test("A map place toggles between card and pin without moving its anchor", async
     animations: "disabled",
   });
 
-  await page.getByRole("button", { name: "Orte rückgängig", exact: true }).click();
+  await page.getByRole("button", { name: "Rückgängig", exact: true }).click();
   await expect(card).toBeVisible();
-  await page.getByRole("button", { name: "Orte wiederholen", exact: true }).click();
+  await page.getByRole("button", { name: "Wiederholen", exact: true }).click();
   await expect(pin).toBeVisible();
   await pin.locator(".place-node-pin__name").click();
   await expect(page.locator(".places-inspector")).toBeVisible();
@@ -228,7 +228,7 @@ test("Compact pin toggles remain keyboard reachable without replacing map action
   const pin = page.locator('.place-node-pin[data-place-id="x-graufurth"]');
   await expect(pin).toBeVisible();
   const toCard = page
-    .getByRole("dialog", { name: "Orte-Inspector" })
+    .getByRole("complementary", { name: "Orte-Inspector" })
     .getByRole("button", { name: "Ort Graufurth als Karte anzeigen", exact: true });
   await expect(toCard).toBeFocused();
   await page.keyboard.press("Space");

@@ -441,7 +441,7 @@ export const COVERAGE_MAP: CoverageMapEntry[] = [
     "workspace.figures/dialog.delete-element",
     {
       role: "alertdialog",
-      name: "Element löschen",
+      name: "Figur löschen",
     },
   ),
   component(
@@ -474,7 +474,7 @@ export const COVERAGE_MAP: CoverageMapEntry[] = [
     "places.selected/menu.ortsaktionen",
     {
       role: "menu",
-      name: "Ortsaktionen",
+      name: "Weitere Aktionen",
     },
   ),
   component(
@@ -491,7 +491,7 @@ export const COVERAGE_MAP: CoverageMapEntry[] = [
     "modules/story-world/timeline/StateChangePanels.tsx",
     "timeline.relationship",
     {
-      role: ["complementary", "dialog"],
+      role: "region",
       name: "Beziehung",
     },
   ),

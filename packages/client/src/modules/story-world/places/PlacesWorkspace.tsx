@@ -1,14 +1,14 @@
 import { ReactFlowProvider } from "@xyflow/react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Button, ConfirmDialog, Sheet, SidePanel, Toast, useMediaMatch } from "../../../design";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Button, ConfirmDialog, DetailPanel, Toast, useMediaMatch } from "../../../design";
 import { useI18n } from "../../../i18n";
+import { cardFocusRef } from "../cardFocus";
 import { applicationErrorMessage, quiltorClient, type StoredMapImage } from "../../../platform";
-import type { Workspace } from "../../../shared";
+import { deleteConfirmProps, type Workspace } from "../../../shared";
 import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { prunePresence } from "../figures/presence";
 import type { FigureNode, FigureState, MapScale } from "../model";
-import { storyShortcutLabel } from "../shortcutLabels";
 import { PlaceCanvas } from "./PlaceCanvas";
 import { PlaceInspector } from "./PlaceInspector";
 import type { MapBox } from "./PlaceMapNode";
@@ -177,7 +177,12 @@ function PlacesWorkspaceInner({
   const selected = selectedId
     ? (state.nodes.find((node) => node.id === selectedId && isPlace(node)) ?? null)
     : null;
-  const placesInspectorOpen = !compact && !!places.length && !!selected;
+  // Closing the panel gives the focus back to the card of the place that was selected.
+  const lastCardId = useRef<string | null>(null);
+  if (selected) lastCardId.current = selected.id;
+  const returnFocusRef = useMemo(() => cardFocusRef(() => lastCardId.current), []);
+  // A drawer over the canvas gives way while a stretch is measured on it.
+  const placesInspectorOpen = !!places.length && !!selected && !(compact && measuring);
   const hintedMap = rescaleHint
     ? state.nodes.find((node) => node.id === rescaleHint.id)
     : undefined;
@@ -449,9 +454,15 @@ function PlacesWorkspaceInner({
     setBlockedDeletion({ name: currentPlace?.name ?? place.name, childCount });
     return true;
   };
+  const blockedReason = (place: FigureNode) => {
+    const childCount = placesOnLevel(state.nodes, place.id).length;
+    if (!childCount) return undefined;
+    return t(childCount === 1 ? "deletePlaceBlockedOneChild" : "deletePlaceBlockedManyChildren", {
+      n: childCount,
+    });
+  };
   const requestPlaceDeletion = (place: FigureNode | null) => {
     if (!place) return;
-    if (compact) setSelectedId(null);
     if (blockDeletionWithContents(place)) return;
     setBlockedDeletion(null);
     setDeletePlace(place);
@@ -462,25 +473,6 @@ function PlacesWorkspaceInner({
     setSelectedId(null);
     setDeletePlace(null);
   };
-
-  const inspectorContent = (
-    <PlaceInspector
-      selected={selected}
-      state={state}
-      onPatch={patchSelected}
-      onClose={() => setSelectedId(null)}
-      onOpen={onOpen}
-      mapImageUrl={mapImageUrl}
-      onChooseMapImage={chooseMapImage}
-      onRemoveMapImage={removeMapImage}
-      onPlaceDisplayChange={setPlaceDisplay}
-      onDelete={compact ? requestPlaceDeletion : undefined}
-      // On a phone the inspector is a sheet over the canvas: the card's commands come here.
-      onOpenLevel={compact ? openLevel : undefined}
-      levelFilled={selected ? hasLevelContents(state.nodes, selected.id) : false}
-      onExpandMap={compact ? expandMap : undefined}
-    />
-  );
 
   return (
     <section className="places-workspace" aria-label={t("placesLabel")}>
@@ -506,7 +498,6 @@ function PlacesWorkspaceInner({
         onDuplicate={() => {
           if (selected) setSelectedId(canvas.duplicatePlace(selected).id);
         }}
-        onDelete={() => requestPlaceDeletion(selected)}
       />
       <div
         className={`figure-layout${places.length ? "" : " places-layout-empty"}${
@@ -650,29 +641,44 @@ function PlacesWorkspaceInner({
           onStopMeasuring={measure.stop}
           onScale={patchScale}
         />
-        {placesInspectorOpen && (
-          <SidePanel
-            className={`places-inspector ${selected ? "has-selection" : ""}`}
-            label={t("placesInspectorLabel")}
-            width="fill"
-          >
-            {inspectorContent}
-          </SidePanel>
-        )}
+        <DetailPanel
+          className="places-inspector"
+          label={t("placesInspectorLabel")}
+          open={placesInspectorOpen}
+          compact={compact}
+          eyebrow={selected?.mapImageId ? t("mapKind") : t("place")}
+          title={selected?.name}
+          closeLabel={t("closeSelection")}
+          returnFocusRef={returnFocusRef}
+          onClose={() => setSelectedId(null)}
+        >
+          {selected && (
+            <PlaceInspector
+              selected={selected}
+              state={state}
+              onPatch={patchSelected}
+              onOpen={onOpen}
+              mapImageUrl={mapImageUrl}
+              onChooseMapImage={chooseMapImage}
+              onRemoveMapImage={removeMapImage}
+              onPlaceDisplayChange={setPlaceDisplay}
+              onDelete={requestPlaceDeletion}
+              deleteBlockedReason={blockedReason(selected)}
+              // Where the panel lies over the canvas the card's commands come here.
+              onOpenLevel={compact ? openLevel : undefined}
+              levelFilled={hasLevelContents(state.nodes, selected.id)}
+              onExpandMap={compact ? expandMap : undefined}
+            />
+          )}
+        </DetailPanel>
       </div>
-      {compact && selected && !measuring && (
-        <Sheet open label={t("placesInspectorLabel")} onClose={() => setSelectedId(null)}>
-          {inspectorContent}
-        </Sheet>
-      )}
       {deletePlace && (
         <ConfirmDialog
-          title={t("deletePlace")}
-          description={t("deletePlaceDescription", { name: deletePlace.name })}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", t) })}
-          closeLabel={t("closeDialog")}
-          cancelLabel={t("cancel")}
-          confirmLabel={t("deletePlace")}
+          {...deleteConfirmProps(
+            t,
+            t("deletePlace"),
+            t("deletePlaceDescription", { name: deletePlace.name }),
+          )}
           onClose={() => setDeletePlace(null)}
           onConfirm={removePlace}
         />

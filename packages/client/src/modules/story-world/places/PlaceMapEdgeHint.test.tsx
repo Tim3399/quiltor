@@ -41,11 +41,10 @@ describe("the view limit switch", () => {
           onBoundToGroundChange={onBoundToGroundChange}
           hasGround
           onDuplicate={vi.fn()}
-          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
-    fireEvent.click(screen.getByRole("button", { name: "Ansicht" }));
+    fireEvent.click(screen.getByRole("button", { name: "Weitere Aktionen" }));
   }
 
   it("keeps one name and shows the state as a check", () => {
@@ -63,7 +62,9 @@ describe("the view limit switch", () => {
   it("turns the limit off when it is on, and on when it is off", () => {
     const change = vi.fn();
     renderToolbar(true, change);
-    fireEvent.click(screen.getByRole("menuitemcheckbox"));
+    fireEvent.click(
+      screen.getByRole("menuitemcheckbox", { name: "Ansicht auf die Karte begrenzen" }),
+    );
     expect(change).toHaveBeenCalledWith(false);
   });
 });
