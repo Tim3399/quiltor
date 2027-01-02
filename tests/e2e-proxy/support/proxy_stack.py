@@ -24,6 +24,10 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "src"))
+
+from quiltor.infrastructure.platform import system  # noqa: E402
+
 CONFIGURATIONS = ROOT / "tests" / "proxy"
 
 
@@ -115,7 +119,7 @@ def main() -> None:
             data / PROXIES[args.proxy].configuration,
             args.port,
             args.app_port,
-            host_network=sys.platform.startswith("linux"),
+            host_network=system.os_name() == "linux",
         )
         processes.append(subprocess.Popen(command, cwd=ROOT))
         while all(process.poll() is None for process in processes):
