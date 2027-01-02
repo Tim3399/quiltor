@@ -121,6 +121,15 @@ describe("FigureToolbar menus", () => {
     expect(props.onJourneyOverlayOpenChange).toHaveBeenCalledWith(true);
   });
 
+  it("gives every toggle of the row its own icon, the only thing a phone shows of it", () => {
+    renderToolbar();
+    const icons = ["Verbinden", "Zeit", "Beziehungen", "Wege"].map(
+      (name) => screen.getByRole("button", { name }).querySelector("svg")?.innerHTML,
+    );
+    expect(icons.every(Boolean)).toBe(true);
+    expect(new Set(icons).size).toBe(icons.length);
+  });
+
   it("keeps grid and arrange in Verwalten as checked items and structured entries", async () => {
     const props = renderToolbar();
     const trigger = screen.getByRole("button", { name: "Verwalten" });
