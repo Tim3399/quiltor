@@ -44,6 +44,7 @@ from quiltor.infrastructure.backup import snapshots
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
+from quiltor.infrastructure.inference.anthropic_engine import AnthropicInferenceEngine
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
 from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
@@ -567,6 +568,22 @@ class _PrivacyServer(_LiveServer):
         source.current()
         UsageLimitsSource(Path(folder.name) / "missing.json", logger)
 
+    def scenario_claude_engine(self):
+        # A refused setting, then what the provider refuses, its answer full of canaries
+        # (T-712). No SDK and no call: only the mapping of an error answer.
+        engine = AnthropicInferenceEngine(
+            None,
+            self.application.observability.logger,
+            environ={
+                "QUILTOR_AI_PROVIDER": "anthropic",
+                "QUILTOR_AI_KEY": CANARIES["api_key"],
+                "QUILTOR_AI_MODEL_NAME": CANARIES["name"],
+            },
+        )
+        said = f"{CANARIES['api_key']} {CANARIES['prose']} credit balance is too low"
+        for status in (401, 400):
+            engine._failure(SimpleNamespace(status_code=status, body={"error": {"message": said}}))
+
     def scenario_backup_label(self):
         # Keeping a version whose label cannot be appended, with a world-named path and the
         # author's text in the exception (T-165).
@@ -973,6 +990,7 @@ class _PrivacyServer(_LiveServer):
         "scenario_staging_sweep",
         "scenario_map_images",
         "scenario_process_locks",
+        "scenario_claude_engine",
         "scenario_assistant_limits",
         "scenario_assistant_usage_fold",
         "scenario_assistant_usage_ledger",
