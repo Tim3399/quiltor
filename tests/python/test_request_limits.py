@@ -688,6 +688,24 @@ class AnswerBudgetTests(LimitedServer):
             patched.start()
             self.addCleanup(patched.stop)
 
+    def needs_an_answer_that_waits(self) -> None:
+        """Skip where the system takes the largest answer at once from a client that reads nothing.
+
+        Windows buffers a whole send, whatever its size: the server then holds nothing, and there
+        is no bound to see. Measured here, so that a system that does wait is always tested."""
+        with (
+            socket.create_server(("127.0.0.1", 0)) as listener,
+            socket.create_connection(listener.getsockname()),
+        ):
+            sender, _ = listener.accept()
+            with sender:
+                sender.settimeout(1)
+                try:
+                    sender.sendall(b"x" * self.LARGE)
+                except TimeoutError:
+                    return
+        self.skipTest("this system buffers a whole answer, so the server holds none")
+
     def compared(self, port: int, name: str, path: str = "diff?ref=WORK") -> socket.socket:
         """A comparison that was asked for and is not read."""
         path = f"/api/history/{path}&world={self.worlds[name]}"
@@ -700,6 +718,7 @@ class AnswerBudgetTests(LimitedServer):
         )
 
     def test_a_client_that_does_not_read_holds_no_more_than_its_share(self) -> None:
+        self.needs_an_answer_that_waits()
         port = self.limited()
         unread = self.compared(port, "alice")
         self.held("alice", 1)
@@ -719,6 +738,7 @@ class AnswerBudgetTests(LimitedServer):
         self.assertEqual(BodyBudgetTests.answer(self.compared(port, "alice"))[0], 200)
 
     def test_all_accounts_together_have_a_limit(self) -> None:
+        self.needs_an_answer_that_waits()
         port = self.limited(MAX_ANSWER_BYTES=self.LARGE + 1000)
         self.compared(port, "alice")
         self.held("alice", 1)
