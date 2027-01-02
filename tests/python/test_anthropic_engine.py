@@ -419,6 +419,23 @@ class StartTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.folder = Path(self.tmp.name)
 
+    def test_a_message_of_white_space_only_is_not_sent(self):
+        sent = anthropic_engine.messages_request(
+            {
+                "max_tokens": 10,
+                "messages": [
+                    {"role": "user", "content": "Wer ist Mara?"},
+                    {"role": "assistant", "content": " \n"},
+                    {"role": "user", "content": "Und Jonas?"},
+                ],
+            },
+            model=MODEL,
+            effort="low",
+        )
+        self.assertEqual(
+            [message["content"] for message in sent["messages"]], ["Wer ist Mara?", "Und Jonas?"]
+        )
+
     def test_every_refusal_names_its_variable(self):
         empty = self.folder / "empty"
         empty.write_text("\n", encoding="utf-8")

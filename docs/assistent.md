@@ -149,7 +149,8 @@ Desktop-Programme enthalten sie nicht.
 | `QUILTOR_ASSISTANT_LIMITS_FILE` | Die Grenzen-Datei mit einem Preiseintrag für das Modell (siehe `assistant-limits.example.json`). Hier Pflicht. |
 
 - Mit Docker die Zeile `QUILTOR_AI_MODEL_NAME` in `docker-compose.yml` einkommentieren.
-- Die Adresse ist fest `https://api.anthropic.com`. `QUILTOR_AI_URL` oder `QUILTOR_AI_KEY` zusammen mit diesem Anbieter werden abgelehnt.
+- Claude 5.5 und ältere Modelle erlauben weniger optionale Felder in einem Antwortschema, als Quiltors Schemas haben. Ein solches Modell wird abgelehnt; der Status nennt `QUILTOR_AI_MODEL_NAME` und den Grund.
+- Die Adresse ist fest `https://api.anthropic.com`, und keiner Weiterleitung wird gefolgt. `QUILTOR_AI_URL` oder `QUILTOR_AI_KEY` zusammen mit diesem Anbieter werden abgelehnt.
 - Ohne gültige Grenzen-Datei, ohne Preis für das Modell oder ohne lesbare Schlüsseldatei wird die KI des Servers abgelehnt. Ihr Status nennt die Variable, alles Übrige in Quiltor startet. Preise ändern sich; vergleiche sie mit Anthropics Preisseite.
 - Das Nachdenken zählt zum Antwortlimit eines Aufrufs. Deshalb verlangt jeder Aufruf zusätzlich zur Antwort Platz zum Nachdenken, und das Verbrauchsbuch hält diesen schlimmsten Fall fest, bis der Aufruf mit dem tatsächlichen Verbrauch abgerechnet ist.
 - Der System-Prompt ist für den Prompt-Cache markiert. Das Verbrauchsbuch führt Eingabe, Ausgabe, Cache-Lesen und Cache-Schreiben getrennt.

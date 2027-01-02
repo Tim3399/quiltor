@@ -219,7 +219,7 @@ def messages_request(payload: Mapping[str, Any], *, model: str, effort: str) -> 
     messages: list[dict[str, str]] = []
     for message in payload.get("messages") or []:
         content = message.get("content")
-        if not content:
+        if not content or not content.strip():
             continue
         if message.get("role") == "system":
             system.append({"type": "text", "text": content})
