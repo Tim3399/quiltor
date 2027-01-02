@@ -366,7 +366,7 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
         view = {"visible": "visible", "book": True, "sheets": 3}
         answers = MagicMock(
             side_effect=[
-                {"state": "waiting", "view": view},
+                {"state": "waiting", "view": json.dumps(view)},
                 hidden_window.PageScriptError("the title of a book"),
             ]
         )

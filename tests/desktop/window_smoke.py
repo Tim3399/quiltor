@@ -704,13 +704,15 @@ def count_the_sheets() -> None:
         " if (answer.state === 'ready')"
         " { answer.sheets = document.querySelectorAll('.pagedjs_page').length;"
         f" answer.lines = {window_book.LINES_JS.strip()}; }}"
-        f" answer.view = {VIEW_JS.strip()};"
+        f" answer.view = JSON.stringify({VIEW_JS.strip()});"
         " return answer; })()"
     )
 
     def render_state(value: Any) -> str:
         state = book_document.render_state(value)
-        RUNNING["wait"] = {"answers": wait()["answers"] + 1, "view": (value or {}).get("view")}
+        # As text: WebKit hands an object over as its own, which the report cannot hold.
+        view = json.loads((value or {}).get("view") or "null")
+        RUNNING["wait"] = {"answers": wait()["answers"] + 1, "view": view}
         if state == "ready":
             RUNNING["sheets"] = int(value.get("sheets"))
             RUNNING["lines"] = value.get("lines")
