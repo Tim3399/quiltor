@@ -19,6 +19,7 @@ import {
 } from "../../graph";
 import { ModeBanner } from "../ModeBanner";
 import { StoryGraphCanvas } from "../StoryGraphCanvas";
+import { prototypeWay, roundCards } from "./arrangeWays";
 import {
   type FigureCardData,
   type FigureFlowNode,
@@ -78,7 +79,10 @@ export function useFigureEdgeLabels(
     () =>
       dragging
         ? null
-        : positionGraphRelationshipEdgeLabels(nodes, edges, { onLabelClick: onSelectEdge }),
+        : positionGraphRelationshipEdgeLabels(nodes, edges, {
+            onLabelClick: onSelectEdge,
+            avoidLines: roundCards(prototypeWay()),
+          }),
     [geometry, edges, onSelectEdge, dragging],
   );
   // The last full pass, kept for the frames of the next drag. Adjusted during render, the

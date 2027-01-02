@@ -16,6 +16,8 @@ import { uid } from "../../../shared/id";
 import { settledPlaces, useArrowKeyMoves, useCornerFitOptions } from "../../graph";
 import { type BoardZoom, createBoardZoom, roundedBoardZoom } from "../boardZoom";
 import type { FigureKind, FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
+import { routeRoundCards } from "./arrangeRoutes";
+import { arrange, prototypeWay, roundCards } from "./arrangeWays";
 import type { FigureFlowNode } from "./FigureNode";
 import {
   applyFigureNodeContext,
@@ -30,10 +32,9 @@ import { FIGURE_ELEMENT_TYPES } from "./figureTypes";
 import { presenceByPlace } from "./presence";
 import {
   activeRelationshipLike,
-  newRelationship,
-  alignNodesToGrid,
   connectionKind,
   GRID_SIZE,
+  newRelationship,
   type SemanticZoomTier,
   semanticZoomTier,
 } from "./relationships";
@@ -277,13 +278,16 @@ export function useFigureCanvas({
     () => new Set(state.nodes.filter(belongsOnFigureBoard).map((node) => node.id)),
     [state.nodes],
   );
-  const edges = useMemo(
-    () =>
-      combineFigureFlowEdges(relationshipEdges, journeyEdges, relationshipsVisible).filter(
-        (edge) => onTheBoard.has(edge.source) && onTheBoard.has(edge.target),
-      ),
-    [onTheBoard, relationshipEdges, journeyEdges, relationshipsVisible],
-  );
+  const edges = useMemo(() => {
+    const shown = combineFigureFlowEdges(
+      relationshipEdges,
+      journeyEdges,
+      relationshipsVisible,
+    ).filter((edge) => onTheBoard.has(edge.source) && onTheBoard.has(edge.target));
+    return roundCards(prototypeWay())
+      ? routeRoundCards(state.nodes.filter(belongsOnFigureBoard), shown)
+      : shown;
+  }, [onTheBoard, relationshipEdges, journeyEdges, relationshipsVisible, state.nodes]);
 
   const onConnect = useCallback(
     (connection: Connection) => {
@@ -378,7 +382,7 @@ export function useFigureCanvas({
   );
   const alignAllNodes = useCallback(() => {
     const { nodes } = latestStateRef.current;
-    changeState((current) => ({ ...current, nodes: alignNodesToGrid(current.nodes) }));
+    changeState((current) => ({ ...current, nodes: arrange(current, prototypeWay()) }));
     window.requestAnimationFrame(() => {
       updateNodeInternals(nodes.map((node) => node.id));
       // Tidying up can push cards out of the viewport. Whoever arranges wants to see the

@@ -62,6 +62,8 @@ export type GraphEdgeLabelPlacementOptions = {
    * shared, so the labelled edge's own part is worked out against them as well (T-579).
    */
   otherRoutes?: readonly GraphEdgeRouteShape[];
+  /** Prefer a point of the line where the label covers no other line (T-663 prototype). */
+  avoidLines?: boolean;
   /** Counts the work of the pass, for tests that bound it: see GraphEdgeLabelMetrics. */
   metrics?: GraphEdgeLabelMetrics;
 };
@@ -113,6 +115,8 @@ type CandidateScore = {
    */
   ownership: number;
   collisions: number;
+  /** Other lines the label would lie on; 0 unless `avoidLines` asks for it. */
+  lines: number;
   overlapArea: number;
   displacementSquared: number;
   candidateIndex: number;
@@ -509,6 +513,17 @@ class RouteIndex {
       });
   }
 
+  /** How many routes other than `own` pass through the rectangle (T-663 prototype). */
+  under(rect: GraphRect, own: number): number {
+    const found = new Set<number>();
+    for (const key of this.keys(rect)) {
+      for (const entry of this.cells.get(key) ?? []) {
+        if (entry.shape !== own && touches(rect, entry.bounds)) found.add(entry.shape);
+      }
+    }
+    return found.size;
+  }
+
   private *keys(bounds: GraphRect): Generator<string> {
     const reach = expandRect(bounds, SHARE_TOLERANCE);
     const left = Math.floor(reach.x / ROUTE_INDEX_CELL);
@@ -604,6 +619,7 @@ function scoreCandidate(
   expandedRects: readonly GraphRect[],
   candidateIndex: number,
   ownership: number,
+  lines = 0,
 ): CandidateScore {
   let collisions = 0;
   let totalOverlapArea = 0;
@@ -618,6 +634,7 @@ function scoreCandidate(
   return {
     ownership,
     collisions,
+    lines,
     overlapArea: totalOverlapArea,
     displacementSquared: (centerX - idealCenter.x) ** 2 + (centerY - idealCenter.y) ** 2,
     candidateIndex,
@@ -663,8 +680,8 @@ function better(candidate: CandidateScore, current: CandidateScore): boolean {
   return (
     candidate.collisions < current.collisions ||
     (candidate.collisions === current.collisions &&
-      (candidate.ownership < current.ownership ||
-        (candidate.ownership === current.ownership &&
+      (candidate.lines + candidate.ownership < current.lines + current.ownership ||
+        (candidate.lines + candidate.ownership === current.lines + current.ownership &&
           (candidate.overlapArea < current.overlapArea ||
             (candidate.overlapArea === current.overlapArea &&
               (candidate.displacementSquared < current.displacementSquared ||
@@ -880,8 +897,17 @@ export function placeGraphEdgeLabels(
       [normalizedObstacles, placedBounds],
       clearance,
     );
+    const own = shapeIndex.get(shape) ?? -1;
     candidates.forEach(({ pathRatio, center, hitBounds }, candidateIndex) => {
-      const score = scoreCandidate(hitBounds, ideal, inReach, candidateIndex, ownership(pathRatio));
+      const lines = options.avoidLines ? index.under(boundsAt(center, size), own) : 0;
+      const score = scoreCandidate(
+        hitBounds,
+        ideal,
+        inReach,
+        candidateIndex,
+        ownership(pathRatio),
+        lines,
+      );
       if (bestScore && !better(score, bestScore)) return;
       bestScore = score;
       bestHitBounds = hitBounds;

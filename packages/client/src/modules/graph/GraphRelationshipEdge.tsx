@@ -53,6 +53,8 @@ export type GraphRelationshipEdgeData = {
   labelCollisionFallback?: boolean;
   labelPathRatio?: number;
   pathData?: string;
+  /** A course the board chose for this line (T-663 prototype); it stands for the plain one. */
+  route?: string;
   labelBadges?: readonly GraphEdgeLabelBadge[];
   labelTitle?: string;
   onLabelClick?: (edgeId: string) => void;
@@ -154,7 +156,7 @@ function graphHandleAnchor(
   }
 }
 
-function graphEdgeRoute(edge: Edge, sourceRect: GraphRect, targetRect: GraphRect) {
+export function graphEdgeRoute(edge: Edge, sourceRect: GraphRect, targetRect: GraphRect) {
   const source = graphHandleAnchor(sourceRect, edge.sourceHandle, "source");
   const target = graphHandleAnchor(targetRect, edge.targetHandle, "target");
   const [pathData, labelX, labelY] = getSmoothStepPath({
@@ -165,11 +167,12 @@ function graphEdgeRoute(edge: Edge, sourceRect: GraphRect, targetRect: GraphRect
     targetY: target.point.y,
     targetPosition: target.position,
   });
+  const chosen = (edge.data as GraphRelationshipEdgeData | undefined)?.route;
   return {
     source: source.point,
     target: target.point,
     idealCenter: { x: labelX, y: labelY },
-    pathData,
+    pathData: chosen ?? pathData,
   };
 }
 
@@ -209,6 +212,8 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
      * every label once more.
      */
     keep?: { positioned: readonly EdgeType[]; movedNodeIds: ReadonlySet<string> };
+    /** See GraphEdgeLabelPlacementOptions (T-663 prototype). */
+    avoidLines?: boolean;
     /** Work counters for tests: see GraphEdgeLabelMetrics. */
     metrics?: GraphEdgeLabelMetrics;
   } = {},
@@ -302,6 +307,7 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
   const placements = placeGraphEdgeLabels(requests, obstacles, {
     reserved,
     otherRoutes,
+    ...(options.avoidLines ? { avoidLines: true } : {}),
     ...(options.metrics ? { metrics: options.metrics } : {}),
   });
   return settle(
