@@ -23,7 +23,9 @@ describe("PlatformGateway", () => {
 
   it("forgets at the sign-out what was not to stay on this device (T-264)", () => {
     const { secrets } = createPlatformGateway();
+    localStorage.setItem("quiltor-secret:from-before-holders", "c");
     secrets.setHolder("local");
+    expect(localStorage.getItem("quiltor-secret:from-before-holders")).toBeNull();
     secrets.set("for-the-tab", "a", { remember: false });
     secrets.set("for-the-device", "b", { remember: true });
     secrets.endSession();

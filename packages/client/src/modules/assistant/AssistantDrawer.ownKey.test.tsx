@@ -112,6 +112,44 @@ describe("an own key answers only where the author chose it (F-264s2-1)", () => 
   });
 });
 
+describe("the choice changed in another tab (F-264s3-1)", () => {
+  // The server AI stands for the engine this tab shows: it can answer at once.
+  const inAnotherTab = () => preferences.set("quiltor-assistant-engine", "cloud");
+  const sent = () => JSON.stringify(vi.mocked(api.chat).mock.calls[0]);
+
+  it("shows the new one at once, and keeps what she is writing", async () => {
+    await open("server", { serverAi: true });
+    const field = screen.getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" });
+    fireEvent.change(field, { target: { value: "Wo wohnt Ada?" } });
+    act(() => {
+      inAnotherTab();
+      window.dispatchEvent(new StorageEvent("storage", { key: "quiltor-assistant-engine" }));
+    });
+    expect(screen.getByRole("radio", { name: "Eigener Schlüssel" })).toBeChecked();
+    expect(field).toHaveValue("Wo wohnt Ada?");
+    fireEvent.click(screen.getByRole("button", { name: "Nachricht senden" }));
+    await waitFor(() => expect(api.chat).toHaveBeenCalled());
+    expect(sent()).toContain('"kind":"cloud"');
+  });
+
+  it("sends with the shown one when the event was missed", async () => {
+    await open("server", { serverAi: true });
+    inAnotherTab();
+    await trySending();
+    await waitFor(() => expect(api.chat).toHaveBeenCalled());
+    expect(screen.getByRole("radio", { name: "Server-KI" })).toBeChecked();
+    expect(sent()).not.toContain('"kind":"cloud"');
+  });
+
+  it("still counts for the very next send when it was made here", async () => {
+    await open("server", { serverAi: true });
+    fireEvent.click(screen.getByRole("radio", { name: "Eigener Schlüssel" }));
+    await trySending();
+    await waitFor(() => expect(api.chat).toHaveBeenCalled());
+    expect(sent()).toContain('"kind":"cloud"');
+  });
+});
+
 describe("another account in the same browser (F-264s2-2)", () => {
   it.each([
     ["in the tab whose session expired", false],

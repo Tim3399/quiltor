@@ -64,6 +64,12 @@ function domStorage(kind: "sessionStorage" | "localStorage"): Storage | null {
   }
 }
 
+function secretNames(store: Storage | null): string[] {
+  return Array.from({ length: store?.length ?? 0 }, (_, index) => store?.key(index) ?? "").filter(
+    (key) => key.startsWith(SECRET_PREFIX),
+  );
+}
+
 let secretHolder: string | null = null;
 const secretListeners = new Set<() => void>();
 const secretsChanged = () => {
@@ -73,10 +79,21 @@ const secretsChanged = () => {
 const secretKey = (name: string) =>
   `${SECRET_PREFIX}${encodeURIComponent(secretHolder ?? "")}:${name}`;
 
+/** Names from before secrets had a holder: nobody reads them, and nobody could forget them. */
+function removeSecretsWithoutHolder() {
+  for (const kind of ["sessionStorage", "localStorage"] as const) {
+    const store = domStorage(kind);
+    for (const key of secretNames(store)) {
+      if (!key.slice(SECRET_PREFIX.length).includes(":")) store?.removeItem(key);
+    }
+  }
+}
+
 export const browserSecrets: SecretStore = {
   setHolder(holder) {
     if (holder === secretHolder) return;
     secretHolder = holder;
+    removeSecretsWithoutHolder();
     secretsChanged();
   },
   subscribe(listener) {
@@ -122,10 +139,7 @@ export const browserSecrets: SecretStore = {
   endSession() {
     memorySecrets.clear();
     const session = domStorage("sessionStorage");
-    if (!session) return;
-    for (const key of Object.keys(session)) {
-      if (key.startsWith(SECRET_PREFIX)) session.removeItem(key);
-    }
+    for (const key of secretNames(session)) session?.removeItem(key);
   },
 };
 

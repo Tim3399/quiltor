@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useSyncExternalStore } from "react";
 import { quiltorClient } from "../../../platform";
 import { useInstanceCapabilities, useUserCapabilities } from "../../../shared/capabilities";
-import { availableEngines, effectiveEngine, readEngineChoice, writeEngineChoice } from "./choice";
+import { availableEngines, createPageChoice, effectiveEngine } from "./choice";
 import { type ClientEngineSlot, type ClientEngineSlots, clientEngineSlots } from "./registry";
 import type { AssistantEngineKind } from "./types";
 import { gpuSnapshot, subscribeGpu, watchGpu } from "./webllm/gpuPage";
 import { platformVerdict } from "./webllm/platformCheck";
+
+const pageChoice = createPageChoice(() => quiltorClient.platform.preferences);
 
 export type EngineChoice = {
   /** The engines this user can pick, in display order. */
@@ -37,7 +39,7 @@ export type EngineChoice = {
    */
   unsendable: boolean;
   choose(kind: AssistantEngineKind): void;
-  /** The engine and slot as stored right now; for code that runs outside a render. */
+  /** The engine and slot this page shows right now; for code that runs outside a render. */
   current(): { engine: AssistantEngineKind; slot: ClientEngineSlot | null; unsendable: boolean };
 };
 
@@ -55,8 +57,7 @@ export function useEngineChoice(
   const serverAi = useUserCapabilities().serverAi ?? serverAiFallback;
   const clientAi = instance?.clientAi === true;
   const ownComputer = instance?.assistantInstall === true;
-  const preferences = quiltorClient.platform.preferences;
-  const [stored, setStored] = useState(() => readEngineChoice(preferences));
+  const stored = useSyncExternalStore(pageChoice.subscribe, pageChoice.get, pageChoice.get);
   // A hardware adapter: "gpu" in navigator also holds for a software one. One state for the
   // page, asked only where the browser engine could be offered, and again while it is missing
   // (T-448). null until it answers, so no note about a missing WebGPU flashes up meanwhile.
@@ -85,26 +86,19 @@ export function useEngineChoice(
       ? stored
       : null;
   const engine = effectiveEngine(stored, available, kept);
-  const choose = useCallback(
-    (kind: AssistantEngineKind) => {
-      writeEngineChoice(preferences, kind);
-      setStored(kind);
-    },
-    [preferences],
-  );
   const slot = engine === "server" ? null : (slots[engine] ?? null);
   const blocked = kept !== null && engine === kept;
   const undecided = available.length > 0 || (offerable && webgpu !== true);
   const unsendable = blocked || (undecided && !available.includes(engine));
   const current = useCallback(() => {
-    const now = effectiveEngine(readEngineChoice(preferences), available, kept);
+    const now = effectiveEngine(pageChoice.get(), available, kept);
     return {
       engine: now,
       slot: now === "server" ? null : (slots[now] ?? null),
       // Read from the choice of this moment, like the engine: the drawer may just have changed it.
       unsendable: now === kept || (undecided && !available.includes(now)),
     };
-  }, [available, kept, preferences, slots, undecided]);
+  }, [available, kept, slots, undecided]);
   return {
     available,
     engine,
@@ -115,7 +109,7 @@ export function useEngineChoice(
     gpuTooLimited: verdict === "gpu-too-limited",
     blocked,
     unsendable,
-    choose,
+    choose: pageChoice.choose,
     current,
   };
 }
