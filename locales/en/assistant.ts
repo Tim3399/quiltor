@@ -210,6 +210,10 @@ export const assistant = {
   issuePresenceBackward:
     "{name}'s presence shows a place change, but the target date is before the start date",
   issuePresenceSameDay: "{name}'s presence shows a place change on the same day",
+  issuePresenceAfterDeath:
+    "{name}'s presence still shows a place at the moment “{moment}”, but the death is already at the moment “{death}”",
+  issueMomentDateOrder:
+    "Moment “{moment}” comes after “{previous}” in the timeline but has an earlier date",
   kindCreateElement: "new element",
   kindUpdateElement: "update element",
   kindCreateTimelineMoment: "new moment",

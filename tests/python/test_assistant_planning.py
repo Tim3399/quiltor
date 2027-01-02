@@ -238,7 +238,10 @@ class AssistantPlanningTests(unittest.TestCase):
         }
         audit = validate_world(figures)
         self.assertEqual(audit["inspected"]["presenceEntries"], 2)
-        self.assertEqual(len(audit["issues"]), 1)
+        self.assertEqual(
+            [item["key"] for item in audit["issueItems"]],
+            ["issuePresenceBackward", "issueMomentDateOrder"],
+        )
 
     def test_the_fallback_reads_a_german_direction_from_the_request(self):
         # The author writes German: "gerichtet" must make the proposed relationship directed,

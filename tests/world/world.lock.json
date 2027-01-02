@@ -18638,9 +18638,9 @@
       "translatedFrom": "cc1c679bd8f01ff1"
     },
     "gold.g-ev-gate.keys": {
-      "de": "Tor|Öffnung|öffnet",
-      "en": "gate|opening|opens",
-      "translatedFrom": "8f5f90bba6046a85"
+      "de": "Tor|Öffnung|öffnet|Rückkehr",
+      "en": "gate|opening|opens|return",
+      "translatedFrom": "d61888062da587ed"
     },
     "gold.g-ev-landing.keys": {
       "de": "Landung|Ankunft|Insel|Wehl",

@@ -215,6 +215,10 @@ export const assistant = {
   issuePresenceBackward:
     "{name} wechselt laut Anwesenheit den Ort, aber das Zieldatum liegt vor dem Ausgangsdatum",
   issuePresenceSameDay: "{name} wechselt laut Anwesenheit am selben Tag den Ort",
+  issuePresenceAfterDeath:
+    "{name} ist laut Anwesenheit am Zeitpunkt „{moment}“ noch an einem Ort, stirbt aber schon am Zeitpunkt „{death}“",
+  issueMomentDateOrder:
+    "Zeitpunkt „{moment}“ steht in der Timeline nach „{previous}“, trägt aber ein früheres Datum",
   kindCreateElement: "neues Element",
   kindUpdateElement: "Element aktualisieren",
   kindCreateTimelineMoment: "neuer Zeitpunkt",

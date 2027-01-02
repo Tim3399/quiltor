@@ -413,6 +413,47 @@ class GermanWordForms(unittest.TestCase):
         self.assertEqual(self.event_counts("Brosche", keyword="Brot")["tp"], 0)
         self.assertEqual(self.event_counts("Brots", keyword="Brotes")["tp"], 0)
 
+    def test_a_chance_word_is_no_compound(self):
+        # The rest is too short for a member, or the word is on the list of chance words.
+        for title, keyword in (
+            ("Arvid hat den Brief vergessen", "Essen"),
+            ("Das Siegel und dessen Hüter", "Essen"),
+            ("Stattdessen kommt Lena", "Essen"),
+            ("Die Hoffnung des Forts", "Öffnung"),
+            ("Eine schwache Stunde", "Wache"),
+            ("Arvids Flasche", "Asche"),
+            ("Die Essenz", "Essen"),
+            ("Lena's flight", "light"),
+            ("The preflight hour", "light"),
+            ("They navigate by night", "gate"),
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(
+                    self.event_counts(title, keyword=keyword), {"tp": 0, "fp": 1, "fn": 1}
+                )
+
+    def test_a_real_compound_and_an_inflected_key_still_match(self):
+        for title, keyword in (
+            ("Das Abendessen im Fort", "Essen"),
+            ("Mittagessen", "Essen"),
+            ("Die Torwache", "Wache"),
+            ("Der Nachmittag", "Mittag"),
+            ("Die Inseln", "Insel"),
+            ("Das Fort wird geöffnet", "öffnet"),
+            ("By lamplight", "light"),
+            ("The lighthouse", "light"),
+            ("Die Handtasche", "Tasche"),
+        ):
+            with self.subTest(title=title):
+                self.assertEqual(self.event_counts(title, keyword=keyword)["tp"], 0.5)
+
+    def test_both_genitive_endings_of_a_key_too_short_for_a_compound(self):
+        # Three letters: only the genitive rule can find them, never the compound rule.
+        for title in ("Der Spruch des Rats", "Der Spruch des Rates"):
+            with self.subTest(title=title):
+                self.assertEqual(self.event_counts(title, keyword="Rat")["tp"], 0.5)
+        self.assertEqual(self.event_counts("Die Ratten", keyword="Rat")["tp"], 0)
+
     def test_genitive_of_a_name_makes_the_reference(self):
         # "Arvids" in the title names Arvid: a full hit with the keyword, not a partial one.
         self.assertEqual(

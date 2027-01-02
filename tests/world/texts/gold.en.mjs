@@ -115,7 +115,7 @@ export const texts = {
   "gold.g-e-distrust.synonyms": "distrusts|distrust|mistrusts",
   "gold.g-e-ally.synonyms": "allied|allies|ally|alliance|friends",
   "gold.g-e-rival.synonyms": "rivals|rival|enemies|feud",
-  "gold.g-ev-gate.keys": "gate|opening|opens",
+  "gold.g-ev-gate.keys": "gate|opening|opens|return",
   "gold.g-ev-watch.keys": "watch|night watch|lamp|light",
   "gold.g-ev-meal.keys": "bread|kitchen|midday|meal",
   "gold.g-ev-command.keys": "command|council|choice",

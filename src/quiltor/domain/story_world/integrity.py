@@ -61,6 +61,75 @@ def _issue(text: str, key: str, **params: object) -> _Issue:
     return _Issue(text, key, params)
 
 
+def _moment_name(moment: Mapping[str, object]) -> object:
+    return moment.get("title") or moment.get("id")
+
+
+def _after_death_issue_entries(
+    figure: Mapping[str, object],
+    presence: Sequence[Mapping[str, object]],
+    timeline: Sequence[Mapping[str, object]],
+) -> list[_Issue]:
+    """One finding per stay that the timeline places after the figure's death."""
+
+    died_id = figure.get("diedMomentId")
+    death_index = moment_order(timeline, died_id) if died_id else -1
+    if death_index < 0:
+        return []
+    late = sorted(
+        index
+        for entry in presence
+        if entry.get("elementId") == figure.get("id")
+        and (index := moment_order(timeline, entry.get("momentId"))) > death_index
+    )
+    name = figure.get("name") or figure.get("id")
+    death = _moment_name(timeline[death_index])
+    entries: list[_Issue] = []
+    for index in late:
+        moment = _moment_name(timeline[index])
+        entries.append(
+            _issue(
+                f"{name} ist laut Anwesenheit am Zeitpunkt „{moment}“ noch an einem Ort, "
+                f"stirbt aber schon am Zeitpunkt „{death}“",
+                "issuePresenceAfterDeath",
+                name=name,
+                moment=moment,
+                death=death,
+            )
+        )
+    return entries
+
+
+def _moment_date_order_issue_entries(timeline: Sequence[Mapping[str, object]]) -> list[_Issue]:
+    """One finding per step back in time between two dated moments that follow each other.
+
+    Undated moments and dates that cannot be read are stepped over. Only neighbours are
+    compared, so a single wrong date is not reported again for every moment after it.
+    """
+
+    dated = [
+        moment
+        for moment in timeline
+        if _moment_date_diff_days(moment.get("date"), moment.get("date")) is not None
+    ]
+    entries: list[_Issue] = []
+    for previous, current in pairwise(dated):
+        days = _moment_date_diff_days(previous.get("date"), current.get("date"))
+        if days is None or days >= 0:
+            continue
+        earlier, moment = _moment_name(previous), _moment_name(current)
+        entries.append(
+            _issue(
+                f"Zeitpunkt „{moment}“ steht in der Timeline nach „{earlier}“, trägt aber "
+                "ein früheres Datum",
+                "issueMomentDateOrder",
+                moment=moment,
+                previous=earlier,
+            )
+        )
+    return entries
+
+
 def _date_of(moments_by_id: Mapping[object, JsonObject], moment_id: object) -> object:
     moment = moments_by_id.get(moment_id)
     return None if moment is None else moment.get("date")
@@ -98,6 +167,7 @@ def _presence_issue_entries(figures: Mapping[str, object]) -> list[_Issue]:
                         name=name,
                     )
                 )
+        entries.extend(_after_death_issue_entries(figure, presence, timeline))
     return entries
 
 
@@ -181,6 +251,7 @@ def validate_world(figures: Mapping[str, object]) -> WorldValidation:
                 )
             version_moments.add(moment_id)
     entries.extend(_presence_issue_entries(figures))
+    entries.extend(_moment_date_order_issue_entries(object_rows(figures.get("timeline"))))
     return {
         "issues": [issue.text for issue in entries],
         "issueItems": [{"key": issue.key, "params": issue.params} for issue in entries],
