@@ -55,6 +55,7 @@ SAVE_NAMING_A_WORLD = {
     "/api/worlds/discard-preview",
 }
 SAVE_WITHOUT_WORLD_ID = {
+    "/api/assistant/consent",
     "/api/assistant/install",
     "/api/backup/login",
     "/api/backup/logout",
