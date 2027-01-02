@@ -28,7 +28,8 @@ it("scrolls again when the place has gone out of sight, and then lets go", () =>
   const sight = [true, false, true];
   const scroll = vi.fn(() => EditorView.scrollIntoView(0));
   keepInSight(view, () => sight.shift() ?? true, scroll);
-  pass(40);
+  // Long before the limit for a place that never comes into sight.
+  pass(12);
   expect(scroll).toHaveBeenCalledTimes(1);
   expect(frames).toHaveLength(0);
 });
