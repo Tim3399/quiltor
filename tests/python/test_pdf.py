@@ -317,8 +317,9 @@ class BookDocumentContractTests(unittest.TestCase):
     def test_an_export_after_one_that_hung_gets_a_window_of_its_own(self):
         """T-336-F2: nothing of the attempt that was given up is asked again."""
         waiting, ready = (json.dumps({"value": {"state": state}}) for state in ("waiting", "ready"))
-        stuck = MagicMock(**{"run_js.return_value": waiting})
-        fresh = MagicMock(**{"run_js.return_value": ready})
+        stuck, fresh = MagicMock(), MagicMock()
+        stuck.run_js.return_value = waiting
+        fresh.run_js.return_value = ready
         create = MagicMock(side_effect=[stuck, fresh])
         with patch.dict(sys.modules, webview=SimpleNamespace(create_window=create)):
             with (

@@ -4,9 +4,6 @@
   margin: 0 0 var(--spacing-field-group);
 }
 .ui-field__label {
-  /* A host sets --field-label-height where the label has to match a row beside it. */
-  min-height: var(--field-label-height, auto);
-  align-content: center;
   color: var(--muted);
   font: var(--font-field-label);
   letter-spacing: var(--tracking-label);
