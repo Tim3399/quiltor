@@ -62,6 +62,8 @@ export type GraphEdgeLabelPlacementOptions = {
    * shared, so the labelled edge's own part is worked out against them as well (T-579).
    */
   otherRoutes?: readonly GraphEdgeRouteShape[];
+  /** Prefer a place where the label lies on no other line (T-663). */
+  avoidLines?: boolean;
   /** Counts the work of the pass, for tests that bound it: see GraphEdgeLabelMetrics. */
   metrics?: GraphEdgeLabelMetrics;
 };
@@ -103,8 +105,10 @@ type PathGeometry = { segments: readonly PathSegment[]; length: number };
 export type GraphEdgeRouteShape = {
   readonly geometry: PathGeometry;
   readonly bounds: GraphRect;
-  readonly pieces: readonly { bounds: GraphRect; points: readonly GraphPoint[] }[];
+  readonly pieces: readonly RoutePiece[];
 };
+
+type RoutePiece = { bounds: GraphRect; points: readonly GraphPoint[] };
 
 type CandidateScore = {
   /**
@@ -113,6 +117,8 @@ type CandidateScore = {
    */
   ownership: number;
   collisions: number;
+  /** Other lines the label would lie on; 0 unless `avoidLines` asks for it. */
+  lines: number;
   overlapArea: number;
   displacementSquared: number;
   candidateIndex: number;
@@ -139,6 +145,8 @@ const MIN_SHARED_RUN = 12;
 const CENTRE_CLEARANCE = 4;
 /** Side of the square cells of the route index: a few cards' widths. */
 const ROUTE_INDEX_CELL = 256;
+/** More rows of cells than any board has, so that a column and a row make one number. */
+const CELL_ROWS = 2 ** 24;
 const PATH_TOKEN_PATTERN = /[MLQ]|[-+]?(?:\d*\.?\d+)(?:e[-+]?\d+)?/giu;
 
 function finiteOr(value: number, fallback: number): number {
@@ -450,16 +458,39 @@ function onRoute(
   tolerance = SHARE_TOLERANCE,
 ): boolean {
   if (!nearRect(shape.bounds, point, tolerance)) return false;
+  return shape.pieces.some((piece) => onPiece(point, piece, tolerance));
+}
+
+function onPiece(point: GraphPoint, piece: RoutePiece, tolerance: number): boolean {
+  if (!nearRect(piece.bounds, point, tolerance)) return false;
   const limit = tolerance * tolerance;
-  for (const piece of shape.pieces) {
-    if (!nearRect(piece.bounds, point, tolerance)) continue;
-    for (let index = 1; index < piece.points.length; index += 1) {
-      const from = piece.points[index - 1];
-      const to = piece.points[index];
-      if (from && to && projectOnSegment(point, from, to).squaredDistance <= limit) return true;
-    }
+  for (let index = 1; index < piece.points.length; index += 1) {
+    const from = piece.points[index - 1];
+    const to = piece.points[index];
+    if (from && to && projectOnSegment(point, from, to).squaredDistance <= limit) return true;
   }
   return false;
+}
+
+const WHOLE = { from: 0, to: 1 };
+
+/** The part of a straight segment inside the rectangle, as ratios along it. */
+function partInside(segment: LineSegment, rect: GraphRect): { from: number; to: number } | null {
+  let from = 0;
+  let to = 1;
+  const clip = (start: number, delta: number, low: number, high: number) => {
+    if (Math.abs(delta) < 1e-9) return start >= low && start <= high;
+    const one = (low - start) / delta;
+    const other = (high - start) / delta;
+    from = Math.max(from, Math.min(one, other));
+    to = Math.min(to, Math.max(one, other));
+    return from <= to;
+  };
+  const { from: a, to: b } = segment;
+  return clip(a.x, b.x - a.x, rect.x, rect.x + rect.width) &&
+    clip(a.y, b.y - a.y, rect.y, rect.y + rect.height)
+    ? { from, to }
+    : null;
 }
 
 /**
@@ -469,7 +500,7 @@ function onRoute(
  * of a route between two far-apart cards covers much of the board, its pieces do not.
  */
 class RouteIndex {
-  private readonly cells = new Map<string, { shape: number; bounds: GraphRect }[]>();
+  private readonly cells = new Map<number, { shape: number; bounds: GraphRect }[]>();
 
   constructor(private readonly shapes: readonly GraphEdgeRouteShape[]) {
     shapes.forEach((shape, index) => {
@@ -509,16 +540,32 @@ class RouteIndex {
       });
   }
 
-  private *keys(bounds: GraphRect): Generator<string> {
+  /** How many routes other than `own` pass through the rectangle (T-663). */
+  under(rect: GraphRect, own: number): number {
+    const found = new Set<number>();
+    for (const key of this.keys(rect)) {
+      for (const entry of this.cells.get(key) ?? []) {
+        if (entry.shape !== own && touches(rect, entry.bounds)) found.add(entry.shape);
+      }
+    }
+    return found.size;
+  }
+
+  private *keys(bounds: GraphRect): Generator<number> {
     const reach = expandRect(bounds, SHARE_TOLERANCE);
     const left = Math.floor(reach.x / ROUTE_INDEX_CELL);
     const right = Math.floor((reach.x + reach.width) / ROUTE_INDEX_CELL);
     const top = Math.floor(reach.y / ROUTE_INDEX_CELL);
     const bottom = Math.floor((reach.y + reach.height) / ROUTE_INDEX_CELL);
     for (let column = left; column <= right; column += 1) {
-      for (let row = top; row <= bottom; row += 1) yield `${column},${row}`;
+      for (let row = top; row <= bottom; row += 1) yield column * CELL_ROWS + row;
     }
   }
+}
+
+/** Whether a piece of the route passes through the rectangle or along its border. */
+export function routeMeets(shape: GraphEdgeRouteShape, rect: GraphRect): boolean {
+  return touches(rect, shape.bounds) && shape.pieces.some((piece) => touches(rect, piece.bounds));
 }
 
 /** Closed overlap: boxes that only meet at an edge touch. A straight route has a flat box. */
@@ -563,7 +610,40 @@ function ownStretches(
     (_, index) => (geometry.length * index) / count,
   );
   const points = offsets.map((offset) => pathPointAt(geometry, offset / geometry.length));
-  const own = points.map((point) => !near.some((shape) => onRoute(point, shape)));
+  const own = points.map(() => true);
+  const visibleAt = points.map(() => true);
+  const step = geometry.length / count;
+  let start = 0;
+  for (const segment of geometry.segments) {
+    /** Calls `mark` for the points of this segment that can lie within `margin` of the box. */
+    const eachNear = (box: GraphRect, margin: number, mark: (index: number) => void) => {
+      const part = segment.kind === "line" ? partInside(segment, expandRect(box, margin)) : WHOLE;
+      if (!part) return;
+      // One point more on both sides, so that no rounding leaves one out.
+      const first = Math.max(0, Math.floor((start + part.from * segment.length) / step) - 1);
+      const last = Math.min(count, Math.ceil((start + part.to * segment.length) / step) + 1);
+      for (let index = first; index <= last; index += 1) mark(index);
+    };
+    const bounds = expandRect(pointsBounds(segmentPoints([segment])[0] ?? []), SHARE_TOLERANCE);
+    for (const shape of near) {
+      if (!touches(bounds, shape.bounds)) continue;
+      for (const piece of shape.pieces) {
+        if (!touches(bounds, piece.bounds)) continue;
+        eachNear(piece.bounds, SHARE_TOLERANCE, (index) => {
+          const point = points[index];
+          if (own[index] && point && onPiece(point, piece, SHARE_TOLERANCE)) own[index] = false;
+        });
+      }
+    }
+    for (const card of cards) {
+      if (!touches(bounds, card)) continue;
+      eachNear(card, 0, (index) => {
+        const point = points[index];
+        if (point && insideRect(card, point)) visibleAt[index] = false;
+      });
+    }
+    start += segment.length;
+  }
   for (let start = 0; start < own.length; ) {
     if (own[start]) {
       start += 1;
@@ -576,9 +656,7 @@ function ownStretches(
     if (endOffset - startOffset < MIN_SHARED_RUN) own.fill(true, start, end + 1);
     start = end + 1;
   }
-  const visible = points.map(
-    (point, index) => own[index] && !cards.some((card) => insideRect(card, point)),
-  );
+  const visible = own.map((isOwn, index) => isOwn && visibleAt[index]);
   const stretches: OwnStretch[] = [];
   visible.forEach((isVisible, index) => {
     if (!isVisible) return;
@@ -598,12 +676,19 @@ function extentAlongRoute(geometry: PathGeometry, offset: number, size: GraphSiz
   return Math.abs(after.x - before.x) >= Math.abs(after.y - before.y) ? size.width : size.height;
 }
 
+function displacementSquared(bounds: GraphRect, idealCenter: GraphPoint): number {
+  const centerX = bounds.x + bounds.width / 2;
+  const centerY = bounds.y + bounds.height / 2;
+  return (centerX - idealCenter.x) ** 2 + (centerY - idealCenter.y) ** 2;
+}
+
 function scoreCandidate(
   bounds: GraphRect,
   idealCenter: GraphPoint,
   expandedRects: readonly GraphRect[],
   candidateIndex: number,
   ownership: number,
+  lines = 0,
 ): CandidateScore {
   let collisions = 0;
   let totalOverlapArea = 0;
@@ -613,13 +698,12 @@ function scoreCandidate(
     collisions += 1;
     totalOverlapArea += area;
   }
-  const centerX = bounds.x + bounds.width / 2;
-  const centerY = bounds.y + bounds.height / 2;
   return {
     ownership,
     collisions,
+    lines,
     overlapArea: totalOverlapArea,
-    displacementSquared: (centerX - idealCenter.x) ** 2 + (centerY - idealCenter.y) ** 2,
+    displacementSquared: displacementSquared(bounds, idealCenter),
     candidateIndex,
   };
 }
@@ -663,8 +747,8 @@ function better(candidate: CandidateScore, current: CandidateScore): boolean {
   return (
     candidate.collisions < current.collisions ||
     (candidate.collisions === current.collisions &&
-      (candidate.ownership < current.ownership ||
-        (candidate.ownership === current.ownership &&
+      (candidate.lines + candidate.ownership < current.lines + current.ownership ||
+        (candidate.lines + candidate.ownership === current.lines + current.ownership &&
           (candidate.overlapArea < current.overlapArea ||
             (candidate.overlapArea === current.overlapArea &&
               (candidate.displacementSquared < current.displacementSquared ||
@@ -880,8 +964,25 @@ export function placeGraphEdgeLabels(
       [normalizedObstacles, placedBounds],
       clearance,
     );
+    const own = shapeIndex.get(shape) ?? -1;
     candidates.forEach(({ pathRatio, center, hitBounds }, candidateIndex) => {
-      const score = scoreCandidate(hitBounds, ideal, inReach, candidateIndex, ownership(pathRatio));
+      // Nothing beats a free place on the edge's own part but a free one nearer to the ideal.
+      if (
+        bestScore &&
+        bestScore.collisions + bestScore.ownership + bestScore.lines === 0 &&
+        displacementSquared(hitBounds, ideal) >= bestScore.displacementSquared
+      ) {
+        return;
+      }
+      const lines = options.avoidLines ? index.under(boundsAt(center, size), own) : 0;
+      const score = scoreCandidate(
+        hitBounds,
+        ideal,
+        inReach,
+        candidateIndex,
+        ownership(pathRatio),
+        lines,
+      );
       if (bestScore && !better(score, bestScore)) return;
       bestScore = score;
       bestHitBounds = hitBounds;
