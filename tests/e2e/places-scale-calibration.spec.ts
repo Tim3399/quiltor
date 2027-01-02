@@ -370,6 +370,25 @@ test("(g) With Shift the frame distorts, keeps its scale and asks to measure aga
   await expect(page.getByText("Maßstab messen: Setze den Anfang der Strecke.")).toBeVisible();
 });
 
+test("(g2) A resize let go over a disabled button ends there and is stored", async ({ page }) => {
+  const { world } = await openHarbourMap(page);
+  const mapId = world.ids.figures.nordhafen;
+  await selectHarbour(page, world.id, mapId);
+  // A map with places on it cannot be deleted; the button lies right of the canvas.
+  const button = page.getByRole("button", { name: "Ort löschen" });
+  await expect(button).toBeDisabled();
+  const target = await button.boundingBox();
+  const grip = await page.locator(".place-map-node__handle.bottom.right").boundingBox();
+  if (!target || !grip) throw new Error("The button or the grip has no screen geometry.");
+  await dragCorner(
+    page,
+    target.x + target.width / 2 - (grip.x + grip.width / 2),
+    target.y + target.height / 2 - (grip.y + grip.height / 2),
+    true,
+  );
+  await frameChanged(page, world.id, mapId, 1500);
+});
+
 test("(h) One undo takes back both the size and the scale", async ({ page }) => {
   const { world } = await openHarbourMap(page);
   const mapId = world.ids.figures.nordhafen;

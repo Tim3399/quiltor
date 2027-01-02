@@ -8,6 +8,7 @@ import {
   MoreHorizontal,
   Plus,
   Upload,
+  Waypoints,
 } from "lucide-react";
 import { useRef, useState } from "react";
 import {
@@ -107,7 +108,7 @@ export function FigureToolbar({
       {/* Below the phone width the row has no room for the paths toggle (T-258). */}
       {tiny && (
         <MenuItem
-          icon={<Link2 />}
+          icon={<Waypoints />}
           checked={relationshipsVisible}
           disabled={!state.edges.length}
           label={t("relationshipsToggle")}
@@ -203,7 +204,7 @@ export function FigureToolbar({
                   <ToolbarButton
                     label={t("relationshipsToggle")}
                     collapseAt="medium"
-                    icon={<Link2 />}
+                    icon={<Waypoints />}
                     disabled={!state.edges.length}
                     aria-pressed={relationshipsVisible}
                     onClick={() => onRelationshipsVisibleChange(!relationshipsVisible)}

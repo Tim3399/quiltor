@@ -2098,7 +2098,8 @@ test("Content search and commands share one palette", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Timeline" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Noch keine Timeline" })).toBeVisible();
   await page.getByRole("button", { name: "Zeitpunkt hinzufügen" }).click();
-  await expect(page.getByRole("heading", { name: "Neuer Zeitpunkt" })).toBeVisible();
+  // The page names the chosen moment; the details window beside it has the same name as its title.
+  await expect(page.getByRole("heading", { name: "Neuer Zeitpunkt", level: 1 })).toBeVisible();
   if ((page.viewportSize()?.width || 0) > 640)
     await expect(page.getByRole("navigation", { name: "Timeline" })).toBeVisible();
   else await expect(page.getByText("1 von 1")).toBeVisible();

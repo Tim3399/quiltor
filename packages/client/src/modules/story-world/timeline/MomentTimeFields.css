@@ -1,6 +1,8 @@
 .timeline-calendar-date {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  /* Wide enough for a month's name beside the arrow: in the narrow details window the year
+     wraps below instead of squeezing all three. */
+  grid-template-columns: repeat(auto-fit, minmax(90px, 1fr));
   gap: var(--space-8);
   margin: 0;
   padding: var(--space-10);
