@@ -50,8 +50,8 @@ const NO_NUMBER =
 
 /** Words behind a number that are the same for one and for many, or do not name the things. */
 const SAME_FOR_ONE = {
-  de: /^(?:Kapitel|Treffer|Zeichen|von|bis|px|erkannt|ersetzt|ausgelassen|zurückgestellt|im|auf|weitere)$/,
-  en: /^(?:of|px|detected|replaced|left|set|in|on|more)$/,
+  de: /^(?:Kapitel|Treffer|Zeichen|von|bis|px|erkannt|ersetzt|ausgeblendet|ausgelassen|zurückgestellt|im|auf|weitere)$/,
+  en: /^(?:of|px|detected|replaced|hidden|left|set|in|on|more)$/,
 };
 
 /** Messages with a plain plural behind a number that is never one there. */
