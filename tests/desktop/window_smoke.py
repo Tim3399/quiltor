@@ -675,17 +675,13 @@ def drive(window: Any, step: str, report: Path, watch_seconds: float) -> None:
 
 
 #: What a print page that is not ready is doing. Only states and counts, no text of the book and no
-#: address: the log is public. `step` says what the pagination is at, `frames` is "late" where a
-#: page that calls itself visible got no animation frame in time.
+#: address: the log is public.
 VIEW_JS = """
 (function () {
-  var root = document.querySelector('.print-document');
   return {
     loaded: document.readyState,
     visible: document.visibilityState,
-    frames: root && root.getAttribute('data-book-frames'),
-    book: Boolean(root),
-    step: root && root.getAttribute('data-book-step'),
+    book: Boolean(document.querySelector('.print-document')),
     sheets: document.querySelectorAll('.pagedjs_page').length,
     fonts: document.fonts.status
   };

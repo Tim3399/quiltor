@@ -353,11 +353,17 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
         self.assertEqual(torn["shifted"], 0)
         self.assertEqual(torn["parts"][0][1], "r\u00adbeits")
 
+    def test_what_the_smoke_asks_the_print_page_can_be_asked_on_every_system(self):
+        """read_page refuses what is not ASCII: a letter more here and no book was ever ready on
+        Windows, while macOS, which asks another way, was green (T-336-F2)."""
+        self.assertTrue(self.smoke.window_book.LINES_JS.isascii())
+        self.assertTrue(self.smoke.VIEW_JS.isascii())
+
     def test_an_export_that_hangs_tells_what_the_page_was_doing(self):
         """T-336-F2: states and kinds of errors, and no word of an error, which could quote the page."""
         from quiltor.infrastructure.pdf import hidden_window, wkwebview
 
-        view = {"visible": "visible", "step": "pages", "frames": None}
+        view = {"visible": "visible", "book": True, "sheets": 3}
         answers = MagicMock(
             side_effect=[
                 {"state": "waiting", "view": view},

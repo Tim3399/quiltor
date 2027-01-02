@@ -61,10 +61,6 @@ export function BookDocument({
         .catch(() => {})
         .then(async () => {
           if (cancelled || !host.current) return;
-          // How far the book is, for the one who waits for it from outside (T-336-F2).
-          const step = (name: "loading" | "pages" | "finishing") =>
-            host.current?.setAttribute("data-book-step", name);
-          step("loading");
           let stage: HTMLDivElement | undefined;
           let previewer: import("pagedjs").Previewer | undefined;
           let printStyle: HTMLStyleElement | undefined;
@@ -91,7 +87,6 @@ export function BookDocument({
               loadBookFont(settings.fontFamily),
             ]);
             if (cancelled) return;
-            step("pages");
             stage = document.createElement("div");
             stage.className = "book-pagination-stage";
             stage.setAttribute("aria-hidden", "true");
@@ -99,9 +94,7 @@ export function BookDocument({
             document.body.append(stage);
             // A hidden page gets no animation frames, and Paged.js waits for them; it reads
             // the function when the Previewer is built (T-459, the desktop's print window).
-            const restoreFrames = framesWhileHidden(() =>
-              host.current?.setAttribute("data-book-frames", "late"),
-            );
+            const restoreFrames = framesWhileHidden();
             try {
               previewer = new Previewer();
               previewer.chunker.hooks.onOverflow.register(breakBehindSoftHyphen);
@@ -118,7 +111,6 @@ export function BookDocument({
               cleanup();
               return;
             }
-            step("finishing");
             hyphenation?.removeUnusedSoftHyphens(stage);
             const pages = annotateBookPages(stage, settings);
             if (!pages.length) throw new Error("Book pagination produced no pages");
