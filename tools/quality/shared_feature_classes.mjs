@@ -25,7 +25,6 @@ export const SHARED_FEATURE_CLASSES = Object.freeze({
   "figure-layout":
     "Grid frame of figures AND places. Change the column count only under .figure-workspace -- see StoryGraphLayout.test.ts.",
   "layout-without-inspector": "The same frame without the control column, in both views.",
-  "has-selection": "Selection state of the inspector in figures and places.",
   "is-connecting": "The canvas connecting mode, in figures and places.",
   "importance-mark": "The star on a card, the same one in figures and places.",
   "place-node__pinned":
@@ -34,7 +33,6 @@ export const SHARED_FEATURE_CLASSES = Object.freeze({
   "graph-viewport-surface": "Canvas shell from the graph module; world graph and storyboard.",
   "has-minimap": "State of that same shell; it drives the keep-clear areas along the bottom edge.",
   "graph-edge-surface": "Edge surface from the graph module; world graph and storyboard.",
-  "graph-edge-inspector-panel": "Edge inspector from the graph module; world graph and storyboard.",
   "directed-handle": "Connection handle from the figure board; the storyboard uses the same one.",
   "neutral-handle": "Undirected connection handle, likewise from the figure board.",
   "focus-side-toggle": "Described in FocusPanels.css, rendered by WorkspaceLayout.",
