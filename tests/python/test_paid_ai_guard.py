@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any, ClassVar
 from unittest.mock import patch
 
+import _isolation  # noqa: F401
+
 from quiltor.bootstrap import build_web_application
 from quiltor.delivery.http import routes
 from quiltor.modules.assistant.consent import NOTICE_VERSION

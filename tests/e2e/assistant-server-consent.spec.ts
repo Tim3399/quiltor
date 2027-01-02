@@ -25,6 +25,9 @@ const test = base.extend<object, { hosted: HostedConsent }>({
   baseURL: async ({ hosted }, use) => use(hosted.quiltorUrl),
 });
 
+// A server of its own, a sign-in and a seeded world before the first step.
+test.describe.configure({ timeout: 120_000 });
+
 async function open(page: Page, hosted: HostedConsent, sub: string): Promise<Locator> {
   await hosted.signInAs(sub);
   await page.goto("/login");
@@ -63,7 +66,8 @@ async function agreeAskWithdraw(page: Page, drawer: Locator): Promise<void> {
   await expect(asked).toBeFocused();
 
   await askAssistant(drawer, "Wer ist Mara?");
-  await expect(drawer.getByText("Mara ist da.")).toBeVisible();
+  // The first job of a fresh server reads the whole world, which is slow on a busy machine.
+  await expect(drawer.getByText("Mara ist da.")).toBeVisible({ timeout: 45_000 });
 
   const withdraw = asked.getByRole("button", { name: "Zustimmung widerrufen" });
   await withdraw.focus();
