@@ -18,6 +18,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import { Button } from "../../design";
+import { type BoardPlan, LABEL_TARGET_SIZE, labelTarget } from "./boardPlan";
 import { GRAPH_CONNECTION_HANDLES } from "./connectionModel";
 import {
   type GraphEdgeLabelMetrics,
@@ -28,17 +29,18 @@ import {
   graphEdgeLabelMinZoom,
   graphEdgeRouteShape,
   placeGraphEdgeLabels,
-  routeMeets,
 } from "./edgeLabelPlacement";
 import { GRAPH_RELATIONSHIP_EDGE_TYPE } from "./edgePresentation";
-import { type CoursePlan, courseOf, drawCourse } from "./lineCourses";
+import { courseOf, drawCourse, type LineCourse } from "./lineCourses";
 import "./GraphRelationshipEdge.css";
 
 const FALLBACK_NODE_SIZE = { width: 200, height: 96 } as const;
 const LABEL_HEIGHT = 24;
 const LABEL_MIN_WIDTH = 44;
 const LABEL_MAX_WIDTH = 220;
-const INTERACTIVE_TARGET_SIZE = 44;
+const INTERACTIVE_TARGET_SIZE = LABEL_TARGET_SIZE;
+/** With a plan to come, the page itself places at most this many labels at once (T-663). */
+const LABELS_IN_PAGE = 40;
 // Below this zoom a 44px target no longer fits into the room placement keeps free of cards.
 const POINTER_TARGET_MIN_ZOOM = graphEdgeLabelMinZoom(INTERACTIVE_TARGET_SIZE);
 const JOURNEY_HANDLE_INLINE_RATIO = 0.26;
@@ -160,7 +162,7 @@ function graphEdgeRoute(
   edge: Edge,
   sourceRect: GraphRect,
   targetRect: GraphRect,
-  plan: CoursePlan | undefined,
+  course?: LineCourse,
 ) {
   const source = graphHandleAnchor(sourceRect, edge.sourceHandle, "source");
   const target = graphHandleAnchor(targetRect, edge.targetHandle, "target");
@@ -172,7 +174,6 @@ function graphEdgeRoute(
     targetY: target.point.y,
     targetPosition: target.position,
   });
-  const course = plan && courseOf(plan, edge, sourceRect, targetRect);
   return {
     source: source.point,
     target: target.point,
@@ -200,66 +201,28 @@ export function graphEdgeLabelSize(label: string, badgeCount = 0): GraphSize {
   };
 }
 
-type OnLabelClick = ((edgeId: string) => void) | undefined;
-type Shape = ReturnType<typeof graphEdgeRouteShape>;
-
 /** How large the label of an edge is; undefined for an edge that shows none. */
-function edgeLabelSizeOf(edge: Edge): GraphSize | undefined {
+export function edgeLabelSizeOf(edge: Edge): GraphSize | undefined {
   const label = typeof edge.label === "string" ? edge.label.trim() : "";
   const badges = labelBadgesOf(edge.data as GraphRelationshipEdgeData | undefined);
   return label || badges.length ? graphEdgeLabelSize(label, badges.length) : undefined;
 }
 
-/** What a placed label covers; where it takes clicks, with the area that takes them. */
-function labelRoom(at: GraphPoint, size: GraphSize, onLabelClick?: OnLabelClick): GraphRect {
-  const { width, height } = onLabelClick ? labelHitTargetSize(size, 1) : size;
+/** What a placed label keeps free; where it takes clicks, with the area that takes them. */
+function labelRoom(at: GraphPoint, size: GraphSize, clickable: boolean): GraphRect {
+  const { width, height } = clickable ? labelTarget(size) : size;
   return { x: at.x - width / 2, y: at.y - height / 2, width, height };
 }
 
-const overlap = (a: GraphRect, b: GraphRect) =>
-  a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+const shapeOfCourse = new WeakMap<LineCourse, { pathData: string; shape: GraphEdgeRouteShape }>();
 
-const pathOf = (edge: Edge | undefined) =>
-  (edge?.data as GraphRelationshipEdgeData | undefined)?.pathData;
-
-function withData<EdgeType extends Edge>(
-  edge: EdgeType,
-  data: GraphRelationshipEdgeData,
-): EdgeType {
-  return { ...edge, data: { ...(edge.data ?? {}), ...data } };
-}
-
-const clickable = (edge: Edge, onLabelClick: OnLabelClick) =>
-  edge.selectable === false || !onLabelClick ? {} : { onLabelClick };
-
-/** The label of an unchanged line where it was, unless a card or a new line has come there. */
-function stayingLabel(
-  edge: Edge,
-  before: GraphRelationshipEdgeData,
-  around: {
-    obstacles: readonly GraphRect[];
-    news: readonly GraphEdgeRouteShape[];
-    onLabelClick: OnLabelClick;
-  },
-): { data: GraphRelationshipEdgeData; room: GraphRect } | undefined {
-  const { labelPlacement, labelSize, labelCollisionFallback, labelPathRatio } = before;
-  const size = edgeLabelSizeOf(edge);
-  if (!labelPlacement || !labelSize || !size || labelCollisionFallback) return undefined;
-  if (!sameFields(size, labelSize)) return undefined;
-  const room = labelRoom(labelPlacement, labelSize, around.onLabelClick);
-  const card = labelRoom(labelPlacement, labelSize);
-  if (around.obstacles.some((obstacle) => overlap(obstacle, room))) return undefined;
-  if (around.news.some((shape) => routeMeets(shape, card))) return undefined;
-  return {
-    data: {
-      labelPlacement,
-      labelSize,
-      labelCollisionFallback,
-      labelPathRatio,
-      ...clickable(edge, around.onLabelClick),
-    },
-    room,
-  };
+/** The shape of a course as it is drawn, kept while it is drawn so. */
+function courseShape(course: LineCourse, pathData: string, metrics?: GraphEdgeLabelMetrics) {
+  const known = shapeOfCourse.get(course);
+  if (known?.pathData === pathData) return known.shape;
+  const shape = graphEdgeRouteShape({ pathData }, metrics);
+  if (shape) shapeOfCourse.set(course, { pathData, shape });
+  return shape;
 }
 
 /**
@@ -280,17 +243,12 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
      */
     keep?: { positioned: readonly EdgeType[]; movedNodeIds: ReadonlySet<string> };
     /**
-     * The courses of the lines that go round the cards (T-663). A line without one, or one at a
-     * card that has moved since, runs as React Flow draws it. With courses the labels also keep
-     * off the other lines where they can.
+     * Lines that go round the cards, and the places of their labels (T-663). An edge the plan
+     * still holds for is drawn as planned. The others, at a card that has moved since, run as
+     * React Flow draws them, and their labels are placed here around the planned ones; when
+     * those are many, they stay in the middle of their lines until the next plan is there.
      */
-    courses?: CoursePlan;
-    /**
-     * The full pass before this one, read only with courses. A label stays where it was while
-     * its line is the same and no card, and no line that is new, has come to lie there. Only the
-     * others are placed again, around them: on a large board a fraction of the work.
-     */
-    after?: readonly EdgeType[];
+    plan?: BoardPlan;
     /** Work counters for tests: see GraphEdgeLabelMetrics. */
     metrics?: GraphEdgeLabelMetrics;
   } = {},
@@ -304,7 +262,7 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
       if (!data?.labelPlacement || !data.labelSize) continue;
       if (movedNodeIds.has(previous.source) || movedNodeIds.has(previous.target)) continue;
       kept.set(previous.id, previous);
-      reserved.push(labelRoom(data.labelPlacement, data.labelSize, options.onLabelClick));
+      reserved.push(labelRoom(data.labelPlacement, data.labelSize, !!options.onLabelClick));
     }
   }
   const nodeRects = new Map(
@@ -318,43 +276,55 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
   );
   const obstacles = nodes.map(nodeObstacle);
   const routes = new Map<string, ReturnType<typeof graphEdgeRoute>>();
-  const { courses, onLabelClick } = options;
-  const route = (edge: Edge, sourceRect: GraphRect, targetRect: GraphRect) => {
+  const route = (edge: Edge, sourceRect: GraphRect, targetRect: GraphRect, course?: LineCourse) => {
     if (options.metrics) options.metrics.routes += 1;
-    return graphEdgeRoute(edge, sourceRect, targetRect, courses);
+    return graphEdgeRoute(edge, sourceRect, targetRect, course);
+  };
+  const withData = (edge: EdgeType, data: GraphRelationshipEdgeData): EdgeType => ({
+    ...edge,
+    data: {
+      ...(edge.data ?? {}),
+      ...data,
+      ...(edge.selectable === false || !options.onLabelClick
+        ? {}
+        : { onLabelClick: options.onLabelClick }),
+    },
+  });
+  /** The lines drawn as planned; their shapes are needed only where a label is placed here. */
+  const planned: { course: LineCourse; pathData: string }[] = [];
+  const drawPlanned = (edge: EdgeType, sourceRect: GraphRect, targetRect: GraphRect): boolean => {
+    const course = options.plan && courseOf(options.plan, edge, sourceRect, targetRect);
+    if (!course) return false;
+    const before = kept.get(edge.id)?.data as GraphRelationshipEdgeData | undefined;
+    if (before?.pathData) {
+      planned.push({ course, pathData: before.pathData });
+      return true;
+    }
+    const size = edgeLabelSizeOf(edge);
+    const label = options.plan?.labels.get(edge.id);
+    if (size && !(label && sameFields(size, label.size))) return false;
+    const { pathData } = route(edge, sourceRect, targetRect, course);
+    planned.push({ course, pathData });
+    if (!size || !label) {
+      kept.set(edge.id, withData(edge, { pathData }));
+      return true;
+    }
+    kept.set(
+      edge.id,
+      withData(edge, {
+        labelPlacement: label.at,
+        labelSize: label.size,
+        labelCollisionFallback: label.collides,
+        labelPathRatio: label.ratio,
+        pathData,
+      }),
+    );
+    reserved.push(labelRoom(label.at, label.size, !!options.onLabelClick));
+    return true;
   };
   const settledShapes = options.keep ? routeShapesOfPass.get(options.keep.positioned) : undefined;
   const movedNodeIds = options.keep?.movedNodeIds;
   const shapes = new Map<string, GraphEdgeRouteShape>();
-  /** The paths of edges without a label: nothing else hands them the course they have. */
-  const coursed = new Map<string, string>();
-  /** The course of every edge, and the shapes of those that are not as they were (`after`). */
-  const ahead = new Map<string, { route: ReturnType<typeof graphEdgeRoute>; shape: Shape }>();
-  if (options.after && courses) {
-    const before = new Map(options.after.map((edge) => [edge.id, edge]));
-    const knownShapes = routeShapesOfPass.get(options.after);
-    const news: GraphEdgeRouteShape[] = [];
-    for (const edge of edges) {
-      const sourceRect = nodeRects.get(edge.source);
-      const targetRect = nodeRects.get(edge.target);
-      if (edge.type !== GRAPH_RELATIONSHIP_EDGE_TYPE || !sourceRect || !targetRect) continue;
-      const edgeRoute = route(edge, sourceRect, targetRect);
-      const same = pathOf(before.get(edge.id)) === edgeRoute.pathData;
-      const known = same ? knownShapes?.get(edge.id) : undefined;
-      const shape = known ?? graphEdgeRouteShape(edgeRoute, options.metrics);
-      if (!known && shape) news.push(shape);
-      ahead.set(edge.id, { route: edgeRoute, shape });
-    }
-    for (const edge of edges) {
-      const pathData = ahead.get(edge.id)?.route.pathData;
-      const data = before.get(edge.id)?.data as GraphRelationshipEdgeData | undefined;
-      if (!pathData || data?.pathData !== pathData) continue;
-      const placed = stayingLabel(edge, data, { obstacles, news, onLabelClick });
-      if (!placed) continue;
-      kept.set(edge.id, withData(edge, { ...placed.data, pathData }));
-      reserved.push(placed.room);
-    }
-  }
   // Edges drawn without a label of their own in this pass still share trunks with the
   // labelled ones; the placement needs their routes to find each label's own part (T-579).
   const otherRoutes: GraphEdgeRouteShape[] = [];
@@ -363,26 +333,23 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
     const sourceRect = nodeRects.get(edge.source);
     const targetRect = nodeRects.get(edge.target);
     if (!sourceRect || !targetRect) return [];
+    if (drawPlanned(edge, sourceRect, targetRect)) return [];
     const size = edgeLabelSizeOf(edge);
-    const known = ahead.get(edge.id);
     if (!size || kept.has(edge.id)) {
       const unmoved =
         movedNodeIds && !movedNodeIds.has(edge.source) && !movedNodeIds.has(edge.target);
-      const settledShape = known?.shape ?? (unmoved ? settledShapes?.get(edge.id) : undefined);
-      const needsPath = courses && !kept.has(edge.id);
-      const edgeRoute =
-        known?.route ??
-        (settledShape && !needsPath ? undefined : route(edge, sourceRect, targetRect));
-      const shape = settledShape ?? (edgeRoute && graphEdgeRouteShape(edgeRoute, options.metrics));
-      if (needsPath && edgeRoute) coursed.set(edge.id, edgeRoute.pathData);
+      const shape =
+        (unmoved ? settledShapes?.get(edge.id) : undefined) ??
+        graphEdgeRouteShape(route(edge, sourceRect, targetRect), options.metrics);
       if (shape) {
         otherRoutes.push(shape);
         shapes.set(edge.id, shape);
       }
       return [];
     }
-    const edgeRoute = known?.route ?? route(edge, sourceRect, targetRect);
-    const shape = known?.shape ?? graphEdgeRouteShape(edgeRoute, options.metrics);
+    const course = options.plan && courseOf(options.plan, edge, sourceRect, targetRect);
+    const edgeRoute = route(edge, sourceRect, targetRect, course);
+    const shape = graphEdgeRouteShape(edgeRoute, options.metrics);
     routes.set(edge.id, edgeRoute);
     if (shape) shapes.set(edge.id, shape);
     return [
@@ -405,30 +372,33 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
     if (!options.keep) routeShapesOfPass.set(result, shapes);
     return result;
   };
-  const unplaced = (edge: EdgeType): EdgeType => {
-    const pathData = coursed.get(edge.id);
-    return kept.get(edge.id) ?? (pathData ? withData(edge, { pathData }) : edge);
-  };
-  if (!requests.length) return settle(edges.map(unplaced));
+  if (!requests.length || (options.plan && requests.length > LABELS_IN_PAGE)) {
+    return settle(edges.map((edge) => kept.get(edge.id) ?? edge));
+  }
+  for (const { course, pathData } of planned) {
+    const shape = courseShape(course, pathData, options.metrics);
+    if (shape) otherRoutes.push(shape);
+  }
 
   const placements = placeGraphEdgeLabels(requests, obstacles, {
     reserved,
     otherRoutes,
-    ...(courses ? { avoidLines: true } : {}),
+    ...(options.plan ? { avoidLines: true } : {}),
     ...(options.metrics ? { metrics: options.metrics } : {}),
   });
   return settle(
     edges.map((edge) => {
+      const keptEdge = kept.get(edge.id);
+      if (keptEdge) return keptEdge;
       const placement = placements.get(edge.id);
       const route = routes.get(edge.id);
-      if (!placement || !route) return unplaced(edge);
+      if (!placement || !route) return edge;
       return withData(edge, {
         labelPlacement: placement.center,
         labelSize: { width: placement.bounds.width, height: placement.bounds.height },
         labelCollisionFallback: placement.collides,
         labelPathRatio: placement.pathRatio,
         pathData: route.pathData,
-        ...clickable(edge, options.onLabelClick),
       });
     }),
   );
@@ -581,8 +551,8 @@ function InteractiveGraphEdgeLabel({
 }
 
 /**
- * Whether an edge draws the same. Where its label is placed, the edge draws the route of that
- * placement (`data.pathData`) and not the ends React Flow hands it. When cards change their size,
+ * Whether an edge draws the same. Where its label is placed or it has none, the edge draws the
+ * route it was given (`data.pathData`) and not the ends React Flow hands it. When cards change their size,
  * React Flow moves the ends first and the placement follows a commit later, so without this every
  * edge of the board was drawn twice, the first time as it already stood there (T-393).
  */
@@ -590,7 +560,8 @@ export function graphRelationshipEdgePropsEqual(
   previous: EdgeProps<GraphRelationshipFlowEdge>,
   next: EdgeProps<GraphRelationshipFlowEdge>,
 ): boolean {
-  const drawsPlacedRoute = Boolean(next.data?.pathData && next.data.labelPlacement);
+  const hasLabel = Boolean(visibleLabel(next.label) || labelBadgesOf(next.data).length);
+  const drawsPlacedRoute = Boolean(next.data?.pathData && (next.data.labelPlacement || !hasLabel));
   return (
     previous.id === next.id &&
     previous.data === next.data &&

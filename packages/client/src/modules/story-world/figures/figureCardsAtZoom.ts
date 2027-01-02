@@ -1,29 +1,21 @@
-import type { CardsAtZoom, CourseCard, FitCard } from "../../graph";
+import type { CardsAtZoom, FitCard } from "../../graph";
 import { storyNodeCompactLayoutHeight, storyNodeCompactLayoutWidth } from "../StoryNodeCard";
-import type { FigureCardData, FigureFlowNode } from "./FigureNode";
+import type { FigureCardData } from "./FigureNode";
 import { SEMANTIC_ZOOM_TIER_STARTS, semanticZoomTier } from "./relationships";
 
 /** The card sizes of StoryGraph.css; the test beside this file holds them to it. */
 const CARD = { width: 200, height: 96 };
 const FAVOURITE = { width: 240, height: 112 };
 /** The line of guests below a place's card. */
-const GUESTS_HEIGHT = 22;
+export const GUESTS_HEIGHT = 22;
 /** Screen pixels: the overview's marker, as high as a favourite's pill, and the pill's most. */
 const MARKER = { mouse: 32, touch: 44 };
 const PILL_MAX_WIDTH = 140;
 /** Where StoryGraph.css draws the cards for fingers. */
 const TOUCH = "(max-width: 640px), (pointer: coarse)";
 
-/** The cards as the lines go round them: at their full size, whatever the zoom (T-663). */
-export function figureCourseCards(
-  nodes: readonly Pick<FigureFlowNode, "id" | "position" | "data">[],
-): CourseCard[] {
-  return nodes.map(({ id, position, data }) => ({
-    id,
-    rect: { ...position, ...(data.figure.important ? FAVOURITE : CARD) },
-    below: data.guests.length ? GUESTS_HEIGHT : 0,
-  }));
-}
+/** The card of a figure as the detail tier draws it. */
+export const figureCardSize = (important: boolean | undefined) => (important ? FAVOURITE : CARD);
 
 /** What a figure's card covers at a zoom, whatever tier it was measured in (T-684). */
 export function cardsAtZoom(touch: boolean, pillWidth: (card: FitCard) => number): CardsAtZoom {
@@ -35,7 +27,7 @@ export function cardsAtZoom(touch: boolean, pillWidth: (card: FitCard) => number
       const { x, y } = card;
       const important = !!(card.data as Partial<FigureCardData> | undefined)?.figure?.important;
       const tier = semanticZoomTier(zoom);
-      if (tier === "detail") return { x, y, ...(important ? FAVOURITE : CARD) };
+      if (tier === "detail") return { x, y, ...figureCardSize(important) };
       if (tier === "compact") {
         // The values StoryGraphCanvas hands the surface (storyNodeZoomStyle).
         const width = storyNodeCompactLayoutWidth(zoom, 98);

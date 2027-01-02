@@ -96,6 +96,8 @@ function controller(edges: Edge[] = []): FigureCanvasController {
   return {
     nodes: [node],
     edges,
+    plan: undefined,
+    planWaiting: false,
     selectedEdgeId: null,
     zoomTier: "detail",
     nodeZoom: createBoardZoom(),

@@ -27,15 +27,18 @@
 
 .figure-workspace .story-node .react-flow__handle {
   opacity: 0.2;
-  transition:
-    opacity var(--motion-fast) ease,
-    transform var(--motion-fast) ease;
 }
 
 .figure-workspace .story-node:hover .react-flow__handle,
 .figure-workspace .story-node.selected .react-flow__handle,
 .figure-workspace .is-connecting .react-flow__handle {
   opacity: 1;
+  /* Only where a card shows its handles. With the transition on all of them, a new zoom tier
+     faded the four handles of every card at once, each in a compositor layer of its own: a large
+     board stood still for seconds when its lines came in meanwhile (T-663). */
+  transition:
+    opacity var(--motion-fast) ease,
+    transform var(--motion-fast) ease;
 }
 
 /* The overview hides the handles, as StoryGraph.css says for every story graph; the rule

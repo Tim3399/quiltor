@@ -13,8 +13,10 @@ import { Button, Chip, EmptyState } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { useLatest } from "../../../shared/hooks/useLatest";
 import {
+  type BoardPlan,
   graphRelationshipEdgeTypes,
   keepUnchangedEdges,
+  NO_BOARD_PLAN,
   positionGraphRelationshipEdgeLabels,
 } from "../../graph";
 import { ModeBanner } from "../ModeBanner";
@@ -73,11 +75,15 @@ function labelGeometryKey(nodes: readonly FigureFlowNode[]): string {
  * Edge labels for the figure board. The full collision pass runs when the geometry settles;
  * while cards are dragged only the labels of edges at those cards are placed again, around
  * the others, which keep the places of the last full pass.
+ *
+ * With a `plan` the pass only draws what the plan says, and places the labels of the lines it
+ * does not hold for (T-663).
  */
 export function useFigureEdgeLabels(
   nodes: FigureFlowNode[],
   edges: Edge[],
   onSelectEdge: (id: string) => void,
+  plan?: BoardPlan,
 ): Edge[] {
   const geometry = labelGeometryKey(nodes);
   const dragging = nodes.some((node) => node.dragging);
@@ -87,8 +93,8 @@ export function useFigureEdgeLabels(
     () =>
       dragging
         ? null
-        : positionGraphRelationshipEdgeLabels(nodes, edges, { onLabelClick: onSelectEdge }),
-    [geometry, edges, onSelectEdge, dragging],
+        : positionGraphRelationshipEdgeLabels(nodes, edges, { onLabelClick: onSelectEdge, plan }),
+    [geometry, edges, onSelectEdge, dragging, plan],
   );
   // The last full pass, kept for the frames of the next drag. Adjusted during render, the
   // way React describes for state derived from props: one extra render when a pass
@@ -111,8 +117,12 @@ export function useFigureEdgeLabels(
       settled && settled.edges === edges && settled.onSelectEdge === onSelectEdge
         ? { positioned: settled.positioned, movedNodeIds }
         : undefined;
-    return positionGraphRelationshipEdgeLabels(nodes, edges, { onLabelClick: onSelectEdge, keep });
-  }, [geometry, edges, onSelectEdge, dragging, settled]);
+    return positionGraphRelationshipEdgeLabels(nodes, edges, {
+      onLabelClick: onSelectEdge,
+      keep,
+      plan,
+    });
+  }, [geometry, edges, onSelectEdge, dragging, settled, plan]);
   // Where `full` is new, this render is thrown away for the one with the settled pass.
   return (full && settled?.positioned) ?? partial ?? edges;
 }
@@ -133,6 +143,7 @@ function useSelectedEdge(edges: Edge[], selectedEdgeId: string | null): Edge[] {
 // React Flow's selection holds cards only: choosing a line would take the ring off the figure the
 // inspector shows. The chosen relationship is `selectedEdgeId`, and a click still says which. A
 // line is no stop for Tab: Enter opens nothing there, the labels and the figure's list do.
+const NO_LINES: Edge[] = [];
 const DEFAULT_EDGE_OPTIONS = { type: "smoothstep", selectable: false, focusable: false } as const;
 function figureMinimapColor(node: Node): string {
   return minimapColorForKind((node.data as FigureCardData).figure.type);
@@ -151,9 +162,9 @@ export function FigureCanvas({
   children,
 }: FigureCanvasProps) {
   const { t } = useI18n();
-  const { nodes, edges, zoomTier, nodeZoom } = controller;
+  const { nodes, edges, zoomTier, nodeZoom, plan = NO_BOARD_PLAN, planWaiting } = controller;
   const positionedEdges = useSelectedEdge(
-    useFigureEdgeLabels(nodes, edges, onSelectEdge),
+    useFigureEdgeLabels(nodes, planWaiting ? NO_LINES : edges, onSelectEdge, plan),
     controller.selectedEdgeId,
   );
   // Read only, by onEdgeClick below.

@@ -1,29 +1,33 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type CourseCard, type CourseLine, planLineCourses } from "./lineCourses";
-import type { LineCourseRequest } from "./lineCourses.worker";
-import { COURSE_PATIENCE_MS, useLineCourses } from "./useLineCourses";
+import { arrangeCards } from "./arrangeCards";
+import { type BoardCard, type BoardLine, planBoard } from "./boardPlan";
+import type { BoardPlanRequest } from "./boardPlan.worker";
+import { PLAN_PATIENCE_MS, useBoardPlan } from "./useBoardPlan";
 
 /** Answers when the test says so. */
 class FakeWorker {
   static made: FakeWorker[] = [];
-  readonly asked: LineCourseRequest[] = [];
+  readonly asked: BoardPlanRequest[] = [];
   onmessage: ((event: { data: unknown }) => void) | null = null;
+  onerror: (() => void) | null = null;
   terminate = vi.fn();
   constructor() {
     FakeWorker.made.push(this);
   }
-  postMessage(request: LineCourseRequest) {
+  postMessage(request: BoardPlanRequest) {
     this.asked.push(request);
   }
   answer() {
     const request = this.asked.at(-1);
     if (!request) throw new Error("Nothing was asked");
-    act(() => this.onmessage?.({ data: planLineCourses(request.cards, request.lines) }));
+    const data =
+      request.kind === "arrange" ? arrangeCards(request) : planBoard(request.cards, request.lines);
+    act(() => this.onmessage?.({ data }));
   }
 }
 
-const card = (id: string, x: number, y: number): CourseCard => ({
+const card = (id: string, x: number, y: number): BoardCard => ({
   id,
   rect: { x, y, width: 200, height: 96 },
 });
@@ -35,7 +39,7 @@ function board(count: number, x = 0) {
     card(`a${row}`, row ? 0 : x, row * 144),
     card(`b${row}`, 480, row * 144),
   ]);
-  const lines: CourseLine[] = rows.map((row) => ({
+  const lines: BoardLine[] = rows.map((row) => ({
     id: `l${row}`,
     source: `a${row}`,
     target: `b${row}`,
@@ -46,7 +50,7 @@ function board(count: number, x = 0) {
 const render = (first: ReturnType<typeof board>) =>
   renderHook(
     ({ cards, lines, held }: ReturnType<typeof board> & { held?: boolean }) =>
-      useLineCourses(cards, lines, held),
+      useBoardPlan(cards, lines, held),
     { initialProps: first as ReturnType<typeof board> & { held?: boolean } },
   );
 
@@ -70,9 +74,9 @@ describe("the courses of a board in use (T-663)", () => {
 
   it("has a worker find those of a large board and waits for them only so long", () => {
     const { result } = render(board(60));
-    expect(result.current).toEqual({ plan: undefined, waiting: true });
-    act(() => vi.advanceTimersByTime(COURSE_PATIENCE_MS));
-    expect(result.current).toEqual({ plan: undefined, waiting: false });
+    expect(result.current).toMatchObject({ plan: undefined, waiting: true });
+    act(() => vi.advanceTimersByTime(PLAN_PATIENCE_MS));
+    expect(result.current).toMatchObject({ plan: undefined, waiting: false });
     FakeWorker.made[0]?.answer();
     expect(result.current.plan?.courses.size).toBe(60);
   });
@@ -83,7 +87,7 @@ describe("the courses of a board in use (T-663)", () => {
     worker?.answer();
     const first = result.current.plan;
     rerender(board(60, 48));
-    expect(result.current).toEqual({ plan: first, waiting: false });
+    expect(result.current).toMatchObject({ plan: first, waiting: false });
     worker?.answer();
     expect(result.current.plan?.cards.get("a0")?.x).toBe(48);
   });
@@ -118,5 +122,39 @@ describe("the courses of a board in use (T-663)", () => {
     const { unmount } = render(board(60));
     unmount();
     expect(FakeWorker.made[0]?.terminate).toHaveBeenCalledOnce();
+  });
+
+  it("does the work itself where a worker does not start", () => {
+    const { result } = render(board(60));
+    act(() => FakeWorker.made[0]?.onerror?.());
+    expect(result.current.waiting).toBe(false);
+    expect(result.current.plan?.courses.size).toBe(60);
+  });
+
+  describe("arranging", () => {
+    const request = (count: number) => {
+      const { cards, lines } = board(count, 30);
+      return { cards, lines: lines.map((line) => ({ ...line, directed: true })) };
+    };
+
+    it("is done at once on a small board", () => {
+      const done = vi.fn();
+      render(board(3)).result.current.arrange(request(3), done);
+      expect(done.mock.calls[0]?.[0].places.get("a0")).toEqual({ x: 48, y: 0 });
+    });
+
+    it("has a worker of its own on a large one, and only one at a time", () => {
+      const { result } = render(board(60));
+      const done = vi.fn();
+      act(() => result.current.arrange(request(60), done));
+      act(() => result.current.arrange(request(60), done));
+      expect(FakeWorker.made).toHaveLength(2);
+      expect(done).not.toHaveBeenCalled();
+      FakeWorker.made[1]?.answer();
+      expect(done).toHaveBeenCalledOnce();
+      expect(FakeWorker.made[1]?.terminate).toHaveBeenCalledOnce();
+      // The lines are there with the new places, before the planner has looked at them.
+      expect(result.current.plan?.cards.get("a0")?.x).toBe(48);
+    });
   });
 });

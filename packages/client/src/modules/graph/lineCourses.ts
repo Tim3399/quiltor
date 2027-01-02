@@ -49,7 +49,7 @@ export type CoursePlan = {
 };
 
 /** A card on the board's 48 grid has its middle on a lane and 20 or 24 units to the next one. */
-const LANE = 24;
+export const LANE = 24;
 const LANE_X_OFFSET = 4;
 /** No lane runs closer to a card than this. */
 const MARGIN = 14;
@@ -68,28 +68,62 @@ const START_OVER_SHARE = 0.5;
 /** A board spread so wide that its net would be larger keeps React Flow's lines. */
 const MAX_CELLS = 1_500_000;
 
-/** States in order of a whole-numbered price: one list per price, read from the cheapest on. */
+const grown = (array: Int32Array, least: number): Int32Array<ArrayBuffer> => {
+  const larger = new Int32Array(Math.max(least, array.length * 2));
+  larger.set(array);
+  return larger;
+};
+
+/**
+ * States in order of a whole-numbered price: one chain per price, read from the cheapest on, the
+ * newest first. A board has millions of them, so they lie in arrays that every search uses again.
+ */
 class PriceQueue {
-  private readonly lists: number[][] = [];
+  /** By price, the newest entry of its chain, counted from 1; 0 for none. */
+  private chains = new Int32Array(4096);
+  /** By entry, the one before it in its chain, and its state. */
+  private before = new Int32Array(4096);
+  private states = new Int32Array(4096);
+  private entries = 0;
   private cheapest = 0;
+  private dearest = -1;
   private count = 0;
 
   get size() {
     return this.count;
   }
 
+  clear() {
+    this.chains.fill(0, 0, this.dearest + 1);
+    this.entries = 0;
+    this.cheapest = 0;
+    this.dearest = -1;
+    this.count = 0;
+  }
+
   push(price: number, state: number) {
-    const list = this.lists[price];
-    if (list) list.push(state);
-    else this.lists[price] = [state];
+    this.entries += 1;
+    const entry = this.entries;
+    if (price >= this.chains.length) this.chains = grown(this.chains, price + 1);
+    if (entry >= this.states.length) {
+      this.before = grown(this.before, entry + 1);
+      this.states = grown(this.states, entry + 1);
+    }
+    this.before[entry] = this.chains[price] ?? 0;
+    this.states[entry] = state;
+    this.chains[price] = entry;
     if (price < this.cheapest || this.count === 0) this.cheapest = price;
+    if (price > this.dearest) this.dearest = price;
     this.count += 1;
   }
 
+  /** Only while there is a state left. */
   pop(): number {
-    while (!this.lists[this.cheapest]?.length) this.cheapest += 1;
+    while (!this.chains[this.cheapest]) this.cheapest += 1;
+    const entry = this.chains[this.cheapest] ?? 0;
+    this.chains[this.cheapest] = this.before[entry] ?? 0;
     this.count -= 1;
-    return this.lists[this.cheapest]?.pop() ?? 0;
+    return this.states[entry] ?? 0;
   }
 }
 
@@ -142,6 +176,7 @@ class LaneNet {
   /** The search that last wrote a state, and the one that settled it. */
   private readonly seen: Int32Array;
   private readonly settled: Int32Array;
+  private readonly open = new PriceQueue();
   private run = 0;
 
   private constructor(left: number, top: number, columns: number, rows: number) {
@@ -230,7 +265,8 @@ class LaneNet {
     const goalColumn = goal % columns;
     const goalRow = Math.floor(goal / columns);
     const goalState = goal * 4 + ((target.away + 2) % 4);
-    const open = new PriceQueue();
+    const open = this.open;
+    open.clear();
     const ahead = (column: number, row: number) =>
       (Math.abs(column - goalColumn) + Math.abs(row - goalRow)) * AHEAD_PRICE;
     const reach = (state: number, price: number, from: number, column: number, row: number) => {
@@ -349,6 +385,20 @@ class LaneNet {
   }
 }
 
+/** Where a line meets its two cards as they stand in `rects`; undefined without both. */
+export function courseEnds(
+  line: CourseLine,
+  rects: ReadonlyMap<string, GraphRect>,
+): { source: GraphPoint; target: GraphPoint } | undefined {
+  const source = rects.get(line.source);
+  const target = rects.get(line.target);
+  if (!source || !target) return undefined;
+  return {
+    source: lineEnd({ id: line.source, rect: source }, line.sourceHandle, true).point,
+    target: lineEnd({ id: line.target, rect: target }, line.targetHandle, false).point,
+  };
+}
+
 /**
  * The course of a line in a plan, as long as it still holds for the line as it is now: its
  * handles are the same and neither of its cards has moved since.
@@ -426,6 +476,19 @@ export function drawCourse(course: LineCourse, source: GraphPoint, target: Graph
       x: (course.corners[index] ?? 0) * LANE + LANE_X_OFFSET,
       y: (course.corners[index + 1] ?? 0) * LANE,
     });
+  }
+  // Two handles at one height, or one above the other, with a lane all the way between them: the
+  // line is straight, also where the lane lies a little beside them. Lanes keep farther from the
+  // cards (MARGIN) than this moves the line.
+  const axis = course.level[0] ? "y" : "x";
+  const beside = Math.abs((lanes[0]?.[axis] ?? Number.NaN) - source[axis]);
+  if (
+    course.level[0] === course.level[1] &&
+    source[axis] === target[axis] &&
+    beside <= LANE / 2 &&
+    lanes.every((lane) => lane[axis] === lanes[0]?.[axis])
+  ) {
+    return roundedPath([source, target]);
   }
   // A handle between two lanes, of a card off the grid or drawn in another size: the line steps
   // over on the lane next to the card.

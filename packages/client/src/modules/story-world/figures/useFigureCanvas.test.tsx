@@ -3,9 +3,11 @@ import { type Edge, type ReactFlowInstance, ReactFlowProvider } from "@xyflow/re
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
-import type { FigureNode, FigureState, TimelineMoment } from "../model";
+import { arrangeCards } from "../../graph";
+import type { BoardPlanRequest } from "../../graph/boardPlan.worker";
+import type { FigureKind, FigureNode, FigureState, TimelineMoment } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
-import { NO_HIDDEN_KINDS } from "./figureTypeFilter";
+import { type HiddenKinds, NO_HIDDEN_KINDS } from "./figureTypeFilter";
 import { useFigureCanvas } from "./useFigureCanvas";
 
 afterEach(() => vi.restoreAllMocks());
@@ -39,6 +41,7 @@ function setup(
     timeline: NO_MOMENTS,
     activeMomentId: null,
   },
+  hiddenKinds: HiddenKinds = NO_HIDDEN_KINDS,
 ) {
   return renderHook(
     ({ shown, selected }) =>
@@ -50,7 +53,7 @@ function setup(
         presence: NO_MOMENTS,
         journeyOverlayOpen: false,
         relationshipsVisible: true,
-        hiddenKinds: NO_HIDDEN_KINDS,
+        hiddenKinds,
         selectedEdgeId: null,
         onSelectNode,
         onDeselectNode: vi.fn(),
@@ -92,16 +95,71 @@ describe("useFigureCanvas", () => {
     }
   });
 
+  it("arranges anew when a card was moved while a large board was worked out (T-663)", () => {
+    const workers: {
+      onmessage?: (event: { data: unknown }) => void;
+      asked: BoardPlanRequest[];
+    }[] = [];
+    vi.stubGlobal(
+      "Worker",
+      class {
+        asked: BoardPlanRequest[] = [];
+        constructor() {
+          workers.push(this);
+        }
+        postMessage(request: BoardPlanRequest) {
+          this.asked.push(request);
+        }
+        terminate() {}
+      },
+    );
+    const large: FigureState = {
+      nodes: [
+        { id: "a", x: 10, y: 0, name: "Ada", type: "person" },
+        { id: "b", x: 480, y: 0, name: "Bela", type: "person" },
+      ],
+      edges: Array.from({ length: 41 }, (_, index) => ({
+        id: `e${index}`,
+        from: "a",
+        to: "b",
+        directed: true,
+      })),
+    };
+    const onChange = vi.fn();
+    const { result, rerender } = setup(onChange, { shown: large, selected: null });
+    const answer = () => {
+      const worker = workers.at(-1);
+      const request = worker?.asked[0];
+      if (request?.kind !== "arrange") throw new Error("No arranging was asked for");
+      act(() => worker?.onmessage?.({ data: arrangeCards(request) }));
+    };
+    act(() => result.current.alignAllNodes());
+    const moved = { ...large, nodes: large.nodes.map((node) => ({ ...node, y: 490 })) };
+    rerender({ shown: moved, selected: null });
+    answer();
+    expect(onChange).not.toHaveBeenCalled();
+    answer();
+    expect(onChange).toHaveBeenCalledOnce();
+    expect((onChange.mock.calls[0][0] as FigureState).nodes[0]).toMatchObject({ x: 0, y: 480 });
+    vi.unstubAllGlobals();
+  });
+
   describe("arranging the example world (T-716)", () => {
     async function exampleFigures() {
       const { buildExampleWorld } = await import("../../../../../../tests/world/index.mjs");
       return (buildExampleWorld("de") as { figures: FigureState }).figures;
     }
 
-    function arranged(shown: FigureState) {
+    function arranged(shown: FigureState, hiddenKinds = NO_HIDDEN_KINDS) {
       vi.spyOn(window, "requestAnimationFrame").mockImplementation(() => 0);
       const onChange = vi.fn();
-      const { result } = setup(onChange, { shown, selected: null });
+      const { result } = setup(
+        onChange,
+        { shown, selected: null },
+        undefined,
+        undefined,
+        hiddenKinds,
+      );
       act(() => result.current.alignAllNodes());
       expect(onChange).toHaveBeenCalledTimes(1);
       const { nodes } = onChange.mock.calls[0][0] as FigureState;
@@ -140,6 +198,22 @@ describe("useFigureCanvas", () => {
         const { x, y } = place(id);
         const apart = Math.abs(x - pinned.x) >= 240 || Math.abs(y - pinned.y) >= 112;
         expect(apart, `${id} lies under the pinned card`).toBe(true);
+      }
+    });
+
+    it("leaves the cards of a hidden type and lays no other card on them (T-663)", async () => {
+      const figures = await exampleFigures();
+      const place = arranged(figures, new Set<FigureKind>(["ort"]));
+      const places = figures.nodes.filter((node) => node.type === "ort" && !node.mapImageId);
+      expect(places.length).toBeGreaterThan(1);
+      for (const hidden of places) {
+        expect(place(hidden.id)).toEqual({ x: hidden.x, y: hidden.y });
+        for (const { id, type, mapImageId } of figures.nodes) {
+          if (type === "ort" || mapImageId) continue;
+          const { x, y } = place(id);
+          const apart = Math.abs(x - hidden.x) >= 240 || Math.abs(y - hidden.y) >= 112;
+          expect(apart, `${id} lies on the hidden ${hidden.id}`).toBe(true);
+        }
       }
     });
 

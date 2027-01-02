@@ -13,10 +13,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "../../../i18n";
 import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { uid } from "../../../shared/id";
-import { settledPlaces, useArrowKeyMoves, useCornerFitOptions } from "../../graph";
+import {
+  type BoardPlan,
+  settledPlaces,
+  useArrowKeyMoves,
+  useBoardPlan,
+  useCornerFitOptions,
+} from "../../graph";
 import { type BoardZoom, createBoardZoom, roundedBoardZoom } from "../boardZoom";
 import type { FigureKind, FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
 import type { FigureFlowNode } from "./FigureNode";
+import {
+  atPlaces,
+  figureArrangeRequest,
+  figureBoardCards,
+  figureBoardLines,
+} from "./figureBoardPlan";
 import {
   applyFigureNodeContext,
   belongsOnFigureBoard,
@@ -31,7 +43,6 @@ import { FIGURE_ELEMENT_TYPES } from "./figureTypes";
 import { presenceByPlace } from "./presence";
 import {
   activeRelationshipLike,
-  alignNodesToGrid,
   connectionKind,
   GRID_SIZE,
   newRelationship,
@@ -80,6 +91,10 @@ export type FigureCanvasController = {
   nodes: FigureFlowNode[];
   /** None of them is marked as selected: that is `selectedEdgeId`. */
   edges: Edge[];
+  /** The relationships' courses round the cards and their labels' places (T-663). */
+  plan: BoardPlan | undefined;
+  /** An opened board whose lines are not shown yet: their plan is about to come. */
+  planWaiting: boolean;
   selectedEdgeId: string | null;
   zoomTier: SemanticZoomTier;
   /** The zoom the cards are sized for; the tier above is read from it (T-372). */
@@ -285,6 +300,23 @@ export function useFigureCanvas({
     () => new Set(shownNodes.filter(belongsOnFigureBoard).map((node) => node.id)),
     [shownNodes],
   );
+  const boardCards = useMemo(() => figureBoardCards(nodes), [nodes]);
+  const boardLines = useMemo(
+    () =>
+      figureBoardLines(
+        relationshipsVisible
+          ? relationshipEdges.filter(
+              (edge) => onTheBoard.has(edge.source) && onTheBoard.has(edge.target),
+            )
+          : [],
+      ),
+    [onTheBoard, relationshipEdges, relationshipsVisible],
+  );
+  const { plan, waiting, arrange } = useBoardPlan(
+    boardCards,
+    boardLines,
+    nodes.some((node) => node.dragging),
+  );
   const edges = useMemo(
     () =>
       combineFigureFlowEdges(relationshipEdges, journeyEdges, relationshipsVisible).filter(
@@ -384,21 +416,28 @@ export function useFigureCanvas({
     },
     [commitNodePositions, trackArrowKeys],
   );
+  const hiddenKindsRef = useLatest(hiddenKinds);
   const alignAllNodes = useCallback(() => {
     const { nodes } = latestStateRef.current;
-    changeState((current) => {
-      // Only what the board shows: a card would give way to a map sheet the author cannot see.
-      const shown = alignNodesToGrid(current.nodes.filter(belongsOnFigureBoard));
-      const aligned = new Map(shown.map((node) => [node.id, node]));
-      return { ...current, nodes: current.nodes.map((node) => aligned.get(node.id) ?? node) };
+    const request = figureArrangeRequest(latestStateRef.current, hiddenKindsRef.current);
+    arrange(request, ({ places }) => {
+      // A card the author moved, added or removed meanwhile: what was worked out is for a board
+      // that is no more.
+      const now = figureArrangeRequest(latestStateRef.current, hiddenKindsRef.current).cards;
+      if (JSON.stringify(now) !== JSON.stringify(request.cards)) {
+        alignAllRef.current();
+        return;
+      }
+      changeState((current) => ({ ...current, nodes: atPlaces(current.nodes, places) }));
+      window.requestAnimationFrame(() => {
+        updateNodeInternals(nodes.map((node) => node.id));
+        // Tidying up can push cards out of the viewport. Whoever arranges wants to see the
+        // result, so the viewport follows the new arrangement.
+        flow.current?.fitView(cornerFitOptions(ALIGNED_PADDING, { duration: 350 }));
+      });
     });
-    window.requestAnimationFrame(() => {
-      updateNodeInternals(nodes.map((node) => node.id));
-      // Tidying up can push cards out of the viewport. Whoever arranges wants to see the
-      // result, so the viewport follows the new arrangement.
-      flow.current?.fitView(cornerFitOptions(ALIGNED_PADDING, { duration: 350 }));
-    });
-  }, [cornerFitOptions, changeState, updateNodeInternals]);
+  }, [arrange, cornerFitOptions, changeState, updateNodeInternals]);
+  const alignAllRef = useLatest(alignAllNodes);
   const addNode = useCallback(
     (kind: FigureKind) => {
       const center = flow.current?.screenToFlowPosition({
@@ -443,6 +482,8 @@ export function useFigureCanvas({
   return {
     nodes,
     edges,
+    plan,
+    planWaiting: waiting,
     selectedEdgeId,
     zoomTier,
     nodeZoom,

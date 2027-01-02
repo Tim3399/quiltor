@@ -47,6 +47,11 @@ describe("courses of lines round the cards (T-663)", () => {
     expect(path(planLineCourses([A, B], [AB]), AB)).toBe("M200 48L720 48");
   });
 
+  it("runs straight between two cards at one height off the lanes", () => {
+    const [c, d] = [card("c", 10, 7), card("d", 730, 7)];
+    expect(path(planLineCourses([c, d], [line("c", "d")]), line("c", "d"))).toBe("M210 55L730 55");
+  });
+
   it("goes round a card, and round the guests below it", () => {
     const below = (guests: number) => {
       // The card on top touches the one in the middle, so the short way is below.
