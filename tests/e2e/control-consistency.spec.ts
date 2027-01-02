@@ -103,3 +103,27 @@ test("priority and timeline controls keep visible states and usable targets", as
     await expect.poll(() => storedWorld(page, world.id)).toBe(beforeEnd);
   }
 });
+
+test("the month of a moment's date is not covered by the field's arrow", async ({
+  page,
+}, testInfo) => {
+  await openWorld(page);
+  await page.getByRole("button", { name: "Timeline", exact: true }).click();
+  if (testInfo.project.name === "compact") {
+    await page.getByRole("button", { name: "Zeitpunkt öffnen" }).click();
+  }
+  const month = page.locator(".timeline-calendar-date").getByLabel("Monat").first();
+  await expect(month).toBeVisible();
+  const free = await month.evaluate((element) => {
+    const select = element as HTMLSelectElement;
+    const style = getComputedStyle(select);
+    const pen = document.createElement("canvas").getContext("2d");
+    if (!pen) throw new Error("No canvas to measure the text with.");
+    pen.font = style.font;
+    const text = pen.measureText(select.selectedOptions[0]?.text ?? "").width;
+    // The arrow is a background picture; its left edge is the first position's offset.
+    const arrow = Number(/calc\(100% - ([\d.]+)px\)/.exec(style.backgroundPosition)?.[1]);
+    return select.clientWidth - arrow - Number.parseFloat(style.paddingLeft) - text;
+  });
+  expect(free, "the arrow covers the end of the month's name").toBeGreaterThan(4);
+});
