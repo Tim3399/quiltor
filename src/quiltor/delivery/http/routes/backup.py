@@ -28,10 +28,11 @@ from quiltor.application.backups import (
 from quiltor.application.backups.remote_stock import SERVER_CONTENT_CODES
 from quiltor.application.errors import RequestInvalid, is_drive_gone
 from quiltor.delivery.http import errors as http_errors
+from quiltor.delivery.http.login_language import login_ui_locale
 from quiltor.delivery.http.request_bodies import BodyNotAnObject, json_object
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
-from quiltor.delivery.http.world_quota import refuse_growth_over_quota
+from quiltor.delivery.http.world_quota import refuse_growth_over_quota, refuse_on_full_disk
 
 # Every route registered `world=True` has its world resolved by the dispatch, so
 # `request.world` is never None below and its snapshot context is the only
@@ -74,9 +75,12 @@ def local_backups(handler, request: Request, app) -> None:
 @get("/api/backups/location", world=True)
 def storage_location(handler, request: Request, app) -> None:
     with app.lock:
-        handler.send_json(
-            {"ok": True, "storage": app.backups.storage_location(request.world.document_location)}
-        )
+        storage = app.backups.storage_location(request.world.document_location)
+    if app.hosted:
+        # The server's own folders are its operator's business (S268-10). Empty rather than
+        # absent: the client of an earlier version refuses an answer without the fields.
+        storage = {**storage, "databasePath": "", "backupDirectory": ""}
+    handler.send_json({"ok": True, "storage": storage})
 
 
 @get("/api/backups/preview", world=True)
@@ -112,6 +116,20 @@ def _send_unauthorized(handler, error: Exception, operation: str) -> None:
     handler.send_exception(BackupAuthorizationUnavailable(params={"operation": operation}))
 
 
+@contextmanager
+def _server_failures_answered(handler, app, event: str, operation: str) -> Iterator[None]:
+    """Answers what the backup server fails a request with: a refused sign-in asks for a new
+    one; its other faults arrive as an ApplicationError. Anything else is a defect or local
+    storage and goes to the server's own handler (T-537)."""
+    try:
+        yield
+    except BackupServerRefusedSignIn:
+        handler.send_exception(BackupAuthorizationUnavailable(params={"operation": operation}))
+    except ApplicationError as exc:
+        _observe_failure(app, event, exc)
+        handler.send_exception(exc)
+
+
 @get("/api/backup/remote", device_sync=True)
 def remote_worlds(handler, request: Request, app) -> None:
     """Deliberately not world-scoped: this is what a fresh install calls before
@@ -123,7 +141,9 @@ def remote_worlds(handler, request: Request, app) -> None:
         authorization = app.backup_authorization(endpoint, request.session)
     except (PermissionError, RuntimeError) as exc:
         return _send_unauthorized(handler, exc, "list_remote_worlds")
-    try:
+    with _server_failures_answered(
+        handler, app, "backup.remote_worlds_failed", "list_remote_worlds"
+    ):
         handler.send_json(
             {
                 "ok": True,
@@ -131,15 +151,6 @@ def remote_worlds(handler, request: Request, app) -> None:
                 "worlds": app.backups.list_remote_worlds(endpoint, authorization),
             }
         )
-    except BackupServerRefusedSignIn:
-        handler.send_exception(
-            BackupAuthorizationUnavailable(params={"operation": "list_remote_worlds"})
-        )
-    except ApplicationError as exc:
-        # The gateway turns what the backup server does wrong into an ApplicationError; anything
-        # else is a defect or local storage and goes to the server's own handler (T-537).
-        _observe_failure(app, "backup.remote_worlds_failed", exc)
-        handler.send_exception(exc)
 
 
 @save("/api/backup")
@@ -161,27 +172,18 @@ def snapshot(handler, request: Request, app) -> None:
         # A number or a list failed with a 500 (F-538-3).
         return handler.send_exception(RequestInvalid(params={"field": "message"}))
     message = message.strip()
-    push = bool(payload.get("push"))
-    if push and not app.syncable:
-        # Keeping a version stays open; uploading it to an endpoint is device sync,
-        # refused on a hosted server like the routes marked `device_sync` (D-61).
-        # Decided here because only the body says so.
-        return handler.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
-
+    if payload.get("push"):
+        # Uploading a version while it is kept held app.lock over the network and no client
+        # asked for it; device sync uploads (T-526, D-880).
+        return handler.send_exception(RequestInvalid(params={"field": "push"}))
+    if refuse_on_full_disk(handler):
+        return
     try:
-        authorization = (
-            app.backup_authorization(world.backup.endpoint_url, request.session, retry_now=True)
-            if push
-            else None
-        )
-    except (PermissionError, RuntimeError) as exc:
-        return _send_unauthorized(handler, exc, "upload")
-    try:
-        with app.lock:
+        with app.history_lock(world.id):
             # The blobs of a version are the bulk of what an account stores (F-268-18).
             if refuse_growth_over_quota(handler, request):
                 return
-            result = app.backups.commit(world.backup, message, push, authorization)
+            result = app.backups.commit(world.backup, message)
     except ApplicationError as exc:
         _observe_failure(app, "backup.snapshot_failed", exc)
         return handler.send_exception(exc)
@@ -189,45 +191,6 @@ def snapshot(handler, request: Request, app) -> None:
     for line in result.get("log", []):
         print(f"  · {datetime.now():%H:%M:%S}  {line}")
     handler.send_json(result)
-
-
-@save("/api/backup/restore", device_sync=True)
-def restore_from_endpoint(handler, request: Request, app) -> None:
-    try:
-        payload = json_object(handler._read_json_body())
-    except Exception:
-        payload = {}
-    world_id = str(payload.get("worldId", ""))
-    snapshot_id = str(payload.get("snapshotId", ""))
-    if not app.worlds.is_valid_id(world_id):
-        return handler.send_exception(BackupRequestInvalid(params={"field": "worldId"}))
-    endpoint = app.backups.default_endpoint()
-    if not endpoint:
-        return handler.send_exception(BackupEndpointNotConfigured())
-    try:
-        authorization = app.backup_authorization(endpoint, request.session, retry_now=True)
-    except (PermissionError, RuntimeError) as exc:
-        return _send_unauthorized(handler, exc, "restore_remote")
-    try:
-        with app.lock:
-            result = app.backups.restore_remote(
-                world_id,
-                request.session.sub,
-                snapshot_id,
-                endpoint,
-                authorization,
-                parse_request_key(handler.headers.get("Idempotency-Key")),
-            )
-        app.forget_world_damage(world_id)
-        handler.send_json(result)
-    except BackupServerRefusedSignIn:
-        handler.send_exception(
-            BackupAuthorizationUnavailable(params={"operation": "restore_remote"})
-        )
-    except ApplicationError as exc:
-        # As in remote_worlds: the backup server's faults arrive as an ApplicationError (T-537).
-        _observe_failure(app, "backup.remote_restore_failed", exc)
-        handler.send_exception(exc)
 
 
 @save("/api/backups/restore")
@@ -241,7 +204,7 @@ def restore_local(handler, request: Request, app) -> None:
     if world is None:
         return
     try:
-        with app.lock:
+        with app.history_lock(world.id):
             result = app.backups.restore_local(
                 str(payload.get("name", "")),
                 world.document_location,
@@ -314,9 +277,9 @@ def damaged_sources(handler, request: Request, app) -> None:
 @contextmanager
 def _world_locks(app, world_id: str) -> Iterator[None]:
     # Locks in this order only: _sync_lock(world) -> world_lifecycle.holding(world) ->
-    # app.lock, never an earlier one under a later one. Neither of these two is held over the
-    # network (T-525): a slow backup server would stop every save.
-    with app.world_lifecycle.holding(world_id), app.lock:
+    # the world's history -> app.lock, never an earlier one under a later one. None of those
+    # taken here is held over the network (T-525): a slow backup server would stop every save.
+    with app.world_lifecycle.holding(world_id), app.history_lock(world_id):
         yield
 
 
@@ -377,10 +340,7 @@ def restore_damaged(handler, request: Request, app) -> None:
         handler.send_json(result)
     except (FileNotFoundError, PermissionError) as exc:
         handler.send_exception(exc)
-    except ApplicationError as exc:
-        _observe_failure(app, "backup.damaged_restore_failed", exc)
-        handler.send_exception(exc)
-    except OSError as exc:
+    except (ApplicationError, OSError) as exc:
         _observe_failure(app, "backup.damaged_restore_failed", exc)
         handler.send_exception(exc)
     except BackupServerRefusedSignIn:
@@ -539,13 +499,16 @@ def login_begin(handler, request: Request, app) -> None:
     a page navigation, so a redirect would be followed by the fetch itself and
     the issuer's login form would arrive as a response body nobody ever sees.
     The dialog opens the returned URL in a real browser window, which is the
-    only place a login form belongs.
+    only place a login form belongs. `ui_locales` is the interface language, for
+    the issuer's pages and the mails of an account registered there (T-227).
     """
     endpoint = _endpoint_for(request, app)
     if not endpoint:
         return handler.send_exception(BackupEndpointNotConfigured())
     try:
-        authorize_url = app.backups.begin_login(endpoint, _redirect_uri(handler))
+        authorize_url = app.backups.begin_login(
+            endpoint, _redirect_uri(handler), login_ui_locale(request.param("ui_locales"))
+        )
     except Exception as exc:
         # An unreachable endpoint, or one that publishes no issuer: both are the
         # user's to fix, and both read better as one sentence than as a 500.

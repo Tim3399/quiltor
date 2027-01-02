@@ -7,11 +7,15 @@ for something its sandbox would refuse.
 """
 
 import importlib.util
+import json
 import os
+import sys
+import threading
+import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
@@ -243,16 +247,91 @@ class WebView2ThreadTests(unittest.TestCase):
 class BookDocumentContractTests(unittest.TestCase):
     def test_hidden_window_waits_for_explicit_pagination_readiness(self):
         window = SimpleNamespace(
-            evaluate_js=lambda script: (
-                {"state": "ready"} if script == book_document.RENDER_STATE_JS else None
+            run_js=lambda script: (
+                json.dumps({"value": {"state": "ready"}})
+                if book_document.RENDER_STATE_JS in script
+                else None
             )
         )
         hidden_window._wait_until_rendered(window, 1)
 
     def test_hidden_window_fails_immediately_on_pagination_error(self):
-        window = SimpleNamespace(evaluate_js=lambda _script: {"state": "error"})
+        window = SimpleNamespace(run_js=lambda _script: json.dumps({"value": {"state": "error"}}))
         with self.assertRaisesRegex(RuntimeError, "pagination error"):
             hidden_window._wait_until_rendered(window, 1)
+
+    def test_the_last_cause_is_named_after_the_limit(self):
+        """F-277s4-2: did not load, did not answer, or the error of the page's own script."""
+        waiting = json.dumps({"value": {"state": "waiting"}})
+        failed = json.dumps({"error": "TypeError: no book"})
+        gone = RuntimeError("Main window failed to start")
+        start = r"ready after [\d.]+s\."
+        for answers, message in (
+            ((None,), start + " The page did not answer the script"),
+            ((gone,), start + " The page did not load: Main window failed"),
+            ((None, failed), start + " The page's script failed: TypeError: no book"),
+            ((failed, None), start + " The page did not answer the script"),
+            ((None, waiting), start + "$"),
+        ):
+            with self.subTest(message=message):
+                run_js = MagicMock(side_effect=answers)
+                # A clock that only the pauses move, so that the limit comes after the last
+                # answer, however slow the machine is.
+                passed = [0.0]
+                clock = SimpleNamespace(
+                    monotonic=lambda passed=passed: passed[0],
+                    sleep=lambda seconds, passed=passed: passed.append(passed.pop() + seconds),
+                )
+                limit = len(answers) * hidden_window.POLL_INTERVAL_SECONDS
+                with (
+                    patch.object(hidden_window, "time", clock),
+                    patch.object(hidden_window, "LAST_SECONDS", 60),
+                    self.assertRaisesRegex(RuntimeError, message),
+                ):
+                    hidden_window._wait_until_rendered(SimpleNamespace(run_js=run_js), limit)
+                self.assertEqual(run_js.call_count, len(answers))
+
+    def test_a_blocked_page_ends_the_export_and_its_window(self):
+        """F-277s4-1: neither the question nor the closing of the window waits for good."""
+        over = threading.Event()
+        self.addCleanup(over.set)
+        loaded = threading.Event()
+        loaded.set()
+        # Both end by themselves, so that without the limits this test is red and does not hang.
+        window = MagicMock(events=SimpleNamespace(before_load=loaded))
+        window.run_js.side_effect = lambda _script: over.wait(6) and None
+        window.destroy.side_effect = lambda: over.wait(6)
+        webview = SimpleNamespace(create_window=lambda *_args, **_options: window)
+        before = time.monotonic()
+        with (
+            patch.dict(sys.modules, webview=webview),
+            patch.object(hidden_window, "CLOSE_SECONDS", 0.1),
+            self.assertRaisesRegex(RuntimeError, "did not answer the script"),
+            hidden_window.printable_window("http://127.0.0.1:1/", 0.1),
+        ):
+            self.fail("the book was never ready")
+        self.assertLess(time.monotonic() - before, 4)
+        window.run_js.assert_called_once()
+        window.destroy.assert_called_once_with()
+
+    def test_an_export_after_one_that_hung_gets_a_window_of_its_own(self):
+        """T-336-F2: nothing of the attempt that was given up is asked again."""
+        waiting, ready = (json.dumps({"value": {"state": state}}) for state in ("waiting", "ready"))
+        stuck, fresh = MagicMock(), MagicMock()
+        stuck.run_js.return_value = waiting
+        fresh.run_js.return_value = ready
+        create = MagicMock(side_effect=[stuck, fresh])
+        with patch.dict(sys.modules, webview=SimpleNamespace(create_window=create)):
+            with (
+                self.assertRaisesRegex(RuntimeError, "not ready"),
+                hidden_window.printable_window("http://127.0.0.1:1/", 0.1),
+            ):
+                self.fail("the book was never ready")
+            stuck.destroy.assert_called_once_with()
+            asked = stuck.run_js.call_count
+            with hidden_window.printable_window("http://127.0.0.1:1/", 5) as window:
+                self.assertIs(window, fresh)
+        self.assertEqual((create.call_count, stuck.run_js.call_count), (2, asked))
 
     def test_paper_geometry_rejects_missing_non_finite_and_implausible_dimensions(self):
         invalid = (
@@ -304,9 +383,10 @@ class BookDocumentContractTests(unittest.TestCase):
                 captured["data"] = data
 
         app = SimpleNamespace(
-            issue_render_token=lambda sub: f"token-for-{sub}",
+            issue_render_token=lambda sub, _world: f"token-for-{sub}",
             release_render_token=lambda token: None,
             render_available=True,
+            hosted=False,
             keep_signed_in=lambda handler: None,
             render_pdf=render_pdf,
         )

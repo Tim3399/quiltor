@@ -11,6 +11,7 @@ import {
 import { Clock3, GitFork } from "lucide-react";
 import {
   type CSSProperties,
+  memo,
   type ReactNode,
   useLayoutEffect,
   useRef,
@@ -45,7 +46,7 @@ export type GraphEdgeLabelBadge = "kinship" | "temporal";
 type GraphLabelNode = Pick<Node, "id" | "position"> &
   Partial<Pick<Node, "data" | "measured" | "width" | "height" | "style">>;
 
-type GraphRelationshipEdgeData = {
+export type GraphRelationshipEdgeData = {
   [key: string]: unknown;
   labelPlacement?: { x: number; y: number };
   labelSize?: GraphSize;
@@ -56,6 +57,11 @@ type GraphRelationshipEdgeData = {
   labelTitle?: string;
   onLabelClick?: (edgeId: string) => void;
 };
+
+/** The badges this version draws; a stored edge may carry others. */
+function labelBadgesOf(data: GraphRelationshipEdgeData | undefined): GraphEdgeLabelBadge[] {
+  return (data?.labelBadges ?? []).filter((badge) => badge === "kinship" || badge === "temporal");
+}
 
 export type GraphRelationshipFlowEdge = Edge<
   GraphRelationshipEdgeData,
@@ -216,12 +222,9 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
       if (!data?.labelPlacement || !data.labelSize) continue;
       if (movedNodeIds.has(previous.source) || movedNodeIds.has(previous.target)) continue;
       kept.set(previous.id, previous);
-      const width = options.onLabelClick
-        ? Math.max(data.labelSize.width, INTERACTIVE_TARGET_SIZE)
-        : data.labelSize.width;
-      const height = options.onLabelClick
-        ? Math.max(data.labelSize.height, INTERACTIVE_TARGET_SIZE)
-        : data.labelSize.height;
+      const { width, height } = options.onLabelClick
+        ? labelHitTargetSize(data.labelSize, 1)
+        : data.labelSize;
       reserved.push({
         x: data.labelPlacement.x - width / 2,
         y: data.labelPlacement.y - height / 2,
@@ -257,9 +260,7 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
     const targetRect = nodeRects.get(edge.target);
     if (!sourceRect || !targetRect) return [];
     const label = typeof edge.label === "string" ? edge.label.trim() : "";
-    const badges = ((edge.data as GraphRelationshipEdgeData | undefined)?.labelBadges ?? []).filter(
-      (badge): badge is GraphEdgeLabelBadge => badge === "kinship" || badge === "temporal",
-    );
+    const badges = labelBadgesOf(edge.data as GraphRelationshipEdgeData | undefined);
     if ((!label && !badges.length) || kept.has(edge.id)) {
       const unmoved =
         movedNodeIds && !movedNodeIds.has(edge.source) && !movedNodeIds.has(edge.target);
@@ -326,6 +327,47 @@ export function positionGraphRelationshipEdgeLabels<EdgeType extends Edge>(
       } as EdgeType;
     }),
   );
+}
+
+const sameFields = (
+  a: Record<string, unknown>,
+  b: Record<string, unknown>,
+  same: (key: string) => boolean = () => false,
+) => {
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key] || same(key))
+  );
+};
+
+/**
+ * A full pass with the edges of the one before it wherever nothing about them changed, so that
+ * React Flow draws only the others again.
+ */
+export function keepUnchangedEdges<EdgeType extends Edge>(
+  placed: EdgeType[],
+  before: readonly EdgeType[],
+): EdgeType[] {
+  const known = new Map(before.map((edge) => [edge.id, edge]));
+  const result = placed.map((edge) => {
+    const previous = known.get(edge.id);
+    if (!previous) return edge;
+    const a = (edge.data ?? {}) as GraphRelationshipEdgeData;
+    const b = (previous.data ?? {}) as GraphRelationshipEdgeData;
+    const samePlace = (key: string) =>
+      (key === "labelPlacement" && a.labelPlacement && b.labelPlacement
+        ? sameFields({ ...a.labelPlacement }, { ...b.labelPlacement })
+        : false) ||
+      (key === "labelSize" && a.labelSize && b.labelSize
+        ? sameFields({ ...a.labelSize }, { ...b.labelSize })
+        : false);
+    return sameFields(edge, previous, (key) => key === "data" && sameFields(a, b, samePlace))
+      ? previous
+      : edge;
+  });
+  const shapes = routeShapesOfPass.get(placed);
+  if (shapes) routeShapesOfPass.set(result, shapes);
+  return result;
 }
 
 function cssToken(value: unknown, fallback: string): string {
@@ -433,7 +475,39 @@ function InteractiveGraphEdgeLabel({
   );
 }
 
-export function GraphRelationshipEdge({
+/**
+ * Whether an edge draws the same. Where its label is placed, the edge draws the route of that
+ * placement (`data.pathData`) and not the ends React Flow hands it. When cards change their size,
+ * React Flow moves the ends first and the placement follows a commit later, so without this every
+ * edge of the board was drawn twice, the first time as it already stood there (T-393).
+ */
+export function graphRelationshipEdgePropsEqual(
+  previous: EdgeProps<GraphRelationshipFlowEdge>,
+  next: EdgeProps<GraphRelationshipFlowEdge>,
+): boolean {
+  const drawsPlacedRoute = Boolean(next.data?.pathData && next.data.labelPlacement);
+  return (
+    previous.id === next.id &&
+    previous.data === next.data &&
+    previous.selected === next.selected &&
+    previous.label === next.label &&
+    previous.style === next.style &&
+    previous.labelStyle === next.labelStyle &&
+    previous.labelBgStyle === next.labelBgStyle &&
+    previous.markerStart === next.markerStart &&
+    previous.markerEnd === next.markerEnd &&
+    previous.interactionWidth === next.interactionWidth &&
+    (drawsPlacedRoute ||
+      (previous.sourceX === next.sourceX &&
+        previous.sourceY === next.sourceY &&
+        previous.targetX === next.targetX &&
+        previous.targetY === next.targetY &&
+        previous.sourcePosition === next.sourcePosition &&
+        previous.targetPosition === next.targetPosition))
+  );
+}
+
+export const GraphRelationshipEdge = memo(function GraphRelationshipEdge({
   id,
   sourceX,
   sourceY,
@@ -461,9 +535,7 @@ export function GraphRelationshipEdge({
   });
   const path = data?.pathData ?? fallbackPath;
   const text = visibleLabel(label);
-  const badges = (data?.labelBadges ?? []).filter(
-    (badge): badge is GraphEdgeLabelBadge => badge === "kinship" || badge === "temporal",
-  );
+  const badges = labelBadgesOf(data);
   const hasLabelCard = Boolean(text || badges.length);
   const labelSize =
     data?.labelSize ?? (hasLabelCard ? graphEdgeLabelSize(text ?? "", badges.length) : undefined);
@@ -543,7 +615,7 @@ export function GraphRelationshipEdge({
       )}
     </>
   );
-}
+}, graphRelationshipEdgePropsEqual);
 
 export const graphRelationshipEdgeTypes = {
   [GRAPH_RELATIONSHIP_EDGE_TYPE]: GraphRelationshipEdge,

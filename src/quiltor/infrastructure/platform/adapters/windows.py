@@ -8,16 +8,24 @@ import platform
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
+from quiltor.infrastructure.platform.adapters.no_follow import hold_directory_by_path
 from quiltor.infrastructure.platform.adapters.process_locks import ByteRangeLocks, WindowsRanges
 from quiltor.infrastructure.platform.constants import APP_NAME, PROCESS_START_UNREADABLE
 from quiltor.infrastructure.platform.ports import AppDirectories, Refusal
 
 TRAY_SUPPORTS_BACKGROUND_THREAD = True
+# WebView2 is a part of its own, and old or stripped systems lack it.
+WEB_VIEW_CAN_BE_MISSING = True
 # os.rename onto an existing file fails (WinError 183) instead of replacing it.
 RENAME_REFUSES_EXISTING_TARGET = True
+# Python has no dir_fd here: a folder is made and written in by path, and a junction swapped in
+# between the caller's checks still gets it. T-642 and T-651 do not close this on Windows.
+MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS = False
+hold_directory_no_follow = hold_directory_by_path
 # ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION
 SHARING_VIOLATIONS = (32, 33)
 
@@ -39,6 +47,21 @@ def reveal_in_file_manager(path: Path) -> None:
     if sys.platform != "win32":
         raise OSError("Opening a path with its default handler is implemented for Windows only.")
     os.startfile(str(path))  # noqa: S606 - opens a local path with its default handler
+
+
+def ask_author(title: str, texts: Mapping[str, str]) -> bool:
+    """A native message with OK and Cancel, in German or English like Windows itself."""
+    import ctypes
+
+    windll = getattr(ctypes, "windll", None)
+    if windll is None:
+        return False
+    german = windll.kernel32.GetUserDefaultUILanguage() & 0x3FF == 0x07
+    ok_cancel, error_icon, to_front = 0x1, 0x10, 0x10000
+    answer = windll.user32.MessageBoxW(
+        None, texts["de" if german else "en"], title, ok_cancel | error_icon | to_front
+    )
+    return answer == 1
 
 
 def who_refuses(path: str) -> Refusal:
@@ -137,6 +160,11 @@ def bind_child_lifetime(process: object) -> None:
 
 def executable_name(stem: str) -> str:
     return f"{stem}.exe"
+
+
+def take_page_messages(window: Any, take: Callable[[Any], None]) -> None:
+    """Nothing to replace: pywebview catches and logs the errors of its handler here."""
+    return None
 
 
 def strip_quarantine(path: Path) -> None:

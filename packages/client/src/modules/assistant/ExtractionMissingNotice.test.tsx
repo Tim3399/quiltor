@@ -1,5 +1,5 @@
-import { render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   I18nProvider,
   type MessageKey,
@@ -65,6 +65,7 @@ describe("what a world extraction did not read (T-416)", () => {
         entry({ scope: "note", reason: "engine" }),
         entry({ chapterId: "c2", reason: "not_picked_up" }),
         entry({ reason: "too_long" }),
+        entry({ reason: "context_too_large" }),
         entry({ reason: "other" }),
       ]),
     );
@@ -75,12 +76,13 @@ describe("what a world extraction did not read (T-416)", () => {
       "Notiz zu „Der Hafen“ (die KI war nicht erreichbar)",
       "„Der Hafen“, das ganze Kapitel (kein offener Tab hat sie übernommen)",
       "„Der Hafen“, das ganze Kapitel (das Kapitel ist zu lang)",
+      "„Der Hafen“, das ganze Kapitel (zu viel Text auf einmal für diese KI)",
       "„Der Hafen“, das ganze Kapitel (unerwarteter Fehler)",
     ]);
     const notice = screen.getByRole("status");
     expect(notice).toHaveTextContent(/^Nicht alles wurde gelesen\. ?Es fehlt:/);
     expect(notice).toHaveTextContent(
-      /Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal\. Bei zu langen Kapiteln hilft das nicht\.$/,
+      /Die Vorschläge unten gelten für den Rest\. Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für diese Kapitel noch einmal\. Bei zu langen Kapiteln hilft das nicht\. Teile sie vorher in kürzere auf\. Wo der Text zu viel für die KI war, hilft das nicht, eine andere KI vielleicht\.$/,
     );
     expect(within(notice).queryByRole("button")).toBeNull();
   });
@@ -89,26 +91,44 @@ describe("what a world extraction did not read (T-416)", () => {
     [
       "too long",
       ["too_long"],
-      "Ein neuer Start hilft hier nicht.",
-      "Starting again does not help here.",
+      "Teile lange Kapitel in kürzere auf und starte „Welt aktualisieren“ dafür noch einmal.",
+      "Split long chapters into shorter ones and run “Update world” for them once more.",
     ],
     [
       "two of them too long",
       ["too_long", "too_long"],
-      "Ein neuer Start hilft hier nicht.",
-      "Starting again does not help here.",
+      "Teile lange Kapitel in kürzere auf und starte „Welt aktualisieren“ dafür noch einmal.",
+      "Split long chapters into shorter ones and run “Update world” for them once more.",
+    ],
+    [
+      "too much for the AI",
+      ["context_too_large"],
+      "Ein neuer Start hilft hier nicht, eine andere KI vielleicht.",
+      "Starting again does not help here, another AI may.",
+    ],
+    [
+      "one too long, one too much for the AI",
+      ["context_too_large", "too_long"],
+      "Teile lange Kapitel in kürzere auf und starte „Welt aktualisieren“ dafür noch einmal. Wo der Text zu viel für die KI war, hilft das nicht, eine andere KI vielleicht.",
+      "Split long chapters into shorter ones and run “Update world” for them once more. That does not help where the text was too much for the AI, but another AI may.",
+    ],
+    [
+      "too much for the AI beside a timeout",
+      ["context_too_large", "timeout"],
+      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Wo der Text zu viel für die KI war, hilft das nicht, eine andere KI vielleicht.",
+      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help where the text was too much for the AI, but another AI may.",
     ],
     [
       "too long before a timeout",
       ["too_long", "timeout"],
-      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln hilft das nicht.",
-      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long.",
+      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln hilft das nicht. Teile sie vorher in kürzere auf.",
+      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long. Split them into shorter ones first.",
     ],
     [
       "too long after a timeout",
       ["timeout", "too_long"],
-      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln hilft das nicht.",
-      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long.",
+      "Um das Fehlende nachzuholen, starte „Welt aktualisieren“ für dieses Kapitel noch einmal. Bei zu langen Kapiteln hilft das nicht. Teile sie vorher in kürzere auf.",
+      "To catch up on what is missing, run “Update world” for this chapter once more. That does not help with chapters that are too long. Split them into shorter ones first.",
     ],
     [
       "a timeout",
@@ -132,6 +152,39 @@ describe("what a world extraction did not read (T-416)", () => {
       expect(paragraphs[paragraphs.length - 1].textContent).toBe(text);
       unmount();
     }
+  });
+
+  it("offers to go on from the first part without an answer (T-346)", () => {
+    const onResume = vi.fn();
+    const at = (reasons: ExtractionMissing["reason"][], disabled = false) => (
+      <I18nProvider>
+        <ExtractionMissingNotice
+          reply={partial(
+            reasons.map((reason) => entry({ reason })),
+            [],
+          )}
+          resume={{ part: 4, disabled, onResume }}
+        />
+      </I18nProvider>
+    );
+    const last = () => {
+      const paragraphs = screen.getByRole("status").querySelectorAll("p");
+      return paragraphs[paragraphs.length - 1].textContent;
+    };
+    const { rerender } = render(at(["timeout"]));
+    const hint =
+      "„Weiter ab Teil 4“ behält, was davor gelesen wurde. Haben sich Kapitel, Welt, KI oder Sprache geändert, beginnt die KI von vorn, ebenso nach einem Update oder nach 7 Tagen.";
+    expect(last()).toBe(hint);
+    fireEvent.click(screen.getByRole("button", { name: "Weiter ab Teil 4" }));
+    expect(onResume).toHaveBeenCalledTimes(1);
+
+    rerender(at(["timeout", "too_long"], true));
+    expect(last()).toBe(
+      `${hint} Bei zu langen Kapiteln hilft das nicht. Teile sie vorher in kürzere auf.`,
+    );
+    expect(screen.getByRole("button", { name: "Weiter ab Teil 4" })).toBeDisabled();
+    rerender(at([]));
+    expect(last()).toBe(hint);
   });
 
   it("shows five places and folds the rest (F-416-14)", () => {

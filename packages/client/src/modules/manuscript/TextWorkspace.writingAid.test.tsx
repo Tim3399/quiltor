@@ -3,11 +3,13 @@ import { join } from "node:path";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { uiLocaleStorageKey } from "../../i18n";
+import { TextWorkspace } from "./TextWorkspace";
 import {
   figures,
   manuscript,
   renderWritingAid,
   requireValue,
+  TestProviders,
   writingAssistanceApi,
 } from "./TextWorkspace.testSupport";
 
@@ -21,14 +23,14 @@ describe("TextWorkspace writing aid", () => {
     {
       locale: "de",
       sectionLabel: "Bereich der Schreibhilfe",
-      sectionTabs: ["Nachschlagen", "Prüfen", "Einfügen"],
+      sectionTabs: ["Nachschlagen", "Grammatik", "Stil", "Einfügen"],
       lookupLabel: "Nachschlagewerk",
       lookupTabs: ["Wörterbuch", "Synonyme", "Übersetzen"],
     },
     {
       locale: "en",
       sectionLabel: "Writing aid section",
-      sectionTabs: ["Look up", "Check", "Insert"],
+      sectionTabs: ["Look up", "Grammar", "Style", "Insert"],
       lookupLabel: "Reference",
       lookupTabs: ["Dictionary", "Synonyms", "Translate"],
     },
@@ -174,11 +176,11 @@ describe("TextWorkspace writing aid", () => {
     });
     const rendered = within(view.container);
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
-    expect(rendered.getByRole("tab", { name: "Prüfen" })).toHaveClass("helper-mode-tab");
+    expect(rendered.getByRole("tab", { name: "Grammatik" })).toHaveClass("helper-mode-tab");
     expect(rendered.getByLabelText("Suchbegriff")).toBeTruthy();
     expect(rendered.queryByRole("button", { name: "Text prüfen" })).toBeNull();
     expect(rendered.queryByText("Sonderzeichen")).toBeNull();
-    fireEvent.click(rendered.getByRole("tab", { name: "Prüfen" }));
+    fireEvent.click(rendered.getByRole("tab", { name: "Grammatik" }));
     expect(rendered.getByRole("button", { name: "Text prüfen" })).toBeTruthy();
     expect(rendered.queryByLabelText("Suchbegriff")).toBeNull();
     fireEvent.click(rendered.getByRole("tab", { name: "Einfügen" }));
@@ -301,16 +303,88 @@ describe("TextWorkspace writing aid", () => {
     });
     const rendered = within(view.container);
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
-    fireEvent.click(rendered.getByRole("tab", { name: "Prüfen" }));
+    fireEvent.click(rendered.getByRole("tab", { name: "Grammatik" }));
     fireEvent.click(rendered.getByRole("button", { name: "Text prüfen" }));
     await waitFor(() =>
       expect(writingAssistanceApi.checkGrammar).toHaveBeenCalledWith(
         "Hallo Welt",
         ["Testfigur"],
+        [],
         expect.any(AbortSignal),
       ),
     );
     expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("takes a suggestion away when an undo moves the text under it (F-204s7-1)", async () => {
+    vi.spyOn(writingAssistanceApi, "status").mockResolvedValue({
+      ok: true,
+      installed: true,
+      stale: false,
+      version: "test",
+      grammar: {
+        supported: true,
+        unsupportedReason: "",
+        available: true,
+        installed: true,
+        running: false,
+        version: "6.6",
+        javaVersion: 17,
+        javaRequired: 17,
+        externalConfigured: false,
+        externalEnabled: false,
+        download: { url: "", checksum: "", license: "LGPL" },
+      },
+    });
+    vi.spyOn(writingAssistanceApi, "checkGrammar").mockResolvedValue({
+      ok: true,
+      locale: "de-DE",
+      issues: [
+        {
+          id: "i1",
+          from: 14,
+          to: 20,
+          ruleId: "SPELL",
+          category: "Rechtschreibung",
+          message: "Möglicher Fehler",
+          replacements: ["Fahrrad"],
+        },
+      ],
+    });
+    const withBody = (body: string) => ({
+      chapters: [{ ...manuscript.chapters[0], body }],
+    });
+    const props = {
+      figures,
+      onChange: vi.fn(),
+      focus: false,
+      onFocus: vi.fn(),
+      inspectorOpen: true,
+    };
+    const view = renderWritingAid({
+      ...props,
+      manuscript: withBody("Kern sah ein  Fahrad am Tor."),
+    });
+    const rendered = within(view.container);
+    fireEvent.click(rendered.getByRole("tab", { name: "Grammatik" }));
+    // Stands only once the status is there; a click before it would ask for nothing.
+    await rendered.findByText(/LanguageTool 6\.6/);
+    // Nothing was checked yet, so nothing is said about the text (F-706s1-3).
+    expect(rendered.queryByText("Keine offenen Grammatikhinweise.")).toBeNull();
+    fireEvent.click(rendered.getByRole("button", { name: "Text prüfen" }));
+    fireEvent.click(await rendered.findByRole("button", { name: /Fahrad/ }));
+    expect(rendered.getByRole("button", { name: "Fahrrad" })).toBeTruthy();
+
+    // The undo of the application hands down the earlier text with a new epoch.
+    view.rerender(
+      <TestProviders>
+        <TextWorkspace {...props} manuscript={withBody("Ein Fahrad am Tor. Lau kam.")} epoch={1} />
+      </TestProviders>,
+    );
+    expect(rendered.queryByRole("button", { name: "Fahrrad" })).toBeNull();
+    expect(rendered.queryByText("Möglicher Fehler")).toBeNull();
+    expect(rendered.queryByText("Keine offenen Grammatikhinweise.")).toBeNull();
+    expect(props.onChange).not.toHaveBeenCalled();
   });
 
   it("hides the grammar check when the edition does not support it", async () => {
@@ -344,7 +418,9 @@ describe("TextWorkspace writing aid", () => {
     const rendered = within(view.container);
     await waitFor(() => expect(writingAssistanceApi.status).toHaveBeenCalled());
     expect(rendered.queryByRole("button", { name: "Text prüfen" })).toBeNull();
-    expect(rendered.queryByRole("tab", { name: "Prüfen" })).toBeNull();
+    expect(rendered.queryByRole("tab", { name: "Grammatik" })).toBeNull();
+    // The author's own words need no LanguageTool.
+    expect(rendered.getByRole("tab", { name: "Stil" })).toBeTruthy();
     expect(rendered.getByRole("tab", { name: "Wörterbuch" })).toBeTruthy();
     expect(rendered.getByRole("tab", { name: "Einfügen" })).toBeTruthy();
   });

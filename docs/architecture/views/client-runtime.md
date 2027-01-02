@@ -246,17 +246,20 @@ class SnapshotChapterRecord {
 
 class HistoryUseCases {
   <<serverApplication>>
-  +chapterComparison(Context, RevisionRef, ChapterId)
+  +chapterComparisonInputs(Context, RevisionRef)
+  +renderChapterComparison(Context, ChapterComparisonInputs, ChapterId)
 }
 
 class HistoryReader {
   <<serverPort>>
-  +chapterComparison(Context, RevisionRef, ChapterId)
+  +chapterComparisonInputs(Context, RevisionRef)
+  +renderChapterComparison(Context, ChapterComparisonInputs, ChapterId)
 }
 
 class SnapshotStore {
   <<infrastructureAdapter>>
-  +chapterComparison(Context, RevisionRef, ChapterId)
+  +chapterComparisonInputs(Context, RevisionRef)
+  +renderChapterComparison(Context, ChapterComparisonInputs, ChapterId)
 }
 
 class SnapshotDatabaseCopy {
@@ -685,27 +688,27 @@ canonical mutation path remain application responsibilities.
 
 ## Current code to proposed responsibility
 
-| Current code                                                                                                         | Proposed responsibility or transition                                                                                 |
-| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| mutable exported `quiltorClient`                                                                                     | immutable dependencies supplied by `QuiltorClientProvider`                                                            |
-| `Application.tsx`                                                                                                    | thin app composition plus `WorldEditorSession`                                                                        |
-| `useWorldSession`                                                                                                    | initial load and session lifecycle; no domain reconciliation policy                                                   |
-| manuscript `useHistoryState` snapshots                                                                               | `ChapterDraftBuffer` plus `TextHistory`                                                                               |
-| Story World `useHistoryState` snapshots                                                                              | `StoryWorldDraftStore` plus `FeatureHistory`                                                                          |
-| Storyboard `useHistoryState` snapshots                                                                               | `StoryboardDraftStore` plus `StoryboardHistory`                                                                       |
-| global keyboard undo routing                                                                                         | `HistoryCoordinator` routes to focused history                                                                        |
-| three independent `useAutosave` hooks                                                                                | three explicit save lanes with one aggregated status coordinator                                                      |
-| full document props and unrestricted `onChange`                                                                      | feature selectors and focused controller operations                                                                   |
-| duplicate reference builders in app and search                                                                       | one client reference projection consumed by client search                                                             |
-| direct `applyAssistantProposals(FigureState)`                                                                        | application-side proposal acceptance                                                                                  |
-| versioned full-document load/save contracts                                                                          | retained transition adapters; replaced incrementally where measured                                                   |
-| History-log `SnapshotInfo` contains display metadata but no parent reference                                         | retain a display/selection read model; direct-parent resolution stays behind the server History port                  |
-| `useChapterHistory` calls `chapterComparison(selectedRef, current.id)` and consumes both status-bearing records      | proposed `ChapterHistoryController` retains Manuscript revision/chapter selection without deriving snapshot adjacency |
-| server `HistoryReader.chapter_comparison` is implemented by `SnapshotStore` over read-only immutable snapshot SQLite | retain server History ownership of direct-parent resolution, stable-ID lookup and explicit availability/existence     |
-| History-owned `versionDiff.ts::diffVersionText` preserves exact input and returns stable segments                    | proposed `ChapterTextDiffProjection` role; the class name remains optional until its phase gate is enforced           |
-| `ChapterHistoryPanel` renders semantic `del`/`ins` and an unavailable-comparison state                               | retain Manuscript presentation ownership and Design-owned semantic diff/status tokens                                 |
-| binder root indentation encoded in row-specific CSS                                                                  | local binder layout rule over `data-binder-depth`; no manuscript-tree or persistence change                           |
-| 425 ms chapter overscroll hold in `chapterOverscroll.ts`                                                             | manuscript-local pure interaction policy with a tested 425 ms threshold                                               |
+| Current code                                                                                                                                              | Proposed responsibility or transition                                                                                 |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| mutable exported `quiltorClient`                                                                                                                          | immutable dependencies supplied by `QuiltorClientProvider`                                                            |
+| `Application.tsx`                                                                                                                                         | thin app composition plus `WorldEditorSession`                                                                        |
+| `useWorldSession`                                                                                                                                         | initial load and session lifecycle; no domain reconciliation policy                                                   |
+| manuscript `useHistoryState` snapshots                                                                                                                    | `ChapterDraftBuffer` plus `TextHistory`                                                                               |
+| Story World `useHistoryState` snapshots                                                                                                                   | `StoryWorldDraftStore` plus `FeatureHistory`                                                                          |
+| Storyboard `useHistoryState` snapshots                                                                                                                    | `StoryboardDraftStore` plus `StoryboardHistory`                                                                       |
+| global keyboard undo routing                                                                                                                              | `HistoryCoordinator` routes to focused history                                                                        |
+| three independent `useAutosave` hooks                                                                                                                     | three explicit save lanes with one aggregated status coordinator                                                      |
+| full document props and unrestricted `onChange`                                                                                                           | feature selectors and focused controller operations                                                                   |
+| duplicate reference builders in app and search                                                                                                            | one client reference projection consumed by client search                                                             |
+| direct `applyAssistantProposals(FigureState)`                                                                                                             | application-side proposal acceptance                                                                                  |
+| versioned full-document load/save contracts                                                                                                               | retained transition adapters; replaced incrementally where measured                                                   |
+| History-log `SnapshotInfo` contains display metadata but no parent reference                                                                              | retain a display/selection read model; direct-parent resolution stays behind the server History port                  |
+| `useChapterHistory` calls `chapterComparison(selectedRef, current.id)` and consumes both status-bearing records                                           | proposed `ChapterHistoryController` retains Manuscript revision/chapter selection without deriving snapshot adjacency |
+| server `HistoryReader.chapter_comparison_inputs` / `render_chapter_comparison` is implemented by `SnapshotStore` over read-only immutable snapshot SQLite | retain server History ownership of direct-parent resolution, stable-ID lookup and explicit availability/existence     |
+| History-owned `versionDiff.ts::diffVersionText` preserves exact input and returns stable segments                                                         | proposed `ChapterTextDiffProjection` role; the class name remains optional until its phase gate is enforced           |
+| `ChapterHistoryPanel` renders semantic `del`/`ins` and an unavailable-comparison state                                                                    | retain Manuscript presentation ownership and Design-owned semantic diff/status tokens                                 |
+| binder root indentation encoded in row-specific CSS                                                                                                       | local binder layout rule over `data-binder-depth`; no manuscript-tree or persistence change                           |
+| 425 ms chapter overscroll hold in `chapterOverscroll.ts`                                                                                                  | manuscript-local pure interaction policy with a tested 425 ms threshold                                               |
 
 ## Enforced dependency direction
 

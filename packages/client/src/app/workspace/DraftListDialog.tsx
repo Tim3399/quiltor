@@ -2,6 +2,7 @@ import { Download, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Alert, Button, ConfirmDialog, Dialog } from "../../design";
 import { useI18n } from "../../i18n";
+import { FileSaveError } from "../../platform";
 import { DRAFT_FAMILY_LABELS } from "./DraftOfferDialog";
 import { downloadDraft } from "./draftDownload";
 import { type DraftHolder, type FoundDraft, listDrafts, removeFoundDraft } from "./draftStore";
@@ -48,7 +49,7 @@ export function DraftListDialog({
   useEffect(() => {
     if (deleted > 0) listRef.current?.focus();
   }, [deleted]);
-  const [downloadFailed, setDownloadFailed] = useState(false);
+  const [downloadError, setDownloadError] = useState("");
   useEffect(() => {
     let current = true;
     void openPages().then((pages) => {
@@ -67,8 +68,12 @@ export function DraftListDialog({
     return world ? t("draftListItem", { ...item, world }) : t("draftListItemUnknownWorld", item);
   };
   const download = ({ family, draft }: FoundDraft) => {
-    setDownloadFailed(false);
-    downloadDraft(family, draft).catch(() => setDownloadFailed(true));
+    setDownloadError("");
+    downloadDraft(family, draft, t).catch((reason) =>
+      setDownloadError(
+        reason instanceof FileSaveError ? reason.message : t("recoveryExportFailed"),
+      ),
+    );
   };
   return (
     <>
@@ -85,7 +90,7 @@ export function DraftListDialog({
               {t("draftSpaceFreed")}
             </Alert>
           )}
-          {downloadFailed && <Alert tone="danger">{t("recoveryExportFailed")}</Alert>}
+          {downloadError && <Alert tone="danger">{downloadError}</Alert>}
           <ul className="draft-list__items">
             {found.map((draft) => (
               <li key={draft.key} className="draft-list__item">

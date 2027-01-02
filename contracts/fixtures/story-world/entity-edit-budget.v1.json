@@ -1,0 +1,62 @@
+{
+  "budget": [
+    {
+      "length": 4,
+      "budget": 0
+    },
+    {
+      "length": 5,
+      "budget": 1
+    },
+    {
+      "length": 9,
+      "budget": 1
+    },
+    {
+      "length": 10,
+      "budget": 2
+    },
+    {
+      "length": 14,
+      "budget": 2
+    },
+    {
+      "length": 15,
+      "budget": 2
+    },
+    {
+      "length": 20,
+      "budget": 2
+    },
+    {
+      "length": 40,
+      "budget": 2
+    }
+  ],
+  "names": [
+    {
+      "id": "fifteen-characters-two-edits",
+      "name": "Abcdefghijklmno",
+      "mention": "Abcdxfghixklmno",
+      "found": true
+    },
+    {
+      "id": "fifteen-characters-three-edits",
+      "name": "Abcdefghijklmno",
+      "mention": "Abcdxfghixklmxo",
+      "found": false
+    },
+    {
+      "id": "umlauts-twenty-two-edits",
+      "name": "Grünwäldersteinbrück",
+      "mention": "Grünxäldexsteinbrück",
+      "found": true
+    },
+    {
+      "id": "umlauts-twenty-three-edits",
+      "name": "Grünwäldersteinbrück",
+      "mention": "Grünxäldexstexnbrück",
+      "found": false
+    }
+  ]
+}

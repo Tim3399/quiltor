@@ -41,6 +41,9 @@ class WorldUseCases:
     def list_trash(self, owner_sub: str) -> list[PublicWorld]:
         return [world.public() for world in self._worlds.list_trash(owner_sub)]
 
+    def list_previews(self, owner_sub: str) -> list[PublicWorld]:
+        return [world.public() for world in self._worlds.list_previews(owner_sub)]
+
     def create(
         self, title: str, backup_url: str, owner_sub: str, request_key: str | None = None
     ) -> PublicWorld:
@@ -87,6 +90,14 @@ class WorldUseCases:
         with self._observer.observe("persistence", "open_world"):
             return self._worlds.open(world_id, owner_sub)
 
+    def open_if_there(self, world_id: str, owner_sub: str) -> OpenedWorld | None:
+        """None for a world that is gone or in the trash: for the caller that is no failure."""
+        with self._observer.observe("persistence", "open_world"):
+            try:
+                return self._worlds.open(world_id, owner_sub)
+            except FileNotFoundError:
+                return None
+
     def bring_back(self, world_id: str) -> bool:
         """Whether a world whose file was put aside is at its place again. Under the lock."""
         return self._worlds.bring_back(world_id)
@@ -114,6 +125,10 @@ class WorldUseCases:
         """A world that cannot be opened has no trash; it goes for good at once (T-439-2)."""
         with self._observer.observe("persistence", "purge_damaged_world"):
             return self._worlds.purge_damaged(world_id, owner_sub)
+
+    def is_gone(self, world_id: str) -> bool:
+        """Whether no file of the world is left, in the trash or put aside included."""
+        return self._worlds.is_gone(world_id)
 
     def assign_owner(self, world_id: str, owner_sub: str) -> None:
         self._worlds.assign_owner(world_id, owner_sub)

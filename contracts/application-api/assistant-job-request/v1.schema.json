@@ -1,0 +1,85 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quiltor.app/contracts/application-api/assistant-job-request/v1.schema.json",
+  "title": "Quiltor assistant job request v1",
+  "description": "The body of POST /api/assistant/jobs. The Idempotency-Key header is required beside it: the same key with the same request finds its job again, with another request it is refused with 409 assistant.idempotency_conflict.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["worldId", "question"],
+  "properties": {
+    "worldId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "question": {
+      "description": "For world_extraction the server puts its own in place.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4000
+    },
+    "history": {
+      "description": "The last 40 entries are read; none for world_extraction.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["role", "content"],
+        "properties": {
+          "role": {
+            "enum": ["user", "assistant"]
+          },
+          "content": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "chapterIds": {
+      "description": "Empty or absent is the whole manuscript. The first 50 are read.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "runBatches": {
+      "type": "boolean"
+    },
+    "resumeFrom": {
+      "description": "Only for world_extraction: the id of the ended job to go on from. If a chapter, the world, the model or an option has changed since, or the job is gone, the run starts with the first part.",
+      "type": "string",
+      "maxLength": 64
+    },
+    "progressId": {
+      "type": "string",
+      "maxLength": 64
+    },
+    "mode": {
+      "enum": ["chat", "world_extraction"]
+    },
+    "language": {
+      "type": "string"
+    },
+    "engineModel": {
+      "description": "The id of the model a browser engine runs. An extraction goes on from kept parts only when both runs named the same one. Not read for the server's own model.",
+      "type": "string",
+      "maxLength": 128
+    },
+    "engine": {
+      "description": "Absent means the server's own model.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": ["server", "webllm", "cloud"]
+        },
+        "provider": {
+          "description": "Required for cloud, refused for the others.",
+          "enum": ["openai", "openrouter", "anthropic"]
+        },
+        "grammar": {
+          "type": "boolean"
+        }
+      }
+    }
+  }
+}

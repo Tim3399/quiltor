@@ -227,12 +227,27 @@ class EmbeddedProfileTests(unittest.TestCase):
 
     def test_oci_python_runtime_lock_matches_the_exact_reviewed_allowlist(self):
         expected = {
+            "annotated-types",
+            "anthropic",
+            "anyio",
             "cffi",
             "cryptography",
+            "docstring-parser",
+            "h11",
+            "httpcore2",
+            "httpx2",
+            "idna",
+            "jiter",
             "markdown-it-py",
             "mdurl",
             "pycparser",
+            "pydantic",
+            "pydantic-core",
             "pyjwt",
+            "sniffio",
+            "truststore",
+            "typing-extensions",
+            "typing-inspection",
         }
         lock = REPO_ROOT / "distribution/web/self-hosted/requirements.lock"
         self.assertEqual(container_contract.validate_lock(lock), expected)

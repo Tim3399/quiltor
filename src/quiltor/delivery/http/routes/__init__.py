@@ -90,6 +90,29 @@ class Request:
 GET: dict[str, Registration] = {}
 SAVE: dict[str, Registration] = {}
 
+#: What the print page of a PDF export asks for, and all a render session may read (T-555).
+#: Named one by one: a route added later is closed to it.
+RENDER_READS = frozenset(
+    {
+        "/api/version",
+        "/api/whoami",
+        "/api/capabilities",
+        "/api/worlds",
+        "/api/manuscript",
+        "/api/state",
+        "/api/storyboards",
+        "/api/writing-assistance/status",
+    }
+)
+#: The one POST of a render session: the page opens its world, and for this session the route
+#: only reads it (routes/worlds.py).
+RENDER_OPEN = "/api/worlds/open"
+
+
+def render_may(table: dict[str, Registration], path: str) -> bool:
+    """Whether a render session may ask this route at all. Which world, the dispatch checks."""
+    return path == RENDER_OPEN if table is SAVE else path in RENDER_READS
+
 
 def _register(table: dict[str, Registration], path: str, **options):
     def decorate(function: Route) -> Route:

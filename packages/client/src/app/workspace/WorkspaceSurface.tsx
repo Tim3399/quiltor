@@ -1,4 +1,12 @@
-import { type ComponentProps, lazy, type RefObject, useCallback, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  lazy,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useRef,
+  useState,
+} from "react";
 import {
   loadTextWorkspace,
   type Manuscript,
@@ -18,6 +26,7 @@ import {
   workspaceTargetForReference,
 } from "../../modules/world-references";
 import type { Workspace, WorkspaceTarget } from "../../shared";
+import type { HistoryUpdateOptions } from "./useHistoryState";
 import type { WorkspaceNavigationRequest } from "./useWorkspaceController";
 import { useWorkspaceLayout } from "./useWorkspaceLayout";
 
@@ -54,7 +63,7 @@ function SeededTextWorkspace({
 
 type HistoryActions<T> = {
   change: (value: T) => void;
-  update?: (next: (value: T) => T, options?: { onlyInEpoch?: number }) => void;
+  update?: (next: (value: T) => T, options?: HistoryUpdateOptions) => void;
   epoch?: number;
   undo: () => void;
   redo: () => void;
@@ -82,9 +91,15 @@ export function WorkspaceSurface({
   focus,
   onFocus,
   onSave,
+  onOpenWritingGoals,
+  onOpenGarden,
+  garden,
   currentChapterId,
   onCurrentChapterId,
   openChapterTrashToken,
+  onChapterTrashOpened,
+  replaceRequest,
+  onReplaceRequestTaken,
   chapterFilter,
   onChapterFilter,
   versionsAvailable = true,
@@ -112,9 +127,15 @@ export function WorkspaceSurface({
   focus: boolean;
   onFocus: (focus: boolean) => void;
   onSave: () => Promise<void>;
+  onOpenWritingGoals?: () => void;
+  onOpenGarden?: () => void;
+  garden?: ReactNode;
   currentChapterId: string;
   onCurrentChapterId: (chapterId: string) => void;
   openChapterTrashToken?: number;
+  onChapterTrashOpened?: () => void;
+  replaceRequest?: number;
+  onReplaceRequestTaken?: () => void;
   chapterFilter?: "all" | "in-book" | "set-aside";
   onChapterFilter?: (filter: "all" | "in-book" | "set-aside") => void;
 }) {
@@ -162,7 +183,11 @@ export function WorkspaceSurface({
         targetId={target?.workspace === "text" ? target.id : undefined}
         targetRequestId={target?.workspace === "text" ? target.requestId : undefined}
         textSearch={target?.workspace === "text" ? target.textSearch : undefined}
+        passage={target?.workspace === "text" ? target.passage : undefined}
         openChapterTrashToken={openChapterTrashToken}
+        onChapterTrashOpened={onChapterTrashOpened}
+        replaceRequest={replaceRequest}
+        onReplaceRequestTaken={onReplaceRequestTaken}
         chapterFilter={chapterFilter}
         onChapterFilter={onChapterFilter}
         versionsAvailable={versionsAvailable}
@@ -171,6 +196,9 @@ export function WorkspaceSurface({
         canUndo={manuscriptHistory.canUndo}
         canRedo={manuscriptHistory.canRedo}
         onSave={onSave}
+        onOpenWritingGoals={onOpenWritingGoals}
+        onOpenGarden={onOpenGarden}
+        garden={garden}
         viewportMode={layout.mode}
         binderOpen={layout.layout.navigationOpen}
         onBinderOpen={layout.setNavigationOpen}

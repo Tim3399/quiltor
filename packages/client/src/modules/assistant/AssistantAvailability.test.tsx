@@ -1,6 +1,13 @@
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { api, NOT_INSTALLED, OFFLINE, ONLINE, setup } from "./AssistantDrawer.testSupport";
+import {
+  api,
+  NOT_INSTALLED,
+  OFFLINE,
+  ONLINE,
+  setup,
+  setupWithInstall,
+} from "./AssistantDrawer.testSupport";
 
 describe("assistant availability and installation", () => {
   it("disables input and shows the offline banner when the model is unavailable", async () => {
@@ -26,15 +33,15 @@ describe("assistant availability and installation", () => {
 
   it("offers installation instead of retry when the model was never installed", async () => {
     vi.mocked(api.status).mockResolvedValue(NOT_INSTALLED);
-    setup();
+    setupWithInstall(true);
     await screen.findByText("Lokales Modell nicht erreichbar");
     expect(screen.getByText("Jetzt einrichten")).toBeInTheDocument();
     expect(screen.queryByText("Erneut versuchen")).not.toBeInTheDocument();
   });
 
   it("shows the operator note instead of an install button when the server is not installable", async () => {
-    vi.mocked(api.status).mockResolvedValue({ ...NOT_INSTALLED, installable: false });
-    setup();
+    vi.mocked(api.status).mockResolvedValue(NOT_INSTALLED);
+    setupWithInstall(false);
     await screen.findByText("Lokales Modell nicht erreichbar");
     expect(screen.getByText("Wird vom Betreiber eingerichtet")).toBeInTheDocument();
     expect(screen.queryByText("Jetzt einrichten")).not.toBeInTheDocument();
@@ -79,7 +86,7 @@ describe("assistant availability and installation", () => {
     vi.mocked(api.installStatus)
       .mockResolvedValueOnce({ ok: true, running: false, phase: "", percent: 0, error: "" })
       .mockResolvedValue({ ok: true, running: true, phase: "Runtime", percent: 42, error: "" });
-    setup();
+    setupWithInstall(true);
     fireEvent.click(await screen.findByText("Jetzt einrichten"));
     const progress = await screen.findByRole("progressbar", {
       name: "Laufzeit wird geladen … 42%",
@@ -91,7 +98,7 @@ describe("assistant availability and installation", () => {
   it("recovers from a rejected installation request and exposes the error", async () => {
     vi.mocked(api.status).mockResolvedValue(NOT_INSTALLED);
     vi.mocked(api.install).mockRejectedValue(new Error("Install failed"));
-    setup();
+    setupWithInstall(true);
 
     fireEvent.click(await screen.findByText("Jetzt einrichten"));
 
@@ -146,7 +153,7 @@ describe("assistant availability and installation", () => {
       percent: 100,
       error: "",
     });
-    setup();
+    setupWithInstall(true);
     fireEvent.click(await screen.findByText("Jetzt einrichten"));
     await waitFor(() => expect(api.status).toHaveBeenCalledTimes(2));
     await waitFor(() =>

@@ -45,6 +45,13 @@ function renderDialog(
   return { onSave, onClose };
 }
 
+/** The download button is there from the start, but takes a click only once the preview is. */
+async function enabledButton(name: string) {
+  const button = await screen.findByRole("button", { name });
+  await waitFor(() => expect(button).toBeEnabled());
+  return button;
+}
+
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
@@ -122,7 +129,7 @@ describe("ManuscriptExportDialog", () => {
       .spyOn(quiltorClient.application.documents, "saveManuscriptExport")
       .mockResolvedValue("cancelled");
     renderDialog(undefined, vi.fn(), "epub");
-    fireEvent.click(await screen.findByRole("button", { name: "EPUB herunterladen" }));
+    fireEvent.click(await enabledButton("EPUB herunterladen"));
 
     await waitFor(() => expect(saveEpub).toHaveBeenCalledOnce());
     expect(
@@ -200,7 +207,7 @@ describe("ManuscriptExportDialog", () => {
     const renderDocx = vi.spyOn(quiltorClient.application.documents, "renderManuscriptDocx");
     renderDialog(onSave);
 
-    fireEvent.click(await screen.findByRole("button", { name: "DOCX herunterladen" }));
+    fireEvent.click(await enabledButton("DOCX herunterladen"));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("second save failed");
     expect(onSave).toHaveBeenCalledTimes(2);
@@ -277,7 +284,7 @@ describe("ManuscriptExportDialog", () => {
     );
     renderDialog();
 
-    fireEvent.click(await screen.findByRole("button", { name: "DOCX herunterladen" }));
+    fireEvent.click(await enabledButton("DOCX herunterladen"));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "Die DOCX-Datei konnte nicht gespeichert werden. disk full",
     );
@@ -305,7 +312,7 @@ describe("ManuscriptExportDialog", () => {
       .mockReturnValue(pendingRender.promise);
     vi.spyOn(quiltorClient.application.documents, "saveManuscriptDocx").mockResolvedValue("saved");
     renderDialog();
-    const download = await screen.findByRole("button", { name: "DOCX herunterladen" });
+    const download = await enabledButton("DOCX herunterladen");
     fireEvent.click(download);
     fireEvent.click(download);
     await waitFor(() => expect(renderDocx).toHaveBeenCalledOnce());
@@ -354,7 +361,7 @@ describe("ManuscriptExportDialog", () => {
       .spyOn(quiltorClient.application.documents, "saveManuscriptDocx")
       .mockResolvedValue("saved");
     renderDialog();
-    fireEvent.click(await screen.findByRole("button", { name: "DOCX herunterladen" }));
+    fireEvent.click(await enabledButton("DOCX herunterladen"));
     await waitFor(() => expect(renderDocx).toHaveBeenCalledOnce());
     cleanup();
 

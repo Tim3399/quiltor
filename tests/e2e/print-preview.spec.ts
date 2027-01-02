@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
-import { DEFAULT_BOOK_LAYOUT, type Manuscript } from "../../packages/client/src/modules/manuscript";
+import type { Manuscript } from "../../packages/client/src/modules/manuscript";
+import { DEFAULT_BOOK_LAYOUT } from "../../packages/client/src/modules/manuscript/bookLayout";
+import { bookParagraphs, brokenLines } from "./support/book-text";
 import { seedManuscriptWorld } from "./support/seed";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { expect, test } from "./support/world-fixture";
@@ -257,6 +260,34 @@ test("Book settings survive reload and the PDF endpoint uses A5 pages", async ({
   await testInfo.attach("a5-book.pdf", { body: pdf, contentType: "application/pdf" });
 });
 
+// The export's own session is answered on named routes alone (T-555). A test of its own, without
+// a PDF: the gate container cannot make one.
+test("Everything the print page asks for is a route the export's session may read", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "The routes are independent of viewport width.");
+  test.setTimeout(120_000);
+  const world = await seed(page, { ...manuscript, chapters: manuscript.chapters.slice(1) });
+  // The page seeded with is left first: none of its late requests count as the print page's.
+  await page.goto("about:blank");
+  const routes = readFileSync("src/quiltor/delivery/http/routes/__init__.py", "utf8");
+  const named = /RENDER_READS = frozenset\(\s*\{([^}]*)\}/.exec(routes)?.[1] ?? "";
+  const allowed = new Set([...named.matchAll(/"([^"]+)"/g)].map((match) => `GET ${match[1]}`));
+  allowed.add("POST /api/worlds/open");
+  const asked = new Set<string>();
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.startsWith("/api/")) asked.add(`${request.method()} ${pathname}`);
+  });
+  await page.goto(`/?world=${world.id}&bookRender=1`);
+  await expect(page.locator(".print-document")).toHaveAttribute("data-book-ready", "true", {
+    timeout: 60_000,
+  });
+  await page.waitForTimeout(2000); // longer than the grammar check's pause
+  expect(asked).toContain("GET /api/manuscript");
+  expect([...asked].filter((request) => !allowed.has(request))).toEqual([]);
+});
+
 test("Every bundled book font loads and preserves the manuscript text", async ({
   page,
 }, testInfo) => {
@@ -287,8 +318,102 @@ test("Every bundled book font loads and preserves the manuscript text", async ({
     expect(
       await page.evaluate((name) => document.fonts.check(`12pt "${name}"`, "ÄÖÜäöüß"), family),
     ).toBe(true);
-    expect(normalize((await root.locator(".book-paragraph").allTextContents()).join(" "))).toBe(
-      normalize(manuscript.chapters[2].body),
-    );
+    const printed = (await bookParagraphs(root)).map(({ text }) => text).join(" ");
+    expect(normalize(printed)).toBe(normalize(manuscript.chapters[2].body));
   }
+});
+
+/** Long words in bold, italic and plain text, in a narrow column of justified lines. */
+const longWords: Manuscript = {
+  ...manuscript,
+  bookLayout: { ...manuscript.bookLayout, dropCap: false } as Manuscript["bookLayout"],
+  chapters: [
+    {
+      id: "c1",
+      title: "Lange Wörter",
+      note: "",
+      body: Array.from(
+        { length: 24 },
+        (_, at) =>
+          `${"Das Gezeitenarchiv der Hafenbehörde verzeichnet Nachbarschaftsübungen, Treppenhausöffnungen und die Übergangslösung am Straßenübergang. ".repeat(4)}Absatz ${at + 1}.`,
+      ).join("\n\n"),
+      marks: [{ from: 6, to: 14, kind: "bold" }],
+    },
+  ],
+};
+
+test("Preview and printed book break the same words, and no soft hyphen is copied", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "The book does not depend on the viewport.");
+  test.setTimeout(90_000);
+  await seed(page, longWords);
+  await openToolbarOverflow(page, "Manuskript", "Druckansicht");
+  const root = page.locator(".print-document");
+  await expect(root).toHaveAttribute("data-book-ready", "true", { timeout: 60_000 });
+  const preview = await bookParagraphs(root);
+  expect(brokenLines(preview).length).toBeGreaterThan(20);
+
+  const copied = await root.evaluate((book) => {
+    const selection = document.getSelection();
+    selection?.selectAllChildren(book);
+    const clipboardData = new DataTransfer();
+    const event = new ClipboardEvent("copy", { clipboardData, bubbles: true, cancelable: true });
+    book.querySelector(".book-paragraph")?.dispatchEvent(event);
+    return {
+      selected: selection?.toString() ?? "",
+      plain: clipboardData.getData("text/plain"),
+      html: clipboardData.getData("text/html"),
+    };
+  });
+  expect(copied.selected).toContain("\u00ad");
+  expect(copied.plain).toBe(copied.selected.replaceAll("\u00ad", ""));
+  expect(copied.html).not.toContain("\u00ad");
+  expect(copied.html).toMatch(/<strong[^>]*>/);
+  expect(copied.html).toContain("Nachbarschaftsübungen");
+
+  const printed = await page.context().newPage();
+  await printed.goto(`${page.url()}&bookRender=1`);
+  const book = printed.locator(".print-document");
+  await expect(book).toHaveAttribute("data-book-ready", "true", { timeout: 60_000 });
+  expect((await bookParagraphs(book)).map(({ lines }) => lines)).toEqual(
+    preview.map(({ lines }) => lines),
+  );
+});
+
+test("A soft hyphen stays only where a line breaks, and taking the others away moves no line", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "wide", "The book does not depend on the viewport.");
+  test.setTimeout(90_000);
+  const world = await seedManuscriptWorld(page, "Weiche Trennzeichen", longWords, { open: false });
+  // What each text of the book was before its soft hyphens were taken away.
+  await page.addInitScript(() => {
+    const before = new Map<Node, string>();
+    Object.assign(window, { __before: before });
+    new MutationObserver((records) => {
+      for (const { target, oldValue } of records) before.set(target, oldValue ?? "");
+    }).observe(document, { subtree: true, characterData: true, characterDataOldValue: true });
+  });
+  await page.goto(`/?world=${world.id}&bookRender=1`, { waitUntil: "domcontentloaded" });
+  const root = page.locator(".print-document");
+  await expect(root).toHaveAttribute("data-book-ready", "true", { timeout: 60_000 });
+  const after = await bookParagraphs(root);
+  for (const { lines } of after) for (const line of lines) expect(line).not.toMatch(/\u00ad(?!$)/);
+
+  const restored = await page.evaluate(() => {
+    const { __before } = window as unknown as { __before: Map<Text, string> };
+    let count = 0;
+    for (const [node, old] of __before) {
+      if (!node.isConnected || !old.includes("\u00ad")) continue;
+      if (old.replaceAll("\u00ad", "") !== node.data.replaceAll("\u00ad", "")) continue;
+      node.data = old;
+      count += 1;
+    }
+    return count;
+  });
+  expect(restored).toBeGreaterThan(20);
+  const withAll = await bookParagraphs(root);
+  const letters = ({ lines }: { lines: string[] }) => lines.map((l) => l.replaceAll("\u00ad", ""));
+  expect(withAll.map(letters)).toEqual(after.map(letters));
 });

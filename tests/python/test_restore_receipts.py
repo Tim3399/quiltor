@@ -11,6 +11,7 @@ import unittest
 import urllib.error
 import urllib.request
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -21,7 +22,7 @@ import _isolation  # noqa: F401
 from quiltor.application.backups import repeats
 from quiltor.application.backups.errors import ConflictingRestoreRequest, RestoreTargetChanged
 from quiltor.application.backups.repeats import FirstSights
-from quiltor.application.backups.types import BackupAuthorization, RestoreReceipt
+from quiltor.application.backups.types import BackupAuthorization, RestoreAnswer, RestoreReceipt
 from quiltor.application.backups.use_cases import BackupUseCases
 from quiltor.application.telemetry import UseCaseObserver
 from quiltor.delivery.http.routes import history as history_routes
@@ -32,6 +33,7 @@ from quiltor.infrastructure.persistence.sqlite.restore_receipts import RECEIPTS_
 from tests.python import test_restore_crash as crash
 from tests.python import test_restore_prepare as prepare
 from tests.python import test_two_processes as processes
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.restore_stops import services
 
 KEY = "first-click-key"
@@ -78,7 +80,7 @@ class ReceiptCase(prepare.RestoreCase):
         key: str | None = KEY,
         target: str | None = None,
         backups: BackupUseCases | None = None,
-    ) -> dict[str, Any]:
+    ) -> RestoreAnswer:
         backups = backups or self.backups
         if way == "local":
             return backups.restore_local(target or self.name, self.location, key)
@@ -109,6 +111,34 @@ class ReceiptCase(prepare.RestoreCase):
             return len(self.local.list_local(self.location.backups))
         kinds = [entry.get("kind") for entry in self.history.entries(self.context)]
         return kinds.count("before-restore")
+
+
+class RestoredTimeTests(ReceiptCase):
+    def test_every_restore_by_the_user_starts_the_time_of_unused_map_images_anew(self):
+        """An older state comes back, whichever way (D-803); no way says so itself."""
+        for way in WAYS:
+            with self.subTest(way):
+                self.write("neu")
+                self.set_meta("last_restore_at", "2026-01-01T00:00:00+00:00")
+                before = datetime.now(UTC)
+                self.ask(way, f"{KEY}-{way}")
+                self.assertEqual(self.text(), "alt")
+                restored = self.meta("last_restore_at")
+                assert restored is not None, "the restore left no time"
+                self.assertGreaterEqual(datetime.fromisoformat(restored), before)
+
+    def test_every_restore_by_the_user_keeps_the_days_written_since(self):
+        """What was written stays counted (T-204); no way says so itself."""
+        for way in WAYS:
+            with self.subTest(way):
+                self.write("neu")
+                state = self.documents.load("manuscript", self.location.database)
+                state["writingDays"] = {"2026-03-01": 7}
+                self.documents.save("manuscript", state, None, self.location.database)
+                self.ask(way, f"{KEY}-days-{way}")
+                restored = self.documents.load("manuscript", self.location.database)
+                self.assertEqual(restored["chapters"][0]["body"], "alt")
+                self.assertEqual(restored.get("writingDays"), {"2026-03-01": 7})
 
 
 class RepeatTests(ReceiptCase):
@@ -511,7 +541,7 @@ class PromotionReceiptTests(ReceiptCase):
 
 
 def post(
-    port: int, path: str, body: Any, key: str | None, timeout: float = 60
+    port: int, path: str, body: Any, key: str | None, timeout: float = REQUEST_TIMEOUT
 ) -> tuple[int, dict[str, Any]]:
     request = urllib.request.Request(
         f"http://127.0.0.1:{port}{path}",
@@ -530,7 +560,7 @@ def post(
 class RealServersTests(processes.TwoProcessTestCase):
     def put(self, port: int, world: str, text: str) -> None:
         url = f"http://127.0.0.1:{port}/api/manuscript?world={world}"
-        with urllib.request.urlopen(url, timeout=30) as answer:
+        with urllib.request.urlopen(url, timeout=REQUEST_TIMEOUT) as answer:
             document, etag = json.load(answer), answer.headers["ETag"]
         chapter = document["payload"]["chapters"][0]
         chapter.update(title="Kapitel", body=text)
@@ -541,16 +571,16 @@ class RealServersTests(processes.TwoProcessTestCase):
             {"Content-Type": "application/json", "If-Match": etag},
             method="PUT",
         )
-        urllib.request.urlopen(request, timeout=30).close()
+        urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT).close()
 
     def text(self, port: int, world: str) -> str:
         url = f"http://127.0.0.1:{port}/api/manuscript?world={world}"
-        with urllib.request.urlopen(url, timeout=30) as answer:
+        with urllib.request.urlopen(url, timeout=REQUEST_TIMEOUT) as answer:
             return json.load(answer)["payload"]["chapters"][0]["body"]
 
     def revision(self, port: int, world: str) -> int:
         url = f"http://127.0.0.1:{port}/api/manuscript?world={world}"
-        with urllib.request.urlopen(url, timeout=30) as answer:
+        with urllib.request.urlopen(url, timeout=REQUEST_TIMEOUT) as answer:
             return int("".join(c for c in answer.headers["ETag"] if c.isdigit()))
 
     def prepared(self) -> tuple[Any, Any, str, dict[str, tuple[str, dict[str, Any]]]]:
@@ -664,7 +694,9 @@ class HardEndTests(crash.CrashMatrixTests):
                 process = self._start(home, "http", "never", crash.subprocess.DEVNULL, port=port)
                 try:
                     self._wait_for(port)
-                    with urllib.request.urlopen(self._request(port), timeout=60) as answer:
+                    with urllib.request.urlopen(
+                        self._request(port), timeout=REQUEST_TIMEOUT
+                    ) as answer:
                         self.assertEqual(json.load(answer)["restored"], self.entry)
                 finally:
                     process.kill()

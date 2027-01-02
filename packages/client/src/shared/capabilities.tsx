@@ -3,8 +3,8 @@ import { createContext, type ReactNode, useContext } from "react";
 /**
  * What the client may offer on this server (T-102). Components branch on these
  * flags, never on an operation profile. The install flags stay undefined when the
- * server could not say (an older server without /api/capabilities); resolve them
- * with `installAllowed` against the `installable` of the status they already read.
+ * server has not said. The two of the writing aids are then resolved with
+ * `installAllowed` against the `installable` of the status they already read.
  * In shared/ so product modules can read the flags the shell loaded.
  */
 export type InstanceCapabilities = {

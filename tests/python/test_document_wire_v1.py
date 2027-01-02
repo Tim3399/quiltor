@@ -1,6 +1,7 @@
 import json
 import unittest
 from copy import deepcopy
+from datetime import date, timedelta
 from pathlib import Path
 from threading import RLock
 from types import SimpleNamespace
@@ -13,6 +14,7 @@ from quiltor.application import (
     MAX_SAFE_REVISION,
     InvalidDocumentWireV1,
     decode_document_v1,
+    document_wire_v1,
     encode_document_v1,
 )
 from quiltor.application.document_wire_v1 import DocumentKind
@@ -27,6 +29,7 @@ from quiltor.domain.story_world.entity_resolution import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = REPO_ROOT / "contracts"
+MANUSCRIPT_FIXTURE = "fixtures/application-api/manuscript/wire.v1.json"
 
 
 def registered_fixture(contract_name: str) -> dict:
@@ -63,6 +66,8 @@ def _materialize(value):
         return float("inf")
     if isinstance(value, dict) and value.get("$special") == "astral":
         return "😀" * value.get("count", 0)
+    if isinstance(value, dict) and value.get("$special") == "list":
+        return [value["of"]] * value["count"]
     return deepcopy(value)
 
 
@@ -220,6 +225,38 @@ class DocumentWireV1Tests(unittest.TestCase):
                             f"{contract_name}:{case['id']}",
                         )
 
+    def test_more_writing_days_than_a_document_holds_are_refused(self):
+        base = json.loads((CONTRACTS / MANUSCRIPT_FIXTURE).read_text(encoding="utf-8"))
+        for count, accepted in ((4_000, True), (4_001, False)):
+            first = date(2020, 1, 1)
+            base["payload"]["writingDays"] = {
+                (first + timedelta(days=day)).isoformat(): 1 for day in range(count)
+            }
+            with self.subTest(days=count):
+                if accepted:
+                    decoded = decode_document_v1("manuscript", base)
+                    self.assertEqual(len(decoded.payload["writingDays"]), count)
+                else:
+                    with self.assertRaises(InvalidDocumentWireV1):
+                        decode_document_v1("manuscript", base)
+
+    def test_more_of_a_writing_garden_than_a_document_holds_is_refused(self):
+        base = json.loads((CONTRACTS / MANUSCRIPT_FIXTURE).read_text(encoding="utf-8"))
+        days = [(date(2020, 1, 1) + timedelta(days=day)).isoformat() for day in range(4_001)]
+        for minimums, kept, accepted in ((200, 4_000, True), (201, 0, False), (0, 4_001, False)):
+            garden = {
+                "minimums": [{"from": day, "words": 1} for day in days[:minimums]],
+                "keptDays": days[:kept],
+            }
+            base["payload"]["writingGarden"] = garden
+            with self.subTest(minimums=minimums, kept=kept):
+                if accepted:
+                    decoded = decode_document_v1("manuscript", base)
+                    self.assertEqual(decoded.payload["writingGarden"], garden)
+                else:
+                    with self.assertRaises(InvalidDocumentWireV1):
+                        decode_document_v1("manuscript", base)
+
     def test_every_optional_presence_case_is_enforced_at_http_save_and_read_boundaries(self):
         with patch("builtins.print"):
             for kind, contract_name in _WIRE_CONTRACTS:
@@ -230,6 +267,7 @@ class DocumentWireV1Tests(unittest.TestCase):
                     SimpleNamespace(
                         db_path="world.sqlite3",
                         world=SimpleNamespace(document_location="world-location"),
+                        session=SimpleNamespace(sub="author"),
                     ),
                 )
                 for presence in corpus["optionalPresence"]:
@@ -254,6 +292,7 @@ class DocumentWireV1Tests(unittest.TestCase):
                         SimpleNamespace(
                             lock=RLock(),
                             documents=accepted_operations,
+                            before_save=lambda *_: None,
                         ),
                         kind=kind,
                     )
@@ -276,6 +315,7 @@ class DocumentWireV1Tests(unittest.TestCase):
                         SimpleNamespace(
                             lock=RLock(),
                             documents=rejected_operations,
+                            before_save=lambda *_: None,
                         ),
                         kind=kind,
                     )
@@ -334,6 +374,7 @@ class DocumentWireV1Tests(unittest.TestCase):
             SimpleNamespace(
                 db_path="world.sqlite3",
                 world=SimpleNamespace(document_location="world-location"),
+                session=SimpleNamespace(sub="author"),
             ),
         )
         with patch("builtins.print"):
@@ -356,7 +397,9 @@ class DocumentWireV1Tests(unittest.TestCase):
                 documents._write(
                     writer,
                     request,
-                    SimpleNamespace(lock=RLock(), documents=operations),
+                    SimpleNamespace(
+                        lock=RLock(), documents=operations, before_save=lambda *_: None
+                    ),
                     kind="manuscript",
                 )
                 if case["expect"] == "accept":
@@ -657,6 +700,33 @@ class DocumentWireV1Tests(unittest.TestCase):
             self.assertEqual(raised.exception.reason, reason)
             self.assertEqual(raised.exception.field, field)
 
+    def test_the_limits_of_the_book_layout_are_those_of_the_schema(self):
+        # packages/client/src/shared/bookLayoutLimits.test.ts holds the client's against it (T-697).
+        schema = json.loads(
+            (CONTRACTS / "application-api" / "manuscript" / "v1.schema.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        limits = {
+            key: (rule["minimum"], rule["maximum"])
+            for key, rule in schema["$defs"]["bookLayout"]["properties"].items()
+            if rule.get("type") in {"number", "integer"}
+        }
+        whole = {key: limits.pop(key) for key in ("widows", "orphans")}
+        self.assertEqual(limits, document_wire_v1._BOOK_LAYOUT_RANGES)
+        for key, (minimum, maximum) in whole.items():
+            for value, accepted in (
+                (minimum, True),
+                (maximum, True),
+                (minimum - 1, False),
+                (maximum + 1, False),
+            ):
+                with self.subTest(key=key, value=value):
+                    fixture = registered_fixture("application.manuscript-wire")
+                    layout = fixture["payload"]["bookLayout"]
+                    layout[key] = value
+                    self.assertIs(document_wire_v1._valid_book_layout(layout), accepted)
+
     def test_a_payload_rejection_points_at_the_top_level_schema_key(self):
         manuscript = registered_fixture("application.manuscript-wire")
         manuscript["payload"]["hiddenElements"] = [1]
@@ -839,12 +909,13 @@ class DocumentWireV1Tests(unittest.TestCase):
             malformed.append(candidate)
 
         operations = MagicMock()
-        app = SimpleNamespace(lock=RLock(), documents=operations)
+        app = SimpleNamespace(lock=RLock(), documents=operations, before_save=lambda *_: None)
         request = cast(
             Request,
             SimpleNamespace(
                 db_path="world.sqlite3",
                 world=SimpleNamespace(document_location="world-location"),
+                session=SimpleNamespace(sub="author"),
             ),
         )
         for candidate in malformed:
@@ -899,12 +970,13 @@ class DocumentWireV1Tests(unittest.TestCase):
             state=deepcopy(fixture["payload"]), revision=fixture["revision"]
         )
         operations.save_with_status.return_value = DocumentSaveResult(fixture["revision"] + 1)
-        app = SimpleNamespace(lock=RLock(), documents=operations)
+        app = SimpleNamespace(lock=RLock(), documents=operations, before_save=lambda *_: None)
         request = cast(
             Request,
             SimpleNamespace(
                 db_path="world.sqlite3",
                 world=SimpleNamespace(document_location="world-location"),
+                session=SimpleNamespace(sub="author"),
             ),
         )
         reader = SimpleNamespace(send_json=MagicMock())

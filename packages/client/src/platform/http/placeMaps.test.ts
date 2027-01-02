@@ -31,6 +31,14 @@ describe("place maps HTTP gateway", () => {
     );
   });
 
+  it("asks for an image by an address that no copy kept under 3.26 answers", () => {
+    const state = createHttpApplicationState();
+    selectWorld(state, "w");
+    expect(createPlaceMapsHttpGateway(state).sourceUrl("digest")).toBe(
+      "/api/place-map?v=2&id=digest&world=w",
+    );
+  });
+
   it("gives the legacy request.invalid parser response an upload-specific message", async () => {
     vi.stubGlobal(
       "fetch",

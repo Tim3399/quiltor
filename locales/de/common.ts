@@ -5,18 +5,22 @@ export const common = {
   name: "Name",
   unknown: "Unbekannt",
   untitled: "Ohne Titel",
+  quotedText: "„{text}“",
   toolbarMoreActions: "Weitere Aktionen",
   loading: "Lade …",
   cut: "Ausschneiden",
   copy: "Kopieren",
   clipboardRefused:
     "Die Zwischenablage hat den Text nicht angenommen — nichts wurde ausgeschnitten.",
+  copyFailed: "Kopieren war nicht möglich. Markiere den Text und kopiere ihn von Hand.",
   errorUnauthorized: "Bitte melde dich an, um fortzufahren.",
   errorForbidden: "Du darfst diese Aktion nicht ausführen.",
   errorNotFound: "Der angeforderte Inhalt wurde nicht gefunden.",
   errorConflict:
     "Die gespeicherte Fassung hat sich geändert. Bewahre deinen Entwurf auf und vergleiche ihn mit der gespeicherten Fassung.",
   errorInvalidRequest: "Die Anfrage ist ungültig.",
+  errorRevisionRequired:
+    "Dein Text wurde nicht gespeichert, weil unklar ist, welche Fassung er ersetzen soll. Rette ihn mit „Entwurf retten“ und lade danach die Seite neu.",
   errorInvalidResponse: "Quiltor hat eine ungültige Antwort erhalten.",
   errorUnreachable:
     "Quiltor ist gerade nicht erreichbar. Prüfe deine Verbindung und versuche es erneut.",
@@ -33,8 +37,21 @@ export const common = {
     "Quiltor kann gerade nicht auf seine Dateien zugreifen. Versuche es gleich erneut.",
   errorStorageSchemaNewer:
     "Diese Daten stammen aus einer neueren Quiltor-Version. Aktualisiere Quiltor und versuche es erneut. Dein aktueller Stand bleibt unverändert.",
+  errorServerStorageLow:
+    "Auf diesem Server kann gerade nichts Neues angelegt werden, weil der Speicherplatz knapp ist. Deine Welten kannst du weiter bearbeiten und speichern. Versuche es später noch einmal.",
   errorPdfRenderBusy:
     "Gerade entstehen zu viele Buch-PDFs. Versuche es in einer Minute noch einmal.",
+  errorHistoryComparisonUnavailable:
+    "Hiermit lässt sich nichts mehr vergleichen: Die Versionen davor gibt es nicht mehr. Diese Version selbst ist vollständig.",
+  errorHistoryComparisonBusy:
+    "Gerade laufen noch andere Vergleiche. Versuche es gleich noch einmal.",
+  fileSaveDialogFailed: "Der Speichern-Dialog ließ sich nicht öffnen. Versuche es erneut.",
+  fileSaveWriteFailed:
+    "Die Datei konnte nicht geschrieben werden. Prüfe Speicherplatz und Schreibrechte und versuche es erneut.",
+  fileSaveNotConnected:
+    "Das Fenster hat keine Verbindung zum Programm. Es wurde keine Datei gespeichert. Starte Quiltor neu und versuche es noch einmal.",
+  fileSaveNotReady: "Die Desktop-App ist noch nicht bereit. Versuche es gleich erneut.",
+  fileSaveUnavailable: "Speichern ist in dieser Fassung der Desktop-App nicht verfügbar.",
   errorBackupPreviewFailed:
     "Die Sicherung konnte nicht für die Vorschau geöffnet werden. Sie wurde möglicherweise beschädigt.",
   errorBackupContentIntegrity:
@@ -62,6 +79,8 @@ export const common = {
   errorExampleWorldFailed: "Die Beispielwelt konnte nicht geöffnet werden.",
   errorWorldQuota:
     "Du hast die Höchstzahl an Welten oder den Speicherplatz für deine Welten erreicht. Lösche eine Welt und leere den Papierkorb („Endgültig löschen“), dann ist wieder Platz. Eine Welt im Papierkorb zählt noch mit.",
+  errorPreviewQuota:
+    "Es sind schon zu viele unveränderte Beispielwelten offen. Schließe eine davon, dann kannst du eine neue öffnen. Nach 24 Stunden werden sie auch von selbst entfernt.",
   errorWorldRequestClaimed:
     "Ein früherer Versuch wurde nicht abgeschlossen und blockiert diesen. Schau in der Weltauswahl nach, ob die Welt schon da ist. Wenn nicht, lade die Seite neu und versuche es noch einmal.",
   errorServerBusy: "Der Server ist gerade ausgelastet. Versuche es gleich erneut.",

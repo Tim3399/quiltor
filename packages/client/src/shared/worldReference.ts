@@ -1,3 +1,5 @@
+import { isUtf16Boundary } from "./utf16";
+
 export type WorldReferenceTarget =
   | { kind: "entity"; id: string }
   | { kind: "place"; id: string }
@@ -25,9 +27,7 @@ const NOTE_REFERENCE_SURFACE_MAX_LENGTH = 1000;
 export function normalizeNoteReferenceSurface(value: string) {
   if (value.length <= NOTE_REFERENCE_SURFACE_MAX_LENGTH) return value;
   let end = NOTE_REFERENCE_SURFACE_MAX_LENGTH - 1;
-  const before = value.charCodeAt(end - 1);
-  const after = value.charCodeAt(end);
-  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end -= 1;
+  if (!isUtf16Boundary(value, end)) end -= 1;
   return `${value.slice(0, end)}…`;
 }
 

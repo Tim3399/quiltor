@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from typing import cast
@@ -15,14 +16,21 @@ from unittest.mock import MagicMock, patch
 import _isolation  # noqa: F401
 
 from quiltor.application.errors import PdfExportUnavailable, PdfRendererError
+from quiltor.application.render_slots import WAITING_SECONDS, RenderSlots
+from quiltor.hosts.web import server
 from quiltor.infrastructure.identity.render_tokens import InMemoryRenderTokenStore
 from quiltor.infrastructure.identity.runtime import (
     ROLE_FRESH_SECONDS,
     ROLE_REFRESH_PAUSE_SECONDS,
 )
 from quiltor.infrastructure.pdf import unavailable
+from quiltor.infrastructure.pdf.node_chromium import RENDER_TIMEOUT_SECONDS
 from tests.python.logged_requests import logged_requests
-from tests.python.test_audit268_identity_support import SESSION_COOKIE, HostedHarness
+from tests.python.test_audit268_identity_support import (
+    PLAIN_COOKIE,
+    SESSION_COOKIE,
+    HostedHarness,
+)
 
 
 class RoleAndAccountFollowTheProviderTests(HostedHarness):
@@ -345,7 +353,7 @@ class RenderTokenTests(HostedHarness):
         token = self.issue(alice, world)
         status, _, _, cookies = self.request("GET", f"/api/state?world={world}&renderToken={token}")
         self.assertEqual(status, 200)
-        cookie = next(c for c in cookies if c.startswith(SESSION_COOKIE + "="))
+        cookie = next(c for c in cookies if c.startswith(PLAIN_COOKIE + "="))
         self.assertIn("Max-Age=90", cookie)
         self.assertEqual(
             self.request("GET", f"/api/state?world={world}&renderToken={token}")[0], 401
@@ -362,9 +370,7 @@ class RenderTokenTests(HostedHarness):
         token = self.issue(alice, world)
         _, _, _, cookies = self.request("GET", f"/api/state?world={world}&renderToken={token}")
         value = (
-            next(c for c in cookies if c.startswith(SESSION_COOKIE + "="))
-            .split(";")[0]
-            .split("=")[1]
+            next(c for c in cookies if c.startswith(PLAIN_COOKIE + "=")).split(";")[0].split("=")[1]
         )
         _status, document, _, _ = self.json_request(
             "GET", "/api/capabilities", cookies={SESSION_COOKIE: value}
@@ -398,17 +404,18 @@ class RenderTokenTests(HostedHarness):
             self.request("GET", f"/api/state?world={world}&renderToken={token}")
         self.assertNotIn(token, self.log.text())
 
-    @unittest.expectedFailure
     def test_a_redeemed_token_opens_only_the_read_routes_of_its_world(self) -> None:
-        """S268-6: the 90 s session made from a render token can write, delete and export,
-        although the render only reads one world."""
+        """S268-6: the token becomes a session that may read its world and no more."""
         alice = self.login("alice")
         world = self.create_world(alice)
         token = self.issue(alice, world)
-        status, _, _, _ = self.request(
+        # The request that redeems the token is limited already: it has no cookie yet.
+        status, refused, _, _ = self.json_request(
             "POST", f"/api/worlds/delete?renderToken={token}", {"id": world}
         )
-        self.assertEqual(status, 401)
+        self.assertEqual((status, refused["error"]["code"]), (403, "auth.render_session"))
+        listed = self.json_request("GET", "/api/worlds", cookies={SESSION_COOKIE: alice})[1]
+        self.assertIn(world, [entry["id"] for entry in listed["worlds"]])
 
     def test_capacity_of_the_token_store_is_bounded(self) -> None:
         alice = self.login("alice")
@@ -519,6 +526,208 @@ class MasterTokenTests(HostedHarness):
         with logged_requests("/api/whoami"):
             self.request("GET", "/api/whoami?token=CNRYtokenAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA")
         self.assertNotIn("CNRYtoken", self.log.text())
+
+
+class PdfRenderLimitTests(HostedHarness):
+    """T-550: one book PDF per account at once, and only a few on the server."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.application.identity._render_tokens = InMemoryRenderTokenStore(clock=self.clock)
+        self.rendering = threading.Semaphore(0)
+        self.finish = threading.Event()
+        self.addCleanup(self.finish.set)
+        self.renders = 0
+
+        def render(_target: str) -> bytes:
+            self.renders += 1
+            self.rendering.release()
+            self.finish.wait(timeout=30)
+            return b"%PDF-1.4"
+
+        self.application.render_pdf = render
+        self.alice = self.login("alice")
+        self.world = self.create_world(self.alice)
+
+    def _book(self, session: str, world: str) -> tuple[int, str, str]:
+        status, headers, body, _ = self.request(
+            "POST", "/api/book.pdf", {"worldId": world}, cookies={SESSION_COOKIE: session}
+        )
+        code = json.loads(body)["error"]["code"] if status != 200 else ""
+        return status, code, headers.get("retry-after", "")
+
+    def _while_rendering(self, check) -> int:
+        answers: list[int] = []
+        first = threading.Thread(
+            target=lambda: answers.append(self._book(self.alice, self.world)[0])
+        )
+        first.start()
+        self.assertTrue(self.rendering.acquire(timeout=30))
+        try:
+            check()
+        finally:
+            self.finish.set()
+            first.join(timeout=30)
+        return answers[0]
+
+    def test_a_second_export_of_the_account_starts_no_render(self) -> None:
+        def check() -> None:
+            with patch.dict("os.environ", {"QUILTOR_MAX_PDF_RENDERS": "2"}):
+                self.assertEqual(self._book(self.alice, self.world), (503, "pdf.render_busy", "30"))
+            self.assertEqual(self.renders, 1)
+
+        self.assertEqual(self._while_rendering(check), 200)
+
+    def test_the_server_renders_no_more_than_its_limit_and_saving_goes_on(self) -> None:
+        bob = self.login("bob")
+        bobs = self.create_world(bob)
+
+        def check() -> None:
+            self.assertEqual(self._book(bob, bobs)[:2], (503, "pdf.render_busy"))
+            self.assertEqual(self.create_world(self.alice, "Zweite") != "", True)
+
+        self._while_rendering(check)
+        self.assertEqual(self._book(bob, bobs)[0], 200)
+
+    def test_an_export_over_the_limit_takes_no_token_and_saving_goes_on(self) -> None:
+        store = self.application.identity._render_tokens
+        path = f"/api/manuscript?world={self.world}"
+        cookies = {SESSION_COOKIE: self.alice}
+        _, envelope, headers, _ = self.json_request("GET", path, cookies=cookies)
+
+        def check() -> None:
+            with patch.object(store, "issue", wraps=store.issue) as issue:
+                self.assertEqual(self._book(self.alice, self.world)[1], "pdf.render_busy")
+            self.assertEqual(issue.call_count, 0)
+            status, *_ = self.json_request(
+                "POST", path, envelope, headers={"If-Match": headers["etag"]}, cookies=cookies
+            )
+            self.assertEqual(status, 200)
+
+        self._while_rendering(check)
+
+    def test_a_render_that_timed_out_frees_its_place(self) -> None:
+        def timed_out(_target: str) -> bytes:
+            raise PdfRendererError("timeout")
+
+        render, self.application.render_pdf = self.application.render_pdf, timed_out
+        self.assertNotEqual(self._book(self.alice, self.world)[0], 200)
+        self.application.render_pdf = render
+        self.finish.set()
+
+        self.assertEqual(self._book(self.alice, self.world)[0], 200)
+
+    def test_the_place_is_free_while_the_pdf_is_sent(self) -> None:
+        free: list[bool] = []
+        send = server.Handler.send_pdf
+
+        def sending(handler, body: bytes) -> None:
+            with self.application.render_slots.taking("someone-else", 1) as taken:
+                free.append(taken)
+            send(handler, body)
+
+        self.finish.set()
+        with patch.object(server.Handler, "send_pdf", sending):
+            self.assertEqual(self._book(self.alice, self.world)[0], 200)
+
+        self.assertEqual(free, [True])
+
+    def test_a_failed_render_frees_its_place(self) -> None:
+        def broken(_target: str) -> bytes:
+            raise RuntimeError("the renderer died")
+
+        render, self.application.render_pdf = self.application.render_pdf, broken
+        self.assertEqual(self._book(self.alice, self.world)[0], 500)
+        self.application.render_pdf = render
+        self.finish.set()
+
+        self.assertEqual(self._book(self.alice, self.world)[0], 200)
+
+
+class RenderTurnTests(unittest.TestCase):
+    """F-N2s2-1: one account exporting over and over does not keep the only place."""
+
+    def test_the_account_that_waited_gets_the_place_next(self) -> None:
+        now = [0.0]
+        slots = RenderSlots(clock=lambda: now[0])
+
+        def take(owner: str) -> bool:
+            with slots.taking(owner, 1) as taken:
+                now[0] += 1
+                return taken
+
+        with slots.taking("anna", 1) as first:
+            self.assertTrue(first)
+            self.assertFalse(take("bert"))
+        self.assertFalse(take("anna"), "bert has been waiting")
+        self.assertTrue(take("bert"))
+        self.assertTrue(take("anna"))
+
+    def test_a_waiting_account_that_gave_up_holds_nobody_back_for_long(self) -> None:
+        now = [0.0]
+        slots = RenderSlots(clock=lambda: now[0])
+        with slots.taking("anna", 1), slots.taking("bert", 1) as second:
+            self.assertFalse(second)
+        with slots.taking("anna", 1) as again:
+            self.assertFalse(again)
+        now[0] += WAITING_SECONDS
+        with slots.taking("anna", 1) as later:
+            self.assertTrue(later)
+
+    def test_who_comes_back_after_the_minute_of_the_message_still_has_the_turn(self) -> None:
+        now = [0.0]
+        slots = RenderSlots(clock=lambda: now[0])
+
+        def take(owner: str) -> bool:
+            with slots.taking(owner, 1) as taken:
+                return taken
+
+        with slots.taking("anna", 1):
+            self.assertFalse(take("bert"))
+        for _ in range(15):  # anna keeps asking for 75 seconds
+            now[0] += 5
+            self.assertFalse(take("anna"), f"after {now[0]:.0f} s")
+        self.assertTrue(take("bert"))
+        self.assertGreaterEqual(WAITING_SECONDS, RENDER_TIMEOUT_SECONDS + 60)
+
+    def test_of_two_waiting_accounts_the_first_to_retry_gets_the_free_place(self) -> None:
+        slots = RenderSlots(clock=lambda: 0.0)
+
+        def take(owner: str) -> bool:
+            with slots.taking(owner, 1) as taken:
+                return taken
+
+        with slots.taking("anna", 1):
+            self.assertFalse(take("bert"))
+            self.assertFalse(take("carl"))
+        self.assertTrue(take("bert"), "neither has had a turn, so neither is ahead")
+
+    def test_one_waiting_account_leaves_the_second_place_usable(self) -> None:
+        slots = RenderSlots(clock=lambda: 0.0)
+
+        def take(owner: str) -> bool:
+            with slots.taking(owner, 2) as taken:
+                return taken
+
+        with slots.taking("anna", 2), slots.taking("carl", 2):
+            self.assertFalse(take("bert"))
+        self.assertTrue(take("anna"), "one place for bert, one for anna")
+
+    def test_two_accounts_taking_turns_do_not_keep_a_waiting_one_out(self) -> None:
+        now = [0.0]
+        slots = RenderSlots(clock=lambda: now[0])
+
+        def take(owner: str) -> bool:
+            with slots.taking(owner, 1) as taken:
+                return taken
+
+        with slots.taking("anna", 1):
+            self.assertFalse(take("bert"))
+        self.assertTrue(take("carl"), "carl has had no turn yet")
+        for owner in ("anna", "carl", "anna", "carl"):
+            now[0] += 15
+            self.assertFalse(take(owner), f"{owner} after {now[0]:.0f} s")
+        self.assertTrue(take("bert"))
 
 
 if __name__ == "__main__":

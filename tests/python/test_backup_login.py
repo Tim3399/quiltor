@@ -27,6 +27,7 @@ import _isolation  # noqa: F401
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from quiltor.application.backups import BackupAuthorization, BackupGatewayError
+from quiltor.application.backups.types import LoginStatus
 from quiltor.infrastructure.backup import login as login_module
 from quiltor.infrastructure.backup import remote
 from quiltor.infrastructure.backup.login import BackupLoginRuntime
@@ -41,6 +42,7 @@ from quiltor.infrastructure.platform.adapters.credentials import (
 from quiltor.infrastructure.platform.ports import CredentialVaultBroken, CredentialVaultError
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.narrowing import present
+from tests.python.serving import serve
 
 REDIRECT = "http://127.0.0.1:53682/backup/callback"
 SCOPE = "quiltor.backup"
@@ -95,10 +97,7 @@ class FakeBackupEndpoint:
                 pass
 
         self._httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-        self._thread = threading.Thread(
-            target=self._httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self._thread.start()
+        self._stop = serve(self._httpd)
 
     @property
     def url(self) -> str:
@@ -108,9 +107,7 @@ class FakeBackupEndpoint:
         return next(header for seen_path, header in self.seen if seen_path == path)
 
     def stop(self) -> None:
-        self._httpd.shutdown()
-        self._httpd.server_close()
-        self._thread.join(timeout=5)
+        self._stop()
 
 
 OTHER = "https://other.example.test"
@@ -144,7 +141,7 @@ class BackupLoginTestCase(unittest.TestCase):
         self.issuer.stop()
         self.temp.cleanup()
 
-    def _login(self) -> dict:
+    def _login(self) -> LoginStatus:
         """The whole flow once: authorize URL, browser, callback."""
         authorize_url = backup_login.begin(self.base, REDIRECT)
         code, state = self.issuer.authorize(authorize_url)

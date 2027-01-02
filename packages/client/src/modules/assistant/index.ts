@@ -1,3 +1,10 @@
+export type { AssistantEngineWire } from "./engines/types";
+export {
+  openJob,
+  readAssistantHistory,
+  removeAllAssistantHistory,
+  writeAssistantHistory,
+} from "./historyStore";
 export type {
   AssistantContextClass,
   AssistantHistoryMessage,
@@ -11,16 +18,10 @@ export type {
   AssistantSource,
   AssistantUsage,
   AssistantUsageShare,
+  ServerAiConsent,
   ExtractionMissing,
 } from "./model";
 export { applyAssistantProposalsWithResult } from "./proposals";
-export {
-  openJob,
-  readAssistantHistory,
-  removeAllAssistantHistory,
-  writeAssistantHistory,
-} from "./historyStore";
-export type { AssistantEngineWire } from "./engines/types";
 
 export const loadAssistantDrawer = () =>
   import("./AssistantDrawer").then(({ AssistantDrawer }) => ({ default: AssistantDrawer }));

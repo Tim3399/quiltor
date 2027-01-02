@@ -1,0 +1,59 @@
+{
+  "name": "quiltorRequest",
+  "event": "quiltor:native",
+  "request": {
+    "key": "0123456789abcdefghijklmnopqrstuvwxyzABCDEFG",
+    "request": {
+      "version": 1,
+      "id": "file-save-7",
+      "operation": "file.save",
+      "payload": {
+        "name": "Kapitel.md",
+        "content": "IyBLYXBpdGVsCg==",
+        "encoding": "base64"
+      }
+    }
+  },
+  "messages": {
+    "greeting": {
+      "kind": "greeting",
+      "greeting": {
+        "number": 2,
+        "key": "0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
+      }
+    },
+    "accepted": {
+      "kind": "accepted",
+      "id": "file-save-7"
+    },
+    "refused": {
+      "kind": "refused",
+      "id": "file-save-7",
+      "answer": {
+        "version": 1,
+        "id": "file-save-7",
+        "ok": false,
+        "error": {
+          "code": "native_bridge.not_ready",
+          "retryable": true
+        }
+      },
+      "greeting": {
+        "number": 2,
+        "key": "0123456789abcdefghijklmnopqrstuvwxyzABCDEFG"
+      }
+    },
+    "answer": {
+      "kind": "answer",
+      "id": "file-save-7",
+      "answer": {
+        "version": 1,
+        "id": "file-save-7",
+        "ok": true,
+        "result": {
+          "status": "saved"
+        }
+      }
+    }
+  }
+}

@@ -42,6 +42,11 @@
   white-space: nowrap;
 }
 
+.graph-edge-inspector__open {
+  max-width: 100%;
+  justify-self: start;
+}
+
 .graph-edge-inspector__label-field,
 .graph-edge-inspector__directed {
   min-width: 0;
@@ -63,4 +68,15 @@
     width: min(var(--sidebar-max), calc(100vw - var(--spacing-section-base)));
     padding: var(--spacing-regular-tight);
   }
+}
+
+/* Inside a detail panel: the panel supplies frame, name and scrolling. */
+.graph-edge-inspector--embedded {
+  width: auto;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }

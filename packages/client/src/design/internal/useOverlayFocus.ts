@@ -3,7 +3,31 @@ import { useLatest } from "../../shared/hooks/useLatest";
 
 const overlayStack: symbol[] = [];
 const focusableSelector =
-  'button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])';
+  'button:not(:disabled),a[href],input:not(:disabled),select:not(:disabled),textarea:not(:disabled),summary,[tabindex]:not([tabindex="-1"])';
+
+/** Whether Tab reaches it. A disclosure's summary does, though not every DOM says so. */
+const inTabOrder = (element: HTMLElement) =>
+  element.tabIndex >= 0 || (element.tagName === "SUMMARY" && !element.hasAttribute("tabindex"));
+
+/** Tab goes from one part of a date or time to the next before it leaves the field. */
+const hasTabStopsInside = (element: HTMLElement) =>
+  element.matches('input:is([type="date"],[type="time"],[type="datetime-local"],[type="month"])');
+
+/**
+ * A stop at an end of the overlay for the Tab the browser is about to carry out. If the focus is
+ * on it afterwards, it goes on to `then`.
+ */
+function stopForThisTab(overlay: HTMLElement, atEnd: boolean, then: HTMLElement): HTMLElement {
+  const stop = document.createElement("span");
+  stop.tabIndex = 0;
+  if (atEnd) overlay.append(stop);
+  else overlay.prepend(stop);
+  setTimeout(() => {
+    if (document.activeElement === stop) then.focus();
+    stop.remove();
+  });
+  return stop;
+}
 
 /**
  * Per hidden element: how many open overlays hide it, and what it carried before the first
@@ -116,8 +140,13 @@ export function useOverlayFocus(
         onCloseRef.current();
         return;
       }
-      if (event.key !== "Tab" || !container.current) return;
-      const items = [...container.current.querySelectorAll<HTMLElement>(focusableSelector)];
+      // Already handled, such as a suggestion an editor takes with Tab.
+      if (event.key !== "Tab" || event.defaultPrevented || !container.current) return;
+      // Neither what is inert, nor what a closed disclosure holds, nor what only a script can
+      // focus takes part in the loop.
+      const items = [...container.current.querySelectorAll<HTMLElement>(focusableSelector)].filter(
+        (item) => inTabOrder(item) && !item.closest("[inert],details:not([open])>:not(summary)"),
+      );
       if (!items.length) {
         event.preventDefault();
         container.current.focus();
@@ -126,10 +155,40 @@ export function useOverlayFocus(
       const first = items[0];
       const last = items.at(-1);
       if (!last) return;
+      const at = document.activeElement as HTMLElement | null;
+      // Between the first and the last item Tab is the browser's own. Not from an element taken
+      // out of the order on purpose, such as an item inside a menu: from there the browser would
+      // skip what stands before the composite, or leave the overlay.
+      const outside = at?.hasAttribute("tabindex") && at.tabIndex < 0;
+      if (at && at !== container.current && container.current.contains(at) && outside) {
+        event.preventDefault();
+        const side = event.shiftKey
+          ? Node.DOCUMENT_POSITION_PRECEDING
+          : Node.DOCUMENT_POSITION_FOLLOWING;
+        // Forward, what the element holds comes next. Backward, exactly that side: what holds it
+        // or is held by it does not stand before it.
+        const beyond = items.filter((item) => {
+          const position = at.compareDocumentPosition(item);
+          return event.shiftKey ? position === side : Boolean(position & side);
+        });
+        ((event.shiftKey ? beyond.at(-1) : beyond[0]) ?? (event.shiftKey ? last : first))?.focus();
+        return;
+      }
+      const [edge, other] = event.shiftKey ? [first, last] : [last, first];
+      if (at === edge && hasTabStopsInside(edge)) {
+        // Only behind its last part does the focus reach the stop.
+        stopForThisTab(container.current, !event.shiftKey, other);
+        return;
+      }
       if (
         event.shiftKey &&
         (document.activeElement === first || document.activeElement === container.current)
       ) {
+        if (hasTabStopsInside(last)) {
+          // From behind the field the browser enters its last part; a script only the first.
+          stopForThisTab(container.current, true, last).focus();
+          return;
+        }
         event.preventDefault();
         last.focus();
       } else if (!event.shiftKey && document.activeElement === last) {
@@ -144,7 +203,7 @@ export function useOverlayFocus(
       const index = overlayStack.lastIndexOf(id);
       if (index >= 0) overlayStack.splice(index, 1);
       for (const element of obscuredModals) unhide(element);
-      if (returnFocus?.isConnected) returnFocus.focus();
+      if (returnFocus?.isConnected && !returnFocus.closest("[inert]")) returnFocus.focus();
     };
   }, [active, container, returnFocusRef]);
 }

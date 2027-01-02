@@ -61,6 +61,12 @@ export const BOOK_PDF_TIMEOUT_CODE = "pdf.client_timeout";
 export const SAVE_TIMEOUT_CODE = "save.client_timeout";
 
 /**
+ * The code of a save that was never sent: the document holds a value the contract refuses, and
+ * the client's own check found it. The path of the value is in `params.path` (T-700).
+ */
+export const SAVE_INVALID_CODE = "save.client_invalid";
+
+/**
  * A call that never got an answer because the connection failed. The browser reports that as a
  * TypeError, and only that, but its wording differs per browser; a TypeError of our own code is
  * not one, so the HTTP adapter wraps only the network call itself (platform/http/request.ts).
@@ -73,6 +79,11 @@ export class NetworkFailure extends TypeError {
     super(message, { cause });
     this.name = "NetworkFailure";
   }
+}
+
+/** Whether a comparison of versions found no place, though it was asked for more than once (T-692). */
+export function isComparisonBusy(error: unknown): boolean {
+  return error instanceof ApplicationGatewayError && error.code === "history.comparison_busy";
 }
 
 export function applicationErrorMessage(error: unknown): string {

@@ -3,8 +3,15 @@ export const tools = {
     "Der Abgleich überträgt deine Versionen zu einem Server, damit du auf anderen Geräten weiterschreiben kannst. Er startet nur, wenn du ihn auslöst.",
   cloudLocalIndependence:
     "Schreiben, Papierkorb, Wiederherstellung und Projektexport bleiben ohne Cloud nutzbar.",
+  automaticStoppedSpace: "Automatische Versionen pausieren: Der Platz dafür ist aufgebraucht.",
+  automaticStoppedDisk: "Automatische Versionen pausieren: Der Datenträger ist fast voll.",
+  automaticStoppedSize: "Automatische Versionen pausieren: Diese Welt ist dafür zu groß.",
+  automaticStoppedLocks:
+    "Automatische Versionen pausieren: Am Speicherort lassen sich keine Dateien sperren.",
+  automaticStoppedData:
+    "Automatische Versionen pausieren: Daten des Versionsverlaufs sind nicht lesbar.",
   versionsIntro:
-    "Eine Version hältst du selbst fest, mit einer kurzen Notiz. Du kannst sie jederzeit vergleichen oder wiederherstellen.",
+    "Eine Version hältst du selbst fest, mit einer kurzen Notiz. Beim Schreiben legt Quiltor außerdem selbst Versionen an. Ältere davon werden nach und nach weniger, bei Welten mit großen Kartenbildern früher; von dir festgehaltene bleiben immer. Du kannst jede Version vergleichen oder wiederherstellen.",
   cloudUnconfigured: "Keine Cloud eingerichtet",
   cloudUnlinked: "Dieses Gerät wurde noch nicht abgeglichen",
   cloudUnlinkedHelp:
@@ -41,7 +48,7 @@ export const tools = {
     "Ohne Abgleich bleibt alles nutzbar; Projekte lassen sich auch per Export übertragen.",
   cloudLastSync: "Letzter bestätigter Abgleich",
   cloudStorage: "Cloud-Speicher",
-  cloudUsedBytes: "{used} Bytes belegt",
+  cloudUsedBytes: "{used} {used|Byte|Bytes} belegt",
   cloudNoQuotaSpecified: "Keine Speichergrenze mitgeteilt",
   cloudReadOnly:
     "Dieses Cloud-Konto ist nur lesbar. Du kannst vorhandene Stände abrufen; neue Uploads sind gesperrt. Deine lokale Arbeit bleibt uneingeschränkt nutzbar.",
@@ -80,10 +87,18 @@ export const tools = {
   backupSignIn: "Bei der Sicherung anmelden",
   backupSignInHint:
     "Das Ziel ist eingerichtet, aber noch nicht angemeldet. Zum Hochladen ist eine Anmeldung im Browser nötig.",
+  backupSignInNotOpened:
+    "Die Anmeldeseite konnte nicht im Browser geöffnet werden. Versuche es noch einmal.",
   noConfirmedTransfer: "Noch keine bestätigte Übertragung",
   comparison: "Vergleich",
   byWord: "Wortweise",
   byLine: "Zeilenweise",
+  tooLongForWords:
+    "Für einen wortweisen Vergleich sind die Texte zu lang. Du siehst die Änderungen zeilenweise.",
+  roughComparison:
+    "Die Texte unterscheiden sich an zu vielen Stellen für einen genauen Vergleich. Auch Unverändertes kann als geändert erscheinen.",
+  tooLargeToCompare: "Geändert. Diese Version ist zu groß für einen Vergleich.",
+  compareAgain: "Erneut versuchen",
   allFiles: "Alle Dateien",
   textOnly: "Nur Text",
   states: "Stände",
@@ -105,6 +120,7 @@ export const tools = {
   database: "Datenbank",
   statWords: "+{added} / -{removed} Wörter",
   statLines: "+{added} / -{removed} Zeilen",
+  statBreaks: "+{added} / -{removed} Umbrüche",
   binaryChange: "Geändert, Inhalt wird hier nicht angezeigt.",
   restore: "Wiederherstellen",
   restoreBackup: "Sicherung wiederherstellen",
@@ -128,8 +144,8 @@ export const tools = {
   backupChapterCount: "{count} Kapitel",
   backupSetAsideCount: "{count} zurückgestellt",
   backupTrashCount: "{count} im Papierkorb",
-  backupFigureCount: "{count} Figuren und Orte",
-  backupBoardCount: "{count} Storyboards",
+  backupFigureCount: "{count} {count|Figur oder Ort|Figuren und Orte}",
+  backupBoardCount: "{count} {count|Storyboard|Storyboards}",
   backupEmptyChapter: "Kein Kapiteltext",
   backupMirrorWarning:
     "Die Sicherung wurde wiederhergestellt, aber die zusätzlichen Spiegeldateien konnten nicht aktualisiert werden.",

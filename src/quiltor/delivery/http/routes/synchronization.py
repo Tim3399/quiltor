@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from quiltor.application import ApplicationError, encode_document_v1
 from quiltor.application.backups import BackupServerFailed
 from quiltor.application.errors import RequestInvalid
@@ -38,6 +41,23 @@ def _send_unauthorized(handler, error: PermissionError | RuntimeError) -> None:
         # The system refused a file of the world or its history; signing in again cannot help.
         return handler.send_exception(error)
     _send_failure(handler, SyncGatewayFailure("sync.authorization_unavailable", status=403))
+
+
+@contextmanager
+def _failures_answered(handler) -> Iterator[None]:
+    """Answers what a sync request fails with; the route itself only has the good case."""
+    try:
+        yield
+    except SyncGatewayFailure as exc:
+        _send_failure(handler, exc)
+    except BackupServerFailed:
+        # The backup server answered wrongly: on a sync route that is sync.unavailable, as for
+        # the network (F-537-4). A refused sign-in stays a RuntimeError below.
+        _send_failure(handler, SyncGatewayFailure("sync.unavailable", status=502))
+    except ApplicationError as exc:
+        handler.send_exception(exc)
+    except (PermissionError, RuntimeError) as exc:
+        _send_unauthorized(handler, exc)
 
 
 def _target(app, world_url: str) -> dict:
@@ -114,29 +134,22 @@ def sync_status(handler, request: Request, app) -> None:
                 "lastSyncedAt": None,
             }
         )
-    try:
+    with _failures_answered(handler):
         authorization = _authorization(app, request)
         result = app.synchronization.status(
-            context, request.session.sub, authorization, local_lock=app.lock
+            context,
+            request.session.sub,
+            authorization,
+            local_lock=app.history_lock(request.world.id),
         )
         handler.send_json(result)
-    except SyncGatewayFailure as exc:
-        _send_failure(handler, exc)
-    except BackupServerFailed:
-        # The backup server answered wrongly: on a sync route that is sync.unavailable, as for
-        # the network (F-537-4). A refused sign-in stays a RuntimeError below.
-        _send_failure(handler, SyncGatewayFailure("sync.unavailable", status=502))
-    except ApplicationError as exc:
-        handler.send_exception(exc)
-    except (PermissionError, RuntimeError) as exc:
-        _send_unauthorized(handler, exc)
 
 
 @get("/api/sync/preview", world=True, device_sync=True)
 def sync_preview(handler, request: Request, app) -> None:
     if not request.world.backup.endpoint_url:
         return _send_failure(handler, SyncGatewayFailure("sync.unconfigured", status=409))
-    try:
+    with _failures_answered(handler):
         authorization = _authorization(app, request)
         result = app.synchronization.preview(
             request.world.backup, request.session.sub, authorization
@@ -147,16 +160,6 @@ def sync_preview(handler, request: Request, app) -> None:
                 for kind, document in result["documents"].items()
             }
         handler.send_json(result)
-    except SyncGatewayFailure as exc:
-        _send_failure(handler, exc)
-    except BackupServerFailed:
-        # The backup server answered wrongly: on a sync route that is sync.unavailable, as for
-        # the network (F-537-4). A refused sign-in stays a RuntimeError below.
-        _send_failure(handler, SyncGatewayFailure("sync.unavailable", status=502))
-    except ApplicationError as exc:
-        handler.send_exception(exc)
-    except (PermissionError, RuntimeError) as exc:
-        _send_unauthorized(handler, exc)
 
 
 @save("/api/sync", device_sync=True)
@@ -187,7 +190,7 @@ def synchronize(handler, request: Request, app) -> None:
         return handler.send_exception(
             SyncRequestInvalid(params={"field": "expectedLocalFingerprint"})
         )
-    try:
+    with _failures_answered(handler):
         authorization = app.backup_authorization(world.backup.endpoint_url, request.session)
         result = app.synchronization.synchronize(
             world.backup,
@@ -196,7 +199,7 @@ def synchronize(handler, request: Request, app) -> None:
             action,
             expected_generation=expected_generation,
             expected_local_fingerprint=expected_fingerprint,
-            local_lock=app.lock,
+            local_lock=app.history_lock(world.id),
         )
         action_fields = {"reloadRequired", "localSnapshotId", "warnings"}
         response = {
@@ -209,16 +212,6 @@ def synchronize(handler, request: Request, app) -> None:
         if "warnings" in result:
             response["warnings"] = result["warnings"]
         handler.send_json(response)
-    except SyncGatewayFailure as exc:
-        _send_failure(handler, exc)
-    except BackupServerFailed:
-        # The backup server answered wrongly: on a sync route that is sync.unavailable, as for
-        # the network (F-537-4). A refused sign-in stays a RuntimeError below.
-        _send_failure(handler, SyncGatewayFailure("sync.unavailable", status=502))
-    except ApplicationError as exc:
-        handler.send_exception(exc)
-    except (PermissionError, RuntimeError) as exc:
-        _send_unauthorized(handler, exc)
 
 
 __all__ = ["sync_preview", "sync_status", "synchronize"]

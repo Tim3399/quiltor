@@ -10,6 +10,7 @@
     "grammarInstall": true,
     "clientAi": true,
     "testHooks": false,
+    "desktopWindow": true,
     "windowStoreKept": false
   },
   "user": {

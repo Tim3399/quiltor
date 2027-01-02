@@ -550,11 +550,11 @@ class WriterTests(SweepTestCase):
         service = SnapshotStore.__new__(SnapshotStore)
         staged: list[str] = []
 
-        def fail(path, _target):
-            staged.append(path.name)
+        def fail(path, _target, **_folders):
+            staged.append(Path(path).name)
             raise OSError("in use")
 
-        with patch.object(Path, "replace", fail), self.assertRaises(OSError):
+        with patch.object(os, "replace", fail), self.assertRaises(OSError):
             service._write_blob(context, b"content")
         self.assertEqual([path for path in root.rglob("*") if path.is_file()], [])
         self.assertTrue(staging_sweep._AREAS[2].name.fullmatch(staged[0]), staged)

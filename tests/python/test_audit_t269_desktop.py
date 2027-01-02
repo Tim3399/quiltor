@@ -28,13 +28,14 @@ import _isolation  # noqa: F401
 
 from quiltor.bootstrap import LOOPBACK_HOSTS, build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
-from quiltor.bootstrap.web import DESKTOP, HOSTED, LOCAL, content_security_policy, csp_mode
+from quiltor.bootstrap.web import DESKTOP, content_security_policy, csp_mode
 from quiltor.hosts.desktop import app as desktop_app
-from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, NativeBridge
+from quiltor.hosts.desktop.bridge import BRIDGE_VERSION, FILE_SAVE, NativeBridge, port
 from quiltor.hosts.web import server
 from quiltor.modules.identity.service import LocalIdentity
 from tests.python import test_backup_routes as backup_routes
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.web_support import make_directories
 
 
@@ -66,15 +67,10 @@ class _LocalServer(unittest.TestCase):
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
     def tearDown(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
         self.application.close()
         self.temp.cleanup()
 
@@ -98,9 +94,9 @@ class ContentSecurityPolicyTests(unittest.TestCase):
 
     def test_the_design_gallery_extra_never_reaches_the_server_policy(self):
         for mode in ("enforce", "report-only"):
-            for hooks in (False, True):
-                with self.subTest(mode=mode, test_hooks=hooks):
-                    policy = content_security_policy(mode, test_hooks=hooks)
+            for client_ai in (False, True):
+                with self.subTest(mode=mode, client_ai=client_ai):
+                    policy = content_security_policy(mode, client_ai=client_ai)
                     assert policy is not None
                     script_src = next(
                         part for part in policy[1].split("; ") if part.startswith("script-src ")
@@ -115,20 +111,27 @@ class ContentSecurityPolicyTests(unittest.TestCase):
             with self.subTest(origin=origin), self.assertRaises(RuntimeError):
                 csp_connect_extra(origin)
 
-    def test_s269_1_hosted_enforces_without_any_variable(self):
-        """S269-1, D-198: the default comes from the operation profile, not from the infra."""
-        self.assertEqual(csp_mode("", HOSTED), "enforce")
-        # The documented way out in docker-compose.yml stays open.
-        self.assertEqual(csp_mode("report-only", HOSTED), "report-only")
+    def test_s269_1_every_deployment_enforces_by_default(self):
+        """S269-1, D-198, and the desktop app since T-277; report-only stays the way out."""
+        self.assertEqual(csp_mode(""), "enforce")
+        self.assertEqual(csp_mode("report-only"), "report-only")
 
-    def test_s269_1_a_web_instance_without_identity_enforces_by_default(self):
-        """S269-1, D-198: local and self-hosted enforce; report-only stays the way out."""
-        self.assertEqual(csp_mode("", LOCAL), "enforce")
-        self.assertEqual(csp_mode("report-only", LOCAL), "report-only")
-
-    def test_s269_1_the_desktop_window_stays_report_only(self):
-        """D-198: pywebview builds its bridge with `new Function`; enforce is unproven there."""
-        self.assertEqual(csp_mode("", DESKTOP), "report-only")
+    def test_s269_1_the_desktop_app_enforces_without_any_variable(self):
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            patch.dict(os.environ, {"QUILTOR_CSP": "", "QUILTOR_RUNTIME_HOST": "desktop"}),
+            patch(
+                "quiltor.bootstrap.web.build_assistant_services",
+                return_value=AssistantServices(MagicMock(), MagicMock()),
+            ),
+        ):
+            application = build_web_application(
+                identity=build_identity(False), app_directories=make_directories(Path(folder))
+            )
+            application.close()
+        self.assertEqual(application.operation_profile, DESKTOP)
+        name, _ = application.content_security_policy or ("", "")
+        self.assertEqual(name, "Content-Security-Policy")
 
 
 class ResponseHeaderTests(_LocalServer):
@@ -748,12 +751,27 @@ class NativeBridgeTests(unittest.TestCase):
         }
         self.assertEqual(published, {"invoke"})
 
-    @unittest.expectedFailure
     def test_s269_5_a_page_on_a_foreign_origin_cannot_use_the_bridge(self):
-        """S269-5: invoke never asks which page is calling."""
-        self.bridge.attach(SimpleNamespace(get_current_url=lambda: "https://evil.example/"))
-        answer = self._save("book.pdf")
-        self.assertFalse(answer["ok"])
+        """S269-5: closed with T-277. Such a page can write to the port, but has no key."""
+        self.bridge.attach(SimpleNamespace())  # a request let through would ask for a path
+        outbox = MagicMock()
+        greeter = port.Greeter(outbox)
+        receive = port.Receiver(self.bridge, outbox, greeter)
+        request = {
+            "version": BRIDGE_VERSION,
+            "id": "audit",
+            "operation": FILE_SAVE,
+            "payload": {"name": "book.pdf", "content": "eA==", "encoding": "base64"},
+        }
+        for key in (None, "", "guessed"):
+            with self.subTest(key=key):
+                receive({"key": key, "request": request})
+                self.assertEqual(outbox.put.call_args.args[0]["kind"], "refused")
+        for thread in threading.enumerate():
+            if thread.name == "quiltor-bridge-request":
+                thread.join(10)
+        self.assertEqual(self.asked, [])
+        self.assertFalse(self.target.exists())
 
 
 if __name__ == "__main__":

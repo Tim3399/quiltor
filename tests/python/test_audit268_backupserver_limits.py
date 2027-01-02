@@ -16,6 +16,7 @@ import time
 
 import _isolation  # noqa: F401
 
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_audit268_backupserver_support import BackupServerCase
 
 STAGING_PREFIX = ".quiltor-upload-"
@@ -131,7 +132,7 @@ class StagedUploadsTest(BackupServerCase):
         self.assertEqual(len(self._staged()), count)
 
     def _open_upload(self, payload: bytes) -> socket.socket:
-        sock = socket.create_connection(("127.0.0.1", self.port), timeout=5)
+        sock = socket.create_connection(("127.0.0.1", self.port), timeout=REQUEST_TIMEOUT)
         self.addCleanup(sock.close)
         sock.sendall(put_head(hashlib.sha256(payload).hexdigest(), len(payload)))
         return sock

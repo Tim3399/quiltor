@@ -26,3 +26,45 @@ note has been inserted, and then keeps its separator entries even after the note
 F2 was made the same way on 2026-11-22 (Word 16.0, build 16.0.20625), from chapter 1 of
 `tests/world/texts/base.de.mjs`, then the bookmark, language and proofing settings above
 were applied over COM before `Repaginate()` and `SaveAs2(…, 16)`.
+
+## Tracked changes, written by hand (T-202)
+
+`tracked-changes.xml` is the `word/document.xml` of a file with tracked changes, **written by hand
+after ECMA-376, not saved by Word**: Word cannot be driven on the machine it was made on. The tests
+pack it into a DOCX. It holds an insertion, a deletion, a moved paragraph next to an inserted one, a
+deleted paragraph mark, two neighbouring paragraphs turned into list entries, a change of the look only and two comments; the
+changes in a table and in a footnote stand in `test_tracked_changes.py`.
+
+A file with tracked changes that Word itself saved is still missing. Until there is one, two things
+are read from the standard and not from Word: how Word splits one change into elements, and which
+style a paragraph has after the mark before it was deleted (here: that of the mark that stays).
+
+The file to be saved by Word, with changes tracked, holds at least:
+
+- a heading before text, and text before a heading, each with a deleted paragraph mark between them;
+- a heading whose paragraph mark is deleted together with the whole text of the next paragraph,
+  whose own mark stays: what a selection from the end of the heading to the end of that paragraph
+  leaves;
+- several list entries inserted one after the other, and several paragraphs turned into a list;
+- a table of contents, in a second file: it is refused, and the reason must be the structure.
+
+## large-novel.de.docx (T-339)
+
+A 28-chapter novel of about 80,000 words (155 pages, 162 KB), for the import at the size of a
+real book. At this length Word writes `w:lastRenderedPageBreak` into every run that began a
+page, which the T-334 defect could not survive.
+
+- **Text:** `l-novel`, the large part of the test world (`tests/world/parts/large.mjs`), German.
+  Its Markdown form is `node tests/world/export.mjs --include base,large --lang de --folder l-novel --format md`;
+  the sha256 of that output, first 16 hex digits, is **`e0621c40b0770797`**.
+  `LargeNovelImportTests` compares it with the text the world generates today and fails when
+  the generator has changed, which is the signal to make the file again.
+- **Made by:** `powershell -NoProfile -File tools/fixtures/make-word-fixture.ps1`, on a
+  Windows machine with Word. It exports the Markdown above and saves it through Word over COM
+  the way the section above describes: "Heading 1" for each `# title`, "Normal" for every other
+  paragraph (a scene break is the paragraph `***`), a manual page break in a paragraph of its
+  own before every chapter after the first, `Repaginate()`, `SaveAs2(…, 16)`. It is not a CI
+  step; without Word it stops and downloads nothing.
+- **Word:** 16.0, build 16.0.20625 (Microsoft 365, Windows), 2026-11-25.
+- **Markdown and text** of the same size are not committed; the tests export them from the
+  same world.

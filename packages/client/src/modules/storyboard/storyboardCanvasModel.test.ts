@@ -9,8 +9,9 @@ import {
   groupNode,
   insertStoryboardNodeAtLayerFront,
   keepMeasuredFlowNodes,
+  liftHeightBounds,
   moveStoryboardNodeInLayer,
-  moveStoryboardNodeWithGroupMembers,
+  moveStoryboardNodes,
   noteNode,
   referenceDragValue,
   STORYBOARD_NODE_DRAG_MIME,
@@ -485,7 +486,9 @@ describe("storyboard canvas model", () => {
     ]);
     expect(storyboardFlowNode(legacyReference, context).style).toMatchObject({
       width: 240,
-      height: 120,
+      // A reference card's stored height is its floor; it grows with its note (T-373).
+      minHeight: 120,
+      maxHeight: 600,
     });
 
     const sizeLessReference: StoryboardNode = {
@@ -498,13 +501,70 @@ describe("storyboard canvas model", () => {
     };
     expect(storyboardFlowNode(sizeLessReference, context).style).toMatchObject({
       width: 240,
-      height: 210,
+      minHeight: 210,
     });
     expect(storyboardGroupMemberIds(legacyGroup, [legacyGroup, sizeLessReference])).toEqual([]);
   });
 
+  it("keeps a card in its frame by the stored size, however high its note makes it (T-373)", () => {
+    const frame: StoryboardGroupNode = {
+      id: "frame",
+      boardId: "main",
+      kind: "group",
+      x: 0,
+      y: 0,
+      width: 300,
+      height: 300,
+      label: "Rahmen",
+    };
+    const card: StoryboardNode = {
+      id: "card",
+      boardId: "main",
+      kind: "reference",
+      x: 20,
+      y: 20,
+      width: 240,
+      height: 210,
+      target: { kind: "entity", id: "ada" },
+    };
+    // Drawn at 360px it would reach past the frame's 300px: what is drawn does not count.
+    const grown = { ...card, measured: { width: 240, height: 360 } };
+    expect(storyboardGroupMemberIds(frame, [frame, grown])).toEqual(["card"]);
+    expect(moveStoryboardNodes([frame, grown], new Map([["frame", { x: 10, y: 0 }]]))[1].x).toBe(
+      30,
+    );
+  });
+
+  it("lets a card being resized follow the pointer, and no other (T-373)", () => {
+    const context = {
+      onPatch: () => undefined,
+      onNoteChange: () => undefined,
+      onOpenReference: () => undefined,
+      onOpenBoard: () => undefined,
+    };
+    const nodes = ["a", "b"].map((id) =>
+      storyboardFlowNode(
+        { id, boardId: "main", kind: "reference", x: 0, y: 0, target: { kind: "entity", id } },
+        context,
+      ),
+    );
+    expect(nodes[0]).toMatchObject({
+      className: "storyboard-flow-node--growing",
+      style: { minHeight: 210, maxHeight: 600 },
+    });
+    const lifted = liftHeightBounds(nodes, [
+      { id: "a", type: "dimensions", resizing: true, dimensions: { width: 240, height: 90 } },
+    ]);
+    expect(lifted[0].style).toMatchObject({ width: 240 });
+    expect(lifted[0].style?.minHeight).toBeUndefined();
+    expect(lifted[0].style?.maxHeight).toBeUndefined();
+    expect(lifted[1]).toBe(nodes[1]);
+    // A card React Flow only measured keeps its bounds.
+    expect(liftHeightBounds(nodes, [{ id: "a", type: "dimensions" }])).toBe(nodes);
+  });
+
   it("moves a group and all geometric members by one shared delta", () => {
-    const moved = moveStoryboardNodeWithGroupMembers(groupedNodes, group.id, { x: 160, y: 70 });
+    const moved = moveStoryboardNodes(groupedNodes, new Map([[group.id, { x: 160, y: 70 }]]));
     const position = (id: string) => {
       const node = moved.find((candidate) => candidate.id === id);
       return node ? { x: node.x, y: node.y } : undefined;
@@ -522,10 +582,18 @@ describe("storyboard canvas model", () => {
   });
 
   it("moves a nested group's contents when that nested group moves independently", () => {
-    const moved = moveStoryboardNodeWithGroupMembers(groupedNodes, "nested-group", {
-      x: 180,
-      y: 160,
-    });
+    const moved = moveStoryboardNodes(
+      groupedNodes,
+      new Map([
+        [
+          "nested-group",
+          {
+            x: 180,
+            y: 160,
+          },
+        ],
+      ]),
+    );
     const position = (id: string) => {
       const node = moved.find((candidate) => candidate.id === id);
       return node ? { x: node.x, y: node.y } : undefined;
@@ -535,6 +603,25 @@ describe("storyboard canvas model", () => {
     expect(position("nested-group")).toEqual({ x: 180, y: 160 });
     expect(position("nested-child")).toEqual({ x: 200, y: 180 });
     expect(position("inside")).toEqual({ x: 120, y: 130 });
+  });
+
+  it("leaves a card that was moved with its group at its own new place", () => {
+    const moved = moveStoryboardNodes(
+      groupedNodes,
+      new Map([
+        [group.id, { x: 160, y: 70 }],
+        ["inside", { x: 184, y: 96 }],
+      ]),
+    );
+    const position = (id: string) => {
+      const node = moved.find((candidate) => candidate.id === id);
+      return node ? { x: node.x, y: node.y } : undefined;
+    };
+    expect(position("inside")).toEqual({ x: 184, y: 96 });
+    expect(position("nested-child")).toEqual({ x: 220, y: 130 });
+    expect(moveStoryboardNodes(groupedNodes, new Map([[group.id, { x: 100, y: 100 }]]))).toBe(
+      groupedNodes,
+    );
   });
 
   it("moves tied cards one step forward deterministically and compacts their board", () => {

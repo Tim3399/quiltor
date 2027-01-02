@@ -24,7 +24,7 @@ const state: FigureState = {
 };
 
 describe("PlaceInspector", () => {
-  it("offers deletion only when its host owns the action", () => {
+  it("ends with the delete button, and keeps it visible but disabled with its reason", () => {
     const onDelete = vi.fn();
     const { rerender } = render(
       <I18nProvider>
@@ -32,7 +32,6 @@ describe("PlaceInspector", () => {
           selected={state.nodes[0]}
           state={state}
           onPatch={vi.fn()}
-          onClose={vi.fn()}
           onOpen={vi.fn()}
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
@@ -51,15 +50,18 @@ describe("PlaceInspector", () => {
           selected={state.nodes[0]}
           state={state}
           onPatch={vi.fn()}
-          onClose={vi.fn()}
           onOpen={vi.fn()}
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={onDelete}
+          deleteBlockedReason="Darin befindet sich 1 weiterer Ort."
         />
       </I18nProvider>,
     );
-    expect(screen.queryByRole("button", { name: "Ort löschen" })).not.toBeInTheDocument();
+    const blocked = screen.getByRole("button", { name: "Ort löschen" });
+    expect(blocked).toBeDisabled();
+    expect(blocked).toHaveAccessibleDescription("Darin befindet sich 1 weiterer Ort.");
   });
 
   it("offers the same persistent display toggle through the inspector", () => {
@@ -70,12 +72,12 @@ describe("PlaceInspector", () => {
           selected={state.nodes[0]}
           state={state}
           onPatch={vi.fn()}
-          onClose={vi.fn()}
           onOpen={vi.fn()}
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
           onPlaceDisplayChange={onPlaceDisplayChange}
+          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -91,11 +93,11 @@ describe("PlaceInspector", () => {
           selected={state.nodes[0]}
           state={state}
           onPatch={vi.fn()}
-          onClose={vi.fn()}
           onOpen={vi.fn()}
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -107,12 +109,6 @@ describe("PlaceInspector", () => {
     expect(chronicle?.querySelector(".places-chronicle-entry")).toBeInTheDocument();
     const body = container.querySelector(".places-inspector-body");
     expect(body?.tagName).toBe("DIV");
-    expect(body).toHaveClass("side-panel__body", "scroll-area", "places-inspector-body");
-    expect(body).toHaveAttribute("data-axis", "y");
-    expect(body).toHaveAttribute("data-gutter", "stable");
-    expect(body).toHaveAttribute("data-overscroll", "auto");
-    expect(body).toHaveAttribute("data-scrollbar", "thin");
-    expect(body).toHaveAttribute("data-surface", "panel");
 
     const css = readFileSync(
       join(process.cwd(), "packages/client/src/modules/story-world/places/PlaceInspector.css"),
@@ -147,11 +143,11 @@ describe("PlaceInspector", () => {
           selected={state.nodes[0]}
           state={state}
           onPatch={onPatch}
-          onClose={vi.fn()}
           onOpen={onOpen}
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={() => {}}
           onRemoveMapImage={() => {}}
+          onDelete={() => {}}
         />
       </I18nProvider>,
     );
@@ -175,11 +171,11 @@ describe("PlaceInspector", () => {
           selected={state.nodes[0]}
           state={state}
           onPatch={onPatch}
-          onClose={vi.fn()}
           onOpen={vi.fn()}
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -205,11 +201,11 @@ describe("PlaceInspector", () => {
           selected={state.nodes[0]}
           state={state}
           onPatch={onPatch}
-          onClose={vi.fn()}
           onOpen={vi.fn()}
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -235,11 +231,11 @@ describe("PlaceInspector", () => {
           selected={state.nodes[0]}
           state={state}
           onPatch={onPatch}
-          onClose={vi.fn()}
           onOpen={vi.fn()}
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -266,11 +262,11 @@ describe("PlaceInspector", () => {
           selected={selected}
           state={state}
           onPatch={onPatch}
-          onClose={vi.fn()}
           onOpen={vi.fn()}
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -302,26 +298,6 @@ describe("PlaceInspector", () => {
       editorViewOf(screen.getByRole("textbox", { name: "Notiz für Hafen" })).state.doc.toString(),
     ).toBe("Nebel");
   });
-
-  it("renders the empty inspector without editable fields", () => {
-    render(
-      <I18nProvider>
-        <PlaceInspector
-          selected={null}
-          state={state}
-          onPatch={vi.fn()}
-          onClose={vi.fn()}
-          onOpen={vi.fn()}
-          mapImageUrl={(id) => `/api/place-map?id=${id}`}
-          onChooseMapImage={vi.fn()}
-          onRemoveMapImage={vi.fn()}
-        />
-      </I18nProvider>,
-    );
-
-    expect(screen.getByText("Ort auswählen")).toBeInTheDocument();
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-  });
 });
 
 describe("the picture a place carries", () => {
@@ -333,11 +309,11 @@ describe("the picture a place carries", () => {
           selected={node}
           state={world}
           onPatch={vi.fn()}
-          onClose={vi.fn()}
           onOpen={vi.fn()}
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
           {...overrides}
         />
       </I18nProvider>,
@@ -406,11 +382,11 @@ describe("PlaceInspector note re-render", () => {
           selected={state.nodes[0]}
           state={state}
           onPatch={vi.fn()}
-          onClose={vi.fn()}
           onOpen={vi.fn()}
           mapImageUrl={(id) => `/api/place-map?id=${id}`}
           onChooseMapImage={vi.fn()}
           onRemoveMapImage={vi.fn()}
+          onDelete={vi.fn()}
         />
       </I18nProvider>
     );

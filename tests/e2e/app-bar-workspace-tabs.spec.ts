@@ -10,9 +10,10 @@ import { expect, test } from "./support/transient-network";
  * breakpoint that hides the action labels and the width where everything fits, a long world
  * name and the "saved a minute ago" status once squeezed the five tabs down to "T…", "Fi…".
  * The name, the status and the action labels must give way first -- and only where the room
- * is really missing. A failed save (A6a) stays whole and explains itself on demand; at every
- * width it hides the action labels and the brand's small line, and the brand's world name
- * narrows rather than running under the tabs (D-691, F-R2-1-5).
+ * is really missing. A failed save (A6a) stays whole and explains itself on demand; it
+ * hides the brand's small line and, below the width where they fit beside its buttons, the
+ * action labels, and the brand's world name narrows rather than running under the tabs (D-691,
+ * F-R2-1-5, T-566).
  */
 
 const WORKSPACES = ["Text", "Figuren", "Timeline", "Orte", "Storyboard"] as const;
@@ -177,12 +178,14 @@ for (const width of [1100, 1140, 1180, 1440]) {
     page,
   }) => {
     await openWorld(page, width, { failure: "session" });
-    // At every width recovery gives sign-in its label's room (D-691): an icon with its name,
-    // and its title for the pointer.
+    // Recovery gives sign-in its label's room (D-691): an icon with its name, and its title for
+    // the pointer. From 1400 px there is room for both (T-566).
     const recovery = page.locator(".app-bar").getByRole("button", { name: "Entwurf retten" });
     await expect(recovery).toBeVisible();
     await expect(recovery).toHaveAttribute("title", "Entwurf retten");
-    await expect(recovery.locator(".app-save-recovery__label")).toBeHidden();
+    await expect(recovery.locator(".app-save-recovery__label")).toBeVisible({
+      visible: width >= 1400,
+    });
     await expect(
       page.locator(".app-bar").getByRole("button", { name: "In neuem Tab anmelden" }),
     ).toBeVisible();
@@ -202,7 +205,7 @@ test("App bar at 1100 px: a failure with an error id leaves the bar whole", asyn
   expect(label, "the error label is whole at 1100 px").toBe(true);
 });
 
-for (const width of [1100, 1280, 1440]) {
+for (const width of [1100, 1280, 1399]) {
   for (const [name, title] of [
     ["short", SHORT_NAME],
     ["long", LONG_NAME],
@@ -212,7 +215,7 @@ for (const width of [1100, 1280, 1440]) {
     }) => {
       await openWorld(page, width, { title, conflict: true });
       await expectTabsWholeAndContained(page, width);
-      // The error takes the labels' place at every width (D-691); the actions keep their icons.
+      // The error takes the labels' place (D-691); the actions keep their icons.
       const labels = page.locator(".app-bar .global-action__content");
       for (const [text, name] of [
         ["Assistent", "Lokalen Assistenten öffnen"],
@@ -224,6 +227,59 @@ for (const width of [1100, 1280, 1440]) {
       }
       const label = await whole(page, ".app-save-status .save-status-component__state");
       expect(label, `the error label is whole at ${width} px`).toBe(true);
+    });
+  }
+}
+
+/** What stands in words from each edge of the ladder on, and only from there (T-566). */
+const LABEL_EDGES = [
+  { failure: "conflict", width: 1399, actions: false, recovery: true },
+  { failure: "conflict", width: 1400, actions: true, recovery: true },
+  { failure: "error-id", width: 1400, actions: true, recovery: true },
+  { failure: "session", width: 1399, actions: false, recovery: false },
+  { failure: "session", width: 1400, actions: false, recovery: true },
+  { failure: "session", width: 1599, actions: false, recovery: true },
+  { failure: "session", width: 1600, actions: true, recovery: true },
+] as const;
+
+for (const { failure, width, actions, recovery } of LABEL_EDGES) {
+  for (const [name, title] of [
+    ["short", SHORT_NAME],
+    ["long", LONG_NAME],
+  ] as const) {
+    test(`App bar at ${width} px, ${name} name: a failed save (${failure}) keeps the labels that fit`, async ({
+      page,
+    }) => {
+      await openWorld(page, width, { title, failure });
+      const labels = page.locator(".app-bar .global-action__content");
+      for (const text of ["Assistent", "Suche"]) {
+        await expect(labels.filter({ hasText: text }), `"${text}"`).toBeVisible({
+          visible: actions,
+        });
+      }
+      await expect(page.locator(".app-save-recovery__label")).toBeVisible({ visible: recovery });
+      await expectTabsWholeAndContained(page, width);
+      await expectBrandClearOfTabs(page, width);
+      const label = await whole(page, ".app-save-status .save-status-component__state");
+      expect(label, `the error label is whole at ${width} px`).toBe(true);
+      if (recovery) {
+        const button = await whole(page, ".app-save-recovery");
+        expect(button, `"Entwurf retten" is whole at ${width} px`).toBe(true);
+      }
+      // Room is what the bar has left for the world name: a short one is never cut.
+      const room = await page.locator(".app-bar").evaluate((bar) => {
+        const world = bar.querySelector(".brand span") as HTMLElement;
+        const tabs = bar.querySelector(".workspace-switch") as HTMLElement;
+        const rest = bar.querySelector(".global-actions") as HTMLElement;
+        const free = rest.getBoundingClientRect().left - tabs.getBoundingClientRect().right;
+        return { shown: world.clientWidth, needed: world.scrollWidth, free: Math.round(free) };
+      });
+      test.info().annotations.push({
+        type: "app bar",
+        description: `${failure} ${width} ${name}: ${JSON.stringify(room)}`,
+      });
+      if (title === SHORT_NAME) expect(room.shown).toBeGreaterThanOrEqual(room.needed);
+      else expect(room.shown, "the long name keeps some letters").toBeGreaterThanOrEqual(40);
     });
   }
 }

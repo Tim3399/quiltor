@@ -2,7 +2,7 @@ import { AlertTriangle, ClipboardCopy, Download, FileJson, GitCompareArrows } fr
 import { useId, useState } from "react";
 import { Alert, Button, Dialog } from "../../design";
 import { useI18n } from "../../i18n";
-import { quiltorClient } from "../../platform";
+import { FileSaveError, quiltorClient, saveFailureMessage } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
 import type { Manuscript } from "../manuscript";
 import type { FigureState } from "../story-world";
@@ -76,6 +76,11 @@ export function RecoveryDialog({
     setAuthorized(null);
   }
 
+  const reportFailure = (error: unknown) => {
+    const text = error instanceof FileSaveError ? error.message : t("recoveryExportFailed");
+    setMessage({ tone: "danger", text });
+  };
+
   const run = async (
     action: RecoveryAction,
     successMessage: string,
@@ -86,11 +91,26 @@ export function RecoveryDialog({
     try {
       const outcome = await task();
       if (outcome === "completed") setMessage({ tone: "success", text: successMessage });
-    } catch {
-      setMessage({ tone: "danger", text: t("recoveryExportFailed") });
+    } catch (error) {
+      reportFailure(error);
     } finally {
       setPending(null);
     }
+  };
+
+  /** Resolves the conflict with one of the two reviewed versions, and closes. */
+  const decide = (action: RecoveryAction, resolve: typeof onKeepLocal) => {
+    if (!authorized || !resolve) return;
+    setPending(action);
+    setMessage(null);
+    void resolve(authorized.local, authorized.persisted)
+      .then(onClose)
+      .catch((reason) => {
+        setAuthorized(null);
+        const text = reason instanceof Error ? reason.message : t("recoveryResolutionFailed");
+        setMessage({ tone: "danger", text });
+      })
+      .finally(() => setPending(null));
   };
 
   const text = () => manuscriptText(manuscript);
@@ -101,7 +121,8 @@ export function RecoveryDialog({
     type: string,
   ): Promise<RecoveryOutcome> => {
     const result = await quiltorClient.platform.files.save(name, new Blob([content], { type }));
-    if (result.status === "failed") throw new Error(result.error || t("recoveryExportFailed"));
+    if (result.status === "failed")
+      throw new FileSaveError(saveFailureMessage(result, t("recoveryExportFailed")));
     return result.status === "cancelled" ? "cancelled" : "completed";
   };
 
@@ -146,7 +167,7 @@ export function RecoveryDialog({
             loadingLabel={t("recoveryDownloading")}
             onClick={() =>
               void run("manuscript", t("recoveryDownloadSucceeded"), () =>
-                download("Quiltor-Manuskript-Rettung.txt", text(), "text/plain;charset=utf-8"),
+                download(`${t("fileManuscriptRescue")}.txt`, text(), "text/plain;charset=utf-8"),
               )
             }
           >
@@ -161,7 +182,7 @@ export function RecoveryDialog({
             onClick={() =>
               void run("documents", t("recoveryDownloadSucceeded"), () =>
                 download(
-                  "Quiltor-Dokumente-Rettung.json",
+                  `${t("fileDocumentsRescue")}.json`,
                   recoveryJson(documents()),
                   "application/json;charset=utf-8",
                 ),
@@ -232,7 +253,7 @@ export function RecoveryDialog({
                     setPending("both");
                     setMessage(null);
                     void download(
-                      "Quiltor-Konflikt-Rettung.json",
+                      `${t("fileConflictRescue")}.json`,
                       conflictRecoveryJson(local, reviewed),
                       "application/json;charset=utf-8",
                     )
@@ -253,7 +274,7 @@ export function RecoveryDialog({
                           }
                         }
                       })
-                      .catch(() => setMessage({ tone: "danger", text: t("recoveryExportFailed") }))
+                      .catch(reportFailure)
                       .finally(() => setPending(null));
                   }}
                 >
@@ -279,24 +300,7 @@ export function RecoveryDialog({
                     loading={pending === "keep-local"}
                     disabled={pending !== null || !authorized || !onKeepLocal}
                     loadingLabel={t("recoveryResolving")}
-                    onClick={() => {
-                      if (!authorized || !onKeepLocal) return;
-                      setPending("keep-local");
-                      setMessage(null);
-                      void onKeepLocal(authorized.local, authorized.persisted)
-                        .then(onClose)
-                        .catch((reason) => {
-                          setAuthorized(null);
-                          setMessage({
-                            tone: "danger",
-                            text:
-                              reason instanceof Error
-                                ? reason.message
-                                : t("recoveryResolutionFailed"),
-                          });
-                        })
-                        .finally(() => setPending(null));
-                    }}
+                    onClick={() => decide("keep-local", onKeepLocal)}
                   >
                     {t("recoveryKeepLocal")}
                   </Button>
@@ -305,24 +309,7 @@ export function RecoveryDialog({
                     loading={pending === "load-persisted"}
                     disabled={pending !== null || !authorized || !onLoadPersisted}
                     loadingLabel={t("recoveryResolving")}
-                    onClick={() => {
-                      if (!authorized || !onLoadPersisted) return;
-                      setPending("load-persisted");
-                      setMessage(null);
-                      void onLoadPersisted(authorized.local, authorized.persisted)
-                        .then(onClose)
-                        .catch((reason) => {
-                          setAuthorized(null);
-                          setMessage({
-                            tone: "danger",
-                            text:
-                              reason instanceof Error
-                                ? reason.message
-                                : t("recoveryResolutionFailed"),
-                          });
-                        })
-                        .finally(() => setPending(null));
-                    }}
+                    onClick={() => decide("load-persisted", onLoadPersisted)}
                   >
                     {t("recoveryLoadPersisted")}
                   </Button>

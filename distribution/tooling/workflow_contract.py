@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-from typing import cast
+from typing import Any, cast
 
 import path_filter
 from browser_payload_digest import load_contract as load_browser_payload_contract
@@ -583,7 +583,11 @@ def validate_browser_e2e_sharding(sources: dict[Path, str]) -> None:
     # holds that group true in full mode. Any other condition, and any mention of the matrix
     # plan, stays red.
     conditions = re.findall(r"^    if:[^\n]*", shards, re.MULTILINE)
-    if conditions != [LINUX_BROWSER_GUARD] or "full_matrix" in shards:
+    if (
+        conditions != [LINUX_BROWSER_GUARD]
+        or "full_matrix" in shards
+        or "design_on_every_system" in shards.lower()
+    ):
         raise WorkflowContractError(
             "the Linux browser slots may only drop out through the path filter's browser group: "
             + LINUX_BROWSER_GUARD.strip()
@@ -679,6 +683,20 @@ def validate_product_server_log(sources: dict[Path, str]) -> None:
         raise WorkflowContractError("test.yml starts no product server on 8010")
 
 
+# The one way to a design status of zero without a run (T-559): said in the log and the summary.
+DESIGN_LEFT_OUT = (
+    '            if [ "$DESIGN_ON_EVERY_SYSTEM" = false ]; then\n'
+    "              # The only way to a zero without a run (T-559); the verdict is not full-success"
+    " then.\n"
+    '              left_out="Design suite not run in slot $SLOT on $SYSTEM: this run asked for it'
+    ' on Linux only (design_on_every_system)."\n'
+    '              echo "$left_out"\n'
+    '              echo "- $left_out" >> "$GITHUB_STEP_SUMMARY"\n'
+    "              design_status=0\n"
+    "            else\n"
+)
+
+
 def validate_cross_platform_browser_sharding(sources: dict[Path, str]) -> None:
     """Keep the full Windows and macOS matrix complete, balanced and fail-closed."""
 
@@ -714,7 +732,7 @@ def validate_cross_platform_browser_sharding(sources: dict[Path, str]) -> None:
     }
     if len(entries) != len(expected) or set(entries) != expected:
         raise WorkflowContractError(
-            "the full cross-platform matrix must run slots 1..4 on macOS and 1..14 on Windows, "
+            "the full cross-platform matrix must run slots 1..4 on macOS and 1..20 on Windows, "
             "each with both suites, one entry per slot, with unique diagnostics"
         )
     if "--shard=" in browser:
@@ -742,6 +760,8 @@ def validate_cross_platform_browser_sharding(sources: dict[Path, str]) -> None:
         *SLOT_RUN_EVIDENCE,
         "PLAYWRIGHT_FULLY_PARALLEL=1 PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/product.json",
         "PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/design.json",
+        DESIGN_LEFT_OUT,
+        "          DESIGN_ON_EVERY_SYSTEM: ${{ needs.plan.outputs.design_on_every_system }}\n",
         "name: cross-platform-browser-${{ matrix.diagnostics }}-diagnostics",
         "name: browser-durations-${{ matrix.diagnostics }}",
         "test-results/**",
@@ -754,6 +774,10 @@ def validate_cross_platform_browser_sharding(sources: dict[Path, str]) -> None:
             )
     if "continue-on-error" in browser:
         raise WorkflowContractError("cross-platform browser shards must fail closed")
+    if browser.count("design_status=0") != 1 or browser.count("DESIGN_ON_EVERY_SYSTEM") != 2:
+        raise WorkflowContractError(
+            "a slot may leave the design suite out only where the plan says so, and must say it"
+        )
 
 
 PLAYWRIGHT_LINUX = "tools/dev/playwright-linux.sh"
@@ -1138,7 +1162,7 @@ SLOT_RUN_EVIDENCE = (
     "path: test-results/reports/*.json",
 )
 # (runner, the system name tools/dev/test-shards.mjs takes, slots)
-CROSS_PLATFORM_SLOTS = (("macos-15", "macos", 4), ("windows-2025", "windows", 14))
+CROSS_PLATFORM_SLOTS = (("macos-15", "macos", 4), ("windows-2025", "windows", 20))
 LINUX_BROWSER_GUARD = "    if: needs.plan.outputs.run_browser == 'true'"
 FULL_MATRIX_GUARD = (
     "if: needs.plan.outputs.full_matrix == 'true' && needs.plan.outputs.run_browser == 'true'"
@@ -1150,6 +1174,11 @@ FULL_MATRIX_DECISION = (
     "FULL_MATRIX: ${{ inputs.full_matrix == true "
     "|| (github.event_name == 'push' && github.ref == 'refs/heads/main') "
     "|| (github.event_name != 'pull_request' && format('{0}', inputs.full_matrix) != 'false') }}"
+)
+DESIGN_DECISION = (
+    "DESIGN_ON_EVERY_SYSTEM: ${{ "
+    "(github.event_name == 'push' && github.ref == 'refs/heads/main') "
+    "|| format('{0}', inputs.design_on_every_system) != 'false' }}"
 )
 
 
@@ -1163,19 +1192,16 @@ def validate_full_matrix_switch(sources: dict[Path, str]) -> None:
     """
 
     workflow = sources[WORKFLOW_ROOT / "test.yml"]
-    triggers = workflow.partition("\njobs:")[0]
-    for trigger in ("workflow_dispatch", "workflow_call"):
-        block = re.search(
-            rf"^  {trigger}:\n((?:    .*\n|\n)*)",
-            triggers + "\n",
-            re.MULTILINE,
-        )
-        body = block.group(1) if block else ""
-        field = re.search(r"^      full_matrix:\n((?:        .*\n)*)", body, re.MULTILINE)
-        fields = field.group(1) if field else ""
-        if "        type: boolean\n" not in fields or "        default: true\n" not in fields:
+    # A manual run leaves the design suite to Linux, a caller does not (T-559).
+    for trigger, name, default in (
+        ("workflow_dispatch", "full_matrix", "true"),
+        ("workflow_call", "full_matrix", "true"),
+        ("workflow_dispatch", "design_on_every_system", "false"),
+        ("workflow_call", "design_on_every_system", "true"),
+    ):
+        if not _is_boolean_input(_trigger_inputs(workflow, trigger), name, default):
             raise WorkflowContractError(
-                f"test.yml {trigger} must declare the boolean input full_matrix, default true"
+                f"test.yml {trigger} must declare the boolean input {name}, default {default}"
             )
 
     plan = _job_body(workflow, "plan")
@@ -1183,6 +1209,9 @@ def validate_full_matrix_switch(sources: dict[Path, str]) -> None:
         "full_matrix: ${{ steps.decide.outputs.full_matrix }}",
         FULL_MATRIX_DECISION,
         'echo "full_matrix=$FULL_MATRIX" >> "$GITHUB_OUTPUT"',
+        "design_on_every_system: ${{ steps.decide.outputs.design_on_every_system }}",
+        DESIGN_DECISION,
+        'echo "design_on_every_system=$DESIGN_ON_EVERY_SYSTEM" >> "$GITHUB_OUTPUT"',
     ):
         if evidence not in plan:
             raise WorkflowContractError(f"the plan job is missing its matrix decision: {evidence}")
@@ -1217,6 +1246,32 @@ def validate_full_matrix_switch(sources: dict[Path, str]) -> None:
         raise WorkflowContractError("the full cross-platform matrix must run on the plan decision")
     if REDUCED_MATRIX_GUARD not in _job_body(workflow, "cross-platform-smoke"):
         raise WorkflowContractError("the cross-platform smoke test must run on the reduced matrix")
+
+
+def validate_smoke_run(sources: dict[Path, str]) -> None:
+    """The smoke specs run in two processes; the step is red when either of them is (T-696)."""
+    job = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-smoke")
+    _, _, rest = job.partition("\n      - name: Product smoke specs\n")
+    step = rest.partition("\n      - name: ")[0]
+    script = step.partition("        run: |\n")[2]
+    lines = [line.strip() for line in script.replace("\\\n", " ").splitlines() if line.strip()]
+    commands = lines[1:5:2]
+    if (
+        "continue-on-error" in job
+        or re.search(r"^ {8}[\"']?if[\"']?\s*:", step, re.MULTILINE)
+        or lines[:1] != ["set +e"]
+        or not all(command.startswith("npx playwright test ") for command in commands)
+        or any(mark in command for command in commands for mark in "|;&")
+        or lines[2:3] + lines[4:]
+        != [
+            "first_status=$?",
+            "second_status=$?",
+            '[ "$first_status" -eq 0 ] && [ "$second_status" -eq 0 ]',
+        ]
+    ):
+        raise WorkflowContractError(
+            "test.yml:cross-platform-smoke must fail when either of its two processes fails"
+        )
 
 
 PATH_FILTER_CONDITION = (
@@ -1305,7 +1360,7 @@ FILTERED_JOBS = {
 # required checks: browser-e2e does not need them, so "not asked for" is a skip by design and
 # never reaches the gate. Each is a call of another workflow, started by a boolean
 # workflow_dispatch input with default false that workflow_call does not offer.
-OPTIONAL_JOBS = {
+OPTIONAL_JOBS: dict[str, dict[str, Any]] = {
     "llama-conformance": {
         "input": "llama_conformance",
         "body": (
@@ -1317,6 +1372,39 @@ OPTIONAL_JOBS = {
             "    with:\n"
             "      spike: ${{ inputs.llama_spike == true }}\n"
         ),
+        "workflow": "llama-conformance.yml",
+        "options": ("spike",),
+        "check": (
+            "      - name: Run the conformance suite against llama-server ${{ matrix.release }}\n"
+            "        env:\n"
+            "          RELEASE: ${{ matrix.release }}\n"
+            "          SPIKE: ${{ inputs.spike }}\n"
+            "        run: |\n"
+            '          args=(--release "$RELEASE" --artifact '
+            '"$RUNNER_TEMP/llama-answers-$RELEASE.jsonl")\n'
+            '          if [ "$SPIKE" = "true" ]; then\n'
+            "            args+=(--spike)\n"
+            "          fi\n"
+            '          python tools/ci/llama_conformance.py "${args[@]}"'
+        ),
+        "upload": "          path: ${{ runner.temp }}/llama-answers-${{ matrix.release }}.jsonl",
+    },
+    "pdf-sandbox-profile": {
+        "input": "pdf_sandbox_profile",
+        "body": (
+            "    if: inputs.pdf_sandbox_profile == true\n"
+            "    permissions:\n"
+            "      contents: read\n"
+            "    uses: ./.github/workflows/pdf-sandbox-profile.yml"
+            " # zizmor: ignore[self-repository]\n"
+        ),
+        "workflow": "pdf-sandbox-profile.yml",
+        "options": (),
+        "check": (
+            "      - name: Export a PDF without the profile, then with it\n"
+            "        run: python tools/ci/pdf_sandbox_profile.py"
+        ),
+        "upload": None,
     },
 }
 CLIENT_STEPS = ("Unit tests", "Type-check and build", "dist/ matches the sources")
@@ -1644,6 +1732,12 @@ def _trigger_inputs(workflow: str, trigger: str) -> str:
     return block.group(1) if block else ""
 
 
+def _is_boolean_input(inputs: str, name: str, default: str) -> bool:
+    field = re.search(rf"^      {re.escape(name)}:\n((?:        .*\n)*)", inputs, re.MULTILINE)
+    fields = field.group(1) if field else ""
+    return "        type: boolean\n" in fields and f"        default: {default}\n" in fields
+
+
 def validate_optional_jobs(workflow: str, jobs: dict[str, str]) -> None:
     """An optional job runs only on a dispatch that asks for it, and no gate waits for it."""
 
@@ -1653,13 +1747,13 @@ def validate_optional_jobs(workflow: str, jobs: dict[str, str]) -> None:
         body = jobs.get(name)
         if body is None:
             raise WorkflowContractError(f"workflow is missing the {name} job")
+        # A job's body runs up to the next job header and so carries that job's leading comment.
+        body = re.sub(r"(?:\n  #[^\n]*|\n[ \t]*)*\Z", "", body)
         if body.strip("\n") != spec["body"].strip("\n"):
             raise WorkflowContractError(
                 f"test.yml:{name} must be exactly an on-request call:\n{spec['body']}"
             )
-        field = re.search(rf"^      {spec['input']}:\n((?:        .*\n)*)", dispatch, re.MULTILINE)
-        fields = field.group(1) if field else ""
-        if "        type: boolean\n" not in fields or "        default: false\n" not in fields:
+        if not _is_boolean_input(dispatch, spec["input"], "false"):
             raise WorkflowContractError(
                 f"test.yml workflow_dispatch must declare the boolean input {spec['input']}, "
                 "default false"
@@ -1674,6 +1768,63 @@ def validate_optional_jobs(workflow: str, jobs: dict[str, str]) -> None:
             re.MULTILINE,
         ):
             raise WorkflowContractError(f"browser-e2e may not need the optional job {name}")
+
+
+def validate_on_request_workflows(sources: dict[Path, str]) -> None:
+    """
+    What an optional job of test.yml calls stays harmless and still checks something (T-284).
+
+    test.yml holds the call word for word; this holds the workflow behind it: every option is a
+    boolean that is off by default, it reads the repository and holds no token or secret, it
+    keeps no cache another run could take, no other manual run cancels it (T-365), its check runs
+    word for word and under no condition, neither of the step nor of its job (a skipped job
+    leaves the run green), and its one upload takes exactly the named file.
+    """
+
+    for name, spec in OPTIONAL_JOBS.items():
+        file = spec["workflow"]
+        source = sources[WORKFLOW_ROOT / file]
+        if f"uses: ./.github/workflows/{file} " not in spec["body"]:
+            raise WorkflowContractError(f"OPTIONAL_JOBS[{name}] does not call {file}")
+        for trigger in ("workflow_dispatch", "workflow_call"):
+            inputs = _trigger_inputs(source, trigger)
+            declared = re.findall(r"^      ([a-z_]+):$", inputs, re.MULTILINE)
+            if declared != list(spec["options"]) or not all(
+                _is_boolean_input(inputs, option, "false") for option in declared
+            ):
+                raise WorkflowContractError(
+                    f"{file} {trigger} may offer only boolean inputs that are off by default: "
+                    + (", ".join(spec["options"]) or "none")
+                )
+        code = re.sub(r"^\s*#.*$", "", source, flags=re.MULTILINE)
+        if _workflow_permissions(source) != {"contents": "read"} or re.search(
+            r"^ +permissions:", code, re.MULTILINE
+        ):
+            raise WorkflowContractError(f"{file} must hold exactly permissions: contents: read")
+        if re.search(r"\bsecrets\b|github\.token|GITHUB_TOKEN|GH_TOKEN", code):
+            raise WorkflowContractError(f"{file} may read no token and no secret")
+        prefix = file.removesuffix(".yml")
+        if (
+            f"\nconcurrency:\n  group: {prefix}-"
+            "${{ github.event_name == 'pull_request' && github.ref || github.run_id }}\n"
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+        ) not in code:
+            raise WorkflowContractError(f"{file} may be cancelled only by its own pull request")
+        if re.search(r"actions/cache|^\s+cache:", code, re.MULTILINE):
+            raise WorkflowContractError(f"{file} may keep no cache")
+        if re.search(r"""^    ["']?if["']?\s*:""", code, re.MULTILINE):
+            raise WorkflowContractError(f"{file} may put no job under a condition")
+        steps = [_without_comments(step) for _, job in _job_blocks(source) for step in _steps(job)]
+        if steps.count(spec["check"]) != 1 or "continue-on-error" in code:
+            raise WorkflowContractError(
+                f"{file} must run its check once, exactly:\n{spec['check']}"
+            )
+        uploads = [step for step in steps if "actions/upload-artifact@" in step]
+        allowed = [spec["upload"]] if spec["upload"] else []
+        if [upload[upload.find("          path: ") :] for upload in uploads] != allowed:
+            raise WorkflowContractError(
+                f"{file} may upload exactly:\n{spec['upload'] or 'nothing'}"
+            )
 
 
 CHECK_RUNNER = "node tools/dev/run-check.mjs"
@@ -1797,8 +1948,8 @@ FULL_MATRIX_EXPANSIONS = {
     "cross-platform-native": 2,
     "cross-platform-browser": sum(count for _, _, count in CROSS_PLATFORM_SLOTS),
 }
-# The free plan runs five macOS jobs at once (T-160). In full mode test.yml starts Core on
-# macos-15 and every macOS browser slot together; Release Build's macos-direct needs the tests.
+# The free plan runs five macOS jobs at once (T-160). In full mode test.yml starts all of its
+# macOS jobs together, today Core on macos-15 and four browser slots; Release Build's macos-direct needs the tests.
 MACOS_CONCURRENT_LIMIT = 5
 TEST_TRIGGERS = ("pull_request", "workflow_dispatch", "workflow_call")
 VERDICT_OUTPUT = (
@@ -1806,6 +1957,9 @@ VERDICT_OUTPUT = (
     "      verdict:\n"
     '        description: "full-success only when every job the full matrix requires succeeded"\n'
     "        value: ${{ jobs.browser-e2e.outputs.verdict }}\n"
+    "      run_attempt:\n"
+    '        description: "The attempt of the run that reached the verdict"\n'
+    "        value: ${{ jobs.browser-e2e.outputs.run_attempt }}\n"
 )
 TEST_CONCURRENCY = (
     "\nconcurrency:\n"
@@ -1822,17 +1976,26 @@ FULL_MODE_CHECK = (
     "          }\n"
 )
 # The end of the gate script: no verdict unless every check passed, full-success only in full
-# mode. A red gate leaves the output empty, and an empty verdict builds nothing.
+# mode with the design suite on every system (T-559). A red gate leaves the output empty, and an
+# empty verdict builds nothing.
 GATE_TAIL = (
     '          if [ "$status" -ne 0 ]; then\n'
     "            exit 1\n"
     "          fi\n"
-    '          if [ "$FULL_MATRIX" = "true" ]; then\n'
+    '          if [ "$FULL_MATRIX" = "true" ] && [ "$DESIGN_ON_EVERY_SYSTEM" = "true" ]; then\n'
     "            verdict=full-success\n"
+    '          elif [ "$FULL_MATRIX" = "true" ]; then\n'
+    "            verdict=full-matrix-design-on-linux-only\n"
     "          else\n"
     "            verdict=reduced-success\n"
     "          fi\n"
+    "          # The attempt belongs to the evidence: a rerun of red jobs reaches a verdict too"
+    " (T-345).\n"
+    "          # The release manifest carries it; a later rerun of other jobs keeps this output.\n"
+    '          echo "- Verdict: \\`$verdict\\`, run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT"'
+    ' >> "$GITHUB_STEP_SUMMARY"\n'
     '          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"\n'
+    '          echo "run_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"\n'
 )
 
 
@@ -1844,7 +2007,7 @@ def _matrix_expansions(name: str, body: str) -> int:
     block = re.search(r"^      matrix:\n((?:        .*\n)*)", body, re.MULTILINE)
     if block is None:
         raise WorkflowContractError(f"test.yml:{name} has a strategy without a readable matrix")
-    lines = block.group(1)
+    lines = re.sub(r"^ *#.*\n", "", block.group(1), flags=re.MULTILINE)
     if lines.startswith("        include:\n"):
         rows = lines.removeprefix("        include:\n")
         if re.search(r"^        \S", rows, re.MULTILINE):
@@ -1861,6 +2024,28 @@ def _matrix_expansions(name: str, body: str) -> int:
             )
         total *= len([value for value in flow.group(1).split(",") if value.strip()])
     return total
+
+
+def _macos_jobs(name: str, body: str, sources: dict[Path, str]) -> int:
+    """How many macOS runners a job takes, its matrix and a called workflow included."""
+
+    called = re.search(r"^    uses: \./\.github/workflows/([\w.-]+)", body, re.MULTILINE)
+    if called:
+        jobs = _job_blocks(sources[WORKFLOW_ROOT / called.group(1)])
+        return sum(_macos_jobs(inner, text, sources) for inner, text in jobs)
+    label = re.search(r"^    runs-on: ([^\n#]+?)[ ]*(?:#.*)?$", body, re.MULTILINE)
+    count = _matrix_expansions(name, body)
+    if label is None:
+        raise WorkflowContractError(f"test.yml:{name} names no runner the contract can read")
+    key = re.fullmatch(r"\$\{\{ matrix\.([a-z_]+) \}\}", label.group(1))
+    if key is None:
+        if "${{" in label.group(1):
+            raise WorkflowContractError(f"test.yml:{name} names no runner the contract can read")
+        return count if label.group(1).startswith("macos") else 0
+    values = _matrix_values(body, key.group(1))
+    if not values or count % len(values):
+        raise WorkflowContractError(f"test.yml:{name} names no runner the contract can read")
+    return sum(value.startswith("macos") for value in values) * (count // len(values))
 
 
 def validate_full_matrix_coverage(sources: dict[Path, str]) -> None:
@@ -1899,11 +2084,18 @@ def validate_full_matrix_coverage(sources: dict[Path, str]) -> None:
                 f"test.yml:{name} expands to {count} jobs in full mode; the contract expects "
                 f"{expected}"
             )
-    macos_jobs = 1 + sum(count for os, _, count in CROSS_PLATFORM_SLOTS if os == "macos-15")
+    # Every job counts, an optional one too: a run may ask for it beside the full matrix (T-190).
+    per_job = {
+        name: _macos_jobs(name, body, sources)
+        for name, body in _job_blocks(workflow)
+        if name not in REDUCED_ONLY
+    }
+    macos_jobs = sum(per_job.values())
     if macos_jobs > MACOS_CONCURRENT_LIMIT:
         raise WorkflowContractError(
             f"test.yml starts {macos_jobs} macOS jobs at once in full mode; the free plan runs "
-            f"{MACOS_CONCURRENT_LIMIT} (Core on macos-15 plus the browser slots)"
+            f"{MACOS_CONCURRENT_LIMIT}: "
+            + ", ".join(f"{name} {count}" for name, count in per_job.items() if count)
         )
 
 
@@ -1918,9 +2110,11 @@ def validate_full_matrix_verdict(sources: dict[Path, str]) -> None:
     aggregator = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "browser-e2e")
     for evidence in (
         "    permissions: {}\n",
-        "    outputs:\n      verdict: ${{ steps.gate.outputs.verdict }}\n",
+        "    outputs:\n      verdict: ${{ steps.gate.outputs.verdict }}\n"
+        "      run_attempt: ${{ steps.gate.outputs.run_attempt }}\n",
         "        id: gate\n",
         "          FULL_MATRIX: ${{ needs.plan.outputs.full_matrix }}\n",
+        "          DESIGN_ON_EVERY_SYSTEM: ${{ needs.plan.outputs.design_on_every_system }}\n",
         FULL_MODE_CHECK,
     ):
         if evidence not in aggregator:
@@ -1943,8 +2137,27 @@ def validate_full_matrix_verdict(sources: dict[Path, str]) -> None:
         raise WorkflowContractError(
             "browser-e2e must end with the verdict, written only after every check passed"
         )
-    if aggregator.count("GITHUB_OUTPUT") != 1 or aggregator.count("full-success") != 1:
+    if aggregator.count("GITHUB_OUTPUT") != 2 or aggregator.count("full-success") != 1:
         raise WorkflowContractError("browser-e2e may write its verdict in exactly one place")
+
+
+# A dispatch's inputs can be read nowhere later but in the run's name (T-345).
+TEST_RUN_NAME = (
+    "\nrun-name: >-\n"
+    "  ${{ github.event_name == 'workflow_dispatch' && format('Test of {0}: {1}', "
+    "github.ref_name,\n"
+    "  !inputs.full_matrix && 'reduced matrix' || inputs.design_on_every_system && 'full matrix'\n"
+    "  || 'full matrix, design on Linux only') || '' }}\n"
+)
+
+
+def validate_test_run_name(sources: dict[Path, str]) -> None:
+    """The run list says which matrix a manual run of test.yml was asked for."""
+
+    if TEST_RUN_NAME not in sources[WORKFLOW_ROOT / "test.yml"].partition("\njobs:")[0]:
+        raise WorkflowContractError(
+            "test.yml must name a manual run after its inputs:" + TEST_RUN_NAME
+        )
 
 
 def validate_test_triggers(sources: dict[Path, str]) -> None:
@@ -2150,6 +2363,117 @@ APT_CACHE_SAVE_CONDITION = (
 )
 
 
+TOOLS_STEP = (
+    "      - name: Tools tests\n        if: ${{ !cancelled() }}\n        run: npm run test:tools"
+)
+REAL_PRINTS_CONDITION = (
+    "runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true' && !cancelled()"
+)
+REAL_PRINTS_STEP = (
+    "      - name: Concurrent WKWebView prints\n"
+    "        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true' && !cancelled()\n"
+    "        timeout-minutes: 20\n"
+    "        shell: bash\n"
+    "        run: |\n"
+    "          set -euo pipefail\n"
+    '          log="$RUNNER_TEMP/wkwebview-prints.log"\n'
+    "          tests=tests.python.test_wkwebview_concurrent_prints.ConcurrentPrintTests\n"
+    '          "$DESKTOP_PYTHON" -m unittest -v "$tests" 2>&1 | tee "$log"\n'
+    '          node tools/dev/report-skips.mjs --fail-on-skip "$log" "$tests"'
+)
+WINDOW_STEP = (
+    "      - name: Desktop window\n"
+    "        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()\n"
+    "        timeout-minutes: 15\n"
+    "        shell: bash\n"
+    "        run: '\"$DESKTOP_PYTHON\" tests/desktop/window_smoke.py'"
+)
+# What Core runs after the window; a red window must not hide it.
+AFTER_THE_WINDOW = (
+    "      - name: Backend suite\n        if: ${{ !cancelled() }}\n"
+    "        run: python tools/dev/backend-tests.py --workers 0",
+    "      - name: MLX repair with the pip of the MLX lock\n"
+    "        if: runner.os == 'macOS' && !cancelled()\n"
+    "        env:\n"
+    '          QUILTOR_TEST_PIP_OF_THE_MLX_LOCK: "1"\n'
+    "        run: python -m unittest -v tests.python.test_mlx_payload.RealPipRepairTests",
+    "      - name: Portable core\n        if: ${{ !cancelled() }}\n"
+    "        run: cargo --locked test --workspace --all-targets",
+)
+TOOLS_SYSTEMS = "        os: [macos-15, windows-2025]\n"
+
+
+def _without_comments(step: str) -> str:
+    # A comment above the next step or job belongs to this one's text; it changes nothing.
+    return re.sub(r"^ *(?:#.*)?\n", "", step + "\n", flags=re.MULTILINE).rstrip()
+
+
+def validate_tools_tests(sources: dict[Path, str]) -> None:
+    """
+    Core on macos-15 and windows-2025 runs the tools tests (T-669); no other CI job does there.
+
+    The step is exactly TOOLS_STEP, so it runs after a red step. Node and `npm ci` are set up
+    without a condition before the first test step: a red suite cannot leave them out.
+    """
+
+    job = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-native")
+    if TOOLS_SYSTEMS not in job or "    runs-on: ${{ matrix.os }}\n" not in job:
+        raise WorkflowContractError("the tools tests must run on macos-15 and on windows-2025")
+    steps = [_without_comments(step) for step in _steps(job)]
+    if steps.count(TOOLS_STEP) != 1:
+        raise WorkflowContractError(
+            "cross-platform-native must run the tools tests once, exactly:\n" + TOOLS_STEP
+        )
+    first_test = next(
+        (i for i, step in enumerate(steps) if step.startswith("      - name: Install the desktop")),
+        0,
+    )
+    before = steps[:first_test]
+    node = [step for step in before if step.startswith("      - uses: actions/setup-node@")]
+    if len(node) != 1 or "if:" in node[0] or "      - run: npm ci" not in before:
+        raise WorkflowContractError(
+            "the tools tests need setup-node and `npm ci`, unconditional and before the "
+            "desktop steps of cross-platform-native"
+        )
+
+
+def validate_window_first(sources: dict[Path, str]) -> None:
+    """
+    Core opens the desktop window before its long tests, and a red window hides none of them.
+
+    The suite takes an hour, the window minutes. Each step is held word for word.
+    """
+
+    job = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-native")
+    steps = [_without_comments(step) for step in _steps(job)]
+    for step in (WINDOW_STEP, *AFTER_THE_WINDOW):
+        if steps.count(step) != 1:
+            raise WorkflowContractError(
+                "cross-platform-native must run this step once, exactly:\n" + step
+            )
+    if steps.index(WINDOW_STEP) > min(steps.index(step) for step in AFTER_THE_WINDOW):
+        raise WorkflowContractError("the desktop window must run before the long tests of Core")
+
+
+def validate_real_prints(sources: dict[Path, str]) -> None:
+    """
+    Core on macOS runs the real WKWebView prints, and a skip is red (T-616).
+
+    Every other run skips them for want of pyobjc. The step follows the locked desktop packages,
+    which bring it, and is held word for word.
+    """
+
+    job = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "cross-platform-native")
+    steps = [_without_comments(step) for step in _steps(job)]
+    if steps.count(REAL_PRINTS_STEP) != 1:
+        raise WorkflowContractError(
+            "cross-platform-native must run the real prints once, exactly:\n" + REAL_PRINTS_STEP
+        )
+    before = steps[: steps.index(REAL_PRINTS_STEP)]
+    if not any("name: Install the desktop packages\n" in step for step in before):
+        raise WorkflowContractError("the real prints must run after the desktop packages")
+
+
 def validate_required_step_conditions(sources: dict[Path, str]) -> None:
     """
     C-20: no step condition in a gated job can skip a test in full mode.
@@ -2174,11 +2498,22 @@ def validate_required_step_conditions(sources: dict[Path, str]) -> None:
                 # Saving the apt cache is no test either; the condition keeps an empty one out.
                 if condition == APT_CACHE_SAVE_CONDITION and "actions/cache/save@" in step:
                     continue
+                # macOS only and in the desktop group, true in full mode; validate_real_prints.
+                if condition == REAL_PRINTS_CONDITION and "name: Concurrent WKWebView" in step:
+                    continue
+                # They only add a run after a red step; validate_tools_tests and
+                # validate_window_first hold them.
+                if _without_comments("      - " + step.rstrip()) in (TOOLS_STEP, *AFTER_THE_WINDOW):
+                    continue
                 if condition in UPLOAD_CONDITIONS and re.search(
                     r"^        uses: actions/upload-artifact@", step, re.MULTILINE
                 ):
                     continue
-                group = re.fullmatch(r"needs\.plan\.outputs\.(run_[a-z0-9_]+) == 'true'", condition)
+                # "&& !cancelled()" only adds a run, after a red step.
+                group = re.fullmatch(
+                    r"needs\.plan\.outputs\.(run_[a-z0-9_]+) == 'true'(?: && !cancelled\(\))?",
+                    condition,
+                )
                 if group and outputs.get(group.group(1)) == plan_output_expression(
                     group.group(1).removeprefix("run_")
                 ):
@@ -2229,15 +2564,61 @@ def validate_brand_tests_run(
             raise WorkflowContractError(
                 f"{BRAND_REQUIREMENTS} must pin the brand tool {name}=={version} with its hashes"
             )
-    frontend = _job_body(sources[WORKFLOW_ROOT / "test.yml"], "frontend")
-    if re.search(r"^    continue-on-error:", frontend, re.MULTILINE):
-        raise WorkflowContractError("the frontend job may not continue on an error")
-    if BRAND_TESTS_STEP not in _bare_steps(frontend):
+    if not _has_strict_step(sources, "frontend", BRAND_TESTS_STEP):
         raise WorkflowContractError(
             "the frontend job must run the brand and icon tests in their hash-checked "
             "environment and fail on a failed or skipped test: its step differs from "
             "BRAND_TESTS_STEP"
         )
+
+
+SCHEMA_CHECK_STEP = (
+    "      - name: Schema check against jsonschema, not skipped\n"
+    "        run: |\n"
+    "          set -euo pipefail\n"
+    '          tools="$RUNNER_TEMP/schema-check"\n'
+    '          python -m venv "$tools"\n'
+    '          "$tools/bin/python" -m pip install --quiet --require-hashes --only-binary=:all: -r distribution/schema-check-tests.requirements.txt\n'
+    '          log="$RUNNER_TEMP/schema-check.log"\n'
+    '          "$tools/bin/python" -m unittest discover -s tests/python -t tests/python -p "test_assistant_schema_check.py" -k OracleTests -v 2>&1 | tee "$log"\n'
+    '          if grep -q "skipped" "$log"; then\n'
+    '            echo "::error::The comparison with jsonschema was skipped; the library is missing."\n'
+    "            exit 1\n"
+    "          fi\n"
+)
+
+
+def validate_schema_check_run(sources: dict[Path, str]) -> None:
+    """
+    The backend job compares the assistant's schema check with the jsonschema library, and the
+    step fails when the comparison fails or is skipped (T-561).
+
+    Held as a whole, like the brand step. dependency_lock_contract.py checks the pins.
+    """
+
+    if not _has_strict_step(sources, "backend", SCHEMA_CHECK_STEP):
+        raise WorkflowContractError(
+            "the backend job must compare the schema check with jsonschema in its hash-checked "
+            "environment and fail on a failed or skipped test: its step differs from "
+            "SCHEMA_CHECK_STEP"
+        )
+
+
+def _has_strict_step(sources: dict[Path, str], name: str, expected: str) -> bool:
+    """Whether the job of test.yml has exactly this step; the job may not continue on an error."""
+
+    body = _job_body(sources[WORKFLOW_ROOT / "test.yml"], name)
+    if re.search(r"^    continue-on-error:", body, re.MULTILINE):
+        raise WorkflowContractError(f"the {name} job may not continue on an error")
+    # Blank and comment lines of the job do not belong to a step; a key after them does.
+    return expected in (
+        "".join(
+            line
+            for line in step.splitlines(keepends=True)
+            if line.strip() and not line.startswith("      #")
+        )
+        for step in _steps(body)
+    )
 
 
 def validate_type_check_extras(sources: dict[Path, str], pyproject: Path | None = None) -> None:
@@ -2274,8 +2655,10 @@ def validate_type_check_extras(sources: dict[Path, str], pyproject: Path | None 
         )
 
 
+# As it stands in the file, YAML's quotes included.
 DESKTOP_BRIDGE_TESTS = (
-    "python -m unittest discover -v -s tests/python -t tests/python -p test_desktop_bridge_page.py"
+    '\'"$DESKTOP_PYTHON" -m unittest discover -v -s tests/python -t tests/python'
+    " -p test_desktop_bridge_page.py'"
 )
 DESKTOP_BRIDGE_REQUIRED = 'QUILTOR_TEST_REQUIRE_PYWEBVIEW: "1"'
 
@@ -2331,7 +2714,8 @@ def validate_desktop_bridge_tests(sources: dict[Path, str]) -> None:
         raise WorkflowContractError(
             "the desktop bridge's dispatcher tests must run after the desktop packages are installed"
         )
-    if not re.search(r"^        if: needs\.plan\.outputs\.run_desktop == 'true'$", step, re.M):
+    condition = "        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()"
+    if condition not in step.splitlines():
         raise WorkflowContractError(
             "the desktop bridge's dispatcher tests must run under the desktop group's condition"
         )
@@ -2710,7 +3094,7 @@ TEST_CALL = re.compile(
 
 
 def validate_release_calls_full_matrix(sources: dict[Path, str]) -> None:
-    """C-4: release.yml calls test.yml once, in tests, with a literal full_matrix: true."""
+    """C-4: release.yml calls test.yml once, in tests, with both switches literally true."""
 
     calls = [
         (path.name, name)
@@ -2725,9 +3109,12 @@ def validate_release_calls_full_matrix(sources: dict[Path, str]) -> None:
         )
     tests = _job_body(sources[WORKFLOW_ROOT / "release.yml"], "tests")
     inputs = re.search(r"^    with:\n((?:      .*\n)*)", tests, re.MULTILINE)
-    if inputs is None or inputs.group(1) != "      full_matrix: true\n":
+    if inputs is None or inputs.group(1) != (
+        "      full_matrix: true\n      design_on_every_system: true\n"
+    ):
         raise WorkflowContractError(
-            "release.yml:tests must pass exactly with: full_matrix: true, as a literal"
+            "release.yml:tests must pass exactly with: full_matrix: true and "
+            "design_on_every_system: true, as literals"
         )
     if re.search(r"^    (?:needs|if):", tests, re.MULTILINE):
         raise WorkflowContractError(
@@ -2745,6 +3132,17 @@ def validate_tests_call_permissions(sources: dict[Path, str]) -> None:
         )
     if re.search(r"^    secrets:", tests, re.MULTILINE):
         raise WorkflowContractError("release.yml:tests may hand no secrets to test.yml")
+
+
+# The manifest names the tests the release was built on (T-345): the values of the called matrix,
+# never this job's own attempt.
+MANIFEST_TEST_EVIDENCE = (
+    "          TEST_VERDICT: ${{ needs.tests.outputs.verdict }}\n",
+    "          TEST_RUN_ATTEMPT: ${{ needs.tests.outputs.run_attempt }}\n",
+    '            --test-verdict "$TEST_VERDICT"\n',
+    '            --test-run-id "$GITHUB_RUN_ID"\n',
+    '            --test-run-attempt "$TEST_RUN_ATTEMPT"\n',
+)
 
 
 def validate_artifact_edges(sources: dict[Path, str]) -> None:
@@ -2769,8 +3167,14 @@ def validate_artifact_edges(sources: dict[Path, str]) -> None:
                 raise WorkflowContractError(f"release.yml:{name} must run only on: {term}")
     if "tests" in _needs(_job_body(build, "release-gate")):
         raise WorkflowContractError("release-gate runs beside the tests and may not need them")
-    if VERDICT_TERM not in (_and_terms(_job_condition(_job_body(build, "release-manifest"))) or []):
+    manifest = _job_body(build, "release-manifest")
+    if VERDICT_TERM not in (_and_terms(_job_condition(manifest)) or []):
         raise WorkflowContractError("release-manifest must run only on: " + VERDICT_TERM)
+    for evidence in MANIFEST_TEST_EVIDENCE:
+        if manifest.count(evidence) != 1:
+            raise WorkflowContractError(
+                f"release-manifest must name the tests it builds on: {evidence.strip()}"
+            )
     complete = _job_body(build, "release-complete")
     for evidence in (
         "    if: ${{ always() && needs.release-plan.outputs.release == 'true' }}\n",
@@ -2821,6 +3225,34 @@ def validate_single_entry(sources: dict[Path, str]) -> None:
             raise WorkflowContractError(
                 f"release.yml:{name} decides release; only release-plan may"
             )
+
+
+PULL_REQUEST_ONLY = "${{ github.event_name == 'pull_request' }}"
+
+
+def validate_only_pull_requests_cancel(sources: dict[Path, str]) -> None:
+    """
+    D-700: no workflow cancels a run on main, or a manual or scheduled one.
+
+    `cancel-in-progress` is false or holds for a pull request only. In the second case every
+    other run needs a group of its own: in a shared one a newer run still replaces a waiting one.
+    """
+
+    for path, source in sources.items():
+        code = _without_comments(source)
+        for block in re.findall(r"^ *concurrency:(.*\n(?: +.*\n)*)", code + "\n", re.MULTILINE):
+            cancel = re.search(r"cancel-in-progress: *([^\n]*?) *$", block, re.MULTILINE)
+            if cancel is None or cancel.group(1) == "false":
+                continue
+            group = re.search(r"^ *group: *([^\n]*)", block, re.MULTILINE)
+            own = (
+                group is not None and "|| " in group.group(1) and "github.run_id" in group.group(1)
+            )
+            if cancel.group(1) != PULL_REQUEST_ONLY or not own:
+                raise WorkflowContractError(
+                    f"{path.name} may cancel a superseded pull request only, and gives every "
+                    "other run a group of its own"
+                )
 
 
 def validate_release_concurrency(sources: dict[Path, str]) -> None:
@@ -3134,10 +3566,97 @@ def validate_bootstrap_never_on_main(sources: dict[Path, str]) -> None:
     if not gap or gap[0] != BOOTSTRAP_GUARD:
         raise WorkflowContractError("the bootstrap gap job must refuse main in its first step")
     steps = _steps(_job_body(bootstrap, "bootstrap"))
-    pushing = [index for index, step in enumerate(steps) if "git push" in step]
+    pushing = [
+        index for index, step in enumerate(steps) if re.search(r"git push|push-baselines", step)
+    ]
     if len(pushing) != 1 or pushing[0] == 0 or steps[pushing[0] - 1] != BOOTSTRAP_GUARD:
         raise WorkflowContractError(
             "the bootstrap must refuse main in the step right before it pushes"
+        )
+
+
+BOOTSTRAP_NEW_COMMIT = (
+    "    if: github.event_name == 'workflow_dispatch' "
+    "|| contains(github.event.commits.*.distinct, true)\n"
+)
+# Where the pictures come from; everything these files import belongs to the inputs as well.
+BOOTSTRAP_ENTRIES = (
+    "apps/web/main.tsx",
+    "playwright.config.ts",
+    "tests/e2e/visual-baseline.spec.ts",
+    "vite.config.ts",
+)
+# Read by the run, but not through an import; a folder stands for its files.
+BOOTSTRAP_READ = (
+    ".github/workflows/visual-baselines-bootstrap.yml",
+    "apps/web/index.html",
+    "apps/web/public/",
+    "package-lock.json",
+    "package.json",
+    "tests/e2e/visual-baseline.spec.ts-snapshots/",
+    "tsconfig",  # Vite and Playwright compile with them
+)
+JS_IMPORT = re.compile(r"""(?:\bfrom|\bimport|\bimport\()\s*["'](\.[^"'\n]+)["']""")
+
+
+def _import_closure(entries: list[str], tracked: list[str]) -> set[str]:
+    """The entries and every tracked file they reach through relative imports."""
+
+    known = set(tracked)
+    reached: set[str] = set()
+    pending = list(entries)
+    while pending:
+        path = pending.pop()
+        if path in reached:
+            continue
+        reached.add(path)
+        if not path.endswith((".ts", ".tsx", ".mjs")):
+            continue
+        source = (REPO_ROOT / path).read_text(encoding="utf-8")
+        for target in JS_IMPORT.findall(source):
+            base = posixpath.normpath(posixpath.join(posixpath.dirname(path), target))
+            tails = ("", ".ts", ".tsx", ".mjs", "/index.ts", "/index.tsx", "/index.mjs")
+            pending += [base + tail for tail in tails if base + tail in known][:1]
+    return reached
+
+
+def validate_bootstrap_triggers(sources: dict[Path, str], tracked: list[str] | None = None) -> None:
+    """
+    The baseline run starts for its inputs only, for all of them, and only for a new commit.
+
+    The inputs are derived: the programs the workflow runs, and what the spec, the client's entry
+    and the two configurations import. A pattern that names no file is an input that moved away.
+    """
+
+    bootstrap = sources[WORKFLOW_ROOT / "visual-baselines-bootstrap.yml"]
+    files = tracked if tracked is not None else path_filter.tracked_paths(REPO_ROOT)
+    block = re.search(
+        r"^  push:\n(?:    .*\n)*?    paths:\n((?:      - .*\n)+)", bootstrap, re.MULTILINE
+    )
+    if block is None:
+        raise WorkflowContractError("the baseline run must start on its inputs only: push paths")
+    patterns = re.findall(r'^      - "([^"!\n]+)"$', block.group(1), re.MULTILINE)
+    if len(patterns) != block.group(1).count("\n"):
+        raise WorkflowContractError("every path of the baseline run is one quoted pattern")
+    globs = {pattern: path_filter.glob_to_regex(pattern) for pattern in patterns}
+    gone = [name for name, glob in globs.items() if not any(map(glob.fullmatch, files))]
+    if gone:
+        raise WorkflowContractError("the baseline run names no file with: " + ", ".join(gone))
+    jobs = bootstrap.partition("\njobs:")[2]
+    programs = [path for path in re.findall(r"\btools/[\w./-]+", jobs) if path in files]
+    inputs = _import_closure([*BOOTSTRAP_ENTRIES, *programs], files)
+    inputs.update(path for path in files if path.startswith(BOOTSTRAP_READ))
+    missing = sorted(
+        path for path in inputs if not any(glob.fullmatch(path) for glob in globs.values())
+    )
+    if missing:
+        raise WorkflowContractError(
+            "an input of the baseline pictures does not start their run: " + ", ".join(missing[:5])
+        )
+    if BOOTSTRAP_NEW_COMMIT not in _job_body(bootstrap, "gap"):
+        raise WorkflowContractError(
+            "a push without a new commit must not start the baseline run: "
+            + BOOTSTRAP_NEW_COMMIT.strip()
         )
 
 
@@ -3288,6 +3807,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         lock = toolchain_lock(TOOLCHAIN_LOCK)
         validate_toolchains(sources, lock)
         validate_brand_tests_run(sources, lock)
+        validate_schema_check_run(sources)
         validate_rust_toolchain_steps(sources)
         validate_job_runtime_setups(sources, locked_actions)
         validate_cargo(sources)
@@ -3302,13 +3822,16 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_windows_port_range(sources)
         validate_windows_playwright_install(sources)
         validate_full_matrix_switch(sources)
+        validate_smoke_run(sources)
         validate_path_filter(sources)
+        validate_on_request_workflows(sources)
         validate_frontend_gates_once(sources)
         validate_contract_steps(sources)
         validate_preflight_coverage(sources)
         validate_test_caches(sources)
         validate_full_matrix_coverage(sources)
         validate_full_matrix_verdict(sources)
+        validate_test_run_name(sources)
         validate_test_triggers(sources)
         validate_test_concurrency(sources)
         validate_no_attempt_dependent_tests()
@@ -3319,6 +3842,7 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_tests_call_permissions(sources)
         validate_artifact_edges(sources)
         validate_single_entry(sources)
+        validate_only_pull_requests_cancel(sources)
         validate_release_concurrency(sources)
         validate_dry_run_boundary(sources)
         validate_publish_selection(sources)
@@ -3327,11 +3851,15 @@ def validate_repository(repo_root: Path = REPO_ROOT) -> None:
         validate_rerun_rechecks(sources)
         validate_ci_release_scope(sources)
         validate_bootstrap_never_on_main(sources)
+        validate_bootstrap_triggers(sources)
         validate_release_docs(repo_root)
         validate_write_jobs_need_tests_and_gate(sources)
         validate_dry_run_skips_secrets(sources)
         validate_type_check_extras(sources)
         validate_desktop_bridge_tests(sources)
+        validate_tools_tests(sources)
+        validate_window_first(sources)
+        validate_real_prints(sources)
         validate_native_release_targets(sources)
         validate_security_events_scope(sources)
         validate_writing_data(sources)

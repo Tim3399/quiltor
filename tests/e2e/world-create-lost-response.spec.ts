@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { returnToWorldSelection } from "./support/interface";
 import {
   createTestWorld,
@@ -39,6 +39,23 @@ async function askForNewWorld(page: Page, title: string) {
   await page.getByRole("button", { name: "Neue Welt", exact: true }).click();
   await page.getByLabel("Titel der Welt oder des Buches").fill(title);
   await page.getByRole("button", { name: "Welt erstellen", exact: true }).click();
+}
+
+async function exportedProject(page: Page, worldId: string): Promise<Buffer> {
+  return (await page.request.get(`/api/project-transfer/export?world=${worldId}`)).body();
+}
+
+/** Opens the import of a project with this file chosen, up to its confirmation. */
+async function chooseProject(page: Page, archive: Buffer): Promise<Locator> {
+  await page.getByRole("button", { name: "Importieren", exact: true }).click();
+  await page.getByRole("button", { name: "Projekt", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Quiltor-Projekt importieren", exact: true });
+  await dialog.getByLabel("Projektdatei").setInputFiles({
+    name: "Projekt.quiltor",
+    mimeType: "application/octet-stream",
+    buffer: archive,
+  });
+  return dialog;
 }
 
 test.describe("create and import whose answer is lost", () => {
@@ -84,19 +101,11 @@ test.describe("create and import whose answer is lost", () => {
   });
 
   test("asking again for an import gives the world the first request made", async ({ page }) => {
+    // world: worlds are counted by a unique title.
     const source = await createTestWorld(page, `Quelle ${crypto.randomUUID()}`);
-    const archive = Buffer.from(
-      await (await page.request.get(`/api/project-transfer/export?world=${source.id}`)).body(),
-    );
+    const archive = await exportedProject(page, source.id);
     await page.goto("/");
-    await page.getByRole("button", { name: "Importieren", exact: true }).click();
-    await page.getByRole("button", { name: "Projekt", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Quiltor-Projekt importieren", exact: true });
-    await dialog.getByLabel("Projektdatei").setInputFiles({
-      name: "Projekt.quiltor",
-      mimeType: "application/octet-stream",
-      buffer: archive,
-    });
+    const dialog = await chooseProject(page, archive);
     const confirm = dialog.getByRole("button", { name: "Als neues Projekt importieren" });
     await expect(confirm).toBeEnabled();
     await loseNextAnswer(page, "/api/project-transfer/import");
@@ -109,20 +118,12 @@ test.describe("create and import whose answer is lost", () => {
   });
 
   test("importing the same file again later is a second copy", async ({ page }) => {
+    // world: worlds are counted by a unique title.
     const source = await createTestWorld(page, `Quelle ${crypto.randomUUID()}`);
-    const archive = Buffer.from(
-      await (await page.request.get(`/api/project-transfer/export?world=${source.id}`)).body(),
-    );
+    const archive = await exportedProject(page, source.id);
     for (const copies of [2, 3]) {
       await page.goto("/");
-      await page.getByRole("button", { name: "Importieren", exact: true }).click();
-      await page.getByRole("button", { name: "Projekt", exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: "Quiltor-Projekt importieren", exact: true });
-      await dialog.getByLabel("Projektdatei").setInputFiles({
-        name: "Projekt.quiltor",
-        mimeType: "application/octet-stream",
-        buffer: archive,
-      });
+      const dialog = await chooseProject(page, archive);
       await dialog.getByRole("button", { name: "Als neues Projekt importieren" }).click();
       await expect(page.getByLabel("Kapiteltext")).toBeVisible();
       expect(await worldsTitled(page, source.title)).toHaveLength(copies);
@@ -148,19 +149,11 @@ test.describe("create and import whose answer is lost", () => {
   test("a world the author trashed meanwhile does not come back as the answer to a project import", async ({
     page,
   }) => {
+    // world: worlds are counted by a unique title.
     const source = await createTestWorld(page, `Quelle ${crypto.randomUUID()}`);
-    const archive = Buffer.from(
-      await (await page.request.get(`/api/project-transfer/export?world=${source.id}`)).body(),
-    );
+    const archive = await exportedProject(page, source.id);
     await page.goto("/");
-    await page.getByRole("button", { name: "Importieren", exact: true }).click();
-    await page.getByRole("button", { name: "Projekt", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Quiltor-Projekt importieren", exact: true });
-    await dialog.getByLabel("Projektdatei").setInputFiles({
-      name: "Projekt.quiltor",
-      mimeType: "application/octet-stream",
-      buffer: archive,
-    });
+    const dialog = await chooseProject(page, archive);
     const confirm = dialog.getByRole("button", { name: "Als neues Projekt importieren" });
     await expect(confirm).toBeEnabled();
     await loseNextAnswer(page, "/api/project-transfer/import");

@@ -1,0 +1,262 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quiltor.app/contracts/application-api/assistant-job/v1.schema.json",
+  "title": "Quiltor assistant job v1",
+  "description": "The answer of POST /api/assistant/jobs, GET /api/assistant/job and POST /api/assistant/job/cancel. created is there only for the first: false when the Idempotency-Key found the job of an earlier request. A refused request answers in the structured-error shape instead.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ok", "job"],
+  "properties": {
+    "ok": {
+      "const": true
+    },
+    "created": {
+      "type": "boolean"
+    },
+    "job": {
+      "$ref": "#/$defs/job"
+    }
+  },
+  "$defs": {
+    "moment": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?\\+00:00$"
+    },
+    "job": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status",
+        "progressId",
+        "result",
+        "error",
+        "errorType",
+        "httpStatus",
+        "interactionId",
+        "cancelRequested",
+        "engine",
+        "createdAt",
+        "startedAt",
+        "finishedAt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "enum": ["queued", "running", "completed", "failed", "cancelled"]
+        },
+        "progressId": {
+          "description": "The id under which GET /api/assistant/progress reports the job.",
+          "type": ["string", "null"],
+          "maxLength": 64
+        },
+        "result": {
+          "description": "The reply of a completed job, null for every other one.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/reply"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "error": {
+          "description": "English detail for the log, never shown to the author.",
+          "type": "string"
+        },
+        "errorType": {
+          "description": "Why the job failed, as a code the client words; empty for every other job. An unknown code is worded as an unknown error.",
+          "type": "string"
+        },
+        "engineError": {
+          "$ref": "#/$defs/engineError"
+        },
+        "httpStatus": {
+          "description": "The status the failure would have as an answer.",
+          "type": ["integer", "null"],
+          "minimum": 400,
+          "maximum": 599
+        },
+        "resetAt": {
+          "description": "When the usage limit that stopped the job resets, or a busy server engine may be asked again, UTC. Only on such a job.",
+          "type": "string",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+        },
+        "resumePart": {
+          "description": "Only on an ended extraction whose finished parts are kept while something was not read: the part a request with resumeFrom goes on from.",
+          "type": "integer",
+          "minimum": 2
+        },
+        "interactionId": {
+          "type": ["string", "null"]
+        },
+        "cancelRequested": {
+          "type": "boolean"
+        },
+        "engine": {
+          "enum": ["server", "webllm", "cloud"]
+        },
+        "createdAt": {
+          "$ref": "#/$defs/moment"
+        },
+        "startedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/moment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "finishedAt": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/moment"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "engineError": {
+      "description": "Only on a failed job: a failure of the author's own engine, or an extraction's own failure on any engine. Both carry the code in errorType too. detail is the engine's own text for the log.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code"],
+      "properties": {
+        "code": {
+          "enum": [
+            "cancelled",
+            "chapter_too_long",
+            "client_error",
+            "client_unavailable",
+            "context_too_large",
+            "engine_unavailable",
+            "extraction_incomplete",
+            "extraction_part_failed",
+            "provider_error"
+          ]
+        },
+        "detail": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "reply": {
+      "description": "The reply of the assistant. Only what every reply has and what the job's reader relies on is fixed here.",
+      "type": "object",
+      "required": ["ok", "message", "proposals", "sources"],
+      "properties": {
+        "ok": {
+          "const": true
+        },
+        "message": {
+          "type": "string"
+        },
+        "interactionId": {
+          "type": "string"
+        },
+        "proposals": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind"],
+            "properties": {
+              "kind": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        },
+        "extraction": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/extraction"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "extraction": {
+      "description": "What a world extraction covered. complete and missing are there only when something was not read.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chapterIds", "chapterCount", "groupCount"],
+      "properties": {
+        "chapterIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "chapterCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "groupCount": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "complete": {
+          "const": false
+        },
+        "missing": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/missing"
+          }
+        }
+      }
+    },
+    "missing": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["chapterId", "chapterTitle", "scope", "reason"],
+      "properties": {
+        "chapterId": {
+          "type": "string"
+        },
+        "chapterTitle": {
+          "type": "string"
+        },
+        "scope": {
+          "enum": ["chapter", "from", "range", "note"]
+        },
+        "startsWith": {
+          "description": "The first words of the place, for from and range.",
+          "type": "string"
+        },
+        "reason": {
+          "enum": [
+            "timeout",
+            "validation",
+            "engine",
+            "not_picked_up",
+            "too_long",
+            "context_too_large",
+            "stopped",
+            "other"
+          ]
+        }
+      }
+    }
+  }
+}

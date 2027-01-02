@@ -15,6 +15,9 @@ most 1.6 s per creation (dev/D-T-61-6-F2.md).
 Sixty seconds still turn a real hang into a failure instead of a stuck run, and a test that
 answers in time is not a second slower. They stand here in one place so that not every
 suite invents its own patience.
+
+A shorter limit stays where it is part of the test: polling until a server is up, a silent
+connection nobody reads from, or an answer that must come within that time.
 """
 
 REQUEST_TIMEOUT = 60

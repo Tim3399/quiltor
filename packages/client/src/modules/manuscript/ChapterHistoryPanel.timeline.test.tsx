@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type {
-  ChapterTimelineEntry,
-  ChapterTimelinePage,
-  SnapshotChapterRecord,
+import {
+  ApplicationGatewayError,
+  type ChapterTimelineEntry,
+  type ChapterTimelinePage,
+  type SnapshotChapterRecord,
 } from "../../platform";
 import type { VersionDiffProjection } from "../history";
 
@@ -232,6 +233,23 @@ describe("ChapterHistoryPanel timeline", () => {
     expect(screen.queryByText("Keine Version hat dieses Kapitel bisher geändert.")).toBeNull();
     expect(screen.getByText("20 Versionen ohne Änderung an diesem Kapitel")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Ältere Versionen laden" })).toBeInTheDocument();
+  });
+
+  it("offers another try while no place for the timeline is free (T-692)", async () => {
+    history.chapterTimeline
+      .mockRejectedValueOnce(new ApplicationGatewayError("busy", "history.comparison_busy"))
+      .mockResolvedValueOnce(page([created], null));
+    renderPanel();
+    await openTimeline();
+
+    expect(screen.getByText(/^Gerade laufen noch andere Vergleiche/)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(screen.queryByText(/^Gerade laufen noch andere Vergleiche/)).toBeNull();
+    expect(screen.getByRole("button", { name: /Kapitel angelegt/ })).toBeInTheDocument();
   });
 
   it("reports a failed load and tries again", async () => {

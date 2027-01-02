@@ -68,8 +68,9 @@ function storyboardFixture(): StoryboardState {
   };
 }
 
-function fixture(): { manuscript: Manuscript; figures: FigureState } {
+function fixture(): { manuscript: Manuscript; figures: FigureState; untitled: string } {
   return {
+    untitled: "Ohne Titel",
     manuscript: {
       chapters: [
         {
@@ -187,6 +188,19 @@ describe("world reference backlinks", () => {
       detail: "Teil I",
     });
     expect(new Set(backlinks.map((item) => item.id)).size).toBe(backlinks.length);
+  });
+
+  it("calls a chapter without a title by the untitled label, not by its id", () => {
+    const data = fixture();
+    data.manuscript.chapters = data.manuscript.chapters.map((chapter) => ({
+      ...chapter,
+      title: "",
+    }));
+    const labels = backlinksForWorldReference(buildWorldReferenceBacklinks(data), entityTarget)
+      .filter((item) => item.source.target.kind === "chapter")
+      .map((item) => item.source.label);
+
+    expect(new Set(labels)).toEqual(new Set(["Ohne Titel"]));
   });
 
   it("indexes unknown targets by stable ID instead of requiring a live candidate", () => {

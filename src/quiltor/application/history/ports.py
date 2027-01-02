@@ -2,48 +2,76 @@
 
 from __future__ import annotations
 
-from typing import Any, Protocol
+from typing import Protocol
 
-from quiltor.application.history.types import HistoryContext
+from quiltor.application.history.types import (
+    ChapterComparison,
+    ChapterComparisonInputs,
+    ChapterText,
+    ChapterTextInputs,
+    ChapterTimeline,
+    ChapterTimelineInputs,
+    DiffInputs,
+    HistoryContext,
+    HistoryDiff,
+    HistoryEntry,
+)
 
 
 class HistoryReader(Protocol):
-    def history(self, context: HistoryContext, /, limit: int = 40) -> list[dict[str, Any]]: ...
+    def history(self, context: HistoryContext, /, limit: int = 40) -> list[HistoryEntry]: ...
 
-    def diff(
+    def diff_inputs(
         self,
         context: HistoryContext,
         /,
         ref: str,
         text_only: bool = True,
-        word_diff: bool = True,
-    ) -> dict[str, Any]: ...
+    ) -> DiffInputs: ...
 
-    def chapter_version(
+    def render_diff(
+        self,
+        context: HistoryContext,
+        /,
+        inputs: DiffInputs,
+        word_diff: bool = True,
+    ) -> HistoryDiff: ...
+
+    def chapter_text_inputs(
         self,
         context: HistoryContext,
         /,
         ref: str,
         chapter_index: int,
         filename: str,
-    ) -> dict[str, Any]: ...
+    ) -> ChapterTextInputs: ...
 
-    def chapter_comparison(
+    def render_chapter_text(
+        self, context: HistoryContext, /, inputs: ChapterTextInputs
+    ) -> ChapterText: ...
+
+    def chapter_comparison_inputs(
         self,
         context: HistoryContext,
         /,
         ref: str,
-        chapter_id: str,
-    ) -> dict[str, Any]: ...
+    ) -> ChapterComparisonInputs: ...
 
-    def chapter_timeline(
+    def render_chapter_comparison(
+        self, context: HistoryContext, /, inputs: ChapterComparisonInputs, chapter_id: str
+    ) -> ChapterComparison: ...
+
+    def chapter_timeline_inputs(
         self,
         context: HistoryContext,
         /,
-        chapter_id: str,
         limit: int = 20,
         before: str = "",
-    ) -> dict[str, Any]: ...
+    ) -> ChapterTimelineInputs: ...
+
+    def render_chapter_timeline(
+        self, context: HistoryContext, /, inputs: ChapterTimelineInputs, chapter_id: str
+    ) -> ChapterTimeline: ...
 
 
 __all__ = ["HistoryReader"]

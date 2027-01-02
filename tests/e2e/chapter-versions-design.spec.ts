@@ -10,6 +10,7 @@ for (const theme of ["light", "dark"] as const) {
   test(`The chapter versions panel names versions by date and stays readable in ${theme} mode`, async ({
     page,
   }, testInfo) => {
+    // world: the test overwrites the whole manuscript.
     const world = await createTestWorld(page, "Kapitelversionen");
     await saveText(page, world.id, "Der Morgen lag still über dem Hafen.");
     const snapshot = await page.request.post("/api/backup", {

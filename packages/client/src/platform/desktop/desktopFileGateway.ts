@@ -1,21 +1,7 @@
+import { isDesktopWindow } from "../desktopWindow";
 import type { FileGateway, SaveFileResult } from "../PlatformGateway";
-import {
-  fileSaveRequest,
-  type NativeBridgeV1,
-  nextNativeRequestId,
-  parseFileSaveResponse,
-} from "./nativeBridgeV1";
-
-declare global {
-  interface Window {
-    pywebview?: { api?: Partial<NativeBridgeV1> };
-  }
-}
-
-function bridge(): NativeBridgeV1 | null {
-  const candidate = globalThis.window.pywebview?.api;
-  return candidate && typeof candidate.invoke === "function" ? (candidate as NativeBridgeV1) : null;
-}
+import { desktopPort } from "./desktopPort";
+import { fileSaveRequest, nextNativeRequestId, parseFileSaveResponse } from "./nativeBridgeV1";
 
 /** Bytes become base64 because pywebview's JSON bridge is not binary-safe. */
 function base64(blob: Blob): Promise<string> {
@@ -27,11 +13,16 @@ function base64(blob: Blob): Promise<string> {
   });
 }
 
+const UNCONNECTED: FileGateway = {
+  save: async () => ({ status: "failed", code: "native_bridge.not_connected" }),
+};
+
+/** Null in a browser. */
 export function desktopFileGateway(
   createRequestId: () => string = nextNativeRequestId,
 ): FileGateway | null {
-  const nativeBridge = bridge();
-  if (!nativeBridge) return null;
+  const nativeBridge = desktopPort();
+  if (!nativeBridge) return isDesktopWindow() ? UNCONNECTED : null;
   return {
     async save(name, content): Promise<SaveFileResult> {
       try {

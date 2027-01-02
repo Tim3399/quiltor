@@ -23,6 +23,8 @@ from tests.python.narrowing import present
 
 
 class _Handler:
+    render_world = None
+
     def __init__(self):
         self.payload = None
 

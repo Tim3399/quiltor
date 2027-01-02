@@ -119,6 +119,34 @@
       ]
     },
     {
+      "name": "application.damaged-world-sources",
+      "version": 2,
+      "owner": "quiltor/application",
+      "compatibility": {
+        "policy": "major-versioned",
+        "rule": "The answer is strict; a new field or source requires a new version."
+      },
+      "schema": "application-api/damaged-world-sources/v2.schema.json",
+      "reference": "application-api/README.md",
+      "fixtures": [
+        {
+          "path": "fixtures/application-api/damaged-world-sources/with-server.v2.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/damaged-world-sources/history-unreadable.v2.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/damaged-world-sources/signed-out-only.v2.json",
+          "mediaType": "application/json",
+          "role": "example"
+        }
+      ]
+    },
+    {
       "name": "application.capabilities",
       "version": 1,
       "owner": "quiltor/application",
@@ -150,6 +178,72 @@
         },
         {
           "path": "fixtures/application-api/capabilities/hosted-premium.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        }
+      ]
+    },
+    {
+      "name": "application.assistant-job",
+      "version": 1,
+      "owner": "quiltor/application",
+      "compatibility": {
+        "policy": "major-versioned",
+        "rule": "The job and its engineError are strict; a new field, a new engineError code or a changed meaning requires a new version. The reply may gain optional fields within v1."
+      },
+      "schema": "application-api/assistant-job/v1.schema.json",
+      "reference": "application-api/README.md",
+      "fixtures": [
+        {
+          "path": "fixtures/application-api/assistant-job/queued.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/assistant-job/partial.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/assistant-job/failed-engine.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/assistant-job/failed-extraction.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/assistant-job/failed-quota.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/assistant-job/cancelled.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        }
+      ]
+    },
+    {
+      "name": "application.assistant-job-request",
+      "version": 1,
+      "owner": "quiltor/application",
+      "compatibility": {
+        "policy": "major-versioned",
+        "rule": "The body is strict; a new field or a changed meaning requires a new version."
+      },
+      "schema": "application-api/assistant-job-request/v1.schema.json",
+      "reference": "application-api/README.md",
+      "fixtures": [
+        {
+          "path": "fixtures/application-api/assistant-job-request/chat.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/assistant-job-request/extraction.v1.json",
           "mediaType": "application/json",
           "role": "example"
         }
@@ -295,6 +389,11 @@
       "fixtures": [
         {
           "path": "fixtures/application-api/manuscript-import/preview.v2.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/application-api/manuscript-import/preview-tracked-changes.v2.json",
           "mediaType": "application/json",
           "role": "example"
         }
@@ -445,6 +544,16 @@
         },
         {
           "path": "fixtures/native-bridge/session-reopen-success.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/native-bridge/browser-open-request.v1.json",
+          "mediaType": "application/json",
+          "role": "example"
+        },
+        {
+          "path": "fixtures/native-bridge/browser-open-success.v1.json",
           "mediaType": "application/json",
           "role": "example"
         }
@@ -663,6 +772,74 @@
       ]
     },
     {
+      "name": "semantics.entity-edit-budget",
+      "version": 1,
+      "owner": "quiltor/core",
+      "compatibility": {
+        "policy": "frozen",
+        "rule": "Frozen: how many edits away a name may be and still be found, by the length of the typed word, on the server and in the editor. Any change of a budget, or of which length counts, needs a new version."
+      },
+      "schema": "semantics/entity-edit-budget/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "fixtures/story-world/entity-edit-budget.v1.json",
+          "mediaType": "application/json",
+          "role": "golden"
+        }
+      ]
+    },
+    {
+      "name": "semantics.word-count",
+      "version": 1,
+      "owner": "quiltor/core",
+      "compatibility": {
+        "policy": "frozen",
+        "rule": "What counts as one word, on the server and in the editor."
+      },
+      "schema": "semantics/word-count/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "fixtures/word-count.v1.json",
+          "mediaType": "application/json",
+          "role": "golden"
+        }
+      ]
+    },
+    {
+      "name": "semantics.writing-garden",
+      "version": 1,
+      "owner": "quiltor/core",
+      "compatibility": {
+        "policy": "frozen",
+        "rule": "Which days have counted for the writing garden, on the server and in the client."
+      },
+      "schema": "semantics/writing-garden/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "fixtures/writing-garden.v1.json",
+          "mediaType": "application/json",
+          "role": "golden"
+        }
+      ]
+    },
+    {
+      "name": "semantics.writing-style",
+      "version": 1,
+      "owner": "quiltor/core",
+      "compatibility": {
+        "policy": "additive",
+        "rule": "The categories of the style run, the thresholds they take and the groups of the grammar check. Worlds store these names: a new one may be added, none may be renamed or removed."
+      },
+      "schema": "semantics/writing-style/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "fixtures/writing-style.v1.json",
+          "mediaType": "application/json",
+          "role": "golden"
+        }
+      ]
+    },
+    {
       "name": "semantics.world-state-evaluation",
       "version": 1,
       "owner": "quiltor/core",
@@ -676,6 +853,40 @@
           "path": "fixtures/story-world/world-state.v1.json",
           "mediaType": "application/json",
           "role": "golden"
+        }
+      ]
+    },
+    {
+      "name": "quality.design-exceptions",
+      "version": 1,
+      "owner": "quiltor/quality",
+      "compatibility": {
+        "policy": "additive",
+        "rule": "Kinds and decisions may be added; renaming or removing one needs a new version."
+      },
+      "schema": "quality/design-exceptions/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "design-exceptions.json",
+          "mediaType": "application/json",
+          "role": "catalog"
+        }
+      ]
+    },
+    {
+      "name": "quality.platform-branches",
+      "version": 1,
+      "owner": "quiltor/quality",
+      "compatibility": {
+        "policy": "additive",
+        "rule": "Kinds may be added; renaming or removing a kind or a key field needs a new version."
+      },
+      "schema": "quality/platform-branches/v1.schema.json",
+      "fixtures": [
+        {
+          "path": "platform-branches.json",
+          "mediaType": "application/json",
+          "role": "catalog"
         }
       ]
     }

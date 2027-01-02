@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import threading
+from contextlib import AbstractContextManager
 from typing import Any
 
 from quiltor.application.assistant import AssistantAuditUseCases
@@ -19,7 +19,7 @@ class LockedAssistantInteractionLogger:
     def __init__(
         self,
         assistant: AssistantAuditUseCases,
-        lock: threading.Lock,
+        lock: AbstractContextManager[bool],
         lifecycle: WorldLifecycleLocks | None = None,
     ) -> None:
         self._assistant = assistant
@@ -35,10 +35,17 @@ class LockedAssistantInteractionLogger:
         owner_sub: str,
         world_id: str,
         engine: str = "server",
+        provider: str = "",
     ) -> str:
         with self._lifecycle.looking_up(world_id), self._lock:
             return self._assistant.record(
-                owner_sub, world_id, question, response, error=error, engine=engine
+                owner_sub,
+                world_id,
+                question,
+                response,
+                error=error,
+                engine=engine,
+                provider=provider,
             )
 
 

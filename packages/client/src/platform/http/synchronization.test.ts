@@ -169,6 +169,17 @@ describe("synchronization HTTP gateway", () => {
     await expect(gateway.preview()).rejects.toMatchObject({ code: "invalid_response" });
   });
 
+  it("refuses an answer that is no object with the same error as a malformed one", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => response(null)),
+    );
+    const gateway = createSynchronizationHttpGateway(createHttpApplicationState());
+
+    for (const answer of [gateway.status, gateway.preview, gateway.target])
+      await expect(answer()).rejects.toMatchObject({ code: "invalid_response" });
+  });
+
   it("rejects an unsupported synchronization result before accepting it", async () => {
     vi.stubGlobal(
       "fetch",

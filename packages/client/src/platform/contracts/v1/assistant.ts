@@ -11,9 +11,11 @@ import type {
   AssistantSource,
   AssistantUsage,
   AssistantUsageShare,
+  ServerAiConsent,
   ExtractionMissing,
 } from "../../../modules/assistant";
 import type { ApplicationErrorCategory } from "../../../shared";
+import { isRecord } from "../../../shared/isRecord";
 
 export interface AssistantReplyWireV1 {
   ok: boolean;
@@ -63,6 +65,8 @@ export interface AssistantJobWireV1 {
   engine?: string;
   /** When the usage limit that stopped a failed job resets (T-584); null or absent otherwise. */
   resetAt?: string | null;
+  /** Only on an ended extraction with kept parts and something unread (T-346). */
+  resumePart?: number;
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;
@@ -75,6 +79,7 @@ const MISSING_REASONS: readonly string[] = [
   "engine",
   "not_picked_up",
   "too_long",
+  "context_too_large",
   "stopped",
 ];
 
@@ -169,8 +174,8 @@ function isResetTime(value: unknown): value is string {
 }
 
 function decodeShare(value: unknown): AssistantUsageShare | null {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
-  const { percent, resetAt } = value as Record<string, unknown>;
+  if (!isRecord(value)) return null;
+  const { percent, resetAt } = value;
   if (typeof percent !== "number" || !Number.isInteger(percent) || percent < 0 || percent > 100)
     return null;
   return isResetTime(resetAt) ? { percent, resetAt } : null;
@@ -190,9 +195,8 @@ export function isRolesUnknown(value: unknown): boolean {
  * The usage answer, null while it is unknown; throws on anything that is not a v1 answer, so no
  * number is made up.
  */
-export function decodeAssistantUsageV1(value: unknown): AssistantUsage | null {
-  if (value !== null && typeof value === "object" && !Array.isArray(value)) {
-    const wire = value as Record<string, unknown>;
+export function decodeAssistantUsageV1(wire: unknown): AssistantUsage | null {
+  if (isRecord(wire)) {
     if (wire.ok === true && isRolesUnknown(wire)) return null;
     if (wire.ok === true && wire.metered === false) return { metered: false };
     if (wire.ok === true && wire.metered === true) {
@@ -202,4 +206,21 @@ export function decodeAssistantUsageV1(value: unknown): AssistantUsage | null {
     }
   }
   throw new Error("Not an assistant usage v1 answer.");
+}
+
+/** The answer of GET and POST /api/assistant/consent (T-713); throws on anything else. */
+export function decodeServerAiConsentV1(wire: unknown): ServerAiConsent {
+  if (isRecord(wire) && wire.ok === true) {
+    if (wire.required === false) return { required: false };
+    const { required, version, agreed, agreedAt } = wire;
+    if (required === true && typeof version === "number" && typeof agreed === "boolean") {
+      return {
+        required,
+        version,
+        agreed,
+        ...(typeof agreedAt === "string" ? { agreedAt } : {}),
+      };
+    }
+  }
+  throw new Error("Not a server AI consent answer.");
 }

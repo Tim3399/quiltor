@@ -1,14 +1,9 @@
+import { desktopPort } from "./desktopPort";
 import {
-  type NativeBridgeV1,
   nextNativeRequestId,
   parseSessionReopenResponse,
   sessionReopenRequest,
 } from "./nativeBridgeV1";
-
-function bridge(): NativeBridgeV1 | null {
-  const candidate = globalThis.window.pywebview?.api;
-  return candidate && typeof candidate.invoke === "function" ? (candidate as NativeBridgeV1) : null;
-}
 
 /**
  * The desktop window's way back in after its session ended (T-460).
@@ -22,7 +17,7 @@ function bridge(): NativeBridgeV1 | null {
 export function desktopSessionGateway(
   createRequestId: () => string = nextNativeRequestId,
 ): { openCode(): Promise<string | null> } | null {
-  const nativeBridge = bridge();
+  const nativeBridge = desktopPort();
   if (!nativeBridge) return null;
   return {
     async openCode() {

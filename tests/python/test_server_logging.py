@@ -43,6 +43,7 @@ from quiltor.infrastructure.observability import StdlibStructuredLogger
 from quiltor.infrastructure.observability import schema as log_schema
 from quiltor.infrastructure.platform.ports import AppDirectories
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "src" / "quiltor"
@@ -130,13 +131,10 @@ class _LiveServer(unittest.TestCase):
 
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        thread.start()
+        stop_server = serve(self.httpd)
 
         def stop():
-            self.httpd.shutdown()
-            self.httpd.server_close()
-            thread.join(timeout=5)
+            stop_server()
             self.application.close()
             self.temp.cleanup()
 

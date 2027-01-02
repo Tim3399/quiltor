@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
+import { I18nProvider, uiLocaleStorageKey } from "../../i18n";
 import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { ProjectExportDialog } from "./ProjectExportDialog";
 import { ProjectImportDialog } from "./ProjectImportDialog";
@@ -284,6 +284,29 @@ describe("project export", () => {
     expect(screen.getByRole("dialog", { name: "Quiltor-Projekt exportieren" })).toBeInTheDocument();
   });
 
+  it("names the file in the interface language (T-299)", async () => {
+    localStorage.setItem(uiLocaleStorageKey, "en");
+    try {
+      vi.spyOn(quiltorClient.application.projectTransfer, "exportProject").mockResolvedValue(
+        new Blob(["archive"]),
+      );
+      const save = vi
+        .spyOn(quiltorClient.platform.files, "save")
+        .mockResolvedValue({ status: "saved" });
+      render(
+        <I18nProvider>
+          <ProjectExportDialog worldId="world-1" flush={vi.fn()} onClose={vi.fn()} />
+        </I18nProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Save project file" }));
+      await waitFor(() =>
+        expect(save).toHaveBeenCalledWith("Quiltor-Project.quiltor", expect.any(Blob)),
+      );
+    } finally {
+      localStorage.removeItem(uiLocaleStorageKey);
+    }
+  });
+
   it("keeps export available after a native save failure", async () => {
     vi.spyOn(quiltorClient.application.projectTransfer, "exportProject").mockResolvedValue(
       new Blob(["archive"], { type: "application/zip" }),
@@ -300,5 +323,43 @@ describe("project export", () => {
     fireEvent.click(screen.getByRole("button", { name: "Projektdatei speichern" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Datenträger voll");
     expect(screen.getByRole("button", { name: "Projektdatei speichern" })).toBeEnabled();
+  });
+
+  it("names a desktop save failure by its code", async () => {
+    vi.spyOn(quiltorClient.application.projectTransfer, "exportProject").mockResolvedValue(
+      new Blob(["archive"], { type: "application/zip" }),
+    );
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({
+      status: "failed",
+      code: "file.write_failed",
+    });
+    render(
+      <I18nProvider>
+        <ProjectExportDialog worldId="world-1" flush={vi.fn()} onClose={vi.fn()} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Projektdatei speichern" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Die Datei konnte nicht geschrieben werden.",
+    );
+  });
+
+  it("keeps its own sentence for a code it has no words for", async () => {
+    vi.spyOn(quiltorClient.application.projectTransfer, "exportProject").mockResolvedValue(
+      new Blob(["archive"], { type: "application/zip" }),
+    );
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({
+      status: "failed",
+      code: "file.decode_failed",
+    });
+    render(
+      <I18nProvider>
+        <ProjectExportDialog worldId="world-1" flush={vi.fn()} onClose={vi.fn()} />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Projektdatei speichern" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Die Projektdatei konnte nicht gespeichert werden.",
+    );
   });
 });

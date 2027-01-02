@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
+import { openTimelineStrip } from "./support/timeline-strip";
 import { seedExampleWorld } from "./support/example-world";
 import { expect, test } from "./support/world-fixture";
 
@@ -106,18 +107,27 @@ for (const viewport of [
     page,
   }) => {
     await page.setViewportSize(viewport);
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
-    await expect(strip).toBeVisible();
+    const { strip, world } = await openTimelineStrip(page);
     const node = page.locator(".story-node").first();
     await expect(node).toBeVisible();
     const position = async () => {
       const box = await node.boundingBox();
       return box ? { x: box.x, y: box.y } : null;
     };
+    // The strip's new height is in the layout from the commit on, but the canvas's offset follows
+    // from a ResizeObserver, which the browser delivers in its next frame, before it paints. A
+    // read between the two sees the node displaced by the strip's whole change (104px for the
+    // detail row), which no one ever sees. Two frames leave that window behind (T-647, D-647-3);
+    // the spec after this one measures the offset inside it.
+    const settled = () =>
+      page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
     const near = async (expected: { x: number; y: number } | null, step: string) => {
+      await settled();
       const now = await position();
       expect(now, step).not.toBeNull();
       expect(Math.abs((now?.x ?? 0) - (expected?.x ?? 0)), step).toBeLessThanOrEqual(1);
@@ -145,14 +155,65 @@ for (const viewport of [
   });
 }
 
+/**
+ * T-647: the correction lands before the browser paints. A ResizeObserver created after the
+ * product's own is notified after it, in the same frame and before the paint, so the node
+ * has to be back in place when it runs. Without the correction the node is off there by the
+ * strip's whole change, 104px for the detail row.
+ */
+for (const step of ["choosing a moment", "going back to the overview"]) {
+  test(`A node is back in place before the paint after ${step}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const { strip, world } = await openTimelineStrip(page);
+    const node = page.locator(".story-node").first();
+    await expect(node).toBeVisible();
+    const momentButton = strip.getByRole("button", { name: world.text("moment.t1.title") });
+    if (step === "going back to the overview") {
+      await momentButton.click();
+      await expect(strip.getByRole("button", { name: "Gesamtsicht", exact: true })).toBeVisible();
+    }
+    // Let the board settle: the first fit and the strip's own showing are over.
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) =>
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+        ),
+    );
+    const result = await page.evaluate(async (backToOverview) => {
+      const stripElement = document.querySelector(".timeline-strip") as HTMLElement;
+      const nodeElement = document.querySelector(".story-node") as HTMLElement;
+      const buttons = Array.from(stripElement.querySelectorAll("button"));
+      const button = backToOverview
+        ? buttons.find((b) => b.textContent?.trim() === "Gesamtsicht")
+        : stripElement.querySelector(".timeline-moment-button");
+      const before = { y: nodeElement.getBoundingClientRect().y, h: stripElement.offsetHeight };
+      return await new Promise<{
+        before: typeof before;
+        inside: { y: number; h: number };
+      }>((resolve) => {
+        const observer = new ResizeObserver(() => {
+          observer.disconnect();
+          resolve({
+            before,
+            inside: { y: nodeElement.getBoundingClientRect().y, h: stripElement.offsetHeight },
+          });
+        });
+        observer.observe(stripElement);
+        (button as HTMLElement).click();
+      });
+    }, step === "going back to the overview");
+    const where = JSON.stringify(result);
+    // Only meaningful if the strip did change height: then the node is in place anyway.
+    expect(result.inside.h, where).not.toBe(result.before.h);
+    expect(Math.abs(result.inside.y - result.before.y), where).toBeLessThanOrEqual(1);
+  });
+}
+
 test("At hand width the strip sits directly on the map and leaves it at least 30%", async ({
   page,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  const world = await seedExampleWorld(page, { open: false });
-  await page.goto(`/?world=${world.id}`);
-  await page.getByRole("button", { name: "Figuren", exact: true }).click();
-  const strip = page.locator(".timeline-strip");
+  const { strip, world } = await openTimelineStrip(page);
   await strip.getByRole("button", { name: world.text("moment.t1.title") }).click();
   const [stage, stripBox, map] = await Promise.all([
     page.locator(".figure-stage").boundingBox(),
@@ -188,11 +249,7 @@ for (const viewport of [
     test("the new-moment row and a chosen moment's details are wholly in view", async ({
       page,
     }) => {
-      const world = await seedExampleWorld(page, { open: false });
-      await page.goto(`/?world=${world.id}`);
-      await page.getByRole("button", { name: "Figuren", exact: true }).click();
-      const strip = page.locator(".timeline-strip");
-      await expect(strip).toBeVisible();
+      const { strip, world } = await openTimelineStrip(page);
 
       const shown = (selector: string) =>
         strip.evaluate((s, sel) => {
@@ -352,10 +409,7 @@ test.describe("On a phone with a chosen moment", () => {
   test("a chosen moment that hides the focused new-moment field hands the focus on", async ({
     page,
   }) => {
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
+    const { strip, world } = await openTimelineStrip(page);
     const field = strip.getByRole("textbox", { name: "Neuer Zeitpunkt" });
     await field.focus();
     await expect(field).toBeFocused();
@@ -376,10 +430,7 @@ test.describe("At 200% zoom of a phone", () => {
   test.use({ viewport: { width: 195, height: 422 }, hasTouch: true, isMobile: true });
 
   test("every part of a chosen moment stays reachable by scrolling the strip", async ({ page }) => {
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
+    const { strip, world } = await openTimelineStrip(page);
     await strip.getByRole("button", { name: world.text("moment.t3.title") }).tap();
     await expect(strip).toHaveClass(/has-moment/);
     // The fields stack instead of leaving the name a sliver beside the date.
@@ -425,10 +476,7 @@ test.describe("Turning a phone while the new-moment field has the focus", () => 
   test.use({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: false });
 
   test("the focus goes to the chosen moment, not to the page", async ({ page }) => {
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
+    const { strip, world } = await openTimelineStrip(page);
     const field = strip.getByRole("textbox", { name: "Neuer Zeitpunkt" });
     await field.focus();
     // Chosen in the DOM, not tapped: a tap would move the focus off the field by itself.
@@ -486,11 +534,7 @@ for (const [width, height, touch, details, name] of WIDE_SCREENS) {
     test("a chosen moment's details are as much in view as before T-409", async ({
       page,
     }, testInfo) => {
-      const world = await seedExampleWorld(page, { open: false });
-      await page.goto(`/?world=${world.id}`);
-      await page.getByRole("button", { name: "Figuren", exact: true }).click();
-      const strip = page.locator(".timeline-strip");
-      await expect(strip).toBeVisible();
+      const { strip, world } = await openTimelineStrip(page);
       const moment = strip.getByRole("button", { name: world.text("moment.t1.title") });
       if (touch) await moment.tap();
       else await moment.click();
@@ -597,10 +641,7 @@ test.describe("Turning a phone after the focus has left the new-moment field", (
   test.use({ viewport: { width: 800, height: 600 }, hasTouch: true, isMobile: false });
 
   test("the focus does not jump to the chosen moment", async ({ page }) => {
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
+    const { strip, world } = await openTimelineStrip(page);
     const field = strip.getByRole("textbox", { name: "Neuer Zeitpunkt" });
     await field.focus();
     await strip
@@ -625,10 +666,7 @@ test.describe("Resizing a phone without turning it, with a moment chosen", () =>
   test.use({ viewport: { width: 360, height: 600 }, hasTouch: true, isMobile: false });
 
   test("leaves the strip's scroll position alone", async ({ page }) => {
-    const world = await seedExampleWorld(page, { open: false });
-    await page.goto(`/?world=${world.id}`);
-    await page.getByRole("button", { name: "Figuren", exact: true }).click();
-    const strip = page.locator(".timeline-strip");
+    const { strip, world } = await openTimelineStrip(page);
     await strip.getByRole("button", { name: world.text("moment.t3.title") }).tap();
     await expect(strip).toHaveClass(/has-moment/);
     await page.waitForTimeout(500);

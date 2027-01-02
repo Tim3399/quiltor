@@ -8,18 +8,17 @@ import {
   Disclosure,
   EmptyState,
   IRREVERSIBLE_HOLD_MS,
-  Sheet,
   SheetBody,
-  SheetHeader,
 } from "../../design";
 import { useI18n } from "../../i18n";
 import {
   applicationErrorMessage,
   type OutcomeTracking,
   quiltorClient,
-  RestoreKeys,
+  type RestoreKeys,
 } from "../../platform";
 import { useFlushedEffect } from "../../shared/hooks/useFlushedEffect";
+import { useReloadOnLoad } from "../../shared/hooks/useReloadOnLoad";
 import { isChapterInBook } from "../manuscript";
 import type { BackupPreviewDocuments, BackupStorageLocation } from "./model";
 import "./BackupDialog.css";
@@ -37,30 +36,23 @@ function excerpt(body: string): string {
 }
 
 export function BackupDialog({
-  onClose,
   flush,
   onDocumentsReplaced,
-  embedded = false,
   onBusyChange,
-  restoreKeys: hostKeys,
+  restoreKeys,
   outcome,
 }: {
-  onClose: () => void;
   flush: () => Promise<void>;
-  /** Body only, without the sheet and its header: the versions dialog hosts it as a tab. */
-  embedded?: boolean;
   /** Reports a running or just finished restore, so the host can keep the tab from changing. */
   onBusyChange?: (busy: boolean) => void;
   /** The server now holds other documents than the open workspace; nothing may save over them. */
   onDocumentsReplaced: () => void;
-  /** Kept by the versions dialog when it hosts this one, so a change of tab keeps them. */
-  restoreKeys?: RestoreKeys;
+  /** Kept by the versions dialog, so a change of tab keeps them. */
+  restoreKeys: RestoreKeys;
   /** What is known after a restore or sync without a confirmation (T-447). */
   outcome?: OutcomeTracking;
 }) {
-  const [ownKeys] = useState(() => new RestoreKeys());
-  const restoreKeys = hostKeys ?? ownKeys;
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [items, setItems] = useState<BackupItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [storage, setStorage] = useState<BackupStorageLocation | null>(null);
@@ -97,14 +89,7 @@ export function BackupDialog({
   });
 
   // Another state was loaded into the page: the backup made before it is the way back.
-  const loads = outcome?.loads ?? 0;
-  const loadsRead = useRef(loads);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a load reads the list again.
-  useEffect(() => {
-    if (loads === loadsRead.current) return;
-    loadsRead.current = loads;
-    void loadList().catch(() => undefined);
-  }, [loads]);
+  useReloadOnLoad(outcome?.loads ?? 0, () => void loadList().catch(() => undefined));
 
   const selectBackup = async (name: string) => {
     if (restoring || restoreWarning) return;
@@ -172,8 +157,8 @@ export function BackupDialog({
     try {
       await quiltorClient.platform.clipboard.writeText(path);
       setCopiedPath(path);
-    } catch (reason) {
-      setError(applicationErrorMessage(reason));
+    } catch {
+      setError(t("copyFailed"));
     }
   };
 
@@ -183,16 +168,28 @@ export function BackupDialog({
   const setAsideCount =
     manuscript?.chapters.filter((chapter) => !isChapterInBook(chapter)).length ?? 0;
 
-  const content = (
-    <div className={embedded ? undefined : "utility-sheet"}>
-      {!embedded && (
-        <SheetHeader
-          title={t("backups")}
-          closeLabel={t("closeDialog")}
-          onClose={restoring || restoreWarning ? () => undefined : onClose}
-        />
-      )}
-      <SheetBody className="utility-sheet-content">
+  // Inside the tab the dialog would sit in the sheet, which a modal on top makes inert.
+  const confirm = restoreTarget && (
+    <ConfirmDialog
+      title={t("restoreBackup")}
+      description={t("restoreConfirmDescription")}
+      closeLabel={t("closeDialog")}
+      cancelLabel={t("cancel")}
+      confirmLabel={t("restoreBackup")}
+      confirmation="hold"
+      holdDurationMs={IRREVERSIBLE_HOLD_MS}
+      holdLabels={{
+        accessible: t("holdAriaLabel", { label: t("restoreBackup") }),
+        idle: t("holdToConfirm", { label: t("restoreBackup") }),
+        active: t("keepHolding"),
+      }}
+      onConfirm={() => void restore()}
+      onClose={() => setRestoreTarget(null)}
+    />
+  );
+  return (
+    <>
+      <SheetBody>
         {storage?.intervalSeconds !== undefined && storage.keep !== undefined && (
           <p className="muted">
             {t("backupAutoSentence", {
@@ -215,35 +212,41 @@ export function BackupDialog({
           <Disclosure className="backup-storage" summary={t("backupStorageTitle")}>
             <p>{t("backupStorageScope")}</p>
             <dl>
-              <div>
-                <dt>{t("backupDatabasePath")}</dt>
-                <dd>
-                  <code>{storage.databasePath}</code>
-                </dd>
-              </div>
-              <div>
-                <dt>{t("backupDirectory")}</dt>
-                <dd>
-                  <code>{storage.backupDirectory}</code>
-                </dd>
-              </div>
+              {[
+                [t("backupDatabasePath"), storage.databasePath],
+                [t("backupDirectory"), storage.backupDirectory],
+              ].map(
+                ([name, path]) =>
+                  path && (
+                    <div key={name}>
+                      <dt>{name}</dt>
+                      <dd>
+                        <code>{path}</code>
+                      </dd>
+                    </div>
+                  ),
+              )}
               <div>
                 <dt>{t("backupLastSuccessful")}</dt>
                 <dd>
                   {storage.lastSuccessfulBackup
-                    ? new Date(storage.lastSuccessfulBackup).toLocaleString()
+                    ? new Date(storage.lastSuccessfulBackup).toLocaleString(locale)
                     : t("backupNever")}
                 </dd>
               </div>
             </dl>
-            <Button
-              appearance="secondary"
-              size="compact"
-              icon={<Copy />}
-              onClick={() => void copyPath(storage.backupDirectory)}
-            >
-              {copiedPath === storage.backupDirectory ? t("backupPathCopied") : t("backupCopyPath")}
-            </Button>
+            {storage.backupDirectory && (
+              <Button
+                appearance="secondary"
+                size="compact"
+                icon={<Copy />}
+                onClick={() => void copyPath(storage.backupDirectory)}
+              >
+                {copiedPath === storage.backupDirectory
+                  ? t("backupPathCopied")
+                  : t("backupCopyPath")}
+              </Button>
+            )}
           </Disclosure>
         )}
         <div className="utility-split backup-browser">
@@ -259,7 +262,7 @@ export function BackupDialog({
                 onClick={() => void selectBackup(item.name)}
               >
                 <span className="backup-list-item-copy">
-                  <strong>{new Date(item.created).toLocaleString()}</strong>
+                  <strong>{new Date(item.created).toLocaleString(locale)}</strong>
                   <small>{(item.size / 1024).toFixed(0)} KB</small>
                 </span>
               </Button>
@@ -281,7 +284,7 @@ export function BackupDialog({
             {selectedItem && readyPreview && manuscript && (
               <>
                 <Archive />
-                <h3>{new Date(selectedItem.created).toLocaleString()}</h3>
+                <h3>{new Date(selectedItem.created).toLocaleString(locale)}</h3>
                 <p>
                   {t("backupPreviewDescription", {
                     size: `${(selectedItem.size / 1024).toFixed(0)} KB`,
@@ -332,42 +335,7 @@ export function BackupDialog({
           </section>
         </div>
       </SheetBody>
-    </div>
-  );
-  // Inside the tab the dialog would sit in the sheet, which a modal on top makes inert.
-  const confirm = restoreTarget && (
-    <ConfirmDialog
-      title={t("restoreBackup")}
-      description={t("restoreConfirmDescription")}
-      closeLabel={t("closeDialog")}
-      cancelLabel={t("cancel")}
-      confirmLabel={t("restoreBackup")}
-      confirmation="hold"
-      holdDurationMs={IRREVERSIBLE_HOLD_MS}
-      holdLabels={{
-        accessible: t("holdAriaLabel", { label: t("restoreBackup") }),
-        idle: t("holdToConfirm", { label: t("restoreBackup") }),
-        active: t("keepHolding"),
-      }}
-      onConfirm={() => void restore()}
-      onClose={() => setRestoreTarget(null)}
-    />
-  );
-  return (
-    <>
-      {embedded ? (
-        content
-      ) : (
-        <Sheet
-          open
-          label={t("backups")}
-          onClose={restoring || restoreWarning ? () => undefined : onClose}
-          wide
-        >
-          {content}
-        </Sheet>
-      )}
-      {embedded && confirm ? createPortal(confirm, document.body) : confirm}
+      {confirm && createPortal(confirm, document.body)}
     </>
   );
 }

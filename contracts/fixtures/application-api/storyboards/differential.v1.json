@@ -317,6 +317,27 @@
       "expect": "reject"
     },
     {
+      "id": "note-reference-id-edge-byte-order-mark",
+      "operation": "set",
+      "path": "/payload/nodes/3/noteReferences/0/id",
+      "value": "\ufeffgroup-note-ref-opening",
+      "expect": "reject"
+    },
+    {
+      "id": "note-reference-id-edge-next-line",
+      "operation": "set",
+      "path": "/payload/nodes/3/noteReferences/0/id",
+      "value": "group-note-ref-opening\u0085",
+      "expect": "accept"
+    },
+    {
+      "id": "note-reference-id-edge-unit-separator",
+      "operation": "set",
+      "path": "/payload/nodes/3/noteReferences/0/id",
+      "value": "\u001fgroup-note-ref-opening",
+      "expect": "accept"
+    },
+    {
       "id": "external-target-id-over-500",
       "operation": "set",
       "path": "/payload/nodes/1/target/id",

@@ -1,8 +1,8 @@
 """Version probe, "who am I", and the OIDC login flow.
 
 `/api/version` and `/api/whoami` exist everywhere: there is always a session, so
-there is always an answer to who is asking, and the frontend uses `multiUser` in
-that answer to decide whether accounts are a thing here at all.
+there is always an answer to who is asking. Whether accounts are a thing here at
+all is one of the facts of `/api/capabilities`, their only source (T-188).
 
 `/login`, `/auth/callback` and `/logout` are `auth_only` -- they are the steps of
 choosing an account and putting it down again, which a single-user instance has
@@ -34,21 +34,13 @@ def auth_callback(handler, request: Request, app) -> None:
 
 @get("/api/whoami")
 def whoami(handler, request: Request, app) -> None:
-    """Who is asking, and whether that was ever a choice.
-
-    Reaching this route means the dispatch already resolved a session, so there
-    is no unauthenticated caller to answer -- `multiUser` is what the frontend
-    needs, to know whether to offer signing out at all.
-    """
+    """Who is asking. The dispatch already resolved a session, so somebody always is."""
     handler.send_json(
         {
             "ok": True,
             "sub": request.session.sub,
             "email": request.session.email,
             "name": request.session.name,
-            "multiUser": app.identity.multi_user,
-            # Whether the client offers device sync at all (D-61, T-87).
-            "syncAvailable": app.syncable,
         }
     )
 

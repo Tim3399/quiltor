@@ -6,16 +6,16 @@
 // worlds with the texts replaced by their keys and requires them to be identical.
 //
 // This is the world the README photographs and Quiltor ships. Content that is not meant to be
-// seen belongs in another part. The graph keeps four columns (x 80, 460, 840, 1220) and four
+// seen belongs in another part. The graph keeps four columns (x 80, 460, 920, 1300) and four
 // rows (y 80, 310, 540, 770): a fifth row would make "fit" zoom below the detail tier.
 
 /** One element of the world: where it sits in the graph and what kind it is. */
 const ELEMENTS = [
   { id: "oda", type: "person", x: 80, y: 80, accent: "ink" },
   { id: "rat", type: "organisation", x: 460, y: 80, accent: "ink" },
-  { id: "gilde", type: "organisation", x: 840, y: 80, accent: "ink" },
-  { id: "atlas", type: "objekt", x: 1220, y: 80, accent: "gold", important: true },
-  { id: "blatt", type: "objekt", x: 1220, y: 310, accent: "rose" },
+  { id: "gilde", type: "organisation", x: 920, y: 80, accent: "ink" },
+  { id: "atlas", type: "objekt", x: 1300, y: 80, accent: "gold", important: true },
+  { id: "blatt", type: "objekt", x: 1300, y: 310, accent: "rose" },
   {
     id: "nordhafen",
     type: "ort",
@@ -25,8 +25,8 @@ const ELEMENTS = [
     place: { mapX: 300, mapY: 300 },
   },
   { id: "iven", type: "person", x: 460, y: 310, accent: "rose" },
-  { id: "mara", type: "person", x: 840, y: 310, accent: "gold", important: true },
-  { id: "lumen", type: "tier", x: 1220, y: 540, accent: "moss" },
+  { id: "mara", type: "person", x: 920, y: 310, accent: "gold", important: true },
+  { id: "lumen", type: "tier", x: 1300, y: 540, accent: "moss" },
   {
     id: "leuchtturm",
     type: "ort",
@@ -51,11 +51,11 @@ const ELEMENTS = [
     accent: "moss",
     place: { parentPlaceId: "nordhafen", mapU: 0.42, mapV: 0.5, placeDisplay: "card" },
   },
-  { id: "tilo", type: "person", x: 840, y: 540, accent: "moss", died: "t7" },
+  { id: "tilo", type: "person", x: 920, y: 540, accent: "moss", died: "t7" },
   {
     id: "faehrsteg",
     type: "ort",
-    x: 840,
+    x: 920,
     y: 770,
     accent: "ink",
     place: { parentPlaceId: "nordhafen", mapU: 0.59, mapV: 0.62, placeDisplay: "pin" },
@@ -375,8 +375,10 @@ function describeStoryboards(api) {
 
   const arrivalText = t("card.arrival.text");
   const nodes = [
-    group("group-act-one", main, "group1", { x: 30, y: 30, width: 760, height: 620 }),
-    group("group-act-two", main, "group2", { x: 830, y: 30, width: 650, height: 620 }),
+    // Mara's card shows her whole note, which is long: it stands wide, and the archive below it
+    // (T-373). The frames take the height the cards now need.
+    group("group-act-one", main, "group1", { x: 30, y: 30, width: 860, height: 1100 }),
+    group("group-act-two", main, "group2", { x: 930, y: 30, width: 650, height: 1100 }),
     note(
       "note-arrival",
       main,
@@ -402,24 +404,24 @@ function describeStoryboards(api) {
     reference("reference-mara", main, { kind: "entity", id: "mara" }, "el.mara.name", {
       x: 460,
       y: 190,
-      width: 260,
+      width: 380,
       height: 190,
     }),
     note("note-rumour", main, "rumour", { x: 70, y: 430, width: 330, height: 180 }),
     reference("reference-archive", main, { kind: "place", id: "archive" }, "el.archive.name", {
       x: 460,
-      y: 430,
+      y: 880,
       width: 260,
       height: 180,
     }),
-    note("note-turn", main, "turn", { x: 870, y: 190, width: 330, height: 190 }),
+    note("note-turn", main, "turn", { x: 970, y: 190, width: 330, height: 190 }),
     reference("reference-chapter", main, { kind: "chapter", id: "c-storm" }, "ch.c5.title", {
-      x: 870,
+      x: 970,
       y: 430,
       width: 240,
       height: 180,
     }),
-    link("board-crossing", main, second, "crossing", { x: 1190, y: 430, width: 250, height: 180 }),
+    link("board-crossing", main, second, "crossing", { x: 1290, y: 430, width: 250, height: 180 }),
     note("note-sea", second, "sea", { x: 60, y: 60, width: 340, height: 200 }),
     reference("reference-atlas", second, { kind: "entity", id: "atlas" }, "el.atlas.name", {
       x: 480,

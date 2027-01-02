@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from quiltor.modules.assistant.budget import ROUND_MINIMUM, output_headroom
@@ -45,10 +45,41 @@ class ToolLoopResult:
     tool_calls: int
     result_tokens: int
     failure: str | None = None
+    # Knowledge ids of what the read tools returned to the model: it may cite these too.
+    read_ids: tuple[str, ...] = ()
 
 
 def _prompt_tokens(messages: Sequence[dict[str, Any]], count_tokens: CountTokens) -> int:
     return count_tokens("".join(str(item.get("content") or "") for item in messages))
+
+
+def _row_ids(rows: Any) -> list[str]:
+    rows = rows if isinstance(rows, list) else []
+    return [str(row["id"]) for row in rows if isinstance(row, Mapping) and row.get("id")]
+
+
+def _read_ids(envelope: Mapping[str, Any]) -> list[str]:
+    """What one result showed, by its knowledge id (``build_knowledge``). Only the manuscript
+    search returns those ids itself; the other tools return the bare ids of the world."""
+    result = envelope.get("result")
+    if envelope.get("ok") is not True or not isinstance(result, Mapping):
+        return []
+    name = envelope.get("name")
+    if name == "search_manuscript":
+        return _row_ids(result.get("matches"))
+    if name == "get_entity":
+        return [f"element:{item}" for item in _row_ids([result.get("entity")])]
+    if name == "get_relationships":
+        return [f"relationship:{item}" for item in _row_ids(result.get("relationships"))]
+    if name == "find_timeline_events":
+        return [f"timeline:{item}" for item in _row_ids(result.get("events"))]
+    if name == "get_world_state":
+        return [
+            f"timeline:{result.get('momentId')}",
+            *(f"element:{item}" for item in result.get("entities") or ()),
+            *(f"relationship:{item}" for item in result.get("relationships") or ()),
+        ]
+    return []
 
 
 # A read tool's own, well-formed answer that the lookup failed (read_tools._error). It goes back
@@ -85,47 +116,103 @@ def _returnable_error(envelope: Mapping[str, Any]) -> bool:
     )
 
 
-def _failure(
-    reason: str,
-    messages: list[dict[str, Any]],
-    trace: list[dict[str, Any]],
-    prompt_tokens: int,
-    tool_rounds: int,
-    tool_calls: int,
-    result_tokens: int,
-) -> ToolLoopResult:
-    return ToolLoopResult(
-        None,
-        messages,
-        [
-            *trace,
-            {
-                "step": "tool_loop",
-                "complete": False,
-                "reason": reason,
-                "toolRounds": tool_rounds,
-                "toolCalls": tool_calls,
-                "resultTokens": result_tokens,
-            },
-        ],
-        prompt_tokens,
-        tool_rounds,
-        tool_calls,
-        result_tokens,
-        reason,
-    )
+@dataclass
+class _Loop:
+    """One read step: what was said so far, and what of the budget it has used."""
+
+    payload: dict[str, Any]
+    invoke: Invoke
+    count_tokens: CountTokens
+    messages: list[dict[str, Any]]
+    trace: list[dict[str, Any]] = field(default_factory=list)
+    prompt_tokens: int = 0
+    tool_rounds: int = 0
+    tool_calls: int = 0
+    result_tokens: int = 0
+    read_ids: dict[str, None] = field(default_factory=dict)
+
+    @property
+    def answer_reserve(self) -> int:
+        """What the answer needs after the last round: the caller's output budget (T-307)."""
+        return int(self.payload.get("max_tokens") or RUNTIME_CONFIG.base_output_tokens)
+
+    def headroom_with(self, *more: dict[str, Any]) -> int:
+        return output_headroom(_prompt_tokens([*self.messages, *more], self.count_tokens))
+
+    def measure(self) -> bool:
+        """Count the prompt as it stands; False when it leaves no room for any answer."""
+        self.prompt_tokens = _prompt_tokens(self.messages, self.count_tokens)
+        return output_headroom(self.prompt_tokens) >= RUNTIME_CONFIG.minimum_output_tokens
+
+    def ask(self, response_format: dict[str, Any]) -> Any:
+        payload = {
+            **self.payload,
+            "max_tokens": min(self.answer_reserve, output_headroom(self.prompt_tokens)),
+            "messages": self.messages,
+            "response_format": response_format,
+        }
+        return self.invoke(payload, self.prompt_tokens)
+
+    def _step(self, **outcome: Any) -> dict[str, Any]:
+        return {
+            "step": "tool_loop",
+            **outcome,
+            "toolRounds": self.tool_rounds,
+            "toolCalls": self.tool_calls,
+            "resultTokens": self.result_tokens,
+        }
+
+    def _result(
+        self, final: dict[str, Any] | None, last: dict[str, Any], failure: str | None = None
+    ) -> ToolLoopResult:
+        return ToolLoopResult(
+            final,
+            self.messages,
+            [*self.trace, last],
+            self.prompt_tokens,
+            self.tool_rounds,
+            self.tool_calls,
+            self.result_tokens,
+            failure,
+            tuple(self.read_ids),
+        )
+
+    def answered(self, final: dict[str, Any], **how: Any) -> ToolLoopResult:
+        return self._result(final, self._step(complete=True, **how))
+
+    def failed(self, reason: str) -> ToolLoopResult:
+        return self._result(None, self._step(complete=False, reason=reason), reason)
 
 
-def _too_large(envelope: Mapping[str, Any]) -> dict[str, Any]:
-    """The read tools' own failure form (read_tools._error) for a result over budget."""
+class _RoundFailed(Exception):
+    """A read round whose results are not used; the loop ends with its reason."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def _error_envelope(envelope: Mapping[str, Any], code: Any, message: Any) -> dict[str, Any]:
+    """The read tools' own failure form (read_tools._error), and nothing beside it."""
     return {
         "name": envelope.get("name"),
         "ok": False,
         "readOnly": True,
         "sideEffectFree": True,
         "worldRevision": envelope.get("worldRevision"),
-        "error": {"code": "result_too_large", "message": RESULT_TOO_LARGE_MESSAGE},
+        "error": {"code": code, "message": message},
     }
+
+
+def _too_large(envelope: Mapping[str, Any]) -> dict[str, Any]:
+    return _error_envelope(envelope, "result_too_large", RESULT_TOO_LARGE_MESSAGE)
+
+
+def _for_model(envelope: Mapping[str, Any]) -> dict[str, Any]:
+    """A result as it is; of a failure only its code and message, whatever the adapter added."""
+    if envelope.get("ok") is True:
+        return dict(envelope)
+    return _error_envelope(envelope, envelope["error"]["code"], envelope["error"]["message"])
 
 
 def _serialize(envelopes: Sequence[Mapping[str, Any]]) -> tuple[list[str], str]:
@@ -229,54 +316,94 @@ INVALID_ANSWER_NOTE = (
 )
 
 
-def _answer_only(
-    payload: dict[str, Any],
-    messages: list[dict[str, Any]],
-    trace: list[dict[str, Any]],
-    reply: dict[str, Any],
-    invoke: Invoke,
-    count_tokens: CountTokens,
-) -> ToolLoopResult:
+def _answer_only(loop: _Loop, reply: dict[str, Any]) -> ToolLoopResult:
+    limit = ((reply.get("properties") or {}).get("proposals") or {}).get("maxItems")
     repairs = 0
     while True:
-        prompt_tokens = _prompt_tokens(messages, count_tokens)
-        available = RUNTIME_CONFIG.context_tokens - prompt_tokens - RUNTIME_CONFIG.template_reserve
-        if available < RUNTIME_CONFIG.minimum_output_tokens:
-            return _failure("tool_context_limit", messages, trace, prompt_tokens, 0, 0, 0)
+        if not loop.measure():
+            return loop.failed("tool_context_limit")
         response_format = json_schema_format(reply)
-        limit = ((reply.get("properties") or {}).get("proposals") or {}).get("maxItems")
         response_format.trim_proposals = limit if isinstance(limit, int) else None
-        answer_payload = {
-            **payload,
-            "max_tokens": min(
-                int(payload.get("max_tokens") or RUNTIME_CONFIG.base_output_tokens), available
-            ),
-            "messages": messages,
-            "response_format": response_format,
-        }
         try:
-            final = invoke(answer_payload, prompt_tokens)
-        except InferenceValidationError:
-            if repairs >= ANSWER_ONLY_REPAIRS:
+            final = loop.ask(response_format)
+        except InferenceValidationError as exc:
+            if not exc.repairable or repairs >= ANSWER_ONLY_REPAIRS:
                 raise
             repairs += 1
-            trace.append({"step": "answer_invalid", "count": repairs})
+            loop.trace.append({"step": "answer_invalid", "count": repairs})
             if repairs == 1:
-                messages.append({"role": "user", "content": INVALID_ANSWER_NOTE})
+                loop.messages.append({"role": "user", "content": INVALID_ANSWER_NOTE})
             continue
         if not isinstance(final, dict):
-            return _failure("invalid_final_step", messages, trace, prompt_tokens, 0, 0, 0)
-        trace.append(
-            {
-                "step": "tool_loop",
-                "complete": True,
-                "answerOnly": True,
-                "toolRounds": 0,
-                "toolCalls": 0,
-                "resultTokens": 0,
-            }
+            return loop.failed("invalid_final_step")
+        return loop.answered(final, answerOnly=True)
+
+
+def _mark(entries: Iterable[dict[str, Any]], status: str) -> None:
+    for entry in entries:
+        entry["status"] = status
+
+
+def _trusted_results(
+    read_tools: AssistantReadToolExecutor,
+    calls: list[dict[str, Any]],
+    entries: list[dict[str, Any]],
+    manuscript: dict[str, Any],
+    figures: dict[str, Any],
+    world_revision: int,
+) -> tuple[dict[str, Any], ...]:
+    """The results of one round, each as promised by the catalog; else nothing of the round."""
+    try:
+        envelopes = tuple(
+            read_tools.execute_many(
+                list(calls), manuscript=manuscript, figures=figures, world_revision=world_revision
+            )
         )
-        return ToolLoopResult(final, messages, trace, prompt_tokens, 0, 0, 0)
+    # The injected adapter is an external boundary; record and contain arbitrary failures.
+    except Exception as exc:
+        _mark(entries, "execution_error")
+        raise _RoundFailed("tool_execution_error") from exc
+    if len(envelopes) != len(calls):
+        _mark(entries, "invalid_results")
+        raise _RoundFailed("invalid_tool_results")
+    for call, envelope, entry in zip(calls, envelopes, entries, strict=True):
+        if (
+            not isinstance(envelope, dict)
+            or envelope.get("name") != call["name"]
+            or not (envelope.get("ok") is True or _returnable_error(envelope))
+            or envelope.get("readOnly") is not True
+            or envelope.get("sideEffectFree") is not True
+            or envelope.get("worldRevision") != world_revision
+        ):
+            _mark(entries, "batch_rejected")
+            entry["status"] = "rejected"
+            raise _RoundFailed("tool_execution_rejected")
+    results = tuple(_for_model(item) for item in envelopes)
+    try:
+        _serialize(results)
+    except (TypeError, ValueError) as exc:
+        _mark(entries, "invalid_results")
+        raise _RoundFailed("invalid_tool_results") from exc
+    return results
+
+
+def _fitted_results(
+    loop: _Loop, raw_step: Mapping[str, Any], envelopes: tuple[dict[str, Any], ...]
+) -> tuple[tuple[dict[str, Any], ...], list[str], str] | None:
+    """The results with their texts, cut until they leave the answer its room (5 a): the largest
+    successful one becomes result_too_large until the round fits. None when it never does. The
+    step message is counted with its real length."""
+    while True:
+        parts, serialized = _serialize(envelopes)
+        if loop.headroom_with(*_round_messages(raw_step, serialized)) >= loop.answer_reserve:
+            return envelopes, parts, serialized
+        successful = [index for index, item in enumerate(envelopes) if item.get("ok") is True]
+        if not successful:
+            return None
+        largest = max(successful, key=lambda index: len(parts[index]))
+        envelopes = tuple(
+            _too_large(item) if index == largest else item for index, item in enumerate(envelopes)
+        )
 
 
 def run_tool_loop(
@@ -306,39 +433,32 @@ def run_tool_loop(
     except Exception:  # noqa: BLE001
         trusted_catalog = None
     messages = [dict(item) for item in payload.get("messages") or [] if isinstance(item, dict)]
-    trace: list[dict[str, Any]] = []
+    loop = _Loop(payload, invoke, count_tokens, messages)
+    trace = loop.trace
     if trusted_catalog is None or not messages or messages[0].get("role") != "system":
-        return _failure("unsafe_tool_catalog", messages, trace, 0, 0, 0, 0)
+        return loop.failed("unsafe_tool_catalog")
 
     kinds = tuple(allowed_proposal_kinds)
     if answer_only:
-        return _answer_only(
-            payload, messages, trace, reply or reply_schema(kinds), invoke, count_tokens
-        )
+        return _answer_only(loop, reply or reply_schema(kinds))
     messages[0] = {
         **messages[0],
         "content": str(messages[0].get("content") or "") + _instructions(trusted_catalog),
     }
-    schema = tool_step_schema(trusted_catalog, kinds, reply=reply)
+    schema = tool_step_schema(trusted_catalog, kinds)
     allowed_names = {str(item["name"]) for item in trusted_catalog}
-    # What the answer needs after the last round: the caller's output budget (T-307).
-    answer_reserve = int(payload.get("max_tokens") or RUNTIME_CONFIG.base_output_tokens)
     final_only = False
-    tool_rounds = 0
-    tool_calls = 0
+    invalid_steps = 0
     result_chars = 0
-    result_tokens = 0
 
     def finish_with_final() -> None:
         # Rounds or read budget used up: ask once more, allowing only an answer (5 b, c).
         nonlocal final_only, schema
         if not final_only:
             final_only = True
-            schema = tool_step_schema(trusted_catalog, kinds, final_only=True, reply=reply)
+            schema = tool_step_schema(trusted_catalog, kinds, final_only=True)
             messages.append({"role": "user", "content": FINAL_ONLY_NOTE})
-            trace.append({"step": "tool_loop_final_only", "toolRounds": tool_rounds})
-
-    invalid_steps = 0
+            trace.append({"step": "tool_loop_final_only", "toolRounds": loop.tool_rounds})
 
     def second_chance() -> bool:
         # True: ask again (with the hint, or final-only). False: the final-only call itself was
@@ -355,36 +475,12 @@ def run_tool_loop(
         return True
 
     while True:
-        prompt_tokens = _prompt_tokens(messages, count_tokens)
-        if (
-            RUNTIME_CONFIG.context_tokens - prompt_tokens - RUNTIME_CONFIG.template_reserve
-            < RUNTIME_CONFIG.minimum_output_tokens
-        ):
-            return _failure(
-                "tool_context_limit",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
-        available_output_tokens = (
-            RUNTIME_CONFIG.context_tokens - prompt_tokens - RUNTIME_CONFIG.template_reserve
-        )
-        step_payload = {
-            **payload,
-            "max_tokens": min(
-                int(payload.get("max_tokens") or RUNTIME_CONFIG.base_output_tokens),
-                available_output_tokens,
-            ),
-            "messages": messages,
-            "response_format": json_schema_format(schema, "quiltor_read_tool_step"),
-        }
+        if not loop.measure():
+            return loop.failed("tool_context_limit")
         try:
-            wrapped = invoke(step_payload, prompt_tokens)
-        except InferenceValidationError:
-            if second_chance():
+            wrapped = loop.ask(json_schema_format(schema, "quiltor_read_tool_step"))
+        except InferenceValidationError as exc:
+            if exc.repairable and second_chance():
                 continue
             raise
         # The schema's root is an object; the step itself sits one level down.
@@ -399,89 +495,32 @@ def run_tool_loop(
         }:
             if second_chance():
                 continue
-            return _failure(
-                "invalid_tool_step",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
+            return loop.failed("invalid_tool_step")
 
         if raw_step["action"] == "final":
             if set(raw_step) != {"action", "final"} or not isinstance(raw_step.get("final"), dict):
                 if second_chance():
                     continue
-                return _failure(
-                    "invalid_final_step",
-                    messages,
-                    trace,
-                    prompt_tokens,
-                    tool_rounds,
-                    tool_calls,
-                    result_tokens,
-                )
-            trace.append(
-                {
-                    "step": "tool_loop",
-                    "complete": True,
-                    "toolRounds": tool_rounds,
-                    "toolCalls": tool_calls,
-                    "resultTokens": result_tokens,
-                }
-            )
-            return ToolLoopResult(
-                raw_step["final"],
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
+                return loop.failed("invalid_final_step")
+            return loop.answered(raw_step["final"])
 
         # After the final-only call no read tool runs, whatever the step says.
         calls = None if final_only else _valid_calls(raw_step.get("toolCalls"), allowed_names)
         if set(raw_step) != {"action", "toolCalls"} or calls is None:
             if second_chance():
                 continue
-            return _failure(
-                "invalid_tool_calls",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
-        if tool_rounds >= MAX_TOOL_ROUNDS:
-            return _failure(
-                "tool_round_limit",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
-        if tool_calls + len(calls) > MAX_TOOL_CALLS:
-            return _failure(
-                "tool_call_limit",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
+            return loop.failed("invalid_tool_calls")
+        if loop.tool_rounds >= MAX_TOOL_ROUNDS:
+            return loop.failed("tool_round_limit")
+        if loop.tool_calls + len(calls) > MAX_TOOL_CALLS:
+            return loop.failed("tool_call_limit")
 
-        tool_rounds += 1
-        tool_calls += len(calls)
-        attempt_entries = [
+        loop.tool_rounds += 1
+        loop.tool_calls += len(calls)
+        entries = [
             {
                 "step": "read_tool",
-                "round": tool_rounds,
+                "round": loop.tool_rounds,
                 "name": call["name"],
                 "arguments": call["arguments"],
                 "ok": False,
@@ -490,131 +529,38 @@ def run_tool_loop(
             }
             for call in calls
         ]
-        trace.extend(attempt_entries)
-
+        trace.extend(entries)
         try:
-            envelopes = tuple(
-                read_tools.execute_many(
-                    list(calls),
-                    manuscript=manuscript or {},
-                    figures=figures or {},
-                    world_revision=world_revision,
-                )
+            envelopes = _trusted_results(
+                read_tools, calls, entries, manuscript or {}, figures or {}, world_revision
             )
-        # The injected adapter is an external boundary; record and contain arbitrary failures.
-        except Exception:  # noqa: BLE001
-            for entry in attempt_entries:
-                entry["status"] = "execution_error"
-            return _failure(
-                "tool_execution_error",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
-        if len(envelopes) != len(calls):
-            for entry in attempt_entries:
-                entry["status"] = "invalid_results"
-            return _failure(
-                "invalid_tool_results",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
-        for index, (call, envelope) in enumerate(zip(calls, envelopes, strict=False)):
-            if (
-                not isinstance(envelope, dict)
-                or envelope.get("name") != call["name"]
-                or not (envelope.get("ok") is True or _returnable_error(envelope))
-                or envelope.get("readOnly") is not True
-                or envelope.get("sideEffectFree") is not True
-                or envelope.get("worldRevision") != world_revision
-            ):
-                for entry in attempt_entries:
-                    entry["status"] = "batch_rejected"
-                attempt_entries[index]["status"] = "rejected"
-                return _failure(
-                    "tool_execution_rejected",
-                    messages,
-                    trace,
-                    prompt_tokens,
-                    tool_rounds,
-                    tool_calls,
-                    result_tokens,
-                )
-
-        try:
-            envelopes = tuple(dict(item) for item in envelopes)
-            serialized_envelopes, serialized = _serialize(envelopes)
-        except (TypeError, ValueError):
-            for entry in attempt_entries:
-                entry["status"] = "invalid_results"
-            return _failure(
-                "invalid_tool_results",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
-
-        # Before the round is appended it must leave the answer its room (5 a): the largest
-        # successful result becomes result_too_large until the round fits. The step message is
-        # counted with its real length.
-        def after_round(text: str, step: Mapping[str, Any] = raw_step) -> int:
-            return _prompt_tokens([*messages, *_round_messages(step, text)], count_tokens)
-
-        while output_headroom(after_round(serialized)) < answer_reserve:
-            successful = [index for index, item in enumerate(envelopes) if item.get("ok") is True]
-            if not successful:
-                break
-            largest = max(successful, key=lambda index: len(serialized_envelopes[index]))
-            envelopes = tuple(
-                _too_large(item) if index == largest else item
-                for index, item in enumerate(envelopes)
-            )
-            serialized_envelopes, serialized = _serialize(envelopes)
-        if output_headroom(after_round(serialized)) < answer_reserve:
-            for entry in attempt_entries:
-                entry["status"] = "budget_exhausted"
+        except _RoundFailed as failed:
+            return loop.failed(failed.reason)
+        fitted = _fitted_results(loop, raw_step, envelopes)
+        if fitted is None:
+            _mark(entries, "budget_exhausted")
             finish_with_final()
             continue
-        serialized_tokens = count_tokens(serialized)
+        envelopes, parts, serialized = fitted
         result_chars += len(serialized)
-        result_tokens += serialized_tokens
-        if result_chars > MAX_TOOL_RESULT_CHARS or result_tokens > MAX_TOOL_RESULT_TOKENS:
-            for entry in attempt_entries:
-                entry["status"] = "result_limit"
-            return _failure(
-                "tool_result_limit",
-                messages,
-                trace,
-                prompt_tokens,
-                tool_rounds,
-                tool_calls,
-                result_tokens,
-            )
+        loop.result_tokens += count_tokens(serialized)
+        if result_chars > MAX_TOOL_RESULT_CHARS or loop.result_tokens > MAX_TOOL_RESULT_TOKENS:
+            _mark(entries, "result_limit")
+            return loop.failed("tool_result_limit")
 
-        for entry, envelope, serialized_envelope in zip(
-            attempt_entries, envelopes, serialized_envelopes, strict=False
-        ):
+        for entry, envelope, part in zip(entries, envelopes, parts, strict=True):
             succeeded = envelope.get("ok") is True
             entry.update(
                 {
                     "ok": succeeded,
                     "status": "accepted" if succeeded else "error_returned",
-                    "resultChars": len(serialized_envelope),
+                    "resultChars": len(part),
                 }
             )
+            loop.read_ids.update(dict.fromkeys(_read_ids(envelope)))
         messages.extend(_round_messages(raw_step, serialized))
-        remaining = output_headroom(_prompt_tokens(messages, count_tokens)) - answer_reserve
-        if tool_rounds >= MAX_TOOL_ROUNDS or remaining < ROUND_MINIMUM:
+        remaining = loop.headroom_with() - loop.answer_reserve
+        if loop.tool_rounds >= MAX_TOOL_ROUNDS or remaining < ROUND_MINIMUM:
             finish_with_final()
 
 

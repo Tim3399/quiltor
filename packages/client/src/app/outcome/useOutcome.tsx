@@ -14,22 +14,19 @@ import {
   type StoredRevisions,
 } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
-import type { DocumentFamily } from "../workspace/draftStore";
+import {
+  byFamily,
+  DOCUMENT_FAMILIES,
+  type DocumentFamily,
+  documentGateway,
+} from "../workspace/documentFamilies";
 import { leaveField } from "./fields";
 import { readStoredDocuments, type StoredDocuments } from "./loadStored";
 import { OutcomeCheck, outcomeView } from "./OutcomeCheck";
 import { OutcomeAnnouncement, OutcomeNotice, type OutcomeTrouble } from "./OutcomeNotice";
 
-const FAMILIES = ["manuscript", "figures", "storyboards"] as const;
-
-function ownRevisions(): StoredRevisions {
-  const { manuscript, storyWorld, storyboards } = quiltorClient.application;
-  return {
-    manuscript: manuscript.revision() ?? 0,
-    figures: storyWorld.revision() ?? 0,
-    storyboards: storyboards.revision() ?? 0,
-  };
-}
+const ownRevisions = (): StoredRevisions =>
+  byFamily((family) => documentGateway(family).revision() ?? 0);
 
 /** Focus for an area that takes none of its own; a click into it must not focus it later. */
 function focusOnce(area: HTMLElement) {
@@ -57,17 +54,19 @@ interface OutcomePage {
 /** Saves everything; names the family whose save met another version (a 409), if one did. */
 async function saveAll(saves: OutcomePage["saves"]): Promise<DocumentFamily | "failed" | "saved"> {
   do {
-    const results = await Promise.allSettled(FAMILIES.map((family) => saves[family].flush()));
+    const results = await Promise.allSettled(
+      DOCUMENT_FAMILIES.map((family) => saves[family].flush()),
+    );
     const conflict = results.findIndex(
       (result) =>
         result.status === "rejected" &&
         result.reason instanceof ApplicationGatewayError &&
         result.reason.category === "conflict",
     );
-    if (conflict >= 0) return FAMILIES[conflict];
+    if (conflict >= 0) return DOCUMENT_FAMILIES[conflict];
     // The save status says why; here it only means that nothing is loaded.
     if (results.some((result) => result.status === "rejected")) return "failed";
-  } while (FAMILIES.some((family) => saves[family].isDirty()));
+  } while (DOCUMENT_FAMILIES.some((family) => saves[family].isDirty()));
   return "saved";
 }
 
@@ -184,7 +183,7 @@ export function useOutcome(page: OutcomePage): OutcomeTracking & {
         const now = pageRef.current;
         const untouched =
           !now.saving() &&
-          FAMILIES.every((family) => !now.saves[family].isDirty()) &&
+          DOCUMENT_FAMILIES.every((family) => !now.saves[family].isDirty()) &&
           now.shown().every((value, index) => value === shown[index]);
         if (entered) {
           stopAt(entered);

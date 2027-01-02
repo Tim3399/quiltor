@@ -7,6 +7,13 @@ import { ApplicationGatewayError, quiltorClient } from "../../platform";
 import { CapabilitiesProvider } from "../../shared/capabilities";
 import { useCapabilities } from "./useCapabilities";
 
+// The browser's model lies on this device; without one the drawer stays locked (T-288).
+vi.mock("@mlc-ai/web-llm", () => ({}));
+vi.mock("../../modules/assistant/engines/webllm/webllmRuntime", () => ({
+  MODEL_ID: "test-model",
+  createWebllmRuntime: () => ({ isCached: async () => true }),
+}));
+
 /**
  * An open assistant drawer nobody touches (D-722): no timer asks a route that refreshes the
  * session, and the polls that go on do not read "unknown" as "no".
@@ -46,7 +53,6 @@ const ANSWERS: Record<string, () => Promise<unknown>> = {
     if (!server.capabilitiesAnswers) return new Promise(() => {});
     return { ...hostedFixture, user: { serverAi: true } };
   },
-  "identity.current": async () => ({ ok: true, multiUser: true }),
   "assistant.status": async () => (server.rolesKnown ? STATUS : null),
   "assistant.usage": async () => (server.rolesKnown ? USAGE : null),
   "assistant.installStatus": async () => ({
@@ -179,6 +185,8 @@ describe("a stored browser engine after a failed capabilities request at start (
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
     });
+    await pass(1_000);
+    await act(() => vi.dynamicImportSettled());
     await pass(1_000);
     expect(composer).toBeEnabled();
     expect(preferences.get(ENGINE)).toBe("webllm");

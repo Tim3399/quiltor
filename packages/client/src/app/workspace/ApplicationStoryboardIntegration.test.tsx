@@ -109,10 +109,7 @@ describe("Application Storyboard integration", () => {
     const saveStoryWorld = vi
       .spyOn(quiltorClient.application.storyWorld, "save")
       .mockResolvedValue({ ok: true, zeit: "", revision: 1 });
-    vi.spyOn(quiltorClient.application.identity, "current").mockResolvedValue({
-      ok: true,
-      multiUser: false,
-    });
+    vi.spyOn(quiltorClient.application.identity, "current").mockResolvedValue({ ok: true });
     vi.spyOn(quiltorClient.application.metadata, "version").mockResolvedValue({
       ok: true,
       version: "test",

@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import trackedChangesFixture from "../../../../../contracts/fixtures/application-api/manuscript-import/preview-tracked-changes.v2.json";
 import { response } from "../../test/response";
 import { createManuscriptImportHttpGateway } from "./manuscriptImport";
 
@@ -191,6 +192,40 @@ describe("manuscript import HTTP gateway", () => {
     });
   });
 
+  it.each([
+    [undefined, undefined],
+    [4, 4],
+  ])("reads %s accepted changes of a Word file (T-202)", async (trackedChanges, read) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(response({ ok: true, preview: { ...preview, trackedChanges } })),
+    );
+    const { preview: decoded } = await createManuscriptImportHttpGateway().preview(source);
+    expect(decoded.trackedChanges).toBe(read);
+  });
+
+  it("reads the shared preview of a Word file with accepted changes (T-202)", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response(trackedChangesFixture)));
+    const { preview: decoded } = await createManuscriptImportHttpGateway().preview({
+      ...source,
+      fileName: trackedChangesFixture.preview.fileName,
+    });
+    expect(decoded).toEqual(trackedChangesFixture.preview);
+    expect(decoded.trackedChanges).toBe(2);
+  });
+
+  it.each([0, -1, 1.5, "4", null])("refuses %s as a number of accepted changes", async (value) => {
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(response({ ok: true, preview: { ...preview, trackedChanges: value } })),
+    );
+    await expect(createManuscriptImportHttpGateway().preview(source)).rejects.toMatchObject({
+      code: "invalid_response",
+    });
+  });
+
   it("rejects oversized input before reading or sending it", async () => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
@@ -204,7 +239,7 @@ describe("manuscript import HTTP gateway", () => {
     ["invalid_file", "ungültig"],
     ["limit_exceeded", "Größe"],
     ["unsupported_content", "nicht sicher"],
-    ["tracked_move", "nimm die Änderungen an oder lehne sie ab"],
+    ["tracked_changes", "nimm die Änderungen an oder lehne sie ab"],
     ["invalid_selection", "Kapitelaufteilung"],
     ["preview_mismatch", "Vorschau"],
     ["warnings_unacknowledged", "Bestätige"],

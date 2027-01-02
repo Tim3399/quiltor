@@ -6,6 +6,7 @@ import os
 import secrets
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -40,7 +41,15 @@ LLAMA_LOOP_GUARD: dict[str, Any] = {
 
 
 class LocalInferenceEngine:
-    def __init__(self, base: Path, data: Path, capabilities: FeatureAvailability) -> None:
+    def __init__(
+        self,
+        base: Path,
+        data: Path,
+        capabilities: FeatureAvailability,
+        before_start: Callable[[str], bool] | None = None,
+    ) -> None:
+        # Asked with the sidecar's URL before each start; True puts the start off.
+        self.before_start = before_start
         self.base = base
         self.data = data
         self.capabilities = capabilities
@@ -71,6 +80,22 @@ class LocalInferenceEngine:
     def identity(self) -> str:
         return self.url
 
+    @property
+    def model_identity(self) -> str:
+        """Which model answers, also while it is still starting. Compared, never shown."""
+        if self.endpoint.external:
+            return f"{self.url} {self.endpoint.model_name}"
+        # The runtimes bring model files of their own, so another runtime is another model.
+        return f"{self._local_model} {self._backend}"
+
+    @property
+    def _local_model(self) -> str:
+        return os.environ.get("QUILTOR_AI_MODEL", "bundled")
+
+    @property
+    def _backend(self) -> str:
+        return "mlx" if self.log_path and "mlx" in self.log_path.name else "llama.cpp"
+
     def reload(self) -> None:
         if not self.capabilities.is_available(Feature.LOCAL_INFERENCE):
             return
@@ -78,6 +103,8 @@ class LocalInferenceEngine:
             # An external provider is the model; nothing of ours is started next to it.
             return
         if self.process is not None and self.process.poll() is None:
+            return
+        if self.before_start is not None and self.before_start(self.url):
             return
         try:
             started = select.start_runtime(self.base, self.data, self.url, self._sidecar_key)
@@ -116,13 +143,12 @@ class LocalInferenceEngine:
                 "reason": "The configured AI endpoint does not answer GET /v1/models.",
             }
         if check_health(self.url):
-            backend = "mlx" if self.log_path and "mlx" in self.log_path.name else "llama.cpp"
             return {
                 "available": True,
                 "mode": "local",
                 "reason": "",
-                "backend": backend,
-                "model": os.environ.get("QUILTOR_AI_MODEL", "bundled"),
+                "backend": self._backend,
+                "model": self._local_model,
             }
         if self.models_error:
             return {"available": False, "mode": "local", "reason": self.models_error}

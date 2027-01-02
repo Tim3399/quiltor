@@ -1,6 +1,12 @@
 import type { Page } from "@playwright/test";
 import { seedExampleWorld } from "./support/example-world";
-import { mapInView, openHarbourMap, waitForMapViewport } from "./support/expanded-map-fixture";
+import {
+  mapInView,
+  openHarbourMap,
+  placesViewport,
+  storedNodes,
+  waitForMapViewport,
+} from "./support/expanded-map-fixture";
 import { presetGermanInterface } from "./support/interface";
 import { expect, test } from "./support/world-fixture";
 
@@ -22,13 +28,8 @@ test.beforeEach(async ({ page }, testInfo) => {
   await presetGermanInterface(page);
 });
 
-async function storedNodes(page: Page, worldId: string): Promise<StoredNode[]> {
-  const response = await page.request.get(`/api/state?world=${worldId}`);
-  return (await response.json()).payload.nodes;
-}
-
 async function stored(page: Page, worldId: string, id: string) {
-  const node = (await storedNodes(page, worldId)).find((item) => item.id === id);
+  const node = (await storedNodes<StoredNode>(page, worldId)).find((item) => item.id === id);
   if (!node) throw new Error(`No stored node ${id}.`);
   return node;
 }
@@ -43,16 +44,8 @@ async function startCalibration(page: Page) {
 
 /** Flow to screen through the viewport's transform. */
 async function toScreen(page: Page, flow: Point): Promise<Point> {
-  return page.evaluate(({ x, y }) => {
-    const viewport = document.querySelector<HTMLElement>(".places-flow-area .react-flow__viewport");
-    if (!viewport) throw new Error("No viewport.");
-    const pane = viewport.parentElement?.getBoundingClientRect();
-    const matrix = new DOMMatrixReadOnly(getComputedStyle(viewport).transform);
-    return {
-      x: (pane?.left ?? 0) + matrix.e + x * matrix.a,
-      y: (pane?.top ?? 0) + matrix.f + y * matrix.d,
-    };
-  }, flow);
+  const { left, top, zoom } = await placesViewport(page);
+  return { x: left + flow.x * zoom, y: top + flow.y * zoom };
 }
 
 async function bareMap(page: Page, mapId: string, point: Point) {
@@ -82,19 +75,10 @@ async function stretchOnMap(page: Page, worldId: string, mapId: string) {
     const a = await toScreen(page, from);
     const b = await toScreen(page, to);
     if ((await bareMap(page, mapId, a)) && (await bareMap(page, mapId, b))) {
-      return measured(await viewportZoom(page), a, b);
+      return measured((await placesViewport(page)).zoom, a, b);
     }
   }
   throw new Error("No bare stretch of 300 flow units on the harbour picture.");
-}
-
-/** The zoom of the flow viewport: screen pixels per flow unit. */
-async function viewportZoom(page: Page): Promise<number> {
-  return page.evaluate(() => {
-    const viewport = document.querySelector<HTMLElement>(".places-flow-area .react-flow__viewport");
-    if (!viewport) throw new Error("No viewport.");
-    return new DOMMatrixReadOnly(getComputedStyle(viewport).transform).a;
-  });
 }
 
 /**
@@ -386,6 +370,25 @@ test("(g) With Shift the frame distorts, keeps its scale and asks to measure aga
   await expect(page.getByText("Maßstab messen: Setze den Anfang der Strecke.")).toBeVisible();
 });
 
+test("(g2) A resize let go over a disabled button ends there and is stored", async ({ page }) => {
+  const { world } = await openHarbourMap(page);
+  const mapId = world.ids.figures.nordhafen;
+  await selectHarbour(page, world.id, mapId);
+  // A map with places on it cannot be deleted; the button lies right of the canvas.
+  const button = page.getByRole("button", { name: "Ort löschen" });
+  await expect(button).toBeDisabled();
+  const target = await button.boundingBox();
+  const grip = await page.locator(".place-map-node__handle.bottom.right").boundingBox();
+  if (!target || !grip) throw new Error("The button or the grip has no screen geometry.");
+  await dragCorner(
+    page,
+    target.x + target.width / 2 - (grip.x + grip.width / 2),
+    target.y + target.height / 2 - (grip.y + grip.height / 2),
+    true,
+  );
+  await frameChanged(page, world.id, mapId, 1500);
+});
+
 test("(h) One undo takes back both the size and the scale", async ({ page }) => {
   const { world } = await openHarbourMap(page);
   const mapId = world.ids.figures.nordhafen;
@@ -393,7 +396,7 @@ test("(h) One undo takes back both the size and the scale", async ({ page }) => 
   await dragCorner(page, 200, 200);
   await frameChanged(page, world.id, mapId, 1500);
 
-  await page.getByRole("button", { name: "Orte rückgängig", exact: true }).click();
+  await page.getByRole("toolbar").getByRole("button", { name: "Rückgängig", exact: true }).click();
   await expect
     .poll(async () => storedFrame(page, world.id, mapId))
     .toEqual({ width: 1500, height: 1000, unitsPer100px: 0.15 });

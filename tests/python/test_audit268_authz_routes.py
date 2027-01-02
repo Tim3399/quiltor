@@ -20,6 +20,7 @@ api_routes.load()
 
 # The route table as audited on int/T-61 7fcf7993. A new route has to be classified here.
 GET_WITHOUT_WORLD = {
+    "/api/assistant/consent",
     "/api/assistant/install/status",
     "/api/assistant/usage",  # a session; answers the caller's own shares only (T-584)
     "/api/backup/login",
@@ -54,10 +55,10 @@ SAVE_NAMING_A_WORLD = {
     "/api/worlds/discard-preview",
 }
 SAVE_WITHOUT_WORLD_ID = {
+    "/api/assistant/consent",
     "/api/assistant/install",
     "/api/backup/login",
     "/api/backup/logout",
-    "/api/backup/restore",
     "/api/manuscript-import/import",
     "/api/manuscript-import/preview",
     "/api/manuscript-import/v2/import",
@@ -70,6 +71,7 @@ SAVE_WITHOUT_WORLD_ID = {
     "/api/writing-assistance/grammar/install",
     "/api/writing-assistance/install",
     "/api/writing-assistance/lookup",
+    "/api/writing-assistance/style",
     "/logout",
 }
 
@@ -116,7 +118,6 @@ class RouteTableTests(unittest.TestCase):
                 "/api/backup/login",
                 "/api/backup/remote",
                 "/api/backup/logout",
-                "/api/backup/restore",
                 "/backup/callback",
                 "/api/sync",
                 "/api/sync/preview",
@@ -347,14 +348,13 @@ class LocalBackupTests(TwoAccountsTests):
         )
         self.assertEqual(status, 200, document)
 
-    @unittest.expectedFailure
     def test_the_storage_location_does_not_name_server_paths(self) -> None:
-        """S268-10: `GET /api/backups/location` hands every account the absolute database
-        and backup paths of the server (the data directory layout)."""
+        """S268-10: a hosted server does not name its folders; the rest of the answer stays."""
         _, document, _, _ = self.as_bob("GET", f"/api/backups/location?world={self.bobs_world}")
         storage = document["storage"]
-        self.assertNotIn(str(self.root.resolve()), storage["databasePath"])
-        self.assertNotIn(str(self.root.resolve()), storage["backupDirectory"])
+        self.assertNotIn(str(self.root.resolve()), json.dumps(document, ensure_ascii=False))
+        self.assertEqual((storage["databasePath"], storage["backupDirectory"]), ("", ""))
+        self.assertGreater(storage["keep"], 0)
 
 
 class SyncAndSecretsTests(TwoAccountsTests):
@@ -378,7 +378,7 @@ class SyncAndSecretsTests(TwoAccountsTests):
         status, document, _, _ = self.as_bob(
             "POST", "/api/backup", {"worldId": self.bobs_world, "push": True}
         )
-        self.assertEqual((status, document["error"]["code"]), (403, "sync.forbidden_hosted"))
+        self.assertEqual((status, document["error"]["code"]), (400, "request.invalid"))
         status, document, _, _ = self.as_bob(
             "POST", "/api/worlds/create", {"title": "W", "backupUrl": "https://evil.example"}
         )

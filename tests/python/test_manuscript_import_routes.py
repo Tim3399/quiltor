@@ -79,6 +79,38 @@ class ManuscriptImportRouteTests(unittest.TestCase):
         self.assertEqual(handler.json, {"ok": True, "world": {"id": "world"}})
         self.assertEqual(self.service.publish.call_args.args[-1], "alice")
 
+    def test_the_file_name_is_judged_by_the_white_space_the_client_knows(self):
+        data = base64.b64encode(b"PK").decode()
+        for route in (
+            preview_manuscript,
+            import_manuscript,
+            preview_manuscript_v2,
+            import_manuscript_v2,
+        ):
+            for name in ("\ufeff", "\ufeff\ufeff", " "):
+                payload = {
+                    "fileName": name,
+                    "dataBase64": data,
+                    "sourceSha256": "a" * 64,
+                    "title": "Roman",
+                    "chapters": [],
+                    "acknowledgedWarnings": [],
+                    "requestId": "014e8d4c-0dc7-4e7a-8854-e8f4c9ddc828",
+                }
+                if route in (preview_manuscript, preview_manuscript_v2):
+                    payload = {"fileName": name, "dataBase64": data}
+                with self.subTest(route=route.__name__, name=name):
+                    with self.assertRaisesRegex(InvalidManuscriptFile, "filename"):
+                        route(Handler(payload), self.request, self.app)
+        self.assertEqual(self.service.method_calls, [])
+
+        # U+0085 is white space to `str.strip()` only: client and PUT take it as a name.
+        self.service.preview.return_value = {"format": "docx"}
+        preview_manuscript(
+            Handler({"fileName": "\u0085", "dataBase64": data}), self.request, self.app
+        )
+        self.service.preview.assert_called_once_with("\u0085", b"PK", None)
+
     def test_encoded_payload_larger_than_decoded_limit_is_rejected_before_decode(self):
         from quiltor.application.manuscript_import import MAX_DOCX_BYTES
 

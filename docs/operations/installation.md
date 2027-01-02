@@ -238,9 +238,13 @@ what a killed window leaves is deleted by a later start that needs one. Where fi
 (some network shares), a killed window's folder `quiltor-window-…` stays in the system's temporary
 folder for good.
 
+On Windows the window needs Microsoft's WebView2 runtime, which Windows 11 brings along. Where it is
+missing, Quiltor says so at the start and offers the download page.
+
 The book PDF of the desktop app is printed by the window's own web view: on Windows WebView2
-(checked in CI), on macOS WKWebView. On Linux the desktop app's PDF export has never run and is a
-known limit; `QUILTOR_PDF_RENDERER=system_browser` uses an installed Chrome instead.
+(checked in CI), on macOS WKWebView. On Linux WebKitGTK prints; so far that is
+checked only in a container with a virtual display. `QUILTOR_PDF_RENDERER=system_browser` uses an
+installed Chrome instead.
 
 PDF export uses the installed system browser or the platform-specific renderer rather than unnecessarily bundling a complete browser into every desktop build.
 
@@ -271,18 +275,20 @@ Realm, roles and session:
 
 Environment variables:
 
-| Variable                          | Purpose                                                    |
-| --------------------------------- | ---------------------------------------------------------- |
-| `QUILTOR_OIDC_ISSUER`             | Realm issuer, e.g. `https://kc.example.com/realms/quiltor` |
-| `QUILTOR_OIDC_CLIENT_ID`          | Client ID                                                  |
-| `QUILTOR_OIDC_CLIENT_SECRET`      | Client secret                                              |
-| `QUILTOR_PUBLIC_URL`              | Public Quiltor URL                                         |
-| `QUILTOR_COOKIE_SECURE`           | `auto` / `0` / `1`                                         |
-| `QUILTOR_HOST`                    | Bind address                                               |
-| `QUILTOR_MASTER_TOKEN`            | Only relevant without OIDC                                 |
-| `QUILTOR_DATA_DIR`                | Data directory inside the container                        |
-| `QUILTOR_PREMIUM_ROLE`            | Role for the AI assistant; default `premium`               |
-| `QUILTOR_ASSISTANT_MAX_OPEN_JOBS` | Open assistant jobs per account (1–100); default `3`       |
+| Variable                                | Purpose                                                                                                                |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `QUILTOR_OIDC_ISSUER`                   | Realm issuer, e.g. `https://kc.example.com/realms/quiltor`                                                             |
+| `QUILTOR_OIDC_CLIENT_ID`                | Client ID                                                                                                              |
+| `QUILTOR_OIDC_CLIENT_SECRET`            | Client secret                                                                                                          |
+| `QUILTOR_OIDC_TRUSTED_ENDPOINT_ORIGINS` | Further origins, comma-separated, the discovery document of the realm may point to; without it only that of the issuer |
+| `QUILTOR_PUBLIC_URL`                    | Public Quiltor URL                                                                                                     |
+| `QUILTOR_COOKIE_SECURE`                 | `auto` / `0` / `1`                                                                                                     |
+| `QUILTOR_HOST`                          | Bind address                                                                                                           |
+| `QUILTOR_MASTER_TOKEN`                  | Only relevant without OIDC                                                                                             |
+| `QUILTOR_DATA_DIR`                      | Data directory inside the container                                                                                    |
+| `QUILTOR_PREMIUM_ROLE`                  | Role for the AI assistant; default `premium`                                                                           |
+| `QUILTOR_ASSISTANT_MAX_OPEN_JOBS`       | Open assistant jobs per account (1–100); default `3`                                                                   |
+| `QUILTOR_AI_TIMEOUT`                    | Seconds one request to the AI may take, at least 30; default `600`                                                     |
 
 ### Usage limits of the server engine (from 3.27)
 
@@ -346,21 +352,39 @@ spend limits at the provider bound the overspend. Where you can, keep the curren
 
 ### Reverse proxy and limits per account (from 3.26)
 
-| Variable                              | Purpose                                                                                 |
-| ------------------------------------- | --------------------------------------------------------------------------------------- |
-| `QUILTOR_TRUSTED_PROXIES`             | IP addresses of the reverse proxies in front of Quiltor, comma-separated; default: none |
-| `QUILTOR_MAX_WORLDS_PER_ACCOUNT`      | Worlds per account, trash included; default `50`                                        |
-| `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT` | Storage of all worlds of one account in bytes; default 2 GiB                            |
-| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Grammar checks per account at once; default `2`                                         |
-| `QUILTOR_GRAMMAR_MAX_PER_MINUTE`      | Grammar checks per account and minute; default `30`                                     |
-| `QUILTOR_MAX_HANDLER_THREADS`         | Request threads of the web server; default `128`                                        |
-| `QUILTOR_ASSISTANT_CLIENT_JOBS`       | Assistant jobs with the in-browser AI at once; default `8`, at most `16` makes sense    |
+| Variable                                 | Purpose                                                                                                                      |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `QUILTOR_TRUSTED_PROXIES`                | IP addresses of the reverse proxies in front of Quiltor, comma-separated; default: none                                      |
+| `QUILTOR_MAX_WORLDS_PER_ACCOUNT`         | Worlds per account, trash included; default `50`                                                                             |
+| `QUILTOR_MAX_PREVIEWS_PER_ACCOUNT`       | Unchanged example worlds open at once per account; default `5` (from 3.27)                                                   |
+| `QUILTOR_MAX_PDF_RENDERS`                | Book PDFs rendered at once, one per account; default `1` (from 3.27)                                                         |
+| `QUILTOR_MIN_FREE_BYTES`                 | Free disk below which nothing new is taken, no map or kept version either (saving goes on); default 512 MiB (from 3.27)      |
+| `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT`    | Storage of all worlds of one account in bytes; default 2 GiB                                                                 |
+| `QUILTOR_MAX_PERIODIC_BYTES_PER_ACCOUNT` | Allowance of one account's automatic versions, beside the limit above, in bytes; default a quarter of it; `0` turns them off |
+| `QUILTOR_GRAMMAR_MAX_CONCURRENT`         | Grammar checks per account at once; default `2`. A style run counts as one check and sends two requests at once              |
+| `QUILTOR_GRAMMAR_MAX_PER_MINUTE`         | Grammar checks per account and minute; default `30`                                                                          |
+| `QUILTOR_MAX_HANDLER_THREADS`            | Request threads of the web server; default `128`                                                                             |
+| `QUILTOR_ASSISTANT_CLIENT_JOBS`          | Assistant jobs with the in-browser AI at once; default `8`, at most `16` makes sense                                         |
 
 - **Every deployment behind a proxy needs `QUILTOR_TRUSTED_PROXIES`.** Quiltor believes
   `X-Forwarded-For` only from these addresses. Without it every request counts as one from
   the proxy, and the limit on sign-in attempts per client address does not work. Networks and
   names are not allowed. The bundled Caddy has a changing address in the Docker network; give
   the container a fixed one or set your proxy's address.
+- **What the server limits itself:** from 64 request threads on, one account holds at most a
+  quarter of them, but at least 24, API and files together, and all requests without an account
+  together at most three quarters less that share (of 128: 32 and 64). Below 64 threads nothing
+  is shared out. Signing in, the session answer and the health check have a count of 8 beside the
+  share for requests without an account. It holds at most 2 per client address only with
+  `QUILTOR_TRUSTED_PROXIES` set; without it one client can take all 8. Of large request bodies
+  (over 256 KiB), the bytes that have arrived may take 80 MiB per account and 128 MiB in all, and
+  the JSON bodies of one account that are in work at once no more than 16 MiB. What goes beyond
+  that gets `503` with `Retry-After`, and the connection is closed. Comparisons of versions that
+  are made and not yet read may take 40 MiB per account and 80 MiB in all; a further one gets
+  `503`.
+- **What belongs to the proxy in front:** one client without an account can hold the whole share
+  for requests without one and so take the page away from other readers who are not signed in.
+  Limits per client address on connections and requests belong in the proxy.
 - **`QUILTOR_ASSISTANT_CLIENT_JOBS` above 16:** the server has 16 slots for the relay of the
   in-browser AI. More jobs at once get `503` at the relay, ask again and go round in circles.
 
@@ -371,18 +395,25 @@ Quiltor refuses creating, importing, saving, "Save version", map images and rest
 `403 world.quota`. Unsaved text stays on the device as a draft. Reading and deleting stay
 allowed. Only one thing makes room: delete a world and empty the trash ("Delete permanently" in the trash). A deleted world still
 counts while it sits in the trash; emptying the trash removes it for good, and with it its
-backups, mirror folders and all of its saved versions. Single old versions cannot be removed.
+backups, mirror folders and all of its saved versions. Single old versions cannot be removed by
+hand. What only automatic versions hold does not count towards the limit: they have an allowance
+of their own beside it, so an account can take up the limit plus that allowance on disk.
+
+Also hosted only: with less free disk than `QUILTOR_MIN_FREE_BYTES`, Quiltor answers a new
+world, a new assistant job, a map image and keeping a version with `503 server.storage_low`.
+Saving goes on. Previews of the example world count towards an account's storage; they count
+as worlds once they become the account's own.
 
 ### Content Security Policy (from 3.26)
 
 Every page carries a Content Security Policy and `X-Frame-Options: DENY`. `QUILTOR_CSP`
 picks the mode:
 
-| Deployment                                | Default       | Way out                                                |
-| ----------------------------------------- | ------------- | ------------------------------------------------------ |
-| Hosted (with Keycloak)                    | `enforce`     | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
-| Web without Keycloak (local, self-hosted) | `enforce`     | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
-| Desktop app                               | `report-only` | –                                                      |
+| Deployment                                | Default   | Way out                                                |
+| ----------------------------------------- | --------- | ------------------------------------------------------ |
+| Hosted (with Keycloak)                    | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
+| Web without Keycloak (local, self-hosted) | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
+| Desktop app (from 3.27)                   | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
 
 - `enforce` blocks what the policy does not allow. `report-only` only reports it in the
   browser console: a way out while you report a problem, not a setting to keep. `off` sends
@@ -392,6 +423,11 @@ picks the mode:
 - **Hugging Face changes its download hosts from time to time.** When the in-browser
   assistant stops loading its model and the console shows a CSP error, add the blocked
   origin from the console to `QUILTOR_CSP_CONNECT_EXTRA`.
+- **The desktop app's window has no console**, so it cannot show a blocked address. If the policy
+  blocks something there, start the app with `QUILTOR_CSP=report-only` until a new version solves
+  the problem. On macOS, `open -a Quiltor --env QUILTOR_CSP=report-only` in the Terminal does it
+  for one start. On Windows, add the variable to the environment variables of your account,
+  restart Quiltor, and delete the variable again after the update.
 - Whatever the mode, Quiltor cannot be embedded in another site's page.
 
 Start:
@@ -400,6 +436,22 @@ Start:
 cp .env.example .env
 docker compose up -d
 ```
+
+If `.env` has no value for `QUILTOR_OIDC_ISSUER`, `QUILTOR_OIDC_CLIENT_ID`,
+`QUILTOR_OIDC_CLIENT_SECRET` or `QUILTOR_PUBLIC_URL`, Quiltor does not start. `docker compose up -d`
+itself then reports no error; `docker compose logs quiltor` names the missing values.
+
+When you update to Quiltor 3.27, rebuild the image: `docker compose up -d --build`. An older image
+does not check these values; without them it starts, but answers every page with status 403.
+
+To start only the backup server, without Quiltor and with only the `QUILTOR_BACKUP_*` values in
+`.env`:
+
+```bash
+docker compose --profile with-backup up -d backup
+```
+
+`docker compose logs backup` names what it is missing.
 
 The Compose service is normally bound locally; point your existing reverse proxy at Quiltor. Example Caddy and nginx configurations live under [`distribution/web/self-hosted/proxy/`](../../distribution/web/self-hosted/proxy/).
 
@@ -475,7 +527,8 @@ There is no silent fallback to "no sandbox". Every failed export logs a
 `pdf.render_failed` event with a category (`sandbox_unavailable`,
 `browser_launch_failed`, `timeout`, `page_error`, `unknown`) and the exit code, never
 the renderer's own text, which can contain the render URL and its token.
-`quiltor config` lists `QUILTOR_PDF_SANDBOX`.
+`quiltor config` lists `QUILTOR_PDF_SANDBOX`; `quiltor run` follows it too when it exports a PDF
+with an installed Chrome or Edge.
 
 Sessions live in process memory. Restarting the container therefore signs web users out.
 
@@ -507,6 +560,12 @@ processes.
   Quiltor that was alone on the data folder when it started, once it is older than 24 hours. The
   log then says `storage.staging_swept` with the count. Beside another Quiltor, on a drive
   without file locks or in linked subfolders of the data folder it removes nothing.
+- **A map image that nothing uses any more** is removed when its world is opened, after 30 days at
+  the earliest. It stays as long as a place, the trash, a saved version or an automatic backup in
+  the rotation refers to it. If one version or backup cannot be read, Quiltor removes nothing in
+  that world. The 30 days start again when you restore a version or a backup, or settle a
+  synchronization conflict with the other device's copy. They go on when synchronizing only takes
+  over the newer state of another device.
 - If a start waits too long for another one, the log says `startup.lock_timeout`. It then goes
   on, but later starts do not see it.
 

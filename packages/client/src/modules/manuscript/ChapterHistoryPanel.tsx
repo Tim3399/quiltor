@@ -19,6 +19,7 @@ import { type SnapshotInfo, snapshotName, type VersionDiffProjection } from "../
 import type { ChapterHistoryState } from "./useChapterHistory";
 import { useChapterTimeline } from "./useChapterTimeline";
 import "./ChapterHistoryPanel.css";
+import { wordCount } from "./wordCount";
 
 type HistoryView = "single" | "timeline";
 
@@ -28,10 +29,6 @@ const CHANGE_LABELS = {
   deleted: "chapterTimelineDeleted",
   unknown: "chapterTimelineUnknown",
 } as const satisfies Record<ChapterTimelineEntry["change"], string>;
-
-function wordCount(text: string): number {
-  return text.split(/\s+/u).filter(Boolean).length;
-}
 
 export interface ChapterHistoryPanelProps {
   /** The chapter whose versions the timeline lists. */
@@ -44,6 +41,8 @@ export interface ChapterHistoryPanelProps {
   state: ChapterHistoryState;
   onClose: () => void;
   onRefChange: (value: string) => void;
+  /** Asks for the chosen version again after no place for the comparison was free. */
+  onRetry?: () => void;
 }
 
 export function ChapterHistoryPanel({
@@ -56,6 +55,7 @@ export function ChapterHistoryPanel({
   state,
   onClose,
   onRefChange,
+  onRetry,
 }: ChapterHistoryPanelProps) {
   const { t, locale } = useI18n();
   const [view, setView] = useState<HistoryView>("single");
@@ -161,16 +161,20 @@ export function ChapterHistoryPanel({
                   : t("chapterTimelineSkippedMany", { n: timeline.skipped })}
               </p>
             )}
-            {timeline.state === "error" ? (
+            {timeline.state === "error" || timeline.state === "busy" ? (
               <Alert
-                tone="danger"
+                tone={timeline.state === "busy" ? "info" : "danger"}
                 action={
                   <Button size="compact" onClick={timeline.retry}>
                     {t("chapterTimelineRetry")}
                   </Button>
                 }
               >
-                {t("chapterTimelineLoadError")}
+                {t(
+                  timeline.state === "busy"
+                    ? "errorHistoryComparisonBusy"
+                    : "chapterTimelineLoadError",
+                )}
               </Alert>
             ) : timeline.state === "loading" ? (
               <ProgressBar label={t("loadingVersion")} />
@@ -208,6 +212,18 @@ export function ChapterHistoryPanel({
         )}
         {state === "loading" ? (
           <ProgressBar label={t("loadingVersion")} />
+        ) : state === "busy" ? (
+          <Alert
+            tone="info"
+            role="status"
+            action={
+              <Button size="compact" onClick={onRetry}>
+                {t("chapterTimelineRetry")}
+              </Button>
+            }
+          >
+            {t("errorHistoryComparisonBusy")}
+          </Alert>
         ) : state === "error" ? (
           <Alert tone="danger">{t("versionLoadError")}</Alert>
         ) : (

@@ -31,6 +31,8 @@ const shell = vi.hoisted(() => ({
   openExample: vi.fn(),
   markPreviewExpired: vi.fn(),
   previewExpired: false,
+  // The server could not say whether it has accounts; the page goes by what stands in for it.
+  capabilitiesFailed: false,
   // A save that is still out when the documents are to be let go.
   saveStillOut: false,
 }));
@@ -80,7 +82,13 @@ vi.mock("../shell/useShellStatus", () => ({
   }),
 }));
 vi.mock("../shell/useCapabilities", () => ({
-  useCapabilities: () => capabilitiesStub(),
+  useCapabilities: () =>
+    shell.capabilitiesFailed
+      ? {
+          ...capabilitiesStub({ multiUser: false, signOut: false, deviceSync: false }),
+          known: false,
+        }
+      : capabilitiesStub(),
 }));
 vi.mock("../shell/useTheme", () => ({ useTheme: () => themeStub() }));
 vi.mock("./WorkspaceSurface", () => ({
@@ -140,6 +148,8 @@ beforeEach(() => {
   shell.openExample.mockReset();
   shell.previewExpired = false;
   shell.saveStillOut = false;
+  shell.capabilitiesFailed = false;
+  shell.holder = { kind: "user", sub: "ada" };
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   save = vi.spyOn(quiltorClient.application.manuscript, "save").mockResolvedValue(saved);
   vi.spyOn(quiltorClient.application.storyWorld, "save").mockResolvedValue(saved);
@@ -310,6 +320,19 @@ describe("signing out when the request fails", () => {
       expect(shell.leave).toHaveBeenCalledWith({ logoutUrl: "https://id.test/" }),
     );
     expect(keptDraft(OTHER_WORLD, "manuscript")).toBeNull();
+    expect(historyKept()).toBe(false);
+  });
+
+  it("signs a named user out while the server could not say whether it has accounts (T-188)", async () => {
+    shell.capabilitiesFailed = true;
+    shell.holder = null;
+    writeHistory();
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    expect(historyKept()).toBe(true);
+    await choose("Abmelden");
+    await waitFor(() => expect(shell.leave).toHaveBeenCalledOnce());
+    expect(shell.logout).toHaveBeenCalledOnce();
     expect(historyKept()).toBe(false);
   });
 

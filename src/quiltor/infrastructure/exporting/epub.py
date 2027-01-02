@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import hashlib
 import io
-import json
 import re
 import zipfile
 from collections.abc import Mapping, Sequence
@@ -14,8 +12,9 @@ from xml.sax.saxutils import escape
 from quiltor.application.manuscript_export import (
     ExportLimitExceeded,
     InvalidExportContent,
-    word_count,
 )
+from quiltor.domain.canonical_json import canonical_digest
+from quiltor.domain.white_space import trimmed_name, word_count
 from quiltor.infrastructure.exporting._manuscript import (
     ExportChapter,
     formatted_runs,
@@ -102,7 +101,7 @@ def _options(
         if not isinstance(value, str):
             raise InvalidExportContent("EPUB export options are invalid.")
     if (
-        not options.title.strip()
+        not trimmed_name(options.title)
         or len(options.title) > 1_000
         or len(options.author) > 1_000
         or len(options.language) > 64
@@ -151,8 +150,7 @@ def _content_identifier(chapters: tuple[ExportChapter, ...], options: EpubExport
         "language": options.language,
         "title": options.title,
     }
-    encoded = json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
-    return f"urn:sha256:{hashlib.sha256(encoded).hexdigest()}"
+    return f"urn:sha256:{canonical_digest(value)}"
 
 
 class _PackageBudget:

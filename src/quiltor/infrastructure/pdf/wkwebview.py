@@ -57,10 +57,10 @@ from quiltor.infrastructure.pdf.book_document import (
     RENDER_STATE_JS,
     render_state,
     validate_paper_mm,
+    webkit_paper_points,
 )
 from quiltor.infrastructure.platform.restore_staging import pdf_scratch
 
-POINTS_PER_MM = 72 / 25.4
 POLL_INTERVAL_SECONDS = 0.25
 CONTENT_PROCESS_ENDED = "The web content process ended during the PDF export. Export again."
 WITHOUT_TEXT = "The PDF export produced pages without text. Export again."
@@ -288,9 +288,7 @@ def _navigation_delegate():
             try:
                 target = self.target
                 info = AppKit.NSPrintInfo.sharedPrintInfo().copy()
-                info.setPaperSize_(
-                    AppKit.NSMakeSize(paper_mm[0] * POINTS_PER_MM, paper_mm[1] * POINTS_PER_MM)
-                )
+                info.setPaperSize_(AppKit.NSMakeSize(*webkit_paper_points(paper_mm)))
                 # Zero here; the page's own @page rule owns the margins.
                 for setter in (
                     "setTopMargin_",

@@ -1,8 +1,11 @@
 import type { WorldInfo } from "../../modules/story-world";
+import { newRandomId } from "../../shared/pageLocks";
 import type { SaveMark, VersionedDocument, VersionedDocumentGateway } from "../application";
-import { ApplicationGatewayError, SAVE_TIMEOUT_CODE } from "../application";
+import { ApplicationGatewayError, SAVE_INVALID_CODE, SAVE_TIMEOUT_CODE } from "../application";
 import { type DecodedDocumentV1, DOCUMENT_MEDIA_TYPE_V1 } from "../contracts/v1/documentEnvelope";
+import { WireContractError } from "../contracts/v1/validation";
 import { decodeWorldInfoV1 } from "../contracts/v1/worlds";
+import { limitWaiting } from "../exportClock";
 import { currentMessages } from "./locale";
 import {
   currentWorldSelection,
@@ -30,6 +33,21 @@ function staleDocumentSelection(): ApplicationGatewayError {
       retryable: true,
     },
   );
+}
+
+/**
+ * The body of a save. A document that cannot be written down is no failed request, but its text is
+ * just as unsaved: whatever is wrong with it, the author learns of it as of one (T-700).
+ */
+function encodedBody(encode: () => unknown): string {
+  try {
+    return JSON.stringify(encode());
+  } catch (reason) {
+    throw new ApplicationGatewayError(currentMessages().saveInvalid, SAVE_INVALID_CODE, {
+      category: "invalid_request",
+      params: { path: reason instanceof WireContractError ? reason.path : String(reason) },
+    });
+  }
 }
 
 function saveTimedOut(): ApplicationGatewayError {
@@ -67,13 +85,6 @@ function responseRevision(response: Response): number | undefined {
   return revision;
 }
 
-/** A random id of a line of work. `randomUUID` exists on secure origins only, `getRandomValues` always. */
-function writerId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
-}
-
 /** Saves of one writer, each containing the one before. Only in memory: a reloaded or duplicated
  * tab is another writer, as it has to be. */
 interface Line {
@@ -81,7 +92,7 @@ interface Line {
   last?: SaveMark;
 }
 
-const newLine = (): Line => ({ writer: writerId() });
+const newLine = (): Line => ({ writer: newRandomId() });
 
 function formatMark({ writer, seq }: SaveMark): string {
   return `${writer}:${seq}`;
@@ -266,10 +277,10 @@ export function createDocumentTransport<TModel extends object>(
     const selection = currentWorldSelection(state);
     const expected = state.revisions[kind];
     // Encoding first: what throws was never sent.
-    const body = JSON.stringify(encode(data, expected));
+    const body = encodedBody(() => encode(data, expected));
     const stillHere = () => on === line && isCurrentWorldSelection(state, selection);
     const limit = saveTimeout ? new AbortController() : undefined;
-    const timer = limit && setTimeout(() => limit.abort(), saveTimeout?.afterMs);
+    const stop = saveTimeout && limit && limitWaiting(saveTimeout.afterMs, () => limit.abort());
     try {
       const result = await put(body, expected, on, [], undefined, limit?.signal);
       // An answer from before another version was loaded says nothing about that one.
@@ -281,7 +292,7 @@ export function createDocumentTransport<TModel extends object>(
       if (isConflict(reason) && stillHere()) standOn(expected, newLine());
       throw reason;
     } finally {
-      clearTimeout(timer);
+      stop?.();
     }
   };
 
@@ -294,14 +305,14 @@ export function createDocumentTransport<TModel extends object>(
   const askWhetherStored = async (data: TModel, expected: number, stillHere: () => boolean) => {
     if (!saveTimeout) throw saveTimedOut();
     const question = new AbortController();
-    const timer = setTimeout(() => question.abort(), saveTimeout.clarifyMs);
+    const stop = limitWaiting(saveTimeout.clarifyMs, () => question.abort());
     let stored: VersionedDocument<TModel>;
     try {
       stored = (await read(question.signal)).versioned;
     } catch {
       throw saveTimedOut();
     } finally {
-      clearTimeout(timer);
+      stop();
     }
     if (!stillHere() || stored.revision <= expected || !saveTimeout.same(stored.document, data))
       throw saveTimedOut();
@@ -326,7 +337,7 @@ export function createDocumentTransport<TModel extends object>(
   const worldAsItIs = async (limitMs: number): Promise<WorldInfo | undefined> => {
     const { worldId } = currentWorldSelection(state);
     const question = new AbortController();
-    const timer = setTimeout(() => question.abort(), limitMs);
+    const stop = limitWaiting(limitMs, () => question.abort());
     try {
       const response = await fetchOrFail("/api/worlds", {
         cache: "no-store",
@@ -344,7 +355,7 @@ export function createDocumentTransport<TModel extends object>(
     } catch {
       return undefined;
     } finally {
-      clearTimeout(timer);
+      stop();
     }
   };
 
@@ -356,7 +367,7 @@ export function createDocumentTransport<TModel extends object>(
   ) => {
     const from = currentLine();
     const selection = currentWorldSelection(state);
-    const body = JSON.stringify(encode(data, expectedRevision));
+    const body = encodedBody(() => encode(data, expectedRevision));
     if (out?.body === body && isCurrentWorldSelection(state, out.selection)) return out.answer;
     const repeated =
       unanswered?.body === body && isCurrentWorldSelection(state, unanswered.selection);

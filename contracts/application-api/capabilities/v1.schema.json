@@ -30,7 +30,7 @@
       ],
       "properties": {
         "multiUser": {
-          "description": "More than one identity signs in here (OIDC). For diagnostics and wording only; branch on the flags below.",
+          "description": "More than one identity signs in here (OIDC). Whether there are accounts here. The client goes by it to tell whose work a page holds; for what it offers it branches on the flags below.",
           "type": "boolean"
         },
         "signOut": {
@@ -59,6 +59,10 @@
         },
         "testHooks": {
           "description": "The server runs with QUILTOR_TEST_HOOKS=1, so the client may offer its test profile. Read from the environment only; false on every real installation.",
+          "type": "boolean"
+        },
+        "desktopWindow": {
+          "description": "Sent by the desktop app only, always true: the page runs in its window, which refuses downloads. Without the native bridge the client then reports no file as saved (T-277).",
           "type": "boolean"
         },
         "windowStoreKept": {

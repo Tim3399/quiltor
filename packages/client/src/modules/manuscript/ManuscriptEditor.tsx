@@ -16,7 +16,13 @@ import { createPortal } from "react-dom";
 import { EchoGuard, REPORT_AGAIN_MS } from "../../shared/echoGuard";
 import { editorNavigationKeymap } from "../../shared/editorNavigationKeymap";
 import { useLatest } from "../../shared/hooks/useLatest";
-import { pendingSelection, withPendingSelection } from "../../shared/pendingSelection";
+import { randomId } from "../../shared/id";
+import { minimalChange, throughChange } from "../../shared/minimalChange";
+import {
+  nativeSelection,
+  pendingSelection,
+  withPendingSelection,
+} from "../../shared/pendingSelection";
 import type { VersionDiffProjection } from "../history";
 import type { FigureNode } from "../story-world";
 import { EntityMentionCard, type EntityMentionDescription } from "./EntityMentionCard";
@@ -31,12 +37,14 @@ import {
   setIssueDecorations,
   setMarkDecorations,
   setMentionDecorations,
+  setReadabilityBars,
   setSearchDecorations,
   setVersionDiffDecorations,
 } from "./editorDecorations";
 import { mapMarks, toggleMark } from "./marks";
 import { mapMentions } from "./mentions";
 import type { EntityMention, TextMark, TextMarkKind, WritingIssue } from "./model";
+import type { ReadabilityStep } from "./readability";
 
 const controlledUpdate = Annotation.define<boolean>();
 // Stable stand-ins for absent decoration props. A fresh `[]` default differs on every render
@@ -55,6 +63,10 @@ export const NO_SEARCH_MATCHES: Array<{ from: number; to: number }> = [];
 // transaction carries a native selection the view has not read yet (T-161).
 function decorate(instance: EditorView | null, effects: StateEffect<unknown>) {
   instance?.dispatch(withPendingSelection(instance, { effects }));
+}
+
+function sameRange(a: { anchor: number; head: number }, b: { anchor: number; head: number }) {
+  return a.anchor === b.anchor && a.head === b.head;
 }
 
 export type EditorTextSelection = {
@@ -77,6 +89,29 @@ function searchBarMargin(view: EditorView) {
   return { top: (Number.parseFloat(getComputedStyle(bar).top) || 0) + bar.offsetHeight + 4 };
 }
 
+/**
+ * The part of the window in which the text can be read: below a pinned search bar and above the
+ * keyboard of a phone, which covers the page without making it smaller.
+ */
+function readableSpan(view: EditorView) {
+  const scroller = view.dom.closest(".editor-scroll")?.getBoundingClientRect();
+  const { visualViewport } = window;
+  const above = visualViewport ? visualViewport.offsetTop : 0;
+  const below = above + (visualViewport?.height ?? window.innerHeight);
+  return {
+    top: Math.max(above, scroller?.top ?? 0) + (searchBarMargin(view)?.top ?? 0),
+    bottom: Math.min(below, scroller?.bottom ?? below),
+    /** Where a line scrolled to the center comes to stand. */
+    center: scroller ? (scroller.top + scroller.bottom) / 2 : (above + below) / 2,
+  };
+}
+
+function isReadable(view: EditorView, position: number) {
+  const line = view.coordsAtPos(position);
+  const { top, bottom } = readableSpan(view);
+  return !!line && line.bottom > line.top && line.top >= top && line.bottom <= bottom;
+}
+
 /** Where the editor's document starts inside an enclosing scroller, in that scroller's offsets. */
 function documentOffsetIn(view: EditorView, scroller: HTMLElement) {
   return view.documentTop - scroller.getBoundingClientRect().top + scroller.scrollTop;
@@ -96,8 +131,14 @@ export type EditorViewSelection = {
 
 export type ManuscriptEditorHandle = {
   focus: () => void;
+  /** The caret the author sees; a native one CodeMirror has not read yet is taken over first. */
   getPosition: () => ManuscriptEditorPosition;
+  /** The words selected at this moment; `onSelection` reports them a frame later. */
+  selectedText: () => string;
   restorePosition: (position: ManuscriptEditorPosition) => void;
+  /** Says where the caret stands in the text that comes from outside with this commit, and
+   * whether its words are in sight now and have to stay so. */
+  placeCaretInNextText: (position: number, inSight: boolean) => void;
   /** Run after CodeMirror has completed its pending geometry measurement and scroll anchoring. */
   afterMeasure?: (callback: (hasFocus: boolean) => void) => () => void;
   /** The document position at `scrollTop` of the given scroller; null above the text. */
@@ -110,7 +151,10 @@ export type ManuscriptEditorHandle = {
   /** Bold or italic over a range -- the marked one by default. */
   toggleMark: (kind: TextMarkKind, range?: { from: number; to: number }) => boolean;
   cut: (from: number, to: number) => void;
-  reveal: (from: number, to: number) => void;
+  /** The last of the places that the author sees at this moment. */
+  lastInView: <Place extends { from: number; to: number }>(places: Place[]) => Place | null;
+  /** Scrolls to a range and puts the caret at its start; `focus` is false for a search bar. */
+  reveal: (from: number, to: number, focus?: boolean) => void;
 };
 
 export type ManuscriptEditorPosition = {
@@ -130,6 +174,7 @@ export function ManuscriptEditor({
   issues = NO_ISSUES,
   entities = NO_ENTITIES,
   held = null,
+  readabilityLabels = null,
   searchMatches = NO_SEARCH_MATCHES,
   activeSearchMatch = null,
   readOnly = false,
@@ -158,6 +203,8 @@ export function ManuscriptEditor({
   entities?: FigureNode[];
   /** The passage the writing aid is holding, kept visible while focus is elsewhere. */
   held?: { from: number; to: number } | null;
+  /** The words of the three readability steps; with them every paragraph carries its bar. */
+  readabilityLabels?: Record<ReadabilityStep, string> | null;
   searchMatches?: Array<{ from: number; to: number }>;
   activeSearchMatch?: { from: number; to: number } | null;
   readOnly?: boolean;
@@ -247,6 +294,8 @@ export function ManuscriptEditor({
     scrollTop: number;
     scrollLeft: number;
   } | null>(null);
+  /** Where the caret goes with the next text from outside, if somebody knows better. */
+  const nextCaret = useRef<{ position: number; inSight: boolean } | null>(null);
   const wasReadOnly = useRef(readOnly);
   const [completion, setCompletion] = useState<EditorCompletion | null>(null);
   // The card is React's, rendered through the node CodeMirror hands over, so
@@ -440,7 +489,7 @@ export function ManuscriptEditor({
                 if (!next) return false;
                 const mention = next.entity
                   ? {
-                      id: crypto.randomUUID(),
+                      id: randomId(),
                       elementId: next.entity.id,
                       from: next.start,
                       to: next.start + next.word.length,
@@ -505,7 +554,9 @@ export function ManuscriptEditor({
             },
           }),
           EditorView.updateListener.of((update) => {
-            if (update.docChanged || update.selectionSet) reportViewSelection(update.view);
+            if (update.docChanged || update.selectionSet) {
+              reportViewSelection(update.view);
+            }
             if (update.docChanged) {
               const range = update.state.selection.main;
               setCompletion(
@@ -572,19 +623,57 @@ export function ManuscriptEditor({
       }),
     });
     view.current = instance;
+    // An arrow key moves the browser's caret at once; CodeMirror takes it over on a later
+    // selectionchange, key or measure, and drops a selectionchange that arrives after focus
+    // has left the editor (T-570). The native selection is the author's only while the editor
+    // has focus, and at the moment it loses it: without focus, a redraw (a writing hint) moves
+    // that selection and CodeMirror does not write it back.
+    const takeUnreadSelection = () => {
+      const native = nativeSelection(instance);
+      if (!native || sameRange(native, instance.state.selection.main)) return;
+      // A composition or a held Android key is still CodeMirror's to finish.
+      if (instance.compositionStarted || instance.plugin(pendingSelection)?.held) return;
+      instance.dispatch({
+        selection: EditorSelection.single(native.anchor, native.head),
+        userEvent: "select",
+      });
+    };
+    // Leaving the editor is the last such moment: the click that opens another view or a menu
+    // takes focus first, and the session saved from the state is what the return restores.
+    instance.contentDOM.addEventListener("blur", takeUnreadSelection);
+    // When a script gives the text the focus back, as a closing dialog does, the native selection
+    // is not the author's: the browser puts the caret at the start of the text, and a redraw
+    // without focus moves one end of the selected word there. CodeMirror sets that right with the
+    // next selectionchange; until then every reader of the native selection would take it for the
+    // author's (F-204s15-4). The state holds what the author selected, so it is drawn at once.
+    const content = instance.contentDOM;
+    const focusContent = content.focus.bind(content);
+    content.focus = (options) => {
+      const already = instance.root.activeElement === content;
+      focusContent(options);
+      if (!already && instance.root.activeElement === content) instance.focus();
+    };
     editorRef.current = {
       focus: () => instance.focus(),
-      getPosition: () => ({
-        anchor: instance.state.selection.main.anchor,
-        head: instance.state.selection.main.head,
-        focused: instance.hasFocus,
-      }),
+      getPosition: () => {
+        if (instance.hasFocus) takeUnreadSelection();
+        const { anchor, head } = instance.state.selection.main;
+        return { anchor, head, focused: instance.hasFocus };
+      },
+      selectedText: () => {
+        if (instance.hasFocus) takeUnreadSelection();
+        const { from, to } = instance.state.selection.main;
+        return instance.state.sliceDoc(from, to);
+      },
       restorePosition: ({ anchor, head, focused }) => {
         const length = instance.state.doc.length;
         const safeAnchor = Math.max(0, Math.min(anchor, length));
         const safeHead = Math.max(0, Math.min(head, length));
         instance.dispatch({ selection: EditorSelection.range(safeAnchor, safeHead) });
         if (focused) instance.focus();
+      },
+      placeCaretInNextText: (position, inSight) => {
+        nextCaret.current = { position, inSight };
       },
       scrollAnchorAt: (scroller, scrollTop) => {
         const height = scrollTop - documentOffsetIn(instance, scroller);
@@ -640,7 +729,7 @@ export function ManuscriptEditor({
         if (readOnlyRef.current) return;
         const range = instance.state.selection.main;
         const mention = {
-          id: crypto.randomUUID(),
+          id: randomId(),
           elementId: entity.id,
           from: range.from,
           to: range.from + entity.name.length,
@@ -682,16 +771,28 @@ export function ManuscriptEditor({
         });
         instance.focus();
       },
-      reveal: (from, to) => {
+      lastInView: (places) => {
+        const { from: first, to: last } = instance.viewport;
+        for (const place of [...places].reverse()) {
+          if (place.from < first || place.to > last) continue;
+          if (isReadable(instance, place.from)) return place;
+        }
+        return null;
+      },
+      reveal: (from, to, focus = true) => {
         const safeFrom = Math.max(0, Math.min(from, instance.state.doc.length)),
           safeTo = Math.max(safeFrom, Math.min(to, instance.state.doc.length));
+        // On a small screen the bar or the keyboard may cover the center: then right below the bar.
+        const { top, bottom, center } = readableSpan(instance);
+        const covered = center - instance.defaultLineHeight < top;
+        const hidden = center + instance.defaultLineHeight > bottom;
         instance.dispatch({
           selection: EditorSelection.cursor(safeFrom),
           effects: EditorView.scrollIntoView(EditorSelection.range(safeFrom, safeTo), {
-            y: "center",
+            y: covered || hidden ? "start" : "center",
           }),
         });
-        instance.focus();
+        if (focus) instance.focus();
       },
     };
     reportViewSelection(instance);
@@ -701,6 +802,8 @@ export function ManuscriptEditor({
       selectionRef.current(null);
       editorRef.current = null;
       view.current = null;
+      // destroy() blurs a focused view; nothing is left then to report to.
+      instance.contentDOM.removeEventListener("blur", takeUnreadSelection);
       instance.destroy();
     };
   }, [editorRef, label, placeholder]);
@@ -750,14 +853,35 @@ export function ManuscriptEditor({
     // While a report is on its way, `value` is an older text of the author's own: the document
     // is ahead and stays. A value from outside replaces it, and what was typed since with it.
     if (outside) guardRef.current.clear();
-    if (!guardRef.current.pending && instance.state.doc.toString() !== value) {
+    const given = nextCaret.current;
+    nextCaret.current = null;
+    const shown = guardRef.current.pending ? value : instance.state.doc.toString();
+    if (shown === value) {
+      if (restored) instance.dispatch({ selection: EditorSelection.single(anchor, head) });
+    } else if (!restored && !readOnly) {
+      // An undo, or another writer: the caret stays at its words, and in sight if it was (T-455).
+      const { main } = instance.state.selection;
+      const change = minimalChange(shown, value, main.head);
+      const seen = given?.inSight || isReadable(instance, main.head);
+      const atChange = main.head === change.from || main.head === change.to;
+      const { anchor: start, head: end } = given
+        ? { anchor: given.position, head: given.position }
+        : throughChange(main, change, shown, value);
+      const selection = EditorSelection.range(start, end);
+      instance.dispatch({
+        changes: change,
+        // Set during a composition it would break it off (T-161); CodeMirror maps it as well.
+        ...(!instance.compositionStarted && { selection }),
+        // Not the effect of the same name: CodeMirror clips its place to the text from before.
+        scrollIntoView: seen || (atChange && given === null),
+        annotations: controlledUpdate.of(true),
+      });
+    } else {
       instance.dispatch({
         changes: { from: 0, to: instance.state.doc.length, insert: value },
         selection: EditorSelection.single(anchor, head),
         annotations: controlledUpdate.of(true),
       });
-    } else if (restored) {
-      instance.dispatch({ selection: EditorSelection.single(anchor, head) });
     }
     if (restored) {
       instance.scrollDOM.scrollTop = restored.scrollTop;
@@ -780,6 +904,9 @@ export function ManuscriptEditor({
   useEffect(() => {
     decorate(view.current, setHeldSelection.of(held));
   }, [held]);
+  useEffect(() => {
+    decorate(view.current, setReadabilityBars.of(readabilityLabels));
+  }, [readabilityLabels]);
   useEffect(() => {
     decorate(
       view.current,

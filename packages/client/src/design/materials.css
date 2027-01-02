@@ -11,6 +11,12 @@
   backdrop-filter: blur(var(--blur-sheet));
 }
 
+/* What cannot be used until something above it is done: its fields recede and its text stays as
+   readable as before. Buttons show the design system's own disabled look. */
+.material-veiled :is(input, select, textarea):disabled {
+  opacity: var(--opacity-veil);
+}
+
 @media (prefers-contrast: more) {
   .material-toolbar,
   .material-popover,

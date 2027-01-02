@@ -66,6 +66,8 @@ class SessionData:
     # The provider has not confirmed the roles lately and can still be asked: `roles` is empty
     # because nothing is known, not because the account has none (T-584, D-722).
     roles_stale: bool = False
+    # Set for a session made from a render token alone: the one world it may read (T-555).
+    render_world: str | None = None
 
 
 MAX_ROLES = 256

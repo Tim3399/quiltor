@@ -10,9 +10,15 @@ found by the author, not by a tool.
 - Every string literal in `locales/de/*.ts`, not only `key: "value"` pairs.
 - Every string literal and JSX text node in the client sources under `packages/client/src`
   (`.ts` and `.tsx`), except tests, stories and `design/testing`. This is the "hard-wired
-  German" case; today the catalog check keeps it small, but it is not zero.
+  German" case.
 - Not read: comments, identifiers, `locales/en`. Developer-facing text is English and may
   quote a German string.
+
+The same command also fails when it finds a German word it knows, an umlaut or a German quotation
+mark in the client's code (T-299): labels, sentences and names of saved files come from `locales`.
+`tools/quality/german_literals.mjs` holds the words, and `check_i18n.mjs` the few lines that stay,
+each with its reason. A German word that is not on the list passes, so add the ones a finding
+brings.
 
 ## The list
 

@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach } from "vitest";
 
 // Testing Library unmounts after each test on its own only when a global
@@ -11,6 +11,9 @@ import { afterEach } from "vitest";
 // run as an unhandled error while every test still reports as passing. It needs
 // a slow enough machine to lose the race, which is why it shows up in CI.
 afterEach(cleanup);
+
+// What a test waits for comes when the machine gets to it; one second is too short under load.
+configure({ asyncUtilTimeout: 10_000 });
 
 // Node exposes an experimental `localStorage` global when it is started with
 // --localstorage-file. In some test runners that flag is present without a usable

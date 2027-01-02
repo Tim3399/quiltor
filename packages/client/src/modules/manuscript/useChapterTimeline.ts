@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type ChapterTimelineEntry, quiltorClient } from "../../platform";
+import { type ChapterTimelineEntry, isComparisonBusy, quiltorClient } from "../../platform";
 
-export type ChapterTimelineState = "idle" | "loading" | "error";
+export type ChapterTimelineState = "idle" | "loading" | "error" | "busy";
 
 /** Versions read per page; the server allows 1 to 50. */
 export const CHAPTER_TIMELINE_PAGE = 20;
@@ -50,8 +50,8 @@ export function useChapterTimeline(
         setNext(page.next);
         setState("idle");
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setState("error");
+      .catch((error) => {
+        if (!controller.signal.aborted) setState(isComparisonBusy(error) ? "busy" : "error");
       });
   }, []);
 

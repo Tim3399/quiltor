@@ -2,13 +2,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../../i18n";
+import { I18nProvider, uiLocaleStorageKey } from "../../../i18n";
 import { TimelineStrip } from "./TimelineStrip";
 
 const originalScrollIntoView = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(uiLocaleStorageKey);
   vi.unstubAllGlobals();
   Reflect.deleteProperty(Element.prototype, "scrollTo");
   if (originalScrollIntoView) {
@@ -19,6 +20,28 @@ afterEach(() => {
 });
 
 describe("TimelineStrip", () => {
+  it.each([
+    ["de", "12.03.1420"],
+    ["en", "03/12/1420"],
+  ])("writes a moment's date the way the %s interface does", (locale, date) => {
+    localStorage.setItem(uiLocaleStorageKey, locale);
+    render(
+      <I18nProvider>
+        <TimelineStrip
+          timeline={[{ id: "betrayal", title: "Verrat", date: "1420-03-12" }]}
+          activeId={null}
+          playing={false}
+          onPlay={vi.fn()}
+          onSelect={vi.fn()}
+          onAdd={vi.fn()}
+          onPatch={vi.fn()}
+          onDelete={vi.fn()}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByRole("button", { name: /Verrat/ })).toHaveTextContent(date);
+  });
+
   it("delegates its horizontal rail to the public ScrollArea contract", () => {
     const { container } = render(
       <I18nProvider>

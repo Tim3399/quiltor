@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { describe, expect, it } from "vitest";
 import { Dialog } from "../components/Dialog/Dialog";
@@ -154,5 +154,160 @@ describe("useOverlayFocus closing out of order (T-495)", () => {
     rerender(view(true, false));
     rerender(view(false, false));
     expect(hiddenState(content)).toEqual({ ariaHidden: "true", inert: false });
+  });
+});
+
+describe("useOverlayFocus and inert areas (F-N23s1-2)", () => {
+  it("wraps from a focused group that stands after the last button (F-N23s2-6)", () => {
+    render(
+      <Sheet open label="Waiting" onClose={() => {}}>
+        <button type="button">only step</button>
+        <div data-testid="note" tabIndex={-1}>
+          wait
+        </div>
+      </Sheet>,
+    );
+    const only = screen.getByRole("button", { name: "only step" });
+    for (const shiftKey of [false, true]) {
+      screen.getByTestId("note").focus();
+      fireEvent.keyDown(document, { key: "Tab", shiftKey });
+      expect(document.activeElement).toBe(only);
+    }
+  });
+
+  it("wraps Tab and Shift+Tab around what can still take the focus", () => {
+    render(
+      <Sheet open label="Veiled" onClose={() => {}}>
+        <button type="button">first step</button>
+        <button type="button">last step</button>
+        <div inert>
+          <button type="button">behind the veil</button>
+        </div>
+      </Sheet>,
+    );
+    const first = screen.getAllByRole("button")[0];
+    const last = screen.getByRole("button", { name: "last step" });
+    last.focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+  });
+
+  it("leaves Tab to the browser from one disclosure to the next (F-N23s4-6)", () => {
+    render(
+      <Sheet open label="Compare" onClose={() => {}}>
+        {["one", "two", "three"].map((name) => (
+          <details key={name}>
+            <summary>{name}</summary>
+            <button type="button">{`inside ${name}`}</button>
+          </details>
+        ))}
+      </Sheet>,
+    );
+    const close = screen.getByText("one");
+    for (const name of ["one", "two"]) {
+      screen.getByText(name).focus();
+      // Not prevented: the hook did not move the focus.
+      expect(fireEvent.keyDown(document, { key: "Tab" })).toBe(true);
+    }
+    // The last thing that takes the focus is the third summary, not the button it hides.
+    screen.getByText("three").focus();
+    expect(fireEvent.keyDown(document, { key: "Tab" })).toBe(false);
+    expect(document.activeElement).toBe(close);
+  });
+
+  it("goes from a focused group to the button it holds (F-N23s4-4)", () => {
+    render(
+      <Sheet open label="Step" onClose={() => {}}>
+        <button type="button">header</button>
+        <div data-testid="note" tabIndex={-1}>
+          <button type="button">install</button>
+        </div>
+        <button type="button">after</button>
+      </Sheet>,
+    );
+    screen.getByTestId("note").focus();
+    fireEvent.keyDown(document, { key: "Tab" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "install" }));
+    screen.getByTestId("note").focus();
+    fireEvent.keyDown(document, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "header" }));
+  });
+
+  it("leaves Tab between the parts of a date to the browser, and wraps behind them", async () => {
+    render(
+      <Inner title="Goals">
+        <input type="date" aria-label="due" />
+      </Inner>,
+    );
+    const date = screen.getByLabelText("due");
+    const stops = () => [...document.querySelectorAll<HTMLElement>("span[tabindex='0']")];
+    date.focus();
+    // To the next part: the focus stays in the field, and nothing is left behind.
+    expect(fireEvent.keyDown(date, { key: "Tab" })).toBe(true);
+    expect(stops()).toHaveLength(1);
+    await waitFor(() => expect(stops()).toEqual([]));
+    expect(date).toHaveFocus();
+    // Out of the last part: the browser reaches the stop behind the field.
+    fireEvent.keyDown(date, { key: "Tab" });
+    stops()[0].focus();
+    await waitFor(() => expect(screen.getByRole("button", { name: "close Goals" })).toHaveFocus());
+    expect(stops()).toEqual([]);
+  });
+
+  it("goes backward out of a date at the start, and into one at the end from behind", async () => {
+    render(
+      <Sheet open label="Dates" onClose={() => {}}>
+        <input type="date" aria-label="from" />
+        <input aria-label="between" />
+        <input type="date" aria-label="to" />
+      </Sheet>,
+    );
+    const [from, to] = [screen.getByLabelText("from"), screen.getByLabelText("to")];
+    from.focus();
+    expect(fireEvent.keyDown(from, { key: "Tab", shiftKey: true })).toBe(true);
+    const stop = from.previousElementSibling as HTMLElement;
+    stop.focus();
+    expect(stop).toHaveFocus();
+    await waitFor(() => expect(to).toHaveFocus());
+    expect(stop.isConnected).toBe(false);
+  });
+
+  it("enters a date at the end from behind, going backward", async () => {
+    render(
+      <Inner title="Goals">
+        <input type="date" aria-label="due" />
+      </Inner>,
+    );
+    const close = screen.getByRole("button", { name: "close Goals" });
+    const date = screen.getByLabelText("due");
+    close.focus();
+    // The browser goes on from the stop behind the field.
+    expect(fireEvent.keyDown(close, { key: "Tab", shiftKey: true })).toBe(true);
+    expect(document.activeElement?.previousElementSibling?.contains(date)).toBe(true);
+    await waitFor(() => expect(date).toHaveFocus());
+    expect(document.querySelector("span[tabindex]")).toBeNull();
+  });
+
+  it("leaves a Tab that is handled, and editable text, alone (F-N25s2-4)", () => {
+    render(
+      <Sheet open label="Note" onClose={() => {}}>
+        <button type="button">before</button>
+        {/* As an editor is: reached by Tab without a tabindex of its own. */}
+        <div data-testid="editor" contentEditable suppressContentEditableWarning>
+          text
+        </div>
+        <input aria-label="chooses" onKeyDown={(event) => event.preventDefault()} />
+      </Sheet>,
+    );
+    const editor = screen.getByTestId("editor");
+    editor.focus();
+    expect(fireEvent.keyDown(editor, { key: "Tab" })).toBe(true);
+    expect(document.activeElement).toBe(editor);
+    const chooses = screen.getByRole("textbox", { name: "chooses" });
+    chooses.focus();
+    fireEvent.keyDown(chooses, { key: "Tab" });
+    expect(document.activeElement).toBe(chooses);
   });
 });

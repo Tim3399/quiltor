@@ -91,7 +91,15 @@ class FakeAssistant:
 
 class FakeInteractionLogger:
     def record(
-        self, question, response=None, *, error="", owner_sub="", world_id="", engine="server"
+        self,
+        question,
+        response=None,
+        *,
+        error="",
+        owner_sub="",
+        world_id="",
+        engine="server",
+        provider="",
     ):
         return f"interaction-{question}"
 
@@ -689,6 +697,7 @@ class ServerJobDeadlineTests(unittest.TestCase):
         clock: StagedClock,
         mode: str = "chat",
         question: str = "Lege eine Zeitlinie für Tarek an.",
+        extraction_seconds: float = EXTRACTION_SECONDS,
         **stored,
     ) -> dict:
         # The route stores runBatches true for every extraction (routes/assistant.py).
@@ -697,7 +706,7 @@ class ServerJobDeadlineTests(unittest.TestCase):
             data = Path(tmp_name)
             create_world_file(data)
             runner = create_runner(
-                assistant, data, extraction_job_seconds=EXTRACTION_SECONDS, clock=clock
+                assistant, data, extraction_job_seconds=extraction_seconds, clock=clock
             )
             try:
                 job, _ = runner.submit(
@@ -745,20 +754,51 @@ class ServerJobDeadlineTests(unittest.TestCase):
         self.assertEqual(terminal["errorType"], "timeout")
         self.assertEqual(len(engine.started), 1)
 
-    def test_an_extraction_runs_past_ten_minutes(self):
+    def _extract(self, seconds: float, limit: float) -> tuple[dict, BatchEngine, StagedClock]:
+        """A world extraction of twelve chapters over the real AssistantRuntime."""
         clock = StagedClock()
-        engine = StagedEngine(clock, 11 * 60.0, plain_answer)
-        terminal = self._run(PartsAssistant(engine, parts=3), clock, mode="world_extraction")
-        self.assertEqual(terminal["status"], "completed")
-        self.assertEqual(len(engine.started), 3)
+        engine = BatchEngine(clock, seconds)
+        terminal = self._run(
+            chat_runtime(engine),
+            clock,
+            mode="world_extraction",
+            question="Aktualisiere das Weltmodell aus den ausgewählten Manuskriptkapiteln.",
+            extraction_seconds=limit,
+            manuscript=in_parts_manuscript(12),
+        )
+        return terminal, engine, clock
 
-    def test_an_extraction_ends_at_the_relay_total(self):
+    def test_an_extraction_runs_past_ten_minutes(self):
+        terminal, engine, clock = self._extract(4 * 60.0, EXTRACTION_SECONDS)
+        self.assertEqual(terminal["status"], "completed", terminal.get("error"))
+        self.assertNotIn("missing", terminal["result"]["extraction"])
+        self.assertGreater(clock.now - 1000.0, SERVER_JOB_SECONDS)
+        self.assertGreater(engine.started[-1] - 1000.0, SERVER_JOB_SECONDS)
+
+    def test_an_extraction_ends_at_the_limit_it_was_given(self):
+        # T-568: the real runtime meets the limit, not a stand-in that only calls its engine.
+        terminal, engine, _clock = self._extract(60.0, 150.0)
+        self.assertEqual(engine.started, [1000.0, 1060.0, 1120.0])
+        self.assertEqual(terminal["status"], "completed", terminal.get("error"))
+        reasons = [item["reason"] for item in terminal["result"]["extraction"]["missing"]]
+        self.assertIn("timeout", reasons)
+
+    def test_a_chat_about_chosen_chapters_is_one_call_and_ends_at_ten_minutes(self):
+        # N5: `runBatches` beside `chapterIds` reads nothing in parts, so it lengthens nothing.
         clock = StagedClock()
-        engine = StagedEngine(clock, EXTRACTION_SECONDS / 2 + 60.0, plain_answer)
-        terminal = self._run(PartsAssistant(engine, parts=3), clock, mode="world_extraction")
+        start = clock.now
+        engine = StagedEngine(clock, 6 * 60.0, peg_500)
+        terminal = self._run(
+            chat_runtime(engine),
+            clock,
+            runBatches=True,
+            chapterIds=["c0"],
+            manuscript=in_parts_manuscript(1),
+        )
         self.assertEqual(terminal["status"], "failed")
         self.assertEqual(terminal["errorType"], "timeout")
-        self.assertEqual(len(engine.started), 2)
+        self.assertTrue(engine.started)
+        self.assertTrue(all(at < start + SERVER_JOB_SECONDS for at in engine.started))
 
     def test_a_chat_read_in_parts_runs_past_ten_minutes(self):
         # "Read all chapters in parts" (AssistantDrawer, mode chat with runBatches) is

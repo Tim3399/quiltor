@@ -32,6 +32,8 @@ export const manuscriptImport = {
   manuscriptImportRefreshRequired:
     "Die Aufteilung, ein Titel oder ein Ordnerpfad wurde geändert. Prüfe die aktualisierte Vorschau vor dem Import.",
   manuscriptImportRefreshPreview: "Vorschau aktualisieren",
+  manuscriptImportTrackedChanges:
+    "Angenommene Änderungen aus der Nachverfolgung: {count}. Eingefügtes steht im Text, Gelöschtes nicht mehr, Verschobenes nur noch am neuen Ort. Willst du eine Änderung ablehnen, tu das zuerst in Word und wähle die Datei dann neu aus.",
   manuscriptImportWarnings: "Nicht vollständig übertragbare Inhalte",
   manuscriptImportWarningsIntro:
     "Diese Inhalte werden nicht vollständig übernommen. Bestätige jede Kategorie nach der Prüfung.",
@@ -70,9 +72,9 @@ export const manuscriptImport = {
   errorManuscriptImportLimitExceeded:
     "Die Manuskriptdatei überschreitet die zulässige Größe oder enthält zu viele Daten.",
   errorManuscriptImportUnsupportedContent:
-    "Die Manuskriptdatei enthält eine Struktur, die Quiltor nicht sicher übernehmen kann. Vereinfache sie und versuche es erneut.",
-  errorManuscriptImportTrackedMove:
-    "Die Manuskriptdatei enthält verschobene Textstellen, die in Word noch als Änderung vermerkt sind. Öffne die Datei in Word, nimm die Änderungen an oder lehne sie ab, speichere sie und versuche es erneut.",
+    "Die Manuskriptdatei enthält eine Struktur, zum Beispiel eine Tabelle oder ein Textfeld, die Quiltor nicht sicher übernehmen kann. Vereinfache sie und versuche es erneut.",
+  errorManuscriptImportTrackedChanges:
+    "Die Manuskriptdatei enthält nachverfolgte Änderungen, die Quiltor nicht sicher übernehmen kann. Öffne die Datei in Word, nimm die Änderungen an oder lehne sie ab, speichere sie und versuche es erneut.",
   errorManuscriptImportInvalidSelection:
     "Die gewählte Kapitelaufteilung oder Ordnerreihenfolge ist ungültig. Kapitel desselben Ordners müssen zusammenbleiben; prüfe Absätze und Ordnerpfade.",
   errorManuscriptImportPreviewMismatch:

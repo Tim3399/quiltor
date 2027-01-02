@@ -25,26 +25,30 @@ from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.delivery.http import world_quota
 from quiltor.delivery.http.routes import writing_assistance
 from quiltor.hosts.web import server
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_assistant_jobs import JOB_WAIT_SECONDS, execution, intent
 from tests.python.test_audit268_identity_support import (
+    GRAMMAR_CHECK,
     ISSUER,
+    PUBLIC_URL,
     SESSION_COOKIE,
     FakeProvider,
+    GrammarHarness,
     HostedHarness,
     make_directories,
 )
 from tests.python.test_server_logging import _LiveServer
 
-CHECK = "/api/writing-assistance/check"
 OK_RESULT = {"ok": True, "matches": []}
 
 
 def _raw_post(port: int, path: str, cookie: str, body: bytes) -> socket.socket:
     """Send a whole request on a fresh connection and leave it open for the caller."""
-    sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+    sock = socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT)
     sock.sendall(
         (
             f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\n"
+            f"Origin: {PUBLIC_URL}\r\n"
             f"Cookie: {SESSION_COOKIE}={cookie}\r\n"
             f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n"
         ).encode()
@@ -53,31 +57,15 @@ def _raw_post(port: int, path: str, cookie: str, body: bytes) -> socket.socket:
     return sock
 
 
-class GrammarAbortTests(HostedHarness):
+class GrammarAbortTests(GrammarHarness):
     """F-268-20: the client aborts its old check; the server thread stays in LanguageTool."""
-
-    def setUp(self) -> None:
-        super().setUp()
-        patcher = patch.object(
-            writing_assistance, "grammar_limiter", writing_assistance.GrammarLimiter()
-        )
-        patcher.start()
-        self.addCleanup(patcher.stop)
-
-    def _check(self, session: str):
-        return self.json_request(
-            "POST",
-            CHECK,
-            {"language": "de-DE", "text": "Hallo Welt.", "customWords": []},
-            cookies={SESSION_COOKIE: session},
-        )
 
     def _first_check_is_slow(self):
         entered = threading.Event()
         release = threading.Event()
         calls: list[int] = []
 
-        def check(language, text, words):
+        def check(language, text, *_settings):
             calls.append(1)
             if len(calls) == 1:
                 entered.set()
@@ -94,7 +82,7 @@ class GrammarAbortTests(HostedHarness):
             patch.dict("os.environ", {"QUILTOR_GRAMMAR_MAX_CONCURRENT": "2"}),
             patch.object(self.application.writing_assistance, "check", check),
         ):
-            old = _raw_post(self.port, CHECK, alice, body)
+            old = _raw_post(self.port, GRAMMAR_CHECK, alice, body)
             self.assertTrue(entered.wait(5))
             old.close()  # the client gave up on it
             status, document, _, _ = self._check(alice)
@@ -153,7 +141,7 @@ class GrammarAbortTests(HostedHarness):
         both_in = threading.Event()
         state = {"inside": 0, "peak": 0}
 
-        def check(language, text, words):
+        def check(language, text, *_settings):
             with guard:
                 state["inside"] += 1
                 state["peak"] = max(state["peak"], state["inside"])
@@ -369,6 +357,7 @@ class WorldBytesCacheTests(unittest.TestCase):
             data_directory=Path("cache-test"),
             list=lambda owner: [{"id": "w"}],
             list_trash=lambda owner: [],
+            list_previews=lambda owner: [],
         )
         self.app = SimpleNamespace(syncable=False, worlds=worlds)
 
@@ -414,13 +403,14 @@ class TrickledBodyTests(HostedHarness):
             patch.object(server, "BODY_READ_DEADLINE_SECONDS", 0.5),
             patch.object(server, "BODY_RECV_TIMEOUT_SECONDS", 5.0),
         ):
-            sock = socket.create_connection(("127.0.0.1", self.port), timeout=10)
+            sock = socket.create_connection(("127.0.0.1", self.port), timeout=REQUEST_TIMEOUT)
             reply = b""
             closed_after = None
             try:
                 sock.sendall(
                     (
                         f"POST /api/state?world={world} HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+                        f"Origin: {PUBLIC_URL}\r\n"
                         f"Cookie: {SESSION_COOKIE}={alice}\r\n"
                         "Content-Type: application/json\r\nContent-Length: 1000\r\n\r\n{"
                     ).encode()

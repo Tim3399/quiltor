@@ -5,7 +5,7 @@ import { useI18n } from "../../i18n";
 import type { FigureNode, FigureState } from "../story-world";
 import { orderedChapters } from "./binder/manuscriptTree";
 import type { Chapter, Manuscript } from "./model";
-import { wordCount } from "./wordCount";
+import { chapterWords } from "./wordCount";
 import "./FocusPanels.css";
 
 interface FocusPanelsProps {
@@ -78,9 +78,7 @@ export function FocusPanels({
                     </span>
                     <span className="focus-chapter-row__copy">
                       <strong>{chapter.title || t("untitled")}</strong>
-                      <small>
-                        {wordCount(chapter.body)} {t("words")}
-                      </small>
+                      <small>{t("nWords", { n: chapterWords(chapter) })}</small>
                     </span>
                   </span>
                 </Button>

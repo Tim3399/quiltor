@@ -211,6 +211,137 @@ describe("ManuscriptEditor selection", () => {
     expect(editor.hasFocus).toBe(true);
   });
 
+  // An arrow key moves the native caret at once; CodeMirror reads it a task later.
+  function moveNativeCaret(editor: EditorView, offset: number) {
+    const text = requireValue(editor.contentDOM.querySelector(".cm-line")?.firstChild, "line");
+    document.getSelection()?.collapse(text, offset);
+  }
+
+  function focusedEditorWithCaretAt(offset: number) {
+    const rendered = renderEditor();
+    rendered.editor.focus();
+    rendered.editor.dispatch({ selection: EditorSelection.cursor(offset) });
+    rendered.onViewSelectionChange.mockClear();
+    return rendered;
+  }
+
+  it("saves the caret the browser shows before CodeMirror has read it (T-570)", () => {
+    const { editor, handle, onViewSelectionChange } = focusedEditorWithCaretAt(3);
+    moveNativeCaret(editor, 4);
+    expect(editor.state.selection.main.head).toBe(3);
+
+    expect(handle.current?.getPosition()).toEqual({ anchor: 4, head: 4, focused: true });
+    expect(editor.state.selection.main).toMatchObject({ anchor: 4, head: 4 });
+    expect(onViewSelectionChange).toHaveBeenLastCalledWith({ anchor: 4, head: 4 });
+  });
+
+  it("takes the caret the browser shows when focus leaves the editor (T-570)", () => {
+    const { editor, onViewSelectionChange } = focusedEditorWithCaretAt(3);
+    moveNativeCaret(editor, 4);
+    expect(editor.state.selection.main.head).toBe(3);
+
+    // The event alone: jsdom's own blur() would drop the selection a browser keeps.
+    editor.contentDOM.dispatchEvent(new FocusEvent("blur"));
+
+    expect(editor.state.selection.main).toMatchObject({ anchor: 4, head: 4 });
+    expect(onViewSelectionChange).toHaveBeenLastCalledWith({ anchor: 4, head: 4 });
+  });
+
+  it("keeps the selected word when a script gives the focus back (F-204s15-4)", () => {
+    const { editor, handle } = focusedEditorWithCaretAt(3);
+    editor.dispatch({ selection: EditorSelection.range(6, 10) });
+    editor.contentDOM.blur();
+    // As a browser does it, jsdom puts the caret at the start of the text.
+    editor.contentDOM.focus();
+    expect(document.getSelection()?.toString()).toBe("Welt");
+    expect(handle.current?.selectedText()).toBe("Welt");
+    expect(editor.state.selection.main).toMatchObject({ anchor: 6, head: 10 });
+  });
+
+  it("keeps the selected word when a redraw moved one of its ends meanwhile", () => {
+    // What the browser shows right after its own focus(), before the editor's part begins.
+    let shown: (() => void) | undefined;
+    const focus = HTMLElement.prototype.focus;
+    vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (
+      this: HTMLElement,
+      options,
+    ) {
+      focus.call(this, options);
+      shown?.();
+      shown = undefined;
+    });
+    const { editor, handle } = focusedEditorWithCaretAt(3);
+    editor.dispatch({ selection: EditorSelection.range(10, 6) });
+    editor.contentDOM.blur();
+    const text = requireValue(editor.contentDOM.querySelector(".cm-line")?.firstChild, "line");
+    shown = () => document.getSelection()?.setBaseAndExtent(text, 10, text, 0);
+    editor.contentDOM.focus();
+    expect(shown).toBeUndefined();
+    expect(document.getSelection()?.toString()).toBe("Welt");
+    expect(handle.current?.selectedText()).toBe("Welt");
+    expect(editor.state.selection.main).toMatchObject({ anchor: 10, head: 6 });
+  });
+
+  for (const event of [
+    new InputEvent("beforeinput", { inputType: "insertText", bubbles: true }),
+    new CompositionEvent("compositionstart", { bubbles: true }),
+  ])
+    it(`takes the caret that has just left a selection at ${event.type} (T-711)`, () => {
+      const { editor } = focusedEditorWithCaretAt(3);
+      editor.dispatch({ selection: EditorSelection.range(6, 10) });
+      moveNativeCaret(editor, 0);
+      expect(editor.state.selection.main).toMatchObject({ anchor: 6, head: 10 });
+      editor.contentDOM.dispatchEvent(event);
+      expect(editor.state.selection.main).toMatchObject({ anchor: 0, head: 0 });
+    });
+
+  it("leaves the caret at the start when the text has the focus already", () => {
+    const { editor, handle } = focusedEditorWithCaretAt(3);
+    moveNativeCaret(editor, 0);
+    editor.contentDOM.focus();
+    expect(handle.current?.getPosition()).toEqual({ anchor: 0, head: 0, focused: true });
+  });
+
+  it("leaves a native selection moved while the editor had no focus alone (T-570)", () => {
+    const { editor, handle } = focusedEditorWithCaretAt(8);
+    editor.contentDOM.blur();
+    // A redraw without focus (a writing hint) collapses the selection the browser left behind.
+    moveNativeCaret(editor, 0);
+
+    expect(handle.current?.getPosition()).toEqual({ anchor: 8, head: 8, focused: false });
+    expect(editor.state.selection.main).toMatchObject({ anchor: 8, head: 8 });
+  });
+
+  it("sends nothing when the browser's selection already is the state's (T-570)", () => {
+    const { editor, handle, onViewSelectionChange } = focusedEditorWithCaretAt(3);
+    moveNativeCaret(editor, 3);
+
+    handle.current?.getPosition();
+    editor.contentDOM.dispatchEvent(new FocusEvent("blur"));
+
+    expect(onViewSelectionChange).not.toHaveBeenCalled();
+  });
+
+  it("does not take the native selection into a running composition (T-570)", () => {
+    const { editor, handle } = focusedEditorWithCaretAt(3);
+    fireEvent.compositionStart(editor.contentDOM);
+    expect(editor.compositionStarted).toBe(true);
+    moveNativeCaret(editor, 4);
+
+    expect(handle.current?.getPosition()).toMatchObject({ anchor: 3, head: 3 });
+  });
+
+  it("does not take the native selection while a held key is unread (T-570)", () => {
+    const { editor, handle } = focusedEditorWithCaretAt(3);
+    fireEvent(
+      editor.contentDOM,
+      new InputEvent("beforeinput", { inputType: "deleteContentBackward", bubbles: true }),
+    );
+    moveNativeCaret(editor, 4);
+
+    expect(handle.current?.getPosition()).toMatchObject({ anchor: 3, head: 3 });
+  });
+
   it("creates the editor with its initial cursor and reports it", () => {
     const { editor, onSelection, onViewSelectionChange } = renderEditor({
       initialSelection: { anchor: 3, head: 3 },
@@ -869,8 +1000,11 @@ describe("ManuscriptEditor selection", () => {
     expect(matches).toHaveLength(2);
     expect(container.querySelector(".text-search-match.is-active")).toHaveTextContent("Welt");
 
-    handle.current?.reveal(11, 15);
+    handle.current?.reveal(11, 15, false);
     expect(editor.state.selection.main.empty).toBe(true);
     expect(editor.state.selection.main.head).toBe(11);
+    expect(editor.contentDOM).not.toHaveFocus();
+    handle.current?.reveal(11, 15);
+    expect(editor.contentDOM).toHaveFocus();
   });
 });

@@ -8,10 +8,12 @@ from quiltor.application.errors import RequestInvalid
 from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.routes import Request, get, save
 from quiltor.delivery.http.routes.assistant_relay import session_key
+from quiltor.delivery.http.world_quota import storage_low_error
 from quiltor.modules.assistant import (
     ASSISTANT_REPLY_LANGUAGES,
     DEFAULT_ASSISTANT_LANGUAGE,
 )
+from quiltor.modules.assistant.consent import NoticeOutdated
 from quiltor.modules.assistant.engines import (
     CLIENT_ENGINE_KINDS,
     EngineChoice,
@@ -21,6 +23,7 @@ from quiltor.modules.assistant.engines import (
 from quiltor.modules.assistant.jobs import IdempotencyConflict, TooManyOpenJobs
 from quiltor.modules.assistant.planning_context import build_storyboard_knowledge
 from quiltor.modules.assistant.ports import ClientJobRunning
+from quiltor.modules.assistant.sampling import is_seed
 from quiltor.modules.assistant.usage_meter import UsageMeter
 
 # What a poll answers when the roles it needs are too old to say anything (D-722). The polls
@@ -68,8 +71,6 @@ def status(handler, request: Request, app) -> None:
             # QUILTOR_ASSISTANT_CLIENT_AI is off (T-61 part 9).
             "clientEngines": sorted(CLIENT_ENGINE_KINDS) if app.client_ai else [],
             "installed": app.assistant_installation.is_configured(),
-            # False on a hosted server: the operator installs, the client shows no button.
-            "installable": app.installable,
             "chunks": app.story_world.knowledge_chunk_count(manuscript, figures)
             + len(build_storyboard_knowledge(storyboards)),
         }
@@ -102,6 +103,48 @@ def usage(handler, request: Request, app) -> None:
     except Exception as exc:
         return handler.send_exception(exc)
     handler.send_json({"ok": True, **share})
+
+
+def _consent_answer(handler, request: Request, app) -> None:
+    consent = app.consent
+    if consent is None:
+        return handler.send_json({"ok": True, "required": False})
+    agreed_at = consent.agreed_at(request.session.sub)
+    handler.send_json(
+        {
+            "ok": True,
+            "required": True,
+            "version": consent.notice_version,
+            "agreed": agreed_at is not None,
+            **({} if agreed_at is None else {"agreedAt": agreed_at}),
+        }
+    )
+
+
+@get("/api/assistant/consent")
+def consent_state(handler, request: Request, app) -> None:
+    """Whether this account must agree before the server engine sees its texts, and has."""
+    _consent_answer(handler, request, app)
+
+
+@save("/api/assistant/consent")
+def set_consent(handler, request: Request, app) -> None:
+    """`{"agree": true, "version": n}` agrees to notice n; `{"agree": false}` withdraws."""
+    payload = handler._read_json_body()
+    agree = payload.get("agree") if isinstance(payload, dict) else None
+    if not isinstance(agree, bool):
+        raise RequestInvalid("agree must be true or false.")
+    if app.consent is not None:
+        if not agree:
+            app.consent.withdraw(request.session.sub)
+        else:
+            try:
+                app.consent.agree(request.session.sub, payload.get("version"))
+            except NoticeOutdated:
+                return handler.send_api_error(
+                    409, error_code="assistant.consent_outdated", retryable=False
+                )
+    _consent_answer(handler, request, app)
 
 
 @get("/api/assistant/logs", world=True)
@@ -186,7 +229,22 @@ def _engine_or_refuse(handler, request: Request, app, payload: Any) -> EngineCho
         # sits here and not in the dispatch, because only the body names the engine.
         handler.send_api_error(403, error_code="assistant.premium_required", retryable=False)
         return None
+    if (
+        not engine.is_client
+        and app.consent is not None
+        and not app.consent.allows(request.session.sub)
+    ):
+        # Her texts would leave for the outside provider (D-887). Before the world, like above.
+        handler.send_api_error(403, error_code="assistant.consent_required", retryable=False)
+        return None
     return engine
+
+
+def _eval_seed(payload: Any) -> tuple[bool, Any]:
+    """Whether the body names `evalSeed`, and its raw value."""
+    if not isinstance(payload, dict):
+        return False, None
+    return "evalSeed" in payload, payload.get("evalSeed")
 
 
 def _prepare_request(
@@ -198,6 +256,14 @@ def _prepare_request(
     engine = _engine_or_refuse(handler, request, app, payload)
     if engine is None:
         return None
+    # T-289: a seed per job, for the evaluation runner only. The field's presence counts,
+    # not its truth (`evalSeed: 0`), and the refusal comes before any job exists.
+    names_eval_seed, eval_seed = _eval_seed(payload)
+    if names_eval_seed and app.eval_sampling is None:
+        handler.send_api_error(400, error_code="assistant.eval_disabled", retryable=False)
+        return None
+    if names_eval_seed and not is_seed(eval_seed):
+        raise RequestInvalid("evalSeed must be a whole number from 0 to 2147483647.")
     world = handler.world_from_body(request.session, payload)
     if world is None:
         return None
@@ -253,9 +319,24 @@ def _prepare_request(
         "language": language,
         # Part of the request's identity: the same key with another engine is another job.
         "engine": engine.public(),
+        # Another seed is another job; absent outside evaluation, so product keys stay as they were.
+        **({"evalSeed": eval_seed} if names_eval_seed else {}),
     }
+    sampling = app.eval_sampling
+    if sampling is not None and names_eval_seed:
+        sampling = sampling.with_seed(eval_seed)
+    # The model a browser runs, as it names it: only compared, by an extraction that goes on.
+    engine_model = str(payload.get("engineModel") or "")[:128]
+    if engine_model and engine.is_client:
+        intent["engineModel"] = engine_model
+    # The ended extraction whose finished parts this one goes on from (T-346).
+    resume_from = str(payload.get("resumeFrom") or "")[:64]
+    if resume_from and mode == "world_extraction":
+        intent["resumeFrom"] = resume_from
     execution = {
         **intent,
+        # Only on a server started with QUILTOR_EVAL; the worker hands it to the engine.
+        **({"sampling": sampling.wire()} if sampling is not None else {}),
         "worldId": world.id,
         "progressId": progress_id,
         # A queued job means "the world when Send was pressed", not whatever
@@ -273,10 +354,6 @@ def _prepare_request(
     return world, intent, execution, engine
 
 
-def _send_direct_error(handler, exc: Exception) -> None:
-    handler.send_exception(exc)
-
-
 @save("/api/assistant/jobs")
 def create_job(handler, request: Request, app) -> None:
     """Create an idempotent assistant job and return without waiting for the model."""
@@ -286,12 +363,34 @@ def create_job(handler, request: Request, app) -> None:
         if prepared is None:
             return
         world, intent, execution, engine = prepared
+        # Only what passed every refusal counts: a refused request costs nothing.
+        if app.job_limiter is not None:
+            wait = app.job_limiter.admit(
+                session_key(request.session), handler.login_client_address()
+            )
+            if wait is not None:
+                error = http_errors.for_status(
+                    429,
+                    code="assistant.rate_limited",
+                    params={"retryAfter": wait},
+                    retryable=True,
+                )
+                return handler.send_json(
+                    error.payload(), error.status, headers={"Retry-After": str(wait)}
+                )
         key = (handler.headers.get("Idempotency-Key") or "").strip()
         if not key:
             return handler.send_api_error(400, error_code="assistant.missing_idempotency_key")
 
         meter = None if engine.is_client else _usage_meter(app)
         sub = request.session.sub
+
+        def admit() -> Exception | None:
+            if app.disk_low():
+                return storage_low_error()
+            # A client engine is the user's own and has no meter; the disk refuses it all the same.
+            return None if meter is None else meter.check_admission(sub)
+
         job, created = app.assistant_jobs.submit(
             owner_sub=sub,
             world_id=world.id,
@@ -301,9 +400,8 @@ def create_job(handler, request: Request, app) -> None:
             progress_id=execution.get("progressId"),
             max_open=app.max_open_jobs,
             engine_kind=engine.kind,
-            # After the key lookup: a retry gets its job, not a 429 (T-584). Client engines
-            # are the user's own and never limited.
-            admit=None if meter is None else (lambda: meter.check_admission(sub)),
+            # After the key lookup: a retry gets its job, not a 429 or 503 (T-584).
+            admit=admit,
         )
         if engine.is_client and created:
             # The session that submitted the job is the one browser that computes it; a
@@ -346,7 +444,7 @@ def create_job(handler, request: Request, app) -> None:
             retryable=False,
         )
     except Exception as exc:
-        _send_direct_error(handler, exc)
+        handler.send_exception(exc)
 
 
 @get("/api/assistant/job", world=True)
@@ -378,4 +476,4 @@ def cancel_job(handler, request: Request, app) -> None:
             return handler.send_api_error(404, error_code="assistant.job_not_found")
         handler.send_json({"ok": True, "job": job})
     except Exception as exc:
-        _send_direct_error(handler, exc)
+        handler.send_exception(exc)

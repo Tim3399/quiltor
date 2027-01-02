@@ -58,6 +58,12 @@ export const pendingSelection = ViewPlugin.fromClass(
     }
   },
   {
+    // Observers run before the handlers, and these before CodeMirror's own: a composition does not
+    // count as begun yet, and this input itself does not hold the selection yet.
+    eventObservers: {
+      beforeinput: (_event, view) => takeNativeSelection(view),
+      compositionstart: (_event, view) => takeNativeSelection(view),
+    },
     eventHandlers: {
       keydown(event) {
         if (event.key === "Enter" || event.key === "Backspace") this.hold();
@@ -68,6 +74,21 @@ export const pendingSelection = ViewPlugin.fromClass(
     },
   },
 );
+
+/**
+ * Takes over the caret or the smaller selection the browser shows while the state still holds the
+ * selection the author has just left. CodeMirror reads it at the next ordinary key press, frame or
+ * `selectionchange`. Text that comes before all of them, from dictation or an accent key (key code
+ * 229), was read as typed over the whole old selection: bold words spread over it or lost their bold.
+ *
+ * Not covered: Chrome on Android from 126. There CodeMirror takes the text from an EditContext, and
+ * whether these events reach the editor's content for it is not known.
+ */
+function takeNativeSelection(view: EditorView) {
+  if (view.state.selection.main.empty) return;
+  const { selection } = withPendingSelection(view, {});
+  if (selection) view.dispatch({ selection });
+}
 
 /**
  * Carries a native selection CodeMirror has not read yet into a transaction from outside.
@@ -90,20 +111,33 @@ export function withPendingSelection(view: EditorView, spec: TransactionSpec): T
   if (view.compositionStarted) return spec;
   // An Enter or Backspace whose DOM change has not been read yet would be dropped.
   if (view.plugin(pendingSelection)?.held) return spec;
+  const native = nativeSelection(view);
+  if (!native) return spec;
+  const current = view.state.selection.main;
+  if (current.anchor === native.anchor && current.head === native.head) return spec;
+  return { ...spec, selection: EditorSelection.single(native.anchor, native.head) };
+}
+
+/**
+ * The browser's own selection in this view, as document positions, or null when it lies
+ * outside the editor's content.
+ *
+ * This is what the author sees, read with the public `posAtDOM`: CodeMirror's own reader
+ * (`observer.readSelectionRange`) is private, and `state.selection` only holds what that
+ * reader has taken over so far.
+ */
+export function nativeSelection(view: EditorView): { anchor: number; head: number } | null {
   const root = view.root as Document | (ShadowRoot & { getSelection?: () => Selection | null });
   const native = root.getSelection ? root.getSelection() : document.getSelection();
   const { anchorNode, focusNode } = native ?? {};
-  if (!native || !anchorNode || !focusNode) return spec;
-  if (!view.contentDOM.contains(anchorNode) || !view.contentDOM.contains(focusNode)) return spec;
-  let anchor: number;
-  let head: number;
+  if (!native || !anchorNode || !focusNode) return null;
+  if (!view.contentDOM.contains(anchorNode) || !view.contentDOM.contains(focusNode)) return null;
   try {
-    anchor = view.posAtDOM(anchorNode, native.anchorOffset);
-    head = view.posAtDOM(focusNode, native.focusOffset);
+    return {
+      anchor: view.posAtDOM(anchorNode, native.anchorOffset),
+      head: view.posAtDOM(focusNode, native.focusOffset),
+    };
   } catch {
-    return spec;
+    return null;
   }
-  const current = view.state.selection.main;
-  if (current.anchor === anchor && current.head === head) return spec;
-  return { ...spec, selection: EditorSelection.single(anchor, head) };
 }

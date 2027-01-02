@@ -7,9 +7,10 @@ import {
   ChevronRight,
   Copy,
   MoreHorizontal,
-  Trash2,
+  PanelRightOpen,
 } from "lucide-react";
-import { Button, DropdownMenu, IconButton, MenuItem, MenuSeparator } from "../../../design";
+import type { ReactNode } from "react";
+import { Button, DropdownMenu, IconButton, MenuItem } from "../../../design";
 import type { Translate } from "../../../i18n";
 import type { TimelineMoment } from "../model";
 import "./MomentHeader.css";
@@ -23,55 +24,61 @@ export type TimelineChapterReference = Readonly<{
 export function timelineMomentUsageText(
   t: Translate,
   chapterReferences: readonly TimelineChapterReference[],
+  reason = true,
 ): string {
+  const single = chapterReferences.length === 1;
   return t(
-    chapterReferences.length === 1 ? "timelineMomentUsedByChapter" : "timelineMomentUsedByChapters",
+    reason
+      ? single
+        ? "timelineMomentUsedByChapter"
+        : "timelineMomentUsedByChapters"
+      : single
+        ? "timelineMomentUsedNote"
+        : "timelineMomentUsedNotePlural",
     {
       count: chapterReferences.length,
       chapters: chapterReferences
-        .map((chapter) => `„${chapter.title || t("untitled")}“`)
+        .map((chapter) => t("quotedText", { text: chapter.title || t("untitled") }))
         .join(", "),
     },
   );
 }
 
-export function MomentHeader({
+const chapterTitle = (t: Translate, chapter: TimelineChapterReference) =>
+  chapter.title || t("untitled");
+
+/**
+ * The slim line above the state changes: the stepper, the moment's name and the way to its panel.
+ * The moment's form lives in the detail panel (T-258); this is what stays when the panel is shut.
+ */
+export function MomentSlimLine({
   moment,
   index,
   total,
   changeCount,
+  panelOpen,
+  notice,
   onSelectPrevious,
   onSelectNext,
-  onMoveEarlier,
-  onMoveLater,
-  onDuplicate,
-  onDelete,
-  chapterReferences,
-  rangeConflict,
-  onOpenChapter,
+  onOpenPanel,
   t,
 }: {
   moment: TimelineMoment;
   index: number;
   total: number;
   changeCount: number;
+  panelOpen: boolean;
+  /** A refused change, shown under the line while the panel does not cover it. */
+  notice?: ReactNode;
   onSelectPrevious: () => void;
   onSelectNext: () => void;
-  onMoveEarlier: () => void;
-  onMoveLater: () => void;
-  onDuplicate: () => void;
-  onDelete: () => void;
-  chapterReferences: readonly TimelineChapterReference[];
-  rangeConflict: TimelineChapterReference | null;
-  onOpenChapter?: (chapterId: string) => void;
+  onOpenPanel: () => void;
   t: Translate;
 }) {
-  const chapterTitle = (chapter: TimelineChapterReference) => chapter.title || t("untitled");
   return (
-    <header className="storyboard-header">
-      <div className="storyboard-stepper">
+    <header className="moment-slim">
+      <div className="moment-slim__stepper">
         <IconButton
-          className="storyboard-stepper-action"
           label={t("timelinePrevious")}
           icon={<ChevronLeft />}
           disabled={index <= 0}
@@ -79,91 +86,133 @@ export function MomentHeader({
         />
         <span>{t("timelineOf", { current: index + 1, total })}</span>
         <IconButton
-          className="storyboard-stepper-action"
           label={t("timelineNext")}
           icon={<ChevronRight />}
           disabled={index >= total - 1}
           onClick={onSelectNext}
         />
       </div>
-      <div className="storyboard-title">
+      <div className="moment-slim__title">
         <span>{t("timelinePoint", { number: index + 1 })}</span>
         <h1>{moment.title || t("untitled")}</h1>
         <small>{t("timelineOwnChanges", { count: changeCount })}</small>
-        {chapterReferences.length > 0 && (
-          <div className="storyboard-chapter-usage">
-            <BookOpen aria-hidden="true" />
-            <p>{timelineMomentUsageText(t, chapterReferences)}</p>
-            {onOpenChapter && (
-              <Button
-                className="storyboard-chapter-action"
-                onClick={() => onOpenChapter(chapterReferences[0].id)}
-              >
-                {t("timelineOpenChapter", { chapter: chapterTitle(chapterReferences[0]) })}
-              </Button>
-            )}
-          </div>
-        )}
-        {rangeConflict && (
-          <div className="storyboard-range-conflict" role="alert">
-            <AlertTriangle aria-hidden="true" />
-            <p>
-              <strong>{t("timelineRangeConflictTitle")}</strong>
-              <span>
-                {t("timelineRangeConflictDescription", {
-                  chapter: chapterTitle(rangeConflict),
-                })}
-              </span>
-            </p>
-            {onOpenChapter && (
-              <Button
-                className="storyboard-chapter-action"
-                onClick={() => onOpenChapter(rangeConflict.id)}
-              >
-                {t("timelineOpenChapter", { chapter: chapterTitle(rangeConflict) })}
-              </Button>
-            )}
-          </div>
-        )}
       </div>
-      <div className="storyboard-actions">
-        <DropdownMenu
-          label={t("timelineActions")}
-          renderTrigger={({ ref, ...triggerProps }) => (
-            <Button
-              {...triggerProps}
-              ref={ref}
-              className="storyboard-actions-trigger"
-              appearance="ghost"
-              icon={<MoreHorizontal />}
-            >
-              {t("menuActions")}
-            </Button>
-          )}
+      {!panelOpen && (
+        <Button
+          className="moment-slim__open"
+          appearance="secondary"
+          icon={<PanelRightOpen />}
+          data-panel-opener=""
+          onClick={onOpenPanel}
         >
-          <MenuItem
-            icon={<ArrowUp />}
-            label={t("timelineEarlier")}
-            disabled={index === 0}
-            onSelect={onMoveEarlier}
-          />
-          <MenuItem
-            icon={<ArrowDown />}
-            label={t("timelineLater")}
-            disabled={index === total - 1}
-            onSelect={onMoveLater}
-          />
-          <MenuItem icon={<Copy />} label={t("timelineDuplicate")} onSelect={onDuplicate} />
-          <MenuSeparator />
-          <MenuItem
-            icon={<Trash2 />}
-            label={t("delete")}
-            disabled={chapterReferences.length > 0}
-            tone="danger"
-            onSelect={onDelete}
-          />
-        </DropdownMenu>
-      </div>
+          {t("timelineOpenPanel")}
+        </Button>
+      )}
+      {notice}
     </header>
+  );
+}
+
+/** The chapters whose story time stands on this moment, with the way to the first one. */
+export function MomentChapterUsage({
+  chapterReferences,
+  onOpenChapter,
+  t,
+}: {
+  chapterReferences: readonly TimelineChapterReference[];
+  onOpenChapter?: (chapterId: string) => void;
+  t: Translate;
+}) {
+  if (!chapterReferences.length) return null;
+  return (
+    <div className="storyboard-chapter-usage moment-note">
+      <BookOpen aria-hidden="true" />
+      {/* Which chapter uses the moment; why that blocks deleting stands under the delete button. */}
+      <p>{timelineMomentUsageText(t, chapterReferences, false)}</p>
+      {onOpenChapter && (
+        <Button
+          className="storyboard-chapter-action moment-note__action"
+          onClick={() => onOpenChapter(chapterReferences[0].id)}
+        >
+          {t("timelineOpenChapter", { chapter: chapterTitle(t, chapterReferences[0]) })}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** A change that would reverse a chapter's story-time range was refused; this says so. */
+export function MomentRangeConflict({
+  conflict,
+  onOpenChapter,
+  t,
+}: {
+  conflict: TimelineChapterReference | null;
+  onOpenChapter?: (chapterId: string) => void;
+  t: Translate;
+}) {
+  if (!conflict) return null;
+  return (
+    <div className="storyboard-range-conflict moment-note" role="alert">
+      <AlertTriangle aria-hidden="true" />
+      <p>
+        <strong>{t("timelineRangeConflictTitle")}</strong>
+        <span>{t("timelineRangeConflictDescription", { chapter: chapterTitle(t, conflict) })}</span>
+      </p>
+      {onOpenChapter && (
+        <Button
+          className="storyboard-chapter-action moment-note__action"
+          onClick={() => onOpenChapter(conflict.id)}
+        >
+          {t("timelineOpenChapter", { chapter: chapterTitle(t, conflict) })}
+        </Button>
+      )}
+    </div>
+  );
+}
+
+/** The rarer handles of a moment, in the "…" of its panel: earlier, later, duplicate. */
+export function MomentPanelMenu({
+  index,
+  total,
+  onMoveEarlier,
+  onMoveLater,
+  onDuplicate,
+  t,
+}: {
+  index: number;
+  total: number;
+  onMoveEarlier: () => void;
+  onMoveLater: () => void;
+  onDuplicate: () => void;
+  t: Translate;
+}) {
+  return (
+    <DropdownMenu
+      label={t("timelineActions")}
+      renderTrigger={({ ref, ...triggerProps }) => (
+        <IconButton
+          {...triggerProps}
+          ref={ref}
+          label={t("timelineActions")}
+          icon={<MoreHorizontal />}
+          size="touch"
+        />
+      )}
+    >
+      <MenuItem
+        icon={<ArrowUp />}
+        label={t("timelineEarlier")}
+        disabled={index === 0}
+        onSelect={onMoveEarlier}
+      />
+      <MenuItem
+        icon={<ArrowDown />}
+        label={t("timelineLater")}
+        disabled={index === total - 1}
+        onSelect={onMoveLater}
+      />
+      <MenuItem icon={<Copy />} label={t("timelineDuplicate")} onSelect={onDuplicate} />
+    </DropdownMenu>
   );
 }

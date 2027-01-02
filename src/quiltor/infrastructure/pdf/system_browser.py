@@ -15,22 +15,29 @@ review problem. wkwebview.py is the answer there.
 
 from __future__ import annotations
 
+from quiltor.application.errors import PdfRendererError
 from quiltor.infrastructure.pdf.book_document import RENDER_STATE_JS, render_state
+from quiltor.infrastructure.pdf.node_chromium import classify_failure, sandbox_disabled
 
 CHANNELS = ("chrome", "msedge")
 
 
 def render(url: str, timeout: int = 90) -> bytes:
+    """The PDF, or PdfRendererError with a category: Playwright's text can quote the URL and
+    its token, so it never leaves this function."""
     # local import: `desktop` extra only
     from playwright.sync_api import sync_playwright  # pyright: ignore[reportMissingImports]
 
-    last_error: Exception | None = None
+    refused: set[str] = set()
     with sync_playwright() as p:
         for channel in CHANNELS:
             try:
-                browser = p.chromium.launch(channel=channel, headless=True)
-            except Exception as exc:  # noqa: BLE001 - try the next browser channel, keep the last error
-                last_error = exc
+                # Playwright turns the sandbox off unless it is asked for.
+                browser = p.chromium.launch(
+                    channel=channel, headless=True, chromium_sandbox=not sandbox_disabled()
+                )
+            except Exception as error:  # noqa: BLE001 - try the next browser, keep the reason
+                refused.add(classify_failure(str(error)))
                 continue
             try:
                 page = browser.new_page()
@@ -53,9 +60,11 @@ def render(url: str, timeout: int = 90) -> bytes:
                 return page.pdf(
                     prefer_css_page_size=True, print_background=True, display_header_footer=False
                 )
+            except Exception as error:  # noqa: BLE001 - only its category leaves
+                raise PdfRendererError(classify_failure(str(error))) from None
             finally:
                 browser.close()
-    raise RuntimeError(
-        "Neither Google Chrome nor Microsoft Edge was found for PDF export. "
-        f"Install one of these browsers and try again ({last_error})."
+    # Any of them: the "not found" of Edge must not hide that Chrome could not start its sandbox.
+    raise PdfRendererError(
+        "sandbox_unavailable" if "sandbox_unavailable" in refused else "browser_launch_failed"
     )

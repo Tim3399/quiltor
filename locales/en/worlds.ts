@@ -61,6 +61,7 @@ export const worlds = {
   damagedWorldRestoreIntro:
     "Choose a saved state. The damaged file is set aside first, not deleted.",
   damagedWorldVersions: "Versions",
+  damagedWorldVersionsUnreadable: "The versions of this world can't be read.",
   damagedWorldLocalBackups: "Local backups",
   damagedWorldBackupServer: "Backup server",
   damagedWorldServerSignIn: "Sign in to the backup server to see its saved states.",

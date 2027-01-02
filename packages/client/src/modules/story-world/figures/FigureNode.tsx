@@ -6,21 +6,19 @@ import { cardKindColor, GRAPH_CONNECTION_HANDLES } from "../../graph";
 import type { FigureKind, FigureNode as FigureNodeModel } from "../model";
 import { StoryNodeCard, StoryNodeIdentity } from "../StoryNodeCard";
 import { figureDisplayLabel } from "./figureLabel";
-import type { SemanticZoomTier } from "./relationships";
 
 export type FigureCardData = {
   figure: FigureNodeModel;
   deceased: boolean;
   guests: FigureNodeModel[];
-  zoomTier: SemanticZoomTier;
 };
 
 export type FigureFlowNode = Node<FigureCardData>;
 
 /**
- * A card renders from its data and its selection alone. React Flow also hands it the
- * position and the drag state, which change on every pointer move of a drag and would
- * render the whole card again for nothing.
+ * A card renders from its data and its selection alone; its zoom tier comes from the canvas.
+ * React Flow also hands it the position and the drag state, which change on every pointer move
+ * of a drag and would render the whole card again for nothing.
  */
 export function storyNodePropsEqual(
   previous: NodeProps<FigureFlowNode>,
@@ -36,7 +34,6 @@ export const StoryNode = memo(function StoryNode({ data, selected }: NodeProps<F
   const item = data.figure;
   return (
     <StoryNodeCard
-      zoomTier={data.zoomTier}
       kind={item.type || "person"}
       important={!!item.important}
       dashed={!!item.dash}

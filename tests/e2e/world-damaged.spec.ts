@@ -91,7 +91,9 @@ const LISTED =
 const STATES = {
   ok: true,
   title: "Kaputte Welt",
-  versions: [{ id: "v-1", created: "2026-11-30T18:00:00", message: "Vor dem Umzug" }],
+  versions: [
+    { id: "v-1", created: "2026-11-30T18:00:00", message: "Vor dem Umzug", kind: "manual" },
+  ],
   historyAvailable: true,
   local: [{ name: "backup-1.sqlite3", created: "2026-12-01T09:00:00", size: 40960 }],
 };

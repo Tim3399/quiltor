@@ -11,6 +11,12 @@ export interface CollapsibleGroupProps {
   icon?: ReactNode;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /**
+   * Why the group stays as it is for now, for example open while a search shows its hits. With a
+   * reason the header does not fold: it keeps its state and its focus, says that it is
+   * unavailable and why, and shows no chevron.
+   */
+  lockedReason?: string;
   className?: string;
   children: ReactNode;
 }
@@ -27,10 +33,13 @@ export function CollapsibleGroup({
   icon,
   open,
   onOpenChange,
+  lockedReason,
   className = "",
   children,
 }: CollapsibleGroupProps) {
   const contentId = `${id}-content`;
+  const reasonId = `${id}-locked`;
+  const locked = Boolean(lockedReason);
   return (
     <section className={`collapsible-group ${className}`.trim()} data-open={open}>
       <h3 className="collapsible-group__heading">
@@ -40,7 +49,12 @@ export function CollapsibleGroup({
           id={`${id}-trigger`}
           aria-expanded={open}
           aria-controls={contentId}
-          onClick={() => onOpenChange(!open)}
+          aria-disabled={locked || undefined}
+          aria-describedby={locked ? reasonId : undefined}
+          title={lockedReason}
+          onClick={() => {
+            if (!locked) onOpenChange(!open);
+          }}
         >
           <ChevronRight className="collapsible-group__chevron" aria-hidden="true" />
           {icon && (
@@ -52,6 +66,11 @@ export function CollapsibleGroup({
           {count !== undefined && <small className="collapsible-group__count">{count}</small>}
         </button>
       </h3>
+      {locked && (
+        <span id={reasonId} hidden>
+          {lockedReason}
+        </span>
+      )}
       <div id={contentId} className="collapsible-group__content" hidden={!open}>
         {children}
       </div>

@@ -1,8 +1,21 @@
 import { type MessageKey, readUiLocale, type Translate, translateUiMessage } from "../../i18n";
 import { ApplicationGatewayError, applicationErrorMessage, NetworkFailure } from "../../platform";
 import { formatMoment } from "../../shared/formatMoment";
-import { GPU_NOT_BACK } from "./engines/webllm/gpuReturn";
+import {
+  PROVIDER_BAD_REQUEST,
+  PROVIDER_BUSY,
+  PROVIDER_CONTEXT,
+  PROVIDER_EMPTY_ANSWER,
+  PROVIDER_KEY_MISSING,
+  PROVIDER_NOT_ANSWERING,
+  PROVIDER_UNKNOWN_MODEL,
+} from "./engines/cloud/cloudErrors";
+import { GPU_NO_ANSWER, GPU_NOT_BACK, GPU_SILENT } from "./engines/webllm/gpuReturn";
+import { DOWNLOAD_SILENT, LOAD_SILENT } from "./engines/webllm/modelStore";
+import { RUN_INTERRUPTED, TOO_LITTLE_MEMORY } from "./engines/webllm/resumeExecutor";
+import { ANSWER_NOT_DONE, LOAD_NOT_DONE } from "./engines/webllm/webllmExecutor";
 import type { AssistantEngineError } from "./model";
+import { SaveStuck } from "./onceSaved";
 
 // The codes a job on the user's own engine fails with (CLIENT_FAILURE_CODES on the server).
 // Each has its own words; the browser's detail goes to the console, never into the
@@ -24,12 +37,16 @@ const MESSAGES: Readonly<Record<string, MessageKey>> = {
 // server engine or after a browser's answer was late, cut off or unusable (T-420).
 const JOB_MESSAGES: Readonly<Record<string, MessageKey>> = {
   premium_required: "errorAssistantPremiumRequired",
+  consent_required: "errorAssistantConsentRequired",
   timeout: "assistantJobErrorTimeout",
   runtime_unavailable: "assistantJobErrorRuntimeUnavailable",
   context_too_large: "assistantJobErrorContextTooLarge",
   response_truncated: "assistantJobErrorTruncated",
   validation_error: "assistantJobErrorValidation",
   assistant_error: "assistantJobErrorUnknown",
+  // The server AI on a provider's API (T-712): it is busy, or the model declined.
+  engine_busy: "assistantJobErrorBusy",
+  response_refused: "assistantJobErrorRefused",
   // The server sends these as engineError; the words are the same either way.
   chapter_too_long: "assistantErrorChapterTooLong",
   extraction_incomplete: "assistantErrorExtractionIncomplete",
@@ -51,6 +68,27 @@ function isUsageRefusal(code: string): boolean {
 
 // What the in-browser executor answers when no model is loaded (webllmExecutor.ts).
 const MODEL_NOT_LOADED = "model not loaded";
+
+// The details that have words of their own, whatever their code.
+const DETAIL_MESSAGES: Readonly<Record<string, MessageKey>> = {
+  [MODEL_NOT_LOADED]: "assistantEngineErrorModelNotLoaded",
+  [LOAD_NOT_DONE]: "assistantEngineErrorLoadNotDone",
+  [ANSWER_NOT_DONE]: "assistantEngineErrorAnswerNotDone",
+  [LOAD_SILENT]: "assistantEngineErrorLoadSilent",
+  [DOWNLOAD_SILENT]: "assistantEngineErrorDownloadSilent",
+  [GPU_NOT_BACK]: "assistantEngineErrorGpuNotBack",
+  [GPU_SILENT]: "assistantEngineErrorGpuSilent",
+  [GPU_NO_ANSWER]: "assistantEngineErrorGpuNoAnswer",
+  [RUN_INTERRUPTED]: "assistantEngineErrorInterrupted",
+  [TOO_LITTLE_MEMORY]: "assistantEngineBrowserTooLittleMemory",
+  [PROVIDER_NOT_ANSWERING]: "assistantProviderErrorNotAnswering",
+  [PROVIDER_BUSY]: "assistantProviderErrorBusy",
+  [PROVIDER_BAD_REQUEST]: "assistantProviderErrorBadRequest",
+  [PROVIDER_UNKNOWN_MODEL]: "assistantProviderErrorUnknownModel",
+  [PROVIDER_EMPTY_ANSWER]: "assistantProviderErrorEmptyAnswer",
+  [PROVIDER_KEY_MISSING]: "assistantProviderErrorKeyMissing",
+  [PROVIDER_CONTEXT]: "assistantJobErrorContextTooLarge",
+};
 
 function codedError(
   error: unknown,
@@ -100,6 +138,7 @@ export function assistantErrorMessage(
 ): string {
   // The connection dropped (T-423): the browser's own wording is no use to the author.
   if (error instanceof NetworkFailure) return t("assistantErrorUnreachable");
+  if (error instanceof SaveStuck) return t("assistantErrorSaveStuck");
   // Refused at submit: the code and its resetAt are the answer's own (T-584).
   if (error instanceof ApplicationGatewayError && isUsageRefusal(error.code)) {
     return usageRefusalMessage(error.code, error.params.resetAt, t, browserOffered);
@@ -112,14 +151,14 @@ export function assistantErrorMessage(
     if (isUsageRefusal(jobError.code)) {
       return usageRefusalMessage(jobError.code, jobError.resetAt, t, browserOffered);
     }
+    if (jobError.code === "engine_busy" && jobError.resetAt) {
+      const time = formatMoment(jobError.resetAt, readUiLocale());
+      return `${t("assistantJobErrorBusy")} ${t("assistantJobBusyRetryAt", { time })}`;
+    }
     return t(JOB_MESSAGES[jobError.code] ?? "assistantJobErrorUnknown");
   }
   if (engineError.detail) console.warn("assistant engine:", engineError.code, engineError.detail);
-  if (engineError.code === "engine_unavailable" && engineError.detail === MODEL_NOT_LOADED) {
-    return t("assistantEngineErrorModelNotLoaded");
-  }
-  if (engineError.code === "engine_unavailable" && engineError.detail === GPU_NOT_BACK) {
-    return t("assistantEngineErrorGpuNotBack");
-  }
+  const { detail } = engineError;
+  if (detail && Object.hasOwn(DETAIL_MESSAGES, detail)) return t(DETAIL_MESSAGES[detail]);
   return t(MESSAGES[engineError.code] ?? "assistantEngineErrorUnknown");
 }

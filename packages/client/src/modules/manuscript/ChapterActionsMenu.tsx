@@ -33,6 +33,7 @@ export function ChapterActionsMenu({
   return (
     <DropdownMenu
       label={label}
+      headerRepeatsLabel
       header={
         <div className="binder-chapter-menu-header">
           <span>{t("chapterActions")}</span>

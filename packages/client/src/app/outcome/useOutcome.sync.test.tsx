@@ -58,7 +58,6 @@ function Page() {
       onDocumentsReplaced={replaced}
       flush={flush}
       manuscript={manuscript}
-      onClose={vi.fn()}
       outcome={outcome}
     />
   );

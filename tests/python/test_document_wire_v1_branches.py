@@ -747,6 +747,39 @@ REJECTIONS: dict[str, tuple[DocumentKind, Envelope, str, str | None]] = {
         "payload_invalid",
         "/payload/hiddenElements",
     ),
+    "style groups off not a list": (
+        "manuscript",
+        envelope("manuscript", _set(("styleGroupsOff",), "passive")),
+        "payload_invalid",
+        "/payload/styleGroupsOff",
+    ),
+    "style words not a list": (
+        "manuscript",
+        envelope("manuscript", _set(("styleWords",), "eben")),
+        "payload_invalid",
+        "/payload/styleWords",
+    ),
+    "ignored style word too long": (
+        "manuscript",
+        envelope("manuscript", _set(("styleIgnoredWords",), ["a" * 101])),
+        "payload_invalid",
+        "/payload/styleIgnoredWords",
+    ),
+    "style thresholds not an object": (
+        "manuscript",
+        envelope("manuscript", _set(("styleThresholds",), [30])),
+        "payload_invalid",
+        "/payload/styleThresholds",
+    ),
+    "too many style thresholds": (
+        "manuscript",
+        envelope(
+            "manuscript",
+            _set(("styleThresholds",), {f"group-{number}": 1 for number in range(51)}),
+        ),
+        "payload_invalid",
+        "/payload/styleThresholds",
+    ),
     # story-world wire rules
     "node type unknown": (
         "figures",

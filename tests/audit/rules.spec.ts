@@ -262,6 +262,105 @@ test.describe("overlap", () => {
   });
 });
 
+test.describe("overlap in a scrolling list (T-195)", () => {
+  // Three entries of 60px in a list 90px high; a button stands right below the list, where the
+  // second half of the second entry and the third one would be.
+  const list = (inner = "", style = "") => `
+    <div id="list" style="position:relative;width:200px;height:90px;overflow-y:auto;${style}">
+      <button id="one" style="display:block;width:100%;height:60px">Eins</button>
+      <button id="two" style="display:block;width:100%;height:60px">Zwei</button>
+      <button id="three" style="display:block;width:100%;height:60px">Drei</button>${inner}
+    </div>
+    <button id="below" style="display:block;width:200px;height:120px">Darunter</button>`;
+
+  test("does not count an entry that is scrolled out of its list", async ({ page }) => {
+    expect(byRule(await analyze(page, list()), "overlap")).toEqual([]);
+    // The same upwards: the first entry is scrolled away under a button above the list.
+    await page.setContent(
+      `${BASE_CSS}<button style="display:block;width:200px;height:80px">Darüber</button>${list()}`,
+    );
+    await page.locator("#list").evaluate((element) => element.scrollTo(0, 80));
+    const findings = await analyzeLayout(page, { viewport: "mobile", touch: false });
+    expect(byRule(findings, "overlap")).toEqual([]);
+  });
+
+  test("does not judge an entry of which less than a pixel shows", async ({ page }) => {
+    // The list ends 0.3px into the second entry. The fraction is in the entries: a list's own
+    // inner size is read in whole pixels.
+    const entry = "display:block;box-sizing:border-box;min-width:0;min-height:0;padding:0;border:0";
+    const cut = (across: boolean) => {
+      const size = (length: string) =>
+        across ? `width:${length};height:60px;flex:none` : `width:200px;height:${length}`;
+      return `<div style="display:flex">
+        <div style="flex:none;overflow:auto;scrollbar-width:none;${across ? "display:flex;width:60px;height:60px" : "width:200px;height:60px"}">
+          <button id="one" style="${entry};${size("59.7px")}">Eins</button>
+          <button id="two" style="${entry};${size("60px")}">Zwei</button>
+        </div>
+        ${across ? `<button id="beside" style="${entry};${size("60px")}">Daneben</button>` : ""}
+      </div>
+      <button id="below" style="${entry};width:200px;height:60px">Darunter</button>`;
+    };
+    for (const across of [false, true]) {
+      const findings = await analyze(page, cut(across));
+      const shown = await page.evaluate((across) => {
+        const two = document.querySelector("#two")!.getBoundingClientRect();
+        const list = document.querySelector("#two")!.parentElement!.getBoundingClientRect();
+        return across ? list.right - two.left : list.bottom - two.top;
+      }, across);
+      expect(shown).toBeGreaterThan(0);
+      expect(shown).toBeLessThan(1);
+      expect(byRule(findings, "overlap"), across ? "across" : "down").toEqual([]);
+    }
+    // A control that is no higher or wider than that on its own is judged as before.
+    const thin = `<button id="thin" style="position:fixed;left:0;top:20px;width:200px;height:1px;min-height:0;padding:0;border:0"></button>
+      <button id="over" style="position:fixed;z-index:1;left:0;top:0;width:200px;height:60px">Darüber</button>`;
+    for (const control of [
+      thin,
+      thin.replace("width:200px;height:1px;", "min-width:0;width:1px;height:40px;"),
+    ]) {
+      const hits = byRule(await analyze(page, control), "overlap");
+      expect(hits.map((hit) => hit.selector)).toContain("button#thin");
+    }
+  });
+
+  test("still reports what covers an entry where it shows", async ({ page }) => {
+    const cover = (top: number, height: number) =>
+      `<button id="cover" style="position:fixed;left:0;top:${top}px;width:200px;height:${height}px">Darauf</button>`;
+    const whole = byRule(await analyze(page, list() + cover(0, 60)), "overlap");
+    expect(whole).toHaveLength(1);
+    expect(whole[0]).toMatchObject({ severity: "high", selector: "button#one" });
+    // Of the second entry only the upper half shows. Its own middle lies on the list's edge, so
+    // the middle of what shows is asked.
+    const half = byRule(await analyze(page, list() + cover(66, 20)), "overlap");
+    expect(half).toHaveLength(1);
+    expect(half[0]).toMatchObject({ severity: "high", selector: "button#two" });
+  });
+
+  test("reports two entries of a list that lie on each other", async ({ page }) => {
+    const second =
+      '<button id="four" style="position:absolute;left:0;top:10px;width:200px;height:40px">Vier</button>';
+    const hits = byRule(await analyze(page, list(second)), "overlap");
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({ severity: "high", selector: "button#one" });
+  });
+
+  test("does not take a list for the edge of a control that is not inside its box", async ({
+    page,
+  }) => {
+    const outside = (position: string) =>
+      `<button id="out" style="position:${position};left:0;top:150px;width:200px;height:40px">Draußen</button>`;
+    const over =
+      '<button id="over" style="position:fixed;z-index:1;left:0;top:150px;width:200px;height:40px">Darüber</button>';
+    for (const position of ["fixed", "absolute"]) {
+      const hits = byRule(
+        await analyze(page, list(outside(position), "position:static") + over),
+        "overlap",
+      );
+      expect(hits.map((hit) => hit.selector)).toContain("button#out");
+    }
+  });
+});
+
 test.describe("overlap of stacked overlays", () => {
   const stacked = [".trail", ".banner", ".legend"];
 

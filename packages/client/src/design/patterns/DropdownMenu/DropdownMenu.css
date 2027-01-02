@@ -1,10 +1,17 @@
 .ui-dropdown-menu__surface {
   min-width: var(--popover-min);
-  max-height: min(420px, calc(100vh - var(--space-24)));
+  /* Sized like the popover's frame, less its border: the browser's bars count (T-118). */
+  max-height: min(420px, calc(100dvh - var(--space-24) - var(--space-2)));
   display: grid;
   /* Three fixed rows with explicit placement: the list keeps the flexible middle row
      whether or not a header or a footer is present. */
   grid-template-rows: auto minmax(0, 1fr) auto;
+}
+
+/* In a low sheet the surface gives way, so that only its list scrolls and every entry is
+   reached by finger. */
+.ui-popover-sheet .ui-dropdown-menu__surface {
+  min-height: 0;
 }
 
 .ui-dropdown-menu__header {
@@ -12,6 +19,10 @@
   grid-row: 1;
   padding: var(--spacing-compact-wide) var(--spacing-regular-tight);
   border-bottom: 1px solid var(--line);
+}
+
+.ui-popover-sheet .ui-dropdown-menu__header[data-repeats-label] {
+  display: none;
 }
 
 .ui-dropdown-menu__footer {

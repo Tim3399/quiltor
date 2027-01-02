@@ -13,7 +13,6 @@ import json
 import shutil
 import sqlite3
 import tempfile
-import threading
 import unittest
 import zipfile
 from contextlib import closing
@@ -44,6 +43,7 @@ from quiltor.modules.writing_assistance.providers import (
 from quiltor.modules.writing_assistance.registry import MANIFEST_VERSION
 from quiltor.modules.writing_assistance.service import WritingAssistanceService
 from tests.python.module_loader import load_module_from_path
+from tests.python.serving import serve
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests" / "python" / "fixtures" / "writing-data"
@@ -145,7 +145,7 @@ class FetchTests(BuildCase):
                 pass
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        stop_server = serve(server)
         try:
             url = f"http://127.0.0.1:{server.server_address[1]}/export.zip"
             sources = {
@@ -154,8 +154,7 @@ class FetchTests(BuildCase):
             first = tool.fetch(self.root / "http", sources=sources)
             second = tool.fetch(self.root / "http", first, sources=sources)
         finally:
-            server.shutdown()
-            server.server_close()
+            stop_server()
         self.assertEqual(hits, [None, '"v1"'])
         self.assertEqual(first["sources"]["openthesaurus"]["etag"], '"v1"')
         self.assertEqual(

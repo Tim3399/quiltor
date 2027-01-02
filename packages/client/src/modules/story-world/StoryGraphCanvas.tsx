@@ -19,7 +19,7 @@ import { useLatest } from "../../shared/hooks/useLatest";
 import { GraphViewportChrome, useArrangementLock } from "../graph";
 import type { BoardZoom } from "./boardZoom";
 import { type SemanticZoomTier, semanticZoomTier } from "./figures/relationships";
-import { storyNodeZoomStyle } from "./StoryNodeCard";
+import { StoryNodeZoomTier, storyNodeZoomStyle } from "./StoryNodeCard";
 
 export interface StoryGraphCanvasProps<NodeType extends Node = Node, EdgeType extends Edge = Edge> {
   nodes: NodeType[];
@@ -129,35 +129,37 @@ export function StoryGraphCanvas<NodeType extends Node, EdgeType extends Edge>({
       className={`flow-area graph-viewport-surface zoom-${zoomTier} ${hasVisibleMinimap ? "has-minimap" : ""} ${className}`.trim()}
     >
       {overlay}
-      <ReactFlow<NodeType, EdgeType>
-        {...flowProps}
-        nodes={nodes}
-        edges={edges}
-        fitView
-        minZoom={minZoom}
-        maxZoom={2.2}
-        deleteKeyCode={null}
-        {...arrangementProps(flowProps)}
-      >
-        {showGrid && zoomTier !== "overview" && (
-          <Background
-            className={`board-grid board-grid-${zoomTier}`}
-            variant={BackgroundVariant.Lines}
-            gap={gridSize}
-            size={0.55}
-            color="var(--line)"
+      <StoryNodeZoomTier.Provider value={zoomTier}>
+        <ReactFlow<NodeType, EdgeType>
+          {...flowProps}
+          nodes={nodes}
+          edges={edges}
+          fitView
+          minZoom={minZoom}
+          maxZoom={2.2}
+          deleteKeyCode={null}
+          {...arrangementProps(flowProps)}
+        >
+          {showGrid && zoomTier !== "overview" && (
+            <Background
+              className={`board-grid board-grid-${zoomTier}`}
+              variant={BackgroundVariant.Lines}
+              gap={gridSize}
+              size={0.55}
+              color="var(--line)"
+            />
+          )}
+          {flowChildren}
+          <GraphViewportChrome<NodeType>
+            fitViewOptions={flowProps.fitViewOptions}
+            minimapProps={minimapProps}
+            minimapVisible={minimapVisible}
+            onMinimapVisibleChange={setMinimapVisible}
+            interactive={interactive}
+            onInteractiveChange={setInteractive}
           />
-        )}
-        {flowChildren}
-        <GraphViewportChrome<NodeType>
-          fitViewOptions={flowProps.fitViewOptions}
-          minimapProps={minimapProps}
-          minimapVisible={minimapVisible}
-          onMinimapVisibleChange={setMinimapVisible}
-          interactive={interactive}
-          onInteractiveChange={setInteractive}
-        />
-      </ReactFlow>
+        </ReactFlow>
+      </StoryNodeZoomTier.Provider>
       {children}
     </div>
   );

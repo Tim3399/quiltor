@@ -229,6 +229,26 @@
 }
 
 @media (max-width: 520px) and (max-height: 520px) {
+  /* Beside the note card the search field was too narrow for its own placeholder. */
+  .storyboard-library {
+    grid-template-columns: minmax(0, 1fr);
+    /* Room for the search field and one row of its list, not for the whole list: that scrolls
+       in itself, below the field. */
+    grid-template-rows: auto auto minmax(
+        calc(2 * var(--control-touch) + 3 * var(--spacing-regular-tight)),
+        1fr
+      );
+  }
+
+  .storyboard-library__world {
+    grid-column: 1;
+    grid-row: 3;
+    padding-block-start: var(--spacing-regular-tight);
+    padding-inline-start: 0;
+    border-block-start: 1px solid var(--line);
+    border-inline-start: 0;
+  }
+
   .storyboard-library:has(.storyboard-library__world:focus-within) {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: minmax(0, 1fr);
@@ -245,8 +265,8 @@
     grid-column: 1;
     grid-row: 1;
     gap: var(--spacing-optical-wide);
-    padding-inline-start: 0;
-    border-inline-start: 0;
+    padding-block-start: 0;
+    border-block-start: 0;
   }
 }
 

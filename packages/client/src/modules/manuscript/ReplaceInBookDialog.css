@@ -1,0 +1,32 @@
+.replace-in-book {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-12);
+  overflow-wrap: anywhere;
+}
+
+.replace-in-book p,
+.replace-in-book h3 {
+  margin: 0;
+}
+
+.replace-in-book ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Chapters out of view are not laid out: a book may have thousands of hits. */
+.replace-in-book__chapter {
+  min-width: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 240px;
+}
+
+/* A blank that is searched for or put in stays visible. */
+.replace-in-book p,
+.replace-in-book del,
+.replace-in-book ins {
+  white-space: pre-wrap;
+}

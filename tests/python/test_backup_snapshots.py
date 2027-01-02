@@ -3,6 +3,7 @@ protocol -- in particular the behaviour the History dialog depends on."""
 
 import hashlib
 import json
+import os
 import sqlite3
 import tempfile
 import unittest
@@ -19,6 +20,7 @@ import _isolation  # noqa: F401
 from quiltor.application.backup_manifest import (
     MANIFEST_FIELDS,
     BackupContractError,
+    ManifestFile,
     manifest_identifier,
 )
 from quiltor.application.backups import (
@@ -30,6 +32,7 @@ from quiltor.application.backups import (
 )
 from quiltor.application.backups.ports import SnapshotKind
 from quiltor.application.history import HistoryRevisionNotFound
+from quiltor.application.history.types import ChapterTimeline
 from quiltor.application.server_time import wire_time
 from quiltor.infrastructure.backup import SnapshotStore
 from quiltor.infrastructure.backup.snapshots import SNAPSHOT_KINDS, BackupContext
@@ -109,12 +112,12 @@ class HeldBlobTest(SnapshotStoreCase):
         digest = hashlib.sha256(payload).hexdigest()
         target = self.store._blob_path(ctx, digest)
 
-        def refuse(_staged: Path, _target: Path) -> None:
+        def refuse(_staged: object, _target: object, **_folders: int) -> None:
             if left_by_the_other is not None:
                 target.write_bytes(left_by_the_other)
             raise PermissionError(13, "Access is denied")
 
-        with patch.object(Path, "replace", autospec=True, side_effect=refuse):
+        with patch.object(os, "replace", side_effect=refuse):
             try:
                 self.assertEqual(self.store._write_blob(ctx, payload), digest)
             finally:
@@ -140,6 +143,14 @@ class HeldBlobTest(SnapshotStoreCase):
                 with self.assertRaises(BackupContractError) as refused:
                     self.store._read_blob(ctx, digest)
                 self.assertEqual(refused.exception.code, "backup_content_integrity")
+
+    def test_a_held_file_counts_only_with_the_size_its_version_names(self):
+        ctx = self._world("w1")
+        digest = self.store._write_blob(ctx, b"the text")
+        for size, held in ((8, b"the text"), (None, b"the text"), (7, None)):
+            with self.subTest(size=size):
+                record = ManifestFile("01 - Kapitel.md", digest, size)
+                self.assertEqual(self.store._held_blob(ctx, record), held)
 
     def test_a_blob_is_not_looked_up_by_a_name_that_is_no_digest(self):
         with self.assertRaises(BackupContractError) as refused:
@@ -259,7 +270,7 @@ class SnapshotStoreTest(SnapshotStoreCase):
         (entry,) = self.store.history(ctx)
         self.assertEqual(entry["kind"], "changes")
         self.assertEqual(entry["subject"], 'Chapter "Der Hafen" edited')
-        self.assertEqual(entry["changes"], {"chapters": ["Der Hafen"], "profiles": []})
+        self.assertEqual(entry.get("changes"), {"chapters": ["Der Hafen"], "profiles": []})
 
     def test_changes_name_every_chapter_and_profile_against_the_parent(self):
         ctx = self._world("world-a")
@@ -274,7 +285,7 @@ class SnapshotStoreTest(SnapshotStoreCase):
         self.assertEqual(newest["subject"], "2 chapters, 1 profile edited")
         self.assertEqual(newest["kind"], "changes")
         self.assertEqual(
-            newest["changes"],
+            newest.get("changes"),
             {"chapters": ["Der Hafen", "Die Flut"], "profiles": ["Mara Venn"]},
         )
 
@@ -481,7 +492,7 @@ class SnapshotStoreTest(SnapshotStoreCase):
         self.assertIn("Neuer", working["diff"])
 
     def test_diff_output_carries_the_headers_the_history_dialog_parses(self):
-        """packages/client/src/modules/history/VersionsPanel.tsx splits segments on the
+        """packages/client/src/modules/history/diffSegments.ts splits segments on the
         'diff --git a/X b/Y' header, so its shape is a contract between the two
         sides, not an implementation detail. The marker is the conventional
         unified-diff one, which is also what makes an exported diff render
@@ -1003,7 +1014,7 @@ class SnapshotStoreTest(SnapshotStoreCase):
         newest = self.store.entries(ctx)[-1]
         gateway.reset_mock()
         with patch.object(
-            Path,
+            os,
             "replace",
             side_effect=OSError("C:/private/history/remote-transfer.json is locked"),
         ):
@@ -1016,7 +1027,7 @@ class SnapshotStoreTest(SnapshotStoreCase):
 
         self.assertTrue(result["ok"])
         self.assertIn("Snapshot uploaded to the backup endpoint.", result["log"])
-        self.assertEqual(result["warnings"], ["backup.transfer_status_failed"])
+        self.assertEqual(result.get("warnings"), ["backup.transfer_status_failed"])
         gateway.push.assert_called_once()
         self.assertEqual(gateway.push.call_args.args[1]["id"], newest["id"])
         self.assertEqual(
@@ -1125,10 +1136,10 @@ class ChapterTimelineTest(SnapshotStoreCase):
         self.store.commit(ctx, message, push=False)
         return self.store.entries(ctx)[-1]["id"]
 
-    def _timeline(self, ctx: BackupContext, **options: Any) -> dict[str, Any]:
+    def _timeline(self, ctx: BackupContext, **options: Any) -> ChapterTimeline:
         return self.store.chapter_timeline(ctx, self.CHAPTER, **options)
 
-    def _changes(self, timeline: dict[str, Any]) -> list[tuple[str, str]]:
+    def _changes(self, timeline: ChapterTimeline) -> list[tuple[str, str]]:
         return [(entry["subject"], entry["change"]) for entry in timeline["entries"]]
 
     # (1)

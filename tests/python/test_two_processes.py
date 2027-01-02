@@ -29,6 +29,7 @@ from quiltor.hosts.web import server as web_server
 from quiltor.infrastructure.platform import process_presence as presence
 from quiltor.infrastructure.platform.directories import AppDirectories
 from tests.python.narrowing import present
+from tests.python.request_timeout import REQUEST_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -127,7 +128,7 @@ class Running:
             {"Content-Type": "application/json", "Idempotency-Key": f"k-{time.monotonic_ns()}"},
         )
         try:
-            with urllib.request.urlopen(request, timeout=40) as answer:
+            with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT) as answer:
                 return answer.status, json.loads(answer.read() or b"{}")
         except urllib.error.HTTPError as error:
             with error:
@@ -417,7 +418,9 @@ class DesktopTests(TwoProcessTestCase):
                 )
         self.addCleanup(application.close)
         self.assertNotEqual(port, occupied)
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/version", timeout=10) as answer:
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/api/version", timeout=REQUEST_TIMEOUT
+        ) as answer:
             self.assertEqual(answer.status, 200)
         joined = present(application.presence)
         self.assertEqual(joined.state, presence.ALONE)

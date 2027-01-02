@@ -852,6 +852,9 @@ class RegenerateDependencyLocksTests(unittest.TestCase):
             self.assertEqual(written["locks"][0]["sha256"], hashlib.sha256(content).hexdigest())
 
 
+TEST_EVIDENCE = {"verdict": "full-success", "runId": 41738619319, "runAttempt": 2}
+
+
 class ReleaseManifestTests(unittest.TestCase):
     MARKERS: ClassVar[dict[str, str]] = {
         "macos_direct": "distribution/release-targets/macos-direct.enabled",
@@ -960,12 +963,14 @@ class ReleaseManifestTests(unittest.TestCase):
                     self._images(),
                     self._artifacts(artifact_root, repo_root=repo_root),
                     repo_root,
+                    tests=TEST_EVIDENCE,
                 )
                 self.assertEqual(release_manifest.native_targets(repo_root), targets)
                 self.assertEqual(manifest["profiles"], profiles)
                 self.assertEqual([item["name"] for item in manifest["artifacts"]], names)
                 self.assertEqual({item["scheme"] for item in manifest["signatures"]}, schemes)
-                self.assertEqual(manifest["schemaVersion"], 7)
+                self.assertEqual(manifest["schemaVersion"], 8)
+                self.assertEqual(manifest["testEvidence"], TEST_EVIDENCE)
                 self.assertEqual(manifest["dataAssets"], release_manifest.data_asset_records())
                 self.assertEqual(manifest["sourceRevision"], "a" * 40)
                 self.assertTrue(all(len(item["sha256"]) == 64 for item in manifest["artifacts"]))
@@ -1023,7 +1028,9 @@ class ReleaseManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(
                 release_manifest.ManifestError, "missing Quiltor-3.3.1.dmg"
             ):
-                release_manifest.create("3.3.1", "a" * 40, self._images(), artifacts, repo_root)
+                release_manifest.create(
+                    "3.3.1", "a" * 40, self._images(), artifacts, repo_root, tests=TEST_EVIDENCE
+                )
 
     def test_files_cli_lists_only_canonical_artifacts_and_signature_records(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1036,6 +1043,7 @@ class ReleaseManifestTests(unittest.TestCase):
                 self._images(),
                 self._artifacts(artifact_root, repo_root=repo_root),
                 repo_root,
+                tests=TEST_EVIDENCE,
             )
             manifest_path = artifact_root / "release-manifest.json"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -1057,14 +1065,42 @@ class ReleaseManifestTests(unittest.TestCase):
                 ],
             )
 
+    def test_only_a_green_full_matrix_with_its_attempt_makes_a_manifest(self):
+        """T-345: the manifest says which attempt the tests passed in, and accepts no other verdict."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            arguments = ["create", "--version", "3.3.1", "--source-revision", "a" * 40]
+            for artifact in self._artifacts(root):
+                arguments += ["--artifact", str(artifact)]
+            images = self._images()
+            path = root / "release-manifest.json"
+            arguments += ["--web-image", images["web-self-hosted"]]
+            arguments += ["--backup-image", images["backup-service"], "--output", str(path)]
+            arguments += ["--test-run-id", "41738619319", "--test-run-attempt", "2"]
+            status = release_manifest.main([*arguments, "--test-verdict", "full-success"])
+            self.assertEqual(status, 0)
+            manifest = release_manifest.load(path)
+            self.assertEqual(manifest["testEvidence"], TEST_EVIDENCE)
+
+            for name, evidence, error in (
+                ("reduced", {**TEST_EVIDENCE, "verdict": "reduced-success"}, "verdict"),
+                ("design left out", {**TEST_EVIDENCE, "verdict": "full-matrix-x"}, "verdict"),
+                ("a red gate", {**TEST_EVIDENCE, "verdict": ""}, "verdict"),
+                ("no attempt", {"verdict": "full-success", "runId": 1}, "exactly"),
+                ("attempt as text", {**TEST_EVIDENCE, "runAttempt": "2"}, "runAttempt"),
+                ("attempt zero", {**TEST_EVIDENCE, "runAttempt": 0}, "runAttempt"),
+                ("a truth value", {**TEST_EVIDENCE, "runId": True}, "runId"),
+            ):
+                with self.subTest(name=name):
+                    path.write_text(json.dumps({**manifest, "testEvidence": evidence}), "utf-8")
+                    with self.assertRaisesRegex(release_manifest.ManifestError, error):
+                        release_manifest.load(path)
+
     def test_verification_rejects_a_missing_artifact(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             manifest: dict[str, Any] = release_manifest.create(
-                "3.3.1",
-                "a" * 40,
-                self._images(),
-                self._artifacts(root),
+                "3.3.1", "a" * 40, self._images(), self._artifacts(root), tests=TEST_EVIDENCE
             )
             (root / "quiltor-3.3.1.tar.gz").unlink()
             path = root / "release-manifest.json"
@@ -1080,10 +1116,7 @@ class ReleaseManifestTests(unittest.TestCase):
             artifacts[-1] = root / "quiltor-3.3.1-source.tar.gz"
             with self.assertRaisesRegex(release_manifest.ManifestError, "canonical"):
                 release_manifest.create(
-                    "3.3.1",
-                    "a" * 40,
-                    self._images(),
-                    artifacts,
+                    "3.3.1", "a" * 40, self._images(), artifacts, tests=TEST_EVIDENCE
                 )
 
     def test_mac_attestation_requires_native_verification_and_notarization(self):
@@ -1116,6 +1149,7 @@ class ReleaseManifestTests(unittest.TestCase):
                 self._images(),
                 self._artifacts(artifact_root, repo_root=repo_root),
                 repo_root,
+                tests=TEST_EVIDENCE,
             )
             self._attest_signatures(manifest, artifact_root)
             manifest_path = artifact_root / "release-manifest.json"
@@ -1136,11 +1170,7 @@ class ReleaseManifestTests(unittest.TestCase):
             revision = "a" * 40
             artifacts = self._artifacts(artifact_root, version, repo_root)
             manifest: dict[str, Any] = release_manifest.create(
-                version,
-                revision,
-                self._images(),
-                artifacts,
-                repo_root,
+                version, revision, self._images(), artifacts, repo_root, tests=TEST_EVIDENCE
             )
             self._attest_signatures(manifest, artifact_root)
             manifest_path = artifact_root / "release-manifest.json"
@@ -1165,10 +1195,7 @@ class ReleaseManifestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             manifest: dict[str, Any] = release_manifest.create(
-                "3.3.1",
-                "a" * 40,
-                self._images(),
-                self._artifacts(root),
+                "3.3.1", "a" * 40, self._images(), self._artifacts(root), tests=TEST_EVIDENCE
             )
             manifest_path = root / "release-manifest.json"
             manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
@@ -1186,25 +1213,28 @@ class ReleaseManifestTests(unittest.TestCase):
                     "backup-service": "ghcr.io/example/quiltor-backup:3.3.1",
                 },
                 [],
+                tests=TEST_EVIDENCE,
             )
 
     def test_manifest_rejects_unnamed_or_misbound_oci_images(self):
         with self.assertRaisesRegex(release_manifest.ManifestError, "named"):
             # Deliberately the wrong shape: values without their image names.
-            release_manifest.create("3.3.1", "a" * 40, cast(Any, self._images().values()), [])
+            release_manifest.create(
+                "3.3.1", "a" * 40, cast(Any, self._images().values()), [], tests=TEST_EVIDENCE
+            )
         swapped = self._images()
         swapped["web-self-hosted"], swapped["backup-service"] = (
             swapped["backup-service"],
             swapped["web-self-hosted"],
         )
         with self.assertRaisesRegex(release_manifest.ManifestError, "repository"):
-            release_manifest.create("3.3.1", "a" * 40, swapped, [])
+            release_manifest.create("3.3.1", "a" * 40, swapped, [], tests=TEST_EVIDENCE)
 
     def test_loaded_manifest_rejects_role_contract_or_digest_retargeting(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             manifest: dict[str, Any] = release_manifest.create(
-                "3.3.1", "a" * 40, self._images(), self._artifacts(root)
+                "3.3.1", "a" * 40, self._images(), self._artifacts(root), tests=TEST_EVIDENCE
             )
             manifest_path = root / "release-manifest.json"
             for field, value, error in (
@@ -1227,8 +1257,12 @@ class ReleaseManifestTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             artifacts = self._artifacts(root)
-            first = release_manifest.create("3.3.1", "a" * 40, self._images("1", "2"), artifacts)
-            second = release_manifest.create("3.3.1", "a" * 40, self._images("3", "4"), artifacts)
+            first = release_manifest.create(
+                "3.3.1", "a" * 40, self._images("1", "2"), artifacts, tests=TEST_EVIDENCE
+            )
+            second = release_manifest.create(
+                "3.3.1", "a" * 40, self._images("3", "4"), artifacts, tests=TEST_EVIDENCE
+            )
             self.assertNotEqual(first["images"], second["images"])
             manifest_path = root / "first-run-manifest.json"
             manifest_path.write_text(json.dumps(first), encoding="utf-8")
@@ -1438,7 +1472,11 @@ class WorkflowBoundaryTests(unittest.TestCase):
         requirements = (REPO_ROOT / workflow_contract.BRAND_REQUIREMENTS).read_text("utf-8")
         step = "its step differs"
         for label, original, replacement in (
-            ("no pipefail", "          set -euo pipefail\n          tools=", "          tools="),
+            (
+                "no pipefail",
+                '          set -euo pipefail\n          tools="$RUNNER_TEMP/brand',
+                '          tools="$RUNNER_TEMP/brand',
+            ),
             (
                 "continue on error",
                 "      - name: Brand and icon tests, none skipped\n",
@@ -1451,11 +1489,15 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ),
             (
                 "continue on error after a blank line",
-                "            exit 1\n          fi\n\n",
-                "            exit 1\n          fi\n\n        continue-on-error: true\n",
+                "            exit 1\n          fi\n\n      # The whole",
+                "            exit 1\n          fi\n\n        continue-on-error: true\n      # The whole",
             ),
             ("no test run", '-p "test_make_[bi]*.py" -v', '-p "none" -v'),
-            ("a skip passes", 'grep -q "skipped"', 'grep -q "nothing"'),
+            (
+                "a skip passes",
+                'grep -q "skipped" "$log"; then\n            echo "::error::A brand',
+                'grep -q "nothing" "$log"; then\n            echo "::error::A brand',
+            ),
             (
                 "unchecked install",
                 "--require-hashes --only-binary=:all: -r distribution/brand",
@@ -1485,6 +1527,70 @@ class WorkflowBoundaryTests(unittest.TestCase):
                     workflow_contract.WorkflowContractError, "brand tool numpy"
                 ):
                     workflow_contract.validate_brand_tests_run(sources, lock, changed)
+
+    def test_backend_job_compares_the_schema_check_with_the_pinned_jsonschema(self):
+        # T-561: without the library the comparison skips itself in every job.
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_schema_check_run(sources)
+        for label, original, replacement in (
+            (
+                "no pipefail",
+                '          set -euo pipefail\n          tools="$RUNNER_TEMP/schema',
+                '          tools="$RUNNER_TEMP/schema',
+            ),
+            (
+                "continue on error",
+                "      - name: Schema check against jsonschema, not skipped\n",
+                "      - name: Schema check against jsonschema, not skipped\n"
+                "        continue-on-error: true\n",
+            ),
+            (
+                "no failing exit",
+                "            exit 1\n          fi\n\n      - name: Distribution and version",
+                "          fi\n\n      - name: Distribution and version",
+            ),
+            (
+                "continue on error after a blank line",
+                "            exit 1\n          fi\n\n      - name: Distribution and version",
+                "            exit 1\n          fi\n\n        continue-on-error: true\n"
+                "      - name: Distribution and version",
+            ),
+            ("no test run", "-k OracleTests -v", "-k none -v"),
+            (
+                "a skip passes",
+                'grep -q "skipped" "$log"; then\n            echo "::error::The comparison',
+                'false; then\n            echo "::error::The comparison',
+            ),
+            (
+                "unchecked install",
+                "--require-hashes --only-binary=:all: -r distribution/schema-check",
+                "-r distribution/schema-check",
+            ),
+            ("no step", workflow_contract.SCHEMA_CHECK_STEP, ""),
+        ):
+            with self.subTest(mutation=label):
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated[TEST_WORKFLOW].replace(original, replacement, 1)
+                self.assertNotEqual(mutated[TEST_WORKFLOW], sources[TEST_WORKFLOW])
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "its step differs"
+                ):
+                    workflow_contract.validate_schema_check_run(mutated)
+
+    def test_the_test_lock_holds_exactly_its_reviewed_packages(self):
+        dependency_lock_contract.validate_test_locks()
+        ((path, _),) = dependency_lock_contract.EXPECTED_TEST_LOCKS.items()
+        pins = (REPO_ROOT / path).read_text(encoding="utf-8")
+        for label, changed, message in (
+            ("a package more", pins + f"idna==3.10 --hash=sha256:{'0' * 64}\n", "allowlist drift"),
+            ("no hash", pins + "idna==3.10\n", "unhashed"),
+        ):
+            with self.subTest(mutation=label), tempfile.TemporaryDirectory() as directory:
+                copy = Path(directory) / path
+                copy.parent.mkdir(parents=True)
+                copy.write_text(changed, encoding="utf-8")
+                with self.assertRaisesRegex(dependency_lock_contract.DependencyLockError, message):
+                    dependency_lock_contract.validate_test_locks(Path(directory))
 
     def test_linux_browser_jobs_restore_the_apt_package_cache(self):
         sources = workflow_contract._workflow_sources()
@@ -1992,9 +2098,9 @@ class WorkflowBoundaryTests(unittest.TestCase):
 
         mutations = (
             (
-                "final Windows slot repeats the thirteenth",
-                "slot: 14\n            slots: 14",
-                "slot: 13\n            slots: 14",
+                "final Windows slot repeats the seventeenth",
+                "slot: 20\n            slots: 20",
+                "slot: 19\n            slots: 20",
                 "one entry per slot",
             ),
             (
@@ -2005,8 +2111,8 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ),
             (
                 "reused diagnostics name",
-                "diagnostics: windows-2025-14-of-14",
-                "diagnostics: windows-2025-13-of-14",
+                "diagnostics: windows-2025-20-of-20",
+                "diagnostics: windows-2025-19-of-20",
                 "one entry per slot",
             ),
             (
@@ -2027,6 +2133,24 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "needs.plan.outputs.run_browser == 'true'\n    runs-on: ${{ matrix.os }}",
                 "    runs-on: ${{ matrix.os }}",
                 "missing shard evidence",
+            ),
+            (
+                "the design suite left out whatever the plan says",
+                'if [ "$DESIGN_ON_EVERY_SYSTEM" = false ]; then',
+                "if true; then",
+                "missing shard evidence",
+            ),
+            (
+                "the design suite left out without a word",
+                '              echo "- $left_out" >> "$GITHUB_STEP_SUMMARY"\n',
+                "",
+                "missing shard evidence",
+            ),
+            (
+                "a second way to a zero without a run",
+                "          design_status=1\n",
+                "          design_status=1\n          design_status=0\n",
+                "leave the design suite out only where the plan says so",
             ),
             (
                 "discarded design status",
@@ -2050,6 +2174,43 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 mutated[TEST_WORKFLOW] = head + marker + job.replace(original, replacement, 1)
                 with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
                     workflow_contract.validate_cross_platform_browser_sharding(mutated)
+
+    def test_the_smoke_step_fails_when_either_process_fails(self):
+        sources = {TEST_WORKFLOW: TEST_WORKFLOW.read_text(encoding="utf-8")}
+        workflow_contract.validate_smoke_run(sources)
+        head, marker, job = sources[TEST_WORKFLOW].partition("\n  cross-platform-smoke:")
+        last = '[ "$first_status" -eq 0 ] && [ "$second_status" -eq 0 ]'
+        mutations = (
+            ("second process does not count", last, '[ "$first_status" -eq 0 ]'),
+            ("first process does not count", last, '[ "$second_status" -eq 0 ]'),
+            ("one of them is enough", last, last.replace("&&", "||")),
+            ("something runs after the check", last, f"{last}\n          echo done"),
+            ("discarded first status", "first_status=$?", "first_status=0"),
+            ("discarded second status", "second_status=$?", "second_status=0"),
+            (
+                "failure swallowed",
+                "product-2 --reporter=line",
+                "product-2 --reporter=line || true",
+            ),
+            (
+                "red step let through",
+                "      - name: Product smoke specs\n",
+                "      - name: Product smoke specs\n        continue-on-error: true\n",
+            ),
+            (
+                "left out on one system",
+                "      - name: Product smoke specs\n",
+                "      - name: Product smoke specs\n        if: runner.os == 'macOS'\n",
+            ),
+        )
+        for name, original, replacement in mutations:
+            with self.subTest(name=name):
+                self.assertEqual(1, job.count(original))
+                mutated = {TEST_WORKFLOW: head + marker + job.replace(original, replacement)}
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, "either of its two processes"
+                ):
+                    workflow_contract.validate_smoke_run(mutated)
 
     def test_worker_counts_come_from_one_setting_per_system(self):
         sources = {TEST_WORKFLOW: TEST_WORKFLOW.read_text(encoding="utf-8")}
@@ -2135,6 +2296,28 @@ class WorkflowBoundaryTests(unittest.TestCase):
         # The reason for format(): GitHub coerces a missing input to equal false.
         self.assertTrue(evaluate_github_expression("inputs.full_matrix == false", {}))
 
+    def test_the_design_suite_runs_on_every_system_unless_a_manual_run_leaves_it_out(self):
+        """T-559: evaluated as GitHub does, with the defaults each trigger declares."""
+        plan = workflow_contract._job_body(TEST_WORKFLOW.read_text(encoding="utf-8"), "plan")
+        decision = re.search(r"DESIGN_ON_EVERY_SYSTEM: \$\{\{ (.+) \}\}", plan)
+        assert decision is not None, "the plan job has no DESIGN_ON_EVERY_SYSTEM expression"
+        for name, event, ref, asked, expected in (
+            ("a manual run, default", "workflow_dispatch", "refs/heads/x", False, False),
+            ("a manual run that asks", "workflow_dispatch", "refs/heads/x", True, True),
+            ("the release's push to main", "push", "refs/heads/main", True, True),
+            ("a push to main never leaves it out", "push", "refs/heads/main", False, True),
+            ("a release dry run", "workflow_dispatch", "refs/heads/x", True, True),
+            ("the input is missing", "workflow_dispatch", "refs/heads/x", None, True),
+        ):
+            with self.subTest(name=name):
+                context = {
+                    "github.event_name": event,
+                    "github.ref": ref,
+                    "inputs.design_on_every_system": asked,
+                }
+                value = evaluate_github_expression(decision.group(1), context)
+                self.assertIs(_github_truthy(value), expected)
+
     def test_push_to_main_always_runs_the_full_matrix(self):
         sources = workflow_contract._workflow_sources()
         workflow_contract.validate_full_matrix_switch(sources)
@@ -2162,6 +2345,24 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 "a missing input counts as false",
                 "format('{0}', inputs.full_matrix) != 'false'",
                 "inputs.full_matrix != false",
+                "plan job is missing its matrix decision",
+            ),
+            (
+                "a manual run with the design suite everywhere by default",
+                'as a release does"\n        type: boolean\n        default: false',
+                'as a release does"\n        type: boolean\n        default: true',
+                "workflow_dispatch must declare the boolean input design_on_every_system",
+            ),
+            (
+                "a caller without the design suite by default",
+                'leave it out only on purpose"\n        type: boolean\n        default: true',
+                'leave it out only on purpose"\n        type: boolean\n        default: false',
+                "workflow_call must declare the boolean input design_on_every_system",
+            ),
+            (
+                "a missing design input counts as false",
+                "format('{0}', inputs.design_on_every_system) != 'false'",
+                "inputs.design_on_every_system != false",
                 "plan job is missing its matrix decision",
             ),
             (
@@ -2433,6 +2634,140 @@ class WorkflowBoundaryTests(unittest.TestCase):
             ):
                 workflow_contract.validate_repository()
         validator.assert_called_once()
+
+    def test_core_on_macos_runs_the_real_prints_and_tolerates_no_skip(self):
+        """T-616: every other CI run skips them, so this step must stay and must be able to fail."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_real_prints(sources)
+        workflow_contract.validate_required_step_conditions(sources)
+        workflow = sources[TEST_WORKFLOW]
+        step = workflow_contract.REAL_PRINTS_STEP + "\n"
+        install = workflow.index("      - name: Install the desktop packages\n")
+        for name, mutated, error in (
+            ("removed", workflow.replace(step, ""), "once, exactly"),
+            ("a skip tolerated", workflow.replace(" --fail-on-skip", ""), "once, exactly"),
+            (
+                "a red print hidden by the pipe",
+                workflow.replace(step, step.replace("set -euo pipefail", "set -eu")),
+                "once, exactly",
+            ),
+            (
+                "before the packages",
+                workflow[:install] + step + workflow[install:].replace(step, ""),
+                "after the desktop packages",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertNotEqual(mutated, workflow)
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_real_prints({**sources, TEST_WORKFLOW: mutated})
+
+    def test_core_on_macos_and_windows_runs_the_tools_tests_after_a_red_step(self):
+        """T-669: the only CI run of the tools tests on macos-15 and windows-2025."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_tools_tests(sources)
+        workflow_contract.validate_required_step_conditions(sources)
+        workflow = sources[TEST_WORKFLOW]
+        step = workflow_contract.TOOLS_STEP
+        self.assertEqual(workflow.count(step), 1)
+        start = workflow.index("  cross-platform-native:\n")
+        end = workflow.index("  cross-platform-browser:\n")
+        core = workflow[start:end]
+        node = core[
+            core.index("      - uses: actions/setup-node@") : core.index("      - run: npm ci")
+        ]
+
+        def in_core(old, new):
+            return workflow.replace(core, core.replace(old, new, 1), 1)
+
+        cases = {
+            "the step removed": (in_core(step, ""), "once, exactly"),
+            "hidden by a red step": (
+                in_core(step, step.replace("        if: ${{ !cancelled() }}\n", "")),
+                "once, exactly",
+            ),
+            "another command": (in_core(step, f"{step} || true"), "once, exactly"),
+            "continuing on error": (
+                in_core(step, f"{step}\n        continue-on-error: true"),
+                "once, exactly",
+            ),
+            "commented out": (
+                in_core(step, "".join(f"#{line}\n" for line in step.splitlines()).rstrip()),
+                "once, exactly",
+            ),
+            "not on macOS": (in_core("[macos-15, windows-2025]", "[windows-2025]"), "macos-15"),
+            "not on Windows": (in_core("[macos-15, windows-2025]", "[macos-15]"), "windows-2025"),
+            "without Node": (in_core(node, ""), "setup-node"),
+            "without the packages": (in_core("      - run: npm ci\n", ""), "npm ci"),
+            "the packages after the first desktop step": (
+                in_core("      - run: npm ci\n", "").replace(
+                    "      - name: Desktop window\n",
+                    "      - run: npm ci\n      - name: Desktop window\n",
+                ),
+                "npm ci",
+            ),
+        }
+        for label, (mutated_workflow, error) in cases.items():
+            with self.subTest(case=label):
+                self.assertNotEqual(mutated_workflow, workflow)
+                mutated = dict(sources)
+                mutated[TEST_WORKFLOW] = mutated_workflow
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_tools_tests(mutated)
+
+    def test_core_opens_the_window_first_and_a_red_one_hides_no_test(self):
+        """T-277: a red window shows after minutes, and the suite still runs."""
+        sources = workflow_contract._workflow_sources()
+        workflow_contract.validate_window_first(sources)
+        workflow = sources[TEST_WORKFLOW]
+        window = workflow_contract.WINDOW_STEP + "\n"
+        tools = workflow_contract.TOOLS_STEP
+        cases = {
+            "the window last": (
+                workflow.replace(window, "").replace(tools, window + tools),
+                "before the long tests",
+            ),
+            "the window left out": (workflow.replace(window, ""), "once, exactly"),
+        }
+        for step in workflow_contract.AFTER_THE_WINDOW:
+            self.assertIn("!cancelled()", step)
+            hidden = step.replace(" && !cancelled()", "").replace(
+                "${{ !cancelled() }}", "success()"
+            )
+            name = step.splitlines()[0].strip()
+            cases[f"hidden by a red window: {name}"] = (
+                workflow.replace(step, hidden),
+                "once, exactly",
+            )
+        for label, (mutated, error) in cases.items():
+            with self.subTest(case=label):
+                self.assertNotEqual(mutated, workflow)
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_window_first({**sources, TEST_WORKFLOW: mutated})
+
+    def test_the_repository_check_runs_the_tools_tests_contract(self):
+        with patch.object(
+            workflow_contract,
+            "validate_tools_tests",
+            side_effect=workflow_contract.WorkflowContractError("tools tests contract ran"),
+        ) as validator:
+            with self.assertRaisesRegex(
+                workflow_contract.WorkflowContractError, "tools tests contract ran"
+            ):
+                workflow_contract.validate_repository()
+        validator.assert_called_once()
+
+    def test_the_tools_step_condition_is_allowed_for_that_step_only(self):
+        sources = workflow_contract._workflow_sources()
+        mutated = dict(sources)
+        mutated[TEST_WORKFLOW] = sources[TEST_WORKFLOW].replace(
+            "      - name: Unit tests\n        if: matrix.slot == 1\n",
+            "      - name: Unit tests\n        if: ${{ !cancelled() }}\n",
+            1,
+        )
+        self.assertNotEqual(mutated[TEST_WORKFLOW], sources[TEST_WORKFLOW])
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "could skip a test"):
+            workflow_contract.validate_required_step_conditions(mutated)
 
     def test_browser_worker_defaults_are_bounded_and_overridable(self):
         product = (REPO_ROOT / "playwright.config.ts").read_text(encoding="utf-8")
@@ -3000,6 +3335,8 @@ class WorkflowBoundaryTests(unittest.TestCase):
                 workflow.read_text(encoding="utf-8").splitlines(), start=1
             ):
                 command = line.strip()
+                if re.fullmatch(r"- \"[^\"]*\"", command):
+                    continue  # An entry of a list, such as the paths that start a workflow.
                 if re.search(r"\.sh(?:\s|\\|$|[\"'])", command) and not command.startswith("#"):
                     with self.subTest(workflow=workflow.name, line=line_number):
                         command = re.sub(r"^(?:- )?run: ", "", command)
@@ -3655,6 +3992,102 @@ class PathFilterContractTests(unittest.TestCase):
                 ):
                     workflow_contract.validate_path_filter(mutated)
 
+    def test_what_an_optional_job_calls_stays_harmless_and_still_checks(self):
+        """T-284: the six ways past the contract on the call, tried on the called workflow."""
+        sources = workflow_contract._workflow_sources()
+        path = TEST_WORKFLOW.parent / "llama-conformance.yml"
+        source = sources[path]
+        run = '          python tools/ci/llama_conformance.py "${args[@]}"\n'
+        read = "permissions:\n  contents: read\n"
+        for name, original, replacement, error in (
+            ("an option on by default", "default: false", "default: true", "off by default"),
+            ("an option that is no boolean", "type: boolean", "type: string", "off by default"),
+            ("a wider permission", read, read + "  id-token: write\n", "contents: read"),
+            (
+                "a wider permission on the job",
+                "    timeout-minutes: 30\n",
+                "    timeout-minutes: 30\n    permissions:\n      contents: write\n",
+                "contents: read",
+            ),
+            (
+                "a token",
+                "          SPIKE: ${{ inputs.spike }}\n",
+                "          SPIKE: ${{ inputs.spike }}\n          T: ${{ github.token }}\n",
+                "no token",
+            ),
+            (
+                "another upload path",
+                "/llama-answers-${{ matrix.release }}.jsonl",
+                "/**",
+                "may upload exactly",
+            ),
+            ("a check that cannot fail", run, run.rstrip() + " || true\n", "run its check once"),
+            ("no check", run, "          true\n", "run its check once"),
+            (
+                "a check under a condition",
+                "      - name: Run the conformance suite against llama-server "
+                "${{ matrix.release }}\n",
+                "      - name: Run the conformance suite against llama-server "
+                "${{ matrix.release }}\n        if: inputs.spike\n",
+                "run its check once",
+            ),
+            (
+                "a job under a condition",
+                "    runs-on: ubuntu-24.04\n",
+                "    if: github.event_name == 'pull_request'\n    runs-on: ubuntu-24.04\n",
+                "no job under a condition",
+            ),
+            (
+                "one group per branch again",
+                "github.event_name == 'pull_request' && github.ref || github.run_id",
+                "github.ref",
+                "cancelled only by its own pull request",
+            ),
+            (
+                "a cache",
+                '          python-version: "3.12.10"\n',
+                '          python-version: "3.12.10"\n          cache: pip\n',
+                "no cache",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertIn(original, source)
+                mutated = {**sources, path: source.replace(original, replacement, 1)}
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, re.escape(error)
+                ):
+                    workflow_contract.validate_on_request_workflows(mutated)
+
+    def test_the_profile_proof_runs_on_request_and_uploads_nothing(self):
+        """T-303: the second optional job keeps the common form."""
+        sources = workflow_contract._workflow_sources()
+        call = "    if: inputs.pdf_sandbox_profile == true\n"
+        mutated = {**sources, TEST_WORKFLOW: sources[TEST_WORKFLOW].replace(call, "")}
+        with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "on-request call"):
+            workflow_contract.validate_path_filter(mutated)
+        path = TEST_WORKFLOW.parent / "pdf-sandbox-profile.yml"
+        for name, addition, error in (
+            (
+                "an upload",
+                "      - uses: actions/upload-artifact@v7\n        with:\n          path: /etc\n",
+                "may upload exactly:\nnothing",
+            ),
+            (
+                "a second check that may fail",
+                "      - run: true\n        continue-on-error: true\n",
+                "run its check once",
+            ),
+            (
+                "a second job under a condition",
+                "  later:\n    if: always()\n    runs-on: ubuntu-24.04\n    steps: []\n",
+                "no job under a condition",
+            ),
+        ):
+            with self.subTest(name=name):
+                changed = {**sources, path: sources[path] + addition}
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    workflow_contract.validate_on_request_workflows(changed)
+
     def test_a_red_frontend_fails_the_gate_beside_green_browsers(self):
         """T-46: the browsers no longer wait for frontend; the real gate script still fails."""
         code, output, _ = run_gate_script(self.workflow, gate_values("true"))
@@ -3758,6 +4191,26 @@ class PathFilterContractTests(unittest.TestCase):
                     ),
                 ):
                     workflow_contract.validate_path_filter(sources)
+
+    def test_the_scanner_reads_every_file_of_exact_python_pins(self):
+        """F-681s1-2: the list in lint-tool.mjs is kept by hand, the files are found here."""
+        pin = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*(\[[^]]*\])?==", re.MULTILINE)
+        pinned = {
+            path
+            for path in path_filter.tracked_paths(REPO_ROOT)
+            if path.endswith((".txt", ".lock"))
+            and pin.search((REPO_ROOT / path).read_text(encoding="utf-8", errors="replace"))
+        }
+        source = workflow_contract.LINT_TOOL.read_text(encoding="utf-8")
+        scanned = set(
+            re.findall(r"[\w./-]+", workflow_contract._js_function(source, "osvLockfiles"))
+        )
+        locks = json.loads(
+            (REPO_ROOT / "distribution/dependency-locks.json").read_text(encoding="utf-8")
+        )["locks"]
+        scanned.update(lock["path"] for lock in locks)
+        self.assertIn("distribution/brand-tools.requirements.txt", pinned)
+        self.assertEqual(sorted(pinned - scanned), [])
 
     def test_a_new_lint_input_is_derived_without_maintenance(self):
         source = workflow_contract.LINT_TOOL.read_text(encoding="utf-8")
@@ -3905,7 +4358,13 @@ def run_gate_script(workflow, values):
         output = Path(directory) / "output"
         output.write_bytes(b"")
         # bash on Windows reads a POSIX path; as_posix() keeps C:/... which Git Bash accepts.
-        assignments = {**values, "GITHUB_OUTPUT": output.as_posix()}
+        assignments = {
+            **values,
+            "GITHUB_OUTPUT": output.as_posix(),
+            "GITHUB_STEP_SUMMARY": (Path(directory) / "summary").as_posix(),
+            "GITHUB_RUN_ID": "7",
+            "_".join(("GITHUB", "RUN", "ATTEMPT")): "2",
+        }
         preamble = "".join(f"{key}={shlex.quote(value)}\n" for key, value in assignments.items())
         # Bytes, not text: text mode on Windows would write \r\n, which bash rejects.
         completed = subprocess.run(
@@ -3922,7 +4381,11 @@ def run_gate_script(workflow, values):
 def gate_values(full_matrix, selected=None, results=None):
     """Gate inputs: every job green and selected as the given mode selects it, with overrides."""
 
-    values = {"PLAN_RESULT": "success", "FULL_MATRIX": full_matrix}
+    values = {
+        "PLAN_RESULT": "success",
+        "FULL_MATRIX": full_matrix,
+        "DESIGN_ON_EVERY_SYSTEM": "true",
+    }
     # Full mode selects everything but the smoke test; reduced mode swaps the full
     # cross-platform matrix for it.
     if full_matrix == "true":
@@ -3937,6 +4400,55 @@ def gate_values(full_matrix, selected=None, results=None):
             name, "success" if chosen == "true" else "skipped"
         )
     return values
+
+
+class BaselineTriggerContractTests(unittest.TestCase):
+    """T-543: the baseline run starts for its inputs and a new commit, not for every push."""
+
+    PATH = TEST_WORKFLOW.parent / "visual-baselines-bootstrap.yml"
+
+    def setUp(self):
+        self.sources = workflow_contract._workflow_sources()
+
+    def test_each_dropped_input_and_each_wider_trigger_is_refused(self):
+        source = self.sources[self.PATH]
+        paths = re.search(r"    paths:\n(?:      - .*\n)+", source)
+        assert paths is not None
+        for name, original, replacement, error in (
+            ("no filter", paths.group(0), "", "push paths"),
+            ("the client", '      - "packages/client/**"\n', "", "packages/client/"),
+            ("the texts", '      - "locales/**"\n', "", "locales/"),
+            ("the compiler settings", '      - "tsconfig*.json"\n', "", "tsconfig.app.json"),
+            ("the world", '      - "tests/world/**"\n', "", "tests/world/"),
+            ("the spec", '      - "tests/e2e/visual-baseline.spec.ts"\n', "", "baseline.spec.ts"),
+            (
+                "the pictures themselves",
+                '      - "tests/e2e/visual-baseline.spec.ts-snapshots/**"\n',
+                "",
+                "spec.ts-snapshots/",
+            ),
+            (
+                "what a program imports",
+                '      - "tools/quality/visual_baseline_reach.mjs"\n',
+                "",
+                "tools/quality/visual_baseline_reach.mjs",
+            ),
+            ("a dead pattern", '"locales/**"', '"locales/**"\n      - "gone/**"', "names no file"),
+            ("an exclusion", '"locales/**"', '"locales/**"\n      - "!locales/de/**"', "quoted"),
+            (
+                "an old commit starts it",
+                workflow_contract.BOOTSTRAP_NEW_COMMIT,
+                "",
+                "without a new commit",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(source.count(original), 1)
+                mutated = {**self.sources, self.PATH: source.replace(original, replacement)}
+                with self.assertRaisesRegex(
+                    workflow_contract.WorkflowContractError, re.escape(error)
+                ):
+                    workflow_contract.validate_bootstrap_triggers(mutated)
 
 
 class FullMatrixVerdictContractTests(unittest.TestCase):
@@ -3960,7 +4472,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         self.assertLessEqual(workflow_contract.REDUCED_ONLY, set(workflow_contract.FILTERED_JOBS))
         self.assertEqual(
             workflow_contract.FULL_MATRIX_EXPANSIONS,
-            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 18},
+            {"browser-e2e-shards": 6, "cross-platform-native": 2, "cross-platform-browser": 24},
         )
 
     def test_full_mode_never_starts_more_macos_jobs_than_the_plan_runs(self):
@@ -3969,6 +4481,41 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         with patch.object(workflow_contract, "MACOS_CONCURRENT_LIMIT", 4):
             with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "5 macOS jobs"):
                 validate(self.sources)
+
+    def test_every_macos_job_of_the_workflow_counts_against_the_limit(self):
+        """T-190: read from test.yml, so one more macOS runner anywhere is red."""
+        validate = workflow_contract.validate_full_matrix_coverage
+        reach = "  visual-baseline-reach:\n    needs: plan\n"
+        condition = "    if: needs.plan.outputs.run_browser == 'true'\n"
+        called = TEST_WORKFLOW.parent / "llama-conformance.yml"
+        for name, path, original, replacement, error in (
+            (
+                "a Linux job moved to macOS",
+                TEST_WORKFLOW,
+                reach + condition + "    runs-on: ubuntu-24.04\n",
+                reach + condition + "    runs-on: macos-15\n",
+                "starts 6 macOS jobs",
+            ),
+            (
+                "an optional job's workflow moved to macOS",
+                called,
+                "    runs-on: ubuntu-24.04\n",
+                "    runs-on: macos-15\n",
+                "llama-conformance 1",
+            ),
+            (
+                "a runner the contract cannot read",
+                TEST_WORKFLOW,
+                reach + condition + "    runs-on: ubuntu-24.04\n",
+                reach + condition + "    runs-on: ${{ vars.RUNNER }}\n",
+                "visual-baseline-reach names no runner",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.sources[path].count(original), 1)
+                mutated = {**self.sources, path: self.sources[path].replace(original, replacement)}
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, error):
+                    validate(mutated)
 
     def test_c1_coverage_mutations(self):
         validate = workflow_contract.validate_full_matrix_coverage
@@ -3999,7 +4546,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
                 "            label: macos-15 / slot 4 of 4\n            slot: 4\n"
                 "            slots: 4\n            diagnostics: macos-15-4-of-4\n",
                 "",
-                "cross-platform-browser expands to 17 jobs",
+                "cross-platform-browser expands to 23 jobs",
             ),
             (
                 "a matrix the contract cannot count",
@@ -4056,15 +4603,23 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
             ),
             (
                 "full-success without the full-mode test",
-                '          if [ "$FULL_MATRIX" = "true" ]; then\n            verdict=full-success\n',
+                '          if [ "$FULL_MATRIX" = "true" ] && [ "$DESIGN_ON_EVERY_SYSTEM" = "true" ]; '
+                "then\n            verdict=full-success\n",
                 "          if true; then\n            verdict=full-success\n",
+                "must end with the verdict",
+            ),
+            (
+                "full-success without the design suite on every system",
+                '          if [ "$FULL_MATRIX" = "true" ] && [ "$DESIGN_ON_EVERY_SYSTEM" = "true" ]; '
+                "then\n",
+                '          if [ "$FULL_MATRIX" = "true" ]; then\n',
                 "must end with the verdict",
             ),
             (
                 "the verdict written before the status test",
                 '          if [ "$status" -ne 0 ]; then\n            exit 1\n          fi\n'
-                '          if [ "$FULL_MATRIX" = "true" ]; then\n',
-                '          if [ "$FULL_MATRIX" = "true" ]; then\n',
+                '          if [ "$FULL_MATRIX" = "true" ] &&',
+                '          if [ "$FULL_MATRIX" = "true" ] &&',
                 "must end with the verdict",
             ),
             (
@@ -4093,7 +4648,14 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         """Full mode with a deselected job is red; a reduced run with a chosen skip passes."""
         code, output, written = run_gate_script(self.workflow, gate_values("true"))
         self.assertEqual(code, 0, output)
-        self.assertEqual(written, "verdict=full-success\n")
+        self.assertEqual(written, "verdict=full-success\nrun_attempt=2\n")
+
+        # Without the design suite on every system a full matrix is no release evidence (T-559).
+        for chosen in ("false", ""):
+            values = {**gate_values("true"), "DESIGN_ON_EVERY_SYSTEM": chosen}
+            code, output, written = run_gate_script(self.workflow, values)
+            self.assertEqual(code, 0, output)
+            self.assertEqual(written, "verdict=full-matrix-design-on-linux-only\nrun_attempt=2\n")
 
         values = gate_values("true", selected={"cross-platform-native": "false"}, results={})
         code, output, written = run_gate_script(self.workflow, values)
@@ -4110,7 +4672,7 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         code, output, written = run_gate_script(self.workflow, values)
         self.assertEqual(code, 0, output)
         self.assertIn("portable-core: skipped, not selected by the plan", output)
-        self.assertEqual(written, "verdict=reduced-success\n")
+        self.assertEqual(written, "verdict=reduced-success\nrun_attempt=2\n")
 
         values = gate_values("true", results={"frontend": "failure"})
         code, output, written = run_gate_script(self.workflow, values)
@@ -4122,6 +4684,15 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         code, output, written = run_gate_script(self.workflow, values)
         self.assertEqual(code, 1, output)
         self.assertEqual(written, "")
+
+    def test_a_manual_run_is_named_after_its_inputs(self):
+        """T-345: the run list is the only place a run's inputs can be read later."""
+        validate = workflow_contract.validate_test_run_name
+        validate(self.sources)
+        self.assert_mutation_fails(
+            validate, "|| 'full matrix, design on Linux only')", "|| 'full matrix')", "its inputs"
+        )
+        self.assert_mutation_fails(validate, "run-name: >-\n", "x-name: >-\n", "its inputs")
 
     def test_c7_no_push_trigger(self):
         self.assert_mutation_fails(
@@ -4159,6 +4730,31 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.assert_mutation_fails(validate, original, replacement, "concurrency")
+
+    def test_no_workflow_cancels_a_run_on_main(self):
+        """D-700: CodeQL cancelled the analysis of the push before."""
+        validate = workflow_contract.validate_only_pull_requests_cancel
+        validate(self.sources)
+        codeql = TEST_WORKFLOW.parent / "codeql.yml"
+        source = self.sources[codeql]
+        cancel = "cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+        group = "github.event_name == 'pull_request' && github.ref || github.run_id"
+        for name, original, replacement in (
+            ("every run cancels", cancel, "cancel-in-progress: true\n"),
+            ("every push cancels", cancel, cancel.replace("== 'pull_request'", "== 'push'")),
+            ("one group per branch", group, "github.ref"),
+            (
+                "a job of its own cancels",
+                "    runs-on: ubuntu-24.04\n",
+                "    runs-on: ubuntu-24.04\n    concurrency:\n      group: x\n"
+                "      cancel-in-progress: true\n",
+            ),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(source.count(original), 1)
+                mutated = {**self.sources, codeql: source.replace(original, replacement)}
+                with self.assertRaisesRegex(workflow_contract.WorkflowContractError, "codeql.yml"):
+                    validate(mutated)
 
     def test_c13_a_test_reading_the_attempt_fails(self):
         validate = workflow_contract.validate_no_attempt_dependent_tests
@@ -4235,10 +4831,10 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
         for name, original, replacement, count in (
             (
                 "a test step only on push",
-                "      - name: Backend suite\n        run: python -m unittest discover -s "
-                "tests/python -t tests/python -v\n",
+                "      - name: Backend suite\n"
+                "        run: python tools/dev/backend-tests.py --workers 0 -v\n",
                 "      - name: Backend suite\n        if: github.event_name == 'push'\n"
-                "        run: python -m unittest discover -s tests/python -t tests/python -v\n",
+                "        run: python tools/dev/backend-tests.py --workers 0 -v\n",
                 1,
             ),
             (
@@ -4255,13 +4851,13 @@ class FullMatrixVerdictContractTests(unittest.TestCase):
             ),
             (
                 "a step bound to Linux",
-                "        if: runner.os == 'macOS'\n",
+                "        if: runner.os == 'macOS' && !cancelled()\n",
                 "        if: runner.os == 'Linux'\n",
                 1,
             ),
             (
                 "a bare matrix value",
-                "        if: runner.os == 'macOS'\n",
+                "        if: runner.os == 'macOS' && !cancelled()\n",
                 "        if: matrix.x\n",
                 1,
             ),
@@ -4442,6 +5038,14 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "full_matrix: true",
             ),
             (
+                "a release without the design suite on every system",
+                w.validate_release_calls_full_matrix,
+                BUILD_WORKFLOW,
+                "      design_on_every_system: true\n",
+                "",
+                "design_on_every_system: true",
+            ),
+            (
                 "tests hang on release-context",
                 w.validate_release_calls_full_matrix,
                 BUILD_WORKFLOW,
@@ -4471,16 +5075,16 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "secrets handed to the tests",
                 w.validate_tests_call_permissions,
                 BUILD_WORKFLOW,
-                "      full_matrix: true\n    permissions:\n",
-                "      full_matrix: true\n    secrets: inherit\n    permissions:\n",
+                "      design_on_every_system: true\n    permissions:\n",
+                "      design_on_every_system: true\n    secrets: inherit\n    permissions:\n",
                 "no secrets",
             ),
             (
                 "tests with write permission",
                 w.validate_tests_call_permissions,
                 BUILD_WORKFLOW,
-                "      full_matrix: true\n    permissions:\n      contents: read\n",
-                "      full_matrix: true\n    permissions:\n      contents: write\n",
+                "      design_on_every_system: true\n    permissions:\n      contents: read\n",
+                "      design_on_every_system: true\n    permissions:\n      contents: write\n",
                 "exactly permissions: contents: read",
             ),
             # C-6
@@ -4501,6 +5105,14 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 web_if,
                 web_if.replace("      && needs.tests.outputs.verdict == 'full-success'\n", ""),
                 "web-image must run only on: needs.tests.outputs.verdict",
+            ),
+            (
+                "the manifest invents the attempt",
+                w.validate_artifact_edges,
+                BUILD_WORKFLOW,
+                "          TEST_RUN_ATTEMPT: ${{ needs.tests.outputs.run_attempt }}\n",
+                "          TEST_RUN_ATTEMPT: '1'\n",
+                "must name the tests it builds on",
             ),
             # C-7
             (
@@ -4941,8 +5553,8 @@ class ReleaseSingleEntryContractTests(unittest.TestCase):
                 "a registry push in another workflow",
                 w.validate_write_jobs_need_tests_and_gate,
                 bootstrap,
-                '          git push origin "HEAD:$TARGET_BRANCH"\n',
-                '          git push origin "HEAD:$TARGET_BRANCH"\n          docker push ghcr.io/x\n',
+                "          bash tools/ci/push-baselines.sh ",
+                "          docker push ghcr.io/x\n          bash tools/ci/push-baselines.sh ",
                 "pushes to a registry",
             ),
             # C-19
@@ -5607,6 +6219,7 @@ class WritingDataReleaseContractTests(unittest.TestCase):
             ReleaseManifestTests._images(),
             ReleaseManifestTests._artifacts(artifact_root),
             data=data,
+            tests=TEST_EVIDENCE,
         )
         ReleaseManifestTests._attest_signatures(manifest, artifact_root)
         path = artifact_root / "release-manifest.json"
@@ -5617,7 +6230,7 @@ class WritingDataReleaseContractTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = self._manifest(Path(directory), WRITING_DATA_PIN)
             manifest = json.loads(path.read_text(encoding="utf-8"))
-            self.assertEqual(manifest["schemaVersion"], 7)
+            self.assertEqual(manifest["schemaVersion"], 8)
             self.assertEqual(
                 manifest["dataAssets"],
                 [

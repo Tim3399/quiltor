@@ -11,6 +11,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { moveFocus } from "../../internal/moveFocus";
 import { useCompactLayout } from "../../internal/useCompactLayout";
 import { Popover } from "../Popover";
 import "./Menu.css";
@@ -45,44 +46,29 @@ export function Menu({
   ...props
 }: MenuProps) {
   const root = useRef<HTMLDivElement>(null);
-  const focusInitialItem = useCallback(() => {
-    const items = [
+  const enabledItems = useCallback(
+    () => [
       ...(root.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? []),
-    ];
+    ],
+    [],
+  );
+  const focusInitialItem = useCallback(() => {
+    const items = enabledItems();
     items[initialFocus === "last" ? items.length - 1 : 0]?.focus();
-  }, [initialFocus]);
+  }, [initialFocus, enabledItems]);
   useEffect(() => {
     if (autoFocus) focusInitialItem();
   }, [autoFocus, focusInitialItem]);
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     onKeyDown?.(event);
     if (event.defaultPrevented) return;
-    const items = [
-      ...(root.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not([disabled])') ?? []),
-    ];
-    const index = items.indexOf(document.activeElement as HTMLElement);
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       onClose();
-    } else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && items.length) {
-      event.preventDefault();
-      const offset = event.key === "ArrowDown" ? 1 : -1;
-      items[(index + offset + items.length) % items.length]?.focus();
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      items[0]?.focus();
-    } else if (event.key === "End") {
-      event.preventDefault();
-      items.at(-1)?.focus();
-    } else if (event.key.length === 1 && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      const search = event.key.toLocaleLowerCase();
-      const start = Math.max(index + 1, 0);
-      const ordered = [...items.slice(start), ...items.slice(0, start)];
-      ordered
-        .find((item) => item.textContent?.trim().toLocaleLowerCase().startsWith(search))
-        ?.focus();
+      return;
     }
+    moveFocus(event, enabledItems());
   };
   return (
     <MenuContext.Provider value={{ close: onClose, closeAfterSelect: onSelectClose ?? onClose }}>
@@ -250,6 +236,7 @@ export function MenuSubmenu({ label, children, icon, disabled = false }: MenuSub
         label={label}
         desktopRole="presentation"
         placement="inline-end"
+        compactBack
       >
         <Menu
           id={menuId}

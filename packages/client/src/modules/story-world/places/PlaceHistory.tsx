@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { Button, ScrollArea, SidePanelBody } from "../../../design";
+import { Button } from "../../../design";
 import { useI18n } from "../../../i18n";
 import type { Workspace } from "../../../shared";
 import { placeChronicle, placeJourney, stopDateDiff } from "../figures/presence";
@@ -26,15 +26,7 @@ export function PlaceHistory({
     [place.id, state.nodes, presence, timeline],
   );
   return (
-    <ScrollArea
-      as={SidePanelBody}
-      axis="y"
-      gutter="stable"
-      overscroll="auto"
-      scrollbar="thin"
-      surface="panel"
-      className="places-inspector-body"
-    >
+    <div className="places-inspector-body">
       <details className="places-manager-section" open>
         <summary>
           <div className="places-section-heading">
@@ -62,7 +54,7 @@ export function PlaceHistory({
                 </Button>
                 <span className="places-stay-duration">
                   {stay.leftAt
-                    ? stopDateDiff(stay.arrivedAt, stay.leftAt, timeline, state.timeSystem).label
+                    ? stopDateDiff(stay.arrivedAt, stay.leftAt, timeline, t, state.timeSystem).label
                     : ""}
                 </span>
                 <div className="places-stay-range">
@@ -134,6 +126,6 @@ export function PlaceHistory({
           {!chronicle.length && <p className="places-section-empty">{t("noMovementYet")}</p>}
         </div>
       </details>
-    </ScrollArea>
+    </div>
   );
 }

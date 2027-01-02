@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { normalizeEntityAliasV1 } from "../../shared";
-import { nameDistance } from "./entityCompletion";
+import { editBudget, entityCompletion, nameDistance } from "./entityCompletion";
 
 const fixture = JSON.parse(
   readFileSync(
@@ -29,6 +29,33 @@ describe("entity resolution cross-language contract", () => {
           testCase.budget,
         ),
       ).toBe(testCase.expected);
+    }
+  });
+});
+
+const budgets = JSON.parse(
+  readFileSync(
+    join(process.cwd(), "contracts/fixtures/story-world/entity-edit-budget.v1.json"),
+    "utf8",
+  ),
+) as {
+  budget: Array<{ length: number; budget: number }>;
+  names: Array<{ id: string; name: string; mention: string; found: boolean }>;
+};
+
+describe("typo budget cross-language contract (T-297)", () => {
+  it("gives every length the budget Python gives it", () => {
+    for (const testCase of budgets.budget) {
+      expect(editBudget(testCase.length), `length ${testCase.length}`).toBe(testCase.budget);
+    }
+  });
+
+  it("finds and leaves the same long names as Python", () => {
+    for (const testCase of budgets.names) {
+      const node = { id: "n", x: 0, y: 0, type: "person" as const, name: testCase.name };
+      const text = `Sie sah ${testCase.mention}`;
+      const match = entityCompletion(text, text.length, [node], []);
+      expect(match?.word ?? null, testCase.id).toBe(testCase.found ? testCase.name : null);
     }
   });
 });

@@ -8,6 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.documents.types import AssistantInteraction
 from quiltor.application.server_time import wire_time
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 
@@ -19,14 +20,15 @@ def log_interaction(
     db_path: Path | None = None,
     *,
     engine: str = "server",
+    provider: str = "",
 ) -> str:
     interaction_id = uuid.uuid4().hex
     with connection(db_path) as database:
         database.execute(
             """
             INSERT INTO assistant_interactions(
-              id,created_at,question,response_json,status,error,engine
-            ) VALUES(?,?,?,?,?,?,?)
+              id,created_at,question,response_json,status,error,engine,provider
+            ) VALUES(?,?,?,?,?,?,?,?)
             """,
             (
                 interaction_id,
@@ -36,6 +38,7 @@ def log_interaction(
                 "failed" if error else "completed",
                 error,
                 engine,
+                provider,
             ),
         )
     return interaction_id
@@ -44,11 +47,11 @@ def log_interaction(
 def list_interactions(
     limit: int = 50,
     db_path: Path | None = None,
-) -> list[dict[str, Any]]:
+) -> list[AssistantInteraction]:
     with connection(db_path) as database:
         rows = database.execute(
             """
-            SELECT id,created_at,question,response_json,status,error,engine
+            SELECT id,created_at,question,response_json,status,error,engine,provider
             FROM assistant_interactions
             ORDER BY created_at DESC LIMIT ?
             """,
@@ -63,6 +66,7 @@ def list_interactions(
             "status": row["status"],
             "error": row["error"],
             "engine": row["engine"],
+            "provider": row["provider"],
         }
         for row in rows
     ]

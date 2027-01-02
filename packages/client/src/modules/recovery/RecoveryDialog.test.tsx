@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
+import { I18nProvider, uiLocaleStorageKey } from "../../i18n";
 import { quiltorClient } from "../../platform";
 import type { Manuscript } from "../manuscript";
 import type { FigureState } from "../story-world";
@@ -92,6 +92,87 @@ describe("failed-save recovery", () => {
       figures,
       storyboards,
     });
+  });
+
+  it("names a desktop save failure by its code", async () => {
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({
+      status: "failed",
+      code: "file.write_failed",
+    });
+    renderDialog();
+    fireEvent.click(screen.getByRole("button", { name: "Manuskripttext herunterladen" }));
+    expect(await screen.findByText(/Die Datei konnte nicht geschrieben werden/)).toBeVisible();
+  });
+
+  it("gives its buttons back when the desktop window never takes the file (T-277)", async () => {
+    vi.useFakeTimers();
+    const state: Record<string, unknown> = {};
+    window.pywebview = { state };
+    try {
+      renderDialog();
+      fireEvent.click(screen.getByRole("button", { name: "Manuskripttext herunterladen" }));
+      await vi.waitFor(() => expect(state).toHaveProperty("quiltorRequest"));
+      await act(() => vi.advanceTimersByTimeAsync(10_900));
+      expect(screen.getByRole("button", { name: "Manuskripttext kopieren" })).toBeDisabled();
+      await act(() => vi.advanceTimersByTimeAsync(200));
+      expect(screen.getByRole("button", { name: "Manuskripttext kopieren" })).toBeEnabled();
+      expect(screen.getByRole("button", { name: "Manuskripttext herunterladen" })).toBeEnabled();
+      expect(screen.getByText(/Die Ausgabe ist fehlgeschlagen/)).toBeVisible();
+    } finally {
+      delete window.pywebview;
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    [
+      "de",
+      ["Manuskripttext herunterladen", "Dokumentdaten als JSON herunterladen"],
+      ["Gespeicherte Fassung vergleichen", "Beide Fassungen als JSON herunterladen"],
+      [
+        "Quiltor-Manuskript-Rettung.txt",
+        "Quiltor-Dokumente-Rettung.json",
+        "Quiltor-Konflikt-Rettung.json",
+      ],
+    ],
+    [
+      "en",
+      ["Download manuscript text", "Download document data as JSON"],
+      ["Compare with saved version", "Download both versions as JSON"],
+      [
+        "Quiltor-Manuscript-Rescue.txt",
+        "Quiltor-Documents-Rescue.json",
+        "Quiltor-Conflict-Rescue.json",
+      ],
+    ],
+  ])("names the files in the interface language %s (T-299)", async (locale, own, both, names) => {
+    localStorage.setItem(uiLocaleStorageKey, locale);
+    try {
+      const save = vi
+        .spyOn(quiltorClient.platform.files, "save")
+        .mockResolvedValue({ status: "saved" });
+      render(
+        <I18nProvider>
+          <RecoveryDialog
+            manuscript={manuscript("Text")}
+            figures={figures}
+            storyboards={storyboards}
+            onCompare={async () => persisted}
+            onClose={() => undefined}
+          />
+        </I18nProvider>,
+      );
+      for (const [index, name] of [...own, ...both].entries()) {
+        const button = await screen.findByRole("button", { name });
+        await waitFor(() => expect(button).toBeEnabled());
+        fireEvent.click(button);
+        // The third button compares, it saves nothing.
+        await waitFor(() => expect(save).toHaveBeenCalledTimes([1, 2, 2, 3][index]));
+      }
+      expect(save.mock.calls.map(([name]) => name)).toEqual(names);
+    } finally {
+      localStorage.removeItem(uiLocaleStorageKey);
+    }
   });
 
   it("keeps the latest text available after clipboard and file failures", async () => {
@@ -254,6 +335,28 @@ describe("failed-save recovery", () => {
     expect(keep).toBeDisabled();
     expect(keepLocal).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("names a failed download of both versions by its code", async () => {
+    vi.spyOn(quiltorClient.platform.files, "save").mockResolvedValue({
+      status: "failed",
+      code: "file.write_failed",
+    });
+    render(
+      <I18nProvider>
+        <RecoveryDialog
+          manuscript={manuscript("Mein Text")}
+          figures={figures}
+          storyboards={storyboards}
+          onCompare={async () => persisted}
+          onClose={() => undefined}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Gespeicherte Fassung vergleichen" }));
+    await screen.findByText(/Gespeicherter Text/);
+    fireEvent.click(screen.getByRole("button", { name: "Beide Fassungen als JSON herunterladen" }));
+    expect(await screen.findByText(/Die Datei konnte nicht geschrieben werden/)).toBeVisible();
   });
 
   it("does not authorize a rescue that finishes after the local draft changed", async () => {

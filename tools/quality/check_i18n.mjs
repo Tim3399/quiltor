@@ -1,7 +1,9 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { extname, join, relative } from "node:path";
+import { unlistedGermanLiterals } from "./german_literals.mjs";
 import { findDeadKeys, readSearchedCode } from "./locale_dead_keys.mjs";
 import { analyzeLocaleRegistry, closeLocaleRegistryParser } from "./locale_registry.mjs";
+import { pluralFormSlips } from "./plural_forms.mjs";
 import { findForbiddenSpellings, stringsInSource } from "./term_spelling.mjs";
 
 const root = process.cwd();
@@ -29,6 +31,38 @@ const allowedLiteralText = new Set([
   "⌘ K",
   "python apps/web/server.py",
 ]);
+// German text that is no interface text of the client. `text` "" stands for the whole file.
+const allowedGerman = [
+  // The characters an author inserts into a German manuscript.
+  { file: "modules/manuscript/FocusPanels.tsx", text: "manuscript.activeSymbols" },
+  { file: "modules/manuscript/WritingInsertPanel.tsx", text: "„" },
+  { file: "modules/manuscript/WritingInsertPanel.tsx", text: "“" },
+  // Letters that make the browser load the glyphs of a German book.
+  { file: "modules/manuscript/bookFonts.ts", text: "Buch ÄÖÜäöüß" },
+  // The rules by which the sentences and syllables of a German manuscript are counted.
+  { file: "modules/manuscript/readability.ts", text: "(?:Der|Die|Das|" },
+  { file: "modules/manuscript/readability.ts", text: "const SENTENCE_END = " },
+  { file: "modules/manuscript/readability.ts", text: "const VOWELS = " },
+  // The captions old worlds carry as data, German and English.
+  { file: "modules/story-world/figures/figureLabel.ts", text: "new Set([" },
+  // The field names the server writes for old profiles (domain/story_world/profile.py).
+  { file: "shared/profileNormalization.ts", text: "Rolle in der Geschichte" },
+  { file: "shared/profileNormalization.ts", text: 'aussehen: "Aussehen"' },
+  { file: "shared/profileNormalization.ts", text: "Herkunft & Vorgeschichte" },
+  { file: "shared/profileNormalization.ts", text: "Stimme & Sprechweise" },
+  // The file names in the contract of the export; http/documents.ts turns them into the names
+  // the author gets.
+  ...["platform/application/documents.ts", "platform/http/documents.ts"].flatMap((file) => [
+    { file, text: '"Quiltor-Manuskript.docx"' },
+    { file, text: '"Quiltor-Normseite.docx"' },
+    { file, text: '"Quiltor-Manuskript.epub"' },
+  ]),
+  // Scenes of the design gallery, not of the product.
+  { file: "modules/story-world/StoryNodeFavouritesScene.tsx", text: "" },
+  { file: "modules/manuscript/WritingStyleScene.tsx", text: "" },
+  { file: "modules/story-world/timeline/TimelineFormScene.tsx", text: "" },
+];
+
 const humanText = /[A-Za-zÄÖÜäöüß]/;
 const attr = /\b(?:aria-label|title|placeholder)=["']([^"'{}]*)["']/g;
 const jsxText = />([^<>{}\n]{2,})<\/[A-Za-z]/g;
@@ -59,6 +93,8 @@ function scanSpelling(file, strings) {
   }
 }
 
+const clientSources = [];
+
 function visitSource(path) {
   if (ignored.has(path.split(/[/\\]/).at(-1))) return;
   if (statSync(path).isDirectory()) {
@@ -71,6 +107,11 @@ function visitSource(path) {
   const source = readFileSync(path, "utf8");
   scanSpelling(relative(root, path), stringsInSource(source));
   if (extname(path) === ".tsx") scanVisibleText(relative(root, path), source);
+  if (
+    !/(?:testSupport|TestSupport)\.tsx?$/.test(path) &&
+    !/[/\\](?:test|__audit__)[/\\]/.test(path)
+  )
+    clientSources.push({ file: relative(sourceRoot, path).replaceAll("\\", "/"), source });
 }
 
 // Every string literal in the German catalog, not only `key: "value"` pairs.
@@ -132,6 +173,7 @@ function validateManifest(locale, directory) {
 }
 
 visitSource(sourceRoot);
+failures.push(...unlistedGermanLiterals(clientSources, allowedGerman));
 scanCatalogSpelling(join(localeRoot, baseLocale));
 
 const locales = readdirSync(localeRoot)
@@ -160,6 +202,11 @@ for (const locale of locales) {
   }
   catalogs.set(locale, catalog(directory));
 }
+
+for (const [locale, { messages }] of catalogs)
+  for (const [key, message] of messages)
+    for (const slip of pluralFormSlips(message))
+      failures.push(`locales/${locale}: ${key}: ${slip}`);
 
 const base = catalogs.get(baseLocale);
 if (base) {

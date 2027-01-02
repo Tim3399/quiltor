@@ -13,6 +13,7 @@ import {
   harbourMapId,
   LANGUAGES,
 } from "./index.mjs";
+import { sortKeys } from "./lock.mjs";
 
 export const SHIP_DIRECTORY = "src/quiltor/resources/example_world";
 export const SHIP_FORMAT = "quiltor.example-world.v1";
@@ -38,23 +39,10 @@ export function renderShipFiles() {
       storyboards,
     };
     files[`${SHIP_DIRECTORY}/${lang}.json`] = Buffer.from(
-      `${JSON.stringify(canonical(document), null, 2)}\n`,
+      `${JSON.stringify(sortKeys(document), null, 2)}\n`,
       "utf8",
     );
   }
   files[`${SHIP_DIRECTORY}/${SHIP_MAP_NAME}`] = readFileSync(HARBOUR_MAP_FILE);
   return files;
-}
-
-/** The same value with every object's keys sorted, so the file is stable byte for byte. */
-function canonical(value) {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.keys(value)
-        .sort()
-        .map((key) => [key, canonical(value[key])]),
-    );
-  }
-  return value;
 }

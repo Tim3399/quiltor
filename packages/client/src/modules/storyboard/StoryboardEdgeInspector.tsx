@@ -1,5 +1,10 @@
 import { useI18n } from "../../i18n";
-import { type GraphEdgeColor, GraphEdgeInspector, type GraphEdgeLineStyle } from "../graph";
+import {
+  type GraphEdgeColor,
+  GraphEdgeInspector,
+  type GraphEdgeLineStyle,
+  graphEdgeAppearanceLabels,
+} from "../graph";
 import type { StoryboardEdge } from "./model";
 
 export function StoryboardEdgeInspector({
@@ -41,21 +46,7 @@ export function StoryboardEdgeInspector({
         directed: t("storyboardEdgeDirected"),
         reverse: t("storyboardEdgeReverse"),
         conflict: t("storyboardEdgeConflict"),
-        lineStyle: t("edgeLineStyle"),
-        lineStyleOptions: {
-          solid: t("edgeLineSolid"),
-          dashed: t("edgeLineDashed"),
-          dotted: t("edgeLineDotted"),
-        },
-        color: t("edgeColor"),
-        colorOptions: {
-          auto: t("edgeColorAuto"),
-          ink: t("edgeColorInk"),
-          gold: t("edgeColorGold"),
-          rose: t("edgeColorRose"),
-          moss: t("edgeColorMoss"),
-          blue: t("edgeColorBlue"),
-        },
+        ...graphEdgeAppearanceLabels(t),
       }}
       toggleConflict={toggleConflict}
       reverseConflict={reverseConflict}

@@ -157,6 +157,7 @@ export function ChapterTreeChapterRow({
       <Button
         appearance="ghost"
         size="touch"
+        labelOverflow="wrap"
         draggable
         data-binder-item
         aria-current={selected ? "page" : undefined}
@@ -235,14 +236,6 @@ function FolderRowActions({
           icon={<Pencil />}
           label={`${t("renameFolder")}: ${title}`}
           onClick={onRename}
-        />
-        <IconButton
-          className="binder-folder-action chapter-action-delete"
-          icon={<Trash2 />}
-          label={`${t("deleteFolder")}: ${title}`}
-          tone="danger"
-          onClick={onDelete}
-          title={t("deleteFolderKeepsContents")}
         />
       </div>
       <DropdownMenu

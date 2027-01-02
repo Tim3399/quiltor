@@ -2,12 +2,21 @@ import type { WritingAssistanceLookupResult, WritingAssistanceStatus } from "../
 import type { FigureNode, FigureState } from "../story-world";
 import type { scanEntityMentions } from "./mentions";
 import type { Chapter, Manuscript, WritingIssue } from "./model";
+import type { StyleSettingsPatch } from "./StyleInspectorPanel";
+import type { StyleCheck } from "./useStyleCheck";
 import type { HelperMode, WritingTool } from "./workspaceTypes";
 
 export type AmbiguousMention = ReturnType<typeof scanEntityMentions>["ambiguous"][number];
 export type WritingLocale = "de-DE" | "en-GB";
 export type AssistancePhase = "idle" | "loading" | "installing" | "error";
-export type GrammarPhase = "idle" | "checking" | "installing" | "unavailable" | "error";
+export type GrammarPhase =
+  | "idle"
+  /** A check of the text shown is still due: waiting for the pause after typing or a 429. */
+  | "pending"
+  | "checking"
+  | "installing"
+  | "unavailable"
+  | "error";
 
 export interface WritingAidInspectorProps {
   current: Chapter;
@@ -33,8 +42,14 @@ export interface WritingAidInspectorProps {
   grammarIssues: WritingIssue[];
   selectedIssue: WritingIssue | null;
   grammarPhase: GrammarPhase;
+  /** Whether the shown text is the one the last check answered for. */
+  grammarChecked: boolean;
   /** What failed, shown while `grammarPhase` is "error". */
   grammarError: string;
+  style: StyleCheck;
+  /** Shows the place of a style finding in the text. */
+  onRevealIssue?: (issue: WritingIssue, enter: boolean) => void;
+  onStyleSettings: (patch: StyleSettingsPatch) => void;
   ambiguousMentions: AmbiguousMention[];
   symbolPicker: boolean;
   onSymbolPicker: (open: boolean) => void;
@@ -48,6 +63,7 @@ export interface WritingAidInspectorProps {
   onSelectIssue: (issue: WritingIssue | null) => void;
   onApplyIssue: (issue: WritingIssue, replacement: string) => void;
   onGrammarMode: (mode: Manuscript["grammarMode"]) => void;
+  onGrammarGroupsOff: (groups: string[]) => void;
   onInsertEntity: (entity: FigureNode) => void;
   onResolveAmbiguous: (candidate: AmbiguousMention, entity: FigureNode) => void;
   onManageTerms: () => void;

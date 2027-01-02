@@ -1,19 +1,24 @@
 from __future__ import annotations
 
+import errno
+import hashlib
 import shutil
 import sqlite3
 import tempfile
 import unittest
-from collections.abc import Callable
-from contextlib import closing
+from collections.abc import Callable, Iterator
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
+from typing import Any, cast
 from unittest.mock import Mock, patch
 
 import _isolation  # noqa: F401
 
 from quiltor.application.backup_manifest import (
     BackupContractError,
+    SnapshotManifest,
     build_manifest_files,
     manifest_identifier,
     strict_json_loads,
@@ -23,6 +28,7 @@ from quiltor.application.backups import BackupAuthorization
 from quiltor.infrastructure.backup import snapshots
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.persistence import installing
+from quiltor.infrastructure.platform import system
 
 
 class BackupManifestSecurityTests(unittest.TestCase):
@@ -273,7 +279,7 @@ class BackupManifestSecurityTests(unittest.TestCase):
         with patch.object(
             snapshots, "_is_link_or_reparse", side_effect=lambda path: path == context.root
         ):
-            warning = store.upload(context, self._manifest(), authorization)
+            warning = store.upload(context, cast(SnapshotManifest, self._manifest()), authorization)
         self.assertEqual(warning, "backup.transfer_status_failed")
         gateway.push.assert_called_once()
         self.assertFalse(context.root.exists())
@@ -308,6 +314,300 @@ class BackupManifestSecurityTests(unittest.TestCase):
                 self.assertEqual(code, "unsafe_backup_destination")
                 self.assertTrue(history_was_read())
                 self.assertFalse(root.exists())
+
+    def _swap_for_a_link_at_mkdir(self, swapped: Path, action: Callable[[], object]) -> Path:
+        """Run `action`; once the snapshot folder's first check passed, put a real link in place
+        of `swapped`, as another process could before the folder is made. Returns its target."""
+        outside = self.root / "outside"
+        outside.mkdir()
+        real_check, real_make_root = snapshots._assert_no_link_or_reparse, snapshots._make_root
+        armed = Mock(return_value=False)
+
+        def make_root(ctx):
+            armed.return_value = True
+            return real_make_root(ctx)
+
+        def check(path: Path) -> None:
+            real_check(path)
+            if armed():
+                armed.return_value = False
+                if swapped.exists():
+                    swapped.rename(swapped.with_name(swapped.name + "-moved"))
+                swapped.parent.mkdir(parents=True, exist_ok=True)
+                swapped.symlink_to(outside, target_is_directory=True)
+
+        with (
+            patch.object(snapshots, "_make_root", make_root),
+            patch.object(snapshots, "_assert_no_link_or_reparse", check),
+        ):
+            self.assertEqual(self._refusal(action), "unsafe_backup_destination")
+        self.assertTrue(swapped.is_symlink(), "the link was never put in place")
+        return outside
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS,
+        "this system makes the snapshot folder by path: a link swapped in between can still win",
+    )
+    def test_a_link_swapped_in_before_the_folder_is_made_gets_nothing(self) -> None:
+        root = self.context.root
+        sites = {
+            "the transfer record": lambda: self.store._record_successful_transfer(
+                self.context, "0" * 64
+            ),
+            "a new version": lambda: self.store.commit(self.context, "", push=False),
+            "a restore": self._restore,
+        }
+        for site, action in sites.items():
+            for name, swapped in (("its parent", root.parent), ("itself", root)):
+                with self.subTest(site=site, link=name):
+                    try:
+                        outside = self._swap_for_a_link_at_mkdir(swapped, action)
+                        self.assertEqual(sorted(outside.iterdir()), [])
+                    finally:
+                        for link in (root, root.parent):
+                            if link.is_symlink():
+                                link.unlink()
+                        for folder in ("outside", "history", "history-moved"):
+                            shutil.rmtree(self.root / folder, ignore_errors=True)
+                    self._assert_nothing_was_restored()
+
+    def _swap_at_a_write(
+        self, moment: str, folder: Path, swapped: Path, action: Callable[[], object], *, nth: int
+    ) -> None:
+        """Run `action` and put a real link in place of `swapped` at the `nth` hold of `folder`:
+        after the path checks and before the folder is held, or once it is held and about to be
+        written in. Nothing may arrive in the link's target, and the action must refuse."""
+        outside = self.root / "outside"
+        within = outside / folder.relative_to(swapped)
+        within.mkdir(parents=True) if moment == "held" else outside.mkdir()
+        there = sorted(outside.rglob("*"))
+        real_hold = system.hold_directory_no_follow
+        holds = 0
+
+        def swap() -> None:
+            if swapped.exists():
+                swapped.rename(swapped.with_name(swapped.name + "-moved"))
+            swapped.parent.mkdir(parents=True, exist_ok=True)
+            swapped.symlink_to(outside, target_is_directory=True)
+
+        @contextmanager
+        def hold(path: Path) -> Iterator[Any]:
+            nonlocal holds
+            holds += path == folder
+            now = path == folder and holds == nth
+            if now and moment == "checked":
+                swap()
+            with real_hold(path) as held:
+                if not (now and moment == "held"):
+                    yield held
+                    return
+
+                def swapped_first(write: Callable[..., Any]) -> Callable[..., Any]:
+                    def run(*args: Any, **options: Any) -> Any:
+                        swap()
+                        return write(*args, **options)
+
+                    return run
+
+                yield SimpleNamespace(open=swapped_first(held.open), put=swapped_first(held.put))
+
+        with patch.object(snapshots.system, "hold_directory_no_follow", hold):
+            self.assertEqual(self._refusal(action), "unsafe_backup_destination")
+        self.assertTrue(swapped.is_symlink(), "the link was never put in place")
+        self.assertEqual(sorted(outside.rglob("*")), there)
+
+    def _clear_the_swap(self) -> None:
+        for link in (self.root / "history", self.context.root, self.context.root / "blobs"):
+            if link.is_symlink():
+                link.unlink()
+        for folder in ("outside", "history", "history-moved"):
+            shutil.rmtree(self.root / folder, ignore_errors=True)
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS,
+        "this system writes in the snapshot folder by path: a link swapped in between can still win",
+    )
+    def test_a_link_swapped_in_at_a_write_gets_nothing(self) -> None:
+        """T-651: the folder, the staged file and its name went by path after the check."""
+        root = self.context.root
+        payload = b"the text"
+        blob = self.store._blob_path(self.context, hashlib.sha256(payload).hexdigest())
+        entry = validate_manifest(self._manifest(), expected_world="world-a").document
+        snapshot_id = "0" * 64
+        # What is written, the folder it is written in, the links, and which hold is the write's.
+        sites: dict[str, tuple[Callable[[], object], Path, tuple[Path, ...], int]] = {
+            "a blob": (
+                lambda: self.store._write_blob(self.context, payload),
+                blob.parent,
+                (blob.parent, blob.parent.parent),
+                1,
+            ),
+            "the index": (
+                lambda: self.store._append_entry(self.context, entry),
+                root,
+                (root, root.parent),
+                1,
+            ),
+            "a label": (
+                lambda: self.store._append_label(self.context, snapshot_id, "manual"),
+                root,
+                (root, root.parent),
+                1,
+            ),
+            "the transfer record": (
+                lambda: self.store._record_successful_transfer(self.context, snapshot_id),
+                root,
+                (root, root.parent),
+                2,
+            ),
+        }
+        for site, (action, folder, links, nth) in sites.items():
+            for swapped in links:
+                for moment in ("checked", "held"):
+                    with self.subTest(site=site, link=swapped.name, moment=moment):
+                        try:
+                            self._swap_at_a_write(moment, folder, swapped, action, nth=nth)
+                        finally:
+                            shutil.rmtree(blob.parent.parent, ignore_errors=True)
+                            self._clear_the_swap()
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS,
+        "this system writes in the snapshot folder by path: a link swapped in between can still win",
+    )
+    def test_a_new_version_whose_blobs_are_swapped_away_is_refused_and_not_listed(self) -> None:
+        blobs = self.context.root / "blobs"
+        database = hashlib.sha256(self.store._collect(self.context)["world.sqlite3"]).hexdigest()
+        shard = self.store._blob_path(self.context, database).parent
+        for moment in ("checked", "held"):
+            with self.subTest(moment):
+                try:
+                    self._swap_at_a_write(
+                        moment,
+                        shard,
+                        blobs,
+                        lambda: self.store.commit(self.context, "", push=False),
+                        nth=1,
+                    )
+                    self.assertEqual(self.store.entries(self.context), [])
+                finally:
+                    self._clear_the_swap()
+
+    @unittest.skipUnless(
+        system.MAKES_DIRECTORIES_WITHOUT_FOLLOWING_LINKS,
+        "this system makes the world's folder by path: a link swapped in between can still win",
+    )
+    def test_a_link_swapped_in_for_the_worlds_folder_gets_nothing(self) -> None:
+        folder = self.root / "worlds"
+        context = replace(self.context, database=folder / "deep" / "world.sqlite3")
+        self._swap_at_a_write(
+            "checked",
+            folder / "deep",
+            folder,
+            lambda: snapshots._install_world(context, self.payloads["world.sqlite3"], None, None),
+            nth=1,
+        )
+
+    def test_a_label_is_not_written_through_a_link(self) -> None:
+        root, elsewhere = self.context.root, self.root / "elsewhere"
+        root.mkdir(parents=True)
+        try:
+            (root / snapshots.LABELS_NAME).symlink_to(elsewhere)
+        except OSError:
+            self.skipTest("cannot create a symlink on this machine")
+        code = self._refusal(lambda: self.store._append_label(self.context, "0" * 64, "manual"))
+        self.assertEqual(code, "unsafe_backup_destination")
+        self.assertFalse(elsewhere.exists())
+
+    def test_a_label_from_the_endpoint_that_is_refused_does_not_fail_a_done_restore(self) -> None:
+        root, elsewhere = self.context.root, self.root / "elsewhere"
+        root.mkdir(parents=True)
+        try:
+            (root / snapshots.LABELS_NAME).symlink_to(elsewhere)
+        except OSError:
+            self.skipTest("cannot create a symlink on this machine")
+        entry = cast(SnapshotManifest, {"id": "0" * 64, "message": "Cloud sync"})
+        logger = Mock()
+        store = SnapshotStore(self.root / "history", structured_logger=logger)
+        store.adopt_label(self.context, entry, "manual")
+        self.assertFalse(elsewhere.exists())
+        logger.event.assert_called_once_with(
+            "warning", "backup.label_failed", error_type="BackupContractError"
+        )
+
+    def test_a_folder_in_place_of_the_labels_does_not_fail_a_done_restore(self) -> None:
+        (self.context.root / snapshots.LABELS_NAME).mkdir(parents=True)
+        entry = cast(SnapshotManifest, {"id": "0" * 64, "message": "Cloud sync"})
+        logger = Mock()
+        SnapshotStore(self.root / "history", structured_logger=logger).adopt_label(
+            self.context, entry, "manual"
+        )
+        # A failure of the disk, not a refusal: the class differs by system.
+        self.assertEqual(logger.event.call_args.args, ("warning", "backup.label_failed"))
+
+    def test_a_link_met_once_the_folder_is_held_gets_nothing(self) -> None:
+        payload = b"a chapter"
+        shard = self.store._blob_path(self.context, hashlib.sha256(payload).hexdigest()).parent
+        with patch.object(
+            snapshots,
+            "_is_link_or_reparse",
+            side_effect=lambda path: path == shard and shard.exists(),
+        ):
+            code = self._refusal(lambda: self.store._write_blob(self.context, payload))
+        self.assertEqual(code, "unsafe_backup_destination")
+        self.assertEqual(list(shard.iterdir()), [])
+
+    def test_a_version_whose_label_is_refused_is_kept_and_uploaded(self) -> None:
+        # The refusal comes after the index line: an error would hide a kept version (F-651s1-1).
+        root, elsewhere = self.context.root, self.root / "elsewhere"
+        root.mkdir(parents=True)
+        try:
+            (root / snapshots.LABELS_NAME).symlink_to(elsewhere)
+        except OSError:
+            self.skipTest("cannot create a symlink on this machine")
+        gateway, logger = Mock(), Mock()
+        store = SnapshotStore(
+            self.root / "history", remote_gateway=gateway, structured_logger=logger
+        )
+        context = replace(self.context, endpoint_url="https://backup.example.test")
+        result = store.commit(
+            context,
+            "Draft",
+            push=True,
+            authorization=BackupAuthorization(context.endpoint_url, "synthetic-token"),
+        )
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["created"])
+        self.assertNotIn("warnings", result)
+        gateway.push.assert_called_once()
+        self.assertEqual([entry["subject"] for entry in store.history(context)], ["Draft"])
+        logger.event.assert_called_once_with(
+            "warning", "backup.label_failed", error_type="BackupContractError"
+        )
+        self.assertFalse(elsewhere.exists())
+
+    def test_a_link_the_system_meets_while_making_the_folder_is_the_same_refusal(self) -> None:
+        # Linux answers ENOTDIR for a link opened with O_PATH and O_NOFOLLOW, macOS ELOOP.
+        for name, number in (("ELOOP", errno.ELOOP), ("ENOTDIR", errno.ENOTDIR)):
+            with (
+                self.subTest(name),
+                patch.object(
+                    snapshots.system,
+                    "hold_directory_no_follow",
+                    side_effect=OSError(number, name),
+                ),
+            ):
+                code = self._refusal(lambda: snapshots._make_root(self.context))
+                self.assertEqual(code, "unsafe_backup_destination")
+        with (
+            patch.object(
+                snapshots.system,
+                "hold_directory_no_follow",
+                side_effect=PermissionError(errno.EACCES, "EACCES"),
+            ),
+            self.assertRaises(PermissionError),
+        ):
+            snapshots._make_root(self.context)
 
     def test_mirrors_that_are_a_file_refuse_the_write(self) -> None:
         shutil.rmtree(self.context.manuscripts)

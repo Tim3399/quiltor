@@ -35,6 +35,9 @@
 }
 
 .react-flow__edge.graph-relationship-edge {
+  /* React Flow gives the pointer to selectable lines only; a click opens a relationship. */
+  cursor: pointer;
+
   /* React Flow applies this token from a later stylesheet on focus/selection. */
   --xy-edge-stroke-selected: var(--graph-relationship-edge-color);
 }

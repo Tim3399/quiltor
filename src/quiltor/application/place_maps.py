@@ -16,9 +16,9 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Protocol
+from typing import NamedTuple, Protocol
 
 from quiltor.application.errors import ApplicationNotFound, InvalidApplicationInput
 from quiltor.domain.story_world.place_map_image import (
@@ -27,17 +27,26 @@ from quiltor.domain.story_world.place_map_image import (
     identify,
 )
 
-#: An image uploaded but never referenced by a saved frame is swept, but only
-#: once it is older than this. The client uploads before it can save the frame
-#: that points at the new image, and a document written in between must not
-#: collect the upload it was about to describe.
-UNREFERENCED_GRACE = timedelta(hours=1)
+#: An image nothing refers to any more goes, but only once it has been unreferenced for this
+#: long (D-781). That also covers an upload whose frame is not saved yet.
+UNREFERENCED_GRACE = timedelta(days=30)
 
 
 class MapImageRejected(InvalidApplicationInput):
     """The uploaded bytes are not a map image the product will store."""
 
     code = "place_map.image_rejected"
+
+
+class KeptCopyUnreadable(RuntimeError):
+    """A kept version or backup cannot say which images it refers to, so none may go."""
+
+
+class RemovedImages(NamedTuple):
+    """What a sweep removed, and what kept the synchronization from taking note of it."""
+
+    removed: int
+    sync_error: Exception | None = None
 
 
 class MapImageMissing(ApplicationNotFound):
@@ -77,13 +86,13 @@ class PlaceMapRepository(Protocol):
         """The pixel size of each known image among `ids`; unknown ids are left out."""
         ...
 
-    def prune_unreferenced(
-        self,
-        referenced: set[str],
-        database: Path,
-        *,
-        stored_before: datetime,
-    ) -> int: ...
+    def unreferenced(self, database: Path, *, since: datetime, now: datetime) -> set[str]:
+        """The images the world itself has not referred to since `since` or longer."""
+        ...
+
+    def prune_unreferenced(self, candidates: set[str], database: Path, *, since: datetime) -> int:
+        """Delete those of `candidates` that are still `unreferenced`, in one transaction."""
+        ...
 
 
 class PlaceMapUseCases:
@@ -112,25 +121,27 @@ class PlaceMapUseCases:
             raise MapImageMissing("No map image is stored under that id.")
         return found
 
-    def forget_unreferenced(
-        self,
-        referenced: set[str],
-        database: Path,
-        *,
-        now: datetime | None = None,
-    ) -> int:
-        """Drop images no saved frame points at any more."""
+    def unreferenced(self, database: Path) -> set[str]:
+        """Images the world itself has not referred to for the whole grace period."""
 
-        moment = now or datetime.now()
+        now = datetime.now(UTC)
+        return self._repository.unreferenced(database, since=now - UNREFERENCED_GRACE, now=now)
+
+    def forget_unreferenced(self, candidates: set[str], database: Path) -> int:
+        """Remove those of `candidates` the world still does not refer to.
+
+        `candidates` are what `unreferenced` named, less what a kept version or backup refers
+        to; the world is asked once more, because it may have changed in between.
+        """
+
         return self._repository.prune_unreferenced(
-            referenced,
-            database,
-            stored_before=moment - UNREFERENCED_GRACE,
+            candidates, database, since=datetime.now(UTC) - UNREFERENCED_GRACE
         )
 
 
 __all__ = [
     "UNREFERENCED_GRACE",
+    "KeptCopyUnreadable",
     "MapImage",
     "MapImageContent",
     "MapImageMissing",

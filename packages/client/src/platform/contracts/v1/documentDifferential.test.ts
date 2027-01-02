@@ -43,10 +43,11 @@ interface DifferentialCorpus {
 
 function materialize(value: DifferentialValue): DifferentialValue {
   if (value && typeof value === "object" && !Array.isArray(value)) {
-    const special = value as { $special?: string; count?: number };
+    const special = value as { $special?: string; count?: number; of?: DifferentialValue };
     if (special.$special === "nan") return Number.NaN;
     if (special.$special === "infinity") return Number.POSITIVE_INFINITY;
     if (special.$special === "astral") return "😀".repeat(special.count ?? 0);
+    if (special.$special === "list") return Array(special.count).fill(special.of);
   }
   return structuredClone(value);
 }

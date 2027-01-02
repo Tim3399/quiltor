@@ -1,15 +1,9 @@
+import { randomId } from "../../shared/id";
 import { ApplicationGatewayError, NetworkFailure } from "./errors";
 
 /** The key of one create or import request: a repeat of it, after a lost answer, carries the same one (T-431). */
 export function newRequestKey(): string {
-  const id = globalThis.crypto?.randomUUID?.();
-  if (id) return id;
-  const bytes = new Uint8Array(16);
-  globalThis.crypto?.getRandomValues?.(bytes);
-  if (!bytes.some(Boolean)) {
-    for (let index = 0; index < bytes.length; index++) bytes[index] = Math.random() * 256;
-  }
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return randomId();
 }
 
 /**

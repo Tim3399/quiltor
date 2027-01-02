@@ -318,6 +318,12 @@ export function ManuscriptImportDialog({
               </dl>
             </section>
 
+            {preview.trackedChanges !== undefined && (
+              <Alert tone="info">
+                {t("manuscriptImportTrackedChanges", { count: preview.trackedChanges })}
+              </Alert>
+            )}
+
             <section aria-labelledby="manuscript-import-chapters-title">
               <h3 id="manuscript-import-chapters-title">{t("manuscriptImportChapters")}</h3>
               <ScrollArea as="ol" axis="y" surface="panel" className="manuscript-import-chapters">

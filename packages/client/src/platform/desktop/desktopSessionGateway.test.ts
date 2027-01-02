@@ -1,12 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import requestFixture from "../../../../../contracts/fixtures/native-bridge/session-reopen-request.v1.json";
 import successFixture from "../../../../../contracts/fixtures/native-bridge/session-reopen-success.v1.json";
+import { installBrokenHost, installDesktopHost } from "../testing/desktopHost";
 import { desktopSessionGateway } from "./desktopSessionGateway";
-import type { NativeBridgeV1 } from "./nativeBridgeV1";
-
-function installBridge(invoke: ReturnType<typeof vi.fn>) {
-  window.pywebview = { api: { invoke: invoke as NativeBridgeV1["invoke"] } };
-}
 
 afterEach(() => {
   delete window.pywebview;
@@ -20,7 +16,7 @@ describe("desktop session gateway (T-460)", () => {
 
   it("asks the bridge for an open code with the registered request", async () => {
     const invoke = vi.fn().mockResolvedValue(successFixture);
-    installBridge(invoke);
+    installDesktopHost(invoke);
 
     await expect(desktopSessionGateway(() => requestFixture.id)?.openCode()).resolves.toBe(
       successFixture.result.code,
@@ -49,13 +45,13 @@ describe("desktop session gateway (T-460)", () => {
     ["the answer is a failure that carries a result", { ...successFixture, ok: false }],
     ["the answer carries more than the code", { ...successFixture, result: { code: "x", y: 1 } }],
   ])("has no code when %s", async (_name, answer) => {
-    installBridge(vi.fn().mockResolvedValue(answer));
+    installDesktopHost(vi.fn().mockResolvedValue(answer));
 
     await expect(desktopSessionGateway(() => requestFixture.id)?.openCode()).resolves.toBeNull();
   });
 
   it("has no code when the bridge call throws", async () => {
-    installBridge(vi.fn().mockRejectedValue(new Error("gone")));
+    installBrokenHost();
 
     await expect(desktopSessionGateway(() => requestFixture.id)?.openCode()).resolves.toBeNull();
   });

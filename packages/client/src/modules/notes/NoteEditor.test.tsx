@@ -478,6 +478,82 @@ describe("NoteEditor", () => {
     expect(screen.queryByRole("listbox", { name: "Referenz auswählen" })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["ArrowUp from the first to the last", ["ArrowUp"], "Turm"],
+    ["ArrowUp back to the one before", ["ArrowDown", "ArrowDown", "ArrowUp"], "Burg"],
+    ["ArrowDown past the last to the first", ["ArrowDown", "ArrowDown", "ArrowDown"], "Hafen"],
+  ])("goes through the offered references with %s", async (_, keys, taken) => {
+    const tower = {
+      ...castle,
+      id: "place:tower",
+      target: { kind: "place" as const, id: "tower" },
+      label: "Turm",
+    };
+    renderNote(
+      <NoteEditor
+        owner={{ kind: "chapter", id: "c1" }}
+        label="Notiz"
+        value=""
+        onChange={vi.fn()}
+      />,
+      [harbour, castle, tower],
+    );
+    const textbox = screen.getByRole("textbox", { name: "Notiz" });
+    const view = editorViewOf(textbox);
+    act(() => view.focus());
+    replaceText(view, "@");
+    expect(await screen.findByRole("listbox", { name: "Referenz auswählen" })).toBeVisible();
+
+    for (const key of [...keys, "Enter"]) fireEvent.keyDown(textbox, { key });
+
+    expect(view.state.doc.toString()).toBe(taken);
+  });
+
+  it("takes the offered reference with Tab as with Enter", async () => {
+    renderNote(
+      <NoteEditor
+        owner={{ kind: "chapter", id: "c1" }}
+        label="Notiz"
+        value=""
+        onChange={vi.fn()}
+      />,
+      [harbour, castle],
+    );
+    const textbox = screen.getByRole("textbox", { name: "Notiz" });
+    const view = editorViewOf(textbox);
+    act(() => view.focus());
+    replaceText(view, "@");
+    expect(await screen.findByRole("listbox", { name: "Referenz auswählen" })).toBeVisible();
+
+    fireEvent.keyDown(textbox, { key: "ArrowDown" });
+    fireEvent.keyDown(textbox, { key: "Tab" });
+
+    expect(view.state.doc.toString()).toBe("Burg");
+    expect(screen.queryByRole("listbox", { name: "Referenz auswählen" })).not.toBeInTheDocument();
+  });
+
+  it.each([1, 2, 3])("sets a level %i heading by keyboard", (level) => {
+    const onChange = vi.fn();
+    renderNote(
+      <NoteEditor
+        owner={{ kind: "chapter", id: "c1" }}
+        label="Notiz"
+        value={"Titel\nMara"}
+        onChange={onChange}
+      />,
+    );
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Notiz" }), {
+      key: String(level),
+      ctrlKey: true,
+      altKey: true,
+    });
+    expect(onChange).toHaveBeenLastCalledWith(
+      "Titel\nMara",
+      [],
+      [{ from: 0, to: 5, kind: "heading", level }],
+    );
+  });
+
   it("closes reference completion with Escape without changing the note", async () => {
     renderNote(
       <NoteEditor

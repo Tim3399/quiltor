@@ -38,6 +38,7 @@ export interface ApplicationGateway {
 export type {
   AssistantBatchRequest,
   AssistantGateway,
+  AssistantJobWait,
   AssistantProviderGateway,
   AssistantRelayGateway,
   ProviderAnswer,
@@ -63,10 +64,13 @@ export {
   ApplicationGatewayError,
   applicationErrorMessage,
   BOOK_PDF_TIMEOUT_CODE,
+  isComparisonBusy,
   NetworkFailure,
+  SAVE_INVALID_CODE,
   SAVE_TIMEOUT_CODE,
 } from "./errors";
 export type {
+  AutomaticStoppedWire,
   ChapterComparisonResult,
   ChapterTimelineChange,
   ChapterTimelineEntry,
@@ -116,6 +120,7 @@ export type {
 export type { WorldLookUp, WorldsGateway } from "./worlds";
 export type {
   GrammarStatus,
+  ParagraphsChecked,
   WritingAssistanceGateway,
   WritingAssistanceLookupResult,
   WritingAssistanceStatus,

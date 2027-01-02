@@ -1,6 +1,6 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { relative, resolve } from "node:path";
-import { normalizedPath } from "./lib/source.mjs";
+import { readFileSync } from "node:fs";
+import { relative } from "node:path";
+import { discoverFiles, normalizedPath } from "./lib/source.mjs";
 
 const NEWLINE = String.fromCharCode(10);
 
@@ -16,8 +16,13 @@ const roots = Object.freeze(["packages/client/src", "apps"]);
  *
  * Pairs like 719/720 and 1050/1099 are deliberate: `max-width: 719px` and `min-width: 720px`
  * share the same edge.
+ *
+ * 1399 and 1599 are the app bar's: from 1400px a failed save keeps every label beside its
+ * buttons, from 1600px an ended session does too, with its third button (T-566).
  */
-export const BREAKPOINTS = Object.freeze([359, 480, 640, 719, 720, 820, 900, 1050, 1099]);
+export const BREAKPOINTS = Object.freeze([
+  359, 480, 640, 719, 720, 820, 900, 1050, 1099, 1399, 1599,
+]);
 
 /**
  * Exceptions that grew up here, each with its reason.
@@ -37,19 +42,7 @@ export const BREAKPOINT_EXCEPTIONS = Object.freeze({
 const MEANINGFUL_PX = 24;
 
 export function discoverStylesheets(repositoryRoot) {
-  const files = [];
-  const visit = (directory) => {
-    for (const entry of readdirSync(directory, { withFileTypes: true })) {
-      const path = resolve(directory, entry.name);
-      if (entry.isDirectory()) visit(path);
-      else if (entry.isFile() && path.endsWith(".css")) files.push(path);
-    }
-  };
-  for (const root of roots) {
-    const directory = resolve(repositoryRoot, root);
-    if (existsSync(directory)) visit(directory);
-  }
-  return files.sort((left, right) => normalizedPath(left).localeCompare(normalizedPath(right)));
+  return discoverFiles(repositoryRoot, roots, (path) => path.endsWith(".css"));
 }
 
 /** Every `calc(…)` in the source, brackets balanced. */

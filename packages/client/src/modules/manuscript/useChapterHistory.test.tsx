@@ -1,5 +1,6 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ApplicationGatewayError } from "../../platform";
 import type { Chapter } from "./model";
 
 const history = vi.hoisted(() => ({ log: vi.fn(), chapterComparison: vi.fn() }));
@@ -82,6 +83,37 @@ describe("useChapterHistory", () => {
     expect(result.current.snapshotReady).toBe(false);
     expect(result.current.state).toBe("loading");
     await settle(400);
+    expect(result.current.snapshotReady).toBe(true);
+  });
+
+  it("gives up a comparison nobody waits for any more (T-692)", async () => {
+    history.log.mockResolvedValue({ commits: [{ hash: "h1" }, { hash: "h2" }] });
+    history.chapterComparison.mockReturnValue(new Promise(() => {}));
+    const { result } = renderHook(() => useChapterHistory(chapterA));
+    act(() => result.current.setOpen(true));
+    await settle(0);
+    await settle(400);
+    const signal = history.chapterComparison.mock.calls[0]?.[2] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+
+    act(() => result.current.setSelectedRef("h2"));
+    expect(signal.aborted).toBe(true);
+  });
+
+  it("says that no place was free and tries again (T-692)", async () => {
+    history.chapterComparison.mockRejectedValueOnce(
+      new ApplicationGatewayError("busy", "history.comparison_busy"),
+    );
+    const { result } = renderHook(() => useChapterHistory(chapterA));
+    act(() => result.current.setOpen(true));
+    await settle(0);
+    await settle(400);
+    expect(result.current.state).toBe("busy");
+
+    act(() => result.current.retry());
+    expect(result.current.state).toBe("loading");
+    await settle(400);
+    expect(result.current.state).toBe("idle");
     expect(result.current.snapshotReady).toBe(true);
   });
 

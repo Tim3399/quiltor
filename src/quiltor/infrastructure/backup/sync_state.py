@@ -8,10 +8,28 @@ import os
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import cast
+
+from quiltor.application.synchronization.types import SavedSync
 
 _FORMAT = 1
 _MAX_BYTES = 64 * 1024
+
+
+class UnreadableSyncState(Exception):
+    """A synchronization state, named by its file, that cannot be read."""
+
+
+def _named_versions(state: dict[str, object]) -> set[str]:
+    named = [state.get("baseSnapshotId")]
+    for key, fields in (
+        ("pending", ("snapshotId",)),
+        ("pendingPull", ("snapshotId", "safetySnapshotId")),
+    ):
+        record = state.get(key)
+        if isinstance(record, dict):
+            named += [record.get(field) for field in fields]
+    return {value for value in named if isinstance(value, str) and value}
 
 
 class JsonSyncStateStore:
@@ -32,7 +50,7 @@ class JsonSyncStateStore:
     def _path(self, world_id: str, endpoint: str, account_id: str) -> Path:
         return self.root / f"{self._key(world_id, endpoint, account_id)}.json"
 
-    def load(self, world_id: str, endpoint: str, account_id: str) -> dict[str, Any] | None:
+    def load(self, world_id: str, endpoint: str, account_id: str) -> SavedSync | None:
         """None: never synchronized, or the content is broken.
 
         Only a missing file means "never". Any other read error leaves as it is: taken for
@@ -55,9 +73,61 @@ class JsonSyncStateStore:
         if document.get("endpoint") != endpoint or document.get("accountId") != account_id:
             return None
         state = document.get("state")
-        return state if isinstance(state, dict) else None
+        return cast(SavedSync, state) if isinstance(state, dict) else None
 
-    def save(self, world_id: str, endpoint: str, account_id: str, state: dict[str, Any]) -> None:
+    def of_world(self, world_id: str) -> list[tuple[str, str, SavedSync]]:
+        """Every state of one world, whatever endpoint and account it was synchronized with.
+
+        A folder that cannot be listed raises: it is not the same as no state (T-631).
+        """
+        root = self.root
+        try:
+            names = os.listdir(root)
+        except FileNotFoundError:
+            return []
+        found: list[tuple[str, str, SavedSync]] = []
+        for name in sorted(names):
+            if not name.endswith(".json"):
+                continue
+            try:
+                document = json.loads((root / name).read_bytes())
+            except ValueError:
+                continue
+            if not isinstance(document, dict) or document.get("worldId") != world_id:
+                continue
+            endpoint, account_id = document.get("endpoint"), document.get("accountId")
+            if isinstance(endpoint, str) and isinstance(account_id, str):
+                state = self.load(world_id, endpoint, account_id)
+                if state is not None:
+                    found.append((endpoint, account_id, state))
+        return found
+
+    def referenced_versions(self, world_id: str) -> set[str]:
+        """The versions any synchronization state of the world still needs (T-233 R5), of
+        whatever format. A state that cannot be read does not say whose it is, so it raises
+        `UnreadableSyncState` for every world."""
+        root = self.root
+        try:
+            names = os.listdir(root)
+        except FileNotFoundError:
+            return set()
+        except OSError as error:
+            raise UnreadableSyncState(root.name) from error
+        found: set[str] = set()
+        for name in sorted(names):
+            if not name.endswith(".json"):
+                continue
+            try:
+                document = json.loads((root / name).read_bytes())
+                if not isinstance(document, dict) or not isinstance(document["state"], dict):
+                    raise UnreadableSyncState(name)
+                if document["worldId"] == world_id:
+                    found.update(_named_versions(document["state"]))
+            except (OSError, ValueError, KeyError, RecursionError) as error:
+                raise UnreadableSyncState(name) from error
+        return found
+
+    def save(self, world_id: str, endpoint: str, account_id: str, state: SavedSync) -> None:
         self.root.mkdir(parents=True, exist_ok=True)
         target = self._path(world_id, endpoint, account_id)
         document = {
@@ -94,4 +164,4 @@ class JsonSyncStateStore:
             staged.unlink(missing_ok=True)
 
 
-__all__ = ["JsonSyncStateStore"]
+__all__ = ["JsonSyncStateStore", "UnreadableSyncState"]

@@ -1,4 +1,5 @@
 import { forwardRef, type ReactNode } from "react";
+import { classNames } from "../../internal/classNames";
 import { Button, type ButtonProps } from "../../primitives/Button";
 import "./ToolbarButton.css";
 
@@ -10,10 +11,6 @@ export interface ToolbarButtonProps extends Omit<ButtonProps, "children" | "icon
   icon: ReactNode;
   labelMode?: ToolbarButtonLabelMode;
   collapseAt?: ToolbarButtonCollapseAt;
-}
-
-function classNames(...names: Array<string | false | null | undefined>) {
-  return names.filter(Boolean).join(" ");
 }
 
 export const ToolbarButton = forwardRef<HTMLButtonElement, ToolbarButtonProps>(

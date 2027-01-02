@@ -274,6 +274,34 @@ class AssistantToolLoopTests(unittest.TestCase):
         self.assertEqual(result.trace[0]["status"], "error_returned")
         self.assertIs(result.trace[0]["ok"], False)
 
+    def test_only_the_code_and_message_of_a_failure_reach_the_model(self):
+        # T-308: the loop itself keeps the rest back, not the adapter alone.
+        def execute(requested):
+            failed = not_found(requested[0]["name"])
+            failed["error"] = {**failed["error"], "detail": "C:/worlds/secret.sqlite3"}
+            return ({**failed, "traceback": "File read_tools.py"},)
+
+        result, calls, _read_tools = self._run([call_step(), final_step()], execute=execute)
+
+        self.assertIsNone(result.failure)
+        returned = calls[1][0]["messages"][-1]["content"]
+        self.assertIn(
+            '"error":{"code":"not_found",'
+            '"message":"The requested exact reference was not found."}}]',
+            returned,
+        )
+        for kept_back in ("secret", "detail", "traceback"):
+            self.assertNotIn(kept_back, returned)
+
+    def test_a_failure_whose_message_is_no_text_fails_closed(self):
+        def execute(requested):
+            failed = not_found(requested[0]["name"])
+            return ({**failed, "error": {**failed["error"], "message": {"path": "x"}}},)
+
+        result, _calls, _read_tools = self._run([call_step(), final_step()], execute=execute)
+
+        self.assertEqual(result.failure, "tool_execution_rejected")
+
     def test_error_without_read_only_promise_still_fails_closed(self):
         result, _calls, _read_tools = self._run(
             [call_step(), final_step()],
@@ -339,6 +367,31 @@ class AssistantToolLoopTests(unittest.TestCase):
         self.assertEqual(present(result.final)["message"], "narrower")
         self.assertIn('"code":"result_too_large"', calls[1][0]["messages"][-1]["content"])
         self.assertEqual(result.trace[0]["status"], "error_returned")
+
+    def test_the_largest_result_of_a_round_gives_way_first(self):
+        # T-317: about 1,000 words of room for three results of 300, 4,000 and 200.
+        texts = ("klein " * 300, "riesig " * 4000, "kurz " * 200)
+
+        def execute(requested):
+            return tuple(
+                envelope(call["name"], {"text": text})
+                for call, text in zip(requested, texts, strict=True)
+            )
+
+        result, calls, _read_tools = self._run(
+            [call_step(count=3), final_step("two of three")],
+            execute=execute,
+            count_tokens=lambda text: len(text.split()) + 6000 * ("System." in text),
+        )
+
+        self.assertIsNone(result.failure)
+        # What is left is under ROUND_MINIMUM, so the request for the answer follows the results.
+        sent = calls[1][0]["messages"][-2]["content"]
+        self.assertTrue(sent.startswith("READ TOOL RESULTS"), sent[:80])
+        self.assertEqual(sent.count('"code":"result_too_large"'), 1)
+        self.assertIn("klein klein", sent)
+        self.assertIn("kurz kurz", sent)
+        self.assertNotIn("riesig", sent)
 
     def test_no_room_for_another_round_asks_once_more_for_an_answer_only(self):
         def execute(requested):

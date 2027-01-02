@@ -54,6 +54,7 @@ import {
   GraphRelationshipEdge,
   type GraphRelationshipFlowEdge,
   graphEdgeLabelSize,
+  graphRelationshipEdgePropsEqual,
   positionGraphRelationshipEdgeLabels,
 } from "./GraphRelationshipEdge";
 
@@ -459,6 +460,41 @@ describe("GraphRelationshipEdge", () => {
 
     expect(positioned.data?.labelPlacement).toEqual({ x: 360, y: 248 });
     expect(positioned.data?.labelCollisionFallback).toBe(false);
+  });
+
+  it("draws again for whatever it shows, and for its ends only where no label is placed (T-393)", () => {
+    const placed = edgeProps({
+      data: { pathData: "M0 0L320 0", labelPlacement: { x: 160, y: 0 } },
+    });
+    const ends = [
+      { sourceX: 8 },
+      { sourceY: 8 },
+      { targetX: 8 },
+      { targetY: 8 },
+      { sourcePosition: Position.Top },
+      { targetPosition: Position.Top },
+    ];
+    for (const moved of ends) {
+      const name = Object.keys(moved)[0];
+      expect(graphRelationshipEdgePropsEqual(placed, { ...placed, ...moved }), name).toBe(true);
+      const free = { ...placed, data: undefined };
+      expect(graphRelationshipEdgePropsEqual(free, { ...free, ...moved }), name).toBe(false);
+    }
+    for (const shown of [
+      { id: "other" },
+      { data: { ...placed.data } },
+      { selected: true },
+      { label: "kennt" },
+      { style: { stroke: "red" } },
+      { labelStyle: { fill: "red" } },
+      { labelBgStyle: { fill: "red" } },
+      { markerStart: "url(#a)" },
+      { markerEnd: "url(#a)" },
+      { interactionWidth: 44 },
+    ]) {
+      const name = Object.keys(shown)[0];
+      expect(graphRelationshipEdgePropsEqual(placed, { ...placed, ...shown }), name).toBe(false);
+    }
   });
 
   it("is the shared label renderer and placement owner for Figures and Storyboard", () => {

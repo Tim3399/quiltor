@@ -1,8 +1,12 @@
+import { translateUiMessage } from "../../i18n";
 import type { ApplicationErrorCategory } from "../../shared";
 import { ApplicationGatewayError, NetworkFailure } from "../application";
-import { currentMessages } from "./locale";
+import { askAgainWhileExporting } from "./askAgain";
+import { currentMessages, currentUiLocale } from "./locale";
 
 export { newRequestKey } from "../application/requestKeys";
+
+export const BOOK_PDF_PATH = "/api/book.pdf";
 
 export type HttpApplicationState = {
   activeWorldId: string;
@@ -65,7 +69,7 @@ export function applicationCodeForHttpStatus(
   if (status === 403) return "forbidden";
   if (status === 404) return "not_found";
   if (status === 409) return "conflict";
-  if (status === 400 || status === 422) return "invalid_request";
+  if (status === 400 || status === 422 || status === 428) return "invalid_request";
   if (status != null && status >= 500) return "unavailable";
   return "unknown";
 }
@@ -91,41 +95,87 @@ function localizedApplicationErrorMessage(category: ApplicationErrorCategory): s
   return messageByCategory[category];
 }
 
+/** The codes that are worded without a look at their parameters. */
+const MESSAGE_OF_CODE = new Map<string, keyof ReturnType<typeof currentMessages>>([
+  ["assistant.premium_required", "errorAssistantPremiumRequired"],
+  ["assistant.consent_required", "errorAssistantConsentRequired"],
+  ["assistant.consent_outdated", "errorAssistantConsentOutdated"],
+  ["assistant.client_job_running", "errorAssistantClientJobRunning"],
+  ["assistant.client_ai_disabled", "errorAssistantClientAiDisabled"],
+  ["document.revision_required", "errorRevisionRequired"],
+  ["storage.read_only", "errorStorageReadOnly"],
+  ["cloud.quota_exceeded", "cloudQuotaExceeded"],
+  ["cloud.read_only", "cloudReadOnly"],
+  ["cloud.account_expired", "cloudAccountExpired"],
+  ["sync.recovery_required", "cloudRecoveryRequired"],
+  ["sync.conflict", "cloudStaleComparison"],
+  ["sync.stale_comparison", "cloudStaleComparison"],
+  ["storage.full", "errorStorageFull"],
+  ["pdf.render_busy", "errorPdfRenderBusy"],
+  ["history.comparison_busy", "errorHistoryComparisonBusy"],
+  ["history.comparison_unavailable", "errorHistoryComparisonUnavailable"],
+  ["server.storage_low", "errorServerStorageLow"],
+  ["storage.locked", "errorStorageLocked"],
+  ["storage.unavailable", "errorStorageUnavailable"],
+  ["storage.schema_newer", "errorStorageSchemaNewer"],
+  ["backup.preview_failed", "errorBackupPreviewFailed"],
+  ["backup_content_integrity", "errorBackupContentIntegrity"],
+  ["backup_content_unavailable", "errorBackupContentUnavailable"],
+  // A 409 of a restore has nothing to compare, unlike a save: its own advice (T-472).
+  ["backup.conflicting_request", "errorBackupConflictingRequest"],
+  ["backup.restore_target_changed", "errorBackupRestoreTargetChanged"],
+  ["backup.sign_out_failed", "errorBackupSignOutFailed"],
+  ["sync.forbidden_hosted", "errorSyncForbiddenHosted"],
+  // A preview of the example world is not synced or backed up until it is the author's.
+  ["world.preview", "errorWorldPreview"],
+  ["world.example_failed", "errorExampleWorldFailed"],
+  // A hosted server bounds the worlds of one account, by count and by size (S268-9).
+  ["world.quota", "errorWorldQuota"],
+  ["world.preview_quota", "errorPreviewQuota"],
+  // An earlier attempt of the same request did not finish and blocks this one (T-431).
+  ["world.request_claimed", "errorWorldRequestClaimed"],
+  ["server.busy", "errorServerBusy"],
+  // A hosted server refuses operator-only routes such as installing the assistant (T-184).
+  ["install.forbidden_hosted", "errorInstallForbiddenHosted"],
+  ["sync.target_invalid", "errorSyncTargetInvalid"],
+  ["project_transfer.invalid_archive", "errorProjectTransferInvalidArchive"],
+  ["project_transfer.unsupported_version", "errorProjectTransferUnsupportedVersion"],
+  ["project_transfer.limit_exceeded", "errorProjectTransferLimitExceeded"],
+  ["project_transfer.invalid_asset", "errorProjectTransferInvalidAsset"],
+  ["project_transfer.publication_failed", "errorProjectTransferPublicationFailed"],
+  ["place_map.image_rejected", "placeMapImageRejected"],
+  ["place_map.invalid_encoding", "placeMapInvalidEncoding"],
+  ["place_map.invalid_request", "placeMapInvalidRequest"],
+  ["manuscript_import.invalid_file", "errorManuscriptImportInvalidFile"],
+  ["manuscript_import.limit_exceeded", "errorManuscriptImportLimitExceeded"],
+  ["manuscript_import.unsupported_content", "errorManuscriptImportUnsupportedContent"],
+  ["manuscript_import.tracked_changes", "errorManuscriptImportTrackedChanges"],
+  ["manuscript_import.invalid_selection", "errorManuscriptImportInvalidSelection"],
+  ["manuscript_import.preview_mismatch", "errorManuscriptImportPreviewMismatch"],
+  ["manuscript_import.warnings_unacknowledged", "errorManuscriptImportWarningsUnacknowledged"],
+  ["manuscript_import.conflicting_request", "errorManuscriptImportConflictingRequest"],
+  ["manuscript_import.publication_failed", "errorManuscriptImportPublicationFailed"],
+]);
+
 function localizedStructuredErrorMessage(
   code: string | undefined,
   params: Readonly<Record<string, unknown>> = {},
 ): string | undefined {
+  if (code === undefined) return undefined;
   const messages = currentMessages();
-  if (code === "assistant.premium_required") return messages.errorAssistantPremiumRequired;
-  if (code === "assistant.client_job_running") return messages.errorAssistantClientJobRunning;
-  if (code === "assistant.client_ai_disabled") return messages.errorAssistantClientAiDisabled;
   if (code === "assistant.too_many_jobs") {
     // The server names its own limit (QUILTOR_ASSISTANT_MAX_OPEN_JOBS); without a usable number
     // the category's generic message is the honest answer.
     const limit = params.limit;
     if (typeof limit !== "number" || !Number.isInteger(limit) || limit < 1) return undefined;
-    return messages.errorAssistantTooManyJobs.replace("{limit}", String(limit));
+    return translateUiMessage(currentUiLocale(), "errorAssistantTooManyJobs", { limit });
   }
-  if (code === "storage.read_only") return messages.errorStorageReadOnly;
-  if (code === "cloud.quota_exceeded") return messages.cloudQuotaExceeded;
-  if (code === "cloud.read_only") return messages.cloudReadOnly;
-  if (code === "cloud.account_expired") return messages.cloudAccountExpired;
-  if (code === "sync.recovery_required") return messages.cloudRecoveryRequired;
-  if (code === "sync.conflict" || code === "sync.stale_comparison")
-    return messages.cloudStaleComparison;
-  if (code === "storage.full") return messages.errorStorageFull;
-  if (code === "pdf.render_busy") return messages.errorPdfRenderBusy;
-  if (code === "storage.locked") return messages.errorStorageLocked;
-  if (code === "storage.unavailable") return messages.errorStorageUnavailable;
-  if (code === "storage.schema_newer") return messages.errorStorageSchemaNewer;
-  if (code === "backup.preview_failed") return messages.errorBackupPreviewFailed;
-  if (code === "backup_content_integrity") return messages.errorBackupContentIntegrity;
-  if (code === "backup_content_unavailable") return messages.errorBackupContentUnavailable;
-  // A 409 of a restore has nothing to compare, unlike a save: its own advice (T-472).
-  if (code === "backup.conflicting_request") return messages.errorBackupConflictingRequest;
-  if (code === "backup.restore_target_changed") return messages.errorBackupRestoreTargetChanged;
-  if (code === "backup.sign_out_failed") return messages.errorBackupSignOutFailed;
-  if (code === "sync.forbidden_hosted") return messages.errorSyncForbiddenHosted;
+  if (code === "assistant.rate_limited") {
+    // The wait the server names (T-713).
+    const seconds = params.retryAfter;
+    if (typeof seconds !== "number" || !Number.isInteger(seconds) || seconds < 1) return undefined;
+    return messages.errorAssistantRateLimited.replace("{seconds}", String(seconds));
+  }
   // Retrying cannot help: the file of the world is broken (T-439).
   if (code === "world.damaged") {
     if (params.operation === "save") return messages.errorWorldDamagedSave;
@@ -133,45 +183,8 @@ function localizedStructuredErrorMessage(
     if (params.operation === "open") return messages.errorWorldDamagedOpen;
     return messages.errorWorldDamaged;
   }
-  // A preview of the example world is not synced or backed up until it is the author's.
-  if (code === "world.preview") return messages.errorWorldPreview;
-  if (code === "world.example_failed") return messages.errorExampleWorldFailed;
-  // A hosted server bounds the worlds of one account, by count and by size (S268-9).
-  if (code === "world.quota") return messages.errorWorldQuota;
-  // An earlier attempt of the same request did not finish and blocks this one (T-431).
-  if (code === "world.request_claimed") return messages.errorWorldRequestClaimed;
-  if (code === "server.busy") return messages.errorServerBusy;
-  // A hosted server refuses operator-only routes such as installing the assistant (T-184).
-  if (code === "install.forbidden_hosted") return messages.errorInstallForbiddenHosted;
-  if (code === "sync.target_invalid") return messages.errorSyncTargetInvalid;
-  if (code === "project_transfer.invalid_archive")
-    return messages.errorProjectTransferInvalidArchive;
-  if (code === "project_transfer.unsupported_version")
-    return messages.errorProjectTransferUnsupportedVersion;
-  if (code === "project_transfer.limit_exceeded") return messages.errorProjectTransferLimitExceeded;
-  if (code === "project_transfer.invalid_asset") return messages.errorProjectTransferInvalidAsset;
-  if (code === "project_transfer.publication_failed")
-    return messages.errorProjectTransferPublicationFailed;
-  if (code === "place_map.image_rejected") return messages.placeMapImageRejected;
-  if (code === "place_map.invalid_encoding") return messages.placeMapInvalidEncoding;
-  if (code === "place_map.invalid_request") return messages.placeMapInvalidRequest;
-  if (code === "manuscript_import.invalid_file") return messages.errorManuscriptImportInvalidFile;
-  if (code === "manuscript_import.limit_exceeded")
-    return messages.errorManuscriptImportLimitExceeded;
-  if (code === "manuscript_import.unsupported_content")
-    return messages.errorManuscriptImportUnsupportedContent;
-  if (code === "manuscript_import.tracked_move") return messages.errorManuscriptImportTrackedMove;
-  if (code === "manuscript_import.invalid_selection")
-    return messages.errorManuscriptImportInvalidSelection;
-  if (code === "manuscript_import.preview_mismatch")
-    return messages.errorManuscriptImportPreviewMismatch;
-  if (code === "manuscript_import.warnings_unacknowledged")
-    return messages.errorManuscriptImportWarningsUnacknowledged;
-  if (code === "manuscript_import.conflicting_request")
-    return messages.errorManuscriptImportConflictingRequest;
-  if (code === "manuscript_import.publication_failed")
-    return messages.errorManuscriptImportPublicationFailed;
-  return undefined;
+  const key = MESSAGE_OF_CODE.get(code);
+  return key && messages[key];
 }
 
 // Same pattern the server accepts for an incoming X-Request-Id (structured-error/v1).
@@ -227,6 +240,27 @@ function withRetryAfter(
   return { ...params, retryAfter: seconds };
 }
 
+export function invalidResponse(): never {
+  throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response", {
+    category: "invalid_response",
+  });
+}
+
+export function safeCount(value: unknown): number {
+  if (!Number.isSafeInteger(value) || Number(value) < 0) invalidResponse();
+  return Number(value);
+}
+
+/** Chunked: spreading a multi-megabyte array into one call overflows the call stack. */
+export async function base64(content: Blob): Promise<string> {
+  const bytes = new Uint8Array(await content.arrayBuffer());
+  let binary = "";
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return globalThis.btoa(binary);
+}
+
 export function httpResponseError(response: Response, data: unknown): ApplicationGatewayError {
   const category = applicationCodeForHttpStatus(response.status);
   const structured = structuredApplicationError(data);
@@ -248,6 +282,24 @@ export async function readJson(response: Response): Promise<unknown> {
   return response.json().catch(() => null);
 }
 
+/** `readJson` that tells of every piece of the body as it arrives. */
+async function readJsonInPieces(response: Response, onPiece: () => void): Promise<unknown> {
+  if (!response.body) return readJson(response);
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) return JSON.parse(text + decoder.decode());
+      onPiece();
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch {
+    return null;
+  }
+}
+
 /** Serialize before delegating, preserving synchronous JSON serialization errors. */
 export function postJson<T>(
   url: string,
@@ -264,9 +316,20 @@ export function postJson<T>(
   return requestJson<T>(url, init);
 }
 
-/** Small shared HTTP boundary. Port-specific decoders remain with their owning adapter. */
-export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
-  return decodedJson<T>(await fetchOrFail(url, { cache: "no-store", ...init }));
+/**
+ * Small shared HTTP boundary. Port-specific decoders remain with their owning adapter.
+ * `onArriving` is told when the answer begins and of every piece of it.
+ */
+export async function requestJson<T>(
+  url: string,
+  init?: RequestInit,
+  onArriving?: () => void,
+): Promise<T> {
+  const response = await fetchOrFail(url, { cache: "no-store", ...init });
+  onArriving?.();
+  const data = await (onArriving ? readJsonInPieces(response, onArriving) : readJson(response));
+  if (!response.ok) throw httpResponseError(response, data);
+  return data as T;
 }
 
 /** A TypeError of the network call itself becomes a `NetworkFailure`; an abort passes as it is. */
@@ -286,16 +349,12 @@ async function orNetworkFailure<T>(call: () => Promise<T>): Promise<T> {
  * `NetworkFailure` (T-425). `networkCalls.test.ts` names the few calls that may go without it.
  */
 export function fetchOrFail(input: string, init?: RequestInit): Promise<Response> {
-  return orNetworkFailure(() => fetch(input, init));
+  const call = () => orNetworkFailure(() => fetch(input, init));
+  // The export's own refusal is its answer.
+  return input === BOOK_PDF_PATH ? call() : askAgainWhileExporting(call, init?.signal);
 }
 
 /** The body of a download; a connection lost on the way is a `NetworkFailure` as well. */
 export function readBlob(response: Response): Promise<Blob> {
   return orNetworkFailure(() => response.blob());
-}
-
-async function decodedJson<T>(response: Response): Promise<T> {
-  const data = await readJson(response);
-  if (!response.ok) throw httpResponseError(response, data);
-  return data as T;
 }

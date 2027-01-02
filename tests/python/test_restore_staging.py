@@ -266,6 +266,17 @@ class RestoreStagingTests(unittest.TestCase):
             owner = json.loads((Path(directory) / MARKER).read_text(encoding="utf-8"))
         self.assertIsNone(owner["started"])
 
+    def test_the_own_start_is_read_once_and_an_unreadable_one_again(self):
+        for answer, asked in (("then", 1), (UNREADABLE, 3), (None, 3)):
+            with (
+                self.subTest(answer=answer),
+                patch.object(restore_staging, "process_start", return_value=answer) as start,
+            ):
+                for _ in range(3):
+                    with restore_staging.restore_staging("quiltor-copy-"):
+                        pass
+                self.assertEqual(asked, start.call_count)
+
     def test_the_folder_of_a_live_process_stays(self):
         folder = self.marked(
             "quiltor-restore-", {"pid": os.getpid(), "started": process_start(os.getpid())}

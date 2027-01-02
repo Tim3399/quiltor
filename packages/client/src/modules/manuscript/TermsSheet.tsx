@@ -1,17 +1,14 @@
-import { Plus } from "lucide-react";
-import { useState } from "react";
 import {
   Button,
   ChipList,
   EmptyState,
-  IconButton,
   RemovableChip,
   Sheet,
   SheetBody,
   SheetHeader,
-  TextField,
 } from "../../design";
 import { useI18n } from "../../i18n";
+import { AddWordForm } from "./AddWordForm";
 import type { Manuscript } from "./model";
 import "./TermsSheet.css";
 
@@ -25,11 +22,8 @@ interface TermsSheetProps {
 
 export function TermsSheet({ open, manuscript, onChange, onInsert, onClose }: TermsSheetProps) {
   const { t } = useI18n();
-  const [newWord, setNewWord] = useState("");
   const projectDictionary = manuscript.words || [];
-  const addWord = () => {
-    const value = newWord.trim();
-    if (!value) return;
+  const addWord = (value: string) => {
     if (
       !projectDictionary.some(
         (item) =>
@@ -38,7 +32,6 @@ export function TermsSheet({ open, manuscript, onChange, onInsert, onClose }: Te
       )
     )
       onChange({ ...manuscript, words: [...projectDictionary, { w: value, d: "" }] });
-    setNewWord("");
   };
 
   return (
@@ -46,31 +39,14 @@ export function TermsSheet({ open, manuscript, onChange, onInsert, onClose }: Te
       <SheetHeader title={t("ownTerms")} closeLabel={t("close")} onClose={onClose} />
       <SheetBody className="terms-sheet">
         <p className="muted">{t("ownTermsIntro")}</p>
-        <form
-          className="add-term"
-          onSubmit={(event) => {
-            event.preventDefault();
-            addWord();
-          }}
-        >
-          <TextField
-            data-autofocus
-            fieldClassName="add-term__field"
-            className="add-term__input"
-            label={t("newTerm")}
-            labelHidden
-            value={newWord}
-            onChange={(event) => setNewWord(event.target.value)}
-            placeholder={t("addTerm")}
-          />
-          <IconButton
-            type="submit"
-            className="add-term__button"
-            appearance="secondary"
-            label={t("addTerm")}
-            icon={<Plus />}
-          />
-        </form>
+        <AddWordForm
+          autofocus
+          label={t("newTerm")}
+          labelHidden
+          placeholder={t("addTerm")}
+          addLabel={t("addTerm")}
+          onAdd={addWord}
+        />
         {projectDictionary.length ? (
           <ChipList className="editable-chips" label={t("ownTerms")}>
             {projectDictionary.map((item, index) => {
@@ -79,7 +55,7 @@ export function TermsSheet({ open, manuscript, onChange, onInsert, onClose }: Te
                 <RemovableChip
                   key={word}
                   className="terms-sheet__chip"
-                  removeLabel={t("removeTerm").replace("{word}", word)}
+                  removeLabel={t("removeTerm", { word })}
                   onRemove={() =>
                     onChange({
                       ...manuscript,

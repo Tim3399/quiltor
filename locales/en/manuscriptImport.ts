@@ -32,6 +32,8 @@ export const manuscriptImport = {
   manuscriptImportRefreshRequired:
     "The split, a title, or a folder path changed. Review the refreshed preview before importing.",
   manuscriptImportRefreshPreview: "Refresh preview",
+  manuscriptImportTrackedChanges:
+    "Tracked changes accepted: {count}. Inserted text is in the manuscript, deleted text is not, and moved text stands only in its new place. To reject a change, do so in Word first and then choose the file again.",
   manuscriptImportWarnings: "Content that cannot be transferred completely",
   manuscriptImportWarningsIntro:
     "These contents will not be preserved completely. Confirm each category after reviewing it.",
@@ -68,9 +70,9 @@ export const manuscriptImport = {
   errorManuscriptImportLimitExceeded:
     "The manuscript file exceeds the allowed size or contains too much data.",
   errorManuscriptImportUnsupportedContent:
-    "The manuscript file contains a structure Quiltor cannot import safely. Simplify it and try again.",
-  errorManuscriptImportTrackedMove:
-    "The manuscript file contains passages that were moved and are still marked as changes in Word. Open the file in Word, accept or reject the changes, save it and try again.",
+    "The manuscript file contains a structure, such as a table or a text box, that Quiltor cannot import safely. Simplify it and try again.",
+  errorManuscriptImportTrackedChanges:
+    "The manuscript file contains tracked changes that Quiltor cannot take over safely. Open the file in Word, accept or reject the changes, save it, and try again.",
   errorManuscriptImportInvalidSelection:
     "The selected chapter split or folder order is invalid. Chapters in the same folder must stay together; check paragraphs and folder paths.",
   errorManuscriptImportPreviewMismatch:

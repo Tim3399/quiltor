@@ -1,13 +1,13 @@
 import { fulfillRevisionConflict } from "./support/application-api";
 import { drawnFigures, exampleWorldDocuments, seedExampleWorld } from "./support/example-world";
 import { returnToWorldSelection } from "./support/interface";
-import { createTestWorld, expect, test } from "./support/world-fixture";
+import { expect, test } from "./support/world-fixture";
 
 for (const failure of ["network", "conflict"] as const) {
   test(`A ${failure} save failure preserves the draft when leaving and allows a later retry`, async ({
     page,
   }) => {
-    const world = await createTestWorld(page, "Ungesicherter Entwurf");
+    const world = await seedExampleWorld(page, { open: false });
     const errors: string[] = [];
     page.on("pageerror", (error) => errors.push(error.message));
     await page.goto(`/?world=${world.id}`);

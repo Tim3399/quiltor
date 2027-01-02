@@ -45,10 +45,21 @@ from quiltor.modules.assistant.ports import (
 DELIVER_SECONDS = 60.0
 #: Seconds a browser has to answer a ticket it picked up, by engine.
 ANSWER_SECONDS = {"webllm": 300.0, "cloud": 120.0}
-#: Seconds one client job may take across all its calls.
-JOB_SECONDS = 20 * 60.0
+#: How long one sign of progress keeps a ticket alive past its answer time (T-585). The page looks
+#: every 15 s, but a browser lets the timers of a hidden page run only once a minute: two of those
+#: and half a minute for the way. A page that is gone sends none, so its ticket ends at its answer
+#: time or this long after its last sign, whichever is later.
+PROGRESS_SECONDS = 150.0
+#: What progress can stretch a picked-up ticket to, by engine; without an entry it stretches none.
+#: Three times the 180 s an extraction call took on an M1 Pro (T-585), so an endless reply still
+#: ends. With DELIVER_SECONDS it stays within the ten minutes another process waits past
+#: JOB_TOTAL_SECONDS before it counts the job as abandoned (ABANDONED_CLIENT_JOB_SECONDS).
+ANSWER_LIMIT_SECONDS = {"webllm": 540.0}
+#: Seconds one client job may take across all its calls, by engine. In the browser one extraction
+#: part took 18 minutes for its six calls (T-585): twice that, rounded up.
+JOB_SECONDS = {"webllm": 40 * 60.0, "cloud": 20 * 60.0}
 #: Seconds one client job may take altogether when it runs in parts (T-330, D-238): each part
-#: has JOB_SECONDS of its own, the job no more than this.
+#: has its JOB_SECONDS of its own, the job no more than this.
 JOB_TOTAL_SECONDS = 2 * 60 * 60.0
 #: How often a job may go on in another loop of a page (T-421).
 RESUME_LIMIT = 10
@@ -59,6 +70,10 @@ FAILURE_WINDOW_SECONDS = 600.0
 #: How long a finished job is remembered, so its own session may still poll it once
 #: without that counting as a failure (the browser cannot know which ticket was the last).
 FINISHED_SECONDS = FAILURE_WINDOW_SECONDS
+#: How long a job that has not opened a ticket keeps its binding (T-225). One cancelled while it
+#: waits for its turn never gets an engine, so nobody releases it. A client job runs at most
+#: JOB_TOTAL_SECONDS, so no job waits a day for its turn.
+UNSTARTED_SECONDS = 24 * 60 * 60.0
 #: How often a waiter looks at the clock even when nobody notifies it.
 _POLL_SECONDS = 0.05
 
@@ -103,8 +118,12 @@ class Ticket:
     until: float | None = None
     reissued: bool = False
     answer_by: float | None = None
-    #: The time the pick-up really granted, shorter than answer_seconds when `until` cut it.
+    #: The time it really has from its pick-up: shorter than answer_seconds when `until` cut it,
+    #: longer once progress stretched it.
     granted_seconds: float = 0.0
+    #: The most progress may stretch granted_seconds to; None for an engine that reports none.
+    limit_seconds: float | None = None
+    picked_up: float = 0.0
     state: str = "issued"  # issued | delivered | answered | cancelled | expired
     answer: dict[str, Any] = field(default_factory=dict)
 
@@ -122,8 +141,12 @@ class RelayTicketStore:
         self._capacity = capacity
         self._condition = threading.Condition()
         self._bindings: dict[str, JobBinding] = {}
+        # job id -> until when a binding without a ticket is kept
+        self._unstarted: dict[str, float] = {}
         self._expected_seq: dict[str, int] = {}
         self._cancelled_jobs: set[str] = set()
+        # job id -> until when it is remembered that its engine closed; bound or not (T-225)
+        self._released: dict[str, float] = {}
         # job id -> (binding it had, until when it is remembered as finished)
         self._finished: dict[str, tuple[JobBinding, float]] = {}
         # ticket token -> job id, for the tickets of a finished job (F-61-16)
@@ -152,11 +175,19 @@ class RelayTicketStore:
         session_id: str,
         world_id: str,
     ) -> None:
-        """Remember which session computes this job. Called where the job is submitted."""
+        """Remember which session computes this job. Called where the job is submitted, so the
+        job may be over already: then it is a finished one from the start."""
         if not (job_id and sub and session_id and world_id):
             raise ValueError("A relay binding needs a job, an account, a session and a world.")
+        binding = JobBinding(sub, session_id, world_id)
         with self._condition:
-            self._bindings[job_id] = JobBinding(sub, session_id, world_id)
+            self._forget_old()
+            if job_id in self._released:
+                self._finished[job_id] = (binding, self._released[job_id])
+                return
+            self._bindings[job_id] = binding
+            if not self._expected_seq.get(job_id):
+                self._unstarted[job_id] = self._clock() + UNSTARTED_SECONDS
             self._expected_seq.setdefault(job_id, 0)
             if engine is not None:
                 self._engines[job_id] = dict(engine)
@@ -168,9 +199,12 @@ class RelayTicketStore:
         polling it gets nothing, without a failure counted; anyone else still fails.
         """
         with self._condition:
+            self._forget_old()
+            until = self._clock() + FINISHED_SECONDS
+            self._released[job_id] = until
             binding = self._bindings.pop(job_id, None)
             if binding is not None:
-                self._finished[job_id] = (binding, self._clock() + FINISHED_SECONDS)
+                self._finished[job_id] = (binding, until)
                 for token, ticket in self._tickets.items():
                     if ticket.job_id == job_id:
                         self._finished_tokens[token] = job_id
@@ -179,11 +213,7 @@ class RelayTicketStore:
                         self._finished_tokens[token] = job_id
             for token in [t for t, owner in self._retired_tokens.items() if owner == job_id]:
                 self._retired_tokens.pop(token, None)
-            self._engines.pop(job_id, None)
-            self._runners.pop(job_id, None)
-            self._resumes.pop(job_id, None)
-            self._retired_runners.pop(job_id, None)
-            self._expected_seq.pop(job_id, None)
+            self._drop_job(job_id)
             self._cancelled_jobs.discard(job_id)
             for token in [t for t, ticket in self._tickets.items() if ticket.job_id == job_id]:
                 self._tickets.pop(token, None)
@@ -217,15 +247,21 @@ class RelayTicketStore:
         engine: dict[str, Any],
         answer_seconds: float,
         until: float | None = None,
+        limit_seconds: float | None = None,
     ) -> Ticket:
         """Open the next ticket of a job. The previous one, if any, is no longer valid.
 
         `until` bounds the ticket only once a resume hands it out again: reloading the page
-        must not stretch the time of the part or the job (T-421).
+        must not stretch the time of the part or the job (T-421). `limit_seconds` is what
+        signs of progress may stretch the ticket to (`progress`).
         """
         with self._condition:
-            if self._closed or job_id in self._cancelled_jobs:
+            # A call may have looked at its engine just before it closed; release_job has dropped
+            # the cancel mark by then (T-225).
+            if self._closed or job_id in self._cancelled_jobs or job_id in self._released:
                 raise RelayCancelled("The job was cancelled.")
+            self._forget_old()
+            self._unstarted.pop(job_id, None)
             self._expire_overdue()
             for ticket in self._tickets.values():
                 if ticket.job_id == job_id and ticket.state in {"issued", "delivered"}:
@@ -244,31 +280,42 @@ class RelayTicketStore:
                 deliver_by=self._clock() + DELIVER_SECONDS,
                 answer_seconds=answer_seconds,
                 until=until,
+                limit_seconds=limit_seconds,
             )
             self._tickets[ticket.token] = ticket
             self._condition.notify_all()
             return ticket
 
     def wait_answer(self, ticket: Ticket) -> dict[str, Any]:
-        """Block until the ticket is answered; raise when it cannot be any more."""
+        """Block until the ticket is answered; raise when it cannot be any more.
+
+        The ticket stays until its job ends, so a late answer gets its refusal; the prompt and the
+        answer are of no more use and go (T-225).
+        """
         with self._condition:
-            while True:
-                if ticket.state == "answered":
-                    return ticket.answer
-                if ticket.state == "cancelled" or self._closed:
-                    raise RelayCancelled("The job was cancelled.")
-                # Another call may have marked an overdue ticket first (_expire_overdue); the
-                # clock still says which deadline passed (T-414).
-                now = self._clock()
-                if ticket.answer_by is None and now >= ticket.deliver_by:
-                    ticket.state = "expired"
-                    raise RelayDeliveryTimeout("No browser picked up the request.")
-                if ticket.answer_by is not None and now >= ticket.answer_by:
-                    ticket.state = "expired"
-                    raise RelayAnswerTimeout(ticket.granted_seconds)
-                if ticket.state == "expired":
-                    raise RelayCancelled("The ticket was replaced.")
-                self._condition.wait(timeout=_POLL_SECONDS)
+            try:
+                return self._wait_answer(ticket)
+            finally:
+                ticket.payload, ticket.answer = {}, {}
+
+    def _wait_answer(self, ticket: Ticket) -> dict[str, Any]:
+        while True:
+            if ticket.state == "answered":
+                return ticket.answer
+            if ticket.state == "cancelled" or self._closed:
+                raise RelayCancelled("The job was cancelled.")
+            # Another call may have marked an overdue ticket first (_expire_overdue); the
+            # clock still says which deadline passed (T-414).
+            now = self._clock()
+            if ticket.answer_by is None and now >= ticket.deliver_by:
+                ticket.state = "expired"
+                raise RelayDeliveryTimeout("No browser picked up the request.")
+            if ticket.answer_by is not None and now >= ticket.answer_by:
+                ticket.state = "expired"
+                raise RelayAnswerTimeout(ticket.granted_seconds)
+            if ticket.state == "expired":
+                raise RelayCancelled("The ticket was replaced.")
+            self._condition.wait(timeout=_POLL_SECONDS)
 
     # -- the browser side -----------------------------------------------------------------
 
@@ -295,7 +342,7 @@ class RelayTicketStore:
         caller = JobBinding(sub, session_id, world_id)
         with self._condition:
             self._refuse_if_blocked(session_id)
-            self._forget_finished()
+            self._forget_old()
             binding = self._bindings.get(job_id)
             if binding is None and self._finished.get(job_id, (None, 0.0))[0] == caller:
                 return None
@@ -316,6 +363,7 @@ class RelayTicketStore:
                         granted = ticket.answer_seconds
                         if ticket.reissued and ticket.until is not None:
                             granted = min(granted, ticket.until - picked_up)
+                        ticket.picked_up = picked_up
                         ticket.granted_seconds = granted
                         ticket.answer_by = picked_up + granted
                         self._condition.notify_all()
@@ -338,7 +386,7 @@ class RelayTicketStore:
         caller = JobBinding(sub, session_id, world_id)
         with self._condition:
             self._refuse_if_blocked(session_id)
-            self._forget_finished()
+            self._forget_old()
             binding = self._bindings.get(job_id)
             ended = binding is None
             if binding is None and job_id in self._finished:
@@ -400,24 +448,8 @@ class RelayTicketStore:
         counting (F-61-16): the browser may have finished computing just as the job
         ended. Anyone else still fails as before.
         """
-        caller = JobBinding(sub, session_id, world_id)
         with self._condition:
-            self._refuse_if_blocked(session_id)
-            self._forget_finished()
-            finished_job = self._finished_tokens.get(token)
-            if finished_job is not None and self._finished.get(finished_job, (None,))[0] == caller:
-                raise RelayTicketExpired()
-            retired_job = self._retired_tokens.get(token)
-            if retired_job is not None and self._bindings.get(retired_job) == caller:
-                # The loop a resume replaced answers late: refused, no failure (T-421).
-                raise RelayTicketExpired()
-            ticket = self._tickets.get(token)
-            if ticket is None or self._bindings.get(ticket.job_id) != JobBinding(
-                sub, session_id, world_id
-            ):
-                self._fail(session_id, RelayTicketNotFound())
-            assert ticket is not None  # noqa: S101 - _fail always raises
-            self._expire_overdue()
+            ticket = self._own_ticket(token, JobBinding(sub, session_id, world_id))
             if ticket.seq != self._expected_seq.get(ticket.job_id):
                 self._fail(session_id, RelayTicketNotFound())
             if ticket.state != "delivered":
@@ -427,7 +459,48 @@ class RelayTicketStore:
             self._condition.notify_all()
             return ticket
 
+    def progress(self, token: str, *, sub: str, session_id: str, world_id: str) -> None:
+        """The browser's model wrote on since its last sign: the ticket stays open a while longer.
+
+        It never shortens a ticket's time, nor stretches it past its limit, nor past `until`
+        once a resume handed it out again (T-421). A ticket no longer open is refused as expired
+        without a failure counted: the sign may cross the page's own answer.
+        """
+        with self._condition:
+            ticket = self._own_ticket(token, JobBinding(sub, session_id, world_id))
+            if ticket.state != "delivered":
+                raise RelayTicketExpired()
+            if ticket.limit_seconds is None:
+                return
+            stretched = min(
+                self._clock() + PROGRESS_SECONDS - ticket.picked_up, ticket.limit_seconds
+            )
+            if ticket.reissued and ticket.until is not None:
+                stretched = min(stretched, ticket.until - ticket.picked_up)
+            if stretched > ticket.granted_seconds:
+                ticket.granted_seconds = stretched
+                ticket.answer_by = ticket.picked_up + stretched
+
     # -- helpers --------------------------------------------------------------------------
+
+    def _own_ticket(self, token: str, caller: JobBinding) -> Ticket:
+        """The caller's ticket behind a token, overdue ones marked; raises when it is not theirs
+        or belongs to a job or a loop that is over."""
+        self._refuse_if_blocked(caller.session_id)
+        self._forget_old()
+        finished_job = self._finished_tokens.get(token)
+        if finished_job is not None and self._finished.get(finished_job, (None,))[0] == caller:
+            raise RelayTicketExpired()
+        retired_job = self._retired_tokens.get(token)
+        if retired_job is not None and self._bindings.get(retired_job) == caller:
+            # The loop a resume replaced answers late: refused, no failure (T-421).
+            raise RelayTicketExpired()
+        ticket = self._tickets.get(token)
+        if ticket is None or self._bindings.get(ticket.job_id) != caller:
+            self._fail(caller.session_id, RelayTicketNotFound())
+        assert ticket is not None  # noqa: S101 - _fail always raises
+        self._expire_overdue()
+        return ticket
 
     def _expire_overdue(self) -> None:
         now = self._clock()
@@ -439,18 +512,41 @@ class RelayTicketStore:
             ):
                 ticket.state = "expired"
 
-    def _forget_finished(self) -> None:
+    def _drop_job(self, job_id: str) -> None:
+        for kept in (
+            self._unstarted,
+            self._engines,
+            self._runners,
+            self._resumes,
+            self._retired_runners,
+            self._expected_seq,
+        ):
+            kept.pop(job_id, None)
+
+    def _forget_old(self) -> None:
+        """Drop what has outlived its time. Every way in calls it, not only a browser's."""
         now = self._clock()
+        for job_id in [j for j, until in self._released.items() if until <= now]:
+            self._released.pop(job_id, None)
+        for job_id in [j for j, until in self._unstarted.items() if until <= now]:
+            self._bindings.pop(job_id, None)
+            self._drop_job(job_id)
+        cutoff = now - FAILURE_WINDOW_SECONDS
+        for session_id in [s for s, times in self._failures.items() if times[-1] < cutoff]:
+            self._failures.pop(session_id, None)
         for job_id in [j for j, (_, until) in self._finished.items() if until <= now]:
             self._finished.pop(job_id, None)
         for token in [t for t, j in self._finished_tokens.items() if j not in self._finished]:
             self._finished_tokens.pop(token, None)
 
     def _recent_failures(self, session_id: str) -> deque[float]:
-        failures = self._failures.setdefault(session_id, deque())
+        """The session's failures within the window; asking keeps nothing (T-225)."""
+        failures = self._failures.get(session_id, deque())
         cutoff = self._clock() - FAILURE_WINDOW_SECONDS
         while failures and failures[0] < cutoff:
             failures.popleft()
+        if not failures:
+            self._failures.pop(session_id, None)
         return failures
 
     def _refuse_if_blocked(self, session_id: str) -> None:
@@ -460,17 +556,20 @@ class RelayTicketStore:
     def _fail(self, session_id: str, error: LookupError) -> None:
         failures = self._recent_failures(session_id)
         failures.append(self._clock())
+        self._failures[session_id] = failures
         if len(failures) >= FAILURE_LIMIT:
             raise RelayTooManyFailures("Too many failed relay requests from this session.")
         raise error
 
 
 __all__ = [
+    "ANSWER_LIMIT_SECONDS",
     "ANSWER_SECONDS",
     "DELIVER_SECONDS",
     "FAILURE_LIMIT",
     "JOB_SECONDS",
     "JOB_TOTAL_SECONDS",
+    "PROGRESS_SECONDS",
     "RESUME_LIMIT",
     "JobBinding",
     "RelayAnswerTimeout",

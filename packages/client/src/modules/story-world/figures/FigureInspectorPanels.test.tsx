@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../../i18n";
+import { I18nProvider, uiLocaleStorageKey } from "../../../i18n";
 import { NoteReferenceProvider } from "../../notes";
 import type { WorldReferenceBacklinkIndex } from "../../world-references";
 import type { FigureState } from "../model";
@@ -10,7 +10,10 @@ import { FigureCardPanel } from "./FigureCardPanel";
 import { FigureProfilePanel } from "./FigureProfilePanel";
 import { FigureRelationshipsPanel } from "./FigureRelationshipsPanel";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem(uiLocaleStorageKey);
+});
 
 const state: FigureState = {
   nodes: [
@@ -162,6 +165,32 @@ describe("FigureInspector panels", () => {
     expect(onPatch).toHaveBeenCalledTimes(1);
     expect(onPatch).toHaveBeenCalledWith({ name: "Ada Lovelace" });
   });
+
+  it.each([
+    { active: false, usable: false },
+    { active: true, usable: true },
+  ])(
+    "leads to the board where the relationship is active: $active (T-261)",
+    ({ active, usable }) => {
+      const onOpenEdge = vi.fn();
+      render(
+        <I18nProvider>
+          <FigureRelationshipsPanel
+            figure={state.nodes[0]}
+            state={{ ...state, edges: [{ ...state.edges[0], active }] }}
+            activeMomentId={null}
+            onState={vi.fn()}
+            onRequestDelete={vi.fn()}
+            onOpenEdge={onOpenEdge}
+          />
+        </I18nProvider>,
+      );
+      const entry = screen.getByRole<HTMLButtonElement>("button", { name: /^Ada ↔ Bela/ });
+      expect(!entry.disabled).toBe(usable);
+      fireEvent.click(entry);
+      expect(onOpenEdge).toHaveBeenCalledTimes(usable ? 1 : 0);
+    },
+  );
 
   describe("Escape in an alias field (T-513)", () => {
     const aliases = [
@@ -402,6 +431,41 @@ describe("FigureInspector panels", () => {
     });
   });
 
+  it("quotes the mentioned text with the marks of the interface language", () => {
+    localStorage.setItem(uiLocaleStorageKey, "en");
+    const backlinks: WorldReferenceBacklinkIndex = new Map([
+      [
+        "entity:ada",
+        [
+          {
+            id: "chapter-note:c1:ada:0",
+            origin: "text",
+            target: { kind: "entity", id: "ada" },
+            source: {
+              target: { kind: "chapter", id: "c1" },
+              workspace: "text",
+              label: "Die Ankunft",
+              detail: "Akt I",
+              kind: "chapter-note",
+            },
+            surface: "Ada",
+            from: 4,
+            to: 7,
+          },
+        ],
+      ],
+    ]);
+    render(
+      <I18nProvider>
+        <NoteReferenceProvider candidates={[]} backlinks={backlinks} onOpenReference={vi.fn()}>
+          <FigureProfilePanel figure={state.nodes[0]} onPatch={vi.fn()} />
+        </NoteReferenceProvider>
+      </I18nProvider>,
+    );
+
+    expect(screen.getByRole("button", { name: /Die Ankunft/ })).toHaveTextContent("“Ada”");
+  });
+
   it("keeps the profile backlink empty state calm and explicit", () => {
     render(
       <I18nProvider>
@@ -425,6 +489,7 @@ describe("FigureInspector panels", () => {
           activeMomentId={null}
           onState={onState}
           onRequestDelete={onRequestDelete}
+          onOpenEdge={vi.fn()}
         />
       </I18nProvider>,
     );
@@ -457,6 +522,7 @@ describe("FigureInspector panels", () => {
           activeMomentId={null}
           onState={vi.fn()}
           onRequestDelete={vi.fn()}
+          onOpenEdge={vi.fn()}
         />
       </I18nProvider>,
     );

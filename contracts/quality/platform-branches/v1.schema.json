@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://quiltor.app/contracts/quality/platform-branches/v1.schema.json",
+  "title": "Platform branch register v1",
+  "description": "Every place the code branches on operating system, CPU architecture, webview engine or desktop-versus-browser, with the reason it exists. tools/quality/check_platform_branches.mjs compares it with the code.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "scope", "baseline", "kindOverrides", "entries"],
+  "properties": {
+    "version": { "const": 1 },
+    "scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["extensions", "exempt"],
+      "properties": {
+        "extensions": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^\\.[a-z0-9]+$" }
+        },
+        "exempt": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "reason"],
+            "properties": {
+              "path": {
+                "description": "A root-relative directory prefix ending in '/', or '**/<name glob>' for a file name anywhere.",
+                "type": "string",
+                "pattern": "^(?:\\*\\*/[^/]+|[^*]+/)$"
+              },
+              "reason": { "$ref": "#/$defs/sentence" }
+            }
+          }
+        }
+      }
+    },
+    "baseline": {
+      "description": "Number of entries per kind. Both more and fewer entries than this fail the check.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["os", "cpu-arch", "webview-engine", "desktop-vs-browser"],
+      "properties": {
+        "os": { "$ref": "#/$defs/total" },
+        "cpu-arch": { "$ref": "#/$defs/total" },
+        "webview-engine": { "$ref": "#/$defs/total" },
+        "desktop-vs-browser": { "$ref": "#/$defs/total" }
+      }
+    },
+    "kindOverrides": {
+      "description": "Symbols whose OS findings select a renderer or webview engine and therefore count as webview-engine.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "symbol", "kind"],
+        "properties": {
+          "file": { "$ref": "#/$defs/file" },
+          "symbol": { "$ref": "#/$defs/symbol" },
+          "kind": { "const": "webview-engine" }
+        }
+      }
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["file", "symbol", "kind", "pattern", "count", "reason"],
+        "properties": {
+          "file": { "$ref": "#/$defs/file" },
+          "symbol": { "$ref": "#/$defs/symbol" },
+          "kind": { "$ref": "#/$defs/kind" },
+          "pattern": { "type": "string", "minLength": 1 },
+          "count": { "type": "integer", "minimum": 1 },
+          "reason": { "$ref": "#/$defs/sentence" },
+          "task": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "kind": { "enum": ["os", "cpu-arch", "webview-engine", "desktop-vs-browser"] },
+    "file": { "type": "string", "pattern": "^(?![./])[^\\\\]+$" },
+    "symbol": { "type": "string", "minLength": 1 },
+    "sentence": { "type": "string", "minLength": 10 },
+    "total": { "type": "integer", "minimum": 0 }
+  }
+}

@@ -63,6 +63,10 @@ Komponenten konsumieren bevorzugt semantische Rollen wie `--info-*`, `--success-
 `--warning-*`, `--error-*`, `--accent-primary-*` und `--focus-*`. Produkt-CSS verwendet direkte
 Familienrollen nur in explizit geprüften Visualisierungen.
 
+Der Schreibgarten hat zwei eigene Rollen, `--garden-leaf` (Moss) und `--garden-blossom` (Gold).
+Ihre Bedeutung ist Wachstum: etwas ist gewachsen, weil geschrieben wurde. Andere Komponenten
+verwenden sie nicht.
+
 Goldene Akzente ersetzen niemals Copper-Warning oder Rose-Error/Danger. Die Kontrasttests lösen
 auch Alias-Ketten auf und sichern kleine Schrift mit mindestens 4,5:1 sowie nicht-textuelle
 Zustände mit mindestens 3:1 in beiden Themes und auf interaktiven Materialflächen ab. Zusätzlich
@@ -124,7 +128,7 @@ Steuerelemente mit geerbter Schrift und kompakte Statusangaben behalten ihre opt
 
 ## Öffentlicher Katalog
 
-Der öffentliche Barrel umfasst 37 vollständig colocated APIs. Ihre Architektur ist stabil; ihre
+Der öffentliche Barrel umfasst 38 vollständig colocated APIs. Ihre Architektur ist stabil; ihre
 visuellen Zustände werden zusätzlich durch die maschinenlesbare Auditmatrix unter
 `testing/gallery/auditProfiles.ts` geratet.
 
@@ -151,9 +155,11 @@ visuellen Zustände werden zusätzlich durch die maschinenlesbare Auditmatrix un
 | `Dialog`           | Modaler Dialog mit Fokus- und Größenvertrag                |
 | `Disclosure`       | Ein- und ausklappbarer Inhaltsbereich                      |
 | `EmptyState`       | Konsistenter leerer Zustand mit optionaler Aktion          |
+| `FieldHelp`        | Hilfetext eines Felds, klappt darunter auf (sonst Tooltip) |
 | `ListboxSelect`    | Tastaturbedienbare Listbox-Auswahl                         |
 | `Menu`             | Menü, Eintrag, Separator, Unter- und Kontextmenü           |
 | `PageState`        | Seitenfüllender Loading-, Error- oder Empty-State          |
+| `DetailPanel`      | Detailbereich mit Kopf, Reitern, Fuß und Löschknopf        |
 | `Popover`          | Nicht modales, positioniertes Overlay                      |
 | `ProgressBar`      | Bestimmter oder unbestimmter Fortschritt; `active` = läuft |
 | `SaveStatus`       | Kompakter Speicher- und Synchronisationszustand            |
@@ -212,7 +218,7 @@ Variante, wird sie zuerst als typisierte Design-API modelliert.
 Im produktiven TSX gelten absolute Nullverbote für rohe `button`-, `input`-, `select`- und
 `textarea`-Controls sowie für retired Recipe-Klassen. Produkt-CSS darf weder native Control-Typen
 selektieren noch colocated Design-Owner-Klassen überschreiben. Ein explizites Manifest schützt die
-Owner aller 37 Folder inklusive BEM-Elementen, Modifiern und Portal-/Listen-Unterowner. Diese Regeln
+Owner aller 38 Folder inklusive BEM-Elementen, Modifiern und Portal-/Listen-Unterowner. Diese Regeln
 besitzen keine produktive Ausnahme- oder Übergangsschicht.
 
 ## Menü- und Auswahlvertrag
@@ -227,6 +233,12 @@ Nicht interaktive Statusinhalte stehen über `DropdownMenu.header` außerhalb vo
 ArrowLeft kehrt zum Elternmenü zurück; das Untermenü wird an allen Viewportkanten begrenzt. Kurze
 mobile Popover-/Menüinhalte werden als inhaltshohe Bottom-Sheets dargestellt. Lange Inhalte wachsen
 bis höchstens 88 dVH und scrollen im expliziten Design-Owner.
+
+Jedes solche Sheet hat einen feststehenden Kopf mit dem Namen der Fläche und einem sichtbaren
+Ausweg: „Schließen“ rechts, in einem Untermenü „Zurück“ links, das nur das Untermenü schließt. Die
+Beschriftungen kommen aus `OverlayLabels`, das die Anwendung in ihrer Sprache bereitstellt. Die
+Fokusschleife eines Overlays umfasst nur, was Tab erreichen kann; von einem Eintrag mit
+`tabindex="-1"` führt Tab zum nächsten erreichbaren Element und bleibt im Overlay.
 
 Auswahl-APIs bleiben semantisch getrennt:
 
@@ -305,9 +317,11 @@ const onCloseRef = useLatest(onClose);
   meldet nur dann weiter Lesezugriffe im Render. `useLatest.lint.test.ts` prüft beides: die Regel an
   einer Probe und den Namen an jedem Aufruf unter `packages/client/src`.
 - **Schreiben:** Außer dem Hook selbst gibt es eine zweite erlaubte Schreibstelle. Ein Handler darf
-  den Wert vorziehen, den er gerade weitergibt (`onChange(next); draftRef.current = next;`), damit ein
-  zweiter synchroner Aufruf vor dem nächsten Commit ihn sieht. Der nächste Commit überschreibt ihn
-  wieder mit der Prop. Jeder andere Schreibzweck braucht einen eigenen `useRef`.
+  den Wert vorziehen, den er gerade weitergibt, damit ein zweiter synchroner Aufruf vor dem nächsten
+  Commit ihn sieht. Der nächste Commit überschreibt ihn wieder mit der Prop. Für eine Änderung auf dem
+  neuesten Stand macht das `useChangeAhead(valueRef, onChange)`: `change((current) => next)`. Von Hand
+  (`draftRef.current = next; onChange(next);`) nur, wo das nicht passt. Jeder andere Schreibzweck
+  braucht einen eigenen `useRef`.
 - **`useEffectEvent`** nur, wenn der Wert ausschließlich in Effects gelesen wird. Ein Effect-Event
   wird nicht als Prop oder Callback weitergegeben und steht nicht in einem Dependency-Array; für
   identitätsstabile Callbacks (Editor, React Flow, Loader) ist es deshalb kein Ersatz.
@@ -377,7 +391,75 @@ Eine öffentliche Komponente ist fertig, wenn:
 - exakt fünf chromatische Familien, Theme-Parität und verbindliche semantische Rollenzuordnung;
 - vier semantische Spacing-Rhythmen und ausschließlich deklarationsgenaue, begründete
   Zwischenwert-Ausnahmen statt anonymer Budgets;
-- Biome über den gesamten Ordner `packages/client/src/design`.
+- Biome über den gesamten Ordner `packages/client/src/design`;
+- das Register `contracts/design-exceptions.json`: jede Abweichung der Liste unten steht dort.
+  Neue, entfallene oder anders gezählte Stellen machen die Prüfung rot, in beide Richtungen.
+
+Dass jeder Eintrag Grund und Entscheidung trägt, prüft `npm run check:contracts`.
+
+### Eigene Lösungen: die Reihenfolge
+
+1. Eine vorhandene Komponente verwenden.
+2. Sonst eine gemeinsame Komponente in `design/` anlegen oder eine vorhandene erweitern.
+3. Nur im Ausnahmefall im Produktcode selbst bauen, mit Registereintrag: `use-existing-later`
+   (die Bibliothek soll die Stelle später übernehmen), `new-shared-component` (dafür fehlt noch
+   eine gemeinsame Komponente) oder `custom-by-design` (bleibt absichtlich eigen).
+
+### Was die Prüfung sieht
+
+Geprüft werden `app/`, `modules/` und `shared/` unter `packages/client/src`. Die Liste ist
+abschließend; jede Zeile hat einen Test gleicher Kennung
+(`tools/quality/design_closed_list.test.mjs`).
+
+| ID    | Gesehen                                                                                                                                                                                                               |
+| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DS-01 | `role="dialog"`                                                                                                                                                                                                       |
+| DS-02 | `role="alertdialog"`                                                                                                                                                                                                  |
+| DS-03 | `role="menu"`                                                                                                                                                                                                         |
+| DS-04 | `role="menuitem"`                                                                                                                                                                                                     |
+| DS-05 | `role="tooltip"`                                                                                                                                                                                                      |
+| DS-06 | `role="tablist"`                                                                                                                                                                                                      |
+| DS-07 | `role="tab"`                                                                                                                                                                                                          |
+| DS-08 | `role="switch"`                                                                                                                                                                                                       |
+| DS-09 | `role="listbox"`                                                                                                                                                                                                      |
+| DS-10 | `role="option"`                                                                                                                                                                                                       |
+| DS-11 | such a role in a choice (`? "dialog" : undefined`, `\|\| "menu"`)                                                                                                                                                     |
+| DS-12 | `<a` with `onClick`                                                                                                                                                                                                   |
+| DS-13 | `<a` with the class `ui-button`, `icon-button`, `primary` or `secondary-action`                                                                                                                                       |
+| DS-14 | a literal colour (`#ff0000`, `rgb(`, `rgba(`, `hsl(`, `hsla(`, or a basic colour name such as `red`) at `color`, `background`, `backgroundColor`, `borderColor`, `borderTopColor`, `outlineColor`, `fill` or `stroke` |
+| DS-15 | a computed value at a colour property                                                                                                                                                                                 |
+| DS-16 | a literal colour in a custom property                                                                                                                                                                                 |
+| DS-17 | a colour inside `border` or `borderTop`                                                                                                                                                                               |
+| DS-18 | a colour inside `outline`                                                                                                                                                                                             |
+| DS-19 | a colour inside `boxShadow`                                                                                                                                                                                           |
+| DS-20 | a colour inside `textShadow`                                                                                                                                                                                          |
+| DS-21 | a length in `px`, `rem` or `em` at `margin`, `marginTop`, `padding`, `paddingLeft`, `gap`, `rowGap`, `columnGap` or `fontSize`                                                                                        |
+| DS-22 | a number other than 0 at such a property                                                                                                                                                                              |
+| DS-23 | `style={`: the object of the nearest declaration of that name                                                                                                                                                         |
+| DS-24 | `style={` naming a module constant                                                                                                                                                                                    |
+| DS-25 | either side of a choice in `style={`                                                                                                                                                                                  |
+| DS-26 | `position: "fixed"` in an inline style                                                                                                                                                                                |
+| DS-27 | `createPortal(`, also as `ReactDOM.createPortal`                                                                                                                                                                      |
+| DS-28 | `position: fixed` in CSS, keyed by the selector chain                                                                                                                                                                 |
+| DS-29 | the same in a nested rule with `&`, the parent selector taken as written                                                                                                                                              |
+
+### Was sie nicht sieht
+
+| Schreibweise                                                                        | Warum sie draußen bleibt                        |
+| ----------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `config/`, `i18n/`, `platform/` und neue Ordner neben `app/`, `modules/`, `shared/` | der Bereich ist der der Debt-Prüfung            |
+| `role={ROLE}`, `role` über `{...props}`                                             | brauchte Datenfluss                             |
+| ein Stil aus einem anderen Modul, aus `styles.box` oder aus `useMemo`               | brauchte Datenfluss                             |
+| ein berechneter Wert in `border`, `outline`, `boxShadow`, `textShadow`              | Kurzschreibweisen mischen Maße und Farbe        |
+| `borderRadius`, `lineHeight`, `width` und andere Maße                               | keine Abstände oder Schriftgrößen               |
+| `createPortal` unter anderem Importnamen                                            | nirgends so geschrieben                         |
+| native `<dialog>` und `popover`-Attribut                                            | über native Elemente ist noch nicht entschieden |
+| `<a role="button">` ohne `onClick` und Button-Klasse                                | ohne beides ist es kein Bedienelement           |
+| `position: var(--x)` in CSS                                                         | brauchte die Auflösung der Variable             |
+| `caretColor`, `accentColor`, `textDecorationColor`                                  | keine der genannten Farbeigenschaften           |
+| Farbnamen in einem Verlauf, `linear-gradient(red, blue)`                            | ein Farbname zählt nur als ganzer Wert          |
+| Längen in `%`, `ch`, `vw` und anderen Einheiten                                     | relativ, keine festen Maße                      |
+| andere Button-Klassen an `<a>`, etwa `ui-toolbar-button`                            | nur die vier Klassen der Zeile zählen           |
 
 Die lokalen Einstiegspunkte sind:
 

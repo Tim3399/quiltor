@@ -11,8 +11,8 @@ from typing import Any
 from quiltor.domain.storyboard.model import valid_storyboard_document
 
 
-def valid_storyboards(value: Any) -> bool:
-    return valid_storyboard_document(value)
+def valid_storyboards(value: Any, *, stored: bool = False) -> bool:
+    return valid_storyboard_document(value, stored=stored)
 
 
 __all__ = ["valid_storyboard_document", "valid_storyboards"]

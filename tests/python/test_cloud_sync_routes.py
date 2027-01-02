@@ -26,6 +26,7 @@ from quiltor.infrastructure.identity.runtime import StdlibIdentityGateway
 from quiltor.infrastructure.platform import system
 from quiltor.modules.identity.service import SESSION_COOKIE, LocalIdentity
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.web_support import make_directories
 
 
@@ -536,7 +537,6 @@ class CloudConnectionTests(_LiveSyncServer):
             for method, path, body in (
                 ("GET", f"/api/sync/preview?world={world_id}", None),
                 ("GET", "/api/backup/remote", None),
-                ("POST", "/api/backup/restore", {"worldId": world_id}),
             ):
                 with self.subTest(path.split("?")[0]):
                     status, answer = self.json_request(method, path, body=body)
@@ -575,36 +575,6 @@ class CloudConnectionTests(_LiveSyncServer):
         self._every_route(endpoint)
         self.assertEqual(seen, [])
 
-    def test_a_version_whose_upload_breaks_off_is_kept(self) -> None:
-        cloud = _BrokenCloud("resets", 200)
-        self.addCleanup(cloud.close)
-        world_id = self.create_world(backup_url=cloud.url)
-        status, answer = self.json_request(
-            "POST", "/api/backup", body={"worldId": world_id, "message": "Stand", "push": True}
-        )
-        self.assertEqual((status, answer["error"]["code"]), (502, "backup.gateway_failed"))
-        self.assertTrue(answer["error"]["params"]["snapshotCreated"])
-
-    def _restore(self, world_id: str) -> tuple[int, dict]:
-        return self.json_request("POST", "/api/backup/restore", body={"worldId": world_id})
-
-    def test_a_defect_while_restoring_is_no_gateway_failure(self) -> None:
-        # Only what the backup server does wrong is its fault (T-537). A defect in Quiltor
-        # goes to the server's own handler, which logs it.
-        world_id = self.create_world(backup_url="https://backup.example")
-        backups = type(self.application.application.backups)
-        for error, status in ((RuntimeError("defect"), 500), (TypeError("defect"), 500)):
-            seen = self._failures()
-            with (
-                self.subTest(type(error).__name__),
-                patch.object(backups, "default_endpoint", return_value="https://backup.example"),
-                patch.object(backups, "restore_remote", side_effect=error),
-            ):
-                code, answer = self._restore(world_id)
-                self.assertNotEqual(answer["error"]["code"], "backup.gateway_failed")
-                self.assertEqual(code, status, answer)
-                self.assertEqual(seen, ["http.unhandled"])
-
     def test_a_backup_server_that_answers_wrongly_is_a_gateway_failure(self) -> None:
         # F-537-1: a refusal without a code of its own, an answer that is no JSON, of the wrong
         # shape, too large or cut off are the server's fault, never 500 or 400. A refused
@@ -629,7 +599,6 @@ class CloudConnectionTests(_LiveSyncServer):
                 patch.object(backups, "default_endpoint", return_value=cloud.url),
             ):
                 for method, path, body, expected in (
-                    ("POST", "/api/backup/restore", {"worldId": world_id}, backup),
                     ("GET", "/api/backup/remote", None, backup),
                     ("GET", f"/api/sync/preview?world={world_id}", None, sync),
                 ):
@@ -644,55 +613,20 @@ class CloudConnectionTests(_LiveSyncServer):
         backups = type(self.application.application.backups)
         cloud = _WrongCloud("empty_list")
         self.addCleanup(cloud.close)
-        world_id = self.create_world(backup_url=cloud.url)
-        for name, error in (
-            ("worlds", KeyError("defect")),
-            ("snapshots", RecursionError("defect")),
+        self.create_world(backup_url=cloud.url)
+        seen = self._failures()
+        with (
+            patch.object(backups, "default_endpoint", return_value=cloud.url),
+            patch.object(remote, "worlds", side_effect=KeyError("defect")),
         ):
-            seen = self._failures()
-            with (
-                self.subTest(name),
-                patch.object(backups, "default_endpoint", return_value=cloud.url),
-                patch.object(remote, name, side_effect=error),
-            ):
-                path, body = (
-                    ("/api/backup/remote", None)
-                    if name == "worlds"
-                    else ("/api/backup/restore", {"worldId": world_id})
-                )
-                code, answer = self.json_request("POST" if body else "GET", path, body=body)
-                self.assertEqual(
-                    (code, answer["error"]["code"]), (500, "application.internal_error"), answer
-                )
-                self.assertEqual(seen, ["http.unhandled"])
+            code, answer = self.json_request("GET", "/api/backup/remote")
+        self.assertEqual(
+            (code, answer["error"]["code"]), (500, "application.internal_error"), answer
+        )
+        self.assertEqual(seen, ["http.unhandled"])
 
-    def test_a_backup_server_without_a_version_is_not_found(self) -> None:
-        backups = type(self.application.application.backups)
-        cloud = _WrongCloud("empty_list")
-        self.addCleanup(cloud.close)
-        world_id = self.create_world(backup_url=cloud.url)
-        with patch.object(backups, "default_endpoint", return_value=cloud.url):
-            code, answer = self._restore(world_id)
-        self.assertEqual((code, answer["error"]["code"]), (404, "backup.snapshot_not_found"))
-
-    def test_local_storage_while_restoring_is_no_gateway_failure(self) -> None:
-        # F-537-2: a full or read-only disk is answered as on every other route (T-518).
-        world_id = self.create_world(backup_url="https://backup.example")
-        backups = type(self.application.application.backups)
-        for error, expected in (
-            (OSError(errno.ENOSPC, "No space left on device"), (503, "storage.full")),
-            (OSError(errno.EROFS, "Read-only file system"), (503, "storage.read_only")),
-        ):
-            with (
-                self.subTest(errno=error.errno),
-                patch.object(backups, "default_endpoint", return_value="https://backup.example"),
-                patch.object(backups, "restore_remote", side_effect=error),
-            ):
-                code, answer = self._restore(world_id)
-                self.assertEqual((code, answer["error"]["code"]), expected)
-
-    def test_restoring_without_a_sign_in_is_refused(self) -> None:
-        world_id = self.create_world(backup_url="https://backup.example")
+    def test_the_remote_list_without_a_sign_in_is_refused(self) -> None:
+        self.create_world(backup_url="https://backup.example")
         backups = type(self.application.application.backups)
 
         def unauthorized(_self, _endpoint, _session, *, retry_now=False):
@@ -702,15 +636,8 @@ class CloudConnectionTests(_LiveSyncServer):
             patch.object(backups, "default_endpoint", return_value="https://backup.example"),
             patch.object(type(self.application), "backup_authorization", unauthorized),
         ):
-            for method, path, body in (
-                ("POST", "/api/backup/restore", {"worldId": world_id}),
-                ("GET", "/api/backup/remote", None),
-            ):
-                with self.subTest(path):
-                    code, answer = self.json_request(method, path, body=body)
-                    self.assertEqual(
-                        (code, answer["error"]["code"]), (403, "backup.authorization_unavailable")
-                    )
+            code, answer = self.json_request("GET", "/api/backup/remote")
+        self.assertEqual((code, answer["error"]["code"]), (403, "backup.authorization_unavailable"))
 
 
 class _WrongCloud:
@@ -765,13 +692,10 @@ class _WrongCloud:
 
         self.httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.httpd.server_address[1]}"
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
     def close(self) -> None:
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
 
 
 class CloudSyncOwnershipRouteTests(_LiveSyncServer):
@@ -789,7 +713,7 @@ class CloudSyncOwnershipRouteTests(_LiveSyncServer):
         bob_status, bob = self.json_request(
             "GET",
             f"/api/sync?world={world['id']}",
-            cookies={SESSION_COOKIE: bob_session},
+            cookies={f"__Host-{SESSION_COOKIE}": bob_session},
         )
 
         self.assertEqual(anonymous_status, 401, anonymous)

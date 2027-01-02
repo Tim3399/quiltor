@@ -9,9 +9,12 @@ import io
 import json
 import os
 import subprocess
+import sys
+import traceback
 import unittest
+from contextlib import nullcontext
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 import _isolation  # noqa: F401
@@ -23,7 +26,7 @@ from quiltor.delivery.http.routes.documents import book_pdf
 from quiltor.hosts.web import server as web_server
 from quiltor.infrastructure import pdf
 from quiltor.infrastructure.observability import StdlibStructuredLogger
-from quiltor.infrastructure.pdf import node_chromium
+from quiltor.infrastructure.pdf import node_chromium, system_browser
 
 TOKEN = "tok-SECRET-9f3a1c"
 URL = f"http://127.0.0.1:8010/?world=w1&renderToken={TOKEN}&bookRender=1"
@@ -53,6 +56,61 @@ def _render(stderr: str, returncode: int = 1):
     rendered = node_chromium.renderer(Path("render.mjs"), Path("."))
     with patch("quiltor.infrastructure.pdf.node_chromium._run", _failing_run(stderr, returncode)):
         rendered(URL)
+
+
+def _playwright(launch):
+    """An installed `playwright` whose browsers start through `launch`."""
+    api = ModuleType("playwright.sync_api")
+    started = nullcontext(SimpleNamespace(chromium=SimpleNamespace(launch=launch)))
+    vars(api)["sync_playwright"] = lambda: started
+    return patch.dict(sys.modules, {"playwright": ModuleType("playwright"), api.__name__: api})
+
+
+class InstalledBrowserTests(unittest.TestCase):
+    """`quiltor run` with an installed Chrome or Edge (T-285)."""
+
+    NOT_FOUND = "BrowserType.launch: Chromium distribution '{}' is not found at /opt/{}"
+
+    def category(self, launch) -> str:
+        with _playwright(launch), self.assertRaises(PdfRendererError) as caught:
+            system_browser.render(URL)
+        # What a log of the whole error would show, an error chained to it included.
+        self.assertNotIn(TOKEN, "".join(traceback.format_exception(caught.exception)))
+        self.category_code = caught.exception.code
+        return caught.exception.category
+
+    def test_a_browser_that_cannot_start_its_sandbox_is_not_reported_as_missing(self):
+        for text in (
+            "[FATAL:zygote_host_impl_linux.cc(127)] No usable sandbox!",
+            "Running as root without --no-sandbox is not supported.",
+        ):
+            for broken in system_browser.CHANNELS:
+                with self.subTest(text=text, broken=broken):
+
+                    def launch(*, channel, broken=broken, text=text, **_options):
+                        if channel == broken:
+                            raise RuntimeError(f"BrowserType.launch: {text}")
+                        raise RuntimeError(self.NOT_FOUND.format(channel, channel))
+
+                    self.assertEqual(self.category(launch), "sandbox_unavailable")
+                    self.assertEqual(self.category_code, "pdf.sandbox_unavailable")
+
+    def test_no_installed_browser_is_a_named_failure(self):
+        def launch(*, channel, **_options):
+            raise RuntimeError(self.NOT_FOUND.format(channel, channel))
+
+        self.assertEqual(self.category(launch), "browser_launch_failed")
+
+    def test_a_page_that_fails_is_a_named_failure_without_its_text(self):
+        def goto(_url, **_options):
+            raise RuntimeError(f"Page.goto: net::ERR_CONNECTION_REFUSED at {URL}")
+
+        closed: list[bool] = []
+        browser = SimpleNamespace(
+            new_page=lambda: SimpleNamespace(goto=goto), close=lambda: closed.append(True)
+        )
+        self.assertEqual(self.category(lambda **_options: browser), "page_error")
+        self.assertEqual(closed, [True])
 
 
 class CategoryTests(unittest.TestCase):
@@ -130,9 +188,10 @@ class NoUrlOrTokenTests(unittest.TestCase):
         # through the full application composition (test_architecture_contracts).
         logger = StdlibStructuredLogger(name="quiltor.test.pdf", stream=stream)
         return SimpleNamespace(
-            issue_render_token=lambda sub: TOKEN,
+            issue_render_token=lambda sub, _world: TOKEN,
             release_render_token=lambda token: None,
             render_available=True,
+            hosted=False,
             keep_signed_in=lambda handler: None,
             render_pdf=render_pdf,
             observability=SimpleNamespace(logger=logger),
@@ -220,9 +279,23 @@ class SandboxSwitchTests(unittest.TestCase):
         self.assertIn('!== "off"', script)
         self.assertIn("chromiumSandbox: sandbox", script)
 
+    def test_the_installed_browser_of_quiltor_run_honours_the_switch(self):
+        """Playwright starts Chrome without its sandbox unless it is asked for it (F-269-16)."""
+        for value, expected in (("", True), ("off", False)):
+            with self.subTest(value=value):
+                launched: list[dict] = []
 
-if __name__ == "__main__":
-    unittest.main()
+                def launch(*, seen=launched, **options):
+                    seen.append(options)
+                    raise RuntimeError("the launch options are what matters")
+
+                with (
+                    _playwright(launch),
+                    patch.dict(os.environ, {"QUILTOR_PDF_SANDBOX": value}),
+                    self.assertRaises(PdfRendererError),
+                ):
+                    system_browser.render(URL)
+                self.assertEqual([o["chromium_sandbox"] for o in launched], [expected] * 2)
 
 
 def _alive(pid: int) -> bool:
@@ -294,3 +367,72 @@ class HangingRendererTests(unittest.TestCase):
                 time.sleep(0.1)
             for pid in pids:
                 self.assertFalse(_alive(pid), f"process {pid} survived the timeout")
+
+
+# Stands in for Playwright beside the real render script: a page that never gets ready, so
+# every wait ends at the timeout it was given, or at Playwright's own 30 s without one. It
+# either does not load, or loads after a while and never says that the book is laid out. The
+# closed browser leaves the timeout of the last wait.
+NEVER_READY_PLAYWRIGHT = """
+import { writeFileSync } from "node:fs";
+const passed = (ms) => new Promise((done) => setTimeout(done, ms));
+let given;
+const wait = async (step, { timeout = 30_000 } = {}) => {
+  given = timeout;
+  if (process.env.STUCK_AT !== step) return passed(300);
+  await passed(timeout);
+  throw new Error(`page.${step}: Timeout ${timeout}ms exceeded.`);
+};
+const page = {
+  goto: (_url, options) => wait("goto", options),
+  waitForFunction: (_ready, _argument, options) => wait("waitForFunction", options),
+};
+export const chromium = {
+  launch: async () => ({
+    newPage: async () => page,
+    close: async () => writeFileSync(process.env.CLOSED_FILE, String(given)),
+  }),
+};
+"""
+
+
+class ScriptDeadlineTests(unittest.TestCase):
+    """T-377: the render script gives up before the server does, and closes its browser itself."""
+
+    def test_a_page_that_never_gets_ready_ends_in_the_script_with_the_browser_closed(self):
+        import shutil
+        import tempfile
+
+        if shutil.which("node") is None:
+            self.skipTest("node is not installed")
+        with tempfile.TemporaryDirectory() as root:
+            script = Path(root) / "render-book-pdf.mjs"
+            shutil.copyfile(
+                Path(node_chromium.__file__).resolve().parents[2]
+                / "resources/sidecars/pdf/render-book-pdf.mjs",
+                script,
+            )
+            package = Path(root) / "node_modules" / "playwright"
+            package.mkdir(parents=True)
+            (package / "package.json").write_text(
+                '{"name": "playwright", "type": "module", "exports": "./index.js"}',
+                encoding="utf-8",
+            )
+            (package / "index.js").write_text(NEVER_READY_PLAYWRIGHT, encoding="utf-8")
+            rendered = node_chromium.renderer(script, Path(root))
+            for step in ("goto", "waitForFunction"):
+                closed = Path(root) / f"closed-{step}"
+                stuck = {"CLOSED_FILE": str(closed), "STUCK_AT": step}
+                with self.subTest(step), patch.dict(os.environ, stuck):
+                    with self.assertRaises(PdfRendererError) as caught:
+                        # One second for the script, the margin on top for the server.
+                        rendered(URL, timeout=node_chromium.SCRIPT_DEADLINE_MARGIN_SECONDS + 1)
+                    self.assertEqual(caught.exception.category, "timeout")
+                    self.assertEqual(caught.exception.exit_code, 1, "the server ended the script")
+                    self.assertTrue(closed.is_file(), "the browser was not closed")
+            # Both waits share the script's second: the page's loading is off the second one's time.
+            self.assertLess(int(closed.read_text(encoding="utf-8")), 1000)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -28,6 +28,8 @@ export interface DropdownMenuProps {
   renderTrigger: (props: DropdownMenuTriggerProps) => ReactNode;
   children: ReactNode;
   header?: ReactNode;
+  /** The header only says what `label` says, which a compact sheet already shows as its title. */
+  headerRepeatsLabel?: boolean;
   footer?: ReactNode;
   open?: boolean;
   defaultOpen?: boolean;
@@ -43,6 +45,7 @@ export function DropdownMenu({
   renderTrigger,
   children,
   header,
+  headerRepeatsLabel,
   footer,
   open,
   defaultOpen = false,
@@ -102,7 +105,14 @@ export function DropdownMenu({
         portalContainerRef={portalContainerRef}
       >
         <div className="ui-dropdown-menu__surface">
-          {header && <div className="ui-dropdown-menu__header">{header}</div>}
+          {header && (
+            <div
+              className="ui-dropdown-menu__header"
+              data-repeats-label={headerRepeatsLabel || undefined}
+            >
+              {header}
+            </div>
+          )}
           <Menu
             id={menuId}
             className="ui-dropdown-menu"

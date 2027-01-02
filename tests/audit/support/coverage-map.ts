@@ -348,6 +348,25 @@ export const COVERAGE_MAP: CoverageMapEntry[] = [
   component(
     "ReferenceTextEditor",
     "modules/notes/ReferenceTextEditor.tsx",
+    // Its popover has no role of its own on a wide screen; what shows it is the list inside.
+    "text.inspector/dialog.note-focus/listbox.referenz",
+    {
+      role: "listbox",
+      name: "Referenz auswählen",
+    },
+  ),
+  component(
+    "NoteReferenceOptions",
+    "modules/notes/ReferenceEditorParts.tsx",
+    "text.inspector/dialog.note-focus/listbox.referenz",
+    {
+      role: "listbox",
+      name: "Referenz auswählen",
+    },
+  ),
+  component(
+    "NoteFormatToolbar",
+    "modules/notes/ReferenceEditorParts.tsx",
     "text.inspector/dialog.note-focus/menu.ueberschrift",
     {
       role: "menu",
@@ -422,7 +441,7 @@ export const COVERAGE_MAP: CoverageMapEntry[] = [
     "workspace.figures/dialog.delete-element",
     {
       role: "alertdialog",
-      name: "Element löschen",
+      name: "Figur löschen",
     },
   ),
   component(
@@ -455,7 +474,7 @@ export const COVERAGE_MAP: CoverageMapEntry[] = [
     "places.selected/menu.ortsaktionen",
     {
       role: "menu",
-      name: "Ortsaktionen",
+      name: "Weitere Aktionen",
     },
   ),
   component(
@@ -472,7 +491,7 @@ export const COVERAGE_MAP: CoverageMapEntry[] = [
     "modules/story-world/timeline/StateChangePanels.tsx",
     "timeline.relationship",
     {
-      role: ["complementary", "dialog"],
+      role: "region",
       name: "Beziehung",
     },
   ),
@@ -494,10 +513,42 @@ export const COVERAGE_MAP: CoverageMapEntry[] = [
       name: "Zeitsystem konfigurieren",
     },
   ),
-  component("WorldGate", "modules/story-world/worlds/WorldGate.tsx", "world-gate/sheet.new-world", {
-    role: "dialog",
-    name: "Neue Welt",
-  }),
+  component(
+    "WorldGate",
+    "modules/story-world/worlds/WorldGate.tsx",
+    "world-gate/dialog.delete-world",
+    {
+      role: "alertdialog",
+      name: "Welt in Papierkorb verschieben",
+    },
+  ),
+  component(
+    "WorldCreateSheet",
+    "modules/story-world/worlds/WorldGateSheets.tsx",
+    "world-gate/sheet.new-world",
+    {
+      role: "dialog",
+      name: "Neue Welt",
+    },
+  ),
+  component(
+    "ImportChoiceDialog",
+    "modules/story-world/worlds/WorldGateSheets.tsx",
+    "world-gate/dialog.import-choice",
+    {
+      role: "dialog",
+      name: "Was möchtest du importieren?",
+    },
+  ),
+  component(
+    "WorldTrashSheet",
+    "modules/story-world/worlds/WorldGateSheets.tsx",
+    "world-gate/sheet.trash",
+    {
+      role: "dialog",
+      name: "Papierkorb",
+    },
+  ),
   component(
     "StoryboardToolbar",
     "modules/storyboard/StoryboardToolbar.tsx",

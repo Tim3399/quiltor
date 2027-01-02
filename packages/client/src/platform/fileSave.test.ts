@@ -1,12 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { uiLocaleStorageKey } from "../i18n";
 import { createPlatformGateway } from "./createPlatformGateway";
 import { saveTextFile } from "./fileSave";
-
-type Bridge = { invoke: ReturnType<typeof vi.fn> };
-
-function installBridge(invoke: Bridge["invoke"]) {
-  (window as unknown as { pywebview?: { api: Bridge } }).pywebview = { api: { invoke } };
-}
+import { quiltorClient } from "./index";
+import { installBrokenHost, installDesktopHost } from "./testing/desktopHost";
 
 function response(status: "saved" | "cancelled") {
   return vi
@@ -17,7 +14,8 @@ function response(status: "saved" | "cancelled") {
 }
 
 afterEach(() => {
-  delete (window as unknown as { pywebview?: unknown }).pywebview;
+  delete window.pywebview;
+  quiltorClient.platform.preferences.remove(uiLocaleStorageKey);
   vi.restoreAllMocks();
 });
 
@@ -47,7 +45,7 @@ describe("host file save", () => {
       .spyOn(HTMLAnchorElement.prototype, "click")
       .mockImplementation(() => undefined);
     const save = response("saved");
-    installBridge(save);
+    installDesktopHost(save);
     await saveTextFile(
       createPlatformGateway(),
       "Prolog / Rückkehr.md",
@@ -69,14 +67,30 @@ describe("host file save", () => {
   });
 
   it("stays quiet when the save dialog is cancelled", async () => {
-    installBridge(response("cancelled"));
+    installDesktopHost(response("cancelled"));
     await expect(
       saveTextFile(createPlatformGateway(), "Kapitel.md", "Text", "Export failed"),
     ).resolves.toBeUndefined();
   });
 
   it("reports a failed export instead of swallowing it", async () => {
-    installBridge(
+    installDesktopHost(
+      vi.fn().mockImplementation((request) =>
+        Promise.resolve({
+          version: 1,
+          id: request.id,
+          ok: false,
+          error: { code: "file.unheard_of", retryable: true },
+        }),
+      ),
+    );
+    await expect(
+      saveTextFile(createPlatformGateway(), "Kapitel.md", "Text", "Export failed"),
+    ).rejects.toThrow("Export failed");
+  });
+
+  it("names a failed write instead of the generic fallback", async () => {
+    installDesktopHost(
       vi.fn().mockImplementation((request) =>
         Promise.resolve({
           version: 1,
@@ -88,11 +102,55 @@ describe("host file save", () => {
     );
     await expect(
       saveTextFile(createPlatformGateway(), "Kapitel.md", "Text", "Export failed"),
-    ).rejects.toThrow("Export failed");
+    ).rejects.toThrow("Die Datei konnte nicht geschrieben werden.");
+  });
+
+  it.each([
+    [
+      "file.dialog_failed",
+      "Der Speichern-Dialog ließ sich nicht öffnen. Versuche es erneut.",
+      "The save dialog could not be opened. Try again.",
+    ],
+    [
+      "file.write_failed",
+      "Die Datei konnte nicht geschrieben werden. Prüfe Speicherplatz und Schreibrechte und versuche es erneut.",
+      "The file could not be written. Check storage space and write permissions, and try again.",
+    ],
+    [
+      "native_bridge.not_ready",
+      "Die Desktop-App ist noch nicht bereit. Versuche es gleich erneut.",
+      "The desktop app is not ready yet. Try again in a moment.",
+    ],
+    [
+      "native_bridge.capability_unavailable",
+      "Speichern ist in dieser Fassung der Desktop-App nicht verfügbar.",
+      "Saving is not available in this version of the desktop app.",
+    ],
+    ["file.decode_failed", "Export failed", "Export failed"],
+    ["constructor", "Export failed", "Export failed"],
+  ])("words the code %s in the interface language", async (code, german, english) => {
+    installDesktopHost(
+      vi.fn().mockImplementation((request) =>
+        Promise.resolve({
+          version: 1,
+          id: request.id,
+          ok: false,
+          error: { code, retryable: true },
+        }),
+      ),
+    );
+    const save = () =>
+      saveTextFile(createPlatformGateway(), "Kapitel.md", "Text", "Export failed").then(
+        () => "",
+        (error: Error) => error.message,
+      );
+    await expect(save()).resolves.toBe(german);
+    quiltorClient.platform.preferences.set(uiLocaleStorageKey, "en");
+    await expect(save()).resolves.toBe(english);
   });
 
   it("reports a bridge failure without a verdict too", async () => {
-    installBridge(vi.fn().mockRejectedValue(new Error("bridge is gone")));
+    installBrokenHost();
     await expect(
       saveTextFile(createPlatformGateway(), "Kapitel.md", "Text", "Export failed"),
     ).rejects.toThrow("Export failed");

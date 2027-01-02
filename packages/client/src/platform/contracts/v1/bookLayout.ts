@@ -1,5 +1,12 @@
 import type { BookLayoutSettings } from "../../../modules/manuscript";
 import {
+  BOOK_LAYOUT_LIMITS,
+  BOOK_PAGE_SIDES,
+  type BookLayoutNumber,
+  leavesTextArea,
+  withinBookLayoutLimits,
+} from "../../../shared";
+import {
   WireContractError,
   wireBoolean,
   wireEnum,
@@ -13,8 +20,6 @@ export type BookLayoutWireV1 = BookLayoutSettings & Record<string, unknown>;
 
 export function validateBookLayoutV1(value: unknown, path: string): BookLayoutWireV1 {
   const layout = wireRecord(value, path);
-  const number = (key: string, min: number, max: number) =>
-    wireNumber(layout[key], `${path}.${key}`, { min, max });
   const bool = (key: string) => wireBoolean(layout[key], `${path}.${key}`);
   const text = (key: string) => wireString(layout[key], `${path}.${key}`, { max: 1000 });
 
@@ -25,30 +30,20 @@ export function validateBookLayoutV1(value: unknown, path: string): BookLayoutWi
     `${path}.preset`,
   );
   wireEnum(layout.pageFormat, ["6x9", "a5", "5.5x8.5", "custom"] as const, `${path}.pageFormat`);
-  const pageWidth = number("pageWidthMm", 80, 500);
-  const pageHeight = number("pageHeightMm", 80, 500);
-  const inner = number("marginInnerMm", 0, 100);
-  const outer = number("marginOuterMm", 0, 100);
-  const top = number("marginTopMm", 0, 100);
-  const bottom = number("marginBottomMm", 0, 100);
-  const gutter = number("gutterMm", 0, 50);
+  for (const [key, limit] of Object.entries(BOOK_LAYOUT_LIMITS)) {
+    const check = "whole" in limit ? wireInteger : wireNumber;
+    check(layout[key], `${path}.${key}`, limit);
+  }
   bool("mirrorMargins");
   wireEnum(
     layout.fontFamily,
     ["eb-garamond", "literata", "source-serif-4", "crimson-pro", "libre-baskerville"] as const,
     `${path}.fontFamily`,
   );
-  number("fontSizePt", 6, 36);
-  number("lineHeight", 0.8, 3);
   wireEnum(layout.alignment, ["justify", "left"] as const, `${path}.alignment`);
   bool("hyphenation");
   bool("firstLineIndent");
-  number("firstLineIndentEm", 0, 10);
-  number("paragraphSpacingEm", 0, 10);
-  wireInteger(layout.widows, `${path}.widows`, { min: 1, max: 5 });
-  wireInteger(layout.orphans, `${path}.orphans`, { min: 1, max: 5 });
   wireEnum(layout.chapterStart, ["next-page", "right-page"] as const, `${path}.chapterStart`);
-  number("chapterTopMm", 0, 150);
   bool("chapterNumber");
   wireEnum(
     layout.chapterNumberStyle,
@@ -57,15 +52,12 @@ export function validateBookLayoutV1(value: unknown, path: string): BookLayoutWi
   );
   bool("chapterTitle");
   wireEnum(layout.chapterAlignment, ["left", "center"] as const, `${path}.chapterAlignment`);
-  number("chapterTitleSizePt", 6, 72);
   bool("dropCap");
   bool("chapterFirstIndent");
   const sceneSymbol = wireString(layout.sceneSymbol, `${path}.sceneSymbol`, { max: 32 });
   if (sceneSymbol.length > 0 && sceneSymbol.trim().length === 0) {
     throw new WireContractError(`${path}.sceneSymbol`);
   }
-  number("sceneSpaceBeforeMm", 0, 100);
-  number("sceneSpaceAfterMm", 0, 100);
   bool("pageNumbers");
   wireEnum(
     layout.pageNumberPosition,
@@ -80,11 +72,10 @@ export function validateBookLayoutV1(value: unknown, path: string): BookLayoutWi
   bool("showVersion");
   bool("showDate");
 
-  if (pageWidth - inner - outer - gutter < 30) {
-    throw new WireContractError(`${path}.pageWidthMm`);
-  }
-  if (pageHeight - top - bottom < 30) {
-    throw new WireContractError(`${path}.pageHeightMm`);
+  for (const side of BOOK_PAGE_SIDES) {
+    if (!leavesTextArea(layout as Record<BookLayoutNumber, number>, side)) {
+      throw new WireContractError(`${path}.${side.page}`);
+    }
   }
   return { ...layout } as BookLayoutWireV1;
 }
@@ -106,4 +97,16 @@ export function cloneBookLayoutV1(
   value: BookLayoutSettings | BookLayoutWireV1 | undefined,
 ): BookLayoutWireV1 | undefined {
   return value === undefined ? undefined : (cloneJsonValue(value) as BookLayoutWireV1);
+}
+
+/**
+ * The layout of a document that is about to be sent, or of a kept draft. v3.26.3 and earlier
+ * allowed numbers in the fields that the contract refuses: they are brought within its limits
+ * here, because the refusal would take the chapters along (T-697).
+ */
+export function encodeBookLayoutV1(
+  value: BookLayoutSettings | undefined,
+): BookLayoutWireV1 | undefined {
+  const layout = cloneBookLayoutV1(value);
+  return layout !== null && typeof layout === "object" ? withinBookLayoutLimits(layout) : layout;
 }

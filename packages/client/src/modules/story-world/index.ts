@@ -2,6 +2,8 @@ import "./StoryGraph.css";
 
 export { countBoardElements } from "./figures/figureCanvasModel";
 export { authoredFigureLabel } from "./figures/figureLabel";
+export { FIGURE_KIND_ICON, FIGURE_KINDS } from "./figures/figureTypes";
+export { PROFILE_FIELD_TEMPLATES } from "./figures/profileFields";
 export { kindLabel } from "./figures/relationships";
 export type {
   DamagedWorldSource,
@@ -21,10 +23,13 @@ export { StoryNodeFavouritesScene } from "./StoryNodeFavouritesScene";
 export { canonicalTimelineOrder, insertTimelineMoment } from "./timeline/order";
 export { momentBoundaryTimeLabel, momentTimeLabel } from "./timeline/timelinePresentation";
 export { normalizeTimeSystem } from "./timeline/timeSystem";
+export type { DamagedWorldActions } from "./worlds/DamagedWorldEntry";
 export { ExamplePreviewNotice } from "./worlds/ExamplePreviewNotice";
 export { WorldDamagedNotice } from "./worlds/WorldDamagedNotice";
-export type { DamagedWorldActions } from "./worlds/DamagedWorldEntry";
 export { WorldGate } from "./worlds/WorldGate";
+
+/** For `apps/design-gallery` only; loaded on demand so no part of it reaches the application. */
+export const loadTimelineFormScene = () => import("./timeline/TimelineFormScene");
 
 export const loadFigureWorkspace = () =>
   import("./figures/FigureWorkspace").then(({ FigureWorkspace }) => ({

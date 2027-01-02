@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../../i18n";
 import type { Manuscript } from "../../manuscript";
@@ -12,7 +12,10 @@ import {
 } from "./TimelineWorkspace";
 import { DEFAULT_TIME_SYSTEM } from "./timeSystem";
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 const state: FigureState = {
   timeline: [{ id: "m1", title: "Ankunft" }],
@@ -85,17 +88,11 @@ describe("TimelineWorkspace sections", () => {
     expect(fieldsCss).toMatch(
       /\.calendar-coordinate-control\s*\{[^}]*width:\s*100%;[^}]*min-width:\s*0;/s,
     );
-    expect(panelsCss).toMatch(
-      /\.state-change-inspector-sheet \.state-change-inspector\s*\{[^}]*position:\s*static;[^}]*width:\s*100%;/s,
-    );
-    expect(panelsCss).not.toContain(".ui-sheet .state-change-inspector");
+    // The drawer of the detail panel lies over this box, so it must be a positioned one.
+    expect(panelsCss).toMatch(/\.state-change-layout\s*\{[^}]*position:\s*relative;/s);
   });
 
   it("leaves touch sizing of segmented and inspector actions with the design controls", () => {
-    const headerCss = readFileSync(
-      join(process.cwd(), "packages/client/src/modules/story-world/timeline/MomentHeader.css"),
-      "utf8",
-    );
     const panelsCss = readFileSync(
       join(process.cwd(), "packages/client/src/modules/story-world/timeline/StateChangePanels.css"),
       "utf8",
@@ -110,14 +107,6 @@ describe("TimelineWorkspace sections", () => {
 
     expect(inspectorActionRule).toBeDefined();
     expect(inspectorActionRule).not.toMatch(/\b(?:min-)?height\s*:/);
-    expect(
-      headerCss.match(
-        /\.storyboard-stepper-action,\s*\.storyboard-actions-trigger\s*\{([^}]*)\}/s,
-      )?.[1],
-    ).not.toMatch(/\b(?:min-)?height\s*:/);
-    expect(headerCss).toMatch(
-      /@media \(max-width: 900px\)[\s\S]*?\.storyboard-actions-trigger\s*\{[^}]*min-width:\s*var\(--control-touch\);/s,
-    );
     expect(tokensCss).toMatch(
       /@media \(max-width: 719px\), \(pointer: coarse\)[\s\S]*?--control-regular:\s*var\(--control-touch\);/,
     );
@@ -220,7 +209,7 @@ describe("TimelineWorkspace sections", () => {
     const onChange = vi.fn();
     renderTimeline(onChange);
     expect(onChange).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Aktionen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zeitpunktaktionen" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Zeitpunkt duplizieren" }));
     expect(onChange).toHaveBeenCalledOnce();
     expect(onChange.mock.calls[0][0].timeline).toHaveLength(2);
@@ -229,6 +218,72 @@ describe("TimelineWorkspace sections", () => {
       expect.objectContaining({ id: "m1", time: 0, position: 0 }),
       expect.objectContaining({ time: 0, position: 1 }),
     ]);
+  });
+});
+
+describe("TimelineWorkspace moment panel (T-258)", () => {
+  const two: FigureState = {
+    ...state,
+    timeline: [
+      { id: "m1", title: "Ankunft" },
+      { id: "m2", title: "Abreise" },
+    ],
+    edges: [{ id: "bond", from: "ada", to: "hafen", label: "Heimat" }],
+  };
+  const narrow = () =>
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: query === "(max-width: 820px)",
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+  const panel = () => screen.queryByRole("complementary", { name: "Zeitpunkt-Inspector" });
+
+  it("stands beside the state changes from the start when wide", () => {
+    renderTimeline(vi.fn(), two);
+    expect(panel()).toHaveAttribute("data-presentation", "docked");
+    expect(within(panel() as HTMLElement).getByRole("textbox", { name: "Name" })).toHaveValue(
+      "Ankunft",
+    );
+  });
+
+  it("starts shut when narrow; a moment can be stepped through and the panel reopened", () => {
+    narrow();
+    renderTimeline(vi.fn(), two);
+    expect(panel()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Nächster Zeitpunkt" }));
+    expect(panel()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Zeitpunkt öffnen" }));
+    expect(panel()).toHaveAttribute("data-presentation", "drawer");
+    expect(within(panel() as HTMLElement).getByRole("textbox", { name: "Name" })).toHaveValue(
+      "Abreise",
+    );
+    fireEvent.click(
+      within(panel() as HTMLElement).getByRole("button", { name: "Zeitpunkt schließen" }),
+    );
+    expect(panel()).toBeNull();
+  });
+
+  it("takes the focus into the panel when the button opens it and hands it back on Escape (D-883)", async () => {
+    narrow();
+    renderTimeline(vi.fn(), two);
+    fireEvent.click(screen.getByRole("button", { name: "Zeitpunkt öffnen" }));
+    const opened = panel() as HTMLElement;
+    await waitFor(() => expect(opened).toHaveFocus());
+    fireEvent.keyDown(opened, { key: "Escape" });
+    expect(panel()).toBeNull();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Zeitpunkt öffnen" })).toHaveFocus(),
+    );
+  });
+
+  it("opens on the relationship tab when a relationship card is chosen", () => {
+    narrow();
+    renderTimeline(vi.fn(), two);
+    fireEvent.click(screen.getByRole("radio", { name: "Alle Beziehungen" }));
+    fireEvent.click(document.querySelector(".relationship-change-card") as HTMLElement);
+    expect(panel()).not.toBeNull();
+    expect(screen.getByRole("tab", { name: "Beziehung", selected: true })).toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Bezeichnung ab hier" })).toBeInTheDocument();
   });
 });
 
@@ -451,17 +506,19 @@ describe("TimelineWorkspace chapter story-time integrity", () => {
     const onOpenChapter = vi.fn();
     renderTimeline(onChange, anchoredTimeline, manuscript, onOpenChapter);
 
+    // The note names the chapters; the reason stands once, under the disabled delete button.
+    expect(screen.getByText("Verwendet von 2 Kapiteln („Zeitraum“, „Rückblende“).")).toBeVisible();
     expect(
-      screen.getByText(
+      screen.getAllByText(
         "Dieser Zeitpunkt wird von 2 Kapiteln verwendet („Zeitraum“, „Rückblende“) und kann deshalb nicht gelöscht werden.",
       ),
-    ).toBeVisible();
+    ).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Kapitel „Zeitraum“ öffnen" }));
     expect(onOpenChapter).toHaveBeenCalledWith("range");
 
-    fireEvent.click(screen.getByRole("button", { name: "Aktionen" }));
-    const deleteAction = screen.getByRole("menuitem", { name: "Löschen" });
+    const deleteAction = screen.getByRole("button", { name: "Zeitpunkt löschen" });
     expect(deleteAction).toBeDisabled();
+    expect(deleteAction).toHaveAccessibleDescription(/wird von 2 Kapiteln verwendet/);
     fireEvent.click(deleteAction);
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog", { name: "Zeitpunkt löschen" })).not.toBeInTheDocument();
@@ -472,11 +529,7 @@ describe("TimelineWorkspace chapter story-time integrity", () => {
       chapters: [{ ...manuscript.chapters[0], title: "" }],
     });
 
-    expect(
-      screen.getByText(
-        "Dieser Zeitpunkt wird von Kapitel „Ohne Titel“ verwendet und kann deshalb nicht gelöscht werden.",
-      ),
-    ).toBeVisible();
+    expect(screen.getByText("Verwendet von Kapitel „Ohne Titel“.")).toBeVisible();
   });
 
   it("rejects a move that would reverse a stored chapter range and explains the conflict", () => {
@@ -484,7 +537,7 @@ describe("TimelineWorkspace chapter story-time integrity", () => {
     const onOpenChapter = vi.fn();
     renderTimeline(onChange, anchoredTimeline, manuscript, onOpenChapter);
 
-    fireEvent.click(screen.getByRole("button", { name: "Aktionen" }));
+    fireEvent.click(screen.getByRole("button", { name: "Zeitpunktaktionen" }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Später" }));
 
     expect(onChange).not.toHaveBeenCalled();
@@ -532,9 +585,10 @@ describe("TimelineWorkspace derived selection and form", () => {
     expect(within(placement).getByRole("combobox", { name: "Bezugspunkt" })).toHaveValue("m1");
 
     fireEvent.click(screen.getByRole("button", { name: /^3Gleichzeitig/ }));
-    expect(within(placement).getByRole("combobox", { name: "Liegt" })).toHaveValue("after");
-    expect(within(placement).getByRole("spinbutton", { name: "Abstand in Tagen" })).toHaveValue(0);
-    expect(within(placement).getByRole("combobox", { name: "Bezugspunkt" })).toHaveValue("m1");
+    const next = screen.getByRole("group", { name: "Zeitliche Einordnung" });
+    expect(within(next).getByRole("combobox", { name: "Liegt" })).toHaveValue("after");
+    expect(within(next).getByRole("spinbutton", { name: "Abstand in Tagen" })).toHaveValue(0);
+    expect(within(next).getByRole("combobox", { name: "Bezugspunkt" })).toHaveValue("m1");
   });
 
   it("closes a relationship inspector when another moment is selected", () => {

@@ -1,3 +1,5 @@
+import { isRecord } from "../../../shared/isRecord";
+
 export type WireRecord = Record<string, unknown>;
 
 export class WireContractError extends Error {
@@ -8,10 +10,8 @@ export class WireContractError extends Error {
 }
 
 export function wireRecord(value: unknown, path: string): WireRecord {
-  if (value === null || typeof value !== "object" || Array.isArray(value)) {
-    throw new WireContractError(path);
-  }
-  return value as WireRecord;
+  if (!isRecord(value)) throw new WireContractError(path);
+  return value;
 }
 
 export function wireArray(value: unknown, path: string): unknown[] {
@@ -62,6 +62,19 @@ export function wireInteger(
   return number;
 }
 
+/** A day that exists, written YYYY-MM-DD. */
+export function wireCalendarDate(value: unknown, path: string): string {
+  const date = wireString(value, path, { min: 10, max: 10 });
+  const [, year, month, day] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date) ?? [];
+  const instant = new Date(0);
+  instant.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+  // A day the month does not have lands in another month.
+  if (Number(year) < 1 || instant.getUTCMonth() !== Number(month) - 1) {
+    throw new WireContractError(path);
+  }
+  return date;
+}
+
 export function wireBoolean(value: unknown, path: string): boolean {
   if (typeof value !== "boolean") throw new WireContractError(path);
   return value;
@@ -78,10 +91,32 @@ export function wireEnum<const T extends readonly string[]>(
   return value as T[number];
 }
 
+type WireCheck<T> = (value: unknown, path: string) => T;
+
+/** `wireString` with these limits, as a check to hand on. */
+export function stringOf(options: Parameters<typeof wireString>[2]): WireCheck<string> {
+  return (value, path) => wireString(value, path, options);
+}
+
+/** `wireNumber` with these limits, as a check to hand on. */
+export function numberOf(options: Parameters<typeof wireNumber>[2]): WireCheck<number> {
+  return (value, path) => wireNumber(value, path, options);
+}
+
+/** `wireInteger` with these limits, as a check to hand on. */
+export function integerOf(options: Parameters<typeof wireInteger>[2]): WireCheck<number> {
+  return (value, path) => wireInteger(value, path, options);
+}
+
+/** `wireEnum` with these values, as a check to hand on. */
+export function oneOf<const T extends readonly string[]>(values: T): WireCheck<T[number]> {
+  return (value, path) => wireEnum(value, values, path);
+}
+
 export function optional(
   record: WireRecord,
   key: string,
-  validate: (value: unknown, path: string) => unknown,
+  validate: WireCheck<unknown>,
   path: string,
 ): void {
   if (record[key] !== undefined) validate(record[key], `${path}.${key}`);

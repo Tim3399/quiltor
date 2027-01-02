@@ -1,7 +1,10 @@
 import importlib.util
+import os
 import re
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
@@ -21,8 +24,13 @@ NOT_PERSISTED = {
     # Set by the host or the build, not by the user.
     "QUILTOR_RUNTIME_HOST",
     "QUILTOR_BUILD_PROFILE",
+    # Set by docker-compose.yml: no start without sign-in there (T-686).
+    "QUILTOR_OIDC_REQUIRED",
     # Test-only switch.
     "QUILTOR_TEST_HOOKS",
+    # Evaluation-only switches of the gold-set runner (T-289); a hosted server refuses them.
+    "QUILTOR_EVAL",
+    "QUILTOR_EVAL_SAMPLING",
     # A way out for one start of the desktop window whose folder is damaged. The desktop app
     # never reads config.env, and saved there for good it would throw away what every window
     # keeps.
@@ -70,6 +78,26 @@ class CliConfigKeysTests(unittest.TestCase):
         from quiltor.hosts.cli.main import KNOWN_KEYS
 
         self.assertNotIn("QUILTOR_MASTER_TOKEN", KNOWN_KEYS)
+
+    def test_quiltor_run_warns_at_the_start_when_the_pdf_sandbox_is_off(self):
+        from quiltor.hosts.cli import main as cli
+        from quiltor.hosts.web import server
+
+        for value, expected in (("off", ["pdf.sandbox_disabled"]), ("", [])):
+            with self.subTest(value=value):
+                logged: list[str] = []
+                logger = SimpleNamespace(event=lambda _level, name, seen=logged: seen.append(name))
+                application = SimpleNamespace(observability=SimpleNamespace(logger=logger))
+                with (
+                    patch.dict(os.environ, {"QUILTOR_PDF_SANDBOX": value}),
+                    patch.object(cli, "_load_config"),
+                    patch.object(
+                        server, "build_web_application", lambda built=application, **_: built
+                    ),
+                    patch.object(server, "run"),
+                ):
+                    cli._start_server(0, True, False)
+                self.assertEqual(logged, expected)
 
 
 class SmokeInstallTokenPathTests(unittest.TestCase):

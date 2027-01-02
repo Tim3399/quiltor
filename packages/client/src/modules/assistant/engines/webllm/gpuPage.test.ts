@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { forgetGpuPage, gpuOccasion, gpuSeen, gpuSnapshot, watchGpu } from "./gpuPage";
+import { forgetGpuPage, gpuAnswer, gpuOccasion, gpuSeen, gpuSnapshot, watchGpu } from "./gpuPage";
 import { createGpuWatch } from "./gpuReturn";
-import { currentGpuState, type GpuState } from "./webgpu";
+import { ASK_LIMIT_MS, currentGpuState, GPU_RETURN_LIMIT_MS, type GpuState } from "./webgpu";
 
 vi.mock("./webgpu", async (original) => ({
   ...(await original<typeof import("./webgpu")>()),
@@ -112,6 +112,106 @@ describe("opening the assistant asks while the GPU is missing (T-448)", () => {
     await vi.waitFor(() => expect(gpuSnapshot()).toBe("ready"));
     gpuOccasion();
     expect(asked()).toBe(1);
+    stop();
+  });
+});
+
+describe("a question the browser does not answer (T-585)", () => {
+  it("ends as silent after the limit, and a late answer still counts", async () => {
+    vi.useFakeTimers();
+    let answer: (state: GpuState) => void = () => {};
+    vi.mocked(currentGpuState).mockImplementation(
+      () => new Promise((resolve) => (answer = resolve)),
+    );
+    const stop = watchGpu();
+    let told: GpuState | null = null;
+    void gpuAnswer().then((state) => (told = state));
+    await vi.advanceTimersByTimeAsync(ASK_LIMIT_MS - 1);
+    expect([gpuSnapshot(), told]).toEqual([null, null]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect([gpuSnapshot(), told]).toEqual(["silent", "silent"]);
+    answer("small");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gpuSnapshot()).toBe("small");
+    expect(asked()).toBe(1);
+    stop();
+  });
+
+  it("is not read as a page without a GPU by a ticket that waits (F-576-6)", async () => {
+    vi.useFakeTimers();
+    vi.mocked(currentGpuState).mockImplementation(() => new Promise(() => {}));
+    const stop = watchGpu();
+    let seen: boolean | null | undefined;
+    void gpuSeen().then((value) => (seen = value));
+    await vi.advanceTimersByTimeAsync(ASK_LIMIT_MS);
+    expect(seen).toBeNull();
+    // The ticket's own watch, with the page's real answer about an earlier adapter.
+    const ended = vi.fn();
+    void createGpuWatch().back(new AbortController().signal, Number.POSITIVE_INFINITY).then(ended);
+    await vi.advanceTimersByTimeAsync(2 * ASK_LIMIT_MS);
+    expect(ended).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+    expect(ended).toHaveBeenCalledExactlyOnceWith("silent");
+    stop();
+  });
+
+  it("asks again after a question that was lost, and keeps the GPU it found (T-676)", async () => {
+    vi.useFakeTimers();
+    const stop = watchGpu();
+    await vi.advanceTimersByTimeAsync(0);
+    let old: (state: GpuState) => void = () => {};
+    vi.mocked(currentGpuState).mockImplementationOnce(
+      () => new Promise((resolve) => (old = resolve)),
+    );
+    await vi.advanceTimersByTimeAsync(5_000);
+    gpuOccasion();
+    expect(asked()).toBe(2);
+    gpu = "ready";
+    await vi.advanceTimersByTimeAsync(ASK_LIMIT_MS - 1);
+    gpuOccasion();
+    // Still within its limit: no second question beside it.
+    expect(asked()).toBe(2);
+    await vi.advanceTimersByTimeAsync(1);
+    gpuOccasion();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked()).toBe(3);
+    expect(gpuSnapshot()).toBe("ready");
+    old("missing");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(gpuSnapshot()).toBe("ready");
+    stop();
+  });
+
+  it("keeps the limit of a newer question when the lost one answers (F-676s3-2)", async () => {
+    vi.useFakeTimers();
+    const stop = watchGpu();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const answers: ((state: GpuState) => void)[] = [];
+    vi.mocked(currentGpuState).mockImplementation(
+      () => new Promise((resolve) => answers.push(resolve)),
+    );
+    gpuOccasion();
+    await vi.advanceTimersByTimeAsync(ASK_LIMIT_MS);
+    gpuOccasion();
+    expect(answers).toHaveLength(2);
+    let seen: boolean | null | undefined;
+    void gpuSeen().then((value) => (seen = value));
+    answers[0]("missing");
+    await vi.advanceTimersByTimeAsync(ASK_LIMIT_MS - 1);
+    expect(seen).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seen).toBe(false);
+    stop();
+  });
+
+  it("leaves a GPU that was missing before missing", async () => {
+    vi.useFakeTimers();
+    const stop = watchGpu();
+    await vi.advanceTimersByTimeAsync(0);
+    vi.mocked(currentGpuState).mockImplementation(() => new Promise(() => {}));
+    await vi.advanceTimersByTimeAsync(15_000 + ASK_LIMIT_MS);
+    expect(asked()).toBe(2);
+    expect(gpuSnapshot()).toBe("missing");
     stop();
   });
 });

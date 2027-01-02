@@ -2,7 +2,14 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest";
 import { I18nProvider, translateUiMessage } from "../../../../i18n";
 import { createGpuWatch } from "./gpuReturn";
-import { createModelStore, type ModelState, type ModelStore } from "./modelStore";
+import {
+  createModelStore,
+  DOWNLOAD_SILENT,
+  LOAD_SILENT,
+  type ModelState,
+  type ModelStore,
+  REMOVE_SILENT,
+} from "./modelStore";
 import { createWebllmPanel } from "./WebllmPanel";
 import type { WebllmEngine } from "./webllmTypes";
 
@@ -36,6 +43,98 @@ describe("WebLLM panel (T-61 part 7)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Modell herunterladen" }));
     expect(store.download).toHaveBeenCalled();
     expect(screen.queryByRole("button", { name: "Modell entfernen" })).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [{ phase: "absent" }, 1],
+    [{ phase: "cached" }, 1],
+    [{ phase: "ready" }, 0],
+    [{ phase: "removing" }, 0],
+    [{ phase: "error", message: "no GPU" }, 1],
+    [{ phase: "error", message: "no GPU", onDevice: true }, 1],
+  ] as const)("asks the cache again on focus from %o (T-288)", (state, times) => {
+    const store = storeIn(state);
+    const view = renderPanel(store);
+    vi.mocked(store.refresh).mockClear();
+    fireEvent(window, new Event("focus"));
+    expect(store.refresh).toHaveBeenCalledTimes(times);
+    view.unmount();
+  });
+
+  it.each([
+    ["load that stopped answering (F-576s6-1)", LOAD_SILENT, "webllmLoadSilent"],
+    ["download that stands still (T-676)", DOWNLOAD_SILENT, "webllmDownloadSilent"],
+    ["removal that did not end (T-676)", REMOVE_SILENT, "webllmRemoveSilent"],
+  ] as const)("words a %s, and offers the download again", (_, message, words) => {
+    const store = storeIn({ phase: "error", message });
+    renderPanel(store);
+    expect(screen.getByText(translateUiMessage("de", words))).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(message))).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Modell herunterladen" }));
+    expect(store.download).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a load", undefined],
+    ["a removal", "removal"],
+  ] as const)(
+    "offers to load the model that is still there after %s failed (F-676s6-2)",
+    (_, failed) => {
+      const store = storeIn({ phase: "error", message: "busy", onDevice: true, failed });
+      renderPanel(store);
+      expect(screen.queryByRole("button", { name: "Modell herunterladen" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Modell entfernen" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Modell laden" }));
+      expect(store.download).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  it("shows a removal that runs, politely and without a second button (F-676s4-2)", () => {
+    renderPanel(storeIn({ phase: "removing" }));
+    expect(screen.getByRole("progressbar", { name: "Entferne das Modell …" })).toHaveAttribute(
+      "data-indeterminate",
+      "true",
+    );
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["a removal", "removal", "Das Modell ließ sich nicht entfernen: Failed to fetch"],
+    ["a load", undefined, "Das Modell ließ sich nicht laden: Failed to fetch"],
+    [
+      "a question",
+      "question",
+      "Ob das Modell auf diesem Gerät liegt, ließ sich nicht prüfen: Failed to fetch",
+    ],
+  ] as const)("says that %s failed (F-676s4-3, F-676s5-4)", (_, failed, words) => {
+    renderPanel(storeIn({ phase: "error", message: "Failed to fetch", failed }));
+    expect(screen.getByText(words)).toBeInTheDocument();
+  });
+
+  it("says that the page ended at work and loads only on a click (T-585)", () => {
+    const guard = {
+      check: vi.fn(async () => true),
+      interrupted: () => true,
+      subscribe: () => () => {},
+    };
+    const text = translateUiMessage("de", "webllmInterrupted");
+    const cached = storeIn({ phase: "cached" });
+    const absent = storeIn({ phase: "absent" });
+    for (const [store, name] of [
+      [cached, "Erneut versuchen"],
+      [absent, "Modell herunterladen"],
+    ] as const) {
+      const Panel = createWebllmPanel(store, guard);
+      render(<Panel />, { wrapper: I18nProvider });
+      expect(screen.getByText(text)).toBeInTheDocument();
+      expect(guard.check).toHaveBeenCalled();
+      expect(store.download).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", { name }));
+      expect(store.download).toHaveBeenCalledTimes(1);
+      cleanup();
+    }
   });
 
   it("shows the download's progress", () => {

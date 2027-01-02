@@ -16,16 +16,30 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from quiltor.application.backup_manifest import MAX_FILENAME_BYTES, portable_name
 from quiltor.domain.story_world.profile import normalize_profile
 from quiltor.domain.text_offsets import utf16_length, utf16_offsets_to_indices
 
 MIRROR_RE = re.compile(r"^\d{2,} - .*\.md$")  # writer uses f"{i:02d} - ...", unbounded above 99
 
 
+# What the number and the suffix of a mirror may take, up to the manifest's 20 000 files.
+_AROUND_NAME_BYTES = len("20000 - .md")
+# Far more than the 70 characters a name keeps. A title of any length can reach `safe_name`.
+_TITLE_CHARACTERS_READ = 1000
+
+
 def safe_name(title: str) -> str:
+    """A title as part of a mirror's name, one a version of the world accepts (T-296)."""
+    name = portable_name((title or "")[:_TITLE_CHARACTERS_READ]).strip()
+    name = re.sub(r"\s+", " ", name) or "Ohne Titel"
+    return portable_name(name[:70], MAX_FILENAME_BYTES - _AROUND_NAME_BYTES)
+
+
+def earlier_name(title: str) -> str:
+    """`safe_name` as released up to v3.26.3, to find the mirrors written under it (T-296)."""
     name = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "", title or "").strip()
-    name = re.sub(r"\s+", " ", name)
-    return (name or "Ohne Titel")[:70]
+    return (re.sub(r"\s+", " ", name) or "Ohne Titel")[:70]
 
 
 def markdown_body(body: str, marks) -> str:
@@ -157,7 +171,7 @@ def note_markdown(note: str, marks, heading_offset: int = 0) -> str:
     return "\n".join(output)
 
 
-def manuscript_files(chapters) -> dict[str, str]:
+def manuscript_files(chapters, name_of: Callable[[str], str] | None = None) -> dict[str, str]:
     """The mirror files of chapters given in tree order (`chapters_in_tree_order`)."""
     files: dict[str, str] = {}
     for i, ch in enumerate(chapters, start=1):
@@ -167,11 +181,11 @@ def manuscript_files(chapters) -> dict[str, str]:
         text = f"# {title}\n\n{body.rstrip()}\n"
         if note:
             text += "\n---\n\n<!-- Notiz\n" + note.rstrip() + "\n-->\n"
-        files[f"{i:02d} - {safe_name(title)}.md"] = text
+        files[f"{i:02d} - {(name_of or safe_name)(title)}.md"] = text
     return files
 
 
-def profile_files(state) -> dict[str, str]:
+def profile_files(state, name_of: Callable[[str], str] | None = None) -> dict[str, str]:
     """The mirror files of the character profiles of a story-world state."""
     nodes = state.get("nodes", [])
     edges = state.get("edges", [])
@@ -214,7 +228,7 @@ def profile_files(state) -> dict[str, str]:
         if relationships:
             lines += ["## Verbindungen im Diagramm", "", *relationships, ""]
 
-        files[f"{i:02d} - {safe_name(name)}.md"] = "\n".join(lines).rstrip() + "\n"
+        files[f"{i:02d} - {(name_of or safe_name)(name)}.md"] = "\n".join(lines).rstrip() + "\n"
     return files
 
 
@@ -233,15 +247,14 @@ def mirror_profiles(state, profile_dir: Path, *, remember: bool = True) -> None:
 # The mirrors are an output: Quiltor never reads them back. What a person changed in one is
 # theirs, though, and is never overwritten or deleted. A file belongs to Quiltor when its name
 # and its checksum are in the world's ledger (`data/mirror-state/<world>.json`); everything
-# else is set aside as "Von Hand …" before its name is written, or left where it is.
+# else is set aside as "Von Hand …" before its name is written, or left where it is. One file of
+# somebody's own is renamed even so: one that looks like a mirror, or starts with "Von Hand", under
+# a name a version refuses.
 
 LEDGER_DIRECTORY = "mirror-state"
 TEMP_PREFIX = ".quiltor-mirror-"
 TEMP_SUFFIX = ".tmp"
 HAND_PREFIX = "Von Hand"
-# `MAX_FILENAME_BYTES` of the backup manifest: a longer name would keep every version of the
-# world from being made, because a version takes along every `*.md` of the mirror folders.
-_MAX_NAME_BYTES = 240
 
 
 class MirrorIncomplete(OSError):
@@ -326,6 +339,19 @@ def mirrors_adopted(directory: Path) -> bool:
     return _remembered(directory) is not None
 
 
+def is_remembered(directory: Path, name: str) -> bool:
+    """Whether the file counts as one Quiltor wrote.
+
+    The ledger says so. A folder without one (a world not saved since v3.26.2) is judged by
+    the name, so a mirror is not taken for the author's file. A mirror the first run could not
+    read stays out of the ledger and counts as the author's: nothing tells the two apart.
+    """
+    ledger = _remembered(directory)
+    if ledger is None:
+        return bool(MIRROR_RE.match(name))
+    return same_name(name) in {same_name(known) for known in ledger}
+
+
 def adopt(directory: Path, files: Mapping[str, str]) -> None:
     """The first run: remember the files that are exactly what Quiltor wrote before.
 
@@ -339,7 +365,8 @@ def adopt(directory: Path, files: Mapping[str, str]) -> None:
     unreadable = 0
     for name, text in files.items():
         path = directory / name
-        if not path.is_file():
+        # An earlier name can be too long for the file system: no file then, and no error.
+        if not os.path.isfile(path):
             continue
         written = text_checksum(text)
         try:
@@ -424,24 +451,43 @@ def write_mirror(directory: Path, files: Mapping[str, str], *, remember: bool = 
     written_now = {directory / name for name in files}
     for name, path in present.items():
         key = same_name(name)
-        if name in files or key not in known:
+        # A mirror name an earlier release gave and no version accepts: one such file and no
+        # version of the world can be made (T-296). Changed by a person, it is set aside.
+        refused = not cautious and _refused_mirror(name)
+        if name in files or not (key in known or refused):
             continue  # somebody's own file, or a name just written
         try:
             if any(path.samefile(other) for other in written_now if other.exists()):
                 continue  # a file system that ignores case: this is the file just written
-            if checksum(path.read_bytes()) in known[key]:
+            if key in known and checksum(path.read_bytes()) in known[key]:
                 path.unlink()
+            elif refused and name.startswith(HAND_PREFIX):
+                _make_portable(path)  # set aside before: no second stamp
+            elif refused:
+                set_aside(path)
         except FileNotFoundError:
             pass
         except PermissionError:
             skipped.append(name)
-            after[name] = sorted(known[key])
+            if key in known:
+                after[name] = sorted(known[key])
     if remember or not cautious:
         # A cautious run after a failed adoption writes no ledger: the next save tries the
         # adoption again instead of taking this run's partial picture as the whole one.
         _write_ledger(directory, after)
     if skipped:
         raise MirrorIncomplete(f"Mirror files in use by another program: {len(skipped)}")
+
+
+def _refused_mirror(name: str) -> bool:
+    """A file under a name of Quiltor's own shape that a version would refuse."""
+    ours = MIRROR_RE.match(name) or name.startswith(HAND_PREFIX)
+    return bool(ours) and portable_name(name, MAX_FILENAME_BYTES) != name
+
+
+def has_refused_mirror(directory: Path) -> bool:
+    """Whether a file there keeps every version of the world from being made."""
+    return any(_refused_mirror(path.name) for path in directory.glob("*.md"))
 
 
 def _current_file(target: Path, present: Mapping[str, Path]) -> Path | None:
@@ -477,11 +523,33 @@ def _publish(target: Path, text: str, seen: str | None) -> None:
 
 def set_aside(path: Path, now: Callable[[], datetime] = datetime.now) -> Path:
     """Give a person's file a name no Quiltor ever writes or deletes: "Von Hand …"."""
+    stamp = now().strftime("%Y-%m-%d %H%M%S")
+    return _move_to_free_name(path, lambda attempt: hand_name(stamp, path.name, attempt))
+
+
+def _make_portable(path: Path) -> None:
+    """Give a set-aside file whose name a version refuses the accepted form of that name."""
+
+    def name_for(attempt: int) -> str:
+        suffix = (f" ({attempt})" if attempt > 1 else "") + ".md"
+        room = MAX_FILENAME_BYTES - len(suffix.encode("utf-8"))
+        return portable_name(path.name.removesuffix(".md"), room).rstrip(" .") + suffix
+
+    accepted = path.with_name(name_for(1))
+    if accepted.exists() and accepted.samefile(path):
+        # A file system that takes both Unicode forms for one name: there is nothing to move
+        # aside, and where it stores the decomposed form the name stays as it is.
+        os.rename(path, accepted)
+        return
+    _move_to_free_name(path, name_for)
+
+
+def _move_to_free_name(path: Path, name_for: Callable[[int], str]) -> Path:
+    """Move `path` to the first of `name_for(1)`, `name_for(2)`, … that no file holds."""
     from quiltor.infrastructure.persistence.world_request import publish_exclusively
 
-    stamp = now().strftime("%Y-%m-%d %H%M%S")
     for attempt in range(1, 1000):
-        candidate = path.with_name(hand_name(stamp, path.name, attempt))
+        candidate = path.with_name(name_for(attempt))
         if publish_exclusively(path, candidate):
             # One of two names goes only where both are known to be the same file. Without hard
             # links the publishing was a rename, and the candidate is the only copy of the
@@ -509,8 +577,6 @@ def hand_name(stamp: str, name: str, attempt: int = 1) -> str:
     """
     suffix = (f" ({attempt})" if attempt > 1 else "") + ".md"
     stem = f"{HAND_PREFIX} {stamp} - {name.removesuffix('.md')}"
-    stem = unicodedata.normalize("NFC", stem)
-    room = _MAX_NAME_BYTES - len(suffix.encode("utf-8"))
-    while len(stem.encode("utf-8")) > room:
-        stem = stem[:-1]
+    # A version takes along every `*.md` of the mirror folders, this one too.
+    stem = portable_name(stem, MAX_FILENAME_BYTES - len(suffix.encode("utf-8")))
     return stem.rstrip(" .") + suffix

@@ -78,6 +78,8 @@ export const shared = {
   holdToConfirm: "{label}\u00a0· press and hold",
   keepHolding: "Keep holding …",
   undoHint: "Can be undone with {shortcut}.",
+  keyControl: "Ctrl",
+  keyShift: "Shift",
   unsaved: "Unsaved",
   saving: "Saving …",
   saved: "Saved",
@@ -97,6 +99,11 @@ export const shared = {
   saveSlowNotKept: "Quiltor is responding slowly. Keep this window open until your text is saved.",
   saveUnreachableNotKept:
     "No connection to Quiltor. Keep this window open, or your latest changes may be lost.",
+  saveInvalid: "Quiltor can't save this state because it contains an invalid value.",
+  saveInvalidKept:
+    "Quiltor can't save this state because it contains an invalid value. Your latest changes are kept as a draft in this browser. Undo the change after which saving stopped working, or use “Rescue draft” to save your text.",
+  saveInvalidNotKept:
+    "Quiltor can't save this state because it contains an invalid value. Keep this window open. Undo the change after which saving stopped working, or use “Rescue draft” to save your text.",
   exitWorldSaveFailed:
     "The world stays open because saving didn't work. Try again or rescue your draft.",
   exitWorldUnsaved:
@@ -115,7 +122,7 @@ export const shared = {
     "There is a draft from {time} on this device that may not have been saved. Affected: {items}.",
   draftOfferExpired: "This draft has expired. Closing it deletes it.",
   draftOfferUnreadable:
-    "This draft comes from another version of Quiltor and can't be restored. You can download the text.",
+    "This draft can't be restored because it contains something this version of Quiltor can't save. You can download it.",
   draftNoSpace:
     "Your latest changes no longer fit in this browser as a draft. Keep this window open, or they may be lost.",
   draftNoSpaceOthers: "Older drafts are taking up space.",
@@ -287,11 +294,12 @@ export const shared = {
   searchTerm: "Search term",
   // Counters carry the whole phrase so components never concatenate number and word themselves
   // -- otherwise English lower-casing is not controllable from the catalog.
-  nWordsTotal: "{n} words in total",
-  nChapters: "{n} chapters",
-  nStandardPages: "{n} standard pages",
-  nElements: "{n} elements",
-  nRelationships: "{n} relationships",
-  nMoments: "{n} moments",
-  nChanges: "{n} changes",
+  nWords: "{n} {n|word|words}",
+  nWordsTotal: "{n} {n|word|words} in total",
+  nChapters: "{n} {n|chapter|chapters}",
+  nStandardPages: "{n} {n|standard page|standard pages}",
+  nElements: "{n} {n|element|elements}",
+  nRelationships: "{n} {n|relationship|relationships}",
+  nMoments: "{n} {n|moment|moments}",
+  nChanges: "{n} {n|change|changes}",
 } as const;

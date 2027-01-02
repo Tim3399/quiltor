@@ -60,15 +60,67 @@ class StateAndPkceTests(HostedHarness):
         self.provider.add_account("mallory")
         location, state, _cookie = self.begin_login()
         code = self.provider.authorize(location, "mallory")
-        for cookie in (None, "", "another-state"):
+        # Without a cookie the login starts again (T-713), for the browser that asks.
+        restart = "/login?restart=1"
+        for cookie, target in (
+            (None, restart),
+            ("", restart),
+            ("another-state", "/?authError=state"),
+        ):
             with self.subTest(cookie=cookie):
                 status, headers, _, set_cookies = self._callback(code, state, cookie)
                 self.assertEqual(status, 302)
-                self.assertEqual(headers["location"], "/?authError=state")
+                self.assertEqual(headers["location"], target)
                 self.assertFalse([c for c in set_cookies if c.startswith(SESSION_COOKIE + "=")])
         # The refusal did not burn the pending login: the right browser can still finish.
         status, headers, _, _ = self._callback(code, state, state)
         self.assertEqual(headers["location"], "/")
+
+    def test_a_login_under_way_across_an_update_starts_again(self) -> None:
+        """T-713: the browser holds the old plain-named state cookie, or none, and the
+        restarted server no longer knows the pending login."""
+        self.provider.add_account("alice")
+        for label, held in (("the old name", "quiltor_login_state"), ("no cookie", None)):
+            with self.subTest(label):
+                location, state, cookie = self.begin_login()
+                code = self.provider.authorize(location, "alice")
+                self.gateway.clear()
+                status, headers, _, set_cookies = self.request(
+                    "GET",
+                    f"/auth/callback?code={code}&state={state}",
+                    cookies={held: cookie} if held else None,
+                )
+                self.assertEqual(status, 302)
+                self.assertEqual(headers["location"], "/login?restart=1")
+                self.assertFalse([c for c in set_cookies if c.startswith(SESSION_COOKIE + "=")])
+                # The new login goes through.
+                location, state, cookie = self.begin_login("?restart=1")
+                code = self.provider.authorize(location, "alice")
+                _, headers, _, set_cookies = self._callback(code, state, cookie)
+                self.assertEqual(headers["location"], "/")
+                self.assertTrue([c for c in set_cookies if c.startswith(SESSION_COOKIE + "=")])
+
+    def test_a_restarted_login_without_a_cookie_does_not_start_a_third_one(self) -> None:
+        """A browser that keeps no cookie must not loop between the provider and /login."""
+        self.provider.add_account("alice")
+        location, state, _cookie = self.begin_login("?restart=1")
+        code = self.provider.authorize(location, "alice")
+        _, headers, _, set_cookies = self._callback(code, state, None)
+        self.assertEqual(headers["location"], "/?authError=state")
+        self.assertFalse([c for c in set_cookies if c.startswith(SESSION_COOKIE + "=")])
+
+    def test_a_plain_named_state_cookie_is_not_accepted(self) -> None:
+        """T-713: a neighbouring subdomain can set the plain name, so it counts for nothing."""
+        self.provider.add_account("mallory")
+        location, state, cookie = self.begin_login()
+        code = self.provider.authorize(location, "mallory")
+        _, headers, _, set_cookies = self.request(
+            "GET",
+            f"/auth/callback?code={code}&state={state}",
+            cookies={"quiltor_login_state": cookie},
+        )
+        self.assertNotEqual(headers["location"], "/")
+        self.assertFalse([c for c in set_cookies if c.startswith(SESSION_COOKIE + "=")])
 
     def test_state_expires_after_ten_minutes(self) -> None:
         self.provider.add_account("alice")
@@ -157,6 +209,22 @@ class StateAndPkceTests(HostedHarness):
         self.assertEqual(
             self.gateway._pending[state]["redirect_uri"], f"{PUBLIC_URL}/auth/callback"
         )
+
+    def test_a_state_cookie_inside_another_cookies_value_is_not_read(self) -> None:
+        """T-713: a neighbouring subdomain may set a cookie `a` whose value looks like a
+        second one; the browser sends it as one cookie."""
+        self.provider.add_account("mallory")
+        location, state, cookie = self.begin_login()
+        code = self.provider.authorize(location, "mallory")
+        for label, prefix in (("a space", "a=b "), ("no-break space", "\xa0")):
+            with self.subTest(label):
+                _, headers, _, set_cookies = self.request(
+                    "GET",
+                    f"/auth/callback?code={code}&state={state}",
+                    headers={"Cookie": f"{prefix}{STATE_COOKIE}={cookie}"},
+                )
+                self.assertNotEqual(headers["location"], "/")
+                self.assertFalse([c for c in set_cookies if c.startswith(SESSION_COOKIE + "=")])
 
 
 class IdTokenVerificationTests(HostedHarness):
@@ -413,12 +481,36 @@ class CookieAndLogoutTests(HostedHarness):
         status, _, _, _ = self.json_request("GET", "/api/whoami", cookies={SESSION_COOKIE: session})
         self.assertEqual(status, 200)
 
-    @unittest.expectedFailure
-    def test_cookie_names_carry_the_host_prefix(self) -> None:
-        """S268-1: without `__Host-` a sibling subdomain can toss `quiltor_login_state`
-        (Domain=quiltor.app) and so pin a victim's callback to the attacker's login."""
+    def test_the_session_cookie_carries_the_host_prefix(self) -> None:
+        """T-713: no neighbouring subdomain can set a session."""
         header = self._session_cookie_header()
         self.assertTrue(header.startswith("__Host-"), header.split("=", 1)[0])
+
+    def test_the_login_state_cookie_carries_the_host_prefix(self) -> None:
+        """S268-1: without `__Host-` a sibling subdomain can toss `quiltor_login_state`
+        (Domain=quiltor.app) and so pin a victim's callback to the attacker's login."""
+        _, _, _, cookies = self.request("GET", "/login")
+        names = [cookie.split("=", 1)[0] for cookie in cookies]
+        self.assertTrue(any("quiltor_login_state" in name for name in names), names)
+        self.assertIn("__Host-quiltor_login_state", names)
+
+    def _whoami(self, cookie_header: str) -> int:
+        return self.request("GET", "/api/whoami", headers={"Cookie": cookie_header})[0]
+
+    def test_a_session_cookie_inside_another_cookies_value_is_not_read(self) -> None:
+        """T-713: as the login-state cookie above, for a planted session."""
+        session = self.login("mallory")
+        for label, prefix in (("a space", "a=b "), ("no-break space", "\xa0")):
+            with self.subTest(label):
+                self.assertEqual(self._whoami(f"{prefix}{SESSION_COOKIE}={session}"), 401)
+
+    def test_a_strange_part_beside_our_cookie_does_not_hide_it(self) -> None:
+        session = self.login("alice")
+        ours = f"{SESSION_COOKIE}={session}"
+        for strange in ("", "junk", "=v", 'x="open', "a b=c", "k\xe9=\xfc", "{}=[]"):
+            for header in (f"{strange}; {ours}", f"{ours}; {strange}"):
+                with self.subTest(header.replace(session, "<id>")):
+                    self.assertEqual(self._whoami(header), 200)
 
 
 class LoginCapacityTests(HostedHarness):

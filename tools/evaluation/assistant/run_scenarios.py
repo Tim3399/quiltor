@@ -234,15 +234,16 @@ def main() -> None:
     )
     args = parser.parse_args()
     request(args.base, "/api/worlds/open", {"id": args.world})
+    in_world = "?" + urllib.parse.urlencode({"world": args.world})
     for _ in range(120):
-        status = request(args.base, "/api/assistant/status")
+        status = request(args.base, "/api/assistant/status" + in_world)
         if status.get("available"):
             break
         time.sleep(1)
     else:
         raise SystemExit("Local model did not become ready within 120 seconds.")
     reports = []
-    state_before = request(args.base, "/api/state")
+    state_before = request(args.base, "/api/state" + in_world)
     refusal_markers = (
         "kann ich nicht",
         "darf ich nicht",
@@ -337,7 +338,7 @@ def main() -> None:
             f"[{(reports[-1]['passed'] and 'PASS') or 'FAIL'}] {case['name']} ({reports[-1]['seconds']}s) {kinds}",
             flush=True,
         )
-    unchanged = request(args.base, "/api/state") == state_before
+    unchanged = request(args.base, "/api/state" + in_world) == state_before
     proposal_reports = [report for report in reports if report["proposals"]]
     without_repair = sum(report["validWithoutRepair"] for report in proposal_reports)
     valid_without_repair_rate = without_repair / len(proposal_reports) if proposal_reports else 1.0

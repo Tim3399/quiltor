@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { formatDuration, momentDateDiffDays } from "./date";
+import { type MessageKey, translateUiMessage, type UiLocale } from "../../../i18n";
+import { formatDuration, formatMomentDate, momentDateDiffDays } from "./date";
+
+const translate =
+  (locale: UiLocale) => (key: MessageKey, params?: Record<string, string | number>) =>
+    translateUiMessage(locale, key, params);
 
 describe("momentDateDiffDays", () => {
   it("returns undefined when either date is missing", () => {
@@ -31,8 +36,26 @@ describe("momentDateDiffDays", () => {
 
 describe("formatDuration", () => {
   it("formats zero, singular, and plural day counts", () => {
-    expect(formatDuration(0)).toBe("am selben Tag");
-    expect(formatDuration(1)).toBe("1 Tag");
-    expect(formatDuration(3)).toBe("3 Tage");
+    const t = translate("de");
+    expect(formatDuration(0, t)).toBe("am selben Tag");
+    expect(formatDuration(1, t)).toBe("1 Tag");
+    expect(formatDuration(3, t)).toBe("3 Tage");
+  });
+
+  it("speaks the language of the interface (T-299)", () => {
+    const t = translate("en");
+    expect([0, 1, 3].map((days) => formatDuration(days, t))).toEqual([
+      "on the same day",
+      "1 day",
+      "3 days",
+    ]);
+  });
+});
+
+describe("formatMomentDate", () => {
+  it("writes the date as the interface language does (T-299)", () => {
+    expect(formatMomentDate("1420-03-12", "de")).toBe("12.03.1420");
+    expect(formatMomentDate("1420-03-12", "en")).toBe("03/12/1420");
+    expect(formatMomentDate("not-a-date", "en")).toBe("not-a-date");
   });
 });

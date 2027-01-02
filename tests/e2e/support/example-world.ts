@@ -30,6 +30,8 @@ export interface ExampleWorldOptions {
   lang?: WorldLanguage;
   /** The parts to build; `base` is always among them. `edge` adds the x- check cases. */
   include?: readonly WorldPart[];
+  /** The world's name, for a spec that looks it up among other worlds. */
+  title?: string;
 }
 
 export interface SeededExampleWorld extends TestWorld {
@@ -46,6 +48,11 @@ const DOCUMENTS = [
   { endpoint: "storyboards", contract: "quiltor.storyboards", key: "storyboards" },
 ] as const;
 
+/** A text of the test world by key, for a spec that needs it before a world exists. */
+export function exampleWorldText(lang: WorldLanguage, key: string): string {
+  return textOf(lang)(key);
+}
+
 function textOf(lang: WorldLanguage) {
   return (key: string) => {
     const text = DICTIONARIES[lang][key];
@@ -61,10 +68,16 @@ function textOf(lang: WorldLanguage) {
  */
 export async function seedExampleWorld(
   page: Page,
-  { lang = "de", include = ["base"], open = true }: ExampleWorldOptions & { open?: boolean } = {},
+  {
+    lang = "de",
+    include = ["base"],
+    title = exampleWorldTitle(lang),
+    open = true,
+  }: ExampleWorldOptions & { open?: boolean } = {},
 ): Promise<SeededExampleWorld> {
   const payloads = buildExampleWorld(lang, { include });
-  const world = await createTestWorld(page, exampleWorldTitle(lang));
+  // world: this helper is how a spec gets the shared world.
+  const world = await createTestWorld(page, title);
 
   const map = await page.request.post(`/api/place-maps?world=${world.id}`, {
     data: { data: readFileSync(HARBOUR_MAP_FILE).toString("base64") },
@@ -157,6 +170,26 @@ export function exampleWorldDocuments({
     storyboards: decodeStoryboardsV1(envelope("quiltor.storyboards", payloads.storyboards))
       .document,
   };
+}
+
+/**
+ * The small book of the export specs (T-223) as the client's model, with its title page. It stands
+ * beside the test world's manuscript, so a spec seeds it into a world of its own.
+ */
+export function exampleExportBook(lang: WorldLanguage = "de"): {
+  title: string;
+  author: string;
+  manuscript: Manuscript;
+} {
+  const { exportBook } = buildExampleWorld(lang, { include: ["base", "edge"] });
+  if (!exportBook) throw new Error("the check part describes no export book");
+  const envelope = {
+    contract: "quiltor.manuscript",
+    version: 1,
+    revision: 1,
+    payload: exportBook.manuscript,
+  };
+  return { ...exportBook, manuscript: decodeManuscriptV1(envelope).document };
 }
 
 /**

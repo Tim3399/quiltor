@@ -1,23 +1,39 @@
 import { BookOpenCheck, Plus, Sparkles, X } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { Button, ConfirmDialog, IconButton, ListboxSelect, Sheet, SidePanel } from "../../design";
+import {
+  Button,
+  ConfirmDialog,
+  IconButton,
+  ListboxSelect,
+  Sheet,
+  SidePanel,
+  useCompactLayout,
+} from "../../design";
 import { useI18n } from "../../i18n";
-import type { Workspace } from "../../shared";
-import { useUserCapabilities } from "../../shared/capabilities";
+import type { WorkspaceTarget } from "../../shared";
+import { useInstanceCapabilities, useUserCapabilities } from "../../shared/capabilities";
 import { type Chapter, isChapterInBook } from "../manuscript";
 import type { FigureState } from "../story-world";
 import { AssistantComposer } from "./AssistantComposer";
 import { AssistantConversation } from "./AssistantConversation";
 import { AssistantProposalEditor } from "./AssistantProposalEditor";
 import { AssistantStatusPanel } from "./AssistantStatusPanel";
+import { Lockable, LockProvider } from "./assistantLock";
+import { assistantState, STATE_LOCKS } from "./assistantState";
 import { useEngineChoice } from "./engines/useEngineChoice";
 import { useEngineLabels, useEngineLabelsKnown } from "./engines/useEngineLabels";
+import {
+  useEngineDownloading,
+  useEngineRemoving,
+  useEngineUnready,
+} from "./engines/useEngineWaiting";
 import { gpuOccasion } from "./engines/webllm/gpuPage";
 import type { AssistantProposal } from "./model";
-import type { AssistantProposalApplyResult } from "./proposals";
+import type { AssistantProposalApplyResult, ProposalChange } from "./proposals";
 import { useAssistantAvailability } from "./useAssistantAvailability";
 import { useAssistantConversation } from "./useAssistantConversation";
 import { useAssistantUsage } from "./useAssistantUsage";
+import { useServerAiConsent } from "./useServerAiConsent";
 import "./AssistantDrawer.css";
 
 export function AssistantDrawer({
@@ -34,15 +50,18 @@ export function AssistantDrawer({
   onClose,
 }: {
   worldId: string;
-  /** The signed-in account on a shared server; binds the assistant history to it (S269-6). */
-  accountSub?: string;
+  /** Whose the history is; undefined without accounts, null while not known (S269-6). */
+  accountSub?: string | null;
   figures: FigureState;
   chapters: Chapter[];
   chapterStatuses?: ReadonlyMap<string, "set_aside" | "deleted">;
   currentChapterId: string;
   open: boolean;
-  onApply: (proposals: AssistantProposal[]) => AssistantProposalApplyResult;
-  onNavigate: (target: { workspace: Workspace; id: string }) => void;
+  onApply: (
+    proposals: AssistantProposal[],
+    shown: ProposalChange[][],
+  ) => AssistantProposalApplyResult;
+  onNavigate: (target: WorkspaceTarget) => void;
   onBeforeSend: () => Promise<void>;
   onClose: () => void;
 }) {
@@ -60,9 +79,7 @@ export function AssistantDrawer({
     index: number;
     draft: AssistantProposal;
   } | null>(null);
-  const [compact, setCompact] = useState(
-    () => typeof matchMedia === "function" && matchMedia("(max-width: 719px)").matches,
-  );
+  const compact = useCompactLayout();
   const endRef = useRef<HTMLDivElement>(null);
   const chapterPickerRef = useRef<HTMLButtonElement>(null);
   const { status, installState, checkStatus, startInstall } = useAssistantAvailability(open);
@@ -70,18 +87,15 @@ export function AssistantDrawer({
   const engineChoice = useEngineChoice(status?.premium !== false);
   const engineLabels = useEngineLabels();
   const engineLabelsKnown = useEngineLabelsKnown();
-  // The server's assistant locks the composer only while a job would run there: without a
-  // runtime, or without the premium role, which the server enforces with a 403 (D-40). The
-  // effective engine falls back to the server when nothing is offered, so that case locks too.
-  // A browser engine works without either (T-61 part 6, D-T-61-8a-F2). A browser engine she
-  // chose that this browser cannot run locks it too, instead of sending to the server (F4).
   const serverAi = useUserCapabilities().serverAi ?? status?.premium !== false;
-  const serverOffline =
-    (engineChoice.engine === "server" && (status?.available === false || !serverAi)) ||
-    engineChoice.blocked;
+  const unready = useEngineUnready(engineChoice.slot);
+  const downloading = useEngineDownloading(engineChoice.slot);
+  const removing = useEngineRemoving(engineChoice.slot);
+  const instance = useInstanceCapabilities();
   const {
     entries,
     sending,
+    jobWait,
     batchProgress,
     send,
     cancel,
@@ -94,11 +108,66 @@ export function AssistantDrawer({
   } = useAssistantConversation({
     worldId,
     accountSub,
+    figures,
     forcedChapterIds,
     onApply,
     onBeforeSend,
     t,
   });
+
+  // Only a hosted server asks for an agreement, and only an account that may use its AI (T-713).
+  const consent = useServerAiConsent(
+    open && serverAi && instance?.assistantInstall === false,
+    sending,
+  );
+  // The one reading of what the assistant can do; the veil, the locks, the texts and the focus
+  // follow it (D-824).
+  const state = assistantState({
+    engine: engineChoice.engine,
+    available: engineChoice.available,
+    unsendable: engineChoice.unsendable,
+    browserUnsupported: engineChoice.browserUnsupported,
+    probing: engineChoice.probing,
+    status,
+    serverAi,
+    consentMissing: consent.missing,
+    modelUnready: unready,
+    downloading,
+    removing,
+    installing: Boolean(installState?.running),
+    operatorInstalls: instance ? instance.assistantInstall === false : null,
+  });
+  const sendLocked = STATE_LOCKS[state].send;
+  // Without anything that could answer yet, the area below the status is veiled and takes no
+  // input; the status above says what to do next (T-288). A running job keeps everything.
+  const locked = !sending && STATE_LOCKS[state].veil;
+  // A removal the author started is told by the engine's panel alone (F-676s5-3).
+  const noted = locked && state !== "removing";
+  // Nothing moves the focus when the lock sets in or goes: the note above is announced (D-830).
+  const nextStepRef = useRef<HTMLDivElement>(null);
+  const nextStep = t(state === "working" ? "assistantPreparing" : "assistantNextStep");
+
+  // Read before the commit: after it a disabled control may have lost the focus already.
+  // The button that began a removal goes with it, so what it knew holds until the note is there.
+  // The same where the removal failed and the drawer opens again (F-676s6-1).
+  const [lock, setLock] = useState({ locked: false, noted: false, back: false, hadFocus: false });
+  if (lock.locked !== locked || lock.noted !== noted) {
+    const at = document.activeElement;
+    const back = lock.locked && !lock.noted;
+    const held = back || (lock.locked && noted);
+    setLock({ locked, noted, back, hadFocus: held ? lock.hadFocus : !!at && at !== document.body });
+  }
+
+  // A control the lock disables, or a list it closes, leaves the focus nowhere; the note takes
+  // it then, and only then. In a timeout: the browser drops the focus after the frame.
+  useEffect(() => {
+    if (!(lock.noted || lock.back) || !lock.hadFocus) return;
+    const timer = window.setTimeout(() => {
+      const at = document.activeElement;
+      if (!at || at === document.body || at.matches(":disabled")) nextStepRef.current?.focus();
+    });
+    return () => window.clearTimeout(timer);
+  }, [lock]);
 
   // The server engine's usage; unmetered for a single local owner, who sees nothing (T-584).
   const usage = useAssistantUsage(open, sending);
@@ -107,15 +176,6 @@ export function AssistantDrawer({
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [entries]);
-
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const media = matchMedia("(max-width: 719px)");
-    const update = () => setCompact(media.matches);
-    update();
-    media.addEventListener("change", update);
-    return () => media.removeEventListener("change", update);
-  }, []);
 
   // Opening it is worth asking whether a missing GPU is back (T-448).
   useEffect(() => {
@@ -133,6 +193,9 @@ export function AssistantDrawer({
     }
   }
 
+  // Its owner closes it: the list stands outside the veiled area and would still take a choice.
+  if (locked && chapterPickerOpen) setChapterPickerOpen(false);
+
   const openChapterPicker = () => {
     setChapterPickerOpen(true);
     chapterPickerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -144,7 +207,8 @@ export function AssistantDrawer({
 
   const sendDraft = () => {
     const question = draft.trim();
-    if (!question) return;
+    // What cannot be sent now stays in the field.
+    if (!question || sending || sendLocked) return;
     setDraft("");
     void send(undefined, undefined, question);
   };
@@ -167,8 +231,14 @@ export function AssistantDrawer({
     );
   };
 
+  // The sheet covers the text on a compact screen: it goes before the editor takes the focus.
+  const navigate = (target: WorkspaceTarget) => {
+    if (compact && target.passage !== undefined) onClose();
+    onNavigate(target);
+  };
+
   const content = (
-    <>
+    <LockProvider value={locked}>
       {/* biome-ignore lint/a11y/noInteractiveElementToNoninteractiveRole: a header is not interactive; in the compact sheet it would be a page banner (T-452). */}
       <header role="presentation">
         <div>
@@ -178,7 +248,9 @@ export function AssistantDrawer({
             <small>
               {/* No engine to name when none can run: hosted, no premium role, no WebGPU. */}
               {/* No engine either while the capabilities load: its name depends on them. */}
-              {engineChoice.available.length === 0
+              {/* Nor while the one on offer, an own key, is not chosen. */}
+              {engineChoice.available.length === 0 ||
+              (!engineChoice.blocked && !engineChoice.available.includes(engineChoice.engine))
                 ? t("assistantEngineNone")
                 : !engineLabelsKnown
                   ? t("assistantSuggestionsOnly")
@@ -199,45 +271,66 @@ export function AssistantDrawer({
           <IconButton label={t("closeAssistant")} icon={<X />} onClick={onClose} />
         </div>
       </header>
-      <AssistantStatusPanel
-        status={status}
-        choice={engineChoice}
-        installState={installState}
-        installProgressId={installProgressId}
-        onRetry={checkStatus}
-        onInstall={startInstall}
-        usage={usage}
-      />
-      <section className="assistant-world-update" aria-label={t("updateWorldFromManuscript")}>
+      <div
+        ref={nextStepRef}
+        className="assistant-status"
+        // Always focusable: what loses that while it has the focus drops it to the page.
+        tabIndex={-1}
+        // Named only while everything below waits for it.
+        {...(noted ? { role: "group", "aria-label": nextStep } : {})}
+      >
+        <AssistantStatusPanel
+          status={status}
+          state={state}
+          choice={engineChoice}
+          installState={installState}
+          installProgressId={installProgressId}
+          onRetry={checkStatus}
+          onInstall={startInstall}
+          usage={usage}
+          consent={consent}
+        />
+      </div>
+      {/* Only the state is read out; the source count and the usage below it are not. */}
+      <p className="sr-only" aria-live="polite">
+        {noted ? nextStep : ""}
+      </p>
+      <section
+        className={locked ? "assistant-world-update material-veiled" : "assistant-world-update"}
+        aria-label={t("updateWorldFromManuscript")}
+      >
         <div>
-          <Button
-            className="assistant-world-update-button"
-            appearance="secondary"
-            icon={<BookOpenCheck />}
-            disabled={
-              sending ||
-              serverOffline ||
-              chapters.length === 0 ||
-              (extractionScope === "current" && !currentChapterId)
-            }
-            onClick={updateWorldFromManuscript}
-          >
-            {t("updateWorldFromManuscript")}
-          </Button>
-          <ListboxSelect
-            label={t("worldUpdateScope")}
-            value={extractionScope}
-            options={[
-              {
-                value: "current",
-                label: currentScopeLabel,
-                disabled: !currentChapterId,
-              },
-              { value: "selected", label: t("selectedChaptersScope") },
-              { value: "all", label: t("allChaptersScope") },
-            ]}
-            onChange={setExtractionScope}
-          />
+          <Lockable>
+            <Button
+              className="assistant-world-update-button"
+              appearance="secondary"
+              icon={<BookOpenCheck />}
+              disabled={
+                sending ||
+                sendLocked ||
+                chapters.length === 0 ||
+                (extractionScope === "current" && !currentChapterId)
+              }
+              onClick={updateWorldFromManuscript}
+            >
+              {t("updateWorldFromManuscript")}
+            </Button>
+            <ListboxSelect
+              label={t("worldUpdateScope")}
+              value={extractionScope}
+              options={[
+                {
+                  value: "current",
+                  label: currentScopeLabel,
+                  disabled: !currentChapterId,
+                },
+                { value: "selected", label: t("selectedChaptersScope") },
+                { value: "all", label: t("allChaptersScope") },
+              ]}
+              disabled={locked}
+              onChange={setExtractionScope}
+            />
+          </Lockable>
         </div>
         <small>
           {t("updateWorldFromManuscriptHint", {
@@ -251,6 +344,8 @@ export function AssistantDrawer({
       <AssistantConversation
         entries={entries}
         sending={sending}
+        unsendable={sendLocked}
+        jobWait={jobWait}
         batchProgress={batchProgress}
         batchProgressId={batchProgressId}
         figures={figures}
@@ -261,7 +356,7 @@ export function AssistantDrawer({
         onSendExplicit={(question) => void send(undefined, undefined, question)}
         onRunBatch={(entryId) => void send(entryId, { batch: true })}
         onOpenChapterPicker={openChapterPicker}
-        onNavigate={onNavigate}
+        onNavigate={navigate}
         onApply={apply}
         onDismiss={dismiss}
         onStartEdit={(entryId, index, proposal) =>
@@ -269,6 +364,7 @@ export function AssistantDrawer({
         }
         onClassifyClaim={classifyClaim}
         onChooseCandidate={chooseCandidate}
+        onEditProposal={edit}
       />
       {proposalEdit && entries.some((entry) => entry.id === proposalEdit.entryId) && (
         <AssistantProposalEditor
@@ -277,7 +373,11 @@ export function AssistantDrawer({
           insideSheet={compact}
           onDraftChange={(draft) => setProposalEdit((current) => current && { ...current, draft })}
           onSave={(proposal) => edit(proposalEdit.entryId, proposalEdit.index, proposal)}
-          onClose={() => setProposalEdit(null)}
+          onClose={() => {
+            setProposalEdit(null);
+            // Its button is disabled by now and cannot take the focus back.
+            if (locked) requestAnimationFrame(() => nextStepRef.current?.focus());
+          }}
         />
       )}
       <AssistantComposer
@@ -290,7 +390,7 @@ export function AssistantDrawer({
         draft={draft}
         onDraftChange={setDraft}
         sending={sending}
-        unavailable={serverOffline}
+        unavailable={sendLocked}
         onSend={sendDraft}
         onCancel={cancel}
       />
@@ -305,7 +405,7 @@ export function AssistantDrawer({
           onClose={() => setConfirmNewChat(false)}
         />
       )}
-    </>
+    </LockProvider>
   );
 
   const className = "assistant-drawer";

@@ -9,13 +9,20 @@ import {
   fulfillRevisionConflict,
   fulfillStoryWorld,
 } from "./support/application-api";
+import {
+  askAssistant,
+  mockAssistantStatus,
+  mockCompletedJob,
+  openAssistantDrawer,
+} from "./support/assistant";
+import { ifMatch, revisionFromEtag } from "./support/etag";
+import { drawnFigures, exampleWorldDocuments, seedExampleWorld } from "./support/example-world";
 import { clickVisibleGraphEdge } from "./support/graph-interaction";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
-import { drawnFigures, exampleWorldDocuments, seedExampleWorld } from "./support/example-world";
 import { createTestWorld, expect, test } from "./support/world-fixture";
-import { ifMatch, revisionFromEtag } from "./support/etag";
 
 async function openBlankWorld(page: Page, title = "Testwelt", backupUrl = "") {
+  // world: each test of this helper puts in the content it measures, or needs none.
   const world = await createTestWorld(page, title, backupUrl);
   await page.goto(`/?world=${world.id}`);
   await waitForManuscriptReady(page);
@@ -44,14 +51,9 @@ function waitForSuccessfulStoryWorldWrite(page: Page, payloadMarker: string) {
   );
 }
 
-/** Opens the figure board's view controls: the toolbar's view menu, or "Verwalten" at phone
- *  width, where they stand as a section of their own (T-328, D-262). */
+/** Opens "Verwalten", where the figure board keeps its grid and arrange items (T-258: no view
+ *  menu any more). */
 async function openFigureViewMenu(page: Page) {
-  const view = page.getByRole("button", { name: "Ansicht", exact: true });
-  if (await view.isVisible()) {
-    await view.click();
-    return;
-  }
   await page.getByRole("button", { name: "Verwalten", exact: true }).click();
 }
 
@@ -67,7 +69,7 @@ async function expectKeyboardMenuContract(page: Page, triggerName: string, menuN
   await expect(trigger).toHaveAttribute("aria-expanded", "true");
   await expect(trigger).toHaveAttribute("aria-controls", menuId ?? "");
   await expect(
-    menu.locator('[role="menuitem"]:not([disabled]):not([aria-disabled="true"])').first(),
+    menu.locator('[role^="menuitem"]:not([disabled]):not([aria-disabled="true"])').first(),
   ).toBeFocused();
 
   await page.keyboard.press("Escape");
@@ -254,6 +256,9 @@ test("Menus and submenus hold the shared keyboard, focus and viewport contract",
   );
   test.setTimeout(90_000);
 
+  // The chapter context can only be chosen while something can answer (T-288).
+  await mockAssistantStatus(page);
+
   // The world opens at the first size, so only the later sizes need a fresh load of their own.
   await page.setViewportSize({ width: 1280, height: 800 });
   await openBlankWorld(page, "Menü-Vertragswelt");
@@ -273,13 +278,9 @@ test("Menus and submenus hold the shared keyboard, focus and viewport contract",
 
       await page.getByRole("button", { name: "Figuren", exact: true }).click();
       await expectKeyboardMenuContract(page, "Element", "Element erstellen");
-      if (viewport.width > 429) {
-        await expectKeyboardMenuContract(page, "Ansicht");
-      } else {
-        // At phone width "Zeit" takes the view menu's place and the view menu moves into
-        // "Verwalten" as a submenu (T-328).
-        await expect(page.getByRole("button", { name: "Ansicht", exact: true })).toHaveCount(0);
-      }
+      // The view menu is gone (T-258): relationships and paths are toggles in the row.
+      await expect(page.getByRole("button", { name: "Ansicht", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Beziehungen", exact: true })).toBeVisible();
       await expectKeyboardMenuContract(page, "Verwalten");
 
       await page.getByRole("button", { name: "Timeline", exact: true }).click();
@@ -534,8 +535,11 @@ test("Places keep the full card height at the 820px transition", async ({ page }
   expect(Math.abs(layout.flowHeight - layout.layoutHeight)).toBeLessThanOrEqual(1);
 
   await page.getByRole("group", { name: "Ort: Nordtor", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Orte-Inspector" })).toBeVisible();
-  await expect(page.locator(".places-inspector")).toHaveCount(0);
+  // Up to 820 px the panel is a drawer over the canvas, not a column of the layout.
+  await expect(page.getByRole("complementary", { name: "Orte-Inspector" })).toHaveAttribute(
+    "data-presentation",
+    "drawer",
+  );
 });
 
 test("At overview LOD, places share markers and priority pills with figures", async ({
@@ -1228,79 +1232,104 @@ test("The chapter and details columns can be switched from the toolbar", async (
   }
 });
 
-test("The writing aid shows every tab title in full in the 294px column", async ({
-  page,
-}, testInfo) => {
-  test.skip(
-    testInfo.project.name !== "wide",
-    "The test sets the reported 1329px viewport itself and only needs one run.",
-  );
-  await page.setViewportSize({ width: 1329, height: 912 });
-  await openBlankWorld(page);
-  await expect(page.getByLabel("Kapiteltext")).toBeVisible();
-
-  const inspector = page.getByRole("complementary", { name: "Details" });
-  await expect(inspector).toBeVisible();
-  const panelWidth = await inspector.evaluate((panel) => panel.getBoundingClientRect().width);
-  expect(panelWidth).toBeCloseTo(294, 0);
-  // The writing aid is a section of this column; the column dictates its width.
-  await inspector
-    .getByRole("radiogroup", { name: "Kapitel oder Schreibhilfe" })
-    .getByRole("radio", { name: "Schreibhilfe" })
-    .click();
-  const writingAid = inspector;
-
-  const tabLists = [
-    {
-      list: writingAid.getByRole("tablist", { name: "Bereich der Schreibhilfe" }),
-      labels: ["Nachschlagen", "Prüfen", "Einfügen"],
-    },
-    {
-      list: writingAid.getByRole("tablist", { name: "Nachschlagewerk" }),
-      labels: ["Wörterbuch", "Synonyme", "Übersetzen"],
-    },
-  ];
-
-  for (const { list, labels } of tabLists) {
-    await expect(list).toBeVisible();
-    const geometry = await list.evaluate((tabList) => {
-      const scroller = tabList.parentElement;
-      if (!(scroller instanceof HTMLElement)) throw new Error("Tab scroll area is missing");
-      const scrollerBounds = scroller.getBoundingClientRect();
-      return {
-        scrollerClientWidth: scroller.clientWidth,
-        scrollerWithinPanel: scrollerBounds.width <= 294.5,
-        tabs: [...tabList.querySelectorAll<HTMLElement>("[role='tab']")].map((tab) => {
-          const bounds = tab.getBoundingClientRect();
-          return {
-            label: tab.textContent?.trim(),
-            clientWidth: tab.clientWidth,
-            scrollWidth: tab.scrollWidth,
-            insideScroller:
-              bounds.left >= scrollerBounds.left - 0.5 &&
-              bounds.right <= scrollerBounds.right + 0.5,
-          };
-        }),
-      };
-    });
-
-    expect(geometry.scrollerClientWidth).toBeGreaterThan(0);
-    expect(geometry.scrollerWithinPanel).toBe(true);
-    expect(geometry.tabs.map(({ label }) => label)).toEqual(labels);
-    for (const tab of geometry.tabs) {
-      expect(tab.scrollWidth, `${tab.label} ist horizontal abgeschnitten`).toBeLessThanOrEqual(
-        tab.clientWidth + 1,
+for (const { locale, chapterText, register, writingAidName, tabLists } of [
+  {
+    locale: "de",
+    chapterText: "Kapiteltext",
+    register: "Kapitel oder Schreibhilfe",
+    writingAidName: "Schreibhilfe",
+    tabLists: [
+      {
+        name: "Bereich der Schreibhilfe",
+        labels: ["Nachschlagen", "Grammatik", "Stil", "Einfügen"],
+      },
+      { name: "Nachschlagewerk", labels: ["Wörterbuch", "Synonyme", "Übersetzen"] },
+    ],
+  },
+  {
+    locale: "en",
+    chapterText: "Chapter text",
+    register: "Chapter or writing aid",
+    writingAidName: "Writing aid",
+    tabLists: [
+      { name: "Writing aid section", labels: ["Look up", "Grammar", "Style", "Insert"] },
+      { name: "Reference", labels: ["Dictionary", "Synonyms", "Translate"] },
+    ],
+  },
+]) {
+  test(`The writing aid shows every tab title in full in the 294px column (${locale})`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(
+      testInfo.project.name !== "wide",
+      "The test sets the reported 1329px viewport itself and only needs one run.",
+    );
+    await page.setViewportSize({ width: 1329, height: 912 });
+    await openBlankWorld(page);
+    if (locale !== "de") {
+      await page.evaluate(
+        (chosen) => localStorage.setItem("quiltor-interface-language", chosen),
+        locale,
       );
-      expect(tab.insideScroller, `${tab.label} is not visible in the reported viewport`).toBe(true);
+      await page.reload();
     }
-  }
+    await expect(page.getByLabel(chapterText)).toBeVisible();
 
-  const documentWidth = await page.locator("html").evaluate((root) => ({
-    client: root.clientWidth,
-    scroll: root.scrollWidth,
-  }));
-  expect(documentWidth.scroll).toBeLessThanOrEqual(documentWidth.client + 1);
-});
+    const inspector = page.getByRole("complementary", { name: "Details" });
+    await expect(inspector).toBeVisible();
+    const panelWidth = await inspector.evaluate((panel) => panel.getBoundingClientRect().width);
+    expect(panelWidth).toBeCloseTo(294, 0);
+    // The writing aid is a section of this column; the column dictates its width.
+    await inspector
+      .getByRole("radiogroup", { name: register })
+      .getByRole("radio", { name: writingAidName })
+      .click();
+    const writingAid = inspector;
+
+    for (const { name, labels } of tabLists) {
+      const list = writingAid.getByRole("tablist", { name });
+      await expect(list).toBeVisible();
+      const geometry = await list.evaluate((tabList) => {
+        const scroller = tabList.parentElement;
+        if (!(scroller instanceof HTMLElement)) throw new Error("Tab scroll area is missing");
+        const scrollerBounds = scroller.getBoundingClientRect();
+        return {
+          scrollerClientWidth: scroller.clientWidth,
+          scrollerWithinPanel: scrollerBounds.width <= 294.5,
+          tabs: [...tabList.querySelectorAll<HTMLElement>("[role='tab']")].map((tab) => {
+            const bounds = tab.getBoundingClientRect();
+            return {
+              label: tab.textContent?.trim(),
+              clientWidth: tab.clientWidth,
+              scrollWidth: tab.scrollWidth,
+              insideScroller:
+                bounds.left >= scrollerBounds.left - 0.5 &&
+                bounds.right <= scrollerBounds.right + 0.5,
+            };
+          }),
+        };
+      });
+
+      expect(geometry.scrollerClientWidth).toBeGreaterThan(0);
+      expect(geometry.scrollerWithinPanel).toBe(true);
+      expect(geometry.tabs.map(({ label }) => label)).toEqual(labels);
+      for (const tab of geometry.tabs) {
+        expect(tab.scrollWidth, `${tab.label} ist horizontal abgeschnitten`).toBeLessThanOrEqual(
+          tab.clientWidth + 1,
+        );
+        expect(tab.insideScroller, `${tab.label} is not visible in the reported viewport`).toBe(
+          true,
+        );
+      }
+    }
+
+    const documentWidth = await page.locator("html").evaluate((root) => ({
+      client: root.clientWidth,
+      scroll: root.scrollWidth,
+    }));
+    expect(documentWidth.scroll).toBeLessThanOrEqual(documentWidth.client + 1);
+  });
+}
 
 /*
  * Where a chapter's properties live.
@@ -1460,6 +1489,22 @@ test("Nested chapter folders survive drag-and-drop and a reload", async ({ page 
   expect(folderRowLayout.toggleWidth).toBeGreaterThan(80);
   expect(folderRowLayout.nameWidth).toBeGreaterThan(30);
   expect(folderRowLayout.actionRowOffsets.every((offset) => offset <= 1)).toBe(true);
+  // A folder is deleted from its menu only; the row itself carries no delete icon.
+  await expect(folderA.getByRole("button", { name: /Ordner löschen/ })).toHaveCount(0);
+  await folderA.getByRole("button", { name: "Aktionen: Teil A", exact: true }).click();
+  const folderMenu = page.getByRole("menu", { name: "Aktionen: Teil A", exact: true });
+  await expect(
+    folderMenu.getByRole("menuitem", { name: "Ordner löschen; Inhalte bleiben erhalten" }),
+  ).toBeVisible();
+  await folderMenu.press("Escape");
+  // The chapter is deleted with the shared detail-panel delete button, last in its inspector.
+  const deleteChapter = page
+    .getByRole("complementary", { name: "Details" })
+    .getByRole("button", { name: "Kapitel löschen", exact: true });
+  await expect(deleteChapter).toHaveAttribute("data-delete-scope", "element");
+  expect(
+    await deleteChapter.evaluate((button) => button.parentElement?.lastElementChild === button),
+  ).toBe(true);
   const folderBHandle = folderB.locator('.binder-drag-handle[draggable="true"]');
   await folderB.hover();
   await expect
@@ -1763,6 +1808,9 @@ test("Chapter folders stay hierarchical and usable at compact width", async ({
       `${item} is not a 44px touch target in the compact layout`,
     ).toBeGreaterThanOrEqual(44);
   }
+  // Its title is the sheet's alone (F-N25s2-7).
+  await expect(page.locator(".binder-chapter-menu-header")).toBeHidden();
+  await expect(page.locator(".ui-dropdown-menu__header")).toBeHidden();
   await compactChapterMenu.press("Escape");
   await expect(chapterActionTrigger).toBeFocused();
 
@@ -1822,6 +1870,16 @@ test("Chapter folders stay hierarchical and usable at compact width", async ({
   expect(geometry[1].nameWidth).toBeGreaterThanOrEqual(72);
   expect(geometry[2].nameWidth).toBeGreaterThanOrEqual(64);
   expect(geometry[2].nameEllipses).toBe(true);
+  // With the row's delete icon gone, the menu is the way to delete a folder on touch too.
+  await rootRow.getByRole("button", { name: /^Aktionen: / }).click();
+  await page
+    .getByRole("menu", { name: /^Aktionen: / })
+    .getByRole("menuitem", { name: "Ordner löschen; Inhalte bleiben erhalten" })
+    .click();
+  // The focus stays in the tree, on the row now in the place of the one that went (F-N25s1-8).
+  await expect(
+    binder.getByRole("button", { name: /^Unterordner mit langem Titel, \d+ Kapitel:/ }),
+  ).toBeFocused();
 
   const nestedChapter = binder
     .locator(".binder-chapter-row")
@@ -1862,65 +1920,46 @@ test("Shortcuts tell saving and backing up apart", async ({ page }, testInfo) =>
 test("The local assistant applies world edits only once confirmed, and as one undo step", async ({
   page,
 }) => {
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 7 } }),
-  );
-  await page.route("**/api/assistant/jobs", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        created: true,
-        job: {
-          id: "job-e2e",
-          status: "completed",
-          error: "",
-          errorType: "",
-          cancelRequested: false,
-          createdAt: "2026-08-21T12:00:00Z",
-          result: {
-            ok: true,
-            message: "Ich habe Ada, Bela und ihre Beziehung als Vorschläge vorbereitet.",
-            sources: [
-              {
-                id: "chapter:c1:0",
-                kind: "chapter",
-                title: "Erstes Kapitel",
-                text: "Ada begegnet Bela.",
-                target: { workspace: "text", id: "c1" },
-              },
-            ],
-            proposals: [
-              {
-                kind: "create_element",
-                tempId: "new:ada",
-                element: { type: "person", name: "Ada", label: "Archivarin" },
-              },
-              {
-                kind: "create_element",
-                tempId: "new:bela",
-                element: { type: "person", name: "Bela", label: "Regent" },
-              },
-              {
-                kind: "create_relationship",
-                relationship: {
-                  from: "new:ada",
-                  to: "new:bela",
-                  label: "Misstrauen",
-                  directed: false,
-                },
-              },
-            ],
+  await mockAssistantStatus(page, { chunks: 7 });
+  await mockCompletedJob(page, {
+    id: "job-e2e",
+    createdAt: "2026-08-21T12:00:00Z",
+    result: {
+      message: "Ich habe Ada, Bela und ihre Beziehung als Vorschläge vorbereitet.",
+      sources: [
+        {
+          id: "chapter:c1:0",
+          kind: "chapter",
+          title: "Erstes Kapitel",
+          text: "Ada begegnet Bela.",
+          target: { workspace: "text", id: "c1" },
+        },
+      ],
+      proposals: [
+        {
+          kind: "create_element",
+          tempId: "new:ada",
+          element: { type: "person", name: "Ada", label: "Archivarin" },
+        },
+        {
+          kind: "create_element",
+          tempId: "new:bela",
+          element: { type: "person", name: "Bela", label: "Regent" },
+        },
+        {
+          kind: "create_relationship",
+          relationship: {
+            from: "new:ada",
+            to: "new:bela",
+            label: "Misstrauen",
+            directed: false,
           },
         },
-      },
-    }),
-  );
+      ],
+    },
+  });
   await openBlankWorld(page);
-  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
-  const drawer =
-    (page.viewportSize()?.width || 0) < 720
-      ? page.getByRole("dialog", { name: "Lokaler Assistent" })
-      : page.getByRole("complementary", { name: "Lokaler Assistent" });
+  const drawer = await openAssistantDrawer(page);
   await expect(drawer).toContainText("7 Quellen indexiert");
   const assistantPanel =
     (page.viewportSize()?.width || 0) < 720 ? drawer.locator(".assistant-drawer") : drawer;
@@ -1935,10 +1974,7 @@ test("The local assistant applies world edits only once confirmed, and as one un
         : false;
     })
     .toBe(true);
-  await drawer
-    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
-    .fill("Lege Ada und Bela mit ihrer Beziehung an.");
-  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await askAssistant(drawer, "Lege Ada und Bela mit ihrer Beziehung an.");
   await expect(drawer).toContainText("Erstes Kapitel");
   await drawer.getByRole("button", { name: "Alle übernehmen" }).click();
   await expect(page.locator(".story-node")).toHaveCount(2);
@@ -1954,44 +1990,26 @@ test("A real dialog over the compact assistant sheet still keeps undo from the w
     testInfo.project.name !== "compact",
     "The assistant is a modal sheet only when compact.",
   );
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 7 } }),
-  );
-  await page.route("**/api/assistant/jobs", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        created: true,
-        job: {
-          id: "job-e2e-485",
-          status: "completed",
-          error: "",
-          errorType: "",
-          cancelRequested: false,
-          createdAt: "2026-12-06T12:00:00Z",
-          result: {
-            ok: true,
-            message: "Ich habe Ada als Vorschlag vorbereitet.",
-            sources: [],
-            proposals: [
-              {
-                kind: "create_element",
-                tempId: "new:ada",
-                element: { type: "person", name: "Ada", label: "Archivarin" },
-              },
-            ],
-          },
+  await mockAssistantStatus(page, { chunks: 7 });
+  await mockCompletedJob(page, {
+    id: "job-e2e-485",
+    createdAt: "2026-12-06T12:00:00Z",
+    result: {
+      message: "Ich habe Ada als Vorschlag vorbereitet.",
+      sources: [],
+      proposals: [
+        {
+          kind: "create_element",
+          tempId: "new:ada",
+          element: { type: "person", name: "Ada", label: "Archivarin" },
         },
-      },
-    }),
-  );
+      ],
+    },
+  });
   await openBlankWorld(page);
   await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
   const drawer = page.getByRole("dialog", { name: "Lokaler Assistent" });
-  await drawer
-    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
-    .fill("Lege Ada an.");
-  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await askAssistant(drawer, "Lege Ada an.");
   await drawer.getByRole("button", { name: "Alle übernehmen" }).click();
   await expect(page.locator(".story-node")).toHaveCount(1);
   // The confirmation is a real modal dialog (D-507, D-508): undo stays shut off behind it.
@@ -2080,7 +2098,8 @@ test("Content search and commands share one palette", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Timeline" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Noch keine Timeline" })).toBeVisible();
   await page.getByRole("button", { name: "Zeitpunkt hinzufügen" }).click();
-  await expect(page.getByRole("heading", { name: "Neuer Zeitpunkt" })).toBeVisible();
+  // The page names the chosen moment; the details window beside it has the same name as its title.
+  await expect(page.getByRole("heading", { name: "Neuer Zeitpunkt", level: 1 })).toBeVisible();
   if ((page.viewportSize()?.width || 0) > 640)
     await expect(page.getByRole("navigation", { name: "Timeline" })).toBeVisible();
   else await expect(page.getByText("1 von 1")).toBeVisible();
@@ -2096,6 +2115,7 @@ test("Note references and flexible profile fields stay stable across a rename", 
     "Reference persistence and target navigation are independent of window width.",
   );
 
+  // world: two elements whose names and fields the references are followed by.
   const world = await createTestWorld(page, `Notizreferenz ${crypto.randomUUID()}`);
   const worldId = encodeURIComponent(world.id);
   const initial = await page.request.get(`/api/state?world=${worldId}`);
@@ -2235,7 +2255,11 @@ test("a real figure relationship uses the shared edge editor and is preserved", 
   await clickVisibleGraphEdge(page, relationship);
 
   const inspector = page.getByRole("region", { name: "Beziehung", exact: true });
-  await expect(inspector).toContainText(`${maraName} ↔ ${lumenName}`);
+  await expect(
+    page.getByRole("complementary", { name: "Figuren-Inspector" }).getByRole("heading", {
+      name: `${maraName} ↔ ${lumenName}`,
+    }),
+  ).toBeVisible();
   const inspectorBox = await inspector.boundingBox();
   const minimapBox = await page.locator(".react-flow__minimap").boundingBox();
   const surfacesOverlap = (
@@ -2300,7 +2324,11 @@ test("a real figure relationship uses the shared edge editor and is preserved", 
     lineStyle: "dotted",
     relationshipKind: "kinship",
   });
-  await expect(inspector).toContainText(`${maraName} → ${lumenName}`);
+  await expect(
+    page.getByRole("complementary", { name: "Figuren-Inspector" }).getByRole("heading", {
+      name: `${maraName} → ${lumenName}`,
+    }),
+  ).toBeVisible();
 
   const reversedSaved = waitForSuccessfulStoryWorldWrite(page, label);
   await inspector.getByRole("button", { name: "Richtung umkehren" }).click();
@@ -2318,7 +2346,11 @@ test("a real figure relationship uses the shared edge editor and is preserved", 
     label,
     directed: true,
   });
-  await expect(inspector).toContainText(`${lumenName} → ${maraName}`);
+  await expect(
+    page.getByRole("complementary", { name: "Figuren-Inspector" }).getByRole("heading", {
+      name: `${lumenName} → ${maraName}`,
+    }),
+  ).toBeVisible();
   await expect(relationship.locator(".react-flow__edge-path")).toHaveAttribute(
     "marker-end",
     /url\(['"]?#/,
@@ -2627,7 +2659,7 @@ test("The minimap tells element kinds apart and the grid can be released", async
     .poll(() => page.locator(".react-flow__node").first().getAttribute("style"))
     .toContain("translate(96px, 96px)");
   await openFigureViewMenu(page);
-  await page.getByRole("menuitem", { name: "Raster ausblenden", exact: true }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Raster", exact: true }).click();
   await expect(page.locator(".react-flow__background")).toHaveCount(0);
 
   const flowArea = page.locator(".figure-workspace .flow-area");
@@ -2693,6 +2725,7 @@ test("Moving preserves every element across autosave and a reload", async ({ pag
   // The test covers seeding, delayed autosave and a full reload across three viewports. The
   // extra budget replaces no waiting: the persistence step stays tied to the PUT response.
   test.setTimeout(45_000);
+  // world: exactly twelve figures and eleven relationships, counted after the move and the reload.
   const world = await createTestWorld(page, `Drag Regression ${crypto.randomUUID()}`);
   // Both calls name the world, exactly as the focused platform/http adapters do for every request:
   // creating a world no longer makes it the process's "active" one, so a request
@@ -2776,7 +2809,7 @@ test("Element types are consistently reachable and deleting confirms without a h
   await expect(dialog).toBeVisible();
   await expect(dialog.getByText(/rückgängig machen/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Abbrechen" })).toBeFocused();
-  await dialog.getByRole("button", { name: "Element löschen" }).click();
+  await dialog.getByRole("button", { name: "Figur löschen" }).click();
   await expect(page.locator(".story-node")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.locator(".story-node")).toHaveCount(1);
@@ -3253,6 +3286,7 @@ test("The dark theme is preserved and accessible across the core views", async (
 
 test("The start page loads a world and takes on its variable title", async ({ page }) => {
   const title = `Öffentliche Testwelt ${crypto.randomUUID()}`;
+  // world: reads no world content, an empty world is enough.
   await createTestWorld(page, title);
   await page.goto("/");
   // Bounded by the test timeout like every other cold start, not by five seconds.
@@ -3278,7 +3312,9 @@ test("A world moves to trash normally but permanent deletion requires a sustaine
   page,
 }) => {
   const title = `Löschtest ${crypto.randomUUID()}`;
+  // world: reads no world content, only its title and address.
   const world = await createTestWorld(page, title, "https://backup.example.com/remote-remains");
+  // world: a second world that stays, its content unread.
   await createTestWorld(page, `Aktive Testwelt ${crypto.randomUUID()}`);
   await page.goto("/");
   await page.getByRole("button", { name: `${title} – Welt löschen` }).click();
@@ -3330,6 +3366,7 @@ test("A world moves to trash normally but permanent deletion requires a sustaine
 test("The language is chosen in the world picker and nowhere else", async ({ page }) => {
   test.setTimeout(30_000);
   const title = `Language Test World ${crypto.randomUUID()}`;
+  // world: reads no world content, an empty world is enough.
   await createTestWorld(page, title, "https://backup.example.com/language-test");
   await page.goto("/");
   await page.getByRole("radio", { name: "English" }).click();
@@ -3349,33 +3386,16 @@ test("The new-chat confirmation over the compact assistant sheet takes real clic
     testInfo.project.name !== "compact",
     "The assistant is a modal sheet only when compact.",
   );
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 7 } }),
-  );
-  await page.route("**/api/assistant/jobs", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        created: true,
-        job: {
-          id: "job-e2e-492",
-          status: "completed",
-          error: "",
-          errorType: "",
-          cancelRequested: false,
-          createdAt: "2026-12-06T12:00:00Z",
-          result: { ok: true, message: "Ada ist die Archivarin.", sources: [], proposals: [] },
-        },
-      },
-    }),
-  );
+  await mockAssistantStatus(page, { chunks: 7 });
+  await mockCompletedJob(page, {
+    id: "job-e2e-492",
+    createdAt: "2026-12-06T12:00:00Z",
+    result: { message: "Ada ist die Archivarin.", sources: [], proposals: [] },
+  });
   await openBlankWorld(page);
   await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
   const drawer = page.getByRole("dialog", { name: "Lokaler Assistent" });
-  await drawer
-    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
-    .fill("Wer ist Ada?");
-  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await askAssistant(drawer, "Wer ist Ada?");
   await expect(drawer.getByText("Ada ist die Archivarin.")).toBeVisible();
 
   // Without force: Playwright refuses to click an element that does not receive the pointer.

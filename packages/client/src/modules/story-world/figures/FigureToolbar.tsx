@@ -8,8 +8,9 @@ import {
   MoreHorizontal,
   Plus,
   Upload,
+  Waypoints,
 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import {
   ConfirmDialog,
   DropdownMenu,
@@ -19,6 +20,7 @@ import {
   Toast,
   ToolbarButton,
   UndoRedoControls,
+  useMediaMatch,
   WorkspaceToolbar,
   WorkspaceToolbarActions,
   WorkspaceToolbarCreateButton,
@@ -54,26 +56,13 @@ export type FigureToolbarProps = {
   onImport: (state: FigureState) => void;
 };
 
-/* Below this width the row of eight 44px controls no longer fits (it overflowed at 360px and
-   cut "Verwalten" off at 320px). There the "Zeit" toggle keeps its place and the view menu's
-   controls join "Verwalten" as a section (T-328, D-262). 429px takes in every phone
-   width up to 428px; at 430px the whole row was measured to fit. */
-const NARROW_TOOLBAR_QUERY = "(max-width: 429px)";
-
-function useNarrowToolbar() {
-  const [narrow, setNarrow] = useState(
-    () => typeof matchMedia === "function" && matchMedia(NARROW_TOOLBAR_QUERY).matches,
-  );
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const media = matchMedia(NARROW_TOOLBAR_QUERY);
-    const change = () => setNarrow(media.matches);
-    change();
-    media.addEventListener("change", change);
-    return () => media.removeEventListener("change", change);
-  }, []);
-  return narrow;
-}
+/* Below this width the row of nine 44px controls no longer fits. There the paths toggle waits in
+   "Verwalten" as a checked item; "Beziehungen", "Zeit" and "Verbinden" keep their place (T-258,
+   T-328, D-262). 479px takes in every phone width up to 478px (one control more than before needs the room). */
+const NARROW_TOOLBAR_QUERY = "(max-width: 479px)";
+/* With undo and redo in the row down to 320px, the relationships toggle too waits in "Verwalten"
+   on the smallest phones (T-258, D-881): the row must not push the menu itself out of view. */
+const TINY_TOOLBAR_QUERY = "(max-width: 379px)";
 
 export function FigureToolbar({
   state,
@@ -100,12 +89,14 @@ export function FigureToolbar({
   const [importError, setImportError] = useState("");
   const [exportError, setExportError] = useState("");
   const input = useRef<HTMLInputElement>(null);
-  const narrow = useNarrowToolbar();
+  const narrow = useMediaMatch(NARROW_TOOLBAR_QUERY);
+  const tiny = useMediaMatch(TINY_TOOLBAR_QUERY);
   const viewItems = (
     <>
       <MenuItem
         icon={<Grid3X3 />}
-        label={snapToGrid ? t("hideGrid") : t("showGrid")}
+        checked={snapToGrid}
+        label={t("gridToggle")}
         onSelect={() => onSnapToGridChange(!snapToGrid)}
       />
       <MenuItem
@@ -114,18 +105,24 @@ export function FigureToolbar({
         label={t("arrangeGrid")}
         onSelect={onAlignAllNodes}
       />
-      <MenuItem
-        disabled={!state.edges.length}
-        icon={<Link2 />}
-        label={relationshipsVisible ? t("hideRelationships") : t("showRelationships")}
-        onSelect={() => onRelationshipsVisibleChange(!relationshipsVisible)}
-      />
-      <MenuSeparator />
-      <MenuItem
-        icon={<MapPin />}
-        label={journeyOverlayOpen ? t("hidePaths") : t("showPaths")}
-        onSelect={() => onJourneyOverlayOpenChange(!journeyOverlayOpen)}
-      />
+      {/* Below the phone width the row has no room for the paths toggle (T-258). */}
+      {tiny && (
+        <MenuItem
+          icon={<Waypoints />}
+          checked={relationshipsVisible}
+          disabled={!state.edges.length}
+          label={t("relationshipsToggle")}
+          onSelect={() => onRelationshipsVisibleChange(!relationshipsVisible)}
+        />
+      )}
+      {narrow && (
+        <MenuItem
+          icon={<MapPin />}
+          checked={journeyOverlayOpen}
+          label={t("pathsToggle")}
+          onSelect={() => onJourneyOverlayOpenChange(!journeyOverlayOpen)}
+        />
+      )}
     </>
   );
 
@@ -182,6 +179,7 @@ export function FigureToolbar({
               <WorkspaceToolbarGroup label={t("connect")}>
                 <ToolbarButton
                   label={t("connect")}
+                  collapseAt="medium"
                   icon={<Link2 />}
                   aria-pressed={connecting}
                   onClick={() => {
@@ -195,34 +193,41 @@ export function FigureToolbar({
               <WorkspaceToolbarGroup label={t("timeToggle")}>
                 <ToolbarButton
                   label={t("timeToggle")}
+                  collapseAt="medium"
                   icon={<Clock3 />}
                   aria-pressed={timelineOpen}
                   onClick={() => onTimelineOpenChange(!timelineOpen)}
                 />
               </WorkspaceToolbarGroup>
+              {!tiny && (
+                <WorkspaceToolbarGroup label={t("relationshipsToggle")}>
+                  <ToolbarButton
+                    label={t("relationshipsToggle")}
+                    collapseAt="medium"
+                    icon={<Waypoints />}
+                    disabled={!state.edges.length}
+                    aria-pressed={relationshipsVisible}
+                    onClick={() => onRelationshipsVisibleChange(!relationshipsVisible)}
+                  />
+                </WorkspaceToolbarGroup>
+              )}
               {!narrow && (
-                <WorkspaceToolbarGroup label={t("figureViewMenu")}>
-                  <DropdownMenu
-                    label={t("figureViewMenu")}
-                    renderTrigger={({ ref, ...triggerProps }) => (
-                      <ToolbarButton
-                        ref={ref}
-                        {...triggerProps}
-                        label={t("figureViewMenu")}
-                        icon={<Grid3X3 />}
-                      />
-                    )}
-                  >
-                    {viewItems}
-                  </DropdownMenu>
+                <WorkspaceToolbarGroup label={t("pathsToggle")}>
+                  <ToolbarButton
+                    label={t("pathsToggle")}
+                    collapseAt="medium"
+                    icon={<MapPin />}
+                    aria-pressed={journeyOverlayOpen}
+                    onClick={() => onJourneyOverlayOpenChange(!journeyOverlayOpen)}
+                  />
                 </WorkspaceToolbarGroup>
               )}
             </>
           }
           history={
-            <WorkspaceToolbarGroup label={`${t("undoDiagram")} / ${t("redoDiagram")}`}>
+            <WorkspaceToolbarGroup label={t("figuresHistoryLabel")}>
               <UndoRedoControls
-                label={`${t("undoDiagram")} / ${t("redoDiagram")}`}
+                label={t("figuresHistoryLabel")}
                 undoLabel={t("undoDiagram")}
                 redoLabel={t("redoDiagram")}
                 canUndo={canUndo}
@@ -247,6 +252,8 @@ export function FigureToolbar({
                   />
                 )}
               >
+                {viewItems}
+                <MenuSeparator />
                 <MenuItem
                   icon={<Download />}
                   label={t("profiles")}
@@ -263,14 +270,6 @@ export function FigureToolbar({
                   label={t("import")}
                   onSelect={() => input.current?.click()}
                 />
-                {/* At phone width the view controls join this menu as a section of their own,
-                    usable directly rather than behind a submenu (T-328, D-262). */}
-                {narrow && (
-                  <>
-                    <MenuSeparator />
-                    {viewItems}
-                  </>
-                )}
               </DropdownMenu>
               <TextField
                 ref={input}
@@ -307,9 +306,10 @@ export function FigureToolbar({
       {pendingImport && (
         <ConfirmDialog
           title={t("importDiagram")}
-          description={t("importDiagramDescription")
-            .replace("{nodes}", String(pendingImport.nodes.length))
-            .replace("{edges}", String(pendingImport.edges.length))}
+          description={t("importDiagramDescription", {
+            nodes: pendingImport.nodes.length,
+            edges: pendingImport.edges.length,
+          })}
           closeLabel={t("closeDialog")}
           cancelLabel={t("cancel")}
           confirmLabel={t("importAction")}

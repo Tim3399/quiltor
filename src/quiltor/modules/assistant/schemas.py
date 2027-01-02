@@ -6,11 +6,13 @@ import copy
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from quiltor.modules.assistant.budget import EXTRACTION_PART_PROPOSALS
 from quiltor.modules.assistant.relationship_appearance import (
     EDGE_COLORS,
     LINE_STYLES,
     RELATIONSHIP_KINDS,
 )
+from quiltor.modules.assistant.schema_check import TEMP_ID_PATTERN
 from quiltor.modules.assistant.schema_lint import assert_clean
 
 # The tool step's two alternatives sit under this key: lac-schema-v1 wants an object at the
@@ -79,6 +81,8 @@ KINDS = (
     "arrange_elements",
     "set_presence",
 )
+# A world update reads the text; where the cards stand on the board is no part of it.
+EXTRACTION_PROPOSAL_KINDS = tuple(kind for kind in KINDS if kind != "arrange_elements")
 PROFILE_PROPERTIES = {
     key: {"type": "string", "maxLength": 1000}
     for key in ("alter", "rolle", "aussehen", "herkunft", "stimme", "notes")
@@ -99,7 +103,7 @@ PROPOSAL_SCHEMAS: dict[str, dict[str, Any]] = {
         ["kind", "tempId", "element"],
         {
             "kind": {"enum": ["create_element"]},
-            "tempId": {"type": "string", "pattern": "^new:.*$"},
+            "tempId": {"type": "string", "pattern": TEMP_ID_PATTERN},
             "element": _object(
                 ["name"],
                 {
@@ -146,7 +150,7 @@ PROPOSAL_SCHEMAS: dict[str, dict[str, Any]] = {
         ["kind", "tempId", "moment"],
         {
             "kind": {"enum": ["create_timeline_moment"]},
-            "tempId": {"type": "string", "pattern": "^new:.*$"},
+            "tempId": {"type": "string", "pattern": TEMP_ID_PATTERN},
             "moment": _object(
                 ["title"],
                 {
@@ -273,16 +277,24 @@ def reply_schema(
     return _object(order, {key: fields[key] for key in order})
 
 
+def world_update_schema() -> dict[str, Any]:
+    """The reply of one part of a world update."""
+
+    return reply_schema(
+        EXTRACTION_PROPOSAL_KINDS,
+        max_proposals=EXTRACTION_PART_PROPOSALS,
+        typed_elements=True,
+        proposals_first=True,
+    )
+
+
 def tool_step_schema(
     tool_catalog: Iterable[Mapping[str, Any]],
     allowed_kinds: Iterable[str] | None = None,
     *,
     final_only: bool = False,
-    reply: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Strict JSON step contract for runtimes without native function calling.
-
-    ``reply`` replaces the final answer's schema, as world extraction narrows it (T-369).
 
     ``final_only`` leaves out the tool-call branch: the last call of a read loop whose budget
     or rounds are used up may only answer (T-307).
@@ -306,7 +318,7 @@ def tool_step_schema(
         ["action", "final"],
         {
             "action": {"enum": ["final"]},
-            "final": dict(reply) if reply is not None else reply_schema(allowed_kinds),
+            "final": reply_schema(allowed_kinds),
         },
     )
     if final_only:

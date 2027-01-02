@@ -74,13 +74,16 @@
 }
 .prose-editor {
   display: block;
-  width: 100%;
+  /* It clips; the room at its sides is for the readability bars beside the text, which stays
+     where it was. */
+  width: calc(100% + 2 * var(--space-14));
+  margin-inline: calc(-1 * var(--space-14));
   min-height: 65vh;
   resize: none;
   overflow: hidden;
   border: 0;
   background: var(--transparent);
-  padding: var(--space-18) 0;
+  padding: var(--space-18) var(--space-14);
   font: 400 var(--font-size-body-reading) / 1.72 var(--prose);
   letter-spacing: 0.002em;
   field-sizing: content;
@@ -174,6 +177,16 @@
 .prose-editor .cm-line {
   padding: 0;
 }
+/* How a paragraph reads, at its edge. */
+.prose-editor .cm-line.has-readability {
+  position: relative;
+}
+.prose-editor .has-readability::before {
+  content: "";
+  position: absolute;
+  inset-block: var(--space-2);
+  inset-inline-start: calc(-1 * var(--space-14));
+}
 .prose-editor .cm-placeholder {
   color: var(--muted);
 }
@@ -251,6 +264,7 @@
 .prose-editor .entity-mention-host {
   display: contents;
 }
+/* Search results and replace bar share this; only one of them is there at a time. */
 .text-search-navigation {
   min-width: 0;
   display: flex;

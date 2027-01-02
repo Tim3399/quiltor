@@ -80,6 +80,7 @@ describe("a job on a browser engine", () => {
       () =>
         useAssistantConversation({
           worldId: "relay-fixture",
+          figures: { nodes: [], edges: [] },
           forcedChapterIds: [],
           onApply: () => ({ appliedIndices: [], skipped: [] }),
           onBeforeSend: async () => {},
@@ -100,6 +101,88 @@ describe("a job on a browser engine", () => {
 
     expect(answers).toEqual([{ ticket: "t1", seq: 1, error: { code: "cancelled" } }]);
     expect(cancelJob).toHaveBeenCalledWith("job-1");
+  });
+});
+
+describe("a job that is named only after the wait for it ended (T-576)", () => {
+  function heldCreate(selected: "server" | "cloud") {
+    const stored = new Map<string, string>([["quiltor-assistant-engine", selected]]);
+    vi.spyOn(quiltorClient.platform.preferences, "get").mockImplementation(
+      (key) => stored.get(key) ?? null,
+    );
+    vi.spyOn(quiltorClient.platform.preferences, "set").mockImplementation((key, value) => {
+      stored.set(key, value);
+    });
+    const assistant = quiltorClient.application.assistant;
+    const relayNext = vi.spyOn(assistant, "relayNext");
+    const cancelJob = vi
+      .spyOn(assistant, "cancelJob")
+      .mockResolvedValue({ id: "job-late", status: "cancelled" } as AssistantJobState);
+    // As the gateway does it: the abort lets the caller go, the job is named later all the same.
+    const chat = vi.spyOn(assistant, "chat").mockImplementation(
+      (_question, _history, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          );
+        }),
+    );
+    const view = renderHook(
+      () =>
+        useAssistantConversation({
+          worldId: "late-fixture",
+          figures: { nodes: [], edges: [] },
+          forcedChapterIds: [],
+          onApply: () => ({ appliedIndices: [], skipped: [] }),
+          onBeforeSend: async () => {},
+          t: (key) => key,
+        }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <CapabilitiesProvider
+            value={{ multiUser: true, signOut: true, deviceSync: true, clientAi: true }}
+            user={{ serverAi: selected === "server" }}
+          >
+            {children}
+          </CapabilitiesProvider>
+        ),
+      },
+    );
+    const name = () =>
+      chat.mock.calls[0][6]?.({ id: "job-late", status: "queued" } as AssistantJobState);
+    return { view, chat, cancelJob, relayNext, name };
+  }
+
+  it.each(["server", "cloud"] as const)("is cancelled after a cancel (%s)", async (selected) => {
+    const { view, chat, cancelJob, relayNext, name } = heldCreate(selected);
+    let sending: Promise<void> | undefined;
+    act(() => {
+      sending = view.result.current.send(undefined, undefined, "Wer ist Tarek?");
+    });
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+    expect(Boolean(chat.mock.calls[0][7])).toBe(selected === "cloud");
+    await act(async () => view.result.current.cancel());
+    await act(async () => sending);
+    expect(view.result.current.sending).toBe(false);
+    expect(cancelJob).not.toHaveBeenCalled();
+
+    await act(async () => name());
+    expect(cancelJob).toHaveBeenCalledExactlyOnceWith("job-late", "late-fixture");
+    // Nobody works it or waits for it.
+    expect(relayNext).not.toHaveBeenCalled();
+    expect(view.result.current.entries[0]).toMatchObject({ error: "requestAborted" });
+    expect(view.result.current.entries[0].jobId).toBeUndefined();
+  });
+
+  it("runs on when only its world was left", async () => {
+    const { view, chat, cancelJob, name } = heldCreate("server");
+    act(() => {
+      void view.result.current.send(undefined, undefined, "Wer ist Tarek?");
+    });
+    await waitFor(() => expect(chat).toHaveBeenCalledTimes(1));
+    view.unmount();
+    await act(async () => name());
+    expect(cancelJob).not.toHaveBeenCalled();
   });
 });
 
@@ -124,6 +207,7 @@ describe("a failed job on a browser engine", () => {
       () =>
         useAssistantConversation({
           worldId: "relay-fixture",
+          figures: { nodes: [], edges: [] },
           forcedChapterIds: [],
           onApply: () => ({ appliedIndices: [], skipped: [] }),
           onBeforeSend: async () => {},
@@ -149,6 +233,55 @@ describe("a failed job on a browser engine", () => {
     [
       { code: "engine_unavailable", detail: "the GPU has not come back yet" },
       "assistantEngineErrorGpuNotBack",
+    ],
+    [
+      { code: "engine_unavailable", detail: "page ended at work" },
+      "assistantEngineErrorInterrupted",
+    ],
+    [
+      { code: "engine_unavailable", detail: "too little memory" },
+      "assistantEngineBrowserTooLittleMemory",
+    ],
+    [
+      { code: "engine_unavailable", detail: "the browser did not answer about the GPU" },
+      "assistantEngineErrorGpuNoAnswer",
+    ],
+    [
+      { code: "engine_unavailable", detail: "the GPU did not answer the generation" },
+      "assistantEngineErrorGpuSilent",
+    ],
+    // An own key (T-264): the details are cloud/cloudErrors.ts.
+    [
+      { code: "engine_unavailable", detail: "provider not answering" },
+      "assistantProviderErrorNotAnswering",
+    ],
+    [
+      { code: "provider_error", detail: "provider takes no more requests" },
+      "assistantProviderErrorBusy",
+    ],
+    [
+      { code: "provider_error", detail: "provider refused the key" },
+      "assistantEngineErrorProvider",
+    ],
+    [
+      { code: "provider_error", detail: "provider refused the request" },
+      "assistantProviderErrorBadRequest",
+    ],
+    [
+      { code: "provider_error", detail: "provider does not know the model" },
+      "assistantProviderErrorUnknownModel",
+    ],
+    [
+      { code: "provider_error", detail: "provider gave no answer text" },
+      "assistantProviderErrorEmptyAnswer",
+    ],
+    [
+      { code: "provider_error", detail: "no key for the provider" },
+      "assistantProviderErrorKeyMissing",
+    ],
+    [
+      { code: "context_too_large", detail: "provider's context exceeded" },
+      "assistantJobErrorContextTooLarge",
     ],
     [{ code: "client_unavailable" }, "assistantEngineErrorClientUnavailable"],
     [{ code: "provider_error", detail: "401" }, "assistantEngineErrorProvider"],

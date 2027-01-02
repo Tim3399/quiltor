@@ -6,14 +6,23 @@
   flex-shrink: 1;
 }
 
+/* As wide as the board's title, up to a cap: the example world's longest title fits whole
+   (T-373), and a longer one still leaves the strip its row. */
 .storyboard-board-current {
-  width: clamp(8rem, 16vw, 13rem);
-  min-width: 0;
+  width: max-content;
+  min-width: 8rem;
+  max-width: min(20rem, 100%);
 }
 
 .storyboard-board-select,
 .storyboard-board-name-field {
   width: 100%;
+  min-width: 0;
+}
+
+/* The design select keeps 130px; in a phone's row it takes what is left and ends in an
+   ellipsis, instead of lying on its neighbour (T-373). */
+.storyboard-board-current > .storyboard-board-select {
   min-width: 0;
 }
 
@@ -29,5 +38,24 @@
 
   .storyboard-board-current {
     width: 100%;
+    min-width: 0;
+  }
+}
+
+/* On the narrowest phones the buttons fill the row, and the select would show its arrow alone:
+   the row gives up its spacing to it, not its one line (T-373, D-859, T-104). */
+@media (max-width: 359px) {
+  .storyboard-toolbar.storyboard-toolbar {
+    padding-inline: var(--space-4);
+  }
+
+  .storyboard-toolbar .storyboard-toolbar__actions fieldset {
+    padding-inline: 0;
+    border-inline-start: 0;
+  }
+
+  /* Four letters and the ellipsis come before the arrow. */
+  .storyboard-board-select svg {
+    display: none;
   }
 }

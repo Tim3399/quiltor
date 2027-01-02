@@ -13,6 +13,7 @@ export interface BackupStatus {
 }
 
 export interface BackupStorageLocation {
+  /** Both paths are empty on a hosted server, which does not name its folders. */
   databasePath: string;
   backupDirectory: string;
   lastSuccessfulBackup: string | null;

@@ -6,6 +6,8 @@ import type {
   RelayRequestV1,
   RelayResumed,
 } from "../../platform";
+import { randomId } from "../../shared/id";
+import { sleep } from "../../shared/sleep";
 import type { ClientEngineExecutor, ClientEngineResult } from "./engines/types";
 
 const RETRY_MS = 1000;
@@ -20,6 +22,8 @@ const IDLE_FLOOR_MS = 1000;
 // the cut-off request would be the engine's failure and end the job (F-421-12). Two seconds are a
 // slow answer for that small document; a real error is shown this much later, so no longer.
 const ERROR_HOLD_MS = 2000;
+// Once the page has begun to leave, that document may take longer than any fixed hold (F-421-15):
+// the error then waits for `pagehide` as long as the ticket's own time allows.
 // Holding back never costs the answer its deadline: this much of it stays for sending.
 const ANSWER_MARGIN_MS = 10_000;
 
@@ -33,6 +37,8 @@ export type RelayLoopOptions = {
   executor: ClientEngineExecutor;
   relay: AssistantRelayGateway;
   signal: AbortSignal;
+  /** When this page last began to leave, on the clock of performance.now(), or null. */
+  leftAt?: () => number | null;
   /** The ticket being worked on, or null between tickets; the cancel path answers it. */
   onTicket?: (ticket: RelayRequestV1 | null) => void;
   retryMs?: number;
@@ -50,26 +56,12 @@ function holdFor(
   result: ClientEngineResult,
   elapsedMs: number,
   errorHoldMs: number,
+  leaving: boolean,
 ): number {
   if (!("error" in result) || (result.error.status ?? 0) >= 400) return 0;
   if (request.engine.kind === "webllm") return 0;
   const left = request.limits.answerBySeconds * 1000 - elapsedMs - ANSWER_MARGIN_MS;
-  return Math.min(errorHoldMs, left);
-}
-
-function wait(ms: number, signal: AbortSignal): Promise<void> {
-  // An abort that came first never fires its event again: without this the loop would sit out
-  // the whole pause after a poll that returned once the user had cancelled.
-  if (signal.aborted) return Promise.resolve();
-  return new Promise((resolve) => {
-    const timer = globalThis.setTimeout(done, ms);
-    function done() {
-      globalThis.clearTimeout(timer);
-      signal.removeEventListener("abort", done);
-      resolve();
-    }
-    signal.addEventListener("abort", done, { once: true });
-  });
+  return leaving ? left : Math.min(errorHoldMs, left);
 }
 
 function utf8Bytes(text: string): number {
@@ -79,14 +71,50 @@ function utf8Bytes(text: string): number {
 /** The answer to one ticket, refused here when it would be larger than the server takes. */
 export function relayAnswerFor(request: RelayRequestV1, result: ClientEngineResult): RelayAnswerV1 {
   const base = { ticket: request.ticket, seq: request.seq };
-  if ("error" in result) return { ...base, error: result.error };
-  const answer: RelayAnswerV1 = { ...base, output: result };
   // The whole body counts against the server's limit, not only the text: a body above it is
-  // refused unread (413), and the job would wait for an answer that never comes.
-  if (utf8Bytes(JSON.stringify(answer)) > request.limits.maxOutputBytes) {
+  // refused unread (413), and the job would wait for an answer that never comes. That holds for
+  // a provider's error as much as for its output (T-241).
+  const fits = (answer: RelayAnswerV1) =>
+    utf8Bytes(JSON.stringify(answer)) <= request.limits.maxOutputBytes;
+  if ("error" in result) {
+    const answer: RelayAnswerV1 = { ...base, error: result.error };
+    if (fits(answer)) return answer;
+    const { code, status } = result.error;
+    return {
+      ...base,
+      error: { code, ...(status === undefined ? {} : { status }), detail: "error too large" },
+    };
+  }
+  const answer: RelayAnswerV1 = { ...base, output: result };
+  if (!fits(answer)) {
     return { ...base, error: { code: "provider_error", detail: "output too large" } };
   }
   return answer;
+}
+
+/**
+ * Tells the server that the model is still writing the answer to this ticket (T-585). One report at
+ * a time; a lost one is made up for by the next, and a refused one is the last: the ticket is over,
+ * which the answer then finds out itself.
+ */
+function progressReporter(
+  relay: AssistantRelayGateway,
+  { ticket, seq }: RelayRequestV1,
+  signal: AbortSignal,
+): () => void {
+  let quiet = false;
+  return () => {
+    if (quiet || signal.aborted) return;
+    quiet = true;
+    relay.relayAnswer({ ticket, seq, progress: true }, signal).then(
+      ({ kind }) => {
+        quiet = kind === "ended";
+      },
+      () => {
+        quiet = false;
+      },
+    );
+  };
 }
 
 /**
@@ -107,12 +135,12 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
       next = await relay.relayNext(jobId, runner, signal);
     } catch {
       if (signal.aborted) break;
-      await wait(retryMs, signal);
+      await sleep(retryMs, signal);
       continue;
     }
     if (next.kind === "idle") {
       const early = Math.min(idleFloorMs - (performance.now() - polledAt), idleFloorMs);
-      if (early > 0) await wait(early, signal);
+      if (early > 0) await sleep(early, signal);
       continue;
     }
     if (next.kind === "ended") return next.status === 401 ? "unauthorized" : "ended";
@@ -122,7 +150,12 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
     const takenAt = performance.now();
     let result: ClientEngineResult;
     try {
-      result = await executor.execute(request.payload, signal, request.limits);
+      result = await executor.execute(
+        request.payload,
+        signal,
+        { ...request.limits, takenAt, provider: request.engine.provider },
+        progressReporter(relay, request, signal),
+      );
     } catch (error) {
       result = {
         error: {
@@ -136,8 +169,10 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
       result,
       performance.now() - takenAt,
       options.errorHoldMs ?? ERROR_HOLD_MS,
+      // Left before this ticket, she stayed after all: a real error is not hers to wait for.
+      (options.leftAt?.() ?? 0) > takenAt,
     );
-    if (holdMs > 0) await wait(holdMs, signal);
+    if (holdMs > 0) await sleep(holdMs, signal);
     if (signal.aborted) break;
 
     let answered: Awaited<ReturnType<AssistantRelayGateway["relayAnswer"]>>;
@@ -147,7 +182,7 @@ export async function runRelayLoop(options: RelayLoopOptions): Promise<RelayLoop
       // Lost on the way: the ticket runs into its deadline and the job decides what follows.
       onTicket?.(null);
       if (signal.aborted) break;
-      await wait(retryMs, signal);
+      await sleep(retryMs, signal);
       continue;
     }
     onTicket?.(null);
@@ -211,6 +246,7 @@ function holdingJobLock(
 export function useRelayLoop(relay: AssistantRelayGateway) {
   const controller = useRef<AbortController | null>(null);
   const ticket = useRef<RelayRequestV1 | null>(null);
+  const leftAt = useRef<number | null>(null);
 
   const stop = useCallback(() => {
     controller.current?.abort();
@@ -224,7 +260,7 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
     stop();
     const own = new AbortController();
     controller.current = own;
-    const runner = crypto.randomUUID();
+    const runner = randomId();
     const run = (jobId: string, executor: ClientEngineExecutor) =>
       runRelayLoop({
         jobId,
@@ -232,6 +268,7 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
         executor,
         relay,
         signal: own.signal,
+        leftAt: () => leftAt.current,
         onTicket: (current) => {
           if (controller.current === own) ticket.current = current;
         },
@@ -273,7 +310,7 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
             resumed = await relay.relayResume(jobId, runner, signal);
           } catch {
             // Lost on the way: the same start asks again, under the same name.
-            await wait(RETRY_MS, signal);
+            await sleep(RETRY_MS, signal);
             continue;
           }
           if (signal.aborted) break;
@@ -302,8 +339,13 @@ export function useRelayLoop(relay: AssistantRelayGateway) {
   useEffect(() => {
     // A page being left has its requests cut off, an engine's among them. Reported as the
     // engine's failure, that would end the job the next page is to go on with (T-421).
+    const leave = () => {
+      leftAt.current = performance.now();
+    };
+    globalThis.addEventListener("beforeunload", leave);
     globalThis.addEventListener("pagehide", stop);
     return () => {
+      globalThis.removeEventListener("beforeunload", leave);
       globalThis.removeEventListener("pagehide", stop);
       stop();
     };

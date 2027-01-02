@@ -4,12 +4,13 @@ import tempfile
 import unittest
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import _isolation  # noqa: F401
 
 from quiltor.infrastructure.inference import engine as engine_module
-from quiltor.infrastructure.inference import select
+from quiltor.infrastructure.inference import runtime_payload, select
+from quiltor.infrastructure.inference.install_manifest import LLAMA_CPP_RELEASE
 from quiltor.infrastructure.inference.runtimes import llamacpp, mlx
 
 
@@ -40,6 +41,48 @@ class RuntimeLaunchContractTests(unittest.TestCase):
         argv = spawn.call_args.args[0]
         self.assertEqual(argv[argv.index("-c") + 1], "8192")
         self.assertIn("--jinja", argv)
+
+    def _start_llamacpp(self, key=None):
+        """Run llamacpp.start up to the point of spawning; return argv and the child env."""
+        with tempfile.TemporaryDirectory() as folder:
+            base = Path(folder)
+            binary = base / "runtime" / llamacpp.binary_name()
+            model = base / "models" / "model.gguf"
+            binary.parent.mkdir(parents=True)
+            model.parent.mkdir(parents=True)
+            (base / "data").mkdir()
+            binary.touch()
+            model.touch()
+            runtime_payload.write_note(binary.parent, {binary.name: 0}, LLAMA_CPP_RELEASE)
+            supervisor = MagicMock()
+            with patch(
+                "quiltor.infrastructure.inference.runtimes.process_supervisor",
+                return_value=supervisor,
+            ):
+                result = llamacpp.start(
+                    base, base / "data", "http://127.0.0.1:8123", None, None, key
+                )
+                assert result is not None
+            call = supervisor.spawn.call_args
+            stdout = call.kwargs["stdout"]
+            stdout.close()
+            return call.args[0], call.kwargs["env"]
+
+    def test_llamacpp_allows_only_its_own_loopback_origin(self):
+        argv, _env = self._start_llamacpp()
+        self.assertEqual(argv[argv.index("--cors-origins") + 1], "http://127.0.0.1:8123")
+
+    def test_llamacpp_never_inherits_llama_arg_variables(self):
+        os.environ["LLAMA_ARG_CONNECT"] = "1"
+        os.environ["QUILTOR_UNRELATED"] = "kept"
+        for key in ("sidecar-key", None):
+            with self.subTest(key=key):
+                _argv, env = self._start_llamacpp(key)
+                self.assertIsNotNone(env, "the child must get a filtered environment")
+                leaked = [name for name in env if name.startswith("LLAMA_ARG_")]
+                self.assertEqual(leaked, [])
+                self.assertEqual(env.get("QUILTOR_UNRELATED"), "kept")
+                self.assertEqual(env.get("LLAMA_API_KEY"), key)
 
     def test_mlx_starts_with_the_shared_8192_token_context(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -119,6 +162,19 @@ class WhoStartsTheSidecarTests(unittest.TestCase):
         first, second = self.launched[0], self.launched[-1]
         self.assertTrue(first and len(first) >= 32, "the sidecar Quiltor starts gets a key")
         self.assertNotEqual(first, second, "every start has its own key")
+
+    def test_another_runtime_is_another_model(self):
+        # The parts of an extraction are kept for one model only (T-346).
+        def identity(log_name):
+            started = (cast(Any, object()), Path(log_name))
+            with patch.object(select, "start_runtime", return_value=started):
+                return self._engine().model_identity
+
+        llama, metal = identity("llama-server.log"), identity("mlx-server.log")
+        self.assertEqual(llama, identity("llama-server.log"))
+        self.assertNotEqual(llama, metal)
+        os.environ["QUILTOR_AI_MODEL"] = "another"
+        self.assertNotEqual(llama, identity("llama-server.log"))
 
     def test_an_external_endpoint_starts_nothing(self):
         os.environ["QUILTOR_AI_URL"] = "https://api.example.com"

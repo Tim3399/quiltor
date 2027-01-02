@@ -18,7 +18,14 @@ limit forever. A second process on the same root is refused before it cleans up
 anything. A file that cannot be removed is reported as a count and does not stop
 the start.
 
+Ctrl+C and SIGTERM (`docker stop`) end the server with exit code 0. It accepts nothing
+new, gives running requests four seconds to end and then cuts them. An upload is stored
+in full or not at all.
+
 ## Hosted sync and account policy
+
+A client may also store who named a snapshot (`PUT/GET /v1/worlds/{world}/labels/{id}`); a label is
+written once, and a client that does not know the route is unaffected.
 
 The service keeps uploaded blobs and snapshots immutable. A client publishes a
 validated snapshot as the current sync head with

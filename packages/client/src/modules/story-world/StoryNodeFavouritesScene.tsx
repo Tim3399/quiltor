@@ -1,6 +1,7 @@
 import { Handle, type NodeProps, Position, ReactFlow, ReactFlowProvider } from "@xyflow/react";
 import { Pin, Skull } from "lucide-react";
 import { useEffect } from "react";
+import type { Translate } from "../../i18n";
 import { GRAPH_CONNECTION_HANDLES } from "../graph";
 import type { FigureFlowNode } from "./figures/FigureNode";
 import { createFigureFlowNodes } from "./figures/figureCanvasModel";
@@ -68,7 +69,7 @@ function SceneNode({ data }: NodeProps<FigureFlowNode>) {
   const item = data.figure;
   return (
     <StoryNodeCard
-      zoomTier={data.zoomTier}
+      zoomTier="overview"
       viewportZoom={ZOOM}
       kind={item.type || "person"}
       important={!!item.important}
@@ -91,6 +92,8 @@ function SceneNode({ data }: NodeProps<FigureFlowNode>) {
 }
 
 const nodeTypes = { story: SceneNode };
+/** No i18n provider here either: a card is called by its name alone. */
+const t: Translate = (key, params) => String(params?.name ?? key);
 
 export function StoryNodeFavouritesScene({ theme }: { theme: "light" | "dark" }) {
   useEffect(() => {
@@ -98,7 +101,7 @@ export function StoryNodeFavouritesScene({ theme }: { theme: "light" | "dark" })
     document.documentElement.style.colorScheme = theme;
   }, [theme]);
   // Favourites first: see the note above.
-  const nodes = createFigureFlowNodes([...FAVOURITES, ...ORDINARY], "overview");
+  const nodes = createFigureFlowNodes([...FAVOURITES, ...ORDINARY], t);
   return (
     <main
       className="design-story-page"

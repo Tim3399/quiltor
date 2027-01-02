@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal, TypedDict
+
+from quiltor.domain.json_values import JsonObject
 
 
 @dataclass(frozen=True)
@@ -17,7 +19,7 @@ class DocumentLocation:
 
 @dataclass(frozen=True)
 class VersionedDocument:
-    state: dict[str, Any]
+    state: JsonObject
     revision: int
 
 
@@ -50,7 +52,22 @@ class DocumentSaveResult:
     outcome: SaveOutcome = "stored"
 
 
+class AssistantInteraction(TypedDict):
+    """One question to the assistant and what came of it, as the audit lists it."""
+
+    id: str
+    createdAt: str
+    question: str
+    response: JsonObject | None
+    status: Literal["completed", "failed"]
+    error: str
+    engine: str
+    # The provider of an own key (T-264), empty for every other engine.
+    provider: str
+
+
 __all__ = [
+    "AssistantInteraction",
     "DocumentLocation",
     "DocumentSaveResult",
     "DocumentWriter",

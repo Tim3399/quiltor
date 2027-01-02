@@ -117,8 +117,9 @@
 .diff-summary-content {
   width: 100%;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-8);
+  gap: var(--space-4) var(--space-8);
 }
 .diff-summary-button[aria-expanded="true"] {
   border-color: var(--selection-border);
@@ -133,12 +134,12 @@
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
+/* The chapter's title is read whole; on a narrow sheet the counts take the next line (T-373). */
 .diff-summary-title {
-  flex: 1;
-  overflow: hidden;
+  flex: 1 1 8rem;
+  min-width: 0;
+  overflow-wrap: break-word;
   font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .diff-stat {
   flex: none;

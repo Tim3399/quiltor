@@ -7,8 +7,13 @@
 .timeline-time-system-select {
   min-width: 0;
 }
-.timeline-time-settings {
+/* Past the design select's own 130px, so that it gives way instead of overlapping (T-373). */
+.timeline-time-controls > .timeline-time-system-select {
   min-width: 0;
+}
+/* Keeps the width of its button: shrunk beside a long calendar name, it lay on undo (T-649). */
+.timeline-time-settings {
+  flex: none;
 }
 .timeline-time-settings-trigger {
   font-size: var(--font-size-control-legacy-compact);
@@ -64,11 +69,25 @@
     overflow: clip;
   }
   .timeline-time-settings-popover .timeline-time-settings-panel {
-    max-height: calc(
-      88dvh -
-      var(--spacing-regular-tight) -
-      var(--spacing-regular-tight) -
-      var(--space-1)
-    );
+    min-height: 0;
+    max-height: none;
+  }
+}
+
+/* On the narrowest phones the buttons fill the row, and the select would show its arrow alone:
+   the row gives up its spacing to it, not its one line (T-373, D-859, T-104). */
+@media (max-width: 359px) {
+  .timeline-toolbar.timeline-toolbar {
+    padding-inline: var(--space-4);
+  }
+
+  .timeline-toolbar .timeline-toolbar-actions fieldset {
+    padding-inline: 0;
+    border-inline-start: 0;
+  }
+
+  /* Four letters and the ellipsis come before the arrow. */
+  .timeline-time-system-select svg {
+    display: none;
   }
 }

@@ -712,16 +712,22 @@ function compareRects(first: GraphRect, second: GraphRect): number {
   );
 }
 
-function requestShape(
-  request: GraphEdgeLabelRequest,
-  metrics?: GraphEdgeLabelMetrics,
-): GraphEdgeRouteShape | null {
-  if (request.shape) return request.shape;
+/** Both ends of an edge; a coordinate that is no number falls back, the target's to the source. */
+function finiteEnds(request: GraphEdgeLabelRequest) {
   const source = { x: finiteOr(request.source.x, 0), y: finiteOr(request.source.y, 0) };
   const target = {
     x: finiteOr(request.target.x, source.x),
     y: finiteOr(request.target.y, source.y),
   };
+  return { source, target };
+}
+
+function requestShape(
+  request: GraphEdgeLabelRequest,
+  metrics?: GraphEdgeLabelMetrics,
+): GraphEdgeRouteShape | null {
+  if (request.shape) return request.shape;
+  const { source, target } = finiteEnds(request);
   const straight = { pathData: `M${source.x} ${source.y}L${target.x} ${target.y}` };
   return graphEdgeRouteShape(request, metrics) ?? graphEdgeRouteShape(straight, metrics);
 }
@@ -826,11 +832,7 @@ export function placeGraphEdgeLabels(
 
   sorted.forEach((request, requestIndex) => {
     if (placements.has(request.id)) throw new Error(`Duplicate graph edge label id: ${request.id}`);
-    const source = { x: finiteOr(request.source.x, 0), y: finiteOr(request.source.y, 0) };
-    const target = {
-      x: finiteOr(request.target.x, source.x),
-      y: finiteOr(request.target.y, source.y),
-    };
+    const { source, target } = finiteEnds(request);
     const idealCenter = {
       x: finiteOr(request.idealCenter.x, (source.x + target.x) / 2),
       y: finiteOr(request.idealCenter.y, (source.y + target.y) / 2),

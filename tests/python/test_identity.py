@@ -13,6 +13,7 @@ import os
 import threading
 import time
 import unittest
+import urllib.error
 from typing import Any, cast
 from unittest import mock
 
@@ -31,6 +32,7 @@ from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.modules.identity import service as identity
 from quiltor.modules.identity.auth import IdentityConfiguration
 from tests.python.narrowing import present
+from tests.python.serving import serve
 
 
 def local_identity(master_token: str | None = None, gateway=None, render_tokens=None):
@@ -547,14 +549,18 @@ class TokenEndpointRejectionTests(unittest.TestCase):
                 pass
 
         server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        self.addCleanup(serve(server))
         return f"http://127.0.0.1:{server.server_address[1]}/token"
 
     def _post(self, url: str):
-        return UrllibJsonTransport().request(url, data=b"grant_type=refresh_token")
+        try:
+            return UrllibJsonTransport().request(url, data=b"grant_type=refresh_token")
+        except ValueError as exc:
+            # The HTTPError behind it still holds the response. Left open, a later test
+            # gets the ResourceWarning into the stderr it captures (T-650).
+            if isinstance(exc.__cause__, urllib.error.HTTPError):
+                self.addCleanup(exc.__cause__.close)
+            raise
 
     def test_400_names_the_error(self):
         for status, code in ((400, "invalid_grant"), (401, "invalid_client")):

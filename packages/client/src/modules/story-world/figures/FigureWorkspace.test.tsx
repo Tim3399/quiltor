@@ -1,11 +1,12 @@
 import { EditorView } from "@codemirror/view";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { type ButtonHTMLAttributes, type ReactNode, useState } from "react";
+import { type ButtonHTMLAttributes, type ReactNode, useContext, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog } from "../../../design";
 import { I18nProvider } from "../../../i18n";
 import type { Manuscript } from "../../manuscript";
 import type { FigureState } from "../model";
+import { StoryNodeZoomTier } from "../StoryNodeCard";
 import { FigureWorkspace } from "./FigureWorkspace";
 
 // The edges the board handed to React Flow last, to see whether a zoom step built them anew.
@@ -30,7 +31,7 @@ vi.mock("@xyflow/react", async (importOriginal) => ({
     connectionLineType?: string;
     defaultEdgeOptions?: { type?: string };
     edges: Array<{ id: string; data?: { kind?: string } }>;
-    nodes: Array<{ id: string; data: { deceased: boolean; zoomTier: string } }>;
+    nodes: Array<{ id: string; data: { deceased: boolean } }>;
     nodesConnectable: boolean;
     children?: ReactNode;
     onConnect: (connection: {
@@ -45,6 +46,7 @@ vi.mock("@xyflow/react", async (importOriginal) => ({
     onPaneClick?: () => void;
   }) => {
     renderedEdges.current = edges;
+    const zoomTier = useContext(StoryNodeZoomTier);
     return (
       <div
         data-testid="figure-flow"
@@ -54,7 +56,7 @@ vi.mock("@xyflow/react", async (importOriginal) => ({
         {nodes.map((node) => (
           <div key={node.id}>
             <output aria-label={`Kontext ${node.id}`}>
-              {String(node.data.deceased)}:{node.data.zoomTier}
+              {String(node.data.deceased)}:{zoomTier}
             </output>
             <button type="button" onClick={() => onNodeClick(null, node)}>
               Testauswahl {node.id}
@@ -301,12 +303,10 @@ describe("FigureWorkspace relationships", () => {
     expect(screen.getByLabelText("Gespeicherte Beziehungen")).toHaveTextContent("3");
     expect(screen.getAllByTestId("rendered-relationship")).toHaveLength(3);
 
-    fireEvent.click(screen.getByRole("button", { name: "Ansicht" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Beziehungen ausblenden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Beziehungen" }));
     expect(screen.queryAllByTestId("rendered-relationship")).toHaveLength(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "Ansicht" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Beziehungen einblenden" }));
+    fireEvent.click(screen.getByRole("button", { name: "Beziehungen" }));
     expect(screen.getAllByTestId("rendered-relationship")).toHaveLength(3);
   });
 
@@ -348,13 +348,15 @@ describe("FigureWorkspace relationships", () => {
     fireEvent.click(screen.getByRole("button", { name: "Testverbindung eins" }));
 
     expect(screen.getByLabelText("Gespeicherte Beziehungen")).toHaveTextContent("1");
-    expect(screen.getByRole("region", { name: "Beziehung" })).toHaveTextContent("Ada ↔ Bela");
+    expect(screen.getByRole("complementary", { name: "Figuren-Inspector" })).toHaveTextContent(
+      "Ada ↔ Bela",
+    );
     expect(
       screen.getByText("Diese Beziehung existiert bereits und wurde im Inspector geöffnet."),
     ).toBeVisible();
   });
 
-  it("opens the shared edge inspector without replacing the selected node inspector", () => {
+  it("fills the figure's panel with the relationship and keeps the figure's tabs behind it", () => {
     render(
       <EdgeInspectorHarness
         initial={{
@@ -367,9 +369,10 @@ describe("FigureWorkspace relationships", () => {
     fireEvent.click(screen.getByRole("button", { name: "Testauswahl a" }));
     fireEvent.click(screen.getByRole("button", { name: "Kante bond" }));
 
-    expect(screen.getByRole("region", { name: "Beziehung" })).toHaveTextContent("Ada ↔ Bela");
-    expect(document.querySelector(".flow-area")).toHaveClass("has-edge-inspector");
-    expect(screen.getByRole("textbox", { name: "Name" })).toHaveValue("Ada");
+    expect(screen.getByRole("heading", { name: "Ada ↔ Bela" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Beziehung" })).toBeVisible();
+    expect(document.querySelector(".flow-area")).not.toHaveClass("has-edge-inspector");
+    expect(screen.getByRole("textbox", { name: "Name", hidden: true })).toHaveValue("Ada");
     fireEvent.change(screen.getByRole("textbox", { name: "Beziehung benennen" }), {
       target: { value: "Verbündete" },
     });
@@ -398,6 +401,96 @@ describe("FigureWorkspace relationships", () => {
     );
     fireEvent.click(screen.getByRole("button", { name: "Leere Fläche" }));
     expect(screen.queryByRole("region", { name: "Beziehung" })).not.toBeInTheDocument();
+  });
+
+  describe("a relationship opened from the figure's list (T-261)", () => {
+    const open = () => {
+      render(
+        <EdgeInspectorHarness
+          initial={{
+            ...initialState,
+            edges: [{ id: "bond", from: "a", to: "b", label: "Freunde" }],
+          }}
+        />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Testauswahl a" }));
+      fireEvent.click(screen.getByRole("tab", { name: "Beziehungen" }));
+      const entry = screen.getByRole("button", { name: "Ada ↔ Bela, Beziehung im Board öffnen" });
+      entry.focus();
+      fireEvent.click(entry);
+      return entry;
+    };
+    const boardPanel = () => document.querySelector<HTMLElement>(".graph-edge-inspector--embedded");
+
+    it("gives its panel the focus and hands it back to the entry on Escape, every time", () => {
+      const entry = open();
+      for (const opening of ["first", "second"]) {
+        expect(boardPanel(), opening).toHaveFocus();
+        expect(screen.getByRole("heading", { name: "Ada ↔ Bela" }), opening).toBeVisible();
+        const name = within(boardPanel() as HTMLElement).getByRole("textbox");
+        name.focus();
+        fireEvent.keyDown(name, { key: "Escape" });
+        expect(boardPanel(), opening).toBeNull();
+        expect(entry, opening).toHaveFocus();
+        fireEvent.click(entry);
+      }
+    });
+
+    it("keeps the figure's tabs behind the relationship and brings them back on Escape", () => {
+      const entry = open();
+      const figureTabs = document.querySelector(".figure-inspector-content");
+      expect(figureTabs).toHaveAttribute("hidden");
+      fireEvent.keyDown(entry, { key: "Escape" });
+      expect(figureTabs).not.toHaveAttribute("hidden");
+      expect(screen.getByRole("tab", { name: "Beziehungen", selected: true })).toBeInTheDocument();
+    });
+
+    it("leaves the focus where it was put meanwhile", () => {
+      open();
+      const elsewhere = screen.getByRole("button", { name: "Testauswahl a" });
+      const name = within(boardPanel() as HTMLElement).getByRole("textbox");
+      elsewhere.focus();
+      fireEvent.keyDown(name, { key: "Escape" });
+      expect(boardPanel()).toBeNull();
+      expect(elsewhere).toHaveFocus();
+    });
+
+    it("shows the relationships again when they were hidden", () => {
+      const entry = open();
+      fireEvent.keyDown(entry, { key: "Escape" });
+      fireEvent.click(screen.getByRole("button", { name: "Beziehungen" }));
+      expect(screen.queryByRole("button", { name: "Kante bond" })).not.toBeInTheDocument();
+      fireEvent.click(entry);
+      expect(screen.getByRole("button", { name: "Kante bond" })).toBeInTheDocument();
+      expect(boardPanel()).toHaveFocus();
+    });
+  });
+
+  it("lets an Escape in the name field take the name back and keep the panel open (D-881)", () => {
+    render(<EdgeInspectorHarness initial={initialState} />);
+    fireEvent.click(screen.getByRole("button", { name: "Testauswahl a" }));
+    const panel = screen.getByRole("complementary", { name: "Figuren-Inspector" });
+    const name = within(panel).getByRole("textbox", { name: "Name" });
+    name.focus();
+    fireEvent.change(name, { target: { value: "Ada Verschrieben" } });
+    fireEvent.keyDown(name, { key: "Escape" });
+    expect(name).toHaveValue("Ada");
+    expect(panel).toHaveFocus();
+    expect(screen.getByRole("complementary", { name: "Figuren-Inspector" })).toBeInTheDocument();
+  });
+
+  it("lets an Escape in the alias field undo the draft first and close the panel with the next one", () => {
+    render(<EdgeInspectorHarness initial={initialState} />);
+    fireEvent.click(screen.getByRole("button", { name: "Testauswahl a" }));
+    const panel = screen.getByRole("complementary", { name: "Figuren-Inspector" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Alias hinzufügen" }));
+    const field = within(panel).getByPlaceholderText("Weiterer Name");
+    field.focus();
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(panel).toHaveFocus();
+    expect(screen.getByRole("complementary", { name: "Figuren-Inspector" })).toBeInTheDocument();
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(screen.queryByRole("complementary", { name: "Figuren-Inspector" })).toBeNull();
   });
 
   it("distinguishes an explicit automatic color from the legacy gold line style", () => {
@@ -474,7 +567,7 @@ describe("FigureWorkspace relationships", () => {
     );
   });
 
-  it("preserves timeline context when semantic zoom reprojects the nodes", () => {
+  it("preserves timeline context when the zoom tier changes", () => {
     const state: FigureState = {
       nodes: [{ id: "a", x: 0, y: 0, name: "Ada", type: "person", diedMomentId: "t1" }],
       edges: [],

@@ -113,7 +113,7 @@ test.describe("on a phone", () => {
     // Selected, the card still shows none: they would lie under the sheet.
     await expect(shell.locator(".place-node__enter:visible")).toHaveCount(0);
 
-    const sheet = page.getByRole("dialog", { name: "Orte-Inspector" });
+    const sheet = page.getByRole("complementary", { name: "Orte-Inspector" });
     await expect(sheet).toBeVisible();
     const name = await placeName(shell);
     // The display toggle and the level: both of the card's commands, in the sheet.
@@ -133,7 +133,7 @@ test.describe("on a phone", () => {
     const shell = placeCard(page, true);
     const name = await placeName(shell);
     await shell.locator(".story-node").click({ position: { x: 60, y: 20 } });
-    const sheet = page.getByRole("dialog", { name: "Orte-Inspector" });
+    const sheet = page.getByRole("complementary", { name: "Orte-Inspector" });
     const commands = cardCommands(sheet, name);
     // Open out and the level -- a map has no pin.
     await expect(commands).toHaveCount(2);

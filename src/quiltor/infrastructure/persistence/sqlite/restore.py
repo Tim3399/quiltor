@@ -10,16 +10,22 @@ from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
 from quiltor.application.backups.errors import BackupFileUnusable, RestoreTargetChanged
-from quiltor.application.backups.types import CopyCheck, RestoreRequest
+from quiltor.application.backups.types import CopyCheck, LocalBackup, RestoreRequest
 from quiltor.application.errors import SchemaNewerThanSupported, is_drive_gone
 from quiltor.application.server_time import wire_timestamp
 from quiltor.infrastructure.persistence.backup_validation import validate_backup_documents
 from quiltor.infrastructure.persistence.installing import set_orphans_aside
-from quiltor.infrastructure.persistence.sqlite import config, restore_receipts, revisions
+from quiltor.infrastructure.persistence.sqlite import (
+    config,
+    restore_receipts,
+    revisions,
+    writing_days,
+)
 from quiltor.infrastructure.persistence.sqlite.connection import (
     connect,
     connection,
@@ -27,7 +33,11 @@ from quiltor.infrastructure.persistence.sqlite.connection import (
 )
 from quiltor.infrastructure.persistence.sqlite.copying import copy_database
 from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
-from quiltor.infrastructure.persistence.sqlite.schema import SCHEMA_VERSION, initialize
+from quiltor.infrastructure.persistence.sqlite.schema import (
+    SCHEMA_VERSION,
+    holds_world,
+    initialize,
+)
 from quiltor.infrastructure.platform.restore_staging import restore_staging
 
 MAX_BACKUPS = 40
@@ -161,7 +171,7 @@ def keep_damaged_world(db_path: Path, backups_dir: Path) -> None:
 
 def _copy(db_path: Path | None, target: Path) -> None:
     with (
-        closing(connect(db_path)) as source,
+        closing(connect(db_path, must_exist=True)) as source,
         closing(sqlite3.connect(target)) as destination,
         source,
         destination,
@@ -237,7 +247,7 @@ def _last_verified(backups_dir: Path) -> Path | None:
         return None
 
 
-def list_backups(backups_dir: Path | None = None) -> list[dict[str, Any]]:
+def list_backups(backups_dir: Path | None = None) -> list[LocalBackup]:
     source_dir = backups_dir or config.BACKUPS
     return [
         {
@@ -247,6 +257,18 @@ def list_backups(backups_dir: Path | None = None) -> list[dict[str, Any]]:
         }
         for path in sorted(source_dir.glob("backup-*.sqlite3"), reverse=True)
     ]
+
+
+def backup_names(backups_dir: Path) -> list[str]:
+    """The backups in the rotation, or the error that keeps the folder from being listed.
+
+    `Path.glob` answers such an error with an empty list, as if there were no backup (T-631).
+    """
+    try:
+        names = os.listdir(backups_dir)
+    except FileNotFoundError:
+        return []
+    return sorted(name for name in names if fnmatchcase(name, "backup-*.sqlite3"))
 
 
 # What the disk says about itself, not about the chosen file (F-538-10, F-538-13): these rise
@@ -365,12 +387,7 @@ def _check_chosen_file(name: str, source_dir: Path, staged: Path) -> dict[str, d
             raise SchemaNewerThanSupported(int(version[0]), SCHEMA_VERSION)
         # Legacy snapshots may contain only one document family, but metadata
         # alone must not be turned into a newly initialized, empty world.
-        if (
-            source.execute(
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('chapters','figures')"
-            ).fetchone()
-            is None
-        ):
+        if not holds_world(source):
             raise BackupFileUnusable("Backup database contains no world document tables.")
         source.backup(destination)
 
@@ -431,6 +448,7 @@ def restore_backup(
         confirm()
         revisions.advance_restore_revisions(previous_revisions, db_path=staged.path)
         restore_receipts.carry_receipts(staged.path, target, request)
+        writing_days.carry_writing_days(staged.path, target)
         # A world whose file was set aside (T-439-2) has nothing to keep: a copy of the missing
         # file would be an empty database, the newest backup (F-439-16).
         if target.is_file():
@@ -448,6 +466,7 @@ def restore_backup(
 __all__ = [
     "StagedBackup",
     "backup_if_due",
+    "backup_names",
     "keep_damaged_world",
     "list_backups",
     "restore_backup",

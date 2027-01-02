@@ -55,10 +55,83 @@
           "type": "array",
           "items": { "type": "string" }
         },
+        "grammarGroupsOff": { "$ref": "#/$defs/writingGroups" },
+        "styleGroupsOff": { "$ref": "#/$defs/writingGroups" },
+        "styleThresholds": {
+          "type": "object",
+          "maxProperties": 50,
+          "additionalProperties": { "type": "integer", "minimum": 0, "maximum": 1000 }
+        },
+        "styleWords": { "$ref": "#/$defs/writingWords" },
+        "styleIgnoredWords": { "$ref": "#/$defs/writingWords" },
         "importSource": {
           "$ref": "#/$defs/importSource"
+        },
+        "writingGoal": { "$ref": "#/$defs/writingGoal" },
+        "writingDays": { "$ref": "#/$defs/writingDays" },
+        "writingGarden": { "$ref": "#/$defs/writingGarden" }
+      }
+    },
+    "writingGroups": {
+      "description": "Names of the rule groups an author switched off. A reader ignores a name it does not know and keeps it.",
+      "type": "array",
+      "maxItems": 50,
+      "items": { "type": "string", "minLength": 1, "maxLength": 100 }
+    },
+    "writingWords": {
+      "description": "Words an author wants the style check to report or to leave alone.",
+      "type": "array",
+      "maxItems": 500,
+      "items": { "type": "string", "minLength": 1, "maxLength": 100 }
+    },
+    "writingGoal": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "What the author wants to reach with the whole book.",
+      "properties": {
+        "wordTarget": { "type": "integer", "minimum": 1, "maximum": 10000000 },
+        "dailyWords": { "type": "integer", "minimum": 1, "maximum": 100000 },
+        "dueDate": { "$ref": "#/$defs/calendarDate" }
+      }
+    },
+    "writingDays": {
+      "type": "object",
+      "description": "Words added minus words removed, by the author's local calendar day.",
+      "maxProperties": 4000,
+      "propertyNames": { "$ref": "#/$defs/calendarDate" },
+      "additionalProperties": { "type": "integer", "minimum": -10000000, "maximum": 10000000 }
+    },
+    "writingGarden": {
+      "type": "object",
+      "additionalProperties": true,
+      "description": "What the writing garden needs beyond writingDays. How many days have counted is derived.",
+      "properties": {
+        "minimums": {
+          "type": "array",
+          "description": "Words a day needs to count, each from its day on; 100 before the first. Runtime validators additionally require ascending days, none twice.",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "additionalProperties": true,
+            "required": ["from", "words"],
+            "properties": {
+              "from": { "$ref": "#/$defs/calendarDate" },
+              "words": { "type": "integer", "minimum": 1, "maximum": 100000 }
+            }
+          }
+        },
+        "keptDays": {
+          "type": "array",
+          "description": "Days that have counted and would not count by writingDays and minimums. Runtime validators additionally require ascending days, none twice.",
+          "maxItems": 4000,
+          "items": { "$ref": "#/$defs/calendarDate" }
         }
       }
+    },
+    "calendarDate": {
+      "type": "string",
+      "description": "A day of the calendar without a time zone. Runtime validators additionally require that the day exists.",
+      "pattern": "^[0-9]{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])$"
     },
     "importSource": {
       "type": "object",
@@ -208,7 +281,11 @@
         "chapterTitleSizePt": { "type": "number", "minimum": 6, "maximum": 72 },
         "dropCap": { "type": "boolean" },
         "chapterFirstIndent": { "type": "boolean" },
-        "sceneSymbol": { "type": "string", "maxLength": 32, "pattern": "^(?:$|.*\\S.*)$" },
+        "sceneSymbol": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^(?:$|[\\s\\S]*\\S[\\s\\S]*)$"
+        },
         "sceneSpaceBeforeMm": { "type": "number", "minimum": 0, "maximum": 100 },
         "sceneSpaceAfterMm": { "type": "number", "minimum": 0, "maximum": 100 },
         "pageNumbers": { "type": "boolean" },
@@ -311,7 +388,8 @@
         },
         "storyTime": {
           "$ref": "#/$defs/storyTime"
-        }
+        },
+        "wordTarget": { "type": "integer", "minimum": 1, "maximum": 1000000 }
       },
       "allOf": [
         {

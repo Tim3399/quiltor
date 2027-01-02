@@ -22,6 +22,7 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from tests.python.module_loader import load_module_from_path
+from tests.python.request_timeout import REQUEST_TIMEOUT
 from tests.python.test_audit268_backupserver_support import PUBLIC_URL, REFERENCE_SERVER
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -168,7 +169,7 @@ class InterruptedServerTests(unittest.TestCase):
             time.sleep(0.01)
 
     def send_one_request(self, port: int) -> None:
-        with socket.create_connection(("127.0.0.1", port), timeout=10) as client:
+        with socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT) as client:
             client.sendall(b"GET /v1/account HTTP/1.0\r\n\r\n")
             client.recv(200)
 

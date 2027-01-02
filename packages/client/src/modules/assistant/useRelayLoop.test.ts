@@ -62,12 +62,68 @@ describe("relay loop", () => {
     expect(engine.execute).toHaveBeenCalledWith(
       ticket(1).payload,
       expect.any(AbortSignal),
-      ticket(1).limits,
+      { ...ticket(1).limits, takenAt: expect.any(Number), provider: "openai" },
+      expect.any(Function),
     );
     expect(sent).toEqual([
       { ticket: "t1", seq: 1, output: { content: "{}", finishReason: "stop" } },
     ]);
     expect(relay.relayNext).toHaveBeenCalledWith("job", "run-1", expect.any(AbortSignal));
+  });
+
+  // T-585: what keeps a slow model's ticket open at the server.
+  it("passes the engine's progress on, one report at a time, and still answers", async () => {
+    const { relay, sent } = scriptedRelay([{ kind: "request", request: ticket(1) }]);
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+    const engine: ClientEngineExecutor = {
+      async execute(_payload, _signal, _limits, onProgress) {
+        onProgress?.();
+        onProgress?.();
+        await settle();
+        onProgress?.();
+        await settle();
+        return stop("{}");
+      },
+    };
+    await runRelayLoop({
+      jobId: "job",
+      runner: "run-1",
+      executor: engine,
+      relay,
+      signal: new AbortController().signal,
+    });
+    expect(sent).toEqual([
+      { ticket: "t1", seq: 1, progress: true },
+      { ticket: "t1", seq: 1, progress: true },
+      { ticket: "t1", seq: 1, output: { content: "{}", finishReason: "stop" } },
+    ]);
+  });
+
+  it("reports no more progress on a ticket the server refused, but tries again after a lost one", async () => {
+    const { relay, sent } = scriptedRelay([{ kind: "request", request: ticket(1) }]);
+    vi.mocked(relay.relayAnswer)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ kind: "ended", status: 410 });
+    const engine: ClientEngineExecutor = {
+      async execute(_payload, _signal, _limits, onProgress) {
+        for (let look = 0; look < 5; look += 1) {
+          onProgress?.();
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        }
+        return stop("{}");
+      },
+    };
+    await runRelayLoop({
+      jobId: "job",
+      runner: "run-1",
+      executor: engine,
+      relay,
+      signal: new AbortController().signal,
+    });
+    expect(relay.relayAnswer).toHaveBeenCalledTimes(3);
+    expect(sent).toEqual([
+      { ticket: "t1", seq: 1, output: { content: "{}", finishReason: "stop" } },
+    ]);
   });
 
   it("echoes each ticket's seq over two rounds and waits through an idle poll", async () => {
@@ -241,6 +297,25 @@ describe("an engine's error held back (F-421-12)", () => {
     expect(sent).toEqual([]);
   });
 
+  it("outlasts a slow next page once this one has begun to leave (F-421-15)", async () => {
+    const { sent } = failing(cutOff, { tookMs: 100 });
+    await vi.advanceTimersByTimeAsync(50);
+    window.dispatchEvent(new Event("beforeunload"));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(sent).toEqual([]);
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(sent).toEqual([]);
+  });
+
+  it("still reports it within the ticket's time when the author stayed after all", async () => {
+    const { sent } = failing(cutOff, { tookMs: 100 });
+    await vi.advanceTimersByTimeAsync(50);
+    window.dispatchEvent(new Event("beforeunload"));
+    await vi.advanceTimersByTimeAsync(50_000);
+    expect(sent).toEqual([{ ticket: "t1", seq: 1, error: cutOff }]);
+  });
+
   it("does not delay the author's cancel", async () => {
     const { sent, ended, relayLoop } = failing(cutOff);
     await vi.advanceTimersByTimeAsync(100);
@@ -401,6 +476,34 @@ describe("answer size", () => {
       ticket: "t1",
       seq: 1,
       error: { code: "provider_error", detail: "output too large" },
+    });
+  });
+
+  it("shortens a provider's error that would be larger than the server takes (T-241)", () => {
+    const fits = relayAnswerFor(ticket(1, 1000), {
+      error: { code: "engine_unavailable", status: 500, detail: "x".repeat(100) },
+    });
+    expect(fits).toEqual({
+      ticket: "t1",
+      seq: 1,
+      error: { code: "engine_unavailable", status: 500, detail: "x".repeat(100) },
+    });
+    // The server acts on the code: it stays, and no status is made up (F-N6s1-4).
+    const large = relayAnswerFor(ticket(1, 1000), {
+      error: { code: "context_too_large", detail: "x".repeat(2000) },
+    });
+    expect(large).toStrictEqual({
+      ticket: "t1",
+      seq: 1,
+      error: { code: "context_too_large", detail: "error too large" },
+    });
+    const unavailable = relayAnswerFor(ticket(1, 1000), {
+      error: { code: "engine_unavailable", status: 500, detail: "x".repeat(2000) },
+    });
+    expect(unavailable).toEqual({
+      ticket: "t1",
+      seq: 1,
+      error: { code: "engine_unavailable", status: 500, detail: "error too large" },
     });
   });
 

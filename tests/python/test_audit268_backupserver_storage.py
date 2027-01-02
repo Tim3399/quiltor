@@ -30,6 +30,8 @@ from quiltor.application.backup_manifest import (
     build_manifest_files,
     manifest_identifier,
 )
+from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.test_audit268_backupserver_support import (
     PUBLIC_URL,
     BackupServerCase,
@@ -60,7 +62,7 @@ def make_directory_link(test: unittest.TestCase, link: Path, target: Path) -> No
 
 
 def raw_exchange(port: int, request: bytes, *, half_close: bool = True) -> bytes:
-    with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+    with socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT) as sock:
         sock.sendall(request)
         if half_close:
             sock.shutdown(socket.SHUT_WR)
@@ -121,7 +123,7 @@ class PathHandlingTest(BackupServerCase):
                     body = b"" if method == "PUT" else None
                     status, _, _ = self.request(method, path, body)
                     self.assertIn(status, {400, 404, 405}, f"{method} {path}")
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     def test_world_name_cannot_collide_with_internal_names(self) -> None:
         # Worlds named like the lock file, the quarantine or the sync head are legal names
@@ -198,17 +200,17 @@ class SizeAndQuotaTest(BackupServerCase):
         self.assertTrue(self._put_head("-1").startswith(b"HTTP/1.0 413"))
         self.assertTrue(self._put_head("101", b"x" * 101).startswith(b"HTTP/1.0 413"))
         self.assertTrue(self._put_head("abc").startswith(b"HTTP/1.0 400"))
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     def test_truncated_body_is_refused(self) -> None:
         answer = self._put_head("10", b"abc")
         self.assertTrue(answer.startswith(b"HTTP/1.0 400"))
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     def test_body_must_hash_to_its_name(self) -> None:
         status, _, _ = self.request("PUT", f"/v1/worlds/w/blobs/{DIGEST}", b"not the preimage")
         self.assertEqual(status, 400)
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     def test_explicit_quota_is_enforced_and_counts_orphan_blobs(self) -> None:
         self.server_module.POLICIES = {
@@ -293,7 +295,7 @@ class StreamedUploadTest(BackupServerCase):
     ) -> None:
         payload = b"x" * 300_000
         digest = hashlib.sha256(payload).hexdigest()
-        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+        with socket.create_connection(("127.0.0.1", self.port), timeout=REQUEST_TIMEOUT) as sock:
             sock.sendall(
                 (
                     f"PUT /v1/worlds/w/blobs/{digest} HTTP/1.0\r\n"
@@ -414,7 +416,7 @@ class StreamedUploadTest(BackupServerCase):
     def test_s268_203_failed_uploads_leave_no_temporary_file(self) -> None:
         status, _, _ = self.request("PUT", f"/v1/worlds/w/blobs/{DIGEST}", b"not the preimage")
         self.assertEqual(status, 400)
-        with socket.create_connection(("127.0.0.1", self.port), timeout=5) as sock:
+        with socket.create_connection(("127.0.0.1", self.port), timeout=REQUEST_TIMEOUT) as sock:
             sock.sendall(
                 (
                     f"PUT /v1/worlds/w/blobs/{DIGEST} HTTP/1.0\r\n"
@@ -428,7 +430,7 @@ class StreamedUploadTest(BackupServerCase):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and self.stored_files():
             time.sleep(0.05)
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
 
 class SocketTimeoutTest(BackupServerCase):
@@ -450,17 +452,7 @@ class SocketTimeoutTest(BackupServerCase):
                 pass
 
         httpd = SpyServer(("127.0.0.1", 0), SpyHandler)
-        thread = threading.Thread(
-            target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        thread.start()
-
-        def stop() -> None:
-            httpd.shutdown()
-            httpd.server_close()
-            thread.join(timeout=5)
-
-        self.addCleanup(stop)
+        self.addCleanup(serve(httpd))
         return httpd, seen, started
 
     # S268-201: neither Handler.timeout nor the Server sets a socket timeout (server.py
@@ -481,13 +473,13 @@ class SocketTimeoutTest(BackupServerCase):
         held = [socket.create_connection(("127.0.0.1", port), timeout=2) for _ in range(2)]
         self.addCleanup(lambda: [s.close() for s in held])
         time.sleep(0.3)  # let both handler threads start and park on the silent sockets
-        with socket.create_connection(("127.0.0.1", port), timeout=2) as third:
+        with socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT) as third:
             answer = third.recv(100)
         self.assertTrue(answer.startswith(b"HTTP/1.0 503"), answer)
         held[0].close()
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
-            with socket.create_connection(("127.0.0.1", port), timeout=2) as again:
+            with socket.create_connection(("127.0.0.1", port), timeout=REQUEST_TIMEOUT) as again:
                 again.sendall(b"GET /nowhere HTTP/1.0\r\n\r\n")
                 if not again.recv(100).startswith(b"HTTP/1.0 503"):
                     return
@@ -582,7 +574,7 @@ class PolicyTest(BackupServerCase):
         status, _, answer = self.request("PUT", f"/v1/worlds/w/blobs/{DIGEST}", b"")
         self.assertEqual(status, 403)
         self.assertEqual(json.loads(answer)["code"], "cloud.read_only")
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     def test_expiry_during_a_slow_upload_is_caught_under_the_account_lock(self) -> None:
         self._policy(deleteAfter=self._iso(100))
@@ -600,7 +592,7 @@ class PolicyTest(BackupServerCase):
         status, _, answer = self.request("PUT", f"/v1/worlds/w/blobs/{digest}", payload)
         self.assertEqual(status, 403)
         self.assertEqual(json.loads(answer)["code"], "cloud.account_expired")
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
 
 class ResponseHygieneTest(BackupServerCase):
@@ -658,7 +650,7 @@ class ResponseHygieneTest(BackupServerCase):
             with self.subTest(method=method):
                 status, _, _ = self.request(method, f"/v1/worlds/w/blobs/{DIGEST}", None)
                 self.assertEqual(status, 501)
-        self.assertEqual(self.stored_files(), [])
+        self.assert_nothing_stored()
 
     def test_access_log_never_contains_the_token_or_the_body(self) -> None:
         payload = b"Der Morgen lag still ueber dem Hafen."

@@ -52,16 +52,28 @@ export type AssistantProposal =
         profile?: Profile;
         aliases?: FigureNode["aliases"];
       };
+      /** Not from the server: the author adds it to this element instead (D-838). */
+      into?: { id: string };
+      /** Not from the server: the texts of the author's the author chose to replace, each
+       * text by the place it was at. */
+      replace?: Record<string, string>;
+      /** Only in the editor's draft: the other names as typed. */
+      aliasText?: string;
     }
   | {
       kind: "update_element";
       elementId: string;
       patch: Partial<Pick<FigureNode, "name" | "label" | "sub" | "profile" | "aliases">>;
+      replace?: Record<string, string>;
+      aliasText?: string;
     }
   | {
       kind: "create_timeline_moment";
       tempId: string;
       moment: Partial<Pick<TimelineMoment, "title" | "date" | "note">>;
+      /** As for an element. */
+      into?: { id: string };
+      replace?: Record<string, string>;
     }
   | {
       kind: "create_relationship";
@@ -91,6 +103,7 @@ export type AssistantProposal =
         /** @deprecated Accepted only for v1 assistant responses. */
         style?: FigureEdge["style"];
       };
+      replace?: Record<string, string>;
     }
   | { kind: "mark_deceased"; elementId: string; momentId: string }
   | { kind: "set_presence"; elementId: string; placeId: string; momentId?: string }
@@ -115,7 +128,15 @@ export interface ExtractionMissing {
   scope: "chapter" | "from" | "range" | "note";
   /** The author's own first words of the place; for `from` and `range`. */
   startsWith?: string;
-  reason: "timeout" | "validation" | "engine" | "not_picked_up" | "too_long" | "stopped" | "other";
+  reason:
+    | "timeout"
+    | "validation"
+    | "engine"
+    | "not_picked_up"
+    | "too_long"
+    | "context_too_large"
+    | "stopped"
+    | "other";
 }
 
 export interface AssistantReply {
@@ -141,6 +162,8 @@ export interface AssistantReply {
     missing?: ExtractionMissing[];
   } | null;
   agentTrace?: Array<{ step: string; [key: string]: unknown }>;
+  /** Beside the reply of a job, not part of it. */
+  resume?: ExtractionResume;
   broadScope?: { chapterCount: number; estimateSeconds: number };
   clarification?: { candidates: Array<{ id: string; name: string; kind: string }> };
   staleWorld?: { expectedRevision: number; currentRevision: number };
@@ -151,10 +174,18 @@ export interface AssistantReply {
   };
 }
 
+/** An ended extraction another run can go on from, and the part it begins with (T-346). */
+export type ExtractionResume = { jobId: string; part: number };
+
 /** Why a job on the user's own engine failed: a code to word, never text to show. */
 export type AssistantEngineError = { code: string; detail?: string; resetAt?: string };
 
 /** One window of the server engine's usage limit: the share used and when it resets (T-584). */
+/** Whether this account must agree before the server AI sees its texts, and has (T-713). */
+export type ServerAiConsent =
+  | { required: false }
+  | { required: true; version: number; agreed: boolean; agreedAt?: string };
+
 export type AssistantUsageShare = { percent: number; resetAt: string };
 
 /** GET /api/assistant/usage: never an amount. Unmetered for the local owner (T-584 F-584-1). */
@@ -180,6 +211,8 @@ export interface AssistantJobState {
   engine?: string;
   /** When a usage limit that stopped the job resets, UTC (T-584); absent otherwise. */
   resetAt?: string;
+  /** The part another run can go on from: the job kept the finished ones before it (T-346). */
+  resumePart?: number;
   createdAt: string;
   startedAt?: string | null;
   finishedAt?: string | null;

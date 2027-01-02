@@ -13,17 +13,27 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Literal, Protocol
 
 from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups.errors import BackupRequestInvalid, BackupSnapshotNotFound
 from quiltor.application.backups.ports import BackupRepository, RemoteBackupGateway, SnapshotHistory
+from quiltor.application.backups.remote_stock import RemoteStock
 from quiltor.application.backups.repeats import RestoreRepeats, restore_what
-from quiltor.application.backups.types import BackupAuthorization
+from quiltor.application.backups.types import (
+    BackupAuthorization,
+    DamagedWorldSources,
+    RestoreAnswer,
+    ServerSource,
+    VersionSource,
+    WorldBackupContext,
+)
 from quiltor.application.documents.ports import DocumentRepository
+from quiltor.application.documents.types import DocumentLocation
 from quiltor.application.errors import ApplicationConflict
 from quiltor.application.server_time import wire_time
 from quiltor.application.telemetry import UseCaseObserver
+from quiltor.application.worlds.types import WorldPaths
 
 Source = Literal["version", "local", "server"]
 _WHAT: dict[str, str] = {"version": "version", "local": "local", "server": "server"}
@@ -46,27 +56,27 @@ class DamagedWorldStore(Protocol):
     def put_aside(self, world_id: str) -> Path: ...
     def check_local_backup(self, name: str, backups: Path) -> None: ...
     def check_version(self, world_id: str, ref: str) -> None: ...
-    def paths_for(self, world_id: str) -> Any: ...
+    def paths_for(self, world_id: str) -> WorldPaths: ...
 
 
 class RestoreWays(Protocol):
     """The existing restores of BackupUseCases, unchanged."""
 
     def context(
-        self, world_id: str, endpoint_url: str, location: Any, *, title: str = ""
-    ) -> Any: ...
+        self, world_id: str, endpoint_url: str, location: DocumentLocation, *, title: str = ""
+    ) -> WorldBackupContext: ...
     def restore_local(
-        self, name: str, location: Any, request_key: str | None = None
-    ) -> dict[str, Any]: ...
+        self, name: str, location: DocumentLocation, request_key: str | None = None
+    ) -> RestoreAnswer: ...
     def restore_version(
         self,
-        context: Any,
-        location: Any,
+        context: WorldBackupContext,
+        location: DocumentLocation,
         world_id: str,
         owner_sub: str,
         revision_id: str,
         request_key: str | None = None,
-    ) -> dict[str, Any]: ...
+    ) -> RestoreAnswer: ...
     def restore_remote(
         self,
         world_id: str,
@@ -76,11 +86,11 @@ class RestoreWays(Protocol):
         authorization: BackupAuthorization | None,
         request_key: str | None = None,
         *,
-        stock: Any = None,
-    ) -> dict[str, Any]: ...
+        stock: RemoteStock | None = None,
+    ) -> RestoreAnswer: ...
     def prepare_remote(
-        self, context: Any, snapshot_id: str, authorization: BackupAuthorization
-    ) -> Any: ...
+        self, context: WorldBackupContext, snapshot_id: str, authorization: BackupAuthorization
+    ) -> RemoteStock: ...
 
 
 @dataclass(frozen=True)
@@ -90,7 +100,7 @@ class ServerRestore:
 
     world_id: str
     ref: str
-    context: Any
+    context: WorldBackupContext
 
 
 class DamagedWorldRecovery:
@@ -122,8 +132,8 @@ class DamagedWorldRecovery:
         endpoint: str,
         authorization: Callable[[], BackupAuthorization] | None,
         *,
-        locked: Callable[[], AbstractContextManager[Any]] = nullcontext,
-    ) -> dict[str, Any]:
+        locked: Callable[[], AbstractContextManager[object]] = nullcontext,
+    ) -> DamagedWorldSources:
         """What the world can be restored from. `authorization` is None where the backup
         server is out of reach for the deployment (D-61): then there is no server section.
 
@@ -136,7 +146,7 @@ class DamagedWorldRecovery:
             )
         if authorization is not None and context is not None:
             result["remote"] = self.remote_section(context, endpoint, authorization)
-        remote: dict[str, Any] | None = result.get("remote")
+        remote = result.get("remote")
         others = bool(result["local"]) or bool(remote and remote["snapshots"])
         if unreadable is not None and not others and (remote is None or remote["available"]):
             # Nothing else to offer: an empty list would say there is no state at all,
@@ -147,7 +157,7 @@ class DamagedWorldRecovery:
 
     def local_sources(
         self, world_id: str, owner_sub: str, endpoint: str
-    ) -> tuple[dict[str, Any], Any | None, BackupContractError | None]:
+    ) -> tuple[DamagedWorldSources, WorldBackupContext | None, BackupContractError | None]:
         """The part of `sources` read from this machine, under the caller's lock (T-525), and
         the context for the server's list when there is an endpoint; that list is read with
         `remote_section` after the lock is let go. Last, the error of a history that could
@@ -166,15 +176,17 @@ class DamagedWorldRecovery:
             # server below: it must not take the backups the world can still come back from.
             # The route logs it once, as backup.damaged_history_skipped.
             entries = None
-        versions = [
+        kinds = self._history.kinds(context, entries) if entries else []
+        versions: list[VersionSource] = [
             {
                 "id": entry["id"],
                 "created": wire_time(entry.get("created", "")),
                 "message": entry.get("message", ""),
+                "kind": kind,
             }
-            for entry in reversed(entries or [])
+            for entry, kind in reversed(list(zip(entries or [], kinds, strict=True)))
         ]
-        result: dict[str, Any] = {
+        result: DamagedWorldSources = {
             "ok": True,
             "title": details.get("title", ""),
             "versions": versions,
@@ -186,10 +198,10 @@ class DamagedWorldRecovery:
 
     def remote_section(
         self,
-        context: Any,
+        context: WorldBackupContext,
         endpoint: str,
         authorization: Callable[[], BackupAuthorization],
-    ) -> dict[str, Any]:
+    ) -> ServerSource:
         """The server's versions; network only, so no lock may be held around it (T-525)."""
         try:
             snapshots = self._remote.snapshots(context, authorization())
@@ -215,7 +227,7 @@ class DamagedWorldRecovery:
         ref: str,
         request_key: str | None,
         endpoint: str,
-    ) -> dict[str, Any] | ServerRestore:
+    ) -> RestoreAnswer | ServerRestore:
         """Step 1 of a restore from the server, under the caller's locks (T-525): the answer of
         this very request if it is done, else the checks of `_restore` and the context to fetch
         with. Nothing is changed."""
@@ -226,7 +238,9 @@ class DamagedWorldRecovery:
             return answer
         return ServerRestore(world_id, ref, self._ways.context(world_id, endpoint, location))
 
-    def gather(self, plan: ServerRestore, authorization: Callable[[], BackupAuthorization]) -> Any:
+    def gather(
+        self, plan: ServerRestore, authorization: Callable[[], BackupAuthorization]
+    ) -> RemoteStock:
         """Step 2: the version and its files, fetched and checked, holding no lock (T-525)."""
         return self._ways.prepare_remote(plan.context, plan.ref, authorization())
 
@@ -240,8 +254,8 @@ class DamagedWorldRecovery:
         *,
         endpoint: str = "",
         authorization: Callable[[], BackupAuthorization] | None = None,
-        locked: Callable[[], AbstractContextManager[Any]] = nullcontext,
-    ) -> dict[str, Any]:
+        locked: Callable[[], AbstractContextManager[object]] = nullcontext,
+    ) -> RestoreAnswer:
         """`locked` gives the caller's locks (the world's lifecycle lock, then app.lock). They
         are held for each step that reads or changes the world, and never while the server is
         asked (T-525). A restore from the server takes three steps:
@@ -257,7 +271,7 @@ class DamagedWorldRecovery:
         if source == "server" and authorization is not None:
             with locked():
                 begun = self.begin_server(world_id, owner_sub, ref, request_key, endpoint)
-            if isinstance(begun, dict):
+            if not isinstance(begun, ServerRestore):
                 return begun
             stock = self.gather(begun, authorization)
         with locked():
@@ -277,8 +291,8 @@ class DamagedWorldRecovery:
         request_key: str | None,
         endpoint: str,
         authorization: Callable[[], BackupAuthorization] | None,
-        stock: Any = None,
-    ) -> dict[str, Any]:
+        stock: RemoteStock | None = None,
+    ) -> RestoreAnswer:
         with self._observer.observe("backup", "restore_damaged"):
             location = self._worlds.paths_for(world_id).documents
             answer = self._done_or_checked(world_id, owner_sub, source, ref, request_key, location)
@@ -322,8 +336,8 @@ class DamagedWorldRecovery:
         source: str,
         ref: str,
         request_key: str | None,
-        location: Any,
-    ) -> dict[str, Any] | None:
+        location: DocumentLocation,
+    ) -> RestoreAnswer | None:
         """The receipt's answer if this very request is done; else None once the world is
         this account's and still damaged (raises otherwise)."""
         # The same request again: its restore is done, the receipt is in the world.
@@ -331,7 +345,7 @@ class DamagedWorldRecovery:
             location.database, request_key, restore_what(_WHAT[source], ref)
         )
         if receipt is not None:
-            return dict(receipt.answer)
+            return receipt.answer.copy()
         try:
             self._worlds.require_damaged_owner(world_id, owner_sub)
         except FileNotFoundError:
@@ -348,7 +362,7 @@ class DamagedWorldRecovery:
         world_id: str,
         source: str,
         ref: str,
-        location: Any,
+        location: DocumentLocation,
         endpoint: str,
         authorization: Callable[[], BackupAuthorization] | None,
     ) -> None:

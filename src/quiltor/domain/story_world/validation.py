@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import TypeGuard
 
@@ -16,6 +17,10 @@ from quiltor.domain.storyboard.element_notes import (
 )
 from quiltor.domain.text_offsets import utf16_length, utf16_offsets_to_indices
 
+#: Eleven years of writing days; the client drops the oldest beyond it.
+MAX_WRITING_DAYS = 4_000
+_MAX_GARDEN_MINIMUMS = 200
+_CALENDAR_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 NOTE_REFERENCE_KINDS = {"entity", "place", "timeline", "chapter", "storyboard"}
 LEGACY_PROFILE_KEYS = ("alter", "rolle", "aussehen", "herkunft", "stimme")
 
@@ -530,11 +535,81 @@ def _valid_mentions(raw: object, body: str) -> bool:
     return True
 
 
-def _valid_chapter(chapter: JsonObject) -> bool:
+def _valid_count(owner: Mapping[str, object], key: str, low: int, high: int) -> bool:
+    """An optional whole number of ``owner`` between ``low`` and ``high``."""
+    value = owner.get(key, low)
+    return type(value) is int and low <= value <= high
+
+
+def _calendar_date(value: object) -> bool:
+    """A day that exists, written YYYY-MM-DD."""
+    if not isinstance(value, str) or not _CALENDAR_DATE.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
+
+
+def valid_writing_days(days: Mapping[str, object]) -> bool:
+    """Words written per local calendar day; below zero where more was removed than added."""
+    limit = 10_000_000
+    return len(days) <= MAX_WRITING_DAYS and all(
+        _calendar_date(day) and _valid_count(days, day, -limit, limit) for day in days
+    )
+
+
+def _ascending_days(days: Sequence[object], most: int) -> bool:
+    """Days that exist, in their order and none twice."""
+    return len(days) <= most and all(
+        _calendar_date(day) and (not at or str(days[at - 1]) < str(day))
+        for at, day in enumerate(days)
+    )
+
+
+def valid_writing_garden(garden: Mapping[str, object]) -> bool:
+    """The minimum of a day, each from its day on, and the days that stay (T-489)."""
+    minimums = as_array(garden.get("minimums", []))
+    kept = as_array(garden.get("keptDays", []))
+    if minimums is None or kept is None or not _ascending_days(kept, MAX_WRITING_DAYS):
+        return False
+    rows = [row for row in map(as_object, minimums) if row is not None]
+    return (
+        len(rows) == len(minimums)
+        and all("words" in row and _valid_count(row, "words", 1, 100_000) for row in rows)
+        and _ascending_days([row.get("from") for row in rows], _MAX_GARDEN_MINIMUMS)
+    )
+
+
+def _valid_writing_goals(document: JsonObject) -> bool:
+    """The goals of the book, the words written per day and the garden (T-204, T-489)."""
+    if "writingGoal" in document:
+        goal = as_object(document["writingGoal"])
+        if (
+            goal is None
+            or not _valid_count(goal, "wordTarget", 1, 10_000_000)
+            or not _valid_count(goal, "dailyWords", 1, 100_000)
+            or ("dueDate" in goal and not _calendar_date(goal["dueDate"]))
+        ):
+            return False
+    if "writingDays" in document:
+        days = as_object(document["writingDays"])
+        if days is None or not valid_writing_days(days):
+            return False
+    if "writingGarden" in document:
+        garden = as_object(document["writingGarden"])
+        return garden is not None and valid_writing_garden(garden)
+    return True
+
+
+def _valid_chapter(chapter: JsonObject, *, stored: bool) -> bool:
     title, body, note = chapter.get("title", ""), chapter.get("body", ""), chapter.get("note", "")
     if not isinstance(title, str) or not isinstance(body, str) or not isinstance(note, str):
         return False
     if "inBook" in chapter and type(chapter["inBook"]) is not bool:
+        return False
+    if not _valid_count(chapter, "wordTarget", 1, 1_000_000):
         return False
     chapter_id = chapter.get("id")
     if (
@@ -545,7 +620,8 @@ def _valid_chapter(chapter: JsonObject) -> bool:
         or len(body) > 10_000_000
     ):
         return False
-    if "storyTime" in chapter and not valid_story_time_reference(chapter["storyTime"]):
+    story_time = chapter.get("storyTime")
+    if "storyTime" in chapter and not valid_story_time_reference(story_time, stored=stored):
         return False
     if not _valid_note_references(chapter, "note"):
         return False
@@ -556,9 +632,11 @@ def _valid_chapter(chapter: JsonObject) -> bool:
     return _valid_marks(chapter, body)
 
 
-def _valid_trash_entry(entry: JsonObject, live_ids: list[str], trash_ids: set[str]) -> bool:
+def _valid_trash_entry(
+    entry: JsonObject, live_ids: list[str], trash_ids: set[str], *, stored: bool
+) -> bool:
     chapter = as_object(entry.get("chapter"))
-    if chapter is None or not valid_manuscript({"chapters": [chapter]}):
+    if chapter is None or not valid_manuscript({"chapters": [chapter]}, stored=stored):
         return False
     chapter_id = chapter.get("id")
     if not isinstance(chapter_id, str) or chapter_id in live_ids or chapter_id in trash_ids:
@@ -619,7 +697,9 @@ def _valid_trash_entry(entry: JsonObject, live_ids: list[str], trash_ids: set[st
     )
 
 
-def valid_manuscript(payload: object) -> bool:
+def valid_manuscript(payload: object, *, stored: bool = False) -> bool:
+    """`stored` is for reading what a world already holds; see `valid_story_time_reference`."""
+
     document = as_object(payload)
     chapters = as_array(document.get("chapters")) if document is not None else None
     if document is None or chapters is None:
@@ -639,13 +719,15 @@ def valid_manuscript(payload: object) -> bool:
         symbols = as_array(document["activeSymbols"])
         if symbols is None or any(not isinstance(item, str) for item in symbols):
             return False
+    if not _valid_writing_goals(document):
+        return False
     ids: list[str] = []
     for item in chapters:
         chapter = as_object(item)
         chapter_id = chapter.get("id") if chapter is not None else None
         if chapter is None or not isinstance(chapter_id, str) or not chapter_id:
             return False
-        if not _valid_chapter(chapter):
+        if not _valid_chapter(chapter, stored=stored):
             return False
         ids.append(chapter_id)
     if len(ids) != len(set(ids)):
@@ -656,7 +738,7 @@ def valid_manuscript(payload: object) -> bool:
     trash_ids: set[str] = set()
     for item in trash:
         entry = as_object(item)
-        if entry is None or not _valid_trash_entry(entry, ids, trash_ids):
+        if entry is None or not _valid_trash_entry(entry, ids, trash_ids, stored=stored):
             return False
     try:
         structure_or_flat(ids, document.get("structure"))

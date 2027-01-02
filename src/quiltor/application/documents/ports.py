@@ -5,8 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from quiltor.application.documents.types import DocumentWriter, StoredDocument
+from quiltor.application.documents.types import AssistantInteraction, DocumentWriter, StoredDocument
 from quiltor.application.errors import ApplicationConflict
+from quiltor.domain.json_values import JsonObject
 
 DocumentKind = Literal["manuscript", "figures", "storyboards"]
 
@@ -34,7 +35,7 @@ class RevisionConflict(ApplicationConflict):
 
 
 class DocumentRepository(Protocol):
-    def load(self, kind: DocumentKind, database: Path) -> dict[str, Any]: ...
+    def load(self, kind: DocumentKind, database: Path) -> JsonObject: ...
 
     def migrate(self, database: Path) -> None:
         """Bring a staged world database to the current schema before it is read."""
@@ -68,11 +69,12 @@ class DocumentRepository(Protocol):
         error: str,
         database: Path | None,
         engine: str = "server",
+        provider: str = "",
     ) -> str: ...
 
     def list_assistant_interactions(
         self, database: Path, limit: int = 50
-    ) -> list[dict[str, Any]]: ...
+    ) -> list[AssistantInteraction]: ...
 
 
 __all__ = ["DocumentKind", "DocumentRepository", "RevisionConflict"]

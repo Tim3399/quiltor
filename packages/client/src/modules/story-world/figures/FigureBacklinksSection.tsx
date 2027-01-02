@@ -58,7 +58,9 @@ export function FigureBacklinksSection({ figure }: { figure: FigureNode }) {
                     .filter(Boolean)
                     .join(" – ")}
                   title={backlink.source.label}
-                  description={[detail, surface ? `„${surface}“` : ""].filter(Boolean).join(" · ")}
+                  description={[detail, surface ? t("quotedText", { text: surface }) : ""]
+                    .filter(Boolean)
+                    .join(" · ")}
                   metadata={source.label}
                   leading={source.icon}
                   onSelect={() => referenceContext.onOpenBacklink(backlink)}

@@ -1,0 +1,8 @@
+{
+  "ok": true,
+  "title": "Der gläserne Atlas",
+  "versions": [],
+  "historyAvailable": false,
+  "local": [],
+  "remote": { "endpoint": "https://sync.example", "available": false, "snapshots": [] }
+}

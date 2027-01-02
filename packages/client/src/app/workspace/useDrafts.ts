@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { isDocumentV1, isSameDocumentV1, quiltorClient } from "../../platform";
+import { isDocumentV1, isSameDocumentV1 } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
+import { type DocumentFamily, documentGateway } from "./documentFamilies";
 import {
-  type DocumentFamily,
   type DraftHolder,
   type DraftSlot,
   type FoundDraft,
@@ -20,7 +20,7 @@ import {
   storeIsOpen,
   withSaveMark,
 } from "./draftStore";
-import { holdPage, newPageId, openPages, whenClosed } from "./openPages";
+import { holdPage, newRandomId, openPages, whenClosed } from "./openPages";
 import { keepsDraft, type UnsavedCause } from "./useAutosave";
 
 /** Drafts of unsaved work: when they are kept, offered and let go of (T-427). */
@@ -34,7 +34,7 @@ export type DraftState = "kept" | "no-space" | "not-kept";
 
 export interface DraftOffer {
   found: FoundDraft;
-  /** Written by another version, in a shape this one cannot send. */
+  /** This version cannot send it: it holds a refused value, or another version wrote it. */
   unreadable: boolean;
   /** Past its lifetime: closing the offer deletes it (T-528). */
   expired: boolean;
@@ -67,23 +67,9 @@ type Origin = Ground & { decision: boolean };
 
 const LEAVING: UnsavedCause = { kind: "leaving" };
 
-interface Gateway {
-  revision(): number | undefined;
-  saveMark(): SaveMark | undefined;
-}
-
-function gateway(family: DocumentFamily): Gateway {
-  const { application } = quiltorClient;
-  return family === "manuscript"
-    ? application.manuscript
-    : family === "figures"
-      ? application.storyWorld
-      : application.storyboards;
-}
-
 /** Where the text on the page stands right now. */
 function groundOf(family: DocumentFamily): Ground {
-  const of = gateway(family);
+  const of = documentGateway(family);
   return { baseRevision: of.revision(), mark: of.saveMark() };
 }
 
@@ -135,7 +121,7 @@ export function useDrafts({
    */
   keeps?: boolean;
 }) {
-  const [page] = useState(newPageId);
+  const [page] = useState(newRandomId);
   const liveRef = useLatest({
     holder,
     worldId,

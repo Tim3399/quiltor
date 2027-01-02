@@ -1,5 +1,5 @@
 import { EditorView } from "@codemirror/view";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -195,6 +195,7 @@ vi.mock("@xyflow/react", () => ({
   Position: { Bottom: "bottom", Top: "top" },
   applyNodeChanges: (_changes: unknown, nodes: unknown) => nodes,
   useUpdateNodeInternals: () => vi.fn(),
+  useStoreApi: () => ({ getState: () => ({ nodeLookup: new Map() }) }),
 }));
 
 afterEach(() => {
@@ -272,7 +273,7 @@ describe("PlacesWorkspace map overlays", () => {
     expect(container.querySelector(".places-inspector")).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("place-node-a"));
-    expect(screen.getByRole("dialog", { name: "Orte-Inspector" })).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Orte-Inspector" })).toBeInTheDocument();
   });
 
   it("uses one centered empty state instead of duplicating it in the inspector", () => {
@@ -375,7 +376,12 @@ describe("PlacesWorkspace map overlays", () => {
   it("keeps compact measurement on the map and opens the last place after measuring", () => {
     vi.stubGlobal(
       "matchMedia",
-      vi.fn(() => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })),
+      // Compact, but wider than the phone row that hands the measuring toggle to the menu.
+      vi.fn((query: string) => ({
+        matches: query !== "(max-width: 380px)",
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
     );
     render(
       <I18nProvider>
@@ -385,16 +391,16 @@ describe("PlacesWorkspace map overlays", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "Distanz messen" }));
     fireEvent.click(screen.getByTestId("place-node-a"));
-    expect(screen.queryByRole("dialog", { name: "Orte-Inspector" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Orte-Inspector" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("place-node-f"));
-    expect(screen.queryByRole("dialog", { name: "Orte-Inspector" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("complementary", { name: "Orte-Inspector" })).not.toBeInTheDocument();
     expect(
       screen.getAllByTestId("distance-edge").find((edge) => edge.dataset.edgeId === "distance:a:f"),
     ).toHaveAttribute("data-class-name", "distance-edge is-targeted");
 
     fireEvent.click(screen.getByRole("button", { name: "Distanz messen" }));
-    expect(screen.getByRole("dialog", { name: "Orte-Inspector" })).toHaveTextContent("F");
+    expect(screen.getByRole("complementary", { name: "Orte-Inspector" })).toHaveTextContent("F");
   });
 
   it("selects and measures labeled place nodes with Enter and Space", () => {
@@ -615,9 +621,14 @@ describe("deleting places", () => {
 
   const requestDeletion = async (placeId: string) => {
     fireEvent.click(screen.getByTestId(`place-node-${placeId}`));
-    fireEvent.click(screen.getByRole("button", { name: "Ortsaktionen" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Ort löschen" }));
+    fireEvent.click(deleteButton());
   };
+  const panel = () => screen.getByRole("complementary", { name: "Orte-Inspector" });
+  const deleteButton = () => within(panel()).getByRole("button", { name: "Ort löschen" });
+  const confirm = () =>
+    within(screen.getByRole("alertdialog", { name: "Ort löschen" })).getByRole("button", {
+      name: "Ort löschen",
+    });
 
   const useCompactLayout = () => {
     vi.stubGlobal("matchMedia", (query: string) => ({
@@ -627,30 +638,25 @@ describe("deleting places", () => {
     }));
   };
 
-  it("closes the compact inspector and announces why an occupied map is protected", async () => {
+  it("keeps the delete button, disabled with the reason, while a map holds places", () => {
     useCompactLayout();
     const onChange = vi.fn();
     render(
       <ControlledPlaces initialState={{ nodes: [map, child], edges: [] }} onChange={onChange} />,
     );
 
-    const mapNode = screen.getByTestId("place-node-map");
-    mapNode.focus();
-    fireEvent.click(mapNode);
-    expect(screen.getByRole("dialog", { name: "Orte-Inspector" })).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("place-node-map"));
 
-    fireEvent.click(screen.getByRole("button", { name: "Ort löschen" }));
-
-    expect(screen.queryByRole("dialog", { name: "Orte-Inspector" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("alertdialog", { name: "Ort löschen" })).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "„Weltkarte“ kann noch nicht gelöscht werden.",
+    expect(deleteButton()).toBeDisabled();
+    expect(deleteButton()).toHaveAccessibleDescription(
+      "Darin befindet sich 1 weiterer Ort. Verschiebe oder lösche ihn zuerst.",
     );
-    await waitFor(() => expect(mapNode).toHaveFocus());
+    fireEvent.click(deleteButton());
+    expect(screen.queryByRole("alertdialog", { name: "Ort löschen" })).not.toBeInTheDocument();
     expect(onChange).not.toHaveBeenCalled();
   });
 
-  it("moves compact deletion from the inspector into a focused confirmation", async () => {
+  it("opens a focused confirmation from the panel and leaves the panel beside it", async () => {
     useCompactLayout();
     const onChange = vi.fn();
     render(<ControlledPlaces initialState={{ nodes: [map], edges: [] }} onChange={onChange} />);
@@ -658,14 +664,13 @@ describe("deleting places", () => {
     const mapNode = screen.getByTestId("place-node-map");
     mapNode.focus();
     fireEvent.click(mapNode);
-    fireEvent.click(screen.getByRole("button", { name: "Ort löschen" }));
+    fireEvent.click(deleteButton());
 
-    expect(screen.queryByRole("dialog", { name: "Orte-Inspector" })).not.toBeInTheDocument();
     const confirmation = screen.getByRole("alertdialog", { name: "Ort löschen" });
     const cancel = screen.getByRole("button", { name: "Abbrechen" });
     await waitFor(() => expect(cancel).toHaveFocus());
 
-    fireEvent.click(screen.getByRole("button", { name: "Ort löschen" }));
+    fireEvent.click(confirm());
     expect(confirmation).not.toBeInTheDocument();
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({ nodes: [], edges: [], presence: [] }),
@@ -689,13 +694,10 @@ describe("deleting places", () => {
       />,
     );
 
-    await requestDeletion(map.id);
+    fireEvent.click(screen.getByTestId("place-node-map"));
 
-    expect(screen.queryByRole("alertdialog", { name: "Ort löschen" })).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "„Weltkarte“ kann noch nicht gelöscht werden.",
-    );
-    expect(screen.getByRole("status")).toHaveTextContent(
+    expect(deleteButton()).toBeDisabled();
+    expect(deleteButton()).toHaveAccessibleDescription(
       "Darin befindet sich 1 weiterer Ort. Verschiebe oder lösche ihn zuerst.",
     );
     expect(onChange).not.toHaveBeenCalled();
@@ -715,7 +717,7 @@ describe("deleting places", () => {
     expect(screen.getByRole("alertdialog", { name: "Ort löschen" })).toBeInTheDocument();
 
     rerender(renderWorkspace({ nodes: [map, child], edges: [] }));
-    fireEvent.click(screen.getByRole("button", { name: "Ort löschen" }));
+    fireEvent.click(confirm());
 
     expect(onChange).not.toHaveBeenCalled();
     expect(screen.queryByRole("alertdialog", { name: "Ort löschen" })).not.toBeInTheDocument();
@@ -762,7 +764,7 @@ describe("deleting places", () => {
     );
 
     await requestDeletion(map.id);
-    fireEvent.click(screen.getByRole("button", { name: "Ort löschen" }));
+    fireEvent.click(confirm());
 
     expect(onChange).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -875,6 +877,25 @@ describe("active expanded map chrome", () => {
     expect(changes.at(-1)?.nodes[0].mapScale).toEqual({ unitsPer100px: 50, unitLabel: "km" });
     expect(changes.at(-1)?.nodes[0]).toMatchObject({ mapWidth: 1600, mapHeight: 900 });
     expect(container.querySelector(".place-map-chrome")).toHaveAttribute("data-map-id", map.id);
+  });
+
+  it("starts the scale of a map that has none at one of the default unit", () => {
+    const changes: FigureState[] = [];
+    const { mapScale: _none, ...unscaled } = map;
+    render(
+      <ControlledPlaces
+        initialState={{ nodes: [unscaled], edges: [] }}
+        onChange={(next) => changes.push(next)}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Maßstab von Weltkarte" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Maßstab" }), {
+      target: { value: "50" },
+    });
+    expect(changes.at(-1)?.nodes[0].mapScale).toEqual({
+      unitsPer100px: 50,
+      unitLabel: "Einheiten",
+    });
   });
 
   it("collapses to card controls and activates the map when expanded again", () => {
@@ -1241,12 +1262,23 @@ describe("measuring to a free point", () => {
     );
   });
 
-  it("forgets its points when measuring stops", () => {
+  it.each([
+    ["by Escape", () => fireEvent.keyDown(document, { key: "Escape" })],
+    [
+      "by the button in the toolbar",
+      () => fireEvent.click(screen.getByRole("button", { name: "Distanz messen" })),
+    ],
+    [
+      "by the button of the banner",
+      () => fireEvent.click(screen.getByRole("button", { name: "Distanz messen beenden" })),
+    ],
+  ])("forgets its points when measuring stops %s", (_, stop) => {
     render(<ControlledPlaces initialState={{ nodes: [map, pin], edges: [] }} onChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Distanz messen" }));
     fireEvent.click(screen.getByTestId("place-node-weltkarte"), { clientX: 100, clientY: 100 });
     fireEvent.click(screen.getByTestId("place-node-weltkarte"), { clientX: 400, clientY: 500 });
-    fireEvent.keyDown(document, { key: "Escape" });
+    expect(targeted()).toBeDefined();
+    stop();
     fireEvent.click(screen.getByRole("button", { name: "Distanz messen" }));
 
     expect(
@@ -1316,7 +1348,7 @@ describe("resizing a map with a scale", () => {
     expect(stored(onChange).mapScale?.unitsPer100px).toBeCloseTo(0.125, 10);
     expect(screen.queryByText("Maßstab neu messen?")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Orte rückgängig" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rückgängig" }));
     expect(screen.getByTestId("frame")).toHaveTextContent("1500x1000@0.15");
   });
 
@@ -1353,13 +1385,33 @@ describe("resizing a map with a scale", () => {
     render(<HistoryPlaces onChange={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: "Testverzerrung Nordhafen" }));
     expect(screen.getByText("Maßstab neu messen?")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Orte rückgängig" }));
+    fireEvent.click(screen.getByRole("button", { name: "Rückgängig" }));
     expect(screen.getByTestId("frame")).toHaveTextContent("1500x1000@0.15");
     expect(screen.queryByText("Maßstab neu messen?")).not.toBeInTheDocument();
   });
 });
 
 describe("applying a measured scale", () => {
+  it("shows only the stretch that sets the scale, not the nearest distances", () => {
+    const at = (id: string, x: number) => ({ id, type: "ort" as const, name: id, x, y: 0 });
+    render(
+      <ControlledPlaces
+        initialState={{ nodes: [at("hafen", 0), at("markt", 400), at("kap", 900)], edges: [] }}
+        onChange={vi.fn()}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Distanz messen" }));
+    expect(screen.getAllByTestId("distance-edge")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("button", { name: "Auf der Karte messen" }));
+    expect(screen.queryAllByTestId("distance-edge")).toHaveLength(0);
+    fireEvent.click(screen.getByRole("button", { name: "Testfläche" }), { clientX: 0, clientY: 0 });
+    fireEvent.click(screen.getByRole("button", { name: "Testfläche" }), {
+      clientX: 300,
+      clientY: 0,
+    });
+    expect(screen.getAllByTestId("distance-edge")).toHaveLength(1);
+  });
+
   it("returns to measuring distances, where the legend shows the new scale", () => {
     const onChange = vi.fn();
     render(

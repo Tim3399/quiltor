@@ -181,18 +181,58 @@ class ConfigTests(unittest.TestCase):
         loaded = path_filter.load_config()
         self.assertIn("browser", loaded.groups)
 
+    def test_the_photos_run_every_suite_that_reads_them(self):
+        """F-414-5: the folder was the backend suite's alone before the client read it (T-414)."""
+        folder = "tests/fixtures/real-files"
+        readers = {
+            "client": "packages/client/src/modules/story-world/places/imageOrientation.test.ts",
+            "browser": "tests/design/map-image-orientation.spec.ts",
+        }
+        for group, reader in readers.items():
+            self.assertIn(folder, (REPO_ROOT / reader).read_text(encoding="utf-8"), group)
+        selected, everything = path_filter.plan(
+            path_filter.load_config(), [f"{folder}/photo-exif6.jpg"]
+        )
+        self.assertEqual(everything, [])
+        for group in ("checks", "python", *readers):
+            with self.subTest(group=group):
+                self.assertTrue(selected[group])
+
+    def test_either_language_guide_runs_the_test_that_compares_them(self):
+        """T-303: the AppArmor profile stands in both."""
+        for guide in ("docs/operations/installation.md", "docs/betrieb/installation.md"):
+            with self.subTest(guide=guide):
+                selected, _ = path_filter.plan(path_filter.load_config(), [guide])
+                self.assertTrue(selected["python"])
+
+    def test_a_shell_script_anywhere_runs_the_checks(self):
+        repository = path_filter.load_config(REPO_ROOT / ".github" / "test-paths.json")
+        for path in ("zz.sh", "scripts/zz.sh", "apps/zz/run.bash"):
+            selected, unknown = path_filter.plan(repository, [path])
+            # A path no rule claims selects every group, so it must be claimed to say anything.
+            self.assertEqual(unknown, [], path)
+            self.assertTrue(selected["checks"], path)
+
     def test_the_desktop_window_runs_for_what_it_depends_on_and_not_for_dist(self):
         """T-459 F-459-1: the book's sources select it, the built dist/ alone does not."""
         loaded = path_filter.load_config()
         selecting = (
             "src/quiltor/hosts/desktop/window_storage.py",
             "src/quiltor/infrastructure/pdf/webview2.py",
+            "src/quiltor/infrastructure/platform/system.py",
+            "src/quiltor/infrastructure/platform/adapters/macos.py",
+            "src/quiltor/infrastructure/platform/adapters/windows.py",
             "src/quiltor/modules/identity/service.py",
+            "src/quiltor/bootstrap/web.py",
+            "src/quiltor/bootstrap/csp-policy.json",
+            "packages/client/src/platform/desktop/nativeBridgeV1.ts",
             "tests/desktop/window_smoke.py",
             "tests/python/test_desktop_bridge_page.py",
             "packages/client/src/modules/manuscript/BookDocument.tsx",
             "packages/client/src/modules/manuscript/BookContent.tsx",
             "packages/client/src/modules/manuscript/bookPagination.ts",
+            "packages/client/src/modules/manuscript/bookHyphenation.ts",
+            "packages/client/src/modules/manuscript/bookWordBreaks.ts",
             "packages/client/src/modules/manuscript/framesWhileHidden.ts",
             "package-lock.json",
         )

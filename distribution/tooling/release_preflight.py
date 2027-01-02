@@ -54,7 +54,7 @@ class PreflightError(RuntimeError):
 COVERAGE: dict[str, tuple[str, tuple[str, ...]]] = {
     "Backend suite": (
         "backend",
-        ("run: python -m unittest discover -s tests/python -t tests/python -v",),
+        ("run: python tools/dev/backend-tests.py --workers 0 -v",),
     ),
     "Repository formatting": ("frontend", ("run: npm run check",)),
     "Portable core formatting": ("portable-core", ("run: cargo --locked fmt --check",)),
@@ -280,6 +280,21 @@ def _free_loopback_port() -> int:
         return int(listener.getsockname()[1])
 
 
+def _isolated_server_environment(data_directory: Path) -> dict[str, str]:
+    """This environment for a server that keeps everything it writes in `data_directory`."""
+
+    environment = os.environ.copy()
+    environment["QUILTOR_DATA_DIR"] = str(data_directory)
+    # Settings and sign-ins too; a model folder of this machine is not the run's to touch.
+    environment["QUILTOR_HOME"] = str(data_directory)
+    environment.pop("QUILTOR_MODELS_DIR", None)
+    # No run here exercises a real model. An explicit endpoint uses the existing
+    # external-runtime contract and prevents a checkout's installed multi-gigabyte
+    # model from starting.
+    environment["QUILTOR_AI_URL"] = "http://127.0.0.1:1"
+    return environment
+
+
 def _wait_for_server(process: subprocess.Popen[bytes], url: str, timeout: float = 20.0) -> None:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -374,20 +389,11 @@ def _run_browser_suite(repo_root: Path, *, python: str, npm: str) -> None:
     primary_error: PreflightError | None = None
     cleanup_errors: list[PreflightError] = []
     try:
-        server_environment = os.environ.copy()
-        server_environment["QUILTOR_DATA_DIR"] = str(data_directory)
-        # Settings and sign-ins too; a model folder of this machine is not the run's to touch.
-        server_environment["QUILTOR_HOME"] = str(data_directory)
-        server_environment.pop("QUILTOR_MODELS_DIR", None)
-        # Product/design browser gates do not exercise a real model. An explicit
-        # endpoint uses the existing external-runtime contract and prevents a
-        # checkout's installed multi-gigabyte model from starting in the preflight.
-        server_environment["QUILTOR_AI_URL"] = "http://127.0.0.1:1"
         try:
             server = subprocess.Popen(
                 server_command,
                 cwd=repo_root,
-                env=server_environment,
+                env=_isolated_server_environment(data_directory),
             )
         except OSError as error:
             raise PreflightError(

@@ -203,13 +203,10 @@ node tools/dev/gate.mjs --log /path/to/quiltor-kb/logs window-smoke -- bash tool
 ```
 
 The script starts `Xvfb` itself (`xvfb-run` needs `xauth`: the former Debian image lacked it, the Ubuntu
-image has it, and starting Xvfb directly works in both), sets `DISPLAY`, `PYTHONPATH=src` and
-`PYSTRAY_BACKEND=xorg` (without it `import pystray` raises `ValueError` in this image and the app
-ends), and runs the smoke with the desktop venv's Python. It takes about two to three minutes. The
-PDF of step E answers 500 on Linux (the renderer is T-619): on Linux only, the two lines "long
-after the PDF" then print `skipped` and the exit code stays 0. Elsewhere the two session checks
-run; a failed PDF alone is a FAIL on Windows only, on macOS it is a note until a runner has
-printed. A mutant of the bridge wiring (for example
+image has it, and starting Xvfb directly works in both), sets `DISPLAY` and `PYTHONPATH=src`,
+and runs the smoke with the desktop venv's Python. It takes about two to three minutes.
+Before it, `tests/desktop/webkitgtk_export.py` prints a page of two sheets through the WebKitGTK
+renderer alone. A failed PDF is a FAIL on every system. A mutant of the bridge wiring (for example
 `open_code=None` in `quiltor.hosts.desktop.app`) goes through `tools/dev/mutate.mjs` with the
 same script as its command.
 
@@ -226,7 +223,8 @@ Both tags were built from the Dockerfile as it stands and the proofs ran as gate
    3.12.10, and `/opt/venv/bin/python -c "import gi"` fails.
 4. **Window smoke in the plain image**: exit 0, the nine F lines `ok`, step E's two long-after
    lines skipped. The three mutants (`open_code=None`, the origin check returning `True`,
-   `get_current_url` as a constant) are each red at step F. `pystray` prints "Failed to dock
+   `get_current_url` as a constant) are each red at step F. Since T-277 the last two have nothing
+   to change: the key check in `bridge/port.py` stands in their place. `pystray` prints "Failed to dock
    icon" under Xvfb (no system tray manager there); the smoke is unaffected.
 5. **Visual baselines with `--amd64`**: 13 passed, 2 skipped, 6 failed. The six are the missing
    `{light,dark}-assistant-{compact,regular,wide}-linux.png` baselines; nothing else differs.

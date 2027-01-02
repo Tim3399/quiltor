@@ -1,14 +1,17 @@
 import type { Page } from "@playwright/test";
+import { mockAssistantStatus } from "./support/assistant";
+import { keepOwnKey } from "./support/own-key";
 import { seedExampleWorld } from "./support/example-world";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 // T-275: the drawer laid its parts out on fixed grid rows. Anything the status added above the
 // world update -- the engine switch, an engine panel, a notice -- pushed it into the growing row,
 // and its button and scope select grew into 180 px tiles with a cut label. A hosted server shows
-// the switch (D-205, Nachtrag 3); the test profile's slot (testHooks) is the browser engine
+// the switch (D-205, Nachtrag 3); an own key (testHooks offers it, T-264) is the browser engine
 // here, since the suite's browser has no WebGPU for the real one.
 
 async function capabilities(page: Page, { hosted = false, serverAi = true } = {}) {
+  if (hosted) await keepOwnKey(page);
   await page.route("**/api/capabilities", async (route) => {
     const response = await route.fetch();
     const body = await response.json();
@@ -23,11 +26,7 @@ async function capabilities(page: Page, { hosted = false, serverAi = true } = {}
       },
     });
   });
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({
-      json: { ok: true, available: true, mode: "local", reason: "", chunks: 0, premium: serverAi },
-    }),
-  );
+  await mockAssistantStatus(page, { premium: serverAi });
 }
 
 async function openAssistant(page: Page) {
@@ -82,6 +81,7 @@ test("on a computer of one's own the drawer names it and shows no switch", async
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "The drawer is a side panel only when wide.");
   await capabilities(page);
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Assistent auf diesem Rechner");
   await page.goto(`/?world=${world.id}`);
   const drawer = await openAssistant(page);
@@ -99,6 +99,7 @@ test("hosted with the premium role the switch offers both and the controls keep 
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "The drawer is a side panel only when wide.");
   await capabilities(page, { hosted: true, serverAi: true });
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Assistent mit Premium");
   await page.goto(`/?world=${world.id}`);
   const drawer = await openAssistant(page);
@@ -123,9 +124,11 @@ test("hosted without the premium role the server AI is greyed out with its reaso
     Object.defineProperty(Navigator.prototype, "gpu", { get: () => undefined });
   });
   await capabilities(page, { hosted: true, serverAi: false });
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Assistent ohne Premium");
   await page.goto(`/?world=${world.id}`);
   const drawer = await openAssistant(page);
+  await drawer.getByRole("radio", { name: "Eigener Schlüssel" }).check();
   await expect(drawer.getByText("Eigener Schlüssel · nur Vorschläge")).toBeVisible();
   // The reason is a tooltip on the greyed-out option, not a standing note (T-275-F6).
   const tooltip = page.getByRole("tooltip", {
@@ -156,6 +159,7 @@ test("the world update and its scope share one line with their whole names", asy
   // the empty conversation's suggestions slid out of sight. Only compact may wrap the scope.
   test.skip(testInfo.project.name === "compact", "Only a compact drawer may wrap the scope.");
   await capabilities(page, { hosted: true, serverAi: true });
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Assistent in einer Zeile");
   await page.goto(`/?world=${world.id}`);
   const drawer = await openAssistant(page);
@@ -177,6 +181,7 @@ test("the send button ends on the message field's edge and the note stays whole"
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "The drawer is a side panel only when wide.");
   await capabilities(page);
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Assistent Eingabezeile");
   for (const height of [900, 700]) {
     await page.setViewportSize({ width: 1280, height });
@@ -222,6 +227,7 @@ test("the browser engine's box keeps the same gap below as above", async ({ page
     });
   });
   await capabilities(page, { hosted: true, serverAi: true });
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Assistent im Browser");
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
@@ -247,6 +253,7 @@ test("the send and stop button is centred on one line and ends on the edge of mo
   await capabilities(page);
   // The answer never comes, so the composer stays in its stop state.
   await page.route("**/api/assistant/jobs", () => {});
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "Assistent Knopf");
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();

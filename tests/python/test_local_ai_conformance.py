@@ -24,7 +24,6 @@ import json
 import os
 import socket
 import tempfile
-import threading
 import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import StringIO
@@ -59,6 +58,8 @@ from quiltor.modules.assistant.ports import (
     InferenceValidationError,
 )
 from quiltor.modules.assistant.runtime import AssistantRuntime
+from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 
 SCHEMA = {
     "type": "object",
@@ -95,6 +96,10 @@ def chat_body(**overrides: Any) -> dict[str, Any]:
 
 # The request of C01 without its closing brace: nothing but the JSON itself is wrong.
 BROKEN_JSON = json.dumps(chat_body()).encode()[:-1]
+
+# C01 asks for a finished answer, so it takes sampling out: without seed and temperature a small
+# model ran into max_tokens in 13 to 21 of 100 identical requests (T-273).
+C01_REQUEST = chat_body(seed=1, temperature=0)
 
 
 def assert_envelope(case: unittest.TestCase, answer: Answer) -> dict[str, Any]:
@@ -144,7 +149,7 @@ class ServerCases(_Mixin):
         return answer
 
     def test_c01_minimal_completion(self):
-        answer = self.call("C01", "POST", "/v1/chat/completions", chat_body())
+        answer = self.call("C01", "POST", "/v1/chat/completions", C01_REQUEST)
         self.assertEqual(answer.status, 200, answer.raw)
         body = answer.json()
         self.assertIsInstance(body["id"], str)
@@ -261,7 +266,7 @@ class BridgeOnlyTests(BridgeFixture, unittest.TestCase):
     def raw_request(self, head: str, body: bytes = b"") -> bytes:
         """A request line and headers sent as they are, for what a client library would not send."""
         host, port = self.server.base_url.removeprefix("http://").split(":")
-        with socket.create_connection((host, int(port)), timeout=5) as connection:
+        with socket.create_connection((host, int(port)), timeout=REQUEST_TIMEOUT) as connection:
             connection.sendall(head.encode() + b"\r\n\r\n" + body)
             chunks = []
             try:
@@ -534,9 +539,7 @@ class ClientCheckerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.mock = type("Mock", (_Mock,), {"calls": [], "queue": []})
         server = ThreadingHTTPServer(("127.0.0.1", 0), self.mock)
-        threading.Thread(target=server.serve_forever, daemon=True).start()
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
+        self.addCleanup(serve(server))
         self.url = f"http://127.0.0.1:{server.server_address[1]}"
 
     def answer(self, status: int, body: Any) -> None:

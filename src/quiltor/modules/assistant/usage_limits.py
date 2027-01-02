@@ -46,7 +46,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from types import MappingProxyType
@@ -247,12 +247,7 @@ def _rates(reader: _Reader, value: dict[str, Any], pointer: str) -> PriceRates |
     money = _money_fields(reader, value, pointer, tuple(name for name, _ in _RATES))
     if money is None:
         return None
-    return PriceRates(
-        input_micro_per_mtok=money["inputMicroPerMTok"],
-        output_micro_per_mtok=money["outputMicroPerMTok"],
-        cache_read_micro_per_mtok=money["cacheReadMicroPerMTok"],
-        cache_write_micro_per_mtok=money["cacheWriteMicroPerMTok"],
-    )
+    return PriceRates(**{field: money[name] for name, field in _RATES})
 
 
 def _tier(reader: _Reader, value: Any, pointer: str) -> PriceTier | None:
@@ -273,13 +268,7 @@ def _tier(reader: _Reader, value: Any, pointer: str) -> PriceTier | None:
     rates = _rates(reader, tier, pointer)
     if threshold is None or rates is None:
         return None
-    return PriceTier(
-        above_prompt_tokens=threshold,
-        input_micro_per_mtok=rates.input_micro_per_mtok,
-        output_micro_per_mtok=rates.output_micro_per_mtok,
-        cache_read_micro_per_mtok=rates.cache_read_micro_per_mtok,
-        cache_write_micro_per_mtok=rates.cache_write_micro_per_mtok,
-    )
+    return PriceTier(above_prompt_tokens=threshold, **asdict(rates))
 
 
 def _safety_factor(reader: _Reader, raw: Any, pointer: str) -> Fraction | None:
@@ -334,10 +323,7 @@ def _price(reader: _Reader, value: Any, pointer: str) -> PriceEntry | None:
             version=version,
             input_safety_factor=factor,
             tiers=tuple(tiers),
-            input_micro_per_mtok=rates.input_micro_per_mtok,
-            output_micro_per_mtok=rates.output_micro_per_mtok,
-            cache_read_micro_per_mtok=rates.cache_read_micro_per_mtok,
-            cache_write_micro_per_mtok=rates.cache_write_micro_per_mtok,
+            **asdict(rates),
         )
     except ValueError as error:
         reader.error(f"{pointer}/tiers", str(error))

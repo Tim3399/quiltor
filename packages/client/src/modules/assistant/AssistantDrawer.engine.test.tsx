@@ -75,8 +75,10 @@ describe("the drawer's header names the engine that computes (T-275, D-205)", ()
     expect(screen.getByText("Eigener Schlüssel · nur Vorschläge")).toBeInTheDocument();
   });
 
-  it("names the browser engine without the premium role, never the server", async () => {
+  it("names the chosen engine without the premium role, never the server", async () => {
     renderDrawer({ status: ONLINE, multiUser: true, serverAi: false });
+    expect(await screen.findByText("Keine KI verfügbar")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("radio", { name: "Eigener Schlüssel" }));
     expect(await screen.findByText("Eigener Schlüssel · nur Vorschläge")).toBeInTheDocument();
     expect(screen.queryByText("Server-KI · nur Vorschläge")).not.toBeInTheDocument();
   });
@@ -94,6 +96,7 @@ describe("AssistantDrawer without a local model (D-T-61-8a-F2)", () => {
 
   it("keeps the composer usable with the stand-in browser engine", async () => {
     renderDrawer({ multiUser: true, serverAi: false });
+    fireEvent.click(await screen.findByRole("radio", { name: "Eigener Schlüssel" }));
     await screen.findByText("Eigener Schlüssel · nur Vorschläge");
     expect(await screen.findByText("Schlüssel-Panel")).toBeInTheDocument();
     expect(screen.getByPlaceholderText(COMPOSER)).toBeEnabled();
@@ -116,7 +119,7 @@ describe("AssistantDrawer without a local model (D-T-61-8a-F2)", () => {
     expect(screen.getByRole("button", { name: "Welt aktualisieren" })).toBeDisabled();
   });
 
-  it("hosted with no engine usable names none and says it once, at the switch", async () => {
+  it("hosted with no engine usable names none and says why in the panel too (F-N23s1-4)", async () => {
     // No premium role and no browser engine: in production a browser without WebGPU.
     renderDrawer({ status: ONLINE, serverAi: false, clientAi: false, multiUser: true });
     expect(await screen.findByText("Keine KI verfügbar")).toBeInTheDocument();
@@ -124,11 +127,12 @@ describe("AssistantDrawer without a local model (D-T-61-8a-F2)", () => {
     expect(
       screen.getByText("Die Server-KI steht nur mit Premium-Berechtigung zur Verfügung."),
     ).toBeInTheDocument();
+    // The greyed-out switch alone would leave the reason in a tooltip.
     expect(
-      screen.queryByText(
+      await screen.findByText(
         "Der KI-Assistent auf diesem Server steht nur mit Premium-Berechtigung zur Verfügung.",
       ),
-    ).not.toBeInTheDocument();
+    ).toBeInTheDocument();
     expect(screen.getByPlaceholderText(COMPOSER)).toBeDisabled();
   });
 

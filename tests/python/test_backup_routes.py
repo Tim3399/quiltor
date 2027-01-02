@@ -19,7 +19,6 @@ import http.client
 import json
 import os
 import tempfile
-import threading
 import unittest
 import urllib.parse
 from pathlib import Path
@@ -42,6 +41,7 @@ from quiltor.modules.identity import service as identity
 from tests.python import late_body
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.test_backup_login import FakeBackupEndpoint
 
 
@@ -101,16 +101,13 @@ class BackupRouteTestCase(unittest.TestCase):
 
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.app)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        self.thread.start()
+        self.stop_serving = serve(self.httpd)
 
     def identity(self):
         raise NotImplementedError
 
     def tearDown(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_serving()
         cast(StdlibIdentityGateway, self.app.identity.auth).clear()
         self.app.close()
         self.environment.stop()
@@ -168,6 +165,21 @@ class LocalLoginRouteTests(BackupRouteTestCase):
         )
         return answer["world"]["id"]
 
+    def test_keeping_a_version_never_uploads_it(self):
+        """T-526: `push` held app.lock over the network and no client sent it; it is refused."""
+        world_id = self.create_world()
+        self.sign_in()
+        seen = len(self.endpoint.seen)
+        status, _, raw = self.request(
+            "POST", "/api/backup", body={"worldId": world_id, "message": "m", "push": True}
+        )
+        self.assertEqual(status, 400, raw)
+        self.assertEqual(json.loads(raw)["error"]["code"], "request.invalid")
+        self.assertEqual(self.endpoint.seen[seen:], [])
+        status, _, raw = self.request("POST", "/api/backup", body={"worldId": world_id})
+        self.assertEqual(status, 200, raw)
+        self.assertEqual(self.endpoint.seen[seen:], [])
+
     # ---------- status ----------
 
     def test_before_signing_in_the_dialog_is_told_where_it_stands(self):
@@ -198,6 +210,21 @@ class LocalLoginRouteTests(BackupRouteTestCase):
         self.assertEqual(answer["issuer"], self.issuer.url)
 
     # ---------- the flow ----------
+
+    def test_the_login_pages_get_the_language_of_the_interface(self):
+        """T-227. What the issuer does not offer is dropped, as at the web login."""
+        for asked, sent in (
+            ("?ui_locales=de", ["de"]),
+            ("?ui_locales=EN", ["en"]),
+            ("?ui_locales=fr", None),
+            ("?ui_locales=en%26prompt%3Dnone", None),
+            ("", None),
+        ):
+            with self.subTest(asked=asked):
+                started = self.json_of("POST", f"/api/backup/login{asked}", body={})
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(started["authorizeUrl"]).query)
+                self.assertEqual(query.get("ui_locales"), sent)
+                self.assertNotIn("prompt", query)
 
     def test_the_authorization_url_comes_back_as_data_not_as_a_redirect(self):
         """The caller is a fetch from the dialog, not a page navigation: a 302
@@ -281,8 +308,6 @@ class LocalLoginRouteTests(BackupRouteTestCase):
         seen = len(self.endpoint.seen)
         for method, path, body in (
             ("GET", "/api/backup/remote", None),
-            ("POST", "/api/backup", {"worldId": world_id, "message": "m", "push": True}),
-            ("POST", "/api/backup/restore", {"worldId": world_id, "snapshotId": "s"}),
             ("GET", f"/api/sync?world={world_id}", None),
             ("GET", f"/api/sync/preview?world={world_id}", None),
             ("POST", "/api/sync", {"worldId": world_id, "action": "sync"}),
@@ -301,8 +326,6 @@ class LocalLoginRouteTests(BackupRouteTestCase):
             lambda *_args, authorization, **_kwargs: authorization(),
         )
         for path, body in (
-            ("/api/backup", {"worldId": world_id, "message": "m", "push": True}),
-            ("/api/backup/restore", {"worldId": world_id, "snapshotId": "s"}),
             ("/api/backups/damaged/restore", {"worldId": world_id, "source": "server"}),
         ):
             with self.subTest(attempt=path), damaged:
@@ -324,8 +347,6 @@ class LocalLoginRouteTests(BackupRouteTestCase):
         )
         routes = (
             ("GET", "/api/backup/remote", None),
-            ("POST", "/api/backup", {"worldId": world_id, "message": "m", "push": True}),
-            ("POST", "/api/backup/restore", {"worldId": world_id, "snapshotId": "s"}),
             ("POST", "/api/backups/damaged/restore", {"worldId": world_id, "source": "server"}),
         )
         for refusal, expected in (
@@ -382,7 +403,7 @@ class LocalLoginRouteTests(BackupRouteTestCase):
             status, headers, raw = self.request(
                 "POST",
                 "/api/backup",
-                body={"worldId": world_id, "message": "Test", "push": True},
+                body={"worldId": world_id, "message": "Test"},
             )
 
         self.assertEqual(status, 502)

@@ -66,7 +66,8 @@ test("synthetic E2E worlds mock every document required to open a world", () => 
 
   for (const file of specFiles(e2eRoot)) {
     const source = readFileSync(file, "utf8");
-    if (!/\/api\/worlds\/open/.test(source)) continue;
+    // A mock names the route with a glob; a spec that only reads the request's path mocks nothing.
+    if (!/\*\*\/api\/worlds\/open/.test(source)) continue;
     assert.match(
       source,
       /mockRequiredWorldDocuments/,

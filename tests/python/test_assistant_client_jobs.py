@@ -22,7 +22,7 @@ import _isolation  # noqa: F401
 
 from quiltor.infrastructure.persistence.assistant_jobs import AssistantJobStore
 from quiltor.modules.assistant.engines import CLOUD, SERVER, WEBLLM, ClientEngineFailure
-from quiltor.modules.assistant.jobs import AssistantJobRunner
+from quiltor.modules.assistant.jobs import LOOK_FOR_ENDED_SECONDS, AssistantJobRunner
 from quiltor.modules.assistant.ports import (
     ChapterTooLongError,
     ClientJobRunning,
@@ -403,6 +403,61 @@ class ClientJobRunnerTests(unittest.TestCase):
                 if time.monotonic() > deadline:
                     self.fail("the account's client slot stayed taken after the cancel")
                 time.sleep(0.02)
+
+    def test_a_job_whose_thread_does_not_start_frees_its_account_and_its_slot(self):
+        """F-414-7: the error ended the claiming thread, and the job stayed `running`."""
+        runner = self._runner()
+        runner._client_slots = threading.BoundedSemaphore(1)
+        real = threading.Thread.start
+        refused: list[str] = []
+
+        def start(thread: threading.Thread) -> None:
+            if "client-job-" in thread.name and not refused:
+                refused.append(thread.name)
+                raise RuntimeError("can't start new thread")
+            real(thread)
+
+        with (
+            patch.object(threading.Thread, "start", start),
+            patch("quiltor.modules.assistant.jobs.CLAIM_RETRY_SECONDS", 0.0),
+        ):
+            first = _submit(runner, "alice", "first")
+            done = runner.wait(first["id"], "alice", WORLD_ID, timeout=5)
+            self.assertEqual((done["status"], done["errorType"]), ("failed", "client_unavailable"))
+            self.assertEqual(len(refused), 1)
+            _submit(runner, "alice", "second")
+            self._wait_started("alice")
+        self.assertEqual(len(runner._active_threads), 1)
+
+    def test_it_looks_for_ended_neighbours_every_thirty_seconds(self):
+        """T-464, with a set clock: not once, not at every turn, and a failed look ends nothing."""
+        now = 1000.0
+        looks: list[float] = []
+
+        def look() -> None:
+            looks.append(now)
+            if len(looks) == 1:
+                raise OSError("the folder is not there")
+
+        runner = self._runner()
+        runner._clock = lambda: now
+        runner.look_for_ended = look
+        runner._next_look = now + LOOK_FOR_ENDED_SECONDS
+        for second in range(0, 91):
+            now = 1000.0 + second
+            runner._look_for_ended_when_due()
+        self.assertEqual(looks, [1030.0, 1060.0, 1090.0])
+
+    def test_the_first_look_comes_thirty_seconds_after_the_start(self):
+        now = [1000.0]
+        looked = threading.Event()
+        runner = self._runner()
+        runner._clock = lambda: now[0]
+        runner.look_for_ended = looked.set
+        runner.start()
+        self.assertFalse(looked.wait(timeout=1.2))
+        now[0] += LOOK_FOR_ENDED_SECONDS
+        self.assertTrue(looked.wait(timeout=5))
 
     def test_two_accounts_compute_at_the_same_time(self):
         runner = self._runner()

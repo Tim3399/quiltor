@@ -1,7 +1,8 @@
 # Release workflow boundary
 
 `release.yml` is the single entry point for every push to `main`. It always
-calls `test.yml` at the same commit with `full_matrix: true`; its release jobs
+calls `test.yml` at the same commit with `full_matrix: true` and
+`design_on_every_system: true`; its release jobs
 run only when `release-plan` finds no tag `v<VERSION>` (or on a manual
 dispatch). A push whose `VERSION` is already tagged runs the tests only. It
 creates immutable, named outputs and a canonical release manifest. Every
@@ -34,7 +35,9 @@ version or `latest` container tag. OCI builds are pushed only under a unique
   one. `release.yml` has no concurrency group for the same reason.
 - **The verdict.** `test.yml` exposes `verdict` as a `workflow_call` output. The
   `browser-e2e` job writes it only after every check passed: `full-success` in
-  full mode, `reduced-success` otherwise, and nothing when the gate is red. A
+  full mode, `full-matrix-design-on-linux-only` when a manual run left the design
+  suite to Linux (its default), `reduced-success` in reduced mode, and nothing
+  when the gate is red. A
   called workflow concludes `success` even when all of its jobs were skipped, so
   the release reads the verdict, never the conclusion of the call.
 - **Check names.** For pull requests the required check is `browser-e2e`. For a
@@ -47,7 +50,7 @@ version or `latest` container tag. OCI builds are pushed only under a unique
   ends red unless the verdict is `full-success`, the three unsigned artifact jobs
   succeeded and the manifest and signing jobs were skipped.
 - **Contracts.** `workflow_contract.py` holds all of this: the single entry, the
-  literal `full_matrix: true`, the verdict, the edges from every writing job to
+  literal `full_matrix: true` and `design_on_every_system: true`, the verdict, the edges from every writing job to
   `tests` and `release-gate`, and the dry-run boundary. Sources: [skipped required
   checks report success](https://docs.github.com/en/pull-requests/collaborating-with-pull-requests/collaborating-on-repositories-with-code-quality-features/troubleshooting-required-status-checks),
   [the `github` context in a called workflow is the caller's](https://docs.github.com/en/actions/reference/workflows-and-actions/reusing-workflow-configurations).

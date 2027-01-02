@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
@@ -10,7 +13,8 @@ from quiltor.bootstrap.application import ASSISTANT_PROGRESS_SECONDS, RELAY_DEAD
 from quiltor.infrastructure.persistence.assistant_progress import (
     SQLiteAssistantProgressStore,
 )
-from quiltor.modules.assistant.batch import _PartCount
+from quiltor.modules.assistant.batch import _PartCount, run_batches
+from quiltor.modules.assistant.ports import InferenceUnavailableError
 from tests.python.narrowing import present
 
 
@@ -52,6 +56,37 @@ class AssistantProgressStoreTests(unittest.TestCase):
         self.now += 301
         self.assertIsNone(self.store.read("alice", "world-a", "old"))
 
+    def test_expired_entries_leave_the_file_without_a_question_for_them(self) -> None:
+        """By the daily prune and at a start (T-705): chapter titles have a time limit."""
+
+        def reopen() -> None:
+            SQLiteAssistantProgressStore(self.path, clock=lambda: self.now)
+
+        for name, prune in (("daily", self.store.prune), ("start", reopen)):
+            with self.subTest(prune=name):
+                self.store.start("alice", "world-a", "old", 1)
+                self.now += 301
+                self.store.start("bob", "world-b", "fresh", 1)
+                # `start` prunes too, so the old entry is put back as a failure leaves it.
+                with closing(sqlite3.connect(self.path)) as connection, connection:
+                    connection.execute(
+                        "INSERT INTO assistant_progress SELECT 'alice', 'world-a', 'old', total, "
+                        "done, label_key, label_params_json, started_at, ? FROM assistant_progress",
+                        (self.now - 301,),
+                    )
+                prune()
+                with closing(sqlite3.connect(self.path)) as connection:
+                    kept = connection.execute("SELECT progress_id FROM assistant_progress")
+                    self.assertEqual(kept.fetchall(), [("fresh",)])
+
+    def test_a_held_file_does_not_stop_a_start(self) -> None:
+        with patch.object(
+            SQLiteAssistantProgressStore, "prune", side_effect=sqlite3.OperationalError("locked")
+        ):
+            store = SQLiteAssistantProgressStore(self.path, clock=lambda: self.now)
+        store.start("alice", "world-a", "progress", 2)
+        self.assertIsNotNone(store.read("alice", "world-a", "progress"))
+
     def test_an_update_corrects_the_estimated_total(self) -> None:
         self.store.start("alice", "world-a", "progress", 1)
         self.store.update("alice", "world-a", "progress", 1, "chapterGroupPartLabel", {}, 3)
@@ -69,6 +104,42 @@ class AssistantProgressStoreTests(unittest.TestCase):
                 self.store.update("alice", "world-a", name, 1, "chapterGroupLabel", {}, 2)
                 self.assertIsNone(self.store.read("alice", "world-a", name))
 
+    def test_a_job_whose_world_goes_leaves_no_entry(self) -> None:
+        """The removal cancels the job, then forgets the entry (T-705): wherever the job is
+        then, it writes no chapter title again."""
+        for name, at in (("before the first group", 0), ("during a group", 1)):
+            with self.subTest(gone=name):
+                groups: list[str] = []
+                gone = {"now": at == 0}
+
+                def complete(
+                    *_args: object, groups: list[str] = groups, gone: dict = gone, **_kwargs: object
+                ) -> dict:
+                    groups.append(present(self.store.read("alice", "world-a", "p"))["labelKey"])
+                    gone["now"] = True
+                    self.store.forget("alice", "world-a")
+                    return {"message": "", "proposals": []}
+
+                with self.assertRaises(InferenceUnavailableError):
+                    run_batches(
+                        "Frage",
+                        {"chapters": [{"id": c, "title": f"Titel {c}", "body": c} for c in "ab"]},
+                        {"nodes": []},
+                        None,
+                        "p",
+                        owner_sub="alice",
+                        world_id="world-a",
+                        complete=complete,
+                        progress=self.store,
+                        identity="test",
+                        count_tokens=lambda _text: 2_000,
+                        should_stop=lambda gone=gone: gone["now"],
+                    )
+
+                # Another group follows, so the report counts parts.
+                self.assertEqual(groups, ["chapterGroupPartLabel"] * at)
+                self.assertIsNone(self.store.read("alice", "world-a", "p"))
+
     def test_a_report_creates_no_entry_for_another_account(self) -> None:
         self.store.start("alice", "world-a", "progress", 2)
         self.store.update("bob", "world-a", "progress", 1, "chapterGroupLabel", {"titles": "x"}, 2)
@@ -76,7 +147,7 @@ class AssistantProgressStoreTests(unittest.TestCase):
         self.assertEqual(present(self.store.read("alice", "world-a", "progress"))["done"], 0)
 
     def test_the_product_keeps_the_entry_as_long_as_one_part_may_take(self) -> None:
-        longest_part = RELAY_DEADLINE_LIMITS["QUILTOR_ASSISTANT_RELAY_JOB_MINUTES"][2] * 60
+        longest_part = RELAY_DEADLINE_LIMITS["QUILTOR_ASSISTANT_RELAY_JOB_MINUTES"][1] * 60
         store = SQLiteAssistantProgressStore(
             self.path, clock=lambda: self.now, ttl_seconds=ASSISTANT_PROGRESS_SECONDS
         )

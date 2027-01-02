@@ -39,6 +39,7 @@
           }
         ],
         "marks": [{ "from": 5, "to": 12, "kind": "italic" }],
+        "wordTarget": 2000,
         "extensionNote": "Unknown chapter properties survive a round trip."
       }
     ],
@@ -136,6 +137,23 @@
     "grammarMode": "manual",
     "words": ["Gezeitenarchiv", { "w": "Arcène", "d": "Ort" }],
     "activeSymbols": ["„", "“", "…"],
+    "grammarGroupsOff": ["punctuation"],
+    "styleGroupsOff": ["passive"],
+    "styleWords": ["plötzlich"],
+    "styleIgnoredWords": ["eben", "nun ja"],
+    "styleThresholds": { "longSentence": 30 },
+    "writingGoal": {
+      "wordTarget": 80000,
+      "dailyWords": 500,
+      "dueDate": "2026-12-31",
+      "extensionGarden": { "kept": true }
+    },
+    "writingDays": { "2026-09-18": 412, "2026-09-19": -35 },
+    "writingGarden": {
+      "minimums": [{ "from": "2026-09-19", "words": 250, "extension": "kept" }],
+      "keptDays": ["2026-09-19"],
+      "extension": { "kept": true }
+    },
     "extension": { "source": "contract-fixture" }
   }
 }

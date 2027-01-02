@@ -71,7 +71,14 @@ function expectedImages(spec, config, violations) {
   const themes =
     themeLists.size === 1 ? [...[...themeLists][0].matchAll(/"([\w-]+)"/gu)].map((m) => m[1]) : [];
   const projectList = config.split("projects:")[1] ?? "";
-  const projects = [...projectList.matchAll(/\bname:\s*"([\w-]+)"/gu)].map((match) => match[1]);
+  // A project with a `testMatch` of its own runs those specs only (T-685).
+  const own = (settings) => settings.match(/\btestMatch:\s*"([^"]+)"/u)?.[1];
+  const projects = projectList
+    .split(/\bname:\s*(?=")/u)
+    .slice(1)
+    .filter((settings) => !own(settings) || own(settings).endsWith(SPEC.split("/").at(-1)))
+    .map((settings) => settings.match(/^"([\w-]+)"/u)?.[1])
+    .filter(Boolean);
   if (!projects.length) violations.push(`No project name could be read from ${CONFIG}.`);
 
   const calls = spec.split(".toHaveScreenshot(").slice(1);

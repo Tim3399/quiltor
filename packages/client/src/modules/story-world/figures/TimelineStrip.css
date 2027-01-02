@@ -125,10 +125,12 @@
 }
 
 .timeline-moment-button {
-  max-width: 160px;
+  /* Room for the example world's longest title; a longer one ends in an ellipsis (T-373). */
+  max-width: 200px;
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  /* Stretched, so that the label is no wider than the pill and its ellipsis applies. */
+  align-items: stretch;
   justify-content: center;
   padding: var(--space-3) var(--space-12);
   border: 1px solid var(--line);

@@ -4,7 +4,7 @@ import {
   type StoredMapImage,
 } from "../application";
 import { currentMessages } from "./locale";
-import { type HttpApplicationState, requestJson, withWorldQuery } from "./request";
+import { base64, type HttpApplicationState, postJson, withWorldQuery } from "./request";
 
 const uploads = new WeakMap<HttpApplicationState, Map<string, number>>();
 
@@ -33,10 +33,8 @@ export function createPlaceMapsHttpGateway(state: HttpApplicationState): PlaceMa
       const worldId = state.activeWorldId;
       countUpload(state, worldId, 1);
       try {
-        return await requestJson<StoredMapImage>(withWorldQuery(state, "/api/place-maps"), {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ data: await base64(content) }),
+        return await postJson<StoredMapImage>(withWorldQuery(state, "/api/place-maps"), {
+          data: await base64(content),
         });
       } catch (error) {
         if (error instanceof ApplicationGatewayError && error.code === "request.invalid") {
@@ -51,19 +49,8 @@ export function createPlaceMapsHttpGateway(state: HttpApplicationState): PlaceMa
         countUpload(state, worldId, -1);
       }
     },
+    // `v` makes it a new address: 3.26 let browsers keep the old one for a year (F-693s1-1).
     sourceUrl: (imageId: string) =>
-      withWorldQuery(state, `/api/place-map?id=${encodeURIComponent(imageId)}`),
+      withWorldQuery(state, `/api/place-map?v=2&id=${encodeURIComponent(imageId)}`),
   };
-}
-
-async function base64(content: Blob): Promise<string> {
-  const bytes = new Uint8Array(await content.arrayBuffer());
-  // Chunked because spreading a multi-megabyte array into `apply` overflows the
-  // call stack, which is a crash rather than a failed upload.
-  const chunkSize = 0x8000;
-  let binary = "";
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
-  }
-  return btoa(binary);
 }

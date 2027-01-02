@@ -99,12 +99,13 @@ export function lockDifferences(lock) {
   return { changed, added, stale };
 }
 
-/** The same value with every object's keys sorted, as one line of JSON. */
+/** The value as one line of JSON with sorted keys. */
 function canonicalJson(value) {
   return JSON.stringify(sortKeys(value));
 }
 
-function sortKeys(value) {
+/** The same value with every object's keys sorted, so a file is stable byte for byte. */
+export function sortKeys(value) {
   if (Array.isArray(value)) return value.map(sortKeys);
   if (value && typeof value === "object") {
     return Object.fromEntries(

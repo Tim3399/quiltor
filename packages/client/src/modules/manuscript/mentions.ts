@@ -1,4 +1,5 @@
 import type { ChangeSet } from "@codemirror/state";
+import { randomId } from "../../shared/id";
 import type { FigureNode } from "../story-world";
 import { marksAfterReplacement } from "./marks";
 import type { Chapter, EntityMention, Manuscript } from "./model";
@@ -10,15 +11,17 @@ type AmbiguousMentionCandidate = {
   elementIds: string[];
 };
 
-const wordCharacter = /[\p{L}\p{N}_]/u;
-const boundary = (text: string, from: number, to: number) =>
+// A mark belongs to the letter before it: "ä" may be written as "a" and a mark of its own.
+const wordCharacter = /[\p{L}\p{M}\p{N}_]/u;
+/** Neither side goes on with a letter, a digit or an underscore; umlauts are letters. */
+export const isWholeWord = (text: string, from: number, to: number) =>
   (!from || !wordCharacter.test(text[from - 1])) &&
   (to === text.length || !wordCharacter.test(text[to]));
 
 export function scanEntityMentions(
   text: string,
   nodes: FigureNode[],
-  idFactory: () => string = () => crypto.randomUUID(),
+  idFactory: () => string = () => randomId(),
 ) {
   const groups = new Map<string, FigureNode[]>();
   for (const node of nodes) {
@@ -39,7 +42,7 @@ export function scanEntityMentions(
     while (from >= 0) {
       const to = from + name.length;
       const overlaps = occupied.some(([start, end]) => from < end && to > start);
-      if (!overlaps && boundary(text, from, to)) {
+      if (!overlaps && isWholeWord(text, from, to)) {
         occupied.push([from, to]);
         if (matches.length === 1)
           mentions.push({

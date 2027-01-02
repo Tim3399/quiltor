@@ -1,4 +1,10 @@
 name: Test
+# What a manual run was asked for, in the run list and in the API's display_title: GitHub gives a
+# run's inputs back nowhere else (T-345). Every other event keeps GitHub's own title.
+run-name: >-
+  ${{ github.event_name == 'workflow_dispatch' && format('Test of {0}: {1}', github.ref_name,
+  !inputs.full_matrix && 'reduced matrix' || inputs.design_on_every_system && 'full matrix'
+  || 'full matrix, design on Linux only') || '' }}
 
 permissions:
   contents: read
@@ -21,6 +27,13 @@ on:
         description: "Run the full Windows and macOS matrix"
         type: boolean
         default: true
+      # T-559, the user's decision of 2026-12-16: a manual run compares the design suite on Linux
+      # only; a push to main, and so every release, runs it on every system. Without it the
+      # verdict is not full-success.
+      design_on_every_system:
+        description: "Full matrix: run the design suite on Windows and macOS too, as a release does"
+        type: boolean
+        default: false
       # Optional, on request only (T-179, D-167): starts llama-conformance.yml beside the run.
       # Dispatch only -- a caller such as release.yml cannot ask for it.
       llama_conformance:
@@ -35,10 +48,19 @@ on:
         description: "Test the apt cache: block the Ubuntu archives in the Linux browser jobs"
         type: boolean
         default: false
+      # Optional, on request only (T-303): starts pdf-sandbox-profile.yml beside the run.
+      pdf_sandbox_profile:
+        description: "Also prove the documented AppArmor profile with a PDF export"
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       full_matrix:
         description: "Run the full matrix (release mode); reduce only on purpose"
+        type: boolean
+        default: true
+      design_on_every_system:
+        description: "Run the design suite on Windows and macOS too; leave it out only on purpose"
         type: boolean
         default: true
       block_ubuntu_mirror:
@@ -49,6 +71,9 @@ on:
       verdict:
         description: "full-success only when every job the full matrix requires succeeded"
         value: ${{ jobs.browser-e2e.outputs.verdict }}
+      run_attempt:
+        description: "The attempt of the run that reached the verdict"
+        value: ${{ jobs.browser-e2e.outputs.run_attempt }}
 
 # Pull requests cancel their superseded runs. Every other run -- a dispatch, or the call from
 # release.yml for a push to main -- gets a group of its own, so no run can cancel another run's
@@ -81,6 +106,7 @@ jobs:
       contents: read # the sparse checkout of the path filter on a pull request
     outputs:
       full_matrix: ${{ steps.decide.outputs.full_matrix }}
+      design_on_every_system: ${{ steps.decide.outputs.design_on_every_system }}
       # One run_<group> per group of .github/test-paths.json. Full mode is true without asking
       # the filter; otherwise only a literal 'false' from a finished filter switches a group off.
       run_checks: ${{ steps.decide.outputs.full_matrix == 'true' && 'true' || (steps.filter.outputs.run_checks == 'false' && 'false' || 'true') }}
@@ -95,7 +121,11 @@ jobs:
       - id: decide
         env:
           FULL_MATRIX: ${{ inputs.full_matrix == true || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name != 'pull_request' && format('{0}', inputs.full_matrix) != 'false') }}
-        run: echo "full_matrix=$FULL_MATRIX" >> "$GITHUB_OUTPUT"
+          # Compared as text for the same reason: only a literal false leaves the suite out.
+          DESIGN_ON_EVERY_SYSTEM: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/main') || format('{0}', inputs.design_on_every_system) != 'false' }}
+        run: |
+          echo "full_matrix=$FULL_MATRIX" >> "$GITHUB_OUTPUT"
+          echo "design_on_every_system=$DESIGN_ON_EVERY_SYSTEM" >> "$GITHUB_OUTPUT"
 
       # The path filter reads paths only on a pull request in reduced mode. It needs the git
       # history two commits deep -- the merge commit GitHub builds for the pull request and its
@@ -163,6 +193,11 @@ jobs:
       - name: Install declared Python dependencies
         run: python -m pip install --quiet -e .
 
+      # The Claude engine of the hosted image (T-712) is not a core dependency: its tests run
+      # against the SDK the image locks.
+      - name: Install the image's hash-checked lock
+        run: python -m pip install --quiet --require-hashes -r distribution/web/self-hosted/requirements.lock
+
       # test_restore_full_disk needs a small disk to fill (T-436). Ubuntu 24.04 forbids the
       # user namespace it would otherwise mount one in, so the job mounts it and names it.
       # A failed mount ends nothing here: the test then skips, and the report below warns.
@@ -181,8 +216,9 @@ jobs:
             echo "mounted=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # One process per module (T-252). The serial line docs/quality/ci.md names finds the same.
       - name: Backend suite
-        run: python -m unittest discover -s tests/python -t tests/python -v
+        run: python tools/dev/backend-tests.py --workers 0 -v
 
       # A skipped test is no evidence (T-479): the module runs once more on its own. With the
       # disk mounted a skip can only mean that broke, so it fails the step (D-525); without it,
@@ -197,6 +233,21 @@ jobs:
           strict=()
           if [ "$MOUNTED" = "true" ]; then strict=(--fail-on-skip); fi
           node tools/dev/report-skips.mjs "${strict[@]}" "$log" tests.python.test_restore_full_disk
+
+      # Without the jsonschema library the comparison skips itself (T-561). The library is
+      # hash-checked and goes into an environment of its own: the application does not need it.
+      - name: Schema check against jsonschema, not skipped
+        run: |
+          set -euo pipefail
+          tools="$RUNNER_TEMP/schema-check"
+          python -m venv "$tools"
+          "$tools/bin/python" -m pip install --quiet --require-hashes --only-binary=:all: -r distribution/schema-check-tests.requirements.txt
+          log="$RUNNER_TEMP/schema-check.log"
+          "$tools/bin/python" -m unittest discover -s tests/python -t tests/python -p "test_assistant_schema_check.py" -k OracleTests -v 2>&1 | tee "$log"
+          if grep -q "skipped" "$log"; then
+            echo "::error::The comparison with jsonschema was skipped; the library is missing."
+            exit 1
+          fi
 
       - name: Distribution and version contracts
         run: python distribution/tooling/profile_contract.py check-release
@@ -289,6 +340,10 @@ jobs:
       # check:python-guards imports quiltor through the same install.
       - name: Install the project for the type check and the Python guards
         run: python -m pip install --quiet -e . "pystray>=0.19" "Pillow>=10" "hatchling==1.31.0"
+
+      # pyright resolves the Claude engine's SDK (T-712) from the image's lock.
+      - name: Install the image's hash-checked lock for the type check
+        run: python -m pip install --quiet --require-hashes -r distribution/web/self-hosted/requirements.lock
 
       # make_brand.py and make_icons.py draw the brand files, and test_make_brand and
       # test_make_icons compare the checked-in ones with a fresh drawing. Both modules skip
@@ -424,15 +479,10 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10"
-      # T-338: runners on image 20261116.376.1 ran out of root disk ("Free space left: 0 MB")
-      # six to seven minutes into the design shard, while 20261116.133.1 runners on the same SHA
-      # stayed green. Drop preinstalled toolsets this job never uses before anything is installed.
-      - name: Free runner disk space
-        run: |
-          df -h /
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
-            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell
-          df -h /
+      # Shows a disk that runs short; "Run product and design shards" prints the end value. Nothing
+      # is removed: 84 G were free here and the slot needs about 2 G (T-347, run 52027365387).
+      - name: Free disk at the start of the slot
+        run: df -h /
       - run: npm ci
       # apt with a time limit; from the cache if the mirror does not answer, otherwise one mirror
       # switch; red if that fails too.
@@ -554,6 +604,8 @@ jobs:
   # Keycloak and the real server against it, and the tests end sessions on purpose. Linux only;
   # its own group, so on a pull request only sign-in, session and autosave changes run it, and
   # the full matrix always does. The stack picks its own ports (8035/8036) and data directory.
+  # The job also runs the product specs behind Caddy and nginx against the large test world
+  # (T-339): tests/e2e-proxy/support/proxy_stack.py, ports 8041 to 8044, images by digest.
   browser-e2e-oidc:
     name: Browser E2E / OIDC sessions
     needs: plan
@@ -613,13 +665,20 @@ jobs:
         run: python -m pip install --quiet -e .
       - name: Run the OIDC browser suite
         run: npx playwright test --config playwright.oidc.config.ts --output=test-results/oidc --reporter=line
+      # As in the browser slots above: without it Chromium has no sandbox for the PDF export.
+      - name: Allow user namespaces for Chromium's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Run the product specs behind Caddy and nginx
+        run: npx playwright test --config playwright.proxy.config.ts --output=test-results/proxy --reporter=line
       - name: Upload OIDC browser diagnostics
         if: failure()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
           name: browser-e2e-oidc-diagnostics
           if-no-files-found: ignore
-          path: test-results/oidc/**
+          path: |
+            test-results/oidc/**
+            test-results/proxy/**
 
   # Keep this job ID stable: branch protection requires `browser-e2e`, while
   # the matrix above may grow or rebalance without changing the required check.
@@ -649,11 +708,13 @@ jobs:
     # is written only after every check below passed; a red gate leaves it empty.
     outputs:
       verdict: ${{ steps.gate.outputs.verdict }}
+      run_attempt: ${{ steps.gate.outputs.run_attempt }}
     steps:
       - name: Require every selected job
         id: gate
         env:
           FULL_MATRIX: ${{ needs.plan.outputs.full_matrix }}
+          DESIGN_ON_EVERY_SYSTEM: ${{ needs.plan.outputs.design_on_every_system }}
           PLAN_RESULT: ${{ needs.plan.result }}
           RESULT_BACKEND: ${{ needs['backend'].result }}
           SELECTED_BACKEND: ${{ needs.plan.outputs.run_python != 'false' }}
@@ -720,12 +781,18 @@ jobs:
           if [ "$status" -ne 0 ]; then
             exit 1
           fi
-          if [ "$FULL_MATRIX" = "true" ]; then
+          if [ "$FULL_MATRIX" = "true" ] && [ "$DESIGN_ON_EVERY_SYSTEM" = "true" ]; then
             verdict=full-success
+          elif [ "$FULL_MATRIX" = "true" ]; then
+            verdict=full-matrix-design-on-linux-only
           else
             verdict=reduced-success
           fi
+          # The attempt belongs to the evidence: a rerun of red jobs reaches a verdict too (T-345).
+          # The release manifest carries it; a later rerun of other jobs keeps this output.
+          echo "- Verdict: \`$verdict\`, run $GITHUB_RUN_ID, attempt $GITHUB_RUN_ATTEMPT" >> "$GITHUB_STEP_SUMMARY"
           echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          echo "run_attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   # When a platform has no baseline set, visual-baseline.spec.ts skips itself there -- and
   # the suite reports green while comparing not a single pixel. This check names the gap
@@ -760,6 +827,8 @@ jobs:
         os: [macos-15, windows-2025]
     env:
       PYTHONPATH: src
+      # Where the desktop packages go; beside the checkout, which the suite reads.
+      DESKTOP_PYTHON: ${{ matrix.os == 'windows-2025' && '../desktop-venv/Scripts/python.exe' || '../desktop-venv/bin/python' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -768,6 +837,15 @@ jobs:
       - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7
         with:
           python-version: "3.12.10"
+
+      # Node and the packages for the tools tests, the last step. Set up before the first test
+      # step, so a red suite cannot leave them out.
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: "22.23.2"
+          cache: npm
+
+      - run: npm ci
 
       # The components belong to the action, not to rustup. Without them the first `cargo`
       # call installs the toolchain, then reads rust-toolchain.toml and adds clippy after the
@@ -781,60 +859,89 @@ jobs:
       - name: Install declared Python dependencies
         run: python -m pip install --quiet -e .
 
+      # The window first: a red one shows after minutes, the suite below takes an hour. The lock's
+      # packages go into an environment of their own, so the steps below run without pywebview as
+      # before. The same two commands as the release jobs, so the web view's packages are exactly
+      # what ships. Not a job of its own: macOS is at the limit of concurrent jobs
+      # (docs/quality/ci.md). Only when the desktop group is selected: the window costs minutes,
+      # and most changes do not reach it. workflow_contract.py holds the order.
+      - name: Install the desktop packages
+        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()
+        shell: bash
+        env:
+          LOCK: distribution/desktop/${{ runner.os == 'Windows' && 'windows' || 'macos' }}/direct/requirements.lock
+        run: |
+          python -m venv ../desktop-venv
+          "$DESKTOP_PYTHON" -m pip install --quiet --require-hashes --requirement distribution/python-build-bootstrap.lock
+          "$DESKTOP_PYTHON" -m pip install --quiet --require-hashes --no-build-isolation --requirement "$LOCK"
+
+      # The sealed desktop bridge (T-644, F-278s2-1) through pywebview's own dispatcher, with the
+      # pywebview of the lock above. The backend suite skips these tests, it has no pywebview;
+      # here the variable turns a skip into a failure. workflow_contract.py holds this step.
+      - name: Desktop bridge dispatcher
+        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()
+        env:
+          QUILTOR_TEST_REQUIRE_PYWEBVIEW: "1"
+        shell: bash
+        run: '"$DESKTOP_PYTHON" -m unittest discover -v -s tests/python -t tests/python -p test_desktop_bridge_page.py'
+
+      - name: Desktop window
+        if: needs.plan.outputs.run_desktop == 'true' && !cancelled()
+        timeout-minutes: 15
+        shell: bash
+        run: '"$DESKTOP_PYTHON" tests/desktop/window_smoke.py'
+
       # Path separators, file locks and text encoding are where the three operating systems
-      # really differ -- and this application writes files.
+      # really differ -- and this application writes files. A red window must not hide it.
       - name: Backend suite
-        run: python -m unittest discover -s tests/python -t tests/python
+        if: ${{ !cancelled() }}
+        run: python tools/dev/backend-tests.py --workers 0
 
       # The MLX repair of a package without RECORD (T-527) against the pip the MLX lock pins,
       # fetched from PyPI with its hash. Only on macOS, where MLX runs; the test fails, never
       # skips, when the venv does not end up with that pip.
       - name: MLX repair with the pip of the MLX lock
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && !cancelled()
         env:
           QUILTOR_TEST_PIP_OF_THE_MLX_LOCK: "1"
         run: python -m unittest -v tests.python.test_mlx_payload.RealPipRepairTests
 
       # Formatting and clippy are platform independent and run once, on Linux.
       - name: Portable core
+        if: ${{ !cancelled() }}
         run: cargo --locked test --workspace --all-targets
 
-      # Last, because the lock replaces the packages the steps above installed. The same two
-      # commands as the release jobs, so the web view's packages are exactly what ships. Not a
-      # job of its own: macOS is at the limit of concurrent jobs (docs/quality/ci.md). Only when
-      # the desktop group is selected: the window costs minutes, and most changes do not reach it.
-      - name: Install the desktop packages
-        if: needs.plan.outputs.run_desktop == 'true'
+      # The real WKWebView print (T-612) needs pyobjc, which only the desktop packages bring, so
+      # the backend suite skips it. Here a skip can only mean that broke. The class is named: the
+      # module's other classes skip on purpose, two of them because they can raise a system alert.
+      - name: Concurrent WKWebView prints
+        if: runner.os == 'macOS' && needs.plan.outputs.run_desktop == 'true' && !cancelled()
+        timeout-minutes: 20
         shell: bash
-        env:
-          LOCK: distribution/desktop/${{ runner.os == 'Windows' && 'windows' || 'macos' }}/direct/requirements.lock
         run: |
-          python -m pip install --quiet --require-hashes --requirement distribution/python-build-bootstrap.lock
-          python -m pip install --quiet --require-hashes --no-build-isolation --requirement "$LOCK"
+          set -euo pipefail
+          log="$RUNNER_TEMP/wkwebview-prints.log"
+          tests=tests.python.test_wkwebview_concurrent_prints.ConcurrentPrintTests
+          "$DESKTOP_PYTHON" -m unittest -v "$tests" 2>&1 | tee "$log"
+          node tools/dev/report-skips.mjs --fail-on-skip "$log" "$tests"
 
-      # The sealed desktop bridge (T-644, F-278s2-1) through pywebview's own dispatcher, with the
-      # pywebview of the lock above. The backend suite skips these tests, it has no pywebview;
-      # here the variable turns a skip into a failure. workflow_contract.py holds this step.
-      - name: Desktop bridge dispatcher
-        if: needs.plan.outputs.run_desktop == 'true'
-        env:
-          QUILTOR_TEST_REQUIRE_PYWEBVIEW: "1"
-        run: python -m unittest discover -v -s tests/python -t tests/python -p test_desktop_bridge_page.py
+      # The only CI run of the tools tests on macOS and Windows (T-669); Linux runs them inside
+      # `npm run check`. `!cancelled()`: a red step before does not hide them.
+      # workflow_contract.py holds this step and the setup it needs.
+      - name: Tools tests
+        if: ${{ !cancelled() }}
+        run: npm run test:tools
 
-      - name: Desktop window
-        if: needs.plan.outputs.run_desktop == 'true'
-        timeout-minutes: 15
-        run: python tests/desktop/window_smoke.py
-
-  # The full Windows and macOS matrix: the complete product and design suites on both systems.
-  # Each slot runs one product and one design shard on the same runner, so the packages, Chromium
+  # The full Windows and macOS matrix: the complete product suite on both systems, and the design
+  # suite unless a manual run leaves it out (design_on_every_system, T-559).
+  # Each slot runs its product and its design shard on the same runner, so the packages, Chromium
   # and the Windows media feature are set up once per slot instead of once per suite.
   #
   # Both suites are cut by measured duration, as on Linux (tools/dev/test-shards.mjs). The unit
   # tests run once per system, in slot 1, which the assignment counts as offset: 3.1 minutes on
   # Windows and 2.5 on macOS, measured in the run on 15e0b43.
   #
-  # Windows runs fourteen slots and at most 100 product tests per slot (--max-tests below):
+  # Windows runs twenty slots and at most 100 product tests per slot (--max-tests below):
   # Chromium exhausted the runner's network buffers after more than 115 product tests even with
   # serialized browser contexts. The planner refuses a suite that does not fit the slots, and
   # tools/dev/test-shards.test.mjs plans the live suites with this shape: a slot is added when
@@ -876,88 +983,124 @@ jobs:
             diagnostics: macos-15-4-of-4
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 1 of 14
+            label: windows-2025 / slot 1 of 20
             slot: 1
-            slots: 14
-            diagnostics: windows-2025-1-of-14
+            slots: 20
+            diagnostics: windows-2025-1-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 2 of 14
+            label: windows-2025 / slot 2 of 20
             slot: 2
-            slots: 14
-            diagnostics: windows-2025-2-of-14
+            slots: 20
+            diagnostics: windows-2025-2-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 3 of 14
+            label: windows-2025 / slot 3 of 20
             slot: 3
-            slots: 14
-            diagnostics: windows-2025-3-of-14
+            slots: 20
+            diagnostics: windows-2025-3-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 4 of 14
+            label: windows-2025 / slot 4 of 20
             slot: 4
-            slots: 14
-            diagnostics: windows-2025-4-of-14
+            slots: 20
+            diagnostics: windows-2025-4-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 5 of 14
+            label: windows-2025 / slot 5 of 20
             slot: 5
-            slots: 14
-            diagnostics: windows-2025-5-of-14
+            slots: 20
+            diagnostics: windows-2025-5-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 6 of 14
+            label: windows-2025 / slot 6 of 20
             slot: 6
-            slots: 14
-            diagnostics: windows-2025-6-of-14
+            slots: 20
+            diagnostics: windows-2025-6-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 7 of 14
+            label: windows-2025 / slot 7 of 20
             slot: 7
-            slots: 14
-            diagnostics: windows-2025-7-of-14
+            slots: 20
+            diagnostics: windows-2025-7-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 8 of 14
+            label: windows-2025 / slot 8 of 20
             slot: 8
-            slots: 14
-            diagnostics: windows-2025-8-of-14
+            slots: 20
+            diagnostics: windows-2025-8-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 9 of 14
+            label: windows-2025 / slot 9 of 20
             slot: 9
-            slots: 14
-            diagnostics: windows-2025-9-of-14
+            slots: 20
+            diagnostics: windows-2025-9-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 10 of 14
+            label: windows-2025 / slot 10 of 20
             slot: 10
-            slots: 14
-            diagnostics: windows-2025-10-of-14
+            slots: 20
+            diagnostics: windows-2025-10-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 11 of 14
+            label: windows-2025 / slot 11 of 20
             slot: 11
-            slots: 14
-            diagnostics: windows-2025-11-of-14
+            slots: 20
+            diagnostics: windows-2025-11-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 12 of 14
+            label: windows-2025 / slot 12 of 20
             slot: 12
-            slots: 14
-            diagnostics: windows-2025-12-of-14
+            slots: 20
+            diagnostics: windows-2025-12-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 13 of 14
+            label: windows-2025 / slot 13 of 20
             slot: 13
-            slots: 14
-            diagnostics: windows-2025-13-of-14
+            slots: 20
+            diagnostics: windows-2025-13-of-20
           - os: windows-2025
             system: windows
-            label: windows-2025 / slot 14 of 14
+            label: windows-2025 / slot 14 of 20
             slot: 14
-            slots: 14
-            diagnostics: windows-2025-14-of-14
+            slots: 20
+            diagnostics: windows-2025-14-of-20
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 15 of 20
+            slot: 15
+            slots: 20
+            diagnostics: windows-2025-15-of-20
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 16 of 20
+            slot: 16
+            slots: 20
+            diagnostics: windows-2025-16-of-20
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 17 of 20
+            slot: 17
+            slots: 20
+            diagnostics: windows-2025-17-of-20
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 18 of 20
+            slot: 18
+            slots: 20
+            diagnostics: windows-2025-18-of-20
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 19 of 20
+            slot: 19
+            slots: 20
+            diagnostics: windows-2025-19-of-20
+          - os: windows-2025
+            system: windows
+            label: windows-2025 / slot 20 of 20
+            slot: 20
+            slots: 20
+            diagnostics: windows-2025-20-of-20
     env:
       PYTHONPATH: src
     steps:
@@ -1034,6 +1177,7 @@ jobs:
           SYSTEM: ${{ matrix.system }}
           SLOT: ${{ matrix.slot }}
           SLOTS: ${{ matrix.slots }}
+          DESIGN_ON_EVERY_SYSTEM: ${{ needs.plan.outputs.design_on_every_system }}
         shell: bash
         run: |
           set +e
@@ -1053,11 +1197,19 @@ jobs:
               npx playwright test --test-list "$lists/product.txt" --output=test-results/product --reporter=line,json
             product_status=$?
 
-            echo "Design browser tests of slot $SLOT"
-            PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/design.json \
-              npx playwright test --config playwright.design.config.ts \
-              --test-list "$lists/design.txt" --output=test-results/design --reporter=line,json
-            design_status=$?
+            if [ "$DESIGN_ON_EVERY_SYSTEM" = false ]; then
+              # The only way to a zero without a run (T-559); the verdict is not full-success then.
+              left_out="Design suite not run in slot $SLOT on $SYSTEM: this run asked for it on Linux only (design_on_every_system)."
+              echo "$left_out"
+              echo "- $left_out" >> "$GITHUB_STEP_SUMMARY"
+              design_status=0
+            else
+              echo "Design browser tests of slot $SLOT"
+              PLAYWRIGHT_JSON_OUTPUT_FILE=test-results/reports/design.json \
+                npx playwright test --config playwright.design.config.ts \
+                --test-list "$lists/design.txt" --output=test-results/design --reporter=line,json
+              design_status=$?
+            fi
           fi
           df -h . 2>&1
 
@@ -1088,8 +1240,9 @@ jobs:
   # The reduced matrix's stand-in for the job above: on a pull request, one runner per system
   # runs the unit tests and the product specs where the systems differ most -- the pixel
   # comparison against this system's baselines, opening a world and a chapter, and manuscript
-  # import and export, which read and write files. They run in one process, and a Windows process
-  # breaks above 115 product tests (see the browser job above), so this set is kept below that.
+  # import and export, which read and write files. A Windows process breaks above 115 product
+  # tests (see the browser job above), so they run in two processes of at most 100 tests each, which
+  # test-shards.test.mjs counts.
   # A Windows- or macOS-only failure in the rest of the suites shows up on main, which always
   # runs the full matrix.
   cross-platform-smoke:
@@ -1171,16 +1324,22 @@ jobs:
         env:
           PLAYWRIGHT_WORKERS: ${{ matrix.os == 'windows-2025' && env.WORKERS_WINDOWS || env.WORKERS_MACOS }}
         shell: bash
-        run: >-
-          npx playwright test
-          tests/e2e/visual-baseline.spec.ts
-          tests/e2e/world-gate-responsive.spec.ts
-          tests/e2e/chapter-navigation.spec.ts
-          tests/e2e/manuscript-import.spec.ts
-          tests/e2e/manuscript-export.spec.ts
-          tests/e2e/editor-session-state.spec.ts
-          tests/e2e/chapter-version-diff.spec.ts
-          --output=test-results/product --reporter=line
+        run: |
+          set +e
+          npx playwright test \
+            tests/e2e/visual-baseline.spec.ts \
+            tests/e2e/world-gate-responsive.spec.ts \
+            tests/e2e/chapter-navigation.spec.ts \
+            tests/e2e/manuscript-import.spec.ts \
+            --output=test-results/product-1 --reporter=line
+          first_status=$?
+          npx playwright test \
+            tests/e2e/manuscript-export.spec.ts \
+            tests/e2e/editor-session-state.spec.ts \
+            tests/e2e/chapter-version-diff.spec.ts \
+            --output=test-results/product-2 --reporter=line
+          second_status=$?
+          [ "$first_status" -eq 0 ] && [ "$second_status" -eq 0 ]
 
       - name: Upload browser diagnostics
         if: failure()
@@ -1207,3 +1366,11 @@ jobs:
     uses: ./.github/workflows/llama-conformance.yml # zizmor: ignore[self-repository]
     with:
       spike: ${{ inputs.llama_spike == true }}
+
+  # The AppArmor profile operators are told to load, proven on a real Ubuntu 24.04 (T-303). Same
+  # form as the job above: on request only, and no gate waits for it.
+  pdf-sandbox-profile:
+    if: inputs.pdf_sandbox_profile == true
+    permissions:
+      contents: read
+    uses: ./.github/workflows/pdf-sandbox-profile.yml # zizmor: ignore[self-repository]

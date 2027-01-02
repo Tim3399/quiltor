@@ -1,0 +1,807 @@
+{
+  "version": 1,
+  "scope": {
+    "extensions": [
+      ".py",
+      ".ts",
+      ".tsx",
+      ".mts",
+      ".cts",
+      ".js",
+      ".jsx",
+      ".mjs",
+      ".cjs",
+      ".rs",
+      ".sh",
+      ".bash",
+      ".ps1",
+      ".cmd",
+      ".bat"
+    ],
+    "exempt": [
+      {
+        "path": "tests/",
+        "reason": "Test suites set up platform conditions on purpose."
+      },
+      {
+        "path": "**/*.test.*",
+        "reason": "Unit tests set up platform conditions on purpose."
+      },
+      {
+        "path": "**/*.spec.*",
+        "reason": "Playwright specs set up platform conditions on purpose."
+      },
+      {
+        "path": "packages/client/src/test/",
+        "reason": "Client test support, not shipped."
+      },
+      {
+        "path": "distribution/",
+        "reason": "Packaging is platform-specific by definition; each target has its own tree."
+      },
+      {
+        "path": ".github/",
+        "reason": "CI workflows select runners per platform by design."
+      },
+      {
+        "path": "tools/evaluation/",
+        "reason": "Evaluation harness, not shipped (T-281 answer 3)."
+      },
+      {
+        "path": "docs/",
+        "reason": "Documentation examples, not code that runs."
+      },
+      {
+        "path": "dist/",
+        "reason": "Build output of packages/client; its sources are scanned instead."
+      }
+    ]
+  },
+  "baseline": {
+    "os": 66,
+    "cpu-arch": 13,
+    "webview-engine": 1,
+    "desktop-vs-browser": 8
+  },
+  "kindOverrides": [
+    {
+      "file": "src/quiltor/infrastructure/pdf/__init__.py",
+      "symbol": "desktop_renderer_name",
+      "kind": "webview-engine"
+    }
+  ],
+  "entries": [
+    {
+      "file": "packages/client/src/modules/assistant/engines/webllm/webgpu.ts",
+      "symbol": "pageDevice",
+      "kind": "os",
+      "pattern": "navigator.userAgent",
+      "count": 1,
+      "reason": "An iPhone's browser ends the page while it loads a model of this size, and WebGPU names no limit that tells; the device check in platformCheck.ts asks here."
+    },
+    {
+      "file": "packages/client/src/platform/desktop/desktopPort.ts",
+      "symbol": "desktopPort",
+      "kind": "desktop-vs-browser",
+      "pattern": "pywebview",
+      "count": 1,
+      "reason": "The desktop window has the native bridge's port at window.pywebview.state; the browser has none. Only the platform gateway may ask."
+    },
+    {
+      "file": "packages/client/src/platform/desktop/desktopPort.ts",
+      "symbol": "send",
+      "kind": "desktop-vs-browser",
+      "pattern": "pywebview",
+      "count": 1,
+      "reason": "Writes a request to that port, which may be gone by the time a refused request is sent again."
+    },
+    {
+      "file": "packages/client/src/platform/testing/desktopHost.ts",
+      "symbol": "installPort",
+      "kind": "desktop-vs-browser",
+      "pattern": "pywebview",
+      "count": 1,
+      "reason": "Test helper: puts a port into the page as the desktop window does; no product code uses it."
+    },
+    {
+      "file": "packages/client/src/shared/shortcut.ts",
+      "symbol": "IS_APPLE_OS",
+      "kind": "os",
+      "pattern": "navigator.platform",
+      "count": 1,
+      "reason": "Apple keyboards label shortcuts with symbols, others spell the modifiers out; the browser only tells through navigator.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/shared/shortcut.ts",
+      "symbol": "IS_APPLE_OS",
+      "kind": "os",
+      "pattern": "navigator.userAgent",
+      "count": 1,
+      "reason": "Apple keyboards label shortcuts with symbols, others spell the modifiers out; the browser only tells through navigator.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/shared/shortcut.ts",
+      "symbol": "isReplaceShortcut",
+      "kind": "os",
+      "pattern": "ref:IS_APPLE_OS",
+      "count": 1,
+      "reason": "Command+H hides a program on macOS and Control+H deletes backwards there, so search and replace has a key of its own.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/shared/shortcut.ts",
+      "symbol": "replaceShortcut",
+      "kind": "os",
+      "pattern": "ref:IS_APPLE_OS",
+      "count": 1,
+      "reason": "Names the key of search and replace, which differs on macOS.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "packages/client/src/shared/shortcut.ts",
+      "symbol": "shortcut",
+      "kind": "os",
+      "pattern": "ref:IS_APPLE_OS",
+      "count": 1,
+      "reason": "Writes the shortcut label in Apple or Windows/Linux notation.",
+      "task": "future: one client platform function (primaryModifierLabel) instead of three Apple checks"
+    },
+    {
+      "file": "services/backup-server/server.py",
+      "symbol": "_storage_process_lock",
+      "kind": "os",
+      "pattern": "os.name",
+      "count": 1,
+      "reason": "File locking differs: msvcrt on Windows, fcntl elsewhere; the backup server runs without the platform package."
+    },
+    {
+      "file": "src/quiltor/bootstrap/web.py",
+      "symbol": "build_web_application",
+      "kind": "desktop-vs-browser",
+      "pattern": "ProcessRole comparison",
+      "count": 1,
+      "reason": "Desktop and CLI open the app with a one-time code, so loopback alone no longer proves the owner (S269-4)."
+    },
+    {
+      "file": "src/quiltor/bootstrap/web.py",
+      "symbol": "operation_profile_for",
+      "kind": "desktop-vs-browser",
+      "pattern": "ProcessRole comparison",
+      "count": 1,
+      "reason": "The desktop process gets the desktop operation profile; everything else single-user is local."
+    },
+    {
+      "file": "src/quiltor/hosts/desktop/app.py",
+      "symbol": "_free_port",
+      "kind": "os",
+      "pattern": "os.name",
+      "count": 1,
+      "reason": "The port probe sets SO_REUSEADDR as the server does on POSIX, so TIME_WAIT does not move the port; on Windows the option would let two servers share it.",
+      "task": "future: one adapter answer to whether a served port may be reused, instead of two os.name checks"
+    },
+    {
+      "file": "src/quiltor/hosts/desktop/window_storage.py",
+      "symbol": "_only_for_this_user",
+      "kind": "os",
+      "pattern": "os.name",
+      "count": 1,
+      "reason": "POSIX restricts the folder to its owner with chmod; on Windows it inherits the rights of the user's own folder."
+    },
+    {
+      "file": "src/quiltor/hosts/desktop/window_storage.py",
+      "symbol": "window_storage",
+      "kind": "os",
+      "pattern": "os_name()",
+      "count": 1,
+      "reason": "macOS has one web view store per application and pywebview takes no path there; Windows and Linux get a folder of their own."
+    },
+    {
+      "file": "src/quiltor/hosts/web/server.py",
+      "symbol": "Server",
+      "kind": "os",
+      "pattern": "os.name",
+      "count": 1,
+      "reason": "On Windows SO_REUSEADDR lets a second server bind a port that is already served.",
+      "task": "future: one adapter answer to whether a served port may be reused, instead of two os.name checks"
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "_runtime_payload_files",
+      "kind": "os",
+      "pattern": "os_name()",
+      "count": 1,
+      "reason": "The llama.cpp release ships different library names per OS (.dll, .dylib, .so)."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "_stage_runtime",
+      "kind": "os",
+      "pattern": "os_name()",
+      "count": 1,
+      "reason": "Windows has no executable bit; elsewhere the downloaded server must be made executable."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "_venv_python",
+      "kind": "os",
+      "pattern": "os_name()",
+      "count": 1,
+      "reason": "A venv puts its interpreter in Scripts/ on Windows and bin/ elsewhere; venv layout, not an OS behaviour."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "install_mlx_runtime",
+      "kind": "cpu-arch",
+      "pattern": "is_apple_silicon()",
+      "count": 1,
+      "reason": "MLX runs on Apple Silicon only; refuses to install elsewhere with a clear message."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "platform_asset_pattern",
+      "kind": "cpu-arch",
+      "pattern": "machine_arch()",
+      "count": 1,
+      "reason": "The llama.cpp release asset is named by OS and architecture, .zip on Windows and .tar.gz elsewhere."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "platform_asset_pattern",
+      "kind": "os",
+      "pattern": "os_name()",
+      "count": 1,
+      "reason": "The llama.cpp release asset is named by OS and architecture, .zip on Windows and .tar.gz elsewhere."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "resolve_runtime",
+      "kind": "cpu-arch",
+      "pattern": "is_apple_silicon()",
+      "count": 1,
+      "reason": "MLX is the faster runtime on Apple Silicon; everything else uses llama.cpp."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/installer.py",
+      "symbol": "runtime_outdated",
+      "kind": "cpu-arch",
+      "pattern": "is_apple_silicon()",
+      "count": 1,
+      "reason": "Apple Silicon starts an installed MLX first, so an older llama.cpp beside it is not the one in use."
+    },
+    {
+      "file": "src/quiltor/infrastructure/inference/select.py",
+      "symbol": "_preference_order",
+      "kind": "cpu-arch",
+      "pattern": "is_apple_silicon()",
+      "count": 1,
+      "reason": "Prefers MLX on Apple Silicon outside the store build, llama.cpp everywhere else."
+    },
+    {
+      "file": "src/quiltor/infrastructure/pdf/__init__.py",
+      "symbol": "desktop_renderer_name",
+      "kind": "webview-engine",
+      "pattern": "os_name()",
+      "count": 1,
+      "reason": "Each OS has its own native PDF renderer behind the webview; unknown systems fall back to the system browser."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/credentials.py",
+      "symbol": "WindowsDpapiCredentialVault._protect",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "DPAPI exists on Windows only; the guard also narrows ctypes.windll for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/credentials.py",
+      "symbol": "WindowsDpapiCredentialVault._unprotect",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "DPAPI exists on Windows only; the guard also narrows ctypes.windll for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/file_locks.py",
+      "symbol": "try_lock",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "File locking differs: msvcrt on Windows, fcntl elsewhere."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/file_locks.py",
+      "symbol": "unlock",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "File locking differs: msvcrt on Windows, fcntl elsewhere."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/linux.py",
+      "symbol": "machine_arch",
+      "kind": "cpu-arch",
+      "pattern": "platform.machine()",
+      "count": 1,
+      "reason": "The adapter's answer to which CPU this is; the one place Linux asks the interpreter."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/macos.py",
+      "symbol": "is_apple_silicon",
+      "kind": "cpu-arch",
+      "pattern": "platform.machine()",
+      "count": 1,
+      "reason": "The adapter's answer to Apple Silicon, including under Rosetta; the one place macOS asks."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/no_follow.py",
+      "symbol": "search_flag",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "The Python of the shipped macOS app does not name O_SEARCH, though the macOS kernel knows its value; elsewhere that value means something else."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/process_locks.py",
+      "symbol": "PosixRanges.try_lock",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "fcntl record locks do not exist on Windows; the guard refuses there and narrows fcntl for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/process_locks.py",
+      "symbol": "PosixRanges.unlock",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "fcntl record locks do not exist on Windows; the guard refuses there and narrows fcntl for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/process_locks.py",
+      "symbol": "WindowsRanges._call",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "LockFileEx and CreateFileW exist on Windows only; the guard refuses elsewhere and narrows the API for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/process_locks.py",
+      "symbol": "WindowsRanges.open",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "LockFileEx and CreateFileW exist on Windows only; the guard refuses elsewhere and narrows the API for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/windows.py",
+      "symbol": "bind_child_lifetime",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "Job Objects exist on Windows only; the guard narrows the Windows-only API for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/windows.py",
+      "symbol": "in_os_app_package",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "MSIX package identity exists on Windows only; the guard narrows the Windows-only API for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/windows.py",
+      "symbol": "machine_arch",
+      "kind": "cpu-arch",
+      "pattern": "platform.machine()",
+      "count": 1,
+      "reason": "The adapter's answer to which CPU this is; the one place Windows asks the interpreter."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/windows.py",
+      "symbol": "process_start",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "kernel32 process creation times exist on Windows only; the guard narrows the Windows-only API for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/windows.py",
+      "symbol": "reveal_in_file_manager",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "os.startfile exists on Windows only; the guard narrows it for the type checker."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/adapters/windows.py",
+      "symbol": "who_refuses",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 1,
+      "reason": "Only CreateFile share modes tell a held file from a read-only one; off Windows the answer is rights and _winapi does not exist."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/feature_availability.py",
+      "symbol": "HostCapabilitySource.availability",
+      "kind": "desktop-vs-browser",
+      "pattern": "HostKind table",
+      "count": 1,
+      "reason": "Which features each build host may offer: a mobile host gets no external processes, local inference or self-update."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/feature_availability.py",
+      "symbol": "HostCapabilitySource.availability",
+      "kind": "desktop-vs-browser",
+      "pattern": "ProcessRole table",
+      "count": 1,
+      "reason": "Which features each process role may offer: MCP, web and server roles get no arbitrary file access."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/feature_availability.py",
+      "symbol": "PlatformCapabilitySource.availability",
+      "kind": "os",
+      "pattern": "PlatformKind table",
+      "count": 1,
+      "reason": "Which features each build platform may offer: iOS, Android and web get no external processes, local inference or self-update."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/process_tree.py",
+      "symbol": "kill",
+      "kind": "os",
+      "pattern": "os.name",
+      "count": 1,
+      "reason": "POSIX signals each descendant and the process group; Windows ends the tree with taskkill /T."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/process_tree.py",
+      "symbol": "own_group_options",
+      "kind": "os",
+      "pattern": "os.name",
+      "count": 1,
+      "reason": "A process group of its own is start_new_session on POSIX and a creation flag on Windows."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/runtime_target.py",
+      "symbol": "_machine_architecture",
+      "kind": "cpu-arch",
+      "pattern": "machine_arch()",
+      "count": 1,
+      "reason": "The runtime target records the CPU so the build profile can be checked against the machine."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/runtime_target.py",
+      "symbol": "_machine_platform",
+      "kind": "os",
+      "pattern": "os_name()",
+      "count": 2,
+      "reason": "The runtime target records the OS so the build profile can be checked against the machine."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/runtime_target.py",
+      "symbol": "target_for_profile",
+      "kind": "cpu-arch",
+      "pattern": "Architecture comparison",
+      "count": 1,
+      "reason": "A portable build profile (universal or platform-independent) takes the machine's CPU; every other profile names its own."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/runtime_target.py",
+      "symbol": "target_for_profile",
+      "kind": "desktop-vs-browser",
+      "pattern": "HostKind table",
+      "count": 1,
+      "reason": "Without an explicit role the build profile's host decides which process role is running."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/runtime_target.py",
+      "symbol": "target_for_profile",
+      "kind": "os",
+      "pattern": "PlatformKind comparison",
+      "count": 1,
+      "reason": "A platform-independent build profile (PlatformKind.ANY) takes the machine's OS; every other profile names its own."
+    },
+    {
+      "file": "src/quiltor/infrastructure/platform/system.py",
+      "symbol": "_select",
+      "kind": "os",
+      "pattern": "sys.platform",
+      "count": 2,
+      "reason": "Selects the OS adapter once at import; by design the only production branch on sys.platform."
+    },
+    {
+      "file": "team/bootstrap.mjs",
+      "symbol": "enableLongPaths",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Only Windows limits paths to MAX_PATH, so only there a checkout needs core.longpaths."
+    },
+    {
+      "file": "team/bootstrap.mjs",
+      "symbol": "normalizeDir",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Paths are compared without regard to case on Windows."
+    },
+    {
+      "file": "team/bootstrap.mjs",
+      "symbol": "openDeepLink",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 2,
+      "reason": "Each OS opens a URL with its own command (rundll32, open, xdg-open)."
+    },
+    {
+      "file": "team/hooks/kb-root.mjs",
+      "symbol": "slashes",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Windows paths are written with forward slashes, as everywhere else in the team files."
+    },
+    {
+      "file": "team/hooks/user-config.mjs",
+      "symbol": "fromMsys",
+      "kind": "os",
+      "pattern": "ref:WIN",
+      "count": 1,
+      "reason": "Git Bash writes a Windows drive as /c/ instead of C:/."
+    },
+    {
+      "file": "team/hooks/user-config.mjs",
+      "symbol": "norm",
+      "kind": "os",
+      "pattern": "ref:WIN",
+      "count": 1,
+      "reason": "Paths are compared without regard to case on Windows."
+    },
+    {
+      "file": "team/hooks/user-config.mjs",
+      "symbol": "shellConfigWrite.forms",
+      "kind": "os",
+      "pattern": "ref:WIN",
+      "count": 1,
+      "reason": "On Windows a shell command may name the configuration folder in the Git Bash spelling too."
+    },
+    {
+      "file": "team/hooks/user-config.mjs",
+      "symbol": "WIN",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "The write guard compares and spells paths differently on Windows."
+    },
+    {
+      "file": "team/sync.mjs",
+      "symbol": "normDir",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Windows paths use backslashes and ignore case when two directories are compared."
+    },
+    {
+      "file": "tools/dev/doctor.mjs",
+      "symbol": "measure",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "Windows needs a shell to find .cmd wrappers such as npx.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/doctor.mjs",
+      "symbol": "RUNTIMES",
+      "kind": "cpu-arch",
+      "pattern": "process.arch",
+      "count": 1,
+      "reason": "How to ask for each pinned toolchain and the install line for it differ per OS and CPU.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/doctor.mjs",
+      "symbol": "RUNTIMES",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 4,
+      "reason": "How to ask for each pinned toolchain and the install line for it differ per OS and CPU.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/doctor.mjs",
+      "symbol": "WINDOWS",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Dev tooling: the Python launcher, shells and installers differ on Windows.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/gate.mjs",
+      "symbol": "runApart",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "A process group of its own keeps Ctrl+C from the container's start and removal; on Windows detaching opens a console window."
+    },
+    {
+      "file": "tools/dev/gate.mjs",
+      "symbol": "stopHint",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "How to stop a run differs: Ctrl+C on Windows, where a kill cannot remove the container, kill elsewhere."
+    },
+    {
+      "file": "tools/dev/gate.mjs",
+      "symbol": "processStart",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "The start time of a process comes from PowerShell on Windows and from /proc or ps elsewhere."
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "ARM",
+      "kind": "cpu-arch",
+      "pattern": "process.arch",
+      "count": 1,
+      "reason": "Release assets of the pinned linters are built per CPU architecture.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "installHint",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 2,
+      "reason": "The install line names the Python launcher of the OS (py -3.12 or python3.12).",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "onPath",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "Executables carry .exe on Windows.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "PYTHONS",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "The Python candidates differ: the py launcher on Windows, python3.12 elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "releaseAsset",
+      "kind": "cpu-arch",
+      "pattern": "ref:ARM",
+      "count": 5,
+      "reason": "Linter release assets are named by OS and CPU, .zip on Windows and .tar.gz elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "releaseAsset",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Linter release assets are named by OS and CPU, .zip on Windows and .tar.gz elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "releaseAsset",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 6,
+      "reason": "Linter release assets are named by OS and CPU, .zip on Windows and .tar.gz elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/lint-tool.mjs",
+      "symbol": "WINDOWS",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Dev tooling: release assets, executables and the Python launcher differ on Windows.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/mutate.mjs",
+      "symbol": "commandLine",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Windows has to resolve .cmd wrappers itself because the command runs without a shell.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/probe.mjs",
+      "symbol": "run",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 2,
+      "reason": "npx is npx.cmd on Windows and needs a shell there.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/python.mjs",
+      "symbol": "CANDIDATES",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "The Python candidates differ: the py launcher on Windows, python3.12 elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/python.mjs",
+      "symbol": "WINDOWS",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "The Python candidates differ: the py launcher on Windows, python3.12 elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/start-workshop.mjs",
+      "symbol": "<module>",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "npx is npx.cmd on Windows.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/start-workshop.mjs",
+      "symbol": "findPython",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "The Python candidates differ: the py launcher on Windows, python3.12 elsewhere.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/start-workshop.mjs",
+      "symbol": "shutDown",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "Windows has no process groups for SIGTERM; taskkill /T ends the whole tree so the port frees up.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/start-workshop.mjs",
+      "symbol": "start",
+      "kind": "os",
+      "pattern": "ref:WINDOWS",
+      "count": 1,
+      "reason": "Windows needs a shell to start the .cmd wrappers.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/dev/start-workshop.mjs",
+      "symbol": "WINDOWS",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Dev tooling: the Python launcher, npx and process-tree shutdown differ on Windows.",
+      "task": "future: tools/dev/os.mjs with capability helpers (exe(), npxCommand()) instead of WINDOWS"
+    },
+    {
+      "file": "tools/documentation/readme_screenshots.mjs",
+      "symbol": "buildManifest",
+      "kind": "os",
+      "pattern": "process.platform",
+      "count": 1,
+      "reason": "Records in the manifest which system took the README pictures; nothing branches on it."
+    }
+  ]
+}

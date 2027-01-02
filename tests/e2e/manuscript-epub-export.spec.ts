@@ -3,75 +3,22 @@ import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
 import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "@playwright/test";
-import { DEFAULT_BOOK_LAYOUT, type Manuscript } from "../../packages/client/src/modules/manuscript";
+import type { Manuscript } from "../../packages/client/src/modules/manuscript";
+import { DEFAULT_BOOK_LAYOUT } from "../../packages/client/src/modules/manuscript/bookLayout";
+import { expectReflowAtDoubledText, expectTabStaysIn } from "./support/dialog-reflow";
+import { exampleExportBook } from "./support/example-world";
 import { seedManuscriptWorld } from "./support/seed";
 import { openToolbarOverflow } from "./support/toolbar-overflow";
 import { expect, test } from "./support/world-fixture";
 
 const run = promisify(execFile);
 
+// The export book of the test world: folders in a folder, a chapter outside the book, marks.
+const book = exampleExportBook();
+const [departure, arrival] = book.manuscript.chapters;
 const manuscript: Manuscript = {
-  chapters: [
-    {
-      id: "second",
-      title: "2. Aufbruch",
-      body: "Sie ging an Bord.\n\n⁂\n\nEin neuer Tag.",
-      note: "Private Planung",
-    },
-    {
-      id: "first",
-      title: "1. Ankunft",
-      body: "😀 Der Morgen lag still.\nEin Schiff wartete.\n\nAnna blieb.",
-      note: "",
-      marks: [
-        { from: 3, to: 13, kind: "bold" },
-        { from: 24, to: 34, kind: "italic" },
-      ],
-    },
-    {
-      id: "aside",
-      title: "Reservekapitel",
-      body: "Nicht für den Export.",
-      note: "",
-      inBook: false,
-    },
-  ],
-  structure: {
-    folders: [
-      { id: "part", title: "Erster Teil" },
-      { id: "section", title: "Hafen" },
-    ],
-    items: [
-      { id: "part-item", kind: "folder", folderId: "part", position: 0 },
-      {
-        id: "section-item",
-        kind: "folder",
-        folderId: "section",
-        parentFolderId: "part",
-        position: 0,
-      },
-      {
-        id: "first-item",
-        kind: "chapter",
-        chapterId: "first",
-        parentFolderId: "section",
-        position: 0,
-      },
-      {
-        id: "second-item",
-        kind: "chapter",
-        chapterId: "second",
-        parentFolderId: "section",
-        position: 1,
-      },
-      { id: "aside-item", kind: "chapter", chapterId: "aside", position: 1 },
-    ],
-  },
-  bookLayout: {
-    ...DEFAULT_BOOK_LAYOUT,
-    bookTitle: "Die Küste & das Meer",
-    author: "Zoë Beispiel",
-  },
+  ...book.manuscript,
+  bookLayout: { ...DEFAULT_BOOK_LAYOUT, bookTitle: book.title, author: book.author },
   language: "de-DE",
 };
 
@@ -130,7 +77,7 @@ async function openEpubExport(page: Page) {
   const previewResponse = await response;
   expect(previewResponse.ok(), await previewResponse.text()).toBe(true);
   const dialog = page.getByRole("dialog", { name: "EPUB-Inhalt prüfen", exact: true });
-  await expect(dialog.getByRole("heading", { name: "1. Ankunft", exact: true })).toBeVisible();
+  await expect(dialog.getByRole("heading", { name: arrival.title, exact: true })).toBeVisible();
   return { dialog, preview: (await previewResponse.json()).preview };
 }
 
@@ -152,18 +99,18 @@ for (const theme of ["light", "dark"] as const) {
     expect(preview.preset).toBe("epub");
     expect(preview.fileName).toBe("Quiltor-Manuskript.epub");
     expect(preview.chapters.map((chapter: { id: string }) => chapter.id)).toEqual([
-      "first",
-      "second",
+      arrival.id,
+      departure.id,
     ]);
     expect(preview.metadata).toEqual({
-      title: "Die Küste & das Meer",
-      author: "Zoë Beispiel",
+      title: book.title,
+      author: book.author,
       language: "de-DE",
     });
-    await expect(dialog.getByText("Die Küste & das Meer", { exact: true })).toBeVisible();
-    await expect(dialog.getByText("Zoë Beispiel", { exact: true })).toBeVisible();
+    await expect(dialog.getByText(book.title, { exact: true })).toBeVisible();
+    await expect(dialog.getByText(book.author, { exact: true })).toBeVisible();
     await expect(dialog.getByText("de-DE", { exact: true })).toBeVisible();
-    await expect(dialog.getByText("Private Planung", { exact: true })).toHaveCount(0);
+    await expect(dialog.getByText(departure.note, { exact: true })).toHaveCount(0);
     await expect(
       dialog.getByText("Nicht enthaltene Kapitelnotizen: 1", { exact: true }),
     ).toBeVisible();
@@ -213,10 +160,10 @@ for (const theme of ["light", "dark"] as const) {
     const inspected = await inspectEpub(downloadPath);
     expect(inspected).toMatchObject({
       mimetype: "application/epub+zip",
-      title: "Die Küste & das Meer",
-      author: "Zoë Beispiel",
+      title: book.title,
+      author: book.author,
       language: "de-DE",
-      navigation: ["1. Ankunft", "2. Aufbruch"],
+      navigation: [arrival.title, departure.title],
     });
     expect(inspected.chapterText[0]).toContain("😀 Der Morgen lag still.");
     expect(inspected.chapterText[1]).toContain("Sie ging an Bord.");
@@ -294,38 +241,16 @@ test("EPUB review reflows with doubled text at 320 pixels", async ({ page }, tes
     },
   });
   const { dialog } = await openEpubExport(page);
-  await dialog.evaluate((root) => {
-    const elements = [root, ...root.querySelectorAll<HTMLElement>("*")];
-    const sizes = elements.map((element) => Number.parseFloat(getComputedStyle(element).fontSize));
-    elements.forEach((element, index) => {
-      (element as HTMLElement).style.transition = "none";
-      (element as HTMLElement).style.fontSize = `${sizes[index] * 2}px`;
-    });
-  });
-  const overflow = await dialog.evaluate((root) =>
-    [
-      root,
-      ...root.querySelectorAll<HTMLElement>(
-        ".dialog-content, .manuscript-export-dialog, .manuscript-export-metadata, button",
-      ),
-    ]
-      .map((element) => ({
-        className: element.className,
-        scroll: element.scrollWidth,
-        client: element.clientWidth,
-      }))
-      .filter((element) => element.scroll > element.client + 1),
+  await expectReflowAtDoubledText(
+    dialog,
+    ".dialog-content, .manuscript-export-dialog, .manuscript-export-metadata, button",
   );
-  expect(overflow).toEqual([]);
   await dialog.getByRole("checkbox").check();
   await expect(
     dialog.getByRole("button", { name: "EPUB herunterladen", exact: true }),
   ).toBeEnabled();
   await page.screenshot({ path: testInfo.outputPath("epub-export-reflow.png") });
-  for (let index = 0; index < 15; index += 1) {
-    await page.keyboard.press("Tab");
-    expect(await dialog.evaluate((root) => root.contains(document.activeElement))).toBe(true);
-  }
+  await expectTabStaysIn(dialog);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
 });

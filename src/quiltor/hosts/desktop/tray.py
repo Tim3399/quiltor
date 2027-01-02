@@ -26,12 +26,14 @@ def start_tray_icon(
     icon_path: Path, data_dir: Path, show_window: Callable[[], None], quit_app: Callable[[], None]
 ) -> Any:  # a pystray.Icon or None; pystray is an optional desktop extra
     """Starts the tray icon and returns it (so callers can .stop() it on quit), or
-    None if pystray/PIL aren't available -- the desktop app works fine without a
-    tray icon, so a missing optional dependency shouldn't block startup."""
+    None if pystray/PIL aren't available or the desktop has no tray library -- the
+    desktop app works fine without a tray icon, so a missing optional dependency shouldn't block startup."""
     try:
         import pystray
         from PIL import Image
-    except ImportError:
+    except (ImportError, ValueError):
+        # ValueError: pystray's Linux backend asks PyGObject for an AppIndicator typelib that is
+        # not installed, and pystray itself expects an ImportError there (T-618).
         return None
 
     image = Image.open(icon_path)

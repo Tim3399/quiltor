@@ -12,6 +12,14 @@
   cursor: pointer;
 }
 
+.ui-checkbox__row {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--spacing-compact-base);
+}
+
 .ui-checkbox__control {
   width: var(--font-size-5);
   height: var(--font-size-5);

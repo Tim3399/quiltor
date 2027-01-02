@@ -13,6 +13,13 @@ export const baselineViewports = {
  * unless it is added here.
  */
 const singleViewportSpecs = [
+  // The label check goes through its sizes itself, and its own self-test needs none (T-373).
+  "**/example-world-labels.spec.ts",
+  "**/label-legibility.spec.ts",
+  // Writing in a long note: wheel and finger, at one size.
+  "**/storyboard-note-scroll.spec.ts",
+  // The clipboard and the https hint at a plain http address: no viewport changes either.
+  "**/plain-http-copy.spec.ts",
   // Every block sets its own viewport and isMobile through test.use, so the three projects
   // ran the very same test three times.
   "**/mobile-workspace-tabs.spec.ts",
@@ -20,17 +27,43 @@ const singleViewportSpecs = [
   // world list and one bar; no viewport changes what is sent or kept. The narrow layouts of
   // the world list are covered by world-gate-responsive.spec.ts.
   "**/example-world-preview.spec.ts",
+  // Sets its own two viewports and both schemes (T-288).
+  "**/assistant-no-model.spec.ts",
+  // The helper that seeds saved versions, checked by one request (T-561): no page is looked at.
+  "**/example-world-history.spec.ts",
+  // The cleanup of the shared world fixture (T-561): what the server still has after a test does
+  // not depend on the viewport.
+  "**/world-cleanup.spec.ts",
+  // The CSP guard in a spec without the world fixture (T-561): one blocked request, no layout.
+  "**/csp-guard-base.spec.ts",
   // Sync against a real endpoint is a flow between processes (browser, a second Quiltor, the
   // backup server); no viewport changes what is sent. Each project would start all three again.
   "**/cloud-sync-real-endpoint.spec.ts",
   // A browser engine's job runs against a Quiltor of its own with QUILTOR_TEST_HOOKS=1 (T-61
   // part 8a); the relay and the slot limit are the same at every viewport.
   "**/assistant-client-relay.spec.ts",
+  // An own key's way from the field to the provider, with a Quiltor of its own (T-264); the
+  // panel's case sets the widths it measures itself.
+  "**/assistant-own-key.spec.ts",
+  // The style run through a Quiltor of its own and a stub in place of LanguageTool (T-199); the
+  // phone case sets its size itself.
+  "**/writing-style.spec.ts",
   // The usage limits run against a metered Quiltor of their own with a real ledger (T-584); the
   // share, the notice and the refusal are the same at every viewport.
   "**/assistant-usage-limits.spec.ts",
+  // The agreement to an outside AI provider, against a Quiltor of its own (T-713); the spec
+  // sets its two window sizes itself.
+  "**/assistant-server-consent.spec.ts",
   // Sets each window width it measures itself (T-326); the three projects would repeat it.
   "**/timeline-strip-layout.spec.ts",
+  // Sets the two phone sizes it measures itself (T-410); the three projects would repeat it.
+  "**/timeline-strip-map-share.spec.ts",
+  // A link and a file dropped on the page (T-277): what the page refuses is the same everywhere.
+  "**/drop-guard.spec.ts",
+  // Sets the window sizes it measures itself (T-684); the three projects would repeat it.
+  "**/figure-board-minimap.spec.ts",
+  // Sets its own window sizes and zooms (T-261); the three projects would repeat it.
+  "**/figure-relationship-keyboard.spec.ts",
   // Sets each window width it measures itself (F-R2-1); the three projects would repeat it.
   "**/app-bar-workspace-tabs.spec.ts",
   // The answer of a world command is lost between server and page (T-431): what is sent, kept
@@ -62,8 +95,12 @@ const singleViewportSpecs = [
   // Every test sets its own size and touch (test.use or setViewportSize) to look at the library's
   // starting state at one window size; the project's viewport never reaches it (T-449).
   "**/storyboard-library-landscape.spec.ts",
+  // Sets each window size it measures itself (T-196); the three projects would repeat it.
+  "**/storyboard-library-search.spec.ts",
   // Sets the phone and desktop size it measures itself (T-452).
   "**/overlay-landmarks.spec.ts",
+  // Sets each window width it measures itself (T-301); the three projects would repeat it.
+  "**/canvas-pointer-targets.spec.ts",
   // The preset writes two stored preferences before the page loads and the theme attribute
   // follows the stored one (T-640): nothing in that path reads the viewport.
   "**/interface-preset.spec.ts",
@@ -115,5 +152,16 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"], viewport: baselineViewports.compact },
       testIgnore: singleViewportSpecs,
     },
+    // Safari's engine moves the focus by its own rules (T-685). Opt-in: the gate image and CI
+    // install no WebKit.
+    ...(process.env.QUILTOR_E2E_WEBKIT
+      ? [
+          {
+            name: "webkit-plain-http",
+            testMatch: "**/plain-http-copy.spec.ts",
+            use: { ...devices["Desktop Safari"], launchOptions: {} },
+          },
+        ]
+      : []),
   ],
 });

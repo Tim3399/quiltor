@@ -11,6 +11,7 @@ import { createTestWorld, expect, test } from "./support/world-fixture";
 test("The world from the address is opening, not offered for selection, while it loads", async ({
   page,
 }) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, `Öffnen ${crypto.randomUUID()}`);
   let release = () => {};
   const held = new Promise<void>((resolve) => {
@@ -34,6 +35,7 @@ test("The world from the address is opening, not offered for selection, while it
 test("A world whose documents never answer offers the way back to the world selection", async ({
   page,
 }) => {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, `Hängt ${crypto.randomUUID()}`);
   // The clock stands still until the test moves it: the ten seconds of the product count from
   // the catalog, and a loaded machine must not be able to use them up on its own.

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type APIRequestContext, type BrowserContext, chromium, type Page } from "@playwright/test";
+import { askAssistant } from "./support/assistant";
 import { seedExampleWorld } from "./support/example-world";
 import { ROOT } from "./support/python-process";
 import {
@@ -123,10 +124,7 @@ async function askAndRead(page: Page, request: APIRequestContext, worldId: strin
       new URL(response.url()).pathname === "/api/assistant/jobs" &&
       response.request().method() === "POST",
   );
-  await drawer
-    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
-    .fill("Wer kommt in dieser Welt vor?");
-  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  await askAssistant(drawer, "Wer kommt in dieser Welt vor?");
   const response = await created;
   expect(response.status(), await response.text()).toBe(202);
   expect(response.request().postDataJSON().engine?.kind).not.toBe("server");
@@ -305,6 +303,7 @@ test("The in-browser engine answers on an empty world with the real model under 
   const log: Record<string, unknown> = { model: MODEL_ID, profile: PROFILE ?? "(temporary)" };
   lastLog = log;
   const network = watchNetwork(page, context);
+  // world: the empty world is the point of the test.
   const world = await createTestWorld(page, "KI im Browser mit echtem Modell");
   await prepareEngine(page, log, world.id);
 
@@ -325,6 +324,7 @@ test("The in-browser engine answers on the example world with the real model", a
   const log: Record<string, unknown> = { model: MODEL_ID, profile: PROFILE ?? "(temporary)" };
   lastLog = log;
   const network = watchNetwork(page, context);
+  // world: she picks the engine in one world and finds it kept in another.
   const world = await createTestWorld(page, "KI im Browser mit echtem Modell");
   const { browserEngine } = await prepareEngine(page, log, world.id);
 
@@ -351,6 +351,7 @@ test("The in-browser engine removes the model and leaves no foreign host or CSP 
   const log: Record<string, unknown> = { model: MODEL_ID, profile: PROFILE ?? "(temporary)" };
   lastLog = log;
   const network = watchNetwork(page, context);
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, "KI im Browser mit echtem Modell");
   const { drawer } = await prepareEngine(page, log, world.id);
 

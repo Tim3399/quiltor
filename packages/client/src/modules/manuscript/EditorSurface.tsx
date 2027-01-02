@@ -1,11 +1,13 @@
 import {
   type CSSProperties,
   type MutableRefObject,
+  type ReactNode,
   type TouchEvent as ReactTouchEvent,
   type WheelEvent as ReactWheelEvent,
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -18,7 +20,6 @@ import type { SnapshotInfo, VersionDiffProjection } from "../history";
 import { type FigureNode, type FigureState, kindLabel } from "../story-world";
 import { ChapterHistoryPanel } from "./ChapterHistoryPanel";
 import { ChapterTurnAffordance, type ChapterTurnTarget } from "./ChapterTurnAffordance";
-import { holdScrollUntilStable } from "./holdScrollUntilStable";
 import {
   advanceChapterOverscroll,
   CHAPTER_OVERSCROLL_REGRIP_GRACE_MS,
@@ -33,16 +34,18 @@ import {
   chapterTouchNavigation,
   idleChapterTouch,
 } from "./chapterTouchTurn";
+import { holdScrollUntilStable } from "./holdScrollUntilStable";
 import {
   type EditorTextSelection,
   type EditorViewSelection,
   ManuscriptEditor,
+  type ManuscriptEditorHandle,
   NO_ISSUES,
   NO_MENTIONS,
   NO_SEARCH_MATCHES,
-  type ManuscriptEditorHandle,
 } from "./ManuscriptEditor";
 import type { Chapter, EntityMention, TextMark, WritingIssue } from "./model";
+import { READABILITY_WORDS, type ReadabilityStep } from "./readability";
 import { SearchNavigation } from "./SearchNavigation";
 import type { ManuscriptSearchMatch } from "./search";
 import type { ChapterHistoryState } from "./useChapterHistory";
@@ -57,9 +60,13 @@ interface EditorSurfaceProps {
   editorRef: MutableRefObject<ManuscriptEditorHandle | null>;
   figures: FigureState;
   vocabulary: string[];
-  grammarIssues: WritingIssue[];
+  issues: WritingIssue[];
+  /** Every paragraph carries a bar that says how easily it reads. */
+  readabilityShown?: boolean;
   held: { from: number; to: number } | null;
   searchQuery: string;
+  /** Stands in the place of the search results while it is open. */
+  replaceBar?: ReactNode;
   searchMatches: ManuscriptSearchMatch[];
   currentSearchMatches: ManuscriptSearchMatch[];
   activeSearchIndex: number;
@@ -74,8 +81,12 @@ interface EditorSurfaceProps {
   historyProjection: VersionDiffProjection | null;
   historySnapshotReady: boolean;
   historyState: ChapterHistoryState;
+  onHistoryRetry: () => void;
   previousChapter?: ChapterTurnTarget;
   nextChapter?: ChapterTurnTarget;
+  /** The chapter whose title field takes the focus as soon as it shows: a new one. */
+  titleFocusChapterId?: string;
+  onTitleFocused?: () => void;
   onCreateChapter: () => void;
   onNavigateChapter: (id: string) => void;
   onUpdateTitle: (title: string) => void;
@@ -109,9 +120,11 @@ export function EditorSurface({
   editorRef,
   figures,
   vocabulary,
-  grammarIssues,
+  issues,
+  readabilityShown = false,
   held,
   searchQuery,
+  replaceBar,
   searchMatches,
   currentSearchMatches,
   activeSearchIndex,
@@ -125,8 +138,11 @@ export function EditorSurface({
   historyProjection,
   historySnapshotReady,
   historyState,
+  onHistoryRetry,
   previousChapter,
   nextChapter,
+  titleFocusChapterId,
+  onTitleFocused,
   onCreateChapter,
   onNavigateChapter,
   onUpdateTitle,
@@ -142,6 +158,19 @@ export function EditorSurface({
   onHistoryRef,
 }: EditorSurfaceProps) {
   const { t } = useI18n();
+  // One object for one set of words: the editor redraws when it changes.
+  const readabilityLabels = useMemo(
+    () =>
+      readabilityShown
+        ? (Object.fromEntries(
+            Object.entries(READABILITY_WORDS).map(([step, word]) => [
+              step,
+              t("readabilityNamed", { step: t(word) }),
+            ]),
+          ) as Record<ReadabilityStep, string>)
+        : null,
+    [readabilityShown, t],
+  );
   const scrollRef = useRef<HTMLElement | null>(null);
   const titleRef = useRef<HTMLTextAreaElement | null>(null);
   const titleCompositionRef = useRef<{ chapterId: string; value: string } | null>(null);
@@ -256,6 +285,12 @@ export function EditorSurface({
   }, [cancelPendingTitleSelection, currentChapterId]);
 
   useEffect(() => cancelPendingTitleSelection, [cancelPendingTitleSelection]);
+
+  useEffect(() => {
+    if (!titleFocusChapterId || titleFocusChapterId !== currentChapterId || historyOpen) return;
+    titleRef.current?.focus();
+    onTitleFocused?.();
+  }, [currentChapterId, historyOpen, onTitleFocused, titleFocusChapterId]);
 
   useEffect(() => {
     if (!currentChapterId) return;
@@ -701,7 +736,8 @@ export function EditorSurface({
               }}
               placeholder={t("chapterTitle")}
             />
-            {searchQuery && !historyOpen && (
+            {!historyOpen && replaceBar}
+            {!replaceBar && searchQuery && !historyOpen && (
               <SearchNavigation
                 query={searchQuery}
                 current={activeSearchMatch ? activeSearchIndex + 1 : 0}
@@ -723,7 +759,8 @@ export function EditorSurface({
                 value={historyOpen && historicalChapter ? historicalChapter.text : current.body}
                 mentions={historyOpen ? NO_MENTIONS : current.mentions}
                 marks={historyOpen && historicalChapter ? historicalChapter.marks : current.marks}
-                issues={historyOpen ? NO_ISSUES : grammarIssues}
+                issues={historyOpen ? NO_ISSUES : issues}
+                readabilityLabels={historyOpen ? null : readabilityLabels}
                 searchMatches={historyOpen ? NO_SEARCH_MATCHES : currentSearchMatches}
                 // Asked when the editor creates its view, not while rendering: the restore
                 // target is one-time and is cleared once the restore has run, so a view that is
@@ -805,6 +842,7 @@ export function EditorSurface({
               state={historyState}
               onClose={onCloseHistory}
               onRefChange={onHistoryRef}
+              onRetry={onHistoryRetry}
             />
           )}
           {nextChapter && (

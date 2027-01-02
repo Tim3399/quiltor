@@ -65,7 +65,7 @@ class AssistantJobIsolationTests(_LiveAuthServerTestCase):
 
     def _json(self, method: str, path: str, session: str, body=None):
         status, _, raw, _ = self._request(
-            method, path, body=body, cookies={"quiltor_session": session}
+            method, path, body=body, cookies={"__Host-quiltor_session": session}
         )
         return status, json.loads(raw)
 

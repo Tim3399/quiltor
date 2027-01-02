@@ -8,8 +8,8 @@
     "client": "frontend job after npm run check: unit tests, type check, build, dist/ comparison",
     "browser": "browser-e2e-shards, visual-baseline-reach, cross-platform-browser or cross-platform-smoke",
     "lint": "workflow-docker-shell-lint: actionlint, hadolint, shellcheck, osv-scanner",
-    "oidc": "browser-e2e-oidc: the OIDC browser suite, a fake Keycloak and the real server, Linux only",
-    "desktop": "the desktop steps of cross-platform-native: the locked desktop packages, the bridge's dispatcher tests (tests/python/test_desktop_bridge_page.py) and the real app in the system's web view (tests/desktop/window_smoke.py)"
+    "oidc": "browser-e2e-oidc: the OIDC browser suite, a fake Keycloak and the real server, and the product specs behind Caddy and nginx, Linux only",
+    "desktop": "the desktop steps of cross-platform-native: the locked desktop packages, the bridge's dispatcher tests (tests/python/test_desktop_bridge_page.py), the real WKWebView prints on macOS (tests/python/test_wkwebview_concurrent_prints.py) and the real app in the system's web view (tests/desktop/window_smoke.py)"
   },
   "rules": [
     {
@@ -170,29 +170,44 @@
         "tests/e2e-oidc/**",
         "tests/python/fake_issuer.py",
         "playwright.oidc.config.ts",
+        "src/quiltor/hosts/web/static_compression.py",
+        "tests/e2e-proxy/**",
+        "tests/proxy/**",
+        "playwright.proxy.config.ts",
+        "tools/release/stage-exports.mjs",
+        "tools/release/stage-revision.mjs",
         "tools/dev/python.mjs",
         "tools/dev/playwright-linux.sh"
       ],
       "groups": ["checks", "oidc"],
-      "reason": "Sign-in, sessions and the autosave that must survive an ended session (T-58 P7b, D-103), and the OIDC browser suite with its stack: the fake issuer, its Playwright config and the programs the job runs. The full matrix always runs it."
+      "reason": "Sign-in, sessions and the autosave that must survive an ended session (T-58 P7b, D-103), and the OIDC browser suite with its stack: the fake issuer, its Playwright config and the programs the job runs. The same job runs the product specs behind Caddy and nginx against the large test world (T-339): their stack, the proxy configurations and the export tool of the version stage. The full matrix always runs it."
     },
     {
       "name": "desktop-window",
       "patterns": [
         "src/quiltor/hosts/desktop/**",
         "src/quiltor/infrastructure/pdf/**",
+        "src/quiltor/infrastructure/platform/system.py",
+        "src/quiltor/infrastructure/platform/adapters/macos.py",
+        "src/quiltor/infrastructure/platform/adapters/windows.py",
         "src/quiltor/modules/identity/**",
+        "src/quiltor/bootstrap/web.py",
+        "src/quiltor/bootstrap/csp-policy.json",
         "tests/desktop/**",
         "tests/python/test_desktop_bridge_page.py",
+        "tests/python/test_wkwebview_concurrent_prints.py",
         "packages/client/src/modules/manuscript/Book*",
         "packages/client/src/modules/manuscript/bookPagination*",
         "packages/client/src/modules/manuscript/bookFonts*",
         "packages/client/src/modules/manuscript/bookLayout*",
+        "packages/client/src/modules/manuscript/bookHyphenation*",
+        "packages/client/src/modules/manuscript/bookWordBreaks*",
         "packages/client/src/modules/manuscript/framesWhileHidden*",
+        "packages/client/src/platform/desktop/**",
         "package-lock.json"
       ],
       "groups": ["python", "desktop"],
-      "reason": "What the real desktop window depends on: its host and storage, the PDF renderers, the sign-in, the book's pagination in the hidden print window and the Paged.js the lock pins (T-458, T-459). python, because the steps run inside Core. dist/ is left out on purpose: it never changes without one of these sources, and it changes with every other client change."
+      "reason": "What the real desktop window depends on: its host and storage, the PDF renderers, the sign-in, the book's pagination in the hidden print window, its broken words (T-336) and the Paged.js the lock pins (T-458, T-459). The content policy (csp-policy.json) and the file that chooses its mode (bootstrap/web.py), because each web view applies it in its own way, and the client's side of the native bridge (T-277). The platform port with the adapters of macOS and Windows, which take the page's messages and speak before there is a window. python, because the steps run inside Core. dist/ is left out on purpose: it never changes without one of these sources, and it changes with every other client change."
     },
     {
       "name": "playwright-config-read-by-backend",
@@ -229,12 +244,22 @@
         "Cargo.lock",
         "distribution/dependency-locks.json",
         "distribution/python-build-bootstrap.lock",
+        "distribution/schema-check-tests.requirements.txt",
+        "distribution/brand-tools.requirements.txt",
+        "distribution/lint-tools.requirements.txt",
+        "tools/evaluation/browser-inference/requirements-fidelity.txt",
         "distribution/desktop/macos/direct/requirements.lock",
         "distribution/desktop/windows/direct/requirements.lock",
         "distribution/web/self-hosted/requirements.lock"
       ],
       "groups": ["lint"],
-      "reason": "What hadolint, shellcheck and osv-scanner read, wherever it lies: every Dockerfile and its hadolint configuration, every shell script, and every lock the lock contract names. workflow_contract.py derives these files from tools/dev/lint-tool.mjs and requires lint for each."
+      "reason": "What hadolint, shellcheck and osv-scanner read, wherever it lies: every Dockerfile and its hadolint configuration, every shell script, every lock the lock contract names, the pins of the CI steps for the schema check, the brand tools and the lint tools, and those of the browser measurement. workflow_contract.py derives these files from tools/dev/lint-tool.mjs and requires lint for each."
+    },
+    {
+      "name": "platform-branch-scripts",
+      "patterns": ["**/*.sh", "**/*.bash"],
+      "groups": ["checks"],
+      "reason": "npm run check:platform reads every shell script of the tree for platform branches (T-281)."
     },
     {
       "name": "lint-config",
@@ -272,7 +297,7 @@
       "name": "version-stage-proxies",
       "patterns": ["tests/proxy/**"],
       "groups": ["checks"],
-      "reason": "The Caddy and nginx configurations tools/release/versions-stufe.mjs puts in front of the hosted image in the version stage (T-364). No CI job runs them; only the checks (lint:typos) read them."
+      "reason": "The Caddy and nginx configurations tools/release/versions-stufe.mjs puts in front of the hosted image in the version stage (T-364). The OIDC browser job puts the same files in front of the large test world (rule oidc-session)."
     },
     {
       "name": "architecture-docs",
@@ -287,6 +312,12 @@
       ],
       "groups": ["checks", "python"],
       "reason": "Documents the backend suite reads: the architecture views, ci.md, the READMEs and THIRD-PARTY-NOTICES.md."
+    },
+    {
+      "name": "docs-read-by-backend",
+      "patterns": ["docs/operations/installation.md", "docs/betrieb/installation.md"],
+      "groups": ["checks", "python"],
+      "reason": "test_pdf_sandbox_profile.py compares the AppArmor profile of the two language guides."
     },
     {
       "name": "docs",

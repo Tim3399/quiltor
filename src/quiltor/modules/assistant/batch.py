@@ -15,8 +15,10 @@ from quiltor.modules.assistant.extraction_run import (
     missing_trace,
     partial_reply,
 )
+from quiltor.modules.assistant.kept_parts import KeptParts
 from quiltor.modules.assistant.ports import AssistantProgressStore, InferenceUnavailableError
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, UNTITLED_CHAPTER
+from quiltor.modules.assistant.sampling import EvalSampling
 
 # Per-group ceiling for batch mode's chapter grouping. Chapters vary a lot in length (a
 # confirmed 277-4679 words across one test manuscript), so groups are built by walking
@@ -24,6 +26,12 @@ from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, UNTITL
 # -- a fixed "N chapters per call" would just be a smaller version of the same fragile
 # constant this whole feature exists to get away from.
 BATCH_GROUP_TOKEN_BUDGET = 3500
+
+
+def reads_in_groups(run_batches: bool, chapter_ids: list[str] | None, mode: str) -> bool:
+    """Whether a request is taken group by group. Naming chapters makes a chat one call, also
+    with `runBatches`; an extraction is always taken in parts."""
+    return run_batches and (not chapter_ids or mode == "world_extraction")
 
 
 def estimate_batch_seconds(chapter_count: int, factor: float = 1.0) -> float:
@@ -50,11 +58,18 @@ def broad_scope_message(chapter_count: int) -> str:
         estimate_batch_seconds(chapter_count, 0.7),
         estimate_batch_seconds(chapter_count, 1.3),
     )
+    minutes = f"{_format_minutes(low)}{_RANGE}{_format_minutes(high)} Minuten"
+    if chapter_count == 1:
+        return (
+            "Das betrifft dein ganzes Kapitel. Eine einzelne Anfrage bekäme dafür entweder "
+            "nicht genug Kontext oder nicht genug Antwortraum. Ich kann das Kapitel stattdessen "
+            f"Teil für Teil lesen, lokal geschätzt {minutes}. "
+            "Wähle es selbst aus, oder lass mich das Kapitel in Teilen lesen."
+        )
     return (
         f"Das betrifft alle {chapter_count} Kapitel. Eine einzelne Anfrage bekäme dafür entweder "
         f"nicht genug Kontext oder nicht genug Antwortraum. Ich kann die Kapitel stattdessen "
-        f"Teil für Teil lesen, lokal geschätzt "
-        f"{_format_minutes(low)}{_RANGE}{_format_minutes(high)} Minuten. "
+        f"Teil für Teil lesen, lokal geschätzt {minutes}. "
         f"Wähle einzelne Kapitel aus, oder lass mich alle Kapitel in Teilen lesen."
     )
 
@@ -62,7 +77,7 @@ def broad_scope_message(chapter_count: int) -> str:
 def broad_scope_reply(chapter_count: int) -> dict[str, Any]:
     """Same content as broad_scope_message(), plus the messageKey/messageParams the frontend
     needs to render it in the interface language -- see locales/{de,en}/assistant.ts's
-    broadScopeMessage key."""
+    broadScopeMessage key (and broadScopeMessageOne, which the frontend takes for one chapter)."""
     low, high = (
         estimate_batch_seconds(chapter_count, 0.7),
         estimate_batch_seconds(chapter_count, 1.3),
@@ -140,8 +155,8 @@ def without_open_candidates(result: dict[str, Any], open_ids: set[str]) -> dict[
     ambiguous proposals' candidates.
 
     Earlier proposals stay folded into the next part's world, so the same name resolves to the
-    open proposal instead of becoming a second card with the same tempId (F-344-12). Only as a
-    candidate of another ambiguous mention it is wrong: it is not an element yet (F-344-10).
+    open proposal instead of becoming a second card (F-344-12). Only as a candidate of
+    another ambiguous mention it is wrong: it is not an element yet (F-344-10).
     """
 
     if not open_ids:
@@ -326,6 +341,8 @@ def run_batches(
     identity: str,
     count_tokens: Callable[[str], int],
     should_stop: Callable[[], bool] | None = None,
+    kept: KeptParts | None = None,
+    sampling: EvalSampling | None = None,
 ) -> dict[str, Any]:
     """Run an explicitly approved broad request through token-budgeted groups.
 
@@ -333,7 +350,7 @@ def run_batches(
     batching policy independent from process lifecycle and inference infrastructure.
     """
     # One state for the whole extraction (T-416); chat groups fail as a whole, as before.
-    run = ExtractionRun() if mode == "world_extraction" else None
+    run = ExtractionRun(kept=kept) if mode == "world_extraction" else None
     chapters = scoped_chapters(manuscript, chapter_ids)
     groups = _group_chapters_by_budget(
         chapters,
@@ -382,14 +399,16 @@ def run_batches(
         progress.start(owner_sub, world_id, progress_id, len(groups))
     try:
         for index, group in enumerate(groups, start=1):
-            if index > 1 and should_stop is not None and should_stop():
+            if should_stop is not None and should_stop():
                 # A cancelled job starts no further group (T-330); the runner knows the error.
+                # Asked after `start`: the job's world may be gone, and its entry with it (T-705).
+                if progress_id:
+                    progress.forget(owner_sub, world_id, progress_id)
                 raise InferenceUnavailableError("cancelled")
             if run is not None and run.stopped:
                 run.skip(manuscript, group)
                 continue
             group_titles = ", ".join(titles[cid] for cid in group)
-            label = f"Kapitel {index}/{len(groups)}: {group_titles}"
             count.open_group(group_titles)
             merged_figures = _merge_accumulated(figures, accumulated)
 
@@ -399,6 +418,8 @@ def run_batches(
                 extra["should_stop"] = should_stop
             if run is not None:
                 extra["run"] = run
+            if sampling is not None:
+                extra["sampling"] = sampling
             result = complete(
                 question,
                 manuscript,
@@ -424,7 +445,7 @@ def run_batches(
                     if isinstance(item, dict) and str(item.get("id")) not in known_ids
                 )
                 if result.get("message"):
-                    notes.append(f"{label}: {result['message']}")
+                    notes.append(f"{group_titles}: {result['message']}")
                 trace.extend(
                     [
                         {
@@ -462,7 +483,7 @@ def run_batches(
             accumulated.extend(proposals)
             earlier.append(result)
             if result.get("message"):
-                notes.append(f"{label}: {result['message']}")
+                notes.append(f"{group_titles}: {result['message']}")
             # The parts a chapter of this group was taken in, and what each carried (T-330).
             trace.extend(
                 step

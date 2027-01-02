@@ -1,9 +1,8 @@
-"""Map images round-trip through the world database and are swept when dropped."""
+"""Map images round-trip through the world database."""
 
 import json
 import tempfile
 import unittest
-from datetime import datetime, timedelta
 from pathlib import Path
 
 import _isolation  # noqa: F401
@@ -62,26 +61,6 @@ class PlaceMapStorageTests(unittest.TestCase):
     def test_asking_for_an_unknown_id_is_a_miss_not_an_empty_image(self):
         with self.assertRaises(MapImageMissing):
             self.use_cases.content("0" * 64, self.database)
-
-    def test_an_image_no_frame_references_is_swept_once_it_is_old_enough(self):
-        stored = self.use_cases.store(self.png, self.database)
-
-        # Still within the grace window: a document saved between the upload and
-        # the frame that describes it must not collect the upload.
-        self.assertEqual(self.use_cases.forget_unreferenced(set(), self.database), 0)
-        self.assertIsNotNone(place_map_images.content(stored.id, db_path=self.database))
-
-        later = datetime.now() + timedelta(days=1)
-        self.assertEqual(self.use_cases.forget_unreferenced(set(), self.database, now=later), 1)
-        self.assertIsNone(place_map_images.content(stored.id, db_path=self.database))
-
-    def test_a_referenced_image_survives_the_sweep_however_old(self):
-        stored = self.use_cases.store(self.png, self.database)
-        later = datetime.now() + timedelta(days=365)
-        self.assertEqual(
-            self.use_cases.forget_unreferenced({stored.id}, self.database, now=later), 0
-        )
-        self.assertIsNotNone(place_map_images.content(stored.id, db_path=self.database))
 
 
 class PlaceMapSchemaTests(unittest.TestCase):

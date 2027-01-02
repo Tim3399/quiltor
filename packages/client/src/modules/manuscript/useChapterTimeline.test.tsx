@@ -1,6 +1,10 @@
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ChapterTimelineEntry, ChapterTimelinePage } from "../../platform";
+import {
+  ApplicationGatewayError,
+  type ChapterTimelineEntry,
+  type ChapterTimelinePage,
+} from "../../platform";
 
 const history = vi.hoisted(() => ({ chapterTimeline: vi.fn() }));
 
@@ -139,6 +143,15 @@ describe("useChapterTimeline", () => {
     await flush();
     expect(result.current.state).toBe("idle");
     expect(result.current.entries).toHaveLength(1);
+  });
+
+  it("tells a page that found no place from a failed one (T-692)", async () => {
+    history.chapterTimeline.mockRejectedValueOnce(
+      new ApplicationGatewayError("busy", "history.comparison_busy"),
+    );
+    const { result } = renderHook(() => useChapterTimeline("x", true, selection));
+    await flush();
+    expect(result.current.state).toBe("busy");
   });
 
   it("asks for nothing while closed and hands the choice to the shared selection", async () => {

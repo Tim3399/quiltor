@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { I18nProvider } from "../../i18n";
 import { type FigureFlowNode, StoryNode } from "./figures/FigureNode";
 import { type PlaceFlowNode, PlaceNode } from "./places/PlaceNode";
-import { storyNodeZoomStyle } from "./StoryNodeCard";
+import { StoryNodeZoomTier, storyNodeZoomStyle } from "./StoryNodeCard";
 
 vi.mock("@xyflow/react", () => ({
   Handle: ({ className = "", id = "" }: { className?: string; id?: string }) => (
@@ -24,13 +24,14 @@ function renderFigureNode() {
       figure: { id: "figure", x: 0, y: 0, name: "Ada", type: "person", sub: "Archivarin" },
       deceased: false,
       guests: [],
-      zoomTier: "compact",
     },
   } as unknown as NodeProps<FigureFlowNode>;
 
   return render(
     <I18nProvider>
-      <StoryNode {...props} />
+      <StoryNodeZoomTier.Provider value="compact">
+        <StoryNode {...props} />
+      </StoryNodeZoomTier.Provider>
     </I18nProvider>,
   ).container;
 }
@@ -94,6 +95,7 @@ describe("story-node cross-workspace consistency", () => {
     expect(placeNode).not.toBeNull();
     if (!figureNode || !placeNode) return;
 
+    expect(figureNode).toHaveClass("zoom-compact");
     expect(nodeIdentityShape(figureNode)).toEqual(nodeIdentityShape(placeNode));
     expect(figureNode.querySelector(".node-monogram")).toHaveTextContent("A");
     expect(placeNode.querySelector(".node-monogram")).toHaveTextContent("A");

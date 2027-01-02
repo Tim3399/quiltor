@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 import _isolation  # noqa: F401
 
 from quiltor.application.backups.errors import BackupSnapshotNotFound
+from quiltor.application.backups.types import RestoreAnswer
 from quiltor.application.backups.use_cases import BackupUseCases
 from quiltor.application.documents.types import DocumentLocation
 
@@ -57,7 +58,7 @@ class Ports:
             self.worlds, self.documents, self.local, self.history, self.remote, self.login, observer
         )
 
-    def restore(self, snapshot_id: str) -> dict[str, Any]:
+    def restore(self, snapshot_id: str) -> RestoreAnswer:
         return self.use_cases.restore_remote("w", "owner", snapshot_id, "https://e", TOKEN)
 
 
@@ -94,9 +95,9 @@ class RemoteRestoreTests(unittest.TestCase):
 
     def test_a_prefix_restores_the_newest_match(self) -> None:
         ports = Ports()
-        self.assertEqual(ports.restore("aaa")["created"], "2026-01-03T00:00:00Z")
-        self.assertEqual(ports.restore("bbb222")["title"], "Zweiter Stand")
-        self.assertEqual(ports.restore("aaa111")["title"], "Erster Stand")
+        self.assertEqual(ports.restore("aaa").get("created"), "2026-01-03T00:00:00Z")
+        self.assertEqual(ports.restore("bbb222").get("title"), "Zweiter Stand")
+        self.assertEqual(ports.restore("aaa111").get("title"), "Erster Stand")
 
     def test_an_existing_database_is_committed_before_the_restore(self) -> None:
         ports = Ports()
@@ -112,6 +113,7 @@ class RemoteRestoreTests(unittest.TestCase):
         )
         self.assertEqual((staged, owner, previous), (Path("staged"), "owner", {"manuscript": 3}))
         self.assertTrue(restore_id)
+        self.assertEqual(ports.worlds.prepare_restore.call_args.kwargs, {"keep_writing_days": True})
         self.assertEqual((target, request), (LOCATION.database, None))
         options["guard"](Path("world"))
         ports.worlds.check_restore_target.assert_called_once_with(

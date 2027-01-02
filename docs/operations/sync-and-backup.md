@@ -54,9 +54,10 @@ Access is recognised in this order:
 2. `?token=<token>` — one-time browser entry; the redirect strips the parameter
 3. loopback connection — only for `python3 apps/web/server.py` from a source checkout
 
-From 3.26 the desktop app and `quiltor run` prove the owner with the token (S269-4). The
-desktop window and the browser `quiltor run` opens get it once in the address at startup,
-trade it for a session cookie, and the redirect strips it again. The reason: on a machine with
+From 3.26 the desktop app and `quiltor run` ask for a proof of the owner (S269-4). The
+desktop window and the browser `quiltor run` opens get a one-time code in the address at
+startup, trade it for a session cookie, and the redirect strips it again. The token itself is
+not in that address. The reason: on a machine with
 several user accounts, every account reaches the loopback port. Merely reaching the port no
 longer shows any worlds; that is left to the development server of a source checkout. With
 `quiltor run --no-open`, open the address yourself with `?token=` and the token from
@@ -165,6 +166,7 @@ A realm role may additionally be used to make the scope available only to select
 | `QUILTOR_BACKUP_OIDC_ISSUER`                    | Realm issuer                                                                                |
 | `QUILTOR_BACKUP_OIDC_CLIENT_ID`                 | Backup-server client ID                                                                     |
 | `QUILTOR_BACKUP_OIDC_CLIENT_SECRET`             | Client secret used for introspection                                                        |
+| `QUILTOR_BACKUP_OIDC_TRUSTED_ORIGINS`           | Further origins, comma-separated, the discovery document of the realm may point to          |
 | `QUILTOR_BACKUP_PUBLIC_URL`                     | Public backup endpoint URL                                                                  |
 | `QUILTOR_BACKUP_OIDC_SCOPE`                     | Required scope; defaults to `quiltor.backup`                                                |
 | `QUILTOR_BACKUP_OIDC_ALLOWED_CLIENTS`           | Clients whose tokens may write, comma-separated; defaults to `quiltor-desktop`              |
@@ -220,11 +222,15 @@ Quiltor reads that metadata before sign-in.
 - Every world has its own SQLite file under `data/worlds/`.
 - SQLite is the authoritative data source.
 - Manuscript/profile mirrors live per world under `data/manuscripts/<world-id>/` and `data/profiles/<world-id>/`.
-- The mirrors are an output. Quiltor does not read them back. If you change a file, Quiltor sets your version aside as "Von Hand …" at the next save. Quiltor remembers which files it wrote itself in `data/mirror-state/<world-id>.json` and leaves files of your own in these folders alone. Leftovers of an interrupted write are named `.quiltor-mirror-*.tmp` and are removed at the next save.
+- The mirrors are an output. Quiltor does not read them back. If you change a file, Quiltor sets your version aside as "Von Hand …" at the next save. Quiltor remembers which files it wrote itself in `data/mirror-state/<world-id>.json` and leaves files of your own in these folders alone, with one exception: a file whose name looks like one of Quiltor's (`01 - ….md` or "Von Hand …") and that a version cannot take along is renamed to an accepted "Von Hand …" name, never deleted. Any other file with such a name stays as it is; a version keeps it under the composed form of its name, or leaves it out and says so in the log. A version also leaves out whatever is larger than 8 MiB, cannot be read or is not a file (such as a folder named `x.md`). Leftovers of an interrupted write are named `.quiltor-mirror-*.tmp` and are removed at the next save.
 - Automatic SQLite backups can be restored locally.
 - Revision checks prevent stale browser tabs from overwriting newer changes.
 - Every world keeps local version history.
 - Snapshots are content-addressed, so unchanged chapters do not need to be stored repeatedly.
+- **Automatic versions.** The first save of a day, or after a pause of half an hour, keeps the state before it, dated with its last save. All of them stay for a week, then the newest of each day for a month, of each week for a year and of each month after that, at most 200 per world. Versions you keep, and versions a sync or a restore made, always stay.
+- They have an allowance of their own: 1 GiB per world on your own machine; on a hosted instance a quarter of the account's byte limit for all its worlds, those in the trash included (see [installation](installation.md)). Counted are the compressed bytes only automatic versions hold. A version of a world with map pictures holds those pictures, so such a world thins out sooner; a replaced picture is gone once the versions that hold it are.
+- When the allowance is full and nothing older can go, no further automatic version is made until there is room. None is made either while the disk is nearly full, for a world above 48 MiB (database and mirrors), on storage without file locks, or while data of the history cannot be read. The Versions dialog says which.
+- If the log says `history.sync_state_unreadable`, nothing is thinned and no automatic version is made anywhere. Repair or remove the named file in `data/synchronization/`.
 - Remote backup is optional.
 - If restoring a missing world keeps failing and the log names a file `.<world-id>.claim`, it is left over from an interrupted attempt (only on file systems without hard links): stop Quiltor, delete the file in `data/worlds/` and restore again.
 - World content, models, backups, and history are excluded from public version control.

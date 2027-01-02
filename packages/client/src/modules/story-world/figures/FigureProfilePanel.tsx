@@ -131,10 +131,9 @@ export function FigureProfilePanel({
             <IconButton
               className="profile-field-remove"
               tone="danger"
-              label={t("removeProfileField").replace(
-                "{field}",
-                field.key || `${t("customField")} ${index + 1}`,
-              )}
+              label={t("removeProfileField", {
+                field: field.key || `${t("customField")} ${index + 1}`,
+              })}
               icon={<Trash2 />}
               onClick={() => patchFields(fields.filter((item) => item.id !== field.id))}
             />

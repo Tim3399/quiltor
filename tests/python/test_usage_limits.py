@@ -118,6 +118,28 @@ class ValidFileTests(unittest.TestCase):
         assert local is not None
         self.assertEqual(call_cost_micro(local, UsageTokens(input_tokens=10**6)), 0)
 
+    def test_each_rate_of_the_file_reaches_its_own_field(self) -> None:
+        def rates(first: int) -> dict[str, int]:
+            names = ("input", "output", "cacheRead", "cacheWrite")
+            return {f"{name}MicroPerMTok": first + index for index, name in enumerate(names)}
+
+        price: dict[str, Any] = {"version": "1", "inputSafetyFactor": 1, **rates(1)}
+        price["tiers"] = [{"abovePromptTokens": 100, **rates(11)}]
+        limits = parse_usage_limits(changed(("prices", "claude-x"), price))
+        assert isinstance(limits, UsageLimits), limits
+        entry = limits.price_for("claude-x")
+        assert entry is not None
+        for found, first in ((entry, 1), (entry.tiers[0], 11)):
+            self.assertEqual(
+                (
+                    found.input_micro_per_mtok,
+                    found.output_micro_per_mtok,
+                    found.cache_read_micro_per_mtok,
+                    found.cache_write_micro_per_mtok,
+                ),
+                (first, first + 1, first + 2, first + 3),
+            )
+
     def test_retention_and_accounts_are_optional(self) -> None:
         limits = parse_usage_limits(without("retention", "accounts"))
         assert isinstance(limits, UsageLimits), limits
@@ -142,7 +164,7 @@ class ValidFileTests(unittest.TestCase):
         )
         self.assertEqual(limits.host_limits().hard_micro, 180000000)
         self.assertLess(limits.host_limits().admission_micro, 180000000)
-        self.assertEqual(sorted(limits.prices), ["local"])
+        self.assertEqual(sorted(limits.prices), ["claude-sonnet-5-6", "local"])
 
 
 class InvalidFileTests(unittest.TestCase):

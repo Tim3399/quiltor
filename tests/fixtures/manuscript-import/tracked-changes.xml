@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- Written by hand, not saved by Word: see WORD-FIXTURES.md. The numbers in the comments are the
+     changes as the import counts them. -->
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml">
+  <w:body>
+    <w:p w14:paraId="10000001" w:rsidR="00A10001"><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Der Hafen</w:t></w:r></w:p>
+    <!-- 1: inserted, in two runs. 2: deleted. -->
+    <w:p w14:paraId="10000002" w:rsidR="00A10001"><w:r><w:t xml:space="preserve">Der Morgen lag </w:t></w:r><w:ins w:id="1" w:author="Lektorat" w:date="2026-12-01T10:00:00Z"><w:r><w:t xml:space="preserve">sehr </w:t></w:r></w:ins><w:ins w:id="2" w:author="Lektorat" w:date="2026-12-01T10:01:00Z"><w:r w:rsidR="00A10002"><w:rPr><w:i/></w:rPr><w:t xml:space="preserve">still </w:t></w:r></w:ins><w:del w:id="3" w:author="Lektorat" w:date="2026-12-01T10:02:00Z"><w:r w:rsidDel="00A10002"><w:delText xml:space="preserve">irgendwie ruhig </w:delText></w:r></w:del><w:r><w:t>über dem Hafen.</w:t></w:r></w:p>
+    <!-- 3: moved away, the whole paragraph. The new place is below. -->
+    <w:moveFromRangeStart w:id="4" w:author="Lektorat" w:date="2026-12-01T10:03:00Z" w:name="move1"/>
+    <w:p w14:paraId="10000003" w:rsidDel="00A10002"><w:pPr><w:rPr><w:moveFrom w:id="5" w:author="Lektorat" w:date="2026-12-01T10:03:00Z"/></w:rPr></w:pPr><w:moveFrom w:id="6" w:author="Lektorat" w:date="2026-12-01T10:03:00Z"><w:r><w:t>Eine Möwe schrie.</w:t></w:r></w:moveFrom></w:p>
+    <w:moveFromRangeEnd w:id="4"/>
+    <!-- 4: the paragraph mark was deleted; the text goes on in the next paragraph. -->
+    <w:p w14:paraId="10000004"><w:pPr><w:rPr><w:del w:id="7" w:author="Lektorat" w:date="2026-12-01T10:04:00Z"/></w:rPr></w:pPr><w:r><w:t xml:space="preserve">Mara wartete, </w:t></w:r></w:p>
+    <w:p w14:paraId="10000005"><w:r><w:t>bis das Boot kam.</w:t></w:r></w:p>
+    <w:moveToRangeStart w:id="8" w:author="Lektorat" w:date="2026-12-01T10:03:00Z" w:name="move1"/>
+    <!-- Still 3: the new place of the move. 5: a new paragraph right behind it. -->
+    <w:p w14:paraId="10000006" w:rsidR="00A10002"><w:pPr><w:rPr><w:moveTo w:id="9" w:author="Lektorat" w:date="2026-12-01T10:03:00Z"/></w:rPr></w:pPr><w:moveTo w:id="10" w:author="Lektorat" w:date="2026-12-01T10:03:00Z"><w:r><w:t>Eine Möwe schrie.</w:t></w:r></w:moveTo></w:p>
+    <w:moveToRangeEnd w:id="8"/>
+    <w:p w14:paraId="10000007"><w:pPr><w:rPr><w:ins w:id="11" w:author="Lektorat" w:date="2026-12-01T10:05:00Z"/></w:rPr></w:pPr><w:ins w:id="12" w:author="Lektorat" w:date="2026-12-01T10:05:00Z"><w:r><w:t>Niemand antwortete.</w:t></w:r></w:ins></w:p>
+    <!-- 6: became a list entry. 7: deleted in it. -->
+    <w:p w14:paraId="10000008"><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/><w:ins w:id="13" w:author="Lektorat" w:date="2026-12-01T10:06:00Z"/></w:numPr></w:pPr><w:r><w:t>Brot</w:t></w:r><w:del w:id="14" w:author="Lektorat" w:date="2026-12-01T10:06:00Z"><w:r><w:delText xml:space="preserve"> und Salz</w:delText></w:r></w:del></w:p>
+    <!-- Still 6: the entry above has a deletion, but the list itself goes on. -->
+    <w:p w14:paraId="1000000A"><w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/><w:ins w:id="17" w:author="Lektorat" w:date="2026-12-01T10:06:00Z"/></w:numPr></w:pPr><w:r><w:t>Wasser</w:t></w:r></w:p>
+    <!-- 8: made bold. 9: deleted by somebody else. Two comments, one of them on deleted text. -->
+    <w:p w14:paraId="10000009"><w:commentRangeStart w:id="0"/><w:r><w:rPr><w:b/><w:rPrChange w:id="15" w:author="Lektorat" w:date="2026-12-01T10:07:00Z"><w:rPr/></w:rPrChange></w:rPr><w:t>Halt!</w:t></w:r><w:commentRangeEnd w:id="0"/><w:r><w:commentReference w:id="0"/></w:r><w:r><w:t xml:space="preserve"> Sie blieb stehen</w:t></w:r><w:commentRangeStart w:id="1"/><w:del w:id="16" w:author="Autorin" w:date="2026-12-02T09:00:00Z"><w:r><w:delText xml:space="preserve"> wie immer</w:delText></w:r></w:del><w:commentRangeEnd w:id="1"/><w:r><w:commentReference w:id="1"/></w:r><w:r><w:t>.</w:t></w:r></w:p>
+    <w:sectPr><w:pgSz w:w="11906" w:h="16838"/></w:sectPr>
+  </w:body>
+</w:document>

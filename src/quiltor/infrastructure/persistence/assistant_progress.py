@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
+from contextlib import AbstractContextManager, suppress
 from pathlib import Path
 from typing import Any
 
+from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
 
 PROGRESS_TTL_SECONDS = 300
@@ -28,10 +29,13 @@ class SQLiteAssistantProgressStore:
         self._ttl = ttl_seconds
         path.parent.mkdir(parents=True, exist_ok=True)
         retry_colliding_start(self._create)
+        # A held file must not stop the start; the daily prune of the job worker tries again.
+        with suppress(sqlite3.Error):
+            self.prune()
 
     def _create(self) -> None:
-        with self._connection() as connection:
-            connection.execute(
+        with self._connection() as conn:
+            conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS assistant_progress (
                   owner_sub TEXT NOT NULL,
@@ -48,38 +52,28 @@ class SQLiteAssistantProgressStore:
                 """
             )
 
-    def _connect(self) -> sqlite3.Connection:
-        connection = sqlite3.connect(self.path, timeout=15)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA journal_mode=WAL")
-        connection.execute("PRAGMA synchronous=FULL")
-        return connection
-
-    @contextmanager
-    def _connection(self) -> Iterator[sqlite3.Connection]:
-        connection = self._connect()
-        try:
-            with connection:
-                yield connection
-        finally:
-            connection.close()
+    def _connection(self) -> AbstractContextManager[sqlite3.Connection]:
+        return connection(self.path)
 
     @staticmethod
     def _scope(owner_sub: str, world_id: str, progress_id: str) -> None:
         if not owner_sub or not world_id or not progress_id or len(progress_id) > 64:
             raise ValueError("Invalid assistant progress scope.")
 
-    def _prune(self, connection: sqlite3.Connection, now: float) -> None:
-        connection.execute(
-            "DELETE FROM assistant_progress WHERE updated_at < ?", (now - self._ttl,)
-        )
+    def _prune(self, conn: sqlite3.Connection, now: float) -> None:
+        conn.execute("DELETE FROM assistant_progress WHERE updated_at < ?", (now - self._ttl,))
+
+    def prune(self) -> None:
+        """Remove the expired entries of every account and world, also while nobody asks."""
+        with self._connection() as connection:
+            self._prune(connection, self._clock())
 
     def start(self, owner_sub: str, world_id: str, progress_id: str, total: int) -> None:
         self._scope(owner_sub, world_id, progress_id)
         now = self._clock()
-        with self._connection() as connection:
-            self._prune(connection, now)
-            connection.execute(
+        with self._connection() as conn:
+            self._prune(conn, now)
+            conn.execute(
                 """
                 INSERT INTO assistant_progress(
                   owner_sub, world_id, progress_id, total, done,
@@ -107,9 +101,9 @@ class SQLiteAssistantProgressStore:
         self._scope(owner_sub, world_id, progress_id)
         now = self._clock()
         encoded = json.dumps(label_params, ensure_ascii=False, separators=(",", ":"))
-        with self._connection() as connection:
-            self._prune(connection, now)
-            connection.execute(
+        with self._connection() as conn:
+            self._prune(conn, now)
+            conn.execute(
                 """
                 UPDATE assistant_progress
                 SET done=?, total=COALESCE(?, total), label_key=?, label_params_json=?,
@@ -121,8 +115,8 @@ class SQLiteAssistantProgressStore:
 
     def finish(self, owner_sub: str, world_id: str, progress_id: str) -> None:
         self._scope(owner_sub, world_id, progress_id)
-        with self._connection() as connection:
-            connection.execute(
+        with self._connection() as conn:
+            conn.execute(
                 """
                 UPDATE assistant_progress SET updated_at=?
                 WHERE owner_sub=? AND world_id=? AND progress_id=?
@@ -130,12 +124,21 @@ class SQLiteAssistantProgressStore:
                 (self._clock(), owner_sub, world_id, progress_id),
             )
 
+    def forget(self, owner_sub: str, world_id: str, progress_id: str | None = None) -> None:
+        """Remove one entry, or every one of this account and world (T-705)."""
+        with self._connection() as connection:
+            connection.execute(
+                "DELETE FROM assistant_progress "
+                "WHERE owner_sub=? AND world_id=? AND progress_id=COALESCE(?, progress_id)",
+                (owner_sub, world_id, progress_id),
+            )
+
     def read(self, owner_sub: str, world_id: str, progress_id: str) -> dict[str, Any] | None:
         self._scope(owner_sub, world_id, progress_id)
         now = self._clock()
-        with self._connection() as connection:
-            self._prune(connection, now)
-            row = connection.execute(
+        with self._connection() as conn:
+            self._prune(conn, now)
+            row = conn.execute(
                 """
                 SELECT * FROM assistant_progress
                 WHERE owner_sub=? AND world_id=? AND progress_id=?

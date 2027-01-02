@@ -31,6 +31,9 @@ export const themeStub = () => ({
 /** The capabilities of a server with accounts and device sync. */
 export const capabilitiesStub = (more: Record<string, boolean> = {}) => ({
   instance: { multiUser: true, signOut: true, deviceSync: true, ...more },
+  user: {},
+  known: true,
+  refresh: vi.fn(),
 });
 
 export function documents(body: string): LoadedWorldDocuments {

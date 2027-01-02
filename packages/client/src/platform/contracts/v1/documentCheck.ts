@@ -1,3 +1,4 @@
+import { isRecord } from "../../../shared/isRecord";
 import { decodeManuscriptV1, encodeManuscriptV1 } from "./manuscript";
 import { decodeStoryboardsV1, encodeStoryboardsV1 } from "./storyboards";
 import { decodeStoryWorldV1, encodeStoryWorldV1 } from "./storyWorld";
@@ -39,7 +40,7 @@ export function comparableJson(key: string, value: unknown): unknown {
     return value.map((mention) =>
       mention && typeof mention === "object" ? { ...mention, id: undefined } : mention,
     );
-  if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+  if (!isRecord(value)) return value;
   return Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)));
 }
 

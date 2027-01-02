@@ -64,6 +64,7 @@ export const worlds = {
   damagedWorldRestoreIntro:
     "Wähle einen Stand. Die beschädigte Datei wird vorher beiseitegelegt und nicht gelöscht.",
   damagedWorldVersions: "Versionen",
+  damagedWorldVersionsUnreadable: "Die Versionen dieser Welt lassen sich nicht lesen.",
   damagedWorldLocalBackups: "Lokale Sicherungen",
   damagedWorldBackupServer: "Backup-Server",
   damagedWorldServerSignIn: "Melde dich beim Backup-Server an, um seine Stände zu sehen.",

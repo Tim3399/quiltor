@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import manuscriptSchema from "../../../../../../contracts/application-api/manuscript/v1.schema.json";
 import fixture from "../../../../../../contracts/fixtures/application-api/manuscript/wire.v1.json";
 import manifest from "../../../../../../contracts/manifest.json";
 import { decodeManuscriptV1, encodeManuscriptV1 } from "./manuscript";
@@ -26,6 +27,34 @@ describe("manuscript wire v1", () => {
     const invalid = copy(fixture);
     (invalid.payload.chapters[0] as Record<string, unknown>).inBook = "no";
     expect(() => decodeManuscriptV1(invalid)).toThrow();
+  });
+
+  it.each([
+    ["", true],
+    ["*", true],
+    [" * ", true],
+    ["*\n", true],
+    ["\n*", true],
+    ["*\u2028", true],
+    ["a\nb", true],
+    // On these alone client and server differed before (T-645).
+    ["\u0085", true],
+    ["\u001c", true],
+    ["\u001d", true],
+    ["\u001e", true],
+    ["\u001f", true],
+    ["\ufeff", false],
+    ["   ", false],
+    ["\n", false],
+    [" \r\n ", false],
+    ["\u2028", false],
+  ])("keeps the JSON Schema aligned with the decoder for the scene symbol %j", (symbol, valid) => {
+    const { pattern } = manuscriptSchema.$defs.bookLayout.properties.sceneSymbol;
+    const wire = copy(fixture);
+    wire.payload.bookLayout.sceneSymbol = symbol;
+    expect(new RegExp(pattern, "u").test(symbol)).toBe(valid);
+    if (valid) expect(() => decodeManuscriptV1(wire)).not.toThrow();
+    else expect(() => decodeManuscriptV1(wire)).toThrow();
   });
 
   it("round-trips complete trashed chapters and rejects id collisions", () => {
@@ -61,6 +90,51 @@ describe("manuscript wire v1", () => {
     const malformed = copy(wire);
     trashOf(malformed)[0].deletedAt = "gestern";
     expect(() => decodeManuscriptV1(malformed)).toThrow();
+  });
+
+  it("keeps the writing goals, and refuses more writing days than a document holds (T-204)", () => {
+    const wire = copy(fixture);
+    const { payload } = encodeManuscriptV1(decodeManuscriptV1(wire).document);
+    expect(payload.chapters[0].wordTarget).toBe(2000);
+    expect(payload.writingGoal).toEqual(fixture.payload.writingGoal);
+    expect(payload.writingDays).toEqual(fixture.payload.writingDays);
+    const days = (count: number) =>
+      Object.fromEntries(
+        Array.from({ length: count }, (_, day) => [
+          new Date(Date.UTC(2020, 0, 1 + day)).toISOString().slice(0, 10),
+          1,
+        ]),
+      );
+    const holding = (count: number) => ({
+      ...wire,
+      payload: { ...wire.payload, writingDays: days(count) },
+    });
+    expect(() => decodeManuscriptV1(holding(4000))).not.toThrow();
+    expect(() => decodeManuscriptV1(holding(4001))).toThrow();
+  });
+
+  it("keeps the writing garden, and refuses more of it than a document holds (T-489)", () => {
+    const wire = copy(fixture);
+    const { payload } = encodeManuscriptV1(decodeManuscriptV1(wire).document);
+    expect(payload.writingGarden).toEqual(fixture.payload.writingGarden);
+    const days = (count: number) =>
+      Array.from({ length: count }, (_, day) =>
+        new Date(Date.UTC(2020, 0, 1 + day)).toISOString().slice(0, 10),
+      );
+    const holding = (minimums: number, kept: number) => () =>
+      decodeManuscriptV1({
+        ...wire,
+        payload: {
+          ...wire.payload,
+          writingGarden: {
+            minimums: days(minimums).map((from) => ({ from, words: 1 })),
+            keptDays: days(kept),
+          },
+        },
+      });
+    expect(holding(200, 4000)).not.toThrow();
+    expect(holding(201, 0)).toThrow();
+    expect(holding(0, 4001)).toThrow();
   });
 
   it("consumes the registered fixture and round-trips extensions", () => {
@@ -241,6 +315,51 @@ describe("manuscript wire v1", () => {
       surface: "he nur ",
     });
     expect(() => decodeManuscriptV1(overlapping)).toThrow();
+  });
+
+  it("refuses a marked name over another, and a mark over one of its own kind", () => {
+    const wire = copy(fixture);
+    const [chapter] = wire.payload.chapters;
+    const named = (id: string, from: number, to: number) => ({
+      ...chapter.mentions[0],
+      id,
+      from,
+      to,
+      surface: chapter.body.slice(from, to),
+    });
+    chapter.mentions = [named("second", 4, 11), named("first", 0, 4)];
+    chapter.marks = [
+      { from: 5, to: 12, kind: "italic" },
+      { from: 0, to: 5, kind: "italic" },
+      { from: 0, to: 12, kind: "bold" },
+    ];
+    expect(() => decodeManuscriptV1(wire)).not.toThrow();
+
+    const names = copy(wire);
+    names.payload.chapters[0].mentions = [named("second", 3, 11), named("first", 0, 4)];
+    expect(() => decodeManuscriptV1(names)).toThrow("mentions");
+
+    const marks = copy(wire);
+    marks.payload.chapters[0].marks[1].to = 6;
+    expect(() => decodeManuscriptV1(marks)).toThrow("marks");
+  });
+
+  it("refuses folders that lie in each other", () => {
+    const wire = copy(fixture);
+    const { folders, items } = wire.payload.structure;
+    folders.push({ id: "part-two", title: "Teil II" });
+    const second = {
+      id: "tree-part-two",
+      kind: "folder",
+      folderId: "part-two",
+      parentFolderId: "part-one",
+      position: 1,
+    };
+    wire.payload.structure.items = [...items, second] as typeof items;
+    expect(() => decodeManuscriptV1(wire)).not.toThrow();
+
+    (items[0] as { parentFolderId?: string }).parentFolderId = "part-two";
+    expect(() => decodeManuscriptV1(wire)).toThrow("structure.items");
   });
 
   it("round-trips detached note formatting and rejects malformed heading ranges", () => {

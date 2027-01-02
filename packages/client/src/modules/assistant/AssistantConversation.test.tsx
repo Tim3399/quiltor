@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
+import { I18nProvider, translateUiMessage } from "../../i18n";
 import { NetworkFailure } from "../../platform";
 import { AssistantConversation } from "./AssistantConversation";
 import {
@@ -12,6 +12,7 @@ import {
   setup,
 } from "./AssistantDrawer.testSupport";
 import type { AssistantEntry } from "./conversationTypes";
+import { SAVE_LIMIT_MS } from "./onceSaved";
 
 describe("assistant conversation content", () => {
   it("shows why a running job cannot go on here and keeps it cancellable (T-421)", async () => {
@@ -204,13 +205,16 @@ describe("assistant conversation content", () => {
     await screen.findByText("Was soll ich in der Welt nachtragen?");
     await askQuestion("Lege Igor an.");
     fireEvent.click(await screen.findByText("Übernehmen"));
-    expect(onApply).toHaveBeenCalledWith([
-      expect.objectContaining({
-        kind: "create_element",
-        element: { name: "Igor" },
-        tempId: expect.stringMatching(/^new:.+:igor$/),
-      }),
-    ]);
+    expect(onApply).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          kind: "create_element",
+          element: { name: "Igor" },
+          tempId: expect.stringMatching(/^new:.+:igor$/),
+        }),
+      ],
+      expect.any(Array),
+    );
     expect(await screen.findByText("Übernommen")).toBeInTheDocument();
   });
 
@@ -280,7 +284,11 @@ describe("assistant conversation content", () => {
     await askQuestion("Prüfe den Entwurf.");
     expect(await screen.findByText("Zurückgestellt")).toBeInTheDocument();
     fireEvent.click(screen.getByText("Entwurf"));
-    expect(onNavigate).toHaveBeenCalledWith({ workspace: "text", id: "draft" });
+    expect(onNavigate).toHaveBeenCalledWith({
+      workspace: "text",
+      id: "draft",
+      passage: "Zinnoberdrache",
+    });
   });
 
   it("marks Storyboard sources as planning context and navigates to the exact card", async () => {
@@ -366,6 +374,7 @@ describe("assistant conversation content", () => {
     await askQuestion("Wer ist Tarek?");
     await screen.findByText("Tarek");
     await askQuestion("Und sein Profil?");
+    await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(2));
     expect(vi.mocked(api.chat).mock.calls[1][1]).toContainEqual(
       expect.objectContaining({ role: "assistant", references: ["element:tarek"] }),
     );
@@ -388,6 +397,40 @@ describe("assistant conversation content", () => {
     expect(api.chat).not.toHaveBeenCalled();
     finishFlush?.();
     await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(1));
+  });
+
+  it("gives a save up that never returns, and asks again on a click (T-585, N11)", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const onBeforeSend = vi
+        .fn<() => Promise<void>>()
+        .mockReturnValueOnce(new Promise(() => {}))
+        .mockResolvedValue(undefined);
+      vi.mocked(api.chat).mockResolvedValue(reply({ message: "Jetzt hat es geklappt." }));
+      setup("world-1", CHAPTERS, true, onBeforeSend);
+      await screen.findByText("Was soll ich in der Welt nachtragen?");
+      await askQuestion("Wer ist Tarek?");
+      const stuck = translateUiMessage("de", "assistantErrorSaveStuck");
+      await act(() => vi.advanceTimersByTimeAsync(SAVE_LIMIT_MS / 2));
+      expect(screen.queryByText(stuck)).not.toBeInTheDocument();
+      await act(() => vi.advanceTimersByTimeAsync(SAVE_LIMIT_MS / 2));
+      expect(await screen.findByText(stuck)).toBeInTheDocument();
+      expect(api.chat).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText("Erneut versuchen"));
+      expect(await screen.findByText("Jetzt hat es geklappt.")).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends the wait for a save on a cancel", async () => {
+    const onBeforeSend = vi.fn(() => new Promise<void>(() => {}));
+    setup("world-1", CHAPTERS, true, onBeforeSend);
+    await screen.findByText("Was soll ich in der Welt nachtragen?");
+    await askQuestion("Wer ist Tarek?");
+    fireEvent.click(await screen.findByRole("button", { name: "Anfrage abbrechen" }));
+    expect(await screen.findByText("Anfrage abgebrochen.")).toBeInTheDocument();
+    expect(api.chat).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -461,6 +504,7 @@ describe("assistant conversation content", () => {
     await waitFor(() => expect(picker).not.toBeInTheDocument());
     expect(trigger).toHaveFocus();
     await askQuestion("Fasse das zusammen.");
+    await waitFor(() => expect(api.chat).toHaveBeenCalledTimes(1));
     expect(vi.mocked(api.chat).mock.calls[0][3]).toEqual(["c1"]);
   });
 
@@ -511,9 +555,10 @@ describe("assistant conversation content", () => {
     expect(apply).not.toBeDisabled();
     fireEvent.click(apply);
 
-    expect(onApply).toHaveBeenCalledWith([
-      expect.objectContaining({ kind: "create_element", element: { name: "Nova" } }),
-    ]);
+    expect(onApply).toHaveBeenCalledWith(
+      [expect.objectContaining({ kind: "create_element", element: { name: "Nova" } })],
+      expect.any(Array),
+    );
   });
 
   it("lets the author choose which element an ambiguous name means before anything is created", async () => {
@@ -582,12 +627,15 @@ describe("assistant conversation content", () => {
     await waitFor(() => expect(applyRelationship).not.toBeDisabled());
 
     fireEvent.click(applyRelationship);
-    expect(onApply).toHaveBeenCalledWith([
-      expect.objectContaining({
-        kind: "create_relationship",
-        relationship: expect.objectContaining({ from: "oda", to: "tarek" }),
-      }),
-    ]);
+    expect(onApply).toHaveBeenCalledWith(
+      [
+        expect.objectContaining({
+          kind: "create_relationship",
+          relationship: expect.objectContaining({ from: "oda", to: "tarek" }),
+        }),
+      ],
+      expect.any(Array),
+    );
     onApply.mockClear();
     fireEvent.click(applyElement);
     // The chosen element exists: applying the proposal creates nothing.
@@ -610,9 +658,10 @@ describe("assistant conversation content", () => {
     fireEvent.click(screen.getByText("Änderung speichern"));
     fireEvent.click(screen.getByText("Übernehmen"));
 
-    expect(onApply).toHaveBeenCalledWith([
-      expect.objectContaining({ element: expect.objectContaining({ name: "Igor Venn" }) }),
-    ]);
+    expect(onApply).toHaveBeenCalledWith(
+      [expect.objectContaining({ element: expect.objectContaining({ name: "Igor Venn" }) })],
+      expect.any(Array),
+    );
   });
 
   it("discards an open proposal editor when the drawer closes", async () => {
@@ -697,9 +746,10 @@ describe("assistant conversation content", () => {
 
       fireEvent.click(within(regularEditor).getByText("Änderung speichern"));
       fireEvent.click(screen.getByText("Übernehmen"));
-      expect(onApply).toHaveBeenCalledWith([
-        expect.objectContaining({ element: expect.objectContaining({ name: "Igor Venn" }) }),
-      ]);
+      expect(onApply).toHaveBeenCalledWith(
+        [expect.objectContaining({ element: expect.objectContaining({ name: "Igor Venn" }) })],
+        expect.any(Array),
+      );
     } finally {
       vi.unstubAllGlobals();
     }
@@ -757,6 +807,7 @@ describe("assistant conversation content", () => {
           element: { name: "Alter Hafen", type: "ort" },
         }),
       ]),
+      expect.any(Array),
     );
   });
 });

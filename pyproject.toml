@@ -31,10 +31,11 @@ dependencies = ["typer>=0.12", "PyJWT[crypto]>=2.13,<3", "markdown-it-py==4.2.0"
 [project.optional-dependencies]
 # pywebview 6.2.1 is the floor. Exports do not use pywebview's own
 # download handling at all -- on macOS it hangs the app, see
-# quiltor/hosts/desktop/bridge/api.py -- they go through a js_api bridge that calls
+# quiltor/hosts/desktop/bridge/api.py -- they go through our own bridge, which calls
 # window.create_file_dialog(). 6.2.1 is the release the builds ship and the only one whose
 # window storage was measured (T-458); earlier ones treat `storage_path` differently.
-desktop = ["pywebview>=6.2.1", "pystray>=0.19", "Pillow>=10"]
+# Below 7: the bridge's port stands on `webview.state.State` (T-277, D-839).
+desktop = ["pywebview>=6.2.1,<7", "pystray>=0.19", "Pillow>=10"]
 
 # PDF export by driving an installed Chrome or Edge -- needed on Windows and
 # Linux only. macOS prints through WKWebView (infrastructure/pdf/wkwebview.py), so a

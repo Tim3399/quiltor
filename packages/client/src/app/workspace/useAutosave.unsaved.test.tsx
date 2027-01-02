@@ -49,6 +49,11 @@ describe("a failure that keeps a draft", () => {
     ["a 404 of a proxy", gatewayError("not_found", "not_found"), false],
     ["a conflict", gatewayError("document.revision_conflict", "conflict"), false],
     ["a refused document", gatewayError("document.invalid_wire", "invalid_request"), false],
+    [
+      "a document the client cannot send (T-700)",
+      gatewayError("save.client_invalid", "invalid_request"),
+      true,
+    ],
     ["another refusal", gatewayError("forbidden", "forbidden"), false],
     ["a mistake of our own", new TypeError("x is not a function"), false],
   ])("is %s: %s", (_name, reason, keeps) => {

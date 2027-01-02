@@ -7,6 +7,8 @@ easy. services/backup-server/ is a working reference implementation of exactly t
     GET    {base}/v1/worlds                             worlds held for this account
     PUT    {base}/v1/worlds/{world}/blobs/{sha256}      raw bytes, idempotent
     PUT    {base}/v1/worlds/{world}/snapshots/{id}      the manifest, as JSON
+    PUT    {base}/v1/worlds/{world}/labels/{id}         {"id", "kind"}; optional, written once
+    GET    {base}/v1/worlds/{world}/labels/{id}         the label, 404 where there is none
     GET    {base}/v1/worlds/{world}/snapshots           list of manifests
     GET    {base}/v1/worlds/{world}/blobs/{sha256}      raw bytes
 
@@ -40,14 +42,16 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
 from quiltor.application.backup_manifest import (
     DIGEST_RE,
     MAX_BLOB_BYTES,
     BackupContractError,
+    SnapshotManifest,
+    SyncHead,
     strict_json_loads,
     validate_manifest,
     verify_blob,
@@ -57,8 +61,10 @@ from quiltor.application.backups import (
     BackupServerAnswer,
     BackupServerRefusedSignIn,
 )
+from quiltor.application.backups.types import RemoteAccount, RemoteWorld
 from quiltor.application.synchronization.errors import SyncGatewayFailure
-from quiltor.domain.json_values import MAX_SAFE_INTEGER
+from quiltor.domain.json_values import MAX_SAFE_INTEGER, as_object
+from quiltor.infrastructure.no_redirect import NoRedirect
 
 TIMEOUT_METADATA = 15
 TIMEOUT_BLOB = 120
@@ -67,18 +73,6 @@ MAX_METADATA_BYTES = 1024 * 1024
 
 #: Where an endpoint publishes which issuer it trusts (RFC 9728).
 METADATA_PATH = "/.well-known/oauth-protected-resource"
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Never replay a credential to a redirect target.
-
-    Backup endpoints are configured base URLs, not navigation URLs. Requiring the
-    caller to configure the final endpoint also prevents urllib from forwarding
-    Authorization across origins on an attacker-controlled redirect.
-    """
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 def canonical_endpoint(base_url: str) -> str:
@@ -131,7 +125,7 @@ def resource_metadata(base_url: str) -> dict[str, Any]:
     except RuntimeError:
         return {}
     request = urllib.request.Request(f"{base_url}{METADATA_PATH}", method="GET")
-    opener = urllib.request.build_opener(_NoRedirect())
+    opener = urllib.request.build_opener(NoRedirect())
     try:
         with opener.open(request, timeout=TIMEOUT_METADATA) as response:
             content_type = (response.headers.get("Content-Type") or "").split(";", 1)[0]
@@ -159,6 +153,29 @@ def resource_metadata(base_url: str) -> dict[str, Any]:
     return parsed
 
 
+def _error_answer(error: urllib.error.HTTPError) -> Any:
+    """The JSON a refusal carries; {} when it is too large or not valid JSON."""
+    try:
+        body = error.read(MAX_METADATA_BYTES + 1)
+    except (OSError, http.client.HTTPException) as broken:
+        raise SyncGatewayFailure("sync.unavailable", status=502) from broken
+    try:
+        return strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
+    except BackupContractError:
+        return {}
+
+
+def _bearer_request(
+    method: str, url: str, payload: bytes | None, content_type: str, token: str
+) -> urllib.request.Request:
+    request = urllib.request.Request(url, data=payload, method=method)
+    if payload is not None:
+        request.add_header("Content-Type", content_type)
+    if token:
+        request.add_header("Authorization", f"Bearer {token}")
+    return request
+
+
 def _request(
     method: str,
     base: str,
@@ -167,8 +184,11 @@ def _request(
     content_type: str,
     timeout: int,
     authorization: BackupAuthorization,
+    *,
+    absent_ok: bool = False,
 ) -> bytes:
-    """One request against the endpoint at `base`.
+    """One request against the endpoint at `base`. With `absent_ok` a 404 without a code of
+    Quiltor's own is the answer "nothing there", handed back as no bytes.
 
     Base and path are two arguments rather than one finished URL because the
     token belongs to the *endpoint*, not to an arbitrary URL. The explicit
@@ -178,14 +198,9 @@ def _request(
     base = canonical_endpoint(base)
     if canonical_endpoint(authorization.endpoint) != base:
         raise RuntimeError("Backup authorization does not match the endpoint.")
-    url = f"{base}{path}"
-    request = urllib.request.Request(url, data=payload, method=method)
-    if payload is not None:
-        request.add_header("Content-Type", content_type)
-    token = authorization.bearer_token
-    if token:
-        request.add_header("Authorization", f"Bearer {token}")
-    opener = urllib.request.build_opener(_NoRedirect())
+    url, token = f"{base}{path}", authorization.bearer_token
+    request = _bearer_request(method, url, payload, content_type, token)
+    opener = urllib.request.build_opener(NoRedirect())
     maximum = MAX_BLOB_BYTES if timeout == TIMEOUT_BLOB else MAX_LIST_BYTES
     try:
         with opener.open(request, timeout=timeout) as response:
@@ -194,26 +209,22 @@ def _request(
                 raise BackupServerAnswer("Backup endpoint response is too large.")
             return body
     except urllib.error.HTTPError as exc:
-        try:
-            body = exc.read(MAX_METADATA_BYTES + 1)
-        except (OSError, http.client.HTTPException) as broken:
-            raise SyncGatewayFailure("sync.unavailable", status=502) from broken
-        if len(body) <= MAX_METADATA_BYTES:
-            try:
-                value = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
-            except BackupContractError:
-                value = {}
-            if isinstance(value, dict):
-                code = value.get("code")
-                if isinstance(code, str) and code.startswith(("cloud.", "auth.", "sync.")):
-                    head = value.get("head")
-                    raise SyncGatewayFailure(
-                        code,
-                        status=exc.code,
-                        head=head if isinstance(head, dict) else None,
-                    ) from exc
+        value = _error_answer(exc)
+        if isinstance(value, dict):
+            code = value.get("code")
+            if isinstance(code, str) and code.startswith(("cloud.", "auth.", "sync.")):
+                head = value.get("head")
+                raise SyncGatewayFailure(
+                    code,
+                    status=exc.code,
+                    head=as_object(head),
+                ) from exc
+        if absent_ok and exc.code == 404:
+            return b""
         refused = BackupServerRefusedSignIn if exc.code in (401, 403) else BackupServerAnswer
-        raise refused(f"Backup endpoint rejected the request ({exc.code}).") from exc
+        rejected = refused(f"Backup endpoint rejected the request ({exc.code}).")
+        rejected.status = exc.code
+        raise rejected from exc
     except (OSError, http.client.HTTPException) as exc:
         # urllib wraps what fails while connecting, but not a timeout, a reset or a refusal while
         # the answer is read, nor an answer cut off mid-chunk (IncompleteRead, F-518-4). Raw, those would pass for a failure of our own storage (T-518).
@@ -237,13 +248,10 @@ def _sync_json_request(
         if document is not None
         else None
     )
-    request = urllib.request.Request(f"{base}{path}", data=payload, method=method)
-    if payload is not None:
-        request.add_header("Content-Type", "application/json")
-    if authorization.bearer_token:
-        request.add_header("Authorization", f"Bearer {authorization.bearer_token}")
+    url, token = f"{base}{path}", authorization.bearer_token
+    request = _bearer_request(method, url, payload, "application/json", token)
     try:
-        with urllib.request.build_opener(_NoRedirect()).open(
+        with urllib.request.build_opener(NoRedirect()).open(
             request, timeout=TIMEOUT_METADATA
         ) as response:
             body = response.read(MAX_METADATA_BYTES + 1)
@@ -251,16 +259,7 @@ def _sync_json_request(
                 raise SyncGatewayFailure("sync.invalid_response", status=502)
             value = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
     except urllib.error.HTTPError as exc:
-        try:
-            body = exc.read(MAX_METADATA_BYTES + 1)
-        except (OSError, http.client.HTTPException) as broken:
-            raise SyncGatewayFailure("sync.unavailable", status=502) from broken
-        value: Any = {}
-        try:
-            if len(body) <= MAX_METADATA_BYTES:
-                value = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
-        except BackupContractError:
-            value = {}
+        value = _error_answer(exc)
         error = value.get("error", {}) if isinstance(value, dict) else {}
         code = error.get("code") if isinstance(error, dict) else None
         if not isinstance(code, str) and isinstance(value, dict):
@@ -274,7 +273,7 @@ def _sync_json_request(
         raise SyncGatewayFailure(
             code,
             status=exc.code,
-            head=head if isinstance(head, dict) else None,
+            head=as_object(head),
         ) from exc
     except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as exc:
         raise SyncGatewayFailure("sync.unavailable", status=502) from exc
@@ -283,41 +282,36 @@ def _sync_json_request(
     return value
 
 
-def account(base_url: str, authorization: BackupAuthorization) -> dict[str, Any]:
+def _is_count(value: object) -> bool:
+    return type(value) is int and 0 <= value <= MAX_SAFE_INTEGER
+
+
+def _is_utc_time(value: object) -> bool:
+    if not isinstance(value, str) or not value.endswith("Z"):
+        return False
+    try:
+        parsed = datetime.fromisoformat(value.removesuffix("Z") + "+00:00")
+    except ValueError:
+        return False
+    return parsed.utcoffset() is not None
+
+
+def account(base_url: str, authorization: BackupAuthorization) -> RemoteAccount:
     value = _sync_json_request("GET", base_url, "/v1/account", authorization)
-    if not {"accountId", "access", "usedBytes", "limitBytes", "deleteAfter"} <= value.keys():
-        raise SyncGatewayFailure("sync.invalid_response", status=502)
-    access = value.get("access")
-    if access not in {"read-write", "read-only"}:
-        raise SyncGatewayFailure("sync.invalid_response", status=502)
-    if (
-        type(value.get("usedBytes")) is not int
-        or value["usedBytes"] < 0
-        or value["usedBytes"] > MAX_SAFE_INTEGER
+    if not (
+        {"accountId", "access", "usedBytes", "limitBytes", "deleteAfter"} <= value.keys()
+        and value["access"] in ("read-write", "read-only")
+        and _is_count(value["usedBytes"])
+        and (value["limitBytes"] is None or _is_count(value["limitBytes"]))
+        and isinstance(value["accountId"], str)
+        and value["accountId"]
+        and (value["deleteAfter"] is None or _is_utc_time(value["deleteAfter"]))
     ):
         raise SyncGatewayFailure("sync.invalid_response", status=502)
-    if value.get("limitBytes") is not None and (
-        type(value["limitBytes"]) is not int
-        or value["limitBytes"] < 0
-        or value["limitBytes"] > MAX_SAFE_INTEGER
-    ):
-        raise SyncGatewayFailure("sync.invalid_response", status=502)
-    if not isinstance(value.get("accountId"), str) or not value["accountId"]:
-        raise SyncGatewayFailure("sync.invalid_response", status=502)
-    delete_after = value.get("deleteAfter")
-    if delete_after is not None:
-        try:
-            if not isinstance(delete_after, str) or not delete_after.endswith("Z"):
-                raise ValueError
-            parsed = datetime.fromisoformat(delete_after.removesuffix("Z") + "+00:00")
-            if parsed.utcoffset() is None:
-                raise ValueError
-        except ValueError as exc:
-            raise SyncGatewayFailure("sync.invalid_response", status=502) from exc
-    return value
+    return cast(RemoteAccount, value)
 
 
-def sync_head(ctx: Any, authorization: BackupAuthorization) -> dict[str, Any]:
+def sync_head(ctx: Any, authorization: BackupAuthorization) -> SyncHead:
     value = _sync_json_request("GET", _base(ctx), f"/v1/worlds/{ctx.root.name}/sync", authorization)
     return _validated_head(value)
 
@@ -327,7 +321,7 @@ def compare_and_set_head(
     expected_generation: int,
     snapshot_id: str,
     authorization: BackupAuthorization,
-) -> dict[str, Any]:
+) -> SyncHead:
     if type(expected_generation) is not int or expected_generation < 0:
         raise ValueError("Expected generation must be a non-negative integer.")
     if DIGEST_RE.fullmatch(snapshot_id) is None:
@@ -342,27 +336,40 @@ def compare_and_set_head(
     return _validated_head(value)
 
 
-def _validated_head(value: dict[str, Any]) -> dict[str, Any]:
-    generation = value.get("generation")
-    snapshot_id = value.get("snapshotId")
-    if type(generation) is not int or generation < 0 or generation > MAX_SAFE_INTEGER:
+def _validated_head(value: dict[str, Any]) -> SyncHead:
+    """The head of a world; only one nobody has written yet, generation 0, names no snapshot."""
+    generation, snapshot_id = value.get("generation"), value.get("snapshotId")
+    named = isinstance(snapshot_id, str) and DIGEST_RE.fullmatch(snapshot_id) is not None
+    if not _is_count(generation) or not (named if generation else snapshot_id is None):
         raise SyncGatewayFailure("sync.invalid_response", status=502)
-    if snapshot_id is not None and (
-        not isinstance(snapshot_id, str) or DIGEST_RE.fullmatch(snapshot_id) is None
-    ):
-        raise SyncGatewayFailure("sync.invalid_response", status=502)
-    if (generation == 0) != (snapshot_id is None):
-        raise SyncGatewayFailure("sync.invalid_response", status=502)
-    return {"generation": generation, "snapshotId": snapshot_id}
+    return cast(SyncHead, {"generation": generation, "snapshotId": snapshot_id})
 
 
 def _base(ctx: Any) -> str:
     return canonical_endpoint(ctx.endpoint_url)
 
 
+def _get(
+    ctx: Any,
+    path: str,
+    authorization: BackupAuthorization,
+    timeout: int = TIMEOUT_METADATA,
+    *,
+    absent_ok: bool = False,
+) -> bytes:
+    """What the endpoint holds at `path` below the world of `ctx`."""
+    url = f"/v1/worlds/{ctx.root.name}/{path}"
+    return _request("GET", _base(ctx), url, None, "", timeout, authorization, absent_ok=absent_ok)
+
+
+def _put_json(ctx: Any, path: str, payload: bytes, authorization: BackupAuthorization) -> None:
+    url = f"/v1/worlds/{ctx.root.name}/{path}"
+    _request("PUT", _base(ctx), url, payload, "application/json", TIMEOUT_METADATA, authorization)
+
+
 def push(
     ctx: Any,
-    entry: dict[str, Any],
+    entry: Mapping[str, object],
     read_blob: Callable[[str], bytes],
     authorization: BackupAuthorization,
 ) -> None:
@@ -392,31 +399,35 @@ def push(
             TIMEOUT_BLOB,
             authorization,
         )
-    _request(
-        "PUT",
-        base,
-        f"/v1/worlds/{world}/snapshots/{validated.identifier}",
-        json.dumps(validated.document, ensure_ascii=False).encode("utf-8"),
-        "application/json",
-        TIMEOUT_METADATA,
-        authorization,
-    )
+    manifest = json.dumps(validated.document, ensure_ascii=False).encode("utf-8")
+    _put_json(ctx, f"snapshots/{validated.identifier}", manifest, authorization)
+
+
+def put_label(ctx: Any, snapshot_id: str, kind: str, authorization: BackupAuthorization) -> None:
+    """Tell the endpoint who named a pushed snapshot (T-163). An endpoint from before labels
+    refuses the path; the caller goes on without."""
+    payload = json.dumps({"id": snapshot_id, "kind": kind}).encode("utf-8")
+    _put_json(ctx, f"labels/{snapshot_id}", payload, authorization)
+
+
+def label(ctx: Any, snapshot_id: str, authorization: BackupAuthorization) -> str:
+    """The kind the endpoint holds for a snapshot; "" where it holds none, as an endpoint
+    from before labels does for every one."""
+    body = _get(ctx, f"labels/{snapshot_id}", authorization, absent_ok=True)
+    if not body:
+        return ""
+    parsed = strict_json_loads(body, maximum_bytes=MAX_METADATA_BYTES)
+    kind = parsed.get("kind") if type(parsed) is dict else None
+    if type(kind) is not str or parsed.get("id") != snapshot_id:
+        raise BackupServerAnswer("Backup endpoint returned an invalid label.")
+    return kind
 
 
 def existing_blobs(ctx: Any, authorization: BackupAuthorization) -> list[str]:
     """Digests the endpoint already holds. A server that does not implement the
     hint returns nothing and every blob is simply re-sent -- correct, just slower."""
-    world = ctx.root.name
     try:
-        body = _request(
-            "GET",
-            _base(ctx),
-            f"/v1/worlds/{world}/blobs",
-            None,
-            "",
-            TIMEOUT_METADATA,
-            authorization,
-        )
+        body = _get(ctx, "blobs", authorization)
     except RuntimeError:
         return []
     try:
@@ -431,7 +442,7 @@ def existing_blobs(ctx: Any, authorization: BackupAuthorization) -> list[str]:
     return [item for item in blobs if type(item) is str and DIGEST_RE.fullmatch(item)]
 
 
-def worlds(base_url: str, authorization: BackupAuthorization) -> list[dict[str, Any]]:
+def worlds(base_url: str, authorization: BackupAuthorization) -> list[RemoteWorld]:
     """Worlds the endpoint holds backups for, newest activity first.
 
     Takes a bare URL rather than a BackupContext: the caller restoring onto an
@@ -445,21 +456,13 @@ def worlds(base_url: str, authorization: BackupAuthorization) -> list[dict[str, 
         or type(parsed["worlds"]) is not list
     ):
         raise BackupServerAnswer("Backup endpoint returned an invalid response.")
-    return list(parsed["worlds"])
+    return cast(list[RemoteWorld], list(parsed["worlds"]))
 
 
-def snapshots(ctx: Any, authorization: BackupAuthorization) -> list[dict[str, Any]]:
+def snapshots(ctx: Any, authorization: BackupAuthorization) -> list[SnapshotManifest]:
     """Manifests stored at the endpoint, oldest first. Used to restore a world
     onto a machine whose local history is empty."""
-    body = _request(
-        "GET",
-        _base(ctx),
-        f"/v1/worlds/{ctx.root.name}/snapshots",
-        None,
-        "",
-        TIMEOUT_METADATA,
-        authorization,
-    )
+    body = _get(ctx, "snapshots", authorization)
     parsed = strict_json_loads(body, maximum_bytes=MAX_LIST_BYTES)
     if (
         type(parsed) is not dict
@@ -479,12 +482,4 @@ def fetch_blob(ctx: Any, digest: str, authorization: BackupAuthorization) -> byt
         raise BackupContractError(
             "backup_content_integrity", "Backup content failed integrity verification."
         )
-    return _request(
-        "GET",
-        _base(ctx),
-        f"/v1/worlds/{ctx.root.name}/blobs/{digest}",
-        None,
-        "",
-        TIMEOUT_BLOB,
-        authorization,
-    )
+    return _get(ctx, f"blobs/{digest}", authorization, TIMEOUT_BLOB)

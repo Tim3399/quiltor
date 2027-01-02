@@ -26,7 +26,6 @@ from unittest.mock import patch
 import _isolation  # noqa: F401
 
 from quiltor.application import InvalidDocumentWireV1, decode_document_v1
-from quiltor.application.backup_manifest import BackupContractError
 from quiltor.application.backups import BackupServerRefusedSignIn, CopyCheck
 from quiltor.application.backups.remote_stock import RemoteVersions
 from quiltor.application.document_wire_v1 import DocumentKind
@@ -472,19 +471,6 @@ class DamagedWorldRouteTests(unittest.TestCase):
         ):
             status, answer, _ = self.server.json(method, path, body)
             self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"), path)
-        # The backup server's restore reads the revisions before anything else (F-439-13); only
-        # the endpoint is stood in for, the way to the world is the real one.
-        web = self.server.application
-        with (
-            patch.object(
-                type(web.application.backups), "default_endpoint", return_value="https://b.test"
-            ),
-            patch.object(type(web), "backup_authorization", return_value=None),
-        ):
-            status, answer, _ = self.server.json(
-                "POST", "/api/backup/restore", {"worldId": self.world, "snapshotId": "s"}
-            )
-        self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"))
         self.assertEqual(self.database.read_bytes(), bytes(payload))
 
     def test_evidence_does_not_count_against_the_accounts_bytes(self) -> None:
@@ -516,7 +502,7 @@ class DamagedWorldRouteTests(unittest.TestCase):
 
 
 class DamagedWorldAtTheBackupServerTests(BackupServerCase):
-    """The same world with a real backup server: nothing damaged goes up, a restore works."""
+    """The same world with a real backup server."""
 
     def setUp(self) -> None:
         super().setUp()
@@ -552,76 +538,15 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
         )
 
     def _upload(self) -> tuple[int, Any]:
+        # What a version at the server comes from is a sync (T-526: keeping a version no longer
+        # uploads it).
         status, answer, _ = self.server.json(
-            "POST", "/api/backup", {"worldId": self.world, "message": "Stand", "push": True}
+            "POST", "/api/sync", {"worldId": self.world, "action": "sync"}
         )
         return status, answer
 
     def _stored(self) -> dict[str, bytes]:
         return {str(p): p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
-
-    def test_no_damaged_version_reaches_the_backup_server(self) -> None:
-        self.assertEqual(self._upload()[0], 200)
-        before = self._stored()
-        self.assertTrue(before)
-        _damage_text(self.database)
-        status, answer = self._upload()
-        self.assertEqual((status, answer["error"]["code"]), (500, "world.damaged"))
-        self.assertEqual(self._stored(), before)
-
-    def test_a_broken_version_at_the_backup_server_is_a_gateway_failure(self) -> None:
-        # The blobs come from the backup server; what fails their check there is its fault,
-        # not an invalid request (T-537). Nothing of the world changes.
-        self.assertEqual(self._upload()[0], 200)
-        broken = 0
-        # The files of the version, at the server and in the local history, not its manifest.
-        for path in [*self.root.rglob("*"), *Path(self.data.name).rglob("*")]:
-            if path.is_file() and "blobs" in path.parts:
-                path.write_bytes(b"kaputt")
-                broken += 1
-        self.assertGreater(broken, 0)
-        before = self.database.read_bytes()
-        status, answer, _ = self.server.json(
-            "POST",
-            "/api/backup/restore",
-            {"worldId": self.world, "endpoint": self.endpoint},
-        )
-        self.assertEqual((status, answer["error"]["code"]), (502, "backup.gateway_failed"), answer)
-        self.assertEqual(self.database.read_bytes(), before)
-
-    def test_a_restore_that_fails_on_this_machine_is_no_gateway_failure(self) -> None:
-        # F-537-3: the server's version is fine; installing it here fails (a link in the path,
-        # a target that is no world). Retrying the server does not help: a failed restore.
-        self.assertEqual(self._upload()[0], 200)
-        before = self.database.read_bytes()
-        local = BackupContractError("backup_restore_failed", "Backup restore failed.")
-        with patch("quiltor.infrastructure.backup.snapshots.install_world", side_effect=local):
-            status, answer, _ = self.server.json(
-                "POST",
-                "/api/backup/restore",
-                {"worldId": self.world, "endpoint": self.endpoint},
-            )
-        self.assertEqual((status, answer["error"]["code"]), (400, "backup.restore_failed"), answer)
-        self.assertEqual(self.database.read_bytes(), before)
-
-    def test_a_defect_while_fetching_a_file_is_logged_as_one(self) -> None:
-        # F-537-5: the local history lacks the files, so the restore fetches them. A defect of
-        # ours while fetching is no fault of the server: 500, with its line in the log.
-        self.assertEqual(self._upload()[0], 200)
-        for path in Path(self.data.name).rglob("*"):
-            if path.is_file() and "blobs" in path.parts:
-                path.unlink()
-        before = self.database.read_bytes()
-        with patch(
-            "quiltor.infrastructure.backup.remote.fetch_blob", side_effect=KeyError("defect")
-        ):
-            status, answer, _ = self.server.json(
-                "POST",
-                "/api/backup/restore",
-                {"worldId": self.world, "endpoint": self.endpoint},
-            )
-        self.assertEqual((status, answer["error"]["code"]), (500, "application.internal_error"))
-        self.assertEqual(self.database.read_bytes(), before)
 
     def _restore_damaged(self) -> tuple[int, Any]:
         status, answer, _ = self.server.json(
@@ -766,41 +691,6 @@ class DamagedWorldAtTheBackupServerTests(BackupServerCase):
             status, answer, _ = self.server.json("GET", f"/api/sync/preview?world={self.world}")
         self.assertEqual((status, answer["error"]["code"]), (502, "sync.invalid_response"))
         self.assertEqual(seen, [])
-
-    def test_restoring_from_the_backup_server_works_and_keeps_the_damaged_state(self) -> None:
-        self.assertEqual(self._upload()[0], 200)
-        _damage_text(self.database)
-        status, answer, _ = self.server.json(
-            "POST",
-            "/api/backup/restore",
-            {"worldId": self.world, "endpoint": self.endpoint},
-        )
-        self.assertEqual(status, 200, answer)
-        evidence = self.paths.backups / self.world / "damaged" / "first.sqlite3"
-        self.assertEqual(_health(evidence), "damaged")
-        self.assertEqual(
-            manuscript.load(self.database)["chapters"][0]["body"],
-            TEXT,
-        )
-
-    _events = DamagedWorldRouteTests._events
-
-    def test_damage_after_restoring_from_the_backup_server_is_said_again(self) -> None:
-        # Restored and broken again is a new damage (D-536).
-        self.assertEqual(self._upload()[0], 200)
-        seen = self._events("world.damaged")
-        read = f"/api/manuscript?world={self.world}"
-        _damage_text(self.database)
-        self.assertEqual(self.server.json("GET", read)[0], 500)
-        status, answer, _ = self.server.json(
-            "POST",
-            "/api/backup/restore",
-            {"worldId": self.world, "endpoint": self.endpoint},
-        )
-        self.assertEqual(status, 200, answer)
-        _damage_text(self.database)
-        self.assertEqual(self.server.json("GET", read)[0], 500)
-        self.assertEqual([line["reason"] for line in seen].count("route"), 2)
 
     def test_syncing_a_damaged_world_is_refused_and_changes_nothing(self) -> None:
         status, answer, _ = self.server.json(
@@ -1067,7 +957,10 @@ class CopyHealthTests(unittest.TestCase):
         self.assertEqual(health.check_copy(self.path), CopyCheck("ok"))
 
     def test_the_check_leaves_nothing_beside_the_copy(self) -> None:
-        _health(self._world())
+        world = self._world()
+        for suffix in ("-wal", "-shm"):  # Apple's SQLite leaves them after a close (T-604)
+            Path(f"{world}{suffix}").unlink(missing_ok=True)
+        _health(world)
         self.assertEqual([p.name for p in self.path.parent.iterdir()], [self.path.name])
 
     def test_no_world_of_the_test_world_is_taken_for_damaged(self) -> None:

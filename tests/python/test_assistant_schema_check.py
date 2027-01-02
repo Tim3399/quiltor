@@ -1,3 +1,4 @@
+import ast
 import copy
 import importlib.util
 import json
@@ -15,6 +16,8 @@ from quiltor.modules.assistant.jobs import classify_assistant_error
 from quiltor.modules.assistant.ports import InferenceValidationError
 from quiltor.modules.assistant.schema_check import (
     KEYWORDS,
+    PATTERNS,
+    TEMP_ID_PATTERN,
     UnsupportedSchemaKeyword,
     check,
     drop_repeated_strings,
@@ -48,7 +51,7 @@ CASES = {
         {"a": 1, "b": 2},
     ),
     "enum": ({"enum": ["thematic", "grid"]}, "grid", "spiral"),
-    "pattern": ({"type": "string", "pattern": "^new:.*$"}, "new:a", "old:a"),
+    "pattern": ({"type": "string", "pattern": TEMP_ID_PATTERN}, "new:a", "old:a"),
     "anyOf": (
         {"anyOf": [{"type": "string"}, {"type": "integer"}]},
         "x",
@@ -104,6 +107,21 @@ class KeywordTests(unittest.TestCase):
         self.assertEqual(keywords((3, schema)), [])
         self.assertEqual(keywords((2.5, schema)), [])
         self.assertEqual(keywords(("3", schema)), ["anyOf"])
+
+    def test_no_listed_pattern_allows_what_would_end_or_break_a_json_string(self):
+        # T-585: a grammar engine writes the pattern as the string's content. One that allows a
+        # quote leaves the grammar inside that string while the reply reads on as JSON.
+        for source, pattern in PATTERNS.items():
+            with self.subTest(pattern=source):
+                for text in ('new:a", "x', "new:a\\", "new:a\nb", "new:a\tb"):
+                    self.assertIsNone(pattern.search(text), repr(text))
+        self.assertIsNotNone(PATTERNS[TEMP_ID_PATTERN].search("new:der Zeitreisende-ü_2"))
+
+    def test_a_pattern_covers_the_whole_string(self):
+        # `$` alone also matches before a final line break (F-576s5-2).
+        schema = {"type": "string", "pattern": TEMP_ID_PATTERN}
+        self.assertEqual(keywords(("new:a", schema)), [])
+        self.assertEqual(keywords(("new:a\n", schema)), ["pattern"])
 
     def test_violations_carry_the_path(self):
         violations = check(reply(proposals=[{"kind": "x"}]), reply_schema())
@@ -195,6 +213,37 @@ class SelfTest(unittest.TestCase):
             check("a", {"type": "string", "pattern": "(a+)+$"})
 
 
+def patterns_in(value):
+    if isinstance(value, dict):
+        if "pattern" in value:
+            yield value["pattern"]
+        value = list(value.values())
+    if isinstance(value, list):
+        for item in value:
+            yield from patterns_in(item)
+
+
+class EvaluationCopyTests(unittest.TestCase):
+    """The T-54 measurement copies the temp id pattern; it must be the one the server sends."""
+
+    def test_the_exported_schemas_carry_the_servers_pattern(self):
+        found = [
+            pattern
+            for path in ORACLE_SCHEMAS.glob("*.json")
+            for pattern in patterns_in(json.loads(path.read_text(encoding="utf-8")))
+        ]
+        self.assertEqual(set(found), {TEMP_ID_PATTERN})
+
+    def test_the_fidelity_script_carries_the_servers_pattern(self):
+        script = ORACLE_SCHEMAS.parent / "schema_fidelity.py"
+        copies = [
+            ast.literal_eval(node.value)
+            for node in ast.parse(script.read_text(encoding="utf-8")).body
+            if isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == "TEMP_ID_PATTERN"
+        ]
+        self.assertEqual(copies, [TEMP_ID_PATTERN])
+
+
 @unittest.skipUnless(HAS_JSONSCHEMA, "jsonschema is not installed")
 class OracleTests(unittest.TestCase):
     """The T-54 schema exports, checked by both this module and the jsonschema library."""
@@ -257,6 +306,12 @@ class FakeInference:
 
 class _Progress:
     def start(self, *args, **kwargs):
+        pass
+
+    def forget(self, *args, **kwargs):
+        pass
+
+    def prune(self):
         pass
 
     def finish(self, *args, **kwargs):
@@ -359,10 +414,31 @@ class InvokeIntegrationTests(unittest.TestCase):
         answer = {**SIEGEL_PART_7, "proposals": [SIEGEL_PART_7["proposals"][0], broken]}
         runtime = self.runtime(answer)
         payload = extraction_payload()
-        with self.assertLogs("quiltor.modules.assistant.runtime", "WARNING") as logged:
+        with self.assertLogs("quiltor.modules.assistant.reply_check", "WARNING") as logged:
             result = runtime._invoke(payload)
         self.assertEqual([item["kind"] for item in result["proposals"]], ["create_element"])
         self.assertIn("$.proposals[1].relationship.lineStyle enum", logged.output[0])
+
+    def test_dropped_fields_leave_one_line_with_their_names(self):
+        # F-414-1: the model named the moment under another kind's field.
+        first, second = SIEGEL_PART_7["proposals"][:2]
+        answer = {
+            **SIEGEL_PART_7,
+            "proposals": [{**first, "moment": "Der Morgen", "Oda bricht das Siegel": True}, second],
+        }
+        with self.assertLogs("quiltor.modules.assistant.reply_check", "WARNING") as logged:
+            result = self.runtime(answer)._invoke(extraction_payload())
+        self.assertEqual(len(result["proposals"]), 2)
+        # A name the schema does not use anywhere may be the author's text: only counted.
+        self.assertEqual(
+            [record.getMessage() for record in logged.records],
+            ["assistant: dropped extra fields: (other) x1, moment x1, tempId x1"],
+        )
+
+    def test_a_reply_without_extra_fields_leaves_no_line(self):
+        answer = {**SIEGEL_PART_7, "proposals": SIEGEL_PART_7["proposals"][:1]}
+        with self.assertNoLogs("quiltor.modules.assistant.reply_check", "WARNING"):
+            self.runtime(answer)._invoke(extraction_payload())
 
     def test_a_chat_reply_with_an_unknown_field_or_a_broken_proposal_still_fails_whole(self):
         chat = {"messages": [], "response_format": json_schema_format(reply_schema())}
@@ -433,17 +509,30 @@ class InvokeIntegrationTests(unittest.TestCase):
         presence = {"kind": "set_presence", "elementId": "new:seal", "placeId": "salzmarkt"}
         hanging = [later, relationship, presence, create]
         runtime = self.runtime(reply(proposals=[*hanging, proposal()]))
-        with self.assertLogs("quiltor.modules.assistant.runtime", "WARNING"):
+        with self.assertLogs("quiltor.modules.assistant.reply_check", "WARNING"):
             result = runtime._invoke(extraction_payload())
         self.assertEqual(result["proposals"], [proposal()])
         with self.assertRaises(InferenceValidationError):
             self.runtime(reply(proposals=hanging))._invoke(extraction_payload())
 
+    def test_what_points_at_an_element_of_the_world_stays_when_a_create_took_its_id(self):
+        """F-414-2: without "new:" the dropped id may be the one of an element that exists."""
+        taken = {"kind": "create_element", "tempId": "oda", "element": {"name": "Oda"}}
+        presence = {"kind": "set_presence", "elementId": "oda", "placeId": "salzmarkt"}
+        relationship = _siegel_relationship("gilde", "oda", "versiegelt", "")
+        with self.assertLogs("quiltor.modules.assistant.reply_check", "WARNING"):
+            result = self.runtime(reply(proposals=[taken, presence, relationship]))._invoke(
+                extraction_payload()
+            )
+        self.assertEqual(
+            [item["kind"] for item in result["proposals"]], ["set_presence", "create_relationship"]
+        )
+
     def test_what_points_at_a_create_that_is_also_there_valid_stays(self):
         create = {"kind": "create_element", "tempId": "new:seal", "element": {"name": "Siegel"}}
         broken = {**create, "element": {"name": ""}}
         presence = {"kind": "set_presence", "elementId": "new:seal", "placeId": "salzmarkt"}
-        with self.assertLogs("quiltor.modules.assistant.runtime", "WARNING"):
+        with self.assertLogs("quiltor.modules.assistant.reply_check", "WARNING"):
             result = self.runtime(reply(proposals=[broken, create, presence]))._invoke(
                 extraction_payload()
             )

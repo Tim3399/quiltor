@@ -2,6 +2,8 @@
 // The decoder never throws: a flag it does not know, or one that is not a real
 // boolean, is left out, and the caller falls back for whatever is missing.
 
+import { isRecord } from "../../../shared/isRecord";
+
 const INSTANCE_CAPABILITY_KEYS = [
   "multiUser",
   "signOut",
@@ -11,6 +13,7 @@ const INSTANCE_CAPABILITY_KEYS = [
   "grammarInstall",
   "clientAi",
   "testHooks",
+  "desktopWindow",
   "windowStoreKept",
 ] as const;
 
@@ -25,10 +28,6 @@ export type CapabilitiesV1 = {
   instance: InstanceCapabilitiesV1;
   user: UserCapabilitiesV1;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 /** The answer, or null when it is not a v1 capabilities answer at all. */
 export function decodeCapabilitiesV1(value: unknown): CapabilitiesV1 | null {

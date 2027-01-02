@@ -1,16 +1,34 @@
 import { describe, expect, it } from "vitest";
 import { de } from "../../../../../locales/de";
-import type { MessageKey } from "../../i18n";
+import { type MessageKey, type Translate, translateUiMessage } from "../../i18n";
 import type { FigureState } from "../story-world";
 import {
   applyAssistantProposals,
   applyAssistantProposalsWithResult,
+  proposalLabel,
   scopeAssistantProposals,
 } from "./proposals";
+import { ticked } from "./proposalTicks.testSupport";
 
 const t = (key: MessageKey) => de[key];
 
 describe("assistant proposals", () => {
+  it("names both ends of a new relationship as the author wrote them", () => {
+    const translate: Translate = (key, params) => translateUiMessage("de", key, params);
+    const state: FigureState = {
+      nodes: [
+        { id: "a", name: "{to} $&", x: 0, y: 0 },
+        { id: "b", name: "Mara", x: 0, y: 0 },
+      ],
+      edges: [],
+    };
+    const [proposal] = scopeAssistantProposals(
+      [{ kind: "create_relationship", relationship: { from: "a", to: "b" } }],
+      "reply",
+    );
+    expect(proposalLabel(proposal, state, translate)).toContain("{to} $& ↔ Mara");
+  });
+
   it("retains scoped element and moment references across separately accepted groups", () => {
     const proposals = scopeAssistantProposals(
       [
@@ -274,7 +292,17 @@ describe("assistant proposals", () => {
 
     const result = applyAssistantProposals(
       state,
-      [{ kind: "update_element", elementId: "mara", patch: { profile: { rolle: "Heldin" } } }],
+      [
+        ticked(
+          state,
+          {
+            kind: "update_element",
+            elementId: "mara",
+            patch: { profile: { rolle: "Heldin" } },
+          },
+          "rolle",
+        ),
+      ],
       t,
     );
 
@@ -322,11 +350,15 @@ describe("assistant proposals", () => {
     const result = applyAssistantProposals(
       state,
       [
-        {
-          kind: "update_element",
-          elementId: "mara",
-          patch: { profile: { notes: "Mara kennt das neue Archiv." } },
-        },
+        ticked(
+          state,
+          {
+            kind: "update_element",
+            elementId: "mara",
+            patch: { profile: { notes: "Mara kennt das neue Archiv." } },
+          },
+          "notes",
+        ),
       ],
       t,
     );
@@ -357,19 +389,23 @@ describe("assistant proposals", () => {
     const result = applyAssistantProposals(
       state,
       [
-        {
-          kind: "update_element",
-          elementId: "mara",
-          patch: {
-            profile: {
-              fields: [
-                { id: " role ", key: "Rolle", value: "Heldin" },
-                { id: "role", key: "Doppelt", value: "Ignorieren" },
-                { id: "   ", key: "Leer", value: "Ignorieren" },
-              ],
+        ticked(
+          state,
+          {
+            kind: "update_element",
+            elementId: "mara",
+            patch: {
+              profile: {
+                fields: [
+                  { id: " role ", key: "Rolle", value: "Heldin" },
+                  { id: "role", key: "Doppelt", value: "Ignorieren" },
+                  { id: "   ", key: "Leer", value: "Ignorieren" },
+                ],
+              },
             },
           },
-        },
+          "rolle",
+        ),
       ],
       t,
     );

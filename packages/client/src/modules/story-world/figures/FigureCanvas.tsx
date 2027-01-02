@@ -1,10 +1,22 @@
 import { ConnectionLineType, ConnectionMode, type Edge, type Node } from "@xyflow/react";
 import { Link2, Plus, UserRound } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Button, EmptyState } from "../../../design";
 import { useI18n } from "../../../i18n";
 import { useLatest } from "../../../shared/hooks/useLatest";
-import { graphRelationshipEdgeTypes, positionGraphRelationshipEdgeLabels } from "../../graph";
+import {
+  graphRelationshipEdgeTypes,
+  keepUnchangedEdges,
+  positionGraphRelationshipEdgeLabels,
+} from "../../graph";
 import { ModeBanner } from "../ModeBanner";
 import { StoryGraphCanvas } from "../StoryGraphCanvas";
 import {
@@ -23,7 +35,6 @@ export type FigureCanvasProps = {
   connecting: boolean;
   playing: boolean;
   onCancelConnecting: () => void;
-  onSelectNode: (id: string) => void;
   onSelectEdge: (id: string) => void;
   onOpenNodeMenu: (
     node: FigureFlowNode,
@@ -76,10 +87,12 @@ export function useFigureEdgeLabels(
   const [settled, setSettled] = useState<{
     edges: Edge[];
     onSelectEdge: unknown;
+    full: Edge[];
     positioned: Edge[];
   } | null>(null);
-  if (full && settled?.positioned !== full) {
-    setSettled({ edges, onSelectEdge, positioned: full });
+  if (full && settled?.full !== full) {
+    const positioned = settled ? keepUnchangedEdges(full, settled.positioned) : full;
+    setSettled({ edges, onSelectEdge, full, positioned });
   }
   // biome-ignore lint/correctness/useExhaustiveDependencies: `geometry` stands for the parts of `nodes` the placement reads.
   const partial = useMemo(() => {
@@ -91,12 +104,27 @@ export function useFigureEdgeLabels(
         : undefined;
     return positionGraphRelationshipEdgeLabels(nodes, edges, { onLabelClick: onSelectEdge, keep });
   }, [geometry, edges, onSelectEdge, dragging, settled]);
-  return full ?? partial ?? edges;
+  // Where `full` is new, this render is thrown away for the one with the settled pass.
+  return (full && settled?.positioned) ?? partial ?? edges;
+}
+
+/** The chosen relationship is marked after the labels are placed: it moves none of them. */
+function useSelectedEdge(edges: Edge[], selectedEdgeId: string | null): Edge[] {
+  return useMemo(
+    () =>
+      selectedEdgeId
+        ? edges.map((edge) => (edge.id === selectedEdgeId ? { ...edge, selected: true } : edge))
+        : edges,
+    [edges, selectedEdgeId],
+  );
 }
 
 // Module constants, not literals in render: React Flow keeps both in its store, and every edge
 // and every minimap node renders again when one of them is new (T-372).
-const DEFAULT_EDGE_OPTIONS = { type: "smoothstep" } as const;
+// React Flow's selection holds cards only: choosing a line would take the ring off the figure the
+// inspector shows. The chosen relationship is `selectedEdgeId`, and a click still says which. A
+// line is no stop for Tab: Enter opens nothing there, the labels and the figure's list do.
+const DEFAULT_EDGE_OPTIONS = { type: "smoothstep", selectable: false, focusable: false } as const;
 function figureMinimapColor(node: Node): string {
   return minimapColorForKind((node.data as FigureCardData).figure.type);
 }
@@ -106,7 +134,6 @@ export function FigureCanvas({
   connecting,
   playing,
   onCancelConnecting,
-  onSelectNode,
   onSelectEdge,
   onOpenNodeMenu,
   onClearSelection,
@@ -115,7 +142,10 @@ export function FigureCanvas({
 }: FigureCanvasProps) {
   const { t } = useI18n();
   const { nodes, edges, zoomTier, nodeZoom } = controller;
-  const positionedEdges = useFigureEdgeLabels(nodes, edges, onSelectEdge);
+  const positionedEdges = useSelectedEdge(
+    useFigureEdgeLabels(nodes, edges, onSelectEdge),
+    controller.selectedEdgeId,
+  );
   // Read only, by onEdgeClick below.
   const onSelectEdgeRef = useLatest(onSelectEdge);
   // Stable: React Flow hands it to every edge, and a new one rendered all of them again on
@@ -123,6 +153,24 @@ export function FigureCanvas({
   const onEdgeClick = useCallback((_: unknown, edge: Edge) => {
     if ((edge.data as { kind?: string } | undefined)?.kind !== "relationship") return;
     onSelectEdgeRef.current(edge.id);
+  }, []);
+  // Stable for the same reason: every card's frame gets both.
+  const controllerRef = useLatest(controller);
+  const onOpenNodeMenuRef = useLatest(onOpenNodeMenu);
+  const onNodeClick = useCallback(
+    (_: unknown, node: FigureFlowNode) => controllerRef.current.onNodeClick(node),
+    [],
+  );
+  const onNodeContextMenu = useCallback((event: ReactMouseEvent, node: FigureFlowNode) => {
+    event.preventDefault();
+    const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+    const box = trigger?.getBoundingClientRect();
+    onOpenNodeMenuRef.current(
+      node,
+      event.clientX || (box ? box.left + box.width / 2 : 12),
+      event.clientY || (box ? box.top + box.height / 2 : 12),
+      trigger,
+    );
   }, []);
   const nodesRef = useLatest(nodes);
   const pendingTouch = useRef<{
@@ -235,24 +283,22 @@ export function FigureCanvas({
         connectionMode: ConnectionMode.Loose,
         connectionLineType: ConnectionLineType.SmoothStep,
         defaultEdgeOptions: DEFAULT_EDGE_OPTIONS,
+        fitViewOptions: controller.fitViewOptions,
         onInit: controller.onInit,
         onMove: (_, viewport) => controller.onMove(viewport),
-        onNodeClick: (_, node: FigureFlowNode) => onSelectNode(node.id),
-        onEdgeClick,
-        onNodeContextMenu: (event, node) => {
-          event.preventDefault();
-          const trigger = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
-          const box = trigger?.getBoundingClientRect();
-          onOpenNodeMenu(
-            node,
-            event.clientX || (box ? box.left + box.width / 2 : 12),
-            event.clientY || (box ? box.top + box.height / 2 : 12),
-            trigger,
-          );
+        onNodeClick,
+        // After React Flow's own handler on the card, which has changed the selection by then.
+        onKeyDown: ({ key, target }) => {
+          if (key !== "Enter" && key !== " " && key !== "Escape") return;
+          if (!(target instanceof HTMLElement) || !target.matches(".react-flow__node")) return;
+          if (target.dataset.id) controller.onNodeKey(target.dataset.id, key);
         },
+        onEdgeClick,
+        onSelectionEnd: () => controller.onSelectionEnd(),
+        onNodeContextMenu,
         onPaneClick: onClearSelection,
         onNodesChange: controller.onNodesChange,
-        onNodeDragStop: (_, node) => controller.onNodeDragStop(node),
+        onNodeDragStop: (_, node, dragged) => controller.onNodeDragStop(node, dragged),
         onConnect: controller.onConnect,
         // Direct handle drags should work without first entering the assisted
         // connection mode. The mode still reveals every handle and its guidance.

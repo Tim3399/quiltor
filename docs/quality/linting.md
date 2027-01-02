@@ -101,7 +101,8 @@ Exceptions, each with its reason where it is made:
 | `release.yml`, `release-context` checkout                            | `artipacked`         | Keeps the token to fetch `origin/main`; the job uploads no artifact. Written as `persist-credentials: true`.                                                                                                |
 | `visual-baselines-bootstrap.yml`, `bootstrap` checkout               | `artipacked`         | Pushes the generated baselines with that token; its upload takes only test results and the Vite log.                                                                                                        |
 | `test.yml`, `llama-conformance` call                                 | `self-repository`    | The pinned actionlint does not know the `$/` form zizmor suggests, and `workflow_contract.py` holds the job to exactly this call.                                                                           |
-| `release.yml`, `tests` call of `test.yml`                            | `self-repository`    | The same reason; `workflow_contract.py` (C-4) holds the call to exactly this path. Both ignores stand at the call, so moving it keeps them.                                                                 |
+| `release.yml`, `tests` call of `test.yml`                            | `self-repository`    | The same reason; `workflow_contract.py` (C-4) holds the call to exactly this path. The ignore stands at the call, so moving it keeps it.                                                                    |
+| `test.yml`, `pdf-sandbox-profile` call                               | `self-repository`    | The same reason as for the `llama-conformance` call.                                                                                                                                                        |
 | `.github/zizmor.yml`, seven lines of the Release Build manifest step | `template-injection` | `tests/python/test_release.py` asserts those `${{ }}` expressions literally. The values are this workflow's own validated job outputs. The ignores are by line, so moving the step makes zizmor fail again. |
 
 Everywhere else the findings were fixed: `persist-credentials: false` on every other
@@ -326,9 +327,12 @@ a comment saying so.
 Checks every lockfile a release depends on against the OSV advisory database:
 `package-lock.json`, `Cargo.lock`, the hash-locked Python release locks listed in
 `distribution/dependency-locks.json` (read from there, so a new lock is scanned without a
-code change) and the optional MLX runtime's pins,
-`src/quiltor/resources/sidecars/inference/mlx/requirements.lock` (a fixed entry in
-`tools/dev/lint-tool.mjs`, because the lock contract does not list it). Any known vulnerability fails the gate, whatever its severity.
+code change), and three fixed entries in `tools/dev/lint-tool.mjs`, because
+`distribution/dependency-locks.json` does not list them: the optional MLX runtime's pins,
+`src/quiltor/resources/sidecars/inference/mlx/requirements.lock`, those of the backend
+job's schema check, `distribution/schema-check-tests.requirements.txt`, and those of the
+frontend job's brand tests, `distribution/brand-tools.requirements.txt`. Any known
+vulnerability fails the gate, whatever its severity.
 
 - **Version:** 2.7.0, pinned with download URL and SHA-256 in `distribution/toolchains.json`
   (`lintTools["osv-scanner"]`).
@@ -377,11 +381,18 @@ code change) and the optional MLX runtime's pins,
 Exceptions (`osv-scanner.toml` in the root, passed with `--config` so it covers every lock,
 including the Python locks under `distribution/`):
 
-- `GHSA-rr9w-vmjp-9cg9` (Pillow 13.0.0, both desktop locks), until 2027-01-15. No fix is
+- `GHSA-rr9w-vmjp-9cg9` (Pillow 13.0.0, both desktop locks and the brand tools), until 2027-01-15. No fix is
   released; it comes with Pillow 13.1.0. The flaw needs `ImageMath` divide or modulo on an
   untrusted image. Quiltor uses no `ImageMath`: the tray icon and the brand and icon tools
   open only the project's own images. Moving to 13.1.0 also means updating
-  `generator.excludeNewerPackages.pillow` and `EXPECTED_PACKAGE_EXCEPTIONS`.
+  `generator.excludeNewerPackages.pillow`, `EXPECTED_PACKAGE_EXCEPTIONS` and the brand tools'
+  pin (`distribution/brand-tools.requirements.txt` and `brandTools` in
+  `distribution/toolchains.json`).
+- `GHSA-7rgv-gqhr-fxg3` (xgrammar 0.1.27, `tools/evaluation/browser-inference` only), until
+  2027-03-31. The measurement must use the version `@mlc-ai/web-llm` bundles
+  (`versions.json`), so the fix in 0.1.32 comes with a newer web-llm. The flaw is a crash on a
+  grammar with thousands of nested levels; the script compiles only the project's own schemas.
+  It is in no release.
 
 ## cargo-deny
 
@@ -596,8 +607,8 @@ blank line between consecutive quotes in `docs/plans/author-pilot.md` became a q
 continuation, and a bare e-mail address became an autolink.
 
 **Links across files: `check:markdown-links`.** markdownlint checks `#anchor` links inside one
-file (MD051). `tools/quality/check_markdown_links.mjs` checks the rest over every Markdown
-file git knows: a relative link names a file or folder that exists, an anchor on another
+file (MD051). `tools/quality/check_markdown_links.mjs` checks the rest over every tracked
+Markdown file: a relative link names a file or folder that exists, an anchor on another
 Markdown file exists there (GitHub's heading anchors, plus `<a id>`), and an absolute link to
 this repository (`https://github.com/Tim3399/quiltor/blob/main/...`, which the READMEs use so
 they also work on PyPI) is read as the local file. Part of `npm run check`. Known breaks that

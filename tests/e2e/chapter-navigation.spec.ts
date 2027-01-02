@@ -31,11 +31,12 @@ test("On touch devices the chapter switches stand visibly in the text flow", asy
     testInfo.project.name !== "wide",
     "The test sets its own device and does not depend on the project width.",
   );
+  // world: a mocked manuscript with its own chapter names.
   const world = await createTestWorld(page, "Kapitelwechsel");
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();
 
-  const next = page.getByRole("button", { name: "Nächstes Kapitel: Kapitel 2 · Im Wald" });
+  const next = page.getByRole("button", { name: "Nächstes Kapitel: Im Wald" });
   await expect(next).toBeVisible();
   // Visible is not the same as reachable: the desktop affordance is painted at
   // zero opacity with its pointer events switched off until a gesture arms it.
@@ -49,7 +50,7 @@ test("On touch devices the chapter switches stand visibly in the text flow", asy
   await expect(page.getByLabel("Kapiteltitel")).toHaveValue("Im Wald");
   expect(await page.locator(".editor-scroll").evaluate((element) => element.scrollTop)).toBe(0);
 
-  const previous = page.getByRole("button", { name: "Vorheriges Kapitel: Kapitel 1 · Prolog" });
+  const previous = page.getByRole("button", { name: "Vorheriges Kapitel: Prolog" });
   await expect(previous).toBeVisible();
   await previous.focus();
   await expect(previous).toBeFocused();

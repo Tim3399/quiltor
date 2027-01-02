@@ -1,11 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { I18nProvider } from "../../i18n";
+import { I18nProvider, uiLocaleStorageKey } from "../../i18n";
 import {
   ApplicationGatewayError,
   NetworkFailure,
   type OutcomeTracking,
   quiltorClient,
+  RestoreKeys,
 } from "../../platform";
 import { BackupDialog } from "./BackupDialog";
 import type { BackupPreviewDocuments } from "./model";
@@ -60,6 +61,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  localStorage.removeItem(uiLocaleStorageKey);
   vi.restoreAllMocks();
 });
 
@@ -75,17 +77,22 @@ const outcomeStub: OutcomeTracking = {
 
 function renderDialog({
   flush = vi.fn().mockResolvedValue(undefined),
-  onClose = vi.fn(),
+  onBusyChange = vi.fn(),
 }: {
   flush?: () => Promise<void>;
-  onClose?: () => void;
+  onBusyChange?: (busy: boolean) => void;
 } = {}) {
   return {
     flush,
-    onClose,
+    onBusyChange,
     ...render(
       <I18nProvider>
-        <BackupDialog onDocumentsReplaced={vi.fn()} flush={flush} onClose={onClose} />
+        <BackupDialog
+          onDocumentsReplaced={vi.fn()}
+          flush={flush}
+          onBusyChange={onBusyChange}
+          restoreKeys={new RestoreKeys()}
+        />
       </I18nProvider>,
     ),
   };
@@ -119,8 +126,8 @@ describe("BackupDialog", () => {
         <BackupDialog
           onDocumentsReplaced={vi.fn()}
           flush={flush}
-          onClose={vi.fn()}
           outcome={{ ...outcomeStub, loads }}
+          restoreKeys={new RestoreKeys()}
         />
       </I18nProvider>
     );
@@ -164,6 +171,45 @@ describe("BackupDialog", () => {
       ),
     );
     expect(screen.queryByRole("button", { name: /Ordner.*öffnen/i })).not.toBeInTheDocument();
+  });
+
+  it("says in the app's language that the path could not be copied (T-685)", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({ ok: true, backups: [] });
+    vi.mocked(quiltorClient.platform.clipboard.writeText).mockRejectedValue(
+      new Error("Clipboard access is unavailable in this host."),
+    );
+    renderDialog();
+
+    fireEvent.click(await screen.findByText("Speicherort der Sicherungen"));
+    fireEvent.click(await screen.findByRole("button", { name: "Pfad kopieren" }));
+
+    expect(
+      await screen.findByText(
+        "Kopieren war nicht möglich. Markiere den Text und kopiere ihn von Hand.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/Clipboard access/)).not.toBeInTheDocument();
+  });
+
+  it("shows no paths and offers none to copy where a hosted server names none (T-693)", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({ ok: true, backups: [] });
+    vi.spyOn(quiltorClient.application.backup, "location").mockResolvedValue({
+      ok: true,
+      storage: {
+        databasePath: "",
+        backupDirectory: "",
+        lastSuccessfulBackup: null,
+        scope: "application-host",
+        canOpenFolder: false,
+      },
+    });
+    renderDialog();
+
+    fireEvent.click(await screen.findByText("Speicherort der Sicherungen"));
+    expect(screen.getByText("Letzte erfolgreiche Sicherung")).toBeVisible();
+    expect(screen.queryByText("Datenbankdatei")).not.toBeInTheDocument();
+    expect(screen.queryByText("Sicherungsordner")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pfad kopieren" })).not.toBeInTheDocument();
   });
 
   it("keeps the storage location closed until asked for", async () => {
@@ -232,13 +278,38 @@ describe("BackupDialog", () => {
     expect(screen.getByText("Der echte Text aus der Sicherung.")).toBeVisible();
     expect(screen.getByText("1 zurückgestellt")).toBeVisible();
     expect(screen.getByText("1 im Papierkorb")).toBeVisible();
-    expect(screen.getByText("1 Figuren und Orte")).toBeVisible();
-    expect(screen.getByText("1 Storyboards")).toBeVisible();
+    expect(screen.getByText("1 Figur oder Ort")).toBeVisible();
+    expect(screen.getByText("1 Storyboard")).toBeVisible();
     expect(order).toEqual(["flush", "list", "flush", "preview"]);
 
     fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
     expect(screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" })).toBeVisible();
     expect(restore).not.toHaveBeenCalled();
+  });
+
+  it.each(["de", "en"])("writes its three dates the way the %s interface does", async (locale) => {
+    localStorage.setItem(uiLocaleStorageKey, locale);
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+      ok: true,
+      backups: [backups[0]],
+    });
+    vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+      ok: true,
+      documents: previewDocuments("Gesicherter Prolog"),
+    });
+    renderDialog();
+
+    // English puts a narrow no-break space before AM/PM; the matchers read it as a plain one.
+    const plainSpaces = (text: string) => text.replace(/\s+/g, " ");
+    const shown = (moment: string) => plainSpaces(new Date(moment).toLocaleString(locale));
+    const created = shown(backups[0].created);
+    const backup = await screen.findByRole("button", { name: /2 KB/ });
+    expect(backup).toHaveTextContent(created);
+    fireEvent.click(backup);
+    expect(
+      await screen.findByRole("heading", { name: (name) => plainSpaces(name) === created }),
+    ).toBeVisible();
+    expect(screen.getByText(shown("2026-08-24T09:00:00Z"))).toBeInTheDocument();
   });
 
   it("keeps restore unavailable after preview or flush failure", async () => {
@@ -320,7 +391,7 @@ describe("BackupDialog", () => {
       warnings: ["backup.mirror_failed"],
     });
     const flush = vi.fn().mockResolvedValue(undefined);
-    const { onClose } = renderDialog({ flush });
+    const { onBusyChange } = renderDialog({ flush });
     fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
     await screen.findByText("Warnung");
     fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
@@ -344,8 +415,7 @@ describe("BackupDialog", () => {
     expect(screen.getByRole("button", { name: "Quiltor neu laden" })).toBeVisible();
     expect(flush).toHaveBeenCalledTimes(3);
     expect(restore).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
   });
 
   it.each(RESTORE_CONFLICTS)(
@@ -401,8 +471,8 @@ describe("BackupDialog", () => {
         <BackupDialog
           onDocumentsReplaced={onDocumentsReplaced}
           flush={vi.fn().mockResolvedValue(undefined)}
-          onClose={vi.fn()}
           outcome={{ ...outcomeStub, failed, notice: unclear && <p>Ausgang unklar</p> }}
+          restoreKeys={new RestoreKeys()}
         />
       </I18nProvider>,
     );
@@ -462,11 +532,84 @@ describe("BackupDialog", () => {
     expect(third).not.toBe(first);
   });
 
-  it("keeps the close action accessible and reports list failures", async () => {
-    vi.spyOn(quiltorClient.application.backup, "list").mockRejectedValue(new Error("offline"));
-    const { onClose } = renderDialog();
-    fireEvent.click(screen.getByRole("button", { name: "Dialog schließen" }));
-    expect(onClose).toHaveBeenCalledOnce();
+  it("sends a restore through the keys of the dialog that hosts it, not through its own (F-446-7)", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+      ok: true,
+      backups: [backups[0]],
+    });
+    vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+      ok: true,
+      documents: previewDocuments("Gastgeber"),
+    });
+    vi.spyOn(quiltorClient.application.backup, "restore").mockRejectedValue(new Error("bekannt"));
+    const hostKeys = new RestoreKeys();
+    const attempt = vi.spyOn(hostKeys, "attempt");
+    render(
+      <I18nProvider>
+        <BackupDialog
+          onDocumentsReplaced={vi.fn()}
+          flush={vi.fn().mockResolvedValue(undefined)}
+          restoreKeys={hostKeys}
+        />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
+    await screen.findByText("Gastgeber");
+    fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
+    vi.useFakeTimers();
+    try {
+      fireEvent.pointerDown(within(dialog).getByRole("button", { name: /gedrückt halten/i }), {
+        pointerId: 1,
+      });
+      await vi.advanceTimersByTimeAsync(3000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() =>
+      expect(attempt).toHaveBeenCalledWith("backup:snapshot-1", expect.any(Function)),
+    );
+  });
+
+  it("holds the host while a restore runs and lets it go when the restore fails", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockResolvedValue({
+      ok: true,
+      backups: [backups[0]],
+    });
+    vi.spyOn(quiltorClient.application.backup, "preview").mockResolvedValue({
+      ok: true,
+      documents: previewDocuments("Laufend"),
+    });
+    const pending = deferred<{ ok: true }>();
+    const restore = vi
+      .spyOn(quiltorClient.application.backup, "restore")
+      .mockReturnValue(pending.promise);
+    const { onBusyChange } = renderDialog();
+    fireEvent.click(await screen.findByRole("button", { name: /2 KB/ }));
+    await screen.findByText("Laufend");
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+    fireEvent.click(screen.getByRole("button", { name: "Sicherung wiederherstellen" }));
+    const dialog = screen.getByRole("alertdialog", { name: "Sicherung wiederherstellen" });
+    vi.useFakeTimers();
+    try {
+      const confirm = within(dialog).getByRole("button", { name: /gedrückt halten/i });
+      fireEvent.pointerDown(confirm, { pointerId: 1 });
+      await vi.advanceTimersByTimeAsync(3000);
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(restore).toHaveBeenCalledOnce());
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
+
+    pending.reject(new Error("offline"));
     expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+    await waitFor(() => expect(onBusyChange).toHaveBeenLastCalledWith(false));
+  });
+
+  it("reports list failures", async () => {
+    vi.spyOn(quiltorClient.application.backup, "list").mockRejectedValue(new Error("offline"));
+    const { onBusyChange } = renderDialog();
+    expect(await screen.findByRole("alert")).toHaveTextContent("offline");
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
   });
 });

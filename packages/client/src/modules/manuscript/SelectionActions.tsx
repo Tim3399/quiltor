@@ -1,8 +1,8 @@
 import { type MutableRefObject, useRef } from "react";
 import { Button, SelectionMenu } from "../../design";
 import { useI18n } from "../../i18n";
+import { shortcut } from "../../shared";
 import type { ManuscriptEditorHandle } from "./ManuscriptEditor";
-import { useManuscriptShortcut } from "./shortcuts";
 import type { WorkspaceSelection, WritingTool } from "./workspaceTypes";
 import "./SelectionActions.css";
 
@@ -28,7 +28,6 @@ export function SelectionActions({
   onOpenWritingTool,
 }: SelectionActionsProps) {
   const { t } = useI18n();
-  const keys = useManuscriptShortcut();
   const anchorRef = useRef<HTMLButtonElement>(null);
 
   return (
@@ -62,7 +61,7 @@ export function SelectionActions({
           {
             id: "cut",
             label: t("cut"),
-            shortcut: keys("X"),
+            shortcut: shortcut("X", t),
             run: () => {
               if (liveSelection) {
                 const { from, to, text } = liveSelection;
@@ -75,7 +74,7 @@ export function SelectionActions({
           {
             id: "copy",
             label: t("copy"),
-            shortcut: keys("C"),
+            shortcut: shortcut("C", t),
             run: () => {
               if (liveSelection) void onCopy(liveSelection.text);
             },
@@ -83,7 +82,7 @@ export function SelectionActions({
           {
             id: "bold",
             label: t("formatBold"),
-            shortcut: keys("B"),
+            shortcut: shortcut("B", t),
             separatorBefore: true,
             run: () => {
               if (liveSelection) editorRef.current?.toggleMark("bold", liveSelection);
@@ -92,7 +91,7 @@ export function SelectionActions({
           {
             id: "italic",
             label: t("formatItalic"),
-            shortcut: keys("I"),
+            shortcut: shortcut("I", t),
             run: () => {
               if (liveSelection) editorRef.current?.toggleMark("italic", liveSelection);
             },

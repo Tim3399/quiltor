@@ -91,9 +91,13 @@ describe("the server engine's usage on a hosted server (T-584)", () => {
       engine: "webllm",
       slot: null,
       browserUnsupported: false,
+      probing: false,
+      tooLittleMemory: false,
+      gpuTooLimited: false,
       blocked: false,
+      unsendable: false,
       choose: vi.fn(),
-      current: () => ({ engine: "webllm", slot: null }),
+      current: () => ({ engine: "webllm", slot: null, unsendable: false }),
     });
     expect(container.querySelector(".assistant-usage")).toBeNull();
     expect(container.querySelector(".assistant-usage-notice")).toBeNull();

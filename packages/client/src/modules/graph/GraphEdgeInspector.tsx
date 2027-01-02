@@ -1,7 +1,7 @@
-import { ArrowLeftRight } from "lucide-react";
-import type { ReactNode } from "react";
-import { Button, Checkbox, ScrollArea, TextField } from "../../design";
-import type { GraphEdgeColor } from "./edgeColor";
+import { ArrowLeftRight, Link2 } from "lucide-react";
+import type { ReactNode, Ref } from "react";
+import { Button, Checkbox, ScrollArea, TextField, Tooltip } from "../../design";
+import type { GraphEdgeColor } from "../../shared";
 import type { GraphEdgeLineStyle } from "./edgeLineStyle";
 import { GraphEdgeColorSelect } from "./GraphEdgeColorSelect";
 import { GraphEdgeLineStyleSelect } from "./GraphEdgeLineStyleSelect";
@@ -38,6 +38,17 @@ export type GraphEdgeInspectorProps = {
   onLineStyleChange: (lineStyle: GraphEdgeLineStyle) => void;
   onColorChange: (color: GraphEdgeColor) => void;
   onReverse?: () => void;
+  /**
+   * Set where the editor stands in a list beside the board: the line of the two ends is then a
+   * button that leads to the edge. It hands over itself, so that the focus can come back.
+   */
+  onOpen?: (entry: HTMLButtonElement) => void;
+  /** What the button does: its hint, and the second half of its name. */
+  openLabel?: string;
+  /** Set where the editor is the edge's own panel: the panel can then take the focus. */
+  panelRef?: Ref<HTMLElement>;
+  /** Set where a detail panel around the editor already names the edge: no frame, no heading. */
+  embedded?: boolean;
 };
 
 /**
@@ -65,19 +76,46 @@ export function GraphEdgeInspector({
   onLineStyleChange,
   onColorChange,
   onReverse,
+  onOpen,
+  openLabel,
+  panelRef,
+  embedded = false,
 }: GraphEdgeInspectorProps) {
+  const endpoints = `${sourceLabel} ${directed ? "→" : "↔"} ${targetLabel}`;
   return (
     <ScrollArea
       as="section"
-      className="graph-edge-inspector nodrag nopan nowheel"
+      ref={panelRef}
+      tabIndex={panelRef ? -1 : undefined}
+      className={`graph-edge-inspector nodrag nopan nowheel${embedded ? " graph-edge-inspector--embedded" : ""}`}
       aria-label={labels.title}
     >
-      <header className="graph-edge-inspector__heading">
-        <strong>{labels.title}</strong>
-        <span className="graph-edge-inspector__endpoints">
-          {sourceLabel} {directed ? "→" : "↔"} {targetLabel}
-        </span>
-      </header>
+      {!embedded && (
+        <header className="graph-edge-inspector__heading">
+          <strong>{labels.title}</strong>
+          {onOpen ? (
+            <Tooltip content={openLabel}>
+              {(trigger) => (
+                <Button
+                  {...trigger}
+                  // The name says it already; as a description it would be read twice.
+                  aria-describedby={undefined}
+                  aria-label={openLabel ? `${endpoints}, ${openLabel}` : undefined}
+                  className="graph-edge-inspector__open"
+                  size="compact"
+                  icon={<Link2 />}
+                  disabled={disabled}
+                  onClick={(event) => onOpen(event.currentTarget)}
+                >
+                  {endpoints}
+                </Button>
+              )}
+            </Tooltip>
+          ) : (
+            <span className="graph-edge-inspector__endpoints">{endpoints}</span>
+          )}
+        </header>
+      )}
       <TextField
         fieldClassName="graph-edge-inspector__label-field"
         className="graph-edge-inspector__label-control"

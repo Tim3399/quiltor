@@ -42,7 +42,10 @@ from quiltor.application.story_world.read_tools import (  # noqa: E402
     ReadToolSpec,
     read_tool_catalog,
 )
-from quiltor.modules.assistant.completion import complete_request  # noqa: E402
+from quiltor.modules.assistant.completion import (  # noqa: E402
+    CompletionRequest,
+    complete_request,
+)
 
 # Chapters tc01-tc08 of the synthetic world, forced into the context the way the editor does
 # when the author asks about selected chapters. The long filler chapter stays out.
@@ -99,7 +102,7 @@ class _Runtime:
     def _invoke_with_growth(self, payload: dict[str, Any], prompt_tokens: int) -> dict[str, Any]:
         raise Captured(payload)
 
-    def _plan(self, question: str, context: list[Any]) -> dict[str, Any]:
+    def _plan(self, question: str, context: list[Any], *_: Any) -> dict[str, Any]:
         return {"goal": question, "steps": [], "searchQueries": [], "requiredKinds": []}
 
     def _forced_proposal(self, *_: Any) -> None:
@@ -116,12 +119,9 @@ def capture(history: list[dict[str, Any]] | None) -> dict[str, Any]:
             # A recording stub, not a full runtime: only what the pipeline touches before the
             # first model call exists.
             cast(Any, _Runtime()),
-            QUESTION,
+            CompletionRequest(QUESTION, history=history, chapter_ids=CHAPTER_IDS, world_revision=1),
             MANUSCRIPT,
             figures,
-            history=history,
-            chapter_ids=CHAPTER_IDS,
-            world_revision=1,
         )
     except Captured as captured:
         return captured.payload

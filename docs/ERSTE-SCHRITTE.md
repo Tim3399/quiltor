@@ -61,6 +61,15 @@ Der Assistent schreibt oder überarbeitet keine Romanprosa. Standardanalysen
 berücksichtigen Kapitel im Buch. Zurückgestellte Kapitel sind ausdrücklich auswählbar;
 gelöschte Kapitel sind ausgeschlossen.
 
+## Den Schreibgarten wachsen lassen
+
+An jedem Tag, an dem du mindestens 100 Wörter schreibst, wächst in deinem Schreibgarten etwas.
+Ab dem ersten solchen Tag steht er klein unter der Kapitelliste, wenn dort genug Platz ist. Groß
+öffnest du ihn mit einem Klick darauf und immer über **Weitere Aktionen → Schreibgarten** oder
+**Suchen & Befehle**. Nach zwei Tagen ohne Schreiben ruht der Garten, und das nächste Wort weckt ihn wieder.
+Was gewachsen ist, bleibt. Wie viele Wörter ein Tag braucht, stellst du mit
+**Tagesminimum ändern** ein.
+
 ## Entwürfe behalten und Gelöschtes zurückholen
 
 **Aus dem Buch nehmen** stellt ein Kapitel zurück. Text, Notizen und Verweise
@@ -108,6 +117,7 @@ wird derzeit nicht angeboten.
 | `Cmd/Ctrl + S`                     | Sofort speichern                  |
 | `Cmd/Ctrl + Shift + S`             | Versionen & Sicherungen           |
 | `Cmd/Ctrl + F` oder `Cmd/Ctrl + K` | Suchen & Befehle                  |
+| `Cmd + Shift + H` oder `Ctrl + H`  | Suchen und ersetzen im Manuskript |
 | `Cmd/Ctrl + Z`                     | Rückgängig                        |
 | `Cmd/Ctrl + Shift + Z`             | Wiederholen                       |
 | `Esc`                              | Fokus-/temporären Modus verlassen |

@@ -223,7 +223,9 @@ Der Speicher gehört zu Port 8843. Ist er belegt (zweites Quiltor, anderes Progr
 
 Bleibt das Fenster leer, kann der Ordner beschädigt sein: `QUILTOR_WINDOW_STORAGE=temporary` startet mit einem Wegwerf-Ordner (Windows und Linux). Solche Ordner werden beim Schließen gelöscht; was ein abgeschossenes Fenster zurücklässt, löscht ein späterer Start, der selbst einen braucht. Wo sich Dateien nicht sperren lassen (manche Netzwerkfreigaben), bleibt der Ordner `quiltor-window-…` eines abgeschossenen Fensters im Temp-Ordner des Systems liegen.
 
-Das Buch-PDF der Desktop-App druckt die Web-Ansicht des Fensters selbst: unter Windows WebView2 (in CI geprüft), unter macOS WKWebView. Unter Linux ist der PDF-Export der Desktop-App nie gelaufen und eine bekannte Grenze; `QUILTOR_PDF_RENDERER=system_browser` nimmt stattdessen ein installiertes Chrome.
+Unter Windows braucht das Fenster die WebView2-Laufzeit von Microsoft; Windows 11 bringt sie mit. Fehlt sie, sagt Quiltor das beim Start und bietet die Seite zum Herunterladen an.
+
+Das Buch-PDF der Desktop-App druckt die Web-Ansicht des Fensters selbst: unter Windows WebView2 (in CI geprüft), unter macOS WKWebView. Unter Linux druckt WebKitGTK; geprüft ist das bisher nur in einem Container mit virtuellem Bildschirm. `QUILTOR_PDF_RENDERER=system_browser` nimmt stattdessen ein installiertes Chrome.
 
 PDF-Export nutzt einen vorhandenen Systembrowser bzw. die jeweilige Plattformimplementierung, statt unnötig einen vollständigen Browser mit jedem Desktop-Build auszuliefern.
 
@@ -254,18 +256,20 @@ Realm, Rollen und Sitzung:
 
 Umgebungsvariablen:
 
-| Variable                          | Zweck                                                       |
-| --------------------------------- | ----------------------------------------------------------- |
-| `QUILTOR_OIDC_ISSUER`             | Realm-Issuer, z. B. `https://kc.example.com/realms/quiltor` |
-| `QUILTOR_OIDC_CLIENT_ID`          | Client-ID                                                   |
-| `QUILTOR_OIDC_CLIENT_SECRET`      | Client-Secret                                               |
-| `QUILTOR_PUBLIC_URL`              | Öffentliche Quiltor-URL                                     |
-| `QUILTOR_COOKIE_SECURE`           | `auto` / `0` / `1`                                          |
-| `QUILTOR_HOST`                    | Bind-Adresse                                                |
-| `QUILTOR_MASTER_TOKEN`            | Nur ohne OIDC relevant                                      |
-| `QUILTOR_DATA_DIR`                | Datenverzeichnis im Container                               |
-| `QUILTOR_PREMIUM_ROLE`            | Rolle für den KI-Assistenten; Standard `premium`            |
-| `QUILTOR_ASSISTANT_MAX_OPEN_JOBS` | Offene Assistenten-Aufträge je Konto (1–100); Standard `3`  |
+| Variable                                | Zweck                                                                                                                          |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `QUILTOR_OIDC_ISSUER`                   | Realm-Issuer, z. B. `https://kc.example.com/realms/quiltor`                                                                    |
+| `QUILTOR_OIDC_CLIENT_ID`                | Client-ID                                                                                                                      |
+| `QUILTOR_OIDC_CLIENT_SECRET`            | Client-Secret                                                                                                                  |
+| `QUILTOR_OIDC_TRUSTED_ENDPOINT_ORIGINS` | Weitere Origins, durch Kommas getrennt, auf die das Discovery-Dokument des Realms zeigen darf; ohne Angabe nur die des Issuers |
+| `QUILTOR_PUBLIC_URL`                    | Öffentliche Quiltor-URL                                                                                                        |
+| `QUILTOR_COOKIE_SECURE`                 | `auto` / `0` / `1`                                                                                                             |
+| `QUILTOR_HOST`                          | Bind-Adresse                                                                                                                   |
+| `QUILTOR_MASTER_TOKEN`                  | Nur ohne OIDC relevant                                                                                                         |
+| `QUILTOR_DATA_DIR`                      | Datenverzeichnis im Container                                                                                                  |
+| `QUILTOR_PREMIUM_ROLE`                  | Rolle für den KI-Assistenten; Standard `premium`                                                                               |
+| `QUILTOR_ASSISTANT_MAX_OPEN_JOBS`       | Offene Assistenten-Aufträge je Konto (1–100); Standard `3`                                                                     |
+| `QUILTOR_AI_TIMEOUT`                    | Sekunden, die eine Anfrage an die KI dauern darf, mindestens 30; Standard `600`                                                |
 
 ### Verbrauchsgrenzen der Server-Engine (ab 3.27)
 
@@ -336,21 +340,39 @@ Rest wiederherstellen (bei gestopptem Container).
 
 ### Reverse Proxy und Grenzen je Konto (ab 3.26)
 
-| Variable                              | Zweck                                                                                    |
-| ------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `QUILTOR_TRUSTED_PROXIES`             | IP-Adressen der Reverse Proxies vor Quiltor, durch Kommas getrennt; Standard: keiner     |
-| `QUILTOR_MAX_WORLDS_PER_ACCOUNT`      | Welten je Konto, der Papierkorb zählt mit; Standard `50`                                 |
-| `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT` | Speicher aller Welten eines Kontos in Byte; Standard 2 GiB                               |
-| `QUILTOR_GRAMMAR_MAX_CONCURRENT`      | Gleichzeitige Grammatikprüfungen je Konto; Standard `2`                                  |
-| `QUILTOR_GRAMMAR_MAX_PER_MINUTE`      | Grammatikprüfungen je Konto und Minute; Standard `30`                                    |
-| `QUILTOR_MAX_HANDLER_THREADS`         | Anfrage-Threads des Web-Servers; Standard `128`                                          |
-| `QUILTOR_ASSISTANT_CLIENT_JOBS`       | Gleichzeitige Assistenten-Aufträge mit Browser-KI; Standard `8`, höchstens `16` sinnvoll |
+| Variable                                 | Zweck                                                                                                                                             |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `QUILTOR_TRUSTED_PROXIES`                | IP-Adressen der Reverse Proxies vor Quiltor, durch Kommas getrennt; Standard: keiner                                                              |
+| `QUILTOR_MAX_WORLDS_PER_ACCOUNT`         | Welten je Konto, der Papierkorb zählt mit; Standard `50`                                                                                          |
+| `QUILTOR_MAX_PREVIEWS_PER_ACCOUNT`       | Gleichzeitig offene, unveränderte Beispielwelten je Konto; Standard `5` (ab 3.27)                                                                 |
+| `QUILTOR_MAX_PDF_RENDERS`                | Gleichzeitig erzeugte Buch-PDFs, je Konto höchstens eines; Standard `1` (ab 3.27)                                                                 |
+| `QUILTOR_MIN_FREE_BYTES`                 | Freier Platz, unter dem nichts Neues angenommen wird, auch keine Karte und kein festgehaltener Stand (Speichern geht); Standard 512 MiB (ab 3.27) |
+| `QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT`    | Speicher aller Welten eines Kontos in Byte; Standard 2 GiB                                                                                        |
+| `QUILTOR_MAX_PERIODIC_BYTES_PER_ACCOUNT` | Kontingent der automatischen Versionen eines Kontos, neben der Grenze darüber, in Byte; Standard ein Viertel davon; `0` schaltet sie ab           |
+| `QUILTOR_GRAMMAR_MAX_CONCURRENT`         | Gleichzeitige Grammatikprüfungen je Konto; Standard `2`. Eine Stilprüfung zählt als eine Prüfung und schickt zwei Anfragen zugleich               |
+| `QUILTOR_GRAMMAR_MAX_PER_MINUTE`         | Grammatikprüfungen je Konto und Minute; Standard `30`                                                                                             |
+| `QUILTOR_MAX_HANDLER_THREADS`            | Anfrage-Threads des Web-Servers; Standard `128`                                                                                                   |
+| `QUILTOR_ASSISTANT_CLIENT_JOBS`          | Gleichzeitige Assistenten-Aufträge mit Browser-KI; Standard `8`, höchstens `16` sinnvoll                                                          |
 
 - **`QUILTOR_TRUSTED_PROXIES` gehört zu jedem Betrieb hinter einem Proxy.** Nur diesen
   Adressen glaubt Quiltor das `X-Forwarded-For`. Ohne sie zählt jede Anfrage als Anfrage des
   Proxys, und die Grenze für Anmeldeversuche je Client-Adresse greift nicht. Netze und Namen
   sind nicht erlaubt. Das mitgelieferte Caddy hat im Docker-Netz eine wechselnde Adresse; gib
   dem Container eine feste oder trag die Adresse deines Proxys ein.
+- **Was der Server selbst begrenzt:** Ab 64 Anfrage-Threads belegt ein Konto höchstens ein
+  Viertel, aber mindestens 24, für API und Dateien zusammen, und alle Anfragen ohne Konto
+  zusammen höchstens drei Viertel abzüglich dieses Anteils (von 128: 32 und 64). Unter 64 Threads
+  wird nichts aufgeteilt. Anmeldung, Sitzungsabfrage und Zustandsprüfung haben neben dem Anteil
+  für Anfragen ohne Konto 8 eigene Plätze. Höchstens 2 je Client-Adresse gelten nur, wenn
+  `QUILTOR_TRUSTED_PROXIES` gesetzt ist; ohne die Angabe kann ein einzelner Client alle 8 belegen.
+  Von großen Anfragen (über 256 KiB) dürfen die angekommenen Bytes je Konto 80 MiB und zusammen
+  128 MiB belegen, von JSON-Anfragen eines Kontos zugleich höchstens 16 MiB. Was darüber liegt,
+  bekommt `503` mit `Retry-After`, und die Verbindung wird geschlossen. Fertige Vergleiche von
+  Versionen, die noch niemand abgeholt hat, dürfen je Konto 40 MiB und zusammen 80 MiB belegen;
+  ein weiterer bekommt `503`.
+- **Was der Proxy davor übernehmen muss:** Ein einzelner Client ohne Konto kann den Anteil für
+  Anfragen ohne Konto allein belegen und so anderen nicht angemeldeten Lesern die Seite
+  nehmen. Grenzen je Client-Adresse für Verbindungen und Anfragen gehören in den Proxy.
 - **`QUILTOR_ASSISTANT_CLIENT_JOBS` über 16:** Der Server hat 16 Plätze für das Relay der
   Browser-KI. Mehr gleichzeitige Aufträge bekommen am Relay `503`, fragen erneut und drehen
   sich im Kreis.
@@ -363,18 +385,26 @@ Wiederherstellen mit `403 world.quota` ab. Ungespeicherter Text bleibt als Entwu
 Gerät. Lesen und Löschen bleiben erlaubt. Platz schafft nur eines: Welt löschen und Papierkorb
 leeren (im Papierkorb „Endgültig löschen“). Eine gelöschte Welt zählt im Papierkorb weiter mit; erst das Leeren entfernt sie
 endgültig, und mit ihr ihre Sicherungen, Spiegel-Ordner und alle gespeicherten Versionen.
-Einzelne alte Versionen lassen sich nicht entfernen.
+Einzelne alte Versionen lassen sich nicht von Hand entfernen. Was nur automatische Versionen
+halten, zählt nicht zur Grenze: Sie haben daneben ein eigenes Kontingent, ein Konto kann auf dem
+Datenträger also die Grenze plus dieses Kontingent belegen.
+
+Ebenfalls nur gehostet: Ist auf dem Datenträger weniger frei als `QUILTOR_MIN_FREE_BYTES`,
+antwortet Quiltor auf eine neue Welt, einen neuen Assistenten-Auftrag, ein Kartenbild und
+„Version festhalten“ mit `503 server.storage_low`. Speichern geht weiter. Vorschauen der
+Beispielwelt zählen beim Speicher eines Kontos mit; bei den Welten zählen sie, sobald sie zur
+eigenen Welt werden.
 
 ### Content Security Policy (ab 3.26)
 
 Jede Seite trägt eine Content Security Policy und `X-Frame-Options: DENY`. Den Modus wählt
 `QUILTOR_CSP`:
 
-| Betriebsart                                 | Standard      | Ausweg                                                 |
-| ------------------------------------------- | ------------- | ------------------------------------------------------ |
-| Gehostet (mit Keycloak)                     | `enforce`     | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
-| Web ohne Keycloak (lokal, selbst betrieben) | `enforce`     | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
-| Desktop-App                                 | `report-only` | –                                                      |
+| Betriebsart                                 | Standard  | Ausweg                                                 |
+| ------------------------------------------- | --------- | ------------------------------------------------------ |
+| Gehostet (mit Keycloak)                     | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
+| Web ohne Keycloak (lokal, selbst betrieben) | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
+| Desktop-App (ab 3.27)                       | `enforce` | `QUILTOR_CSP=report-only`, `QUILTOR_CSP_CONNECT_EXTRA` |
 
 - `enforce` blockiert, was die Policy nicht erlaubt. `report-only` meldet es nur in der
   Browser-Konsole. Das ist ein Ausweg, solange du ein Problem meldest, keine Einstellung auf
@@ -384,6 +414,11 @@ Jede Seite trägt eine Content Security Policy und `X-Frame-Options: DENY`. Den 
 - **Hugging Face wechselt seine Download-Hosts gelegentlich.** Lädt der Assistent im Browser
   sein Modell nicht mehr und die Konsole zeigt einen CSP-Fehler, trag die blockierte Adresse
   aus der Konsole in `QUILTOR_CSP_CONNECT_EXTRA` ein.
+- **Das Fenster der Desktop-App hat keine Konsole** und kann eine blockierte Adresse nicht zeigen.
+  Blockiert die Policy dort etwas, starte die App mit `QUILTOR_CSP=report-only`, bis eine neue
+  Fassung das Problem behebt. Unter macOS geht das für einen Start im Terminal mit
+  `open -a Quiltor --env QUILTOR_CSP=report-only`. Unter Windows legst du die Variable in den
+  Umgebungsvariablen deines Kontos an, startest Quiltor neu und löschst sie nach dem Update wieder.
 - Unabhängig vom Modus lässt sich Quiltor nicht in eine fremde Seite einbetten.
 
 Start:
@@ -392,6 +427,21 @@ Start:
 cp .env.example .env
 docker compose up -d
 ```
+
+Fehlt in der `.env` ein Wert für `QUILTOR_OIDC_ISSUER`, `QUILTOR_OIDC_CLIENT_ID`,
+`QUILTOR_OIDC_CLIENT_SECRET` oder `QUILTOR_PUBLIC_URL`, startet Quiltor nicht. `docker compose up -d`
+selbst meldet dann keinen Fehler; welche Werte fehlen, steht in `docker compose logs quiltor`.
+
+Beim Wechsel auf Quiltor 3.27 musst du das Image neu bauen: `docker compose up -d --build`. Ein
+älteres Image prüft diese Werte nicht; ohne sie startet es, beantwortet aber jede Seite mit Status 403.
+
+Nur den Backup-Server starten, ohne Quiltor und nur mit den `QUILTOR_BACKUP_*`-Werten in der `.env`:
+
+```bash
+docker compose --profile with-backup up -d backup
+```
+
+Was ihm fehlt, steht in `docker compose logs backup`.
 
 Der Compose-Dienst bindet standardmäßig lokal; ein bestehender Reverse Proxy kann auf Quiltor zeigen. Beispiele für Caddy und nginx liegen unter [`distribution/web/self-hosted/proxy/`](../../distribution/web/self-hosted/proxy/).
 
@@ -477,7 +527,8 @@ Einen stillen Rückfall auf „ohne Sandbox“ gibt es nicht. Jeder fehlgeschlag
 schreibt das Ereignis `pdf.render_failed` mit einer Kategorie (`sandbox_unavailable`,
 `browser_launch_failed`, `timeout`, `page_error`, `unknown`) und dem Exit-Code ins Log,
 nie den Text des Renderers, denn der kann die Render-URL samt Token enthalten.
-`quiltor config` listet `QUILTOR_PDF_SANDBOX`.
+`quiltor config` listet `QUILTOR_PDF_SANDBOX`; `quiltor run` richtet sich beim PDF-Export mit einem
+installierten Chrome oder Edge ebenfalls danach.
 
 Sitzungen liegen im Prozessspeicher. Ein Container-Neustart meldet Web-Nutzer daher ab.
 
@@ -511,6 +562,13 @@ zwei Prozessen aber nicht überall geschützt.
   Datenordner war, im Hintergrund weg, sobald sie älter als 24 Stunden sind. Im Log steht dann
   `storage.staging_swept` mit der Anzahl. Neben einem anderen Quiltor, auf einem Laufwerk ohne
   Dateisperren oder in verlinkten Unterordnern des Datenordners räumt es nichts weg.
+- **Ein Kartenbild, das nichts mehr verwendet,** entfernt Quiltor frühestens nach 30 Tagen, wenn
+  du die Welt öffnest. Es bleibt, solange ein Ort, der Papierkorb, eine festgehaltene Version
+  oder eine automatische Sicherung darauf verweist. Lässt sich eine Version oder Sicherung nicht
+  lesen, entfernt Quiltor in dieser Welt nichts. Die 30 Tage beginnen neu, wenn du eine Version
+  oder Sicherung wiederherstellst oder einen Konflikt beim Synchronisieren mit der Fassung des
+  anderen Geräts löst. Übernimmt das Synchronisieren nur den neueren Stand eines anderen Geräts,
+  laufen sie weiter.
 - Wartet ein Start zu lange auf einen anderen, steht `startup.lock_timeout` im Log. Er geht
   danach weiter, ist für spätere Starts aber nicht sichtbar.
 

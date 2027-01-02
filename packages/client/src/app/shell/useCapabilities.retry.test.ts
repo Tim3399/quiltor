@@ -9,8 +9,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const NO_ACCOUNTS_NAMED = { instance: { deviceSync: true }, user: {} };
+const refused = (status: number) => new ApplicationGatewayError("refused", "unknown", { status });
+
 describe("useCapabilities asks again after a failed start (D-T-275-F5)", () => {
-  it("replaces the whoami fallback by the real answer once the request goes through", async () => {
+  it("replaces what stands in by the real answer once the request goes through", async () => {
     vi.useFakeTimers();
     let up = false;
     const current = vi
@@ -19,10 +22,6 @@ describe("useCapabilities asks again after a failed start (D-T-275-F5)", () => {
         if (!up) throw new TypeError("Failed to fetch");
         return { instance: hostedFixture.instance, user: { serverAi: true } };
       });
-    vi.spyOn(quiltorClient.application.identity, "current").mockResolvedValue({
-      ok: true,
-      multiUser: true,
-    } as Awaited<ReturnType<typeof quiltorClient.application.identity.current>>);
     const { result, unmount } = renderHook(() => useCapabilities());
     await act(async () => {});
     expect(result.current.instance?.clientAi).toBeUndefined();
@@ -43,17 +42,82 @@ describe("useCapabilities asks again after a failed start (D-T-275-F5)", () => {
     unmount();
   });
 
-  // An answered request may have refreshed the token: asking again on a timer would keep the
-  // session alive (D-722).
+  // Without an answer the page keeps no drafts, so an answered failure is asked again as well.
   it.each([
     ["an answer that is not v1", () => Promise.resolve(null)],
-    ["a server error", () => Promise.reject(new ApplicationGatewayError("boom", "internal"))],
-  ])("does not ask again on a timer after %s", async (_, answer) => {
+    ["an answer that does not name accounts", () => Promise.resolve(NO_ACCOUNTS_NAMED)],
+    ["a 500", () => Promise.reject(refused(500))],
+    ["a 429", () => Promise.reject(refused(429))],
+  ])(
+    "asks again on the timer after %s, until the server has said (F-N21s1-2)",
+    async (_, answer) => {
+      vi.useFakeTimers();
+      const current = vi
+        .spyOn(quiltorClient.application.capabilities, "current")
+        .mockImplementationOnce(answer)
+        .mockImplementationOnce(answer)
+        .mockResolvedValue({ instance: hostedFixture.instance, user: {} });
+      const { result, unmount } = renderHook(() => useCapabilities());
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CAPABILITIES_RETRY_MS);
+      });
+      expect(current).toHaveBeenCalledTimes(2);
+      expect(result.current.known).toBe(false);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(CAPABILITIES_RETRY_MS * 4);
+      });
+      expect(current).toHaveBeenCalledTimes(3);
+      expect(result.current.known).toBe(true);
+      unmount();
+    },
+  );
+
+  const focused = () => act(async () => void window.dispatchEvent(new Event("focus")));
+  const saying = (...answers: (() => Promise<unknown>)[]) => {
     vi.useFakeTimers();
+    const current = vi.spyOn(quiltorClient.application.capabilities, "current");
+    for (const answer of answers) current.mockImplementationOnce(answer as never);
+    return current.mockResolvedValue({ instance: hostedFixture.instance, user: {} });
+  };
+
+  it("keeps the timer when an action gets an answer that does not name accounts", async () => {
+    const current = saying(
+      () => Promise.reject(refused(500)),
+      () => Promise.resolve(NO_ACCOUNTS_NAMED),
+    );
+    const { result } = renderHook(() => useCapabilities());
+    await act(async () => {});
+    await focused();
+    expect(current).toHaveBeenCalledTimes(2);
+    expect(result.current.known).toBe(false);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(CAPABILITIES_RETRY_MS);
+    });
+    expect(current).toHaveBeenCalledTimes(3);
+    expect(result.current.known).toBe(true);
+  });
+
+  it("stays known when a later answer does not name accounts", async () => {
+    const current = saying(
+      () => Promise.resolve({ instance: hostedFixture.instance, user: {} }),
+      () => Promise.resolve({ ...NO_ACCOUNTS_NAMED, user: { serverAi: true } }),
+    );
+    const { result } = renderHook(() => useCapabilities());
+    await act(async () => {});
+    await focused();
+    expect(current).toHaveBeenCalledTimes(2);
+    // The answer was read, and took nothing away.
+    expect(result.current.user).toEqual({ serverAi: true });
+    expect(result.current.known).toBe(true);
+    expect(result.current.instance?.multiUser).toBe(true);
+  });
+
+  it.each([401, 404])("does not ask again on the timer after a %i", async (status) => {
+    vi.useFakeTimers();
+    const code = status === 401 ? "unauthorized" : "not_found";
     const current = vi
       .spyOn(quiltorClient.application.capabilities, "current")
-      .mockImplementation(answer);
-    vi.spyOn(quiltorClient.application.identity, "current").mockResolvedValue({ ok: true });
+      .mockRejectedValue(new ApplicationGatewayError("refused", code, { status }));
     const { unmount } = renderHook(() => useCapabilities());
     await act(async () => {
       await vi.advanceTimersByTimeAsync(CAPABILITIES_RETRY_MS * 3);
@@ -72,16 +136,12 @@ describe("useCapabilities after an answered failure at start (F-584s8-1)", () =>
     Promise.reject(new ApplicationGatewayError("refused", code, { status }));
   const notV1 = () => Promise.resolve(null);
 
-  function start(first: () => Promise<unknown>, multiUser: boolean) {
+  function start(first: () => Promise<unknown>) {
     const answer = { instance: hostedFixture.instance, user: { serverAi: true } };
     const current = vi
       .spyOn(quiltorClient.application.capabilities, "current")
       .mockImplementationOnce(first as typeof quiltorClient.application.capabilities.current)
       .mockImplementation(async () => structuredClone(answer));
-    vi.spyOn(quiltorClient.application.identity, "current").mockResolvedValue({
-      ok: true,
-      multiUser,
-    } as Awaited<ReturnType<typeof quiltorClient.application.identity.current>>);
     const hook = renderHook(({ open }) => useCapabilities(open), {
       initialProps: { open: false },
     });
@@ -89,12 +149,11 @@ describe("useCapabilities after an answered failure at start (F-584s8-1)", () =>
   }
 
   it.each([
-    ["500, then focus", failure("unavailable", 500), true, focus],
-    ["429, then visible", failure("unknown", 429), true, visible],
-    ["an answer that is not v1, then the drawer", notV1, true, openDrawer],
-    ["500 without a session, then focus", failure("unavailable", 500), false, focus],
-  ] as const)("reads the instance on the next action: %s", async (_, first, multiUser, action) => {
-    const { current, hook } = start(first, multiUser);
+    ["500, then focus", failure("unavailable", 500), focus],
+    ["429, then visible", failure("unknown", 429), visible],
+    ["an answer that is not v1, then the drawer", notV1, openDrawer],
+  ] as const)("reads the instance on the next action: %s", async (_, first, action) => {
+    const { current, hook } = start(first);
     await act(async () => {});
     expect(hook.result.current.instance?.clientAi).toBeUndefined();
     expect(current).toHaveBeenCalledTimes(1);
@@ -115,7 +174,7 @@ describe("useCapabilities after an answered failure at start (F-584s8-1)", () =>
     ["401", "unauthorized", 401],
     ["404", "not_found", 404],
   ])("does not ask again after a %s", async (_, code, status) => {
-    const { current, hook } = start(failure(code, status), true);
+    const { current, hook } = start(failure(code, status));
     await act(async () => {});
     await act(async () => focus());
     await act(async () => openDrawer(hook));
@@ -124,7 +183,7 @@ describe("useCapabilities after an answered failure at start (F-584s8-1)", () =>
 
   it("ends the retry of an unreached server once an action brought the answer", async () => {
     vi.useFakeTimers();
-    const { current, hook } = start(() => Promise.reject(new TypeError("Failed to fetch")), false);
+    const { current, hook } = start(() => Promise.reject(new TypeError("Failed to fetch")));
     await act(async () => {});
     await act(async () => focus());
     expect(hook.result.current.instance).toEqual(hostedFixture.instance);
@@ -153,7 +212,6 @@ describe("useCapabilities when an action overtakes the start retry (F-584s10-1, 
       .mockImplementation(
         () => new Promise<Answer>((resolve, reject) => requests.push({ resolve, reject })),
       );
-    vi.spyOn(quiltorClient.application.identity, "current").mockResolvedValue({ ok: true });
     const hook = renderHook(() => useCapabilities());
     await act(async () => {});
     expect(current).toHaveBeenCalledTimes(1);

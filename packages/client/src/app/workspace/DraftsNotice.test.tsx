@@ -369,7 +369,9 @@ describe("a draft the notice has shown", () => {
     answers = { fehlt: "gone" };
     show([], "this-visit");
     await notice();
-    expect(held).toContain("quiltor-draft:this-visit");
+    // The lock is asked for by an effect after the notice is drawn: on a slow machine the
+    // notice can be found before that effect has run (T-687).
+    await waitFor(() => expect(held).toContain("quiltor-draft:this-visit"));
   });
 
   // The Critic's probe of F-528-4, as a fixed test.

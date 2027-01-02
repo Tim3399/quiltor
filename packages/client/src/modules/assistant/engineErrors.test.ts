@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
+import jobSchema from "../../../../../contracts/application-api/assistant-job/v1.schema.json";
 import { translateUiMessage } from "../../i18n";
 import { ApplicationGatewayError, NetworkFailure } from "../../platform";
 import { assistantCallErrorMessage, assistantErrorMessage } from "./engineErrors";
+import { GPU_NO_ANSWER, GPU_NOT_BACK, GPU_SILENT } from "./engines/webllm/gpuReturn";
+import { DOWNLOAD_SILENT, LOAD_SILENT } from "./engines/webllm/modelStore";
+import { RUN_INTERRUPTED, TOO_LITTLE_MEMORY } from "./engines/webllm/resumeExecutor";
+import { ANSWER_NOT_DONE, LOAD_NOT_DONE } from "./engines/webllm/webllmExecutor";
+import { SaveStuck } from "./onceSaved";
 
 const key = (name: string) => name;
 
@@ -15,6 +21,43 @@ describe("assistantErrorMessage", () => {
     expect(
       assistantErrorMessage(new TypeError("Cannot read properties of undefined"), key as never),
     ).toBe("Cannot read properties of undefined");
+  });
+});
+
+describe("what the browser engine could not do", () => {
+  const failed = (code: string, detail: string) =>
+    new ApplicationGatewayError("Assistant request failed.", "unavailable", {
+      params: { engineError: { code, detail } },
+    });
+
+  it.each([
+    ["model not loaded", "assistantEngineErrorModelNotLoaded"],
+    [LOAD_NOT_DONE, "assistantEngineErrorLoadNotDone"],
+    [ANSWER_NOT_DONE, "assistantEngineErrorAnswerNotDone"],
+    [LOAD_SILENT, "assistantEngineErrorLoadSilent"],
+    [DOWNLOAD_SILENT, "assistantEngineErrorDownloadSilent"],
+    [GPU_NOT_BACK, "assistantEngineErrorGpuNotBack"],
+    [GPU_SILENT, "assistantEngineErrorGpuSilent"],
+    [GPU_NO_ANSWER, "assistantEngineErrorGpuNoAnswer"],
+    [RUN_INTERRUPTED, "assistantEngineErrorInterrupted"],
+    [TOO_LITTLE_MEMORY, "assistantEngineBrowserTooLittleMemory"],
+    ["toString", "assistantEngineErrorUnavailable"],
+  ])("words %s", (detail, words) => {
+    expect(assistantErrorMessage(failed("engine_unavailable", detail), key as never)).toBe(words);
+  });
+
+  it("has words for every code of the job contract (T-305)", () => {
+    const codes = jobSchema.$defs.engineError.properties.code.enum;
+    const unknown = codes.filter(
+      (code) =>
+        assistantErrorMessage(failed(code, ""), key as never) === "assistantEngineErrorUnknown",
+    );
+    expect(codes.length).toBeGreaterThan(1);
+    expect(unknown).toEqual(["client_error"]);
+  });
+
+  it("words a save that did not return", () => {
+    expect(assistantErrorMessage(new SaveStuck(), key as never)).toBe("assistantErrorSaveStuck");
   });
 });
 

@@ -97,6 +97,7 @@
   display: flex;
   flex: 1;
   flex-direction: column;
+  gap: var(--space-12);
 }
 .writing-tab-scroll {
   width: 100%;
@@ -106,7 +107,8 @@
 }
 .writing-aid-mode-scroll {
   width: auto;
-  margin: var(--space-10) var(--space-16) 0;
+  /* The panel's own inset is enough: four tabs need the width of the column. */
+  margin: var(--space-10) 0 0;
 }
 .helper-modes {
   width: max-content;
@@ -124,7 +126,8 @@
   min-width: max-content;
   min-height: var(--control-compact);
   flex: 1 0 max-content;
-  padding: 0 var(--space-6);
+  /* The least room: what is left over is shared between the tabs. */
+  padding: 0 var(--space-3);
   overflow: visible;
   border-radius: var(--radius);
   background: var(--transparent);
@@ -280,45 +283,8 @@
 .writing-attribution__edited {
   margin: var(--space-3) 0 0;
 }
-.grammar-heading {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-}
-.grammar-status {
-  min-width: 0;
-  font-size: var(--font-size-metadata-legacy-compact);
-}
 .grammar-mode {
   margin: 0;
-}
-.grammar-issues {
-  display: grid;
-  gap: var(--space-5);
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.grammar-issues li {
-  overflow: hidden;
-}
-.grammar-issue-row {
-  width: 100%;
-  border-radius: var(--radius);
-}
-.grammar-issue-row[data-selected="true"] {
-  background: var(--selection-surface);
-}
-.grammar-issue-detail {
-  display: grid;
-  gap: var(--space-8);
-  padding: var(--space-10);
-  border-top: 1px solid var(--line);
-}
-.grammar-issue-detail p {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--font-size-body-compact);
 }
 .writing-issue {
   text-decoration-line: underline;
@@ -326,6 +292,16 @@
   text-decoration-color: var(--danger);
   text-underline-offset: var(--space-4);
   cursor: pointer;
+}
+.writing-issue.is-style {
+  text-decoration-style: dotted;
+  text-decoration-color: var(--style-underline);
+  text-decoration-thickness: 2px;
+}
+/* A find inside another one, such as a repeated word in a long sentence: both lines fall on each
+   other, so the inner one is told apart by its ground. */
+.writing-issue .writing-issue {
+  background-color: color-mix(in srgb, var(--style-underline) 24%, transparent);
 }
 .helper-section-heading {
   display: flex;

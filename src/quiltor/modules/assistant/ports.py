@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
+
+from quiltor.modules.assistant.usage_cost import UsageTokens
 
 
 class TooManyOpenJobs(RuntimeError):
@@ -43,6 +46,9 @@ class IdempotencyConflict(RuntimeError):
 
 
 class IncompleteInferenceResponse(RuntimeError):
+    #: What the provider billed for the cut answer, where the engine knows it (T-712).
+    usage: UsageTokens | None = None
+
     def __init__(self, raw_content: str, finish_reason: str):
         super().__init__("The local model did not finish the response before its output limit.")
         self.raw_content = raw_content
@@ -66,8 +72,46 @@ class InferenceUnavailableError(RuntimeError):
     pass
 
 
+class InferenceBusyError(InferenceUnavailableError):
+    """The engine answered that it is unavailable right now (T-245), so it is there and may take
+    the next call. An engine that cannot be reached is an InferenceUnavailableError alone."""
+
+
 class InferenceValidationError(RuntimeError):
     """The runtime returned a response outside the required inference contract."""
+
+    #: What the provider billed for it, where the engine knows it (T-712).
+    usage: UsageTokens | None = None
+    #: False when asking again would only buy the same answer (T-712).
+    repairable: bool = True
+
+
+class InferenceConnectionLostError(Exception):
+    """The connection to a provider broke after the request may have reached it (T-712).
+
+    It may have been served and billed, so it is not asked again by itself. Not a
+    RuntimeError, like `InferenceRefusedError`: nothing goes on past it with another call.
+    """
+
+
+class ProviderBusyError(InferenceBusyError):
+    """A provider answered that it takes no call now, and from when it may again (T-712)."""
+
+    def __init__(self, message: str, retry_at: datetime) -> None:
+        super().__init__(message)
+        self.retry_at = retry_at
+
+
+class InferenceRefusedError(Exception):
+    """The model declined the request. Served and billed, so it carries its usage (T-712).
+
+    Not a RuntimeError, like `UsageRefused`: the planner and the tool loop go on without a
+    failed call, and a refusal must end the job instead.
+    """
+
+    def __init__(self, *, usage: UsageTokens | None = None) -> None:
+        super().__init__("The model declined to answer this request.")
+        self.usage = usage
 
 
 class InferenceContextTooLargeError(RuntimeError):
@@ -86,8 +130,8 @@ class ExtractionIncompleteError(InferenceContextTooLargeError):
 
 
 class ExtractionPartFailedError(RuntimeError):
-    """A part after the first failed (T-330). The run fails as a whole; the earlier parts are
-    not kept, and a new attempt starts again with the first part."""
+    """A read step of a part failed (T-330): the part is lost like one the engine did not answer
+    (T-416), and a later run goes on from it (T-346)."""
 
 
 @runtime_checkable
@@ -116,6 +160,11 @@ class AssistantInstallation(Protocol):
 
     def start_async(self) -> bool: ...
 
+    def update_runtime(self, url: str) -> bool:
+        """Start replacing an outdated runtime; True while a start has to wait for it."""
+
+        ...
+
     def install_selected(self, runtime: str = "auto") -> str:
         """Install a selected local runtime synchronously and return its name."""
 
@@ -142,6 +191,12 @@ class AssistantJobStore(Protocol):
 
     def request_for(self, job_id: str) -> dict[str, Any]: ...
 
+    def kept_parts(self, job_id: str, owner_sub: str, world_id: str) -> dict[str, Any] | None: ...
+
+    def keep_parts(
+        self, job_id: str, kept: dict[str, Any], *, claimed_at: str | None = None
+    ) -> None: ...
+
     def claim_next_server(self) -> dict[str, Any] | None: ...
 
     def claim_next_client(self) -> dict[str, Any] | None: ...
@@ -159,6 +214,7 @@ class AssistantJobStore(Protocol):
         interaction_id: str,
         *,
         claimed_at: str | None = None,
+        keep_parts: bool = False,
     ) -> dict[str, Any] | None: ...
 
     def finish_failure(
@@ -179,6 +235,10 @@ class AssistantJobStore(Protocol):
 
     def recover_interrupted(self) -> None: ...
 
+    def forget_world(self, owner_sub: str, world_id: str) -> list[str]: ...
+
+    def prune(self) -> None: ...
+
 
 @runtime_checkable
 class AssistantInteractionLogger(Protocol):
@@ -192,6 +252,8 @@ class AssistantInteractionLogger(Protocol):
         world_id: str,
         # The kind of engine that computed the answer (T-61): never a model name or key.
         engine: str = "server",
+        # Whose API an own key called (T-264): one of CLOUD_PROVIDERS, else empty.
+        provider: str = "",
     ) -> str: ...
 
 
@@ -237,6 +299,10 @@ class AssistantProgressStore(Protocol):
 
     def finish(self, owner_sub: str, world_id: str, progress_id: str) -> None: ...
 
+    def forget(self, owner_sub: str, world_id: str, progress_id: str | None = None) -> None: ...
+
+    def prune(self) -> None: ...
+
     def read(self, owner_sub: str, world_id: str, progress_id: str) -> dict[str, Any] | None: ...
 
 
@@ -259,6 +325,7 @@ __all__ = [
     "ClientJobRunning",
     "IdempotencyConflict",
     "IncompleteInferenceResponse",
+    "InferenceBusyError",
     "InferenceEngine",
     "InferenceTimeoutError",
     "InferenceUnavailableError",

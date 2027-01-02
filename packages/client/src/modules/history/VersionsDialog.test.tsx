@@ -22,20 +22,16 @@ const hosted = vi.hoisted(() => ({
 }));
 
 vi.mock("../backup/BackupDialog", () => ({
-  BackupDialog: (props: {
-    embedded?: boolean;
-    onBusyChange?: (busy: boolean) => void;
-    restoreKeys?: unknown;
-  }) => {
+  BackupDialog: (props: { onBusyChange?: (busy: boolean) => void; restoreKeys?: unknown }) => {
     hosted.backups.onBusyChange = props.onBusyChange;
     hosted.backups.restoreKeys.push(props.restoreKeys);
-    return <div data-testid="backups" data-embedded={String(props.embedded)} />;
+    return <div data-testid="backups" />;
   },
 }));
 vi.mock("../cloud/CloudDialog", () => ({
-  CloudDialog: (props: { embedded?: boolean; onBusyChange?: (busy: boolean) => void }) => {
+  CloudDialog: (props: { onBusyChange?: (busy: boolean) => void }) => {
     hosted.sync.onBusyChange = props.onBusyChange;
-    return <div data-testid="sync" data-embedded={String(props.embedded)} />;
+    return <div data-testid="sync" />;
   },
 }));
 
@@ -154,7 +150,7 @@ describe("VersionsDialog", () => {
     renderDialog({ tab: start });
     expect(tab(name)).toHaveAttribute("aria-selected", "true");
     expect(screen.getAllByRole("tab", { selected: true })).toHaveLength(1);
-    expect(screen.getByTestId(start)).toHaveAttribute("data-embedded", "true");
+    expect(screen.getByTestId(start)).toBeInTheDocument();
   });
 
   it("shows only the body of the selected tab and switches on activation", () => {
@@ -225,7 +221,7 @@ describe("VersionsDialog, holding on to a version", () => {
     calls = [];
     fireEvent.change(noteField(), { target: { value: "Vor dem Umbau" } });
     fireEvent.click(saveButton());
-    await waitFor(() => expect(save).toHaveBeenCalledWith("Vor dem Umbau", false));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("Vor dem Umbau"));
     expect(calls.slice(0, 2)).toEqual(["flush", "save"]);
     const created = await within(states()).findByRole("button", { name: /Neu/ });
     await waitFor(() => expect(created).toHaveAttribute("aria-pressed", "true"));
@@ -244,7 +240,7 @@ describe("VersionsDialog, holding on to a version", () => {
     await waitFor(() => expect(saveButton()).toBeEnabled());
     fireEvent.change(noteField(), { target: { value: "Vor dem Umbau" } });
     fireEvent.click(saveButton());
-    await waitFor(() => expect(save).toHaveBeenCalledWith("Vor dem Umbau", false));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("Vor dem Umbau"));
     await waitFor(() =>
       expect(screen.getByRole("status")).toHaveTextContent(
         "Seit der letzten Version hat sich nichts geändert.",
@@ -278,7 +274,7 @@ describe("VersionsDialog, holding on to a version", () => {
     await waitFor(() => expect(saveButton()).toBeEnabled());
     fireEvent.change(noteField(), { target: { value: "Meine Notiz" } });
     fireEvent.click(saveButton());
-    await waitFor(() => expect(save).toHaveBeenCalledWith("Meine Notiz", false));
+    await waitFor(() => expect(save).toHaveBeenCalledWith("Meine Notiz"));
     await waitFor(() =>
       expect(screen.getByRole("status")).toHaveTextContent(
         "Seit der letzten Version hat sich nichts geändert.",
@@ -303,7 +299,7 @@ describe("VersionsDialog, holding on to a version", () => {
     );
     fireEvent.click(saveButton());
     // An empty note is the flag: the server names the snapshot and records kind "changes" (T-85).
-    await waitFor(() => expect(save).toHaveBeenCalledWith("", false));
+    await waitFor(() => expect(save).toHaveBeenCalledWith(""));
   });
 });
 

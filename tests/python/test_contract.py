@@ -4,7 +4,11 @@ from unittest.mock import patch
 
 import _isolation  # noqa: F401
 
-from quiltor.infrastructure.inference.shared.contract import count_tokens, invoke_chat
+from quiltor.infrastructure.inference.shared.contract import (
+    InferenceHTTPError,
+    count_tokens,
+    invoke_chat,
+)
 from quiltor.modules.assistant.jobs import classify_assistant_error
 from quiltor.modules.assistant.ports import InferenceValidationError
 
@@ -97,9 +101,40 @@ class PegFormatErrorTests(unittest.TestCase):
         self.assertEqual(classify_assistant_error(caught.exception), "validation_error")
         self.assertIn("peg-native", str(caught.exception))
 
-    def test_any_other_500_stays_an_http_error(self):
-        from quiltor.infrastructure.inference.shared.contract import InferenceHTTPError
+    def test_the_same_words_under_another_status_stay_an_http_error(self):
+        # T-404: only llama-server's own 500 says that it could not parse the answer.
+        for status in (400, 502):
+            with (
+                self.subTest(status=status),
+                patch(
+                    "quiltor.infrastructure.inference.shared.contract.urllib.request.urlopen",
+                    side_effect=http_error(status, PEG_FORMAT_500),
+                ),
+                self.assertRaises(InferenceHTTPError) as caught,
+            ):
+                invoke_chat("http://mock", {"messages": []})
+            self.assertEqual(caught.exception.status, status)
 
+    def test_the_words_outside_the_servers_message_do_not_count(self):
+        # T-405: a server may quote the request, and the author's text can hold the same words.
+        words = "peg-native format"
+        for body in (
+            {"error": {"code": 500, "message": "Internal error"}, "request": words},
+            {"error": {"code": 500, "message": "Internal error", "param": words}},
+            {"error": words},
+            words,
+        ):
+            with (
+                self.subTest(body=body),
+                patch(
+                    "quiltor.infrastructure.inference.shared.contract.urllib.request.urlopen",
+                    side_effect=http_error(500, body),
+                ),
+                self.assertRaises(InferenceHTTPError),
+            ):
+                invoke_chat("http://mock", {"messages": []})
+
+    def test_any_other_500_stays_an_http_error(self):
         other = {"error": {"code": 500, "message": "Internal error", "type": "server_error"}}
         with patch(
             "quiltor.infrastructure.inference.shared.contract.urllib.request.urlopen",
@@ -109,6 +144,28 @@ class PegFormatErrorTests(unittest.TestCase):
                 invoke_chat("http://mock", {"messages": []})
         self.assertNotIsInstance(caught.exception, InferenceValidationError)
         self.assertEqual(caught.exception.status, 500)
+
+
+class UnavailableServerTests(unittest.TestCase):
+    def test_a_503_is_an_unavailable_runtime_and_no_other_status_is(self):
+        # T-245: for a chat and for the tokenizer; the status stays for callers that branch on it.
+        body = {"error": {"message": "Loading model", "type": "unavailable_error"}}
+        for ask in (
+            lambda: invoke_chat("http://mock", {"messages": []}),
+            lambda: count_tokens("http://mock", "hallo"),
+        ):
+            for status, expected in ((503, "runtime_unavailable"), (502, "assistant_error")):
+                with (
+                    self.subTest(status=status),
+                    patch(
+                        "quiltor.infrastructure.inference.shared.contract.urllib.request.urlopen",
+                        side_effect=http_error(status, body),
+                    ),
+                    self.assertRaises(InferenceHTTPError) as caught,
+                ):
+                    ask()
+                self.assertEqual(caught.exception.status, status)
+                self.assertEqual(classify_assistant_error(caught.exception), expected)
 
 
 class InvokeChatTests(unittest.TestCase):

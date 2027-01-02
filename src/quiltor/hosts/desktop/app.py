@@ -95,6 +95,14 @@ def keep_pywebview_downloads_off(webview) -> None:
     webview.settings["ALLOW_DOWNLOADS"] = False
 
 
+def keep_local_files_closed(webview) -> None:
+    """A local file shown in the window must not read other local files (F-277s10-2).
+
+    pywebview allows it by default. The app opens every page over `http://127.0.0.1`.
+    """
+    webview.settings["ALLOW_FILE_URLS"] = False
+
+
 def _bundle_base() -> Path:
     """Frozen extraction directory or repository root in a source checkout."""
     if getattr(sys, "frozen", False):
@@ -231,8 +239,15 @@ def main() -> None:
         # No console: stderr goes nowhere, so the server log needs a file to be readable.
         os.environ.setdefault("QUILTOR_LOG_FILE", str(app_dirs.logs / "quiltor-server.log"))
 
+    import webview  # pyright: ignore[reportMissingImports] -- desktop extra
+
+    from quiltor.hosts.desktop.web_view import offer_missing_web_view
+
+    if offer_missing_web_view(webview):
+        raise SystemExit(1)
+
     from quiltor.hosts.web import server
-    from quiltor.infrastructure.pdf import desktop_renderer
+    from quiltor.infrastructure.pdf import desktop_renderer, warn_if_sandbox_disabled
 
     # An installed Chrome/Edge where the edition permits launching one, and
     # WKWebView's own print operation in a sandboxed Mac App Store build.
@@ -242,14 +257,14 @@ def main() -> None:
             render_pdf=desktop_renderer(), app_directories=app_dirs
         ),
     )
-
-    import webview  # pyright: ignore[reportMissingImports] -- desktop extra
+    warn_if_sandbox_disabled(web_application.observability.logger)
 
     from quiltor.hosts.desktop.bridge import NativeBridge
     from quiltor.hosts.desktop.bridge.page import create_bridged_window
     from quiltor.hosts.desktop.window_storage import window_storage
 
     keep_pywebview_downloads_off(webview)
+    keep_local_files_closed(webview)
 
     # Before the page can ask: a window on another port, or one whose folder is thrown away,
     # must not tell the author that a draft stays on this device (T-458).
@@ -266,8 +281,7 @@ def main() -> None:
     # A one-time open code in the first URL (S269-4, F-269-11): the server answers with
     # its cookie and a redirect to the same path without the code. Nothing else on this
     # machine knows it, so the loopback port alone no longer opens the worlds.
-    # The page reaches the bridge by the contract's function names only, never by an
-    # attribute path through it (T-644, F-278s2-1).
+    # The page reaches the bridge through the port only, with the key it was told (T-277).
     window = create_bridged_window(
         webview.create_window,
         native_bridge,

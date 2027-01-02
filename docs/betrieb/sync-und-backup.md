@@ -58,10 +58,10 @@ Zugriff wird in dieser Reihenfolge erkannt:
 2. `?token=<token>` – einmaliger Browser-Einstieg; die Weiterleitung entfernt den Parameter wieder
 3. Loopback-Verbindung – nur noch für `python3 apps/web/server.py` aus dem Quell-Checkout
 
-Seit 3.26 weisen sich die Desktop-App und `quiltor run` mit dem Token aus (S269-4). Das
-Desktop-Fenster und der Browser, den `quiltor run` öffnet, bekommen es beim Start einmal in der
-Adresse, tauschen es gegen ein Sitzungs-Cookie, und die Weiterleitung entfernt es wieder. Der
-Grund: Auf einem Rechner mit mehreren Benutzerkonten erreicht jedes Konto den Loopback-Port. Wer
+Seit 3.26 verlangen die Desktop-App und `quiltor run` einen Nachweis (S269-4). Das
+Desktop-Fenster und der Browser, den `quiltor run` öffnet, bekommen beim Start einen Code in der
+Adresse, der nur einmal gilt, tauschen ihn gegen ein Sitzungs-Cookie, und die Weiterleitung
+entfernt ihn wieder. Das Token selbst steht dort nicht. Der Grund: Auf einem Rechner mit mehreren Benutzerkonten erreicht jedes Konto den Loopback-Port. Wer
 den Port nur erreicht, sieht keine Welten mehr; das gilt nur noch für den Entwicklungsserver aus
 dem Quell-Checkout. Mit `quiltor run --no-open` öffnest du die Adresse selbst, mit `?token=` und
 dem Token aus `--print-token`. Solange das Fenster benutzt wird, verlängert Quiltor die Sitzung
@@ -165,19 +165,20 @@ Optional kann zusätzlich eine Realm-Rolle verwendet werden, um den Scope nur au
 
 ### Backup-Server-Variablen
 
-| Variable                                        | Zweck                                                                                      |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `QUILTOR_BACKUP_OIDC_ISSUER`                    | Realm-Issuer                                                                               |
-| `QUILTOR_BACKUP_OIDC_CLIENT_ID`                 | Client-ID des Backup-Servers                                                               |
-| `QUILTOR_BACKUP_OIDC_CLIENT_SECRET`             | Client-Secret für Introspection                                                            |
-| `QUILTOR_BACKUP_PUBLIC_URL`                     | Öffentliche URL des Backup-Endpunkts                                                       |
-| `QUILTOR_BACKUP_OIDC_SCOPE`                     | Benötigter Scope; Standard `quiltor.backup`                                                |
-| `QUILTOR_BACKUP_OIDC_ALLOWED_CLIENTS`           | Clients, deren Token schreiben dürfen, durch Kommas getrennt; Standard `quiltor-desktop`   |
-| `QUILTOR_BACKUP_DEFAULT_LIMIT_BYTES`            | Speicher je Konto, wenn das Realm keinen vorgibt, in Byte oder `unlimited`; Standard 1 GiB |
-| `QUILTOR_BACKUP_HEADER_DEADLINE_SECONDS`        | Frist für den Anfragekopf; Standard `20`                                                   |
-| `QUILTOR_BACKUP_BODY_BASE_DEADLINE_SECONDS`     | Grundfrist für den Anfragekörper; Standard `30`                                            |
-| `QUILTOR_BACKUP_BODY_MIN_RATE_BYTES_PER_SECOND` | Mindestrate, mit der die Frist mit der Länge wächst; Standard `65536` (64 KiB/s)           |
-| `QUILTOR_BACKUP_MAX_CONCURRENT_UPLOADS`         | Gleichzeitige Uploads je Konto; Standard `4`                                               |
+| Variable                                        | Zweck                                                                                         |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `QUILTOR_BACKUP_OIDC_ISSUER`                    | Realm-Issuer                                                                                  |
+| `QUILTOR_BACKUP_OIDC_CLIENT_ID`                 | Client-ID des Backup-Servers                                                                  |
+| `QUILTOR_BACKUP_OIDC_CLIENT_SECRET`             | Client-Secret für Introspection                                                               |
+| `QUILTOR_BACKUP_OIDC_TRUSTED_ORIGINS`           | Weitere Origins, durch Kommas getrennt, auf die das Discovery-Dokument des Realms zeigen darf |
+| `QUILTOR_BACKUP_PUBLIC_URL`                     | Öffentliche URL des Backup-Endpunkts                                                          |
+| `QUILTOR_BACKUP_OIDC_SCOPE`                     | Benötigter Scope; Standard `quiltor.backup`                                                   |
+| `QUILTOR_BACKUP_OIDC_ALLOWED_CLIENTS`           | Clients, deren Token schreiben dürfen, durch Kommas getrennt; Standard `quiltor-desktop`      |
+| `QUILTOR_BACKUP_DEFAULT_LIMIT_BYTES`            | Speicher je Konto, wenn das Realm keinen vorgibt, in Byte oder `unlimited`; Standard 1 GiB    |
+| `QUILTOR_BACKUP_HEADER_DEADLINE_SECONDS`        | Frist für den Anfragekopf; Standard `20`                                                      |
+| `QUILTOR_BACKUP_BODY_BASE_DEADLINE_SECONDS`     | Grundfrist für den Anfragekörper; Standard `30`                                               |
+| `QUILTOR_BACKUP_BODY_MIN_RATE_BYTES_PER_SECOND` | Mindestrate, mit der die Frist mit der Länge wächst; Standard `65536` (64 KiB/s)              |
+| `QUILTOR_BACKUP_MAX_CONCURRENT_UPLOADS`         | Gleichzeitige Uploads je Konto; Standard `4`                                                  |
 
 **Das Paar `QUILTOR_BACKUP_CLIENT_ID` und `QUILTOR_BACKUP_OIDC_ALLOWED_CLIENTS`.** Ab 3.26
 nimmt der Backup-Server nur Token der Clients aus `QUILTOR_BACKUP_OIDC_ALLOWED_CLIENTS` an.
@@ -225,11 +226,15 @@ Quiltor liest diese Metadaten vor dem Login.
 - Jede Welt besitzt eine eigene SQLite-Datei unter `data/worlds/`.
 - SQLite ist die maßgebliche Datenquelle.
 - Manuskript- und Profil-Spiegel liegen je Welt unter `data/manuscripts/<welt-id>/` und `data/profiles/<welt-id>/`.
-- Die Spiegel sind eine Ausgabe. Quiltor liest sie nicht ein. Änderst du eine Datei, legt Quiltor deine Fassung beim nächsten Speichern als „Von Hand …“ daneben. Welche Dateien Quiltor selbst geschrieben hat, merkt es sich in `data/mirror-state/<welt-id>.json`; eigene Dateien in den Ordnern fasst es nicht an. Reste eines abgebrochenen Schreibvorgangs heißen `.quiltor-mirror-*.tmp` und werden beim nächsten Speichern entfernt.
+- Die Spiegel sind eine Ausgabe. Quiltor liest sie nicht ein. Änderst du eine Datei, legt Quiltor deine Fassung beim nächsten Speichern als „Von Hand …“ daneben. Welche Dateien Quiltor selbst geschrieben hat, merkt es sich in `data/mirror-state/<welt-id>.json`; eigene Dateien in den Ordnern fasst es nicht an, mit einer Ausnahme: Sieht der Name aus wie einer von Quiltor (`01 - ….md` oder „Von Hand …“) und kann eine Version die Datei so nicht mitnehmen, bekommt sie einen passenden „Von Hand …“-Namen; gelöscht wird sie nie. Jede andere Datei mit einem solchen Namen bleibt, wie sie ist; eine Version führt sie unter der zusammengesetzten Schreibweise ihres Namens oder lässt sie weg und vermerkt das im Protokoll. Ebenso lässt eine Version weg, was größer als 8 MiB ist, sich nicht lesen lässt oder keine Datei ist (etwa ein Ordner namens `x.md`). Reste eines abgebrochenen Schreibvorgangs heißen `.quiltor-mirror-*.tmp` und werden beim nächsten Speichern entfernt.
 - Automatische SQLite-Sicherungen sind lokal wiederherstellbar.
 - Revisionsprüfungen schützen vor Überschreiben durch veraltete Browser-Tabs.
 - Jede Welt führt einen lokalen Versionsverlauf.
 - Snapshots sind inhaltsadressiert; unveränderte Kapitel müssen nicht erneut gespeichert werden.
+- **Automatische Versionen.** Das erste Speichern eines Tages oder nach einer halben Stunde Pause hält den Stand davor fest, datiert auf sein letztes Speichern. Eine Woche lang bleiben alle, dann einen Monat lang die neueste jedes Tages, ein Jahr lang die jeder Woche und danach die jedes Monats, höchstens 200 je Welt. Von dir festgehaltene Versionen und solche, die ein Abgleich oder eine Wiederherstellung angelegt hat, bleiben immer.
+- Sie haben ein eigenes Kontingent: auf dem eigenen Rechner 1 GiB je Welt; auf einer gehosteten Instanz ein Viertel der Byte-Grenze des Kontos für alle seine Welten, auch die im Papierkorb (siehe [Installation](installation.md)). Gezählt werden die komprimierten Bytes, die nur automatische Versionen halten. Eine Version einer Welt mit Kartenbildern hält diese Bilder mit, deshalb wird eine solche Welt früher ausgedünnt; ein ersetztes Bild verschwindet mit den Versionen, die es halten.
+- Ist das Kontingent voll und nichts Älteres mehr entbehrlich, entsteht keine weitere automatische Version, bis wieder Platz ist. Ebenso keine, solange der Datenträger fast voll ist, für eine Welt über 48 MiB (Datenbank und Spiegel), auf einem Speicher ohne Dateisperren oder solange Daten des Verlaufs nicht lesbar sind. Der Versionen-Dialog sagt, was davon zutrifft.
+- Steht `history.sync_state_unreadable` im Protokoll, wird nirgends ausgedünnt und keine automatische Version angelegt. Repariere oder entferne die genannte Datei in `data/synchronization/`.
 - Remote-Backup ist optional.
 - Scheitert das Wiederherstellen einer fehlenden Welt immer wieder und nennt das Protokoll eine Datei `.<welt-id>.claim`, stammt sie von einem abgebrochenen Versuch (nur auf Dateisystemen ohne harte Links): Quiltor beenden, die Datei in `data/worlds/` löschen und erneut wiederherstellen.
 - Weltinhalte, Modelle, Backups und Verlauf werden nicht öffentlich versioniert.

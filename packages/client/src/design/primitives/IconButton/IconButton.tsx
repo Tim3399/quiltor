@@ -1,4 +1,5 @@
-import { forwardRef, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { type ButtonHTMLAttributes, forwardRef, type ReactNode } from "react";
+import { classNames } from "../../internal/classNames";
 import type { ActionAppearance, ActionSize, ActionTone } from "../Button";
 import "./IconButton.css";
 
@@ -11,10 +12,6 @@ export interface IconButtonProps
   size?: ActionSize;
   loading?: boolean;
   loadingLabel?: string;
-}
-
-function classNames(...names: Array<string | false | null | undefined>) {
-  return names.filter(Boolean).join(" ");
 }
 
 export const IconButton = forwardRef<HTMLButtonElement, IconButtonProps>(function IconButton(

@@ -9,7 +9,9 @@ excerpts by one rule (``world_target``), and a tool round is reserved in advance
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import asdict, dataclass
+from typing import Any
 
 from quiltor.modules.assistant.config import RUNTIME_CONFIG
 
@@ -84,6 +86,15 @@ def output_headroom(prompt_tokens: int) -> int:
     return RUNTIME_CONFIG.context_tokens - prompt_tokens - RUNTIME_CONFIG.template_reserve
 
 
+def prompt_text(payload: Mapping[str, Any]) -> str:
+    """The text of a request's messages, for estimating its tokens where no engine counted them."""
+    parts = []
+    for message in payload.get("messages") or []:
+        if isinstance(message, dict) and isinstance(message.get("content"), str):
+            parts.append(message["content"])
+    return "\n".join(parts)
+
+
 __all__ = [
     "EXTRACTION_ANSWER_TOKENS",
     "EXTRACTION_PART_PROPOSALS",
@@ -96,4 +107,5 @@ __all__ = [
     "answer_tokens",
     "output_headroom",
     "prompt_budget",
+    "prompt_text",
 ]

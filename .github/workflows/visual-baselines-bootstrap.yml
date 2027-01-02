@@ -6,9 +6,13 @@ name: Generate visual baselines
 # platform yet and leaves existing references alone. That way it cannot quietly promote a
 # regression to the new truth -- a changed image stays a failure a person has to look at.
 #
-# The run starts on every push but first checks whether anything is missing at all, and
-# otherwise stops after a single small job. There is work to do once per platform -- and
+# The run starts on a push that touches what the pictures are made from (the path filter below)
+# and brings a commit no earlier push had. It first checks whether anything is missing at all,
+# and otherwise stops after a single small job. There is work to do once per platform -- and
 # again when a platform's images were deliberately deleted because the design changed.
+#
+# A picture that is missing without such a push is still noticed: the job visual-baseline-reach
+# of test.yml names it and is red. A dispatch of this workflow for the branch then fills it.
 #
 # A push with GITHUB_TOKEN triggers no new workflow. That rules out a loop, but it also
 # means the test run has to be restarted once after the images land, so that it compares
@@ -21,6 +25,36 @@ name: Generate visual baselines
 on:
   push:
     branches-ignore: [main]
+    # What the pictures are made from, and what decides whether one is missing (T-543): one run
+    # per push stood in the queue, whatever the push changed. dist/ is not listed, the pictures
+    # are taken from the sources through Vite. validate_bootstrap_triggers in
+    # workflow_contract.py follows the imports of the spec, the client and the tools to
+    # this list, so an input outside it turns the contract red.
+    paths:
+      - ".github/workflows/visual-baselines-bootstrap.yml"
+      - "apps/web/index.html"
+      - "apps/web/main.tsx"
+      - "apps/web/public/**"
+      - "contracts/application-api/**"
+      - "contracts/fixtures/application-api/**"
+      - "locales/**"
+      - "package-lock.json"
+      - "package.json"
+      - "packages/client/**"
+      - "playwright.config.ts"
+      - "tests/e2e/support/**"
+      - "tests/e2e/visual-baseline.spec.ts"
+      - "tests/e2e/visual-baseline.spec.ts-snapshots/**"
+      - "tests/playwright/workers.ts"
+      - "tests/world/**"
+      - "tools/ci/push-baselines.sh"
+      - "tools/dev/capture-twice.mjs"
+      - "tools/dev/playwright-linux.sh"
+      - "tools/dev/warm-vite.mjs"
+      - "tools/quality/check_visual_baseline_reach.mjs"
+      - "tools/quality/visual_baseline_reach.mjs"
+      - "tsconfig*.json"
+      - "vite.config.ts"
   workflow_dispatch:
     inputs:
       branch:
@@ -43,6 +77,9 @@ env:
 jobs:
   # Without this precheck every push would pay three runners just to learn nothing is missing.
   gap:
+    # `distinct` is false for a commit an earlier push already brought, and a reset or a new
+    # branch on an old commit brings no commit at all: such a push takes no runner (T-543).
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.commits.*.distinct, true)
     runs-on: ubuntu-24.04
     outputs:
       missing: ${{ steps.check.outputs.missing }}
@@ -84,7 +121,7 @@ jobs:
     strategy:
       # Meant one after another: all three jobs write to the same branch. It is not strict --
       # in runs 41862696026, 41868308165, 41870500032 and 41870510335 ubuntu ran while macOS
-      # waited for a runner -- so the push below never forces and fails on a moved branch.
+      # waited for a runner -- so the push below never forces and puts its commit on a moved branch.
       max-parallel: 1
       fail-fast: false
       matrix:
@@ -224,9 +261,10 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add "$snapshots"
           git commit -m "test(e2e): generate baselines for ${{ matrix.os }}"
-          # Refuse to combine the verified snapshot commit with branch changes that arrived
-          # during the run. A later workflow invocation will verify the new branch head.
-          git push origin "HEAD:$TARGET_BRANCH"
+          # A push that arrived during the run starts none of its own unless it changed an input
+          # (the paths above), so the pictures go on top of it; never with force.
+          bash tools/ci/push-baselines.sh "$TARGET_BRANCH" \
+            .github/workflows/visual-baselines-bootstrap.yml
       - name: Upload diagnostics
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7

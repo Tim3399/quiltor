@@ -55,6 +55,7 @@ class LiveServer:
             "QUILTOR_CSP": "",
             "QUILTOR_CSP_CONNECT_EXTRA": "",
             "QUILTOR_TEST_HOOKS": "",
+            "QUILTOR_ASSISTANT_CLIENT_AI": "",
             **environment,
         }
         with patch.dict(os.environ, cleared):
@@ -77,11 +78,11 @@ class LiveServer:
 
         test.addCleanup(stop)
 
-    def get(self, path: str) -> http.client.HTTPResponse:
+    def get(self, path: str, headers: dict[str, str] | None = None) -> http.client.HTTPResponse:
         connection = http.client.HTTPConnection(
             "127.0.0.1", self.httpd.server_address[1], timeout=REQUEST_TIMEOUT
         )
-        connection.request("GET", path)
+        connection.request("GET", path, headers=headers or {})
         response = connection.getresponse()
         response.read()
         connection.close()
@@ -140,7 +141,11 @@ class HtmlOnlyTests(unittest.TestCase):
 
     def test_scripts_and_images_carry_none(self):
         assets = resources.web_assets()
-        script = next((assets / "assets").glob("*.js"))
+        script = next(
+            path
+            for path in (assets / "assets").glob("*.js")
+            if not server.MODEL_WORKER.search(path.name)
+        )
         for path in (f"/assets/{script.name}", "/favicon-32.png", "/theme-boot.js"):
             with self.subTest(path=path):
                 response = self.server.get(path)
@@ -150,6 +155,7 @@ class HtmlOnlyTests(unittest.TestCase):
     def test_a_stored_image_keeps_its_own_sandbox_policy(self):
         handler = MagicMock(spec=server.Handler)
         handler.application = self.server.app
+        handler.headers = {}
         handler.wfile = MagicMock()
         sent: list[tuple[str, str]] = []
         handler.send_header.side_effect = lambda key, value: sent.append((key, value))
@@ -157,7 +163,12 @@ class HtmlOnlyTests(unittest.TestCase):
         self.assertIn((ENFORCE, "default-src 'none'; sandbox"), sent)
 
 
-PROVIDER_ORIGINS = ("api.openai.com", "openrouter.ai", "api.anthropic.com")
+# Where an author's own key may go (T-264, D-185): these three and nothing else.
+PROVIDER_ORIGINS = [
+    "https://api.openai.com",
+    "https://openrouter.ai",
+    "https://api.anthropic.com",
+]
 
 
 # The hosts WebLLM loads a catalog model from (D-197: the Hugging Face CDN is regional).
@@ -170,19 +181,114 @@ WEBLLM_HOSTS = [
 ]
 
 
+class CachedPageTests(unittest.TestCase):
+    """A browser that holds the page asks again with its tag; the policy it keeps must be new."""
+
+    def test_after_a_changed_setting_the_old_tag_brings_the_new_policy(self):
+        for name, before, after in (
+            ("QUILTOR_ASSISTANT_CLIENT_AI", "0", "1"),
+            ("QUILTOR_ASSISTANT_CLIENT_AI", "1", "0"),
+            ("QUILTOR_CSP", "enforce", "report-only"),
+            ("QUILTOR_CSP", "enforce", "off"),
+            ("QUILTOR_CSP_CONNECT_EXTRA", "", "https://models.example.org"),
+        ):
+            with self.subTest(setting=name, before=before, after=after):
+                environment = {"QUILTOR_CSP": "enforce"}
+                first = LiveServer(self, {**environment, name: before})
+                new = LiveServer(self, {**environment, name: after})
+                # A browser takes gzip; the tag of that answer is another one.
+                for coding in ("identity", "gzip"):
+                    taken = {"Accept-Encoding": coding}
+                    old = first.get("/", taken)
+                    encoding = old.getheader("Content-Encoding") or "identity"
+                    self.assertEqual(encoding, coding)
+                    for headers in (
+                        {"If-None-Match": old.getheader("ETag") or ""},
+                        {"If-Modified-Since": old.getheader("Last-Modified") or ""},
+                    ):
+                        answer = new.get("/", {**taken, **headers})
+                        self.assertEqual(answer.status, 200, headers)
+                        fresh = new.get("/", taken)
+                        for policy in (ENFORCE, REPORT_ONLY):
+                            self.assertEqual(answer.getheader(policy), fresh.getheader(policy))
+
+    def test_a_304_for_the_page_carries_the_policy(self):
+        server_ = LiveServer(self, {"QUILTOR_CSP": "enforce"})
+        first = server_.get("/")
+        again = server_.get("/", {"If-None-Match": first.getheader("ETag") or ""})
+        self.assertEqual(again.status, 304)
+        self.assertEqual(again.getheader(ENFORCE), first.getheader(ENFORCE))
+        self.assertEqual(again.getheader("X-Frame-Options"), "DENY")
+
+    def test_no_other_spelling_of_the_page_answers_without_the_policy(self):
+        server_ = LiveServer(self, {"QUILTOR_CSP": "enforce"})
+        date = server_.get("/").getheader("Last-Modified") or ""
+        for headers in ({}, {"If-Modified-Since": date}):
+            with self.subTest(headers=headers):
+                self.assertEqual(server_.get("/%2f/", headers).status, 404)
+
+    def test_the_model_worker_is_under_the_page_s_policy(self):
+        server_ = LiveServer(self, {"QUILTOR_CSP": "enforce"})
+        assets = server_.app.public_assets / "assets"
+        # The address of v3.26.3 is gone: a browser may still keep that one without a policy.
+        self.assertEqual([], list(assets.glob("webllm.worker-*.js")))
+        worker = next(assets.glob("browserAi.worker-*.js"))
+        self.assertIsNotNone(server.MODEL_WORKER.search(f"/assets/{worker.name}"))
+        path = f"/assets/{worker.name}"
+        policy = server_.get("/").getheader(ENFORCE)
+        for coding in ("identity", "gzip"):
+            with self.subTest(coding=coding):
+                first = server_.get(path, {"Accept-Encoding": coding})
+                self.assertEqual(first.getheader(ENFORCE), policy)
+                # `private` too where the answer signs its reader in (T-384).
+                self.assertIn(first.getheader("Cache-Control"), ("no-cache", "private, no-cache"))
+                again = server_.get(
+                    path,
+                    {"Accept-Encoding": coding, "If-None-Match": first.getheader("ETag") or ""},
+                )
+                self.assertEqual((again.status, again.getheader(ENFORCE)), (304, policy))
+
+
 class ConnectSrcTests(unittest.TestCase):
     def test_webllm_hosts_are_the_measured_ones(self):
         self.assertEqual(policy_file()["webllmHosts"], WEBLLM_HOSTS)
+
+    def test_the_provider_origins_are_exactly_the_three(self):
+        self.assertEqual(policy_file()["providerHosts"], PROVIDER_ORIGINS)
 
     def test_connect_src_is_exactly_the_file(self):
         policy = policy_file()
         response = LiveServer(self, {}).get("/")
         self.assertEqual(
             connect_src(str(response.getheader(ENFORCE))),
-            policy["directives"]["connect-src"] + policy["webllmHosts"],
+            policy["directives"]["connect-src"] + WEBLLM_HOSTS + PROVIDER_ORIGINS,
         )
 
-    def test_test_hooks_and_extra_origins_are_appended(self):
+    def test_without_an_own_engine_no_model_host_and_no_provider_is_allowed(self):
+        policy = policy_file()
+        response = LiveServer(
+            self,
+            {
+                "QUILTOR_ASSISTANT_CLIENT_AI": "0",
+                "QUILTOR_CSP_CONNECT_EXTRA": "https://hf.example",
+            },
+        ).get("/")
+        self.assertEqual(
+            connect_src(str(response.getheader(ENFORCE))),
+            [*policy["directives"]["connect-src"], "https://hf.example"],
+        )
+
+    def test_only_the_browser_ai_brings_webassembly(self):
+        """T-277: for the page and the model's worker together, and never `eval` of text."""
+        for flag, wanted in (("", "'self' 'wasm-unsafe-eval'"), ("0", "'self'")):
+            live = LiveServer(self, {"QUILTOR_ASSISTANT_CLIENT_AI": flag})
+            worker = next((live.app.public_assets / "assets").glob("browserAi.worker-*.js"))
+            for path in ("/", f"/assets/{worker.name}"):
+                with self.subTest(flag=flag, path=path):
+                    policy = str(live.get(path).getheader(ENFORCE)).split("; ")
+                    self.assertIn(f"script-src {wanted}", policy)
+
+    def test_extra_origins_are_appended_and_test_hooks_add_none(self):
         policy = policy_file()
         response = LiveServer(
             self,
@@ -196,29 +302,14 @@ class ConnectSrcTests(unittest.TestCase):
             [
                 *policy["directives"]["connect-src"],
                 *policy["webllmHosts"],
-                policy["testHooksOrigin"],
+                *policy["providerHosts"],
                 "https://hf.example",
                 "https://cdn.example:8443",
             ],
         )
 
-    def test_no_provider_origin_even_with_test_hooks(self):
-        # 3.26 lets no browser talk to a provider; T-264 brings the origins back (D-185).
-        for environment in ({}, {"QUILTOR_TEST_HOOKS": "1"}):
-            with self.subTest(environment=environment):
-                response = LiveServer(self, environment).get("/")
-                allowed = connect_src(str(response.getheader(ENFORCE)))
-                for origin in PROVIDER_ORIGINS:
-                    self.assertFalse(
-                        any(origin in entry for entry in allowed), f"{origin} in {allowed}"
-                    )
-
-    def test_test_hooks_other_than_1_add_nothing(self):
-        _, value = content_security_policy("enforce", test_hooks=False) or ("", "")
-        self.assertNotIn(policy_file()["testHooksOrigin"], value)
-
     def test_the_only_wildcard_is_the_hugging_face_cdn_in_connect_src(self):
-        _, value = content_security_policy("enforce", test_hooks=True) or ("", "")
+        _, value = content_security_policy("enforce") or ("", "")
         starred = [
             (item.split(" ")[0], source)
             for item in value.split("; ")

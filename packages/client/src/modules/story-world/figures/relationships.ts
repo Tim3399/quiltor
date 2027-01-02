@@ -3,6 +3,7 @@ import {
   graphConnectionHandles,
   graphConnectionKey,
   graphConnectionKind,
+  graphEdgeAppearanceLabels,
   graphEdgeLineStyle,
   graphRelationshipKind,
 } from "../../graph";
@@ -31,11 +32,27 @@ export function kindLabel(kind: FigureKind | undefined, t: (key: MessageKey) => 
   return t("figure");
 }
 
+/** The labels the two relationship inspectors of the figure board share. */
+export function relationshipInspectorLabels(t: (key: MessageKey) => string) {
+  return {
+    title: t("relationship"),
+    directed: t("directed"),
+    conflict: t("relationConflict"),
+    ...graphEdgeAppearanceLabels(t),
+  };
+}
+
+/** The zoom at which each tier begins. */
+const TIER_BEGINS = { overview: 0, compact: 0.34, detail: 0.68 } as const;
+
 export function semanticZoomTier(zoom: number): SemanticZoomTier {
-  if (zoom < 0.34) return "overview";
-  if (zoom < 0.68) return "compact";
+  if (zoom < TIER_BEGINS.compact) return "overview";
+  if (zoom < TIER_BEGINS.detail) return "compact";
   return "detail";
 }
+
+/** The same zooms in order, for a fit that has to know the cards of every tier. */
+export const SEMANTIC_ZOOM_TIER_STARTS = Object.values(TIER_BEGINS);
 
 /*
  * A card is 200x96 (see .story-node). Two cards clear each other once they are a card plus
@@ -75,15 +92,18 @@ function* nearbyCells(): Generator<{ x: number; y: number }> {
  * same coordinates. Elements are visited top-to-bottom and left-to-right, and one that has
  * room where it already stands does not move at all, so the arrangement the author built
  * survives and the result is the same on every run.
+ *
+ * A pinned card keeps its place, on the grid or off it, and the others give way to it.
  */
 export function alignNodesToGrid(nodes: FigureNode[]) {
   const order = nodes
     .map((node, index) => ({ node, index }))
+    .filter(({ node }) => !node.pinned)
     .sort(
       (left, right) =>
         left.node.y - right.node.y || left.node.x - right.node.x || left.index - right.index,
     );
-  const placed: Array<{ x: number; y: number }> = [];
+  const placed: Array<{ x: number; y: number }> = nodes.filter((node) => node.pinned);
   const positions = new Map<number, { x: number; y: number }>();
 
   for (const { node, index } of order) {
@@ -237,6 +257,24 @@ export function relationshipKey(from: string, to: string, directed: boolean) {
   return graphConnectionKey(from, to, directed);
 }
 
+/** The relationship that already connects these two in the same way at the active moment. */
+export function activeRelationshipLike(
+  edges: FigureEdge[],
+  timeline: TimelineMoment[],
+  activeId: string | null,
+  candidate: Pick<FigureEdge, "from" | "to" | "directed">,
+) {
+  const candidateKey = relationshipKey(candidate.from, candidate.to, !!candidate.directed);
+  return edges.find((edge) => {
+    const resolved = resolveRelationship(edge, timeline, activeId);
+    return (
+      resolved.active &&
+      relationshipKey(resolved.from, resolved.to, !!resolved.directed) === candidateKey
+    );
+  });
+}
+
+/** Whether a relationship changed to `candidate` would be there twice. */
 export function relationshipConflicts(
   edges: FigureEdge[],
   timeline: TimelineMoment[],
@@ -244,15 +282,31 @@ export function relationshipConflicts(
   edgeId: string,
   candidate: Pick<FigureEdge, "from" | "to" | "directed">,
 ) {
-  const candidateKey = relationshipKey(candidate.from, candidate.to, !!candidate.directed);
-  return edges.some((edge) => {
-    if (edge.id === edgeId) return false;
-    const resolved = resolveRelationship(edge, timeline, activeId);
-    return (
-      resolved.active &&
-      relationshipKey(resolved.from, resolved.to, !!resolved.directed) === candidateKey
-    );
-  });
+  const others = edges.filter((edge) => edge.id !== edgeId);
+  return Boolean(activeRelationshipLike(others, timeline, activeId, candidate));
+}
+
+/** A new relationship. Drawn at a moment, it exists from that moment on and not before. */
+export function newRelationship(
+  ends: Pick<FigureEdge, "id" | "from" | "to" | "fromHandle" | "toHandle"> & { directed: boolean },
+  activeMomentId: string | null,
+): FigureEdge {
+  const look = {
+    label: "",
+    lineStyle: "solid",
+    relationshipKind: "general",
+    color: "auto",
+  } as const;
+  return {
+    ...ends,
+    ...look,
+    ...(activeMomentId
+      ? {
+          active: false,
+          versions: [{ momentId: activeMomentId, ...look, directed: ends.directed, active: true }],
+        }
+      : {}),
+  };
 }
 
 export function relationshipHandles(edge: FigureEdge, nodes: FigureNode[]) {

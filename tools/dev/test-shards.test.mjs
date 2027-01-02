@@ -287,10 +287,28 @@ test("the workflow names a slot shape for every system", () => {
     workflowShapes().map(({ os, slots, maxTests }) => [os, slots, maxTests]),
     [
       ["linux", 6, Infinity],
-      ["windows", 14, 100],
+      ["windows", 20, 100],
       ["macos", 4, Infinity],
     ],
   );
+});
+
+test("each process of the pull-request smoke test stays within the Windows cap", (t) => {
+  const smoke = workflow.split("\n  cross-platform-smoke:\n")[1].split(/\n {2}[a-z]/)[0];
+  const processes = smoke
+    .split("npx playwright test ")
+    .slice(1)
+    .map((command) => command.split("--output=")[0].match(/[\w-]+\.spec\.ts/g));
+  assert.equal(processes.length, 2);
+  const product = testsFromReport(listSuite("product"));
+  const cap = workflowShapes().find(({ os }) => os === "windows").maxTests;
+  for (const specs of processes) {
+    const counts = specs.map((spec) => product.filter(({ file }) => file === spec).length);
+    assert.ok(!counts.includes(0), `a spec of ${specs.join(", ")} has no test`);
+    const total = counts.reduce((sum, count) => sum + count, 0);
+    t.diagnostic(`${total} of ${cap}: ${specs.join(", ")}`);
+    assert.ok(total <= cap, `${total} tests in one process, at most ${cap}: ${specs.join(", ")}`);
+  }
 });
 
 test("for the current suites every system's slots hold every test exactly once", () => {

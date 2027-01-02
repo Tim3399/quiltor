@@ -432,7 +432,7 @@
         },
         "sub": "Kontrolliert die offiziellen Seewege.",
         "type": "organisation",
-        "x": 840,
+        "x": 920,
         "y": 80
       },
       {
@@ -453,7 +453,7 @@
         },
         "sub": "Seine Linien reagieren auf kommende Entscheidungen.",
         "type": "objekt",
-        "x": 1220,
+        "x": 1300,
         "y": 80
       },
       {
@@ -473,7 +473,7 @@
         },
         "sub": "Eine Küstenlinie, die nicht am Meer endet.",
         "type": "objekt",
-        "x": 1220,
+        "x": 1300,
         "y": 310
       },
       {
@@ -625,7 +625,7 @@
         },
         "sub": "Liest Veränderungen in lebenden Karten.",
         "type": "person",
-        "x": 840,
+        "x": 920,
         "y": 310
       },
       {
@@ -645,7 +645,7 @@
         },
         "sub": "Findet Wege durch den Kartennebel.",
         "type": "tier",
-        "x": 1220,
+        "x": 1300,
         "y": 540
       },
       {
@@ -736,7 +736,7 @@
         },
         "sub": "Kennt jede Strömung zwischen Steg und Klippe.",
         "type": "person",
-        "x": 840,
+        "x": 920,
         "y": 540
       },
       {
@@ -760,7 +760,7 @@
         },
         "sub": "Der letzte Steg vor dem offenen Wasser.",
         "type": "ort",
-        "x": 840,
+        "x": 920,
         "y": 770
       },
       {
@@ -1082,25 +1082,25 @@
     "nodes": [
       {
         "boardId": "main-storyboard",
-        "height": 620,
+        "height": 1100,
         "id": "group-act-one",
         "kind": "group",
         "label": "I · Nordhafen",
         "text": "Vom ersten Hinweis zum gemeinsamen Aufbruch.",
-        "width": 760,
+        "width": 860,
         "x": 30,
         "y": 30,
         "zIndex": 0
       },
       {
         "boardId": "main-storyboard",
-        "height": 620,
+        "height": 1100,
         "id": "group-act-two",
         "kind": "group",
         "label": "II · Kartennebel",
         "text": "Hinaus über das Wasser, wo die Karten enden.",
         "width": 650,
-        "x": 830,
+        "x": 930,
         "y": 30,
         "zIndex": 0
       },
@@ -1148,7 +1148,7 @@
           "id": "mara",
           "kind": "entity"
         },
-        "width": 260,
+        "width": 380,
         "x": 460,
         "y": 190,
         "zIndex": 1
@@ -1177,7 +1177,7 @@
         },
         "width": 260,
         "x": 460,
-        "y": 430,
+        "y": 880,
         "zIndex": 1
       },
       {
@@ -1188,7 +1188,7 @@
         "label": "Wendepunkt",
         "text": "Die Gilde sperrt den Hafen.\n\nAus einer Suche nach Antworten wird die Entscheidung, gemeinsam aufzubrechen.",
         "width": 330,
-        "x": 870,
+        "x": 970,
         "y": 190,
         "zIndex": 1
       },
@@ -1203,7 +1203,7 @@
           "kind": "chapter"
         },
         "width": 240,
-        "x": 870,
+        "x": 970,
         "y": 430,
         "zIndex": 1
       },
@@ -1219,7 +1219,7 @@
         },
         "text": "Aufbruch ins Unbekannte.",
         "width": 250,
-        "x": 1190,
+        "x": 1290,
         "y": 430,
         "zIndex": 1
       },

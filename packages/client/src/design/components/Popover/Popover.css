@@ -25,10 +25,25 @@
 }
 
 .ui-popover-sheet {
+  /* A column: content that scrolls by itself shrinks to what the header leaves. */
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  /* A safety net for large text, where the fixed rows alone may outgrow the sheet. */
+  overflow: auto;
+  overscroll-behavior: contain;
   padding: var(--spacing-regular-tight);
 }
 
+/* The header stands still and only the content scrolls: the way out stays in sight. */
 .ui-sheet.ui-popover-sheet-container {
   height: auto;
   max-height: min(88dvh, 100%);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.ui-popover-sheet-container > .ui-sheet__header {
+  flex: none;
 }

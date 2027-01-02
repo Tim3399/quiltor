@@ -1,12 +1,21 @@
 import { describe, expect, it } from "vitest";
+import { de } from "../../../../../../locales/de";
+import en from "../../../../../../locales/en";
+import type { Translate } from "../../../i18n";
 import type { FigureState } from "../model";
 import {
   applyFigureNodeContext,
   belongsOnFigureBoard,
   combineFigureFlowEdges,
   createFigureFlowNodes,
+  createJourneyFlowEdges,
   createRelationshipFlowEdges,
 } from "./figureCanvasModel";
+
+const translate = (messages: Record<keyof typeof de, string>) =>
+  ((key: keyof typeof de, variables: Record<string, string> = {}) =>
+    messages[key].replace(/\{(\w+)\}/g, (_, name: string) => variables[name])) as Translate;
+const t = translate(de);
 
 const state: FigureState = {
   nodes: [
@@ -30,15 +39,14 @@ const state: FigureState = {
 };
 
 describe("figure canvas model", () => {
-  it("keeps node persistence flags and semantic LOD in the flow projection", () => {
-    const nodes = createFigureFlowNodes(state.nodes, "overview");
+  it("keeps node persistence flags in the flow projection", () => {
+    const nodes = createFigureFlowNodes(state.nodes, t);
 
     expect(nodes.map((node) => node.position)).toEqual([
       { x: 0, y: 0 },
       { x: 300, y: 0 },
       { x: 150, y: 240 },
     ]);
-    expect(nodes[0].data).toMatchObject({ zoomTier: "overview" });
     expect(nodes[1].draggable).toBe(false);
 
     const withGuests = applyFigureNodeContext(
@@ -51,7 +59,7 @@ describe("figure canvas model", () => {
   });
 
   it("projects every relationship and hides only relationship edges when requested", () => {
-    const relationships = createRelationshipFlowEdges(state, [], null, "e2");
+    const relationships = createRelationshipFlowEdges(state, [], null);
 
     expect(relationships.map((edge) => edge.id)).toEqual(["e1", "e2", "e3"]);
     expect(relationships[1]).toMatchObject({
@@ -60,7 +68,7 @@ describe("figure canvas model", () => {
       target: "c",
       sourceHandle: "out",
       targetHandle: "in",
-      selected: true,
+      selected: false,
       className:
         "graph-relationship-edge edge-line-dotted edge-dotted edge-directed edge-color-blue",
       type: "graphRelationship",
@@ -83,6 +91,21 @@ describe("figure canvas model", () => {
     expect(relationships[0].selected).toBe(false);
     expect(combineFigureFlowEdges(relationships, [], false)).toEqual([]);
     expect(combineFigureFlowEdges(relationships, [], true)).toHaveLength(3);
+  });
+
+  it("gives one empty list for every figure without a journey (F-393s6-1)", () => {
+    const journeyOf = (selected: FigureState["nodes"][number]) =>
+      createJourneyFlowEdges({
+        state,
+        selected,
+        timeline: [],
+        presence: [],
+        activeMomentId: null,
+        journeyOverlayOpen: true,
+        t,
+      });
+    expect(journeyOf(state.nodes[0])).toEqual([]);
+    expect(journeyOf(state.nodes[1])).toBe(journeyOf(state.nodes[0]));
   });
 
   it("reads legacy gold style as color only until an explicit color is stored", () => {
@@ -119,13 +142,33 @@ describe("belongsOnFigureBoard", () => {
     edges: [],
   };
 
+  it("names every card by its kind and name, for the marker it is from afar (F-393s4-2)", () => {
+    const [mara] = createFigureFlowNodes(
+      [{ id: "mara", x: 0, y: 0, name: "Mara", type: "person", label: "Lotsin" }],
+      t,
+    );
+    expect(mara.ariaLabel).toBe("Lotsin: Mara");
+    expect(createFigureFlowNodes(world.nodes, t)[1].ariaLabel).toBe("Ort: Hafen");
+  });
+
+  it.each([
+    ["Figur: Ohne Titel", t],
+    ["Character: Untitled", translate(en)],
+  ])("names a card without a name as the list does: %s (F-393s5-4)", (label, language) => {
+    const [card] = createFigureFlowNodes(
+      [{ id: "new", x: 0, y: 0, name: "", type: "person" }],
+      language,
+    );
+    expect(card.ariaLabel).toBe(label);
+  });
+
   it("stacks a favourite above ordinary elements, whatever order they were made in", () => {
     const nodes = createFigureFlowNodes(
       [
         { id: "fav", x: 0, y: 0, name: "Libelle", type: "ort", important: true },
         { id: "later", x: 0, y: 0, name: "Später", type: "ort" },
       ],
-      "overview",
+      t,
     );
 
     expect(nodes.map((node) => node.zIndex)).toEqual([4, 0]);
@@ -133,10 +176,7 @@ describe("belongsOnFigureBoard", () => {
 
   it("leaves a map out, because it is the sheet and not an element of the world", () => {
     expect(belongsOnFigureBoard(world.nodes[2])).toBe(false);
-    expect(createFigureFlowNodes(world.nodes, "detail").map((node) => node.id)).toEqual([
-      "mara",
-      "hafen",
-    ]);
+    expect(createFigureFlowNodes(world.nodes, t).map((node) => node.id)).toEqual(["mara", "hafen"]);
   });
 
   it("leaves an ordinary place standing", () => {
@@ -144,7 +184,7 @@ describe("belongsOnFigureBoard", () => {
   });
 
   it("changes nothing in the document -- the filtering happens when drawing", () => {
-    createFigureFlowNodes(world.nodes, "detail");
+    createFigureFlowNodes(world.nodes, t);
 
     expect(world.nodes).toHaveLength(3);
   });

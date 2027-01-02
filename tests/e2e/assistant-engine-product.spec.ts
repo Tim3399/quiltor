@@ -1,4 +1,6 @@
 import type { Locator, Page, TestInfo } from "@playwright/test";
+import { mockAssistantStatus } from "./support/assistant";
+import { overrideCapabilities } from "./support/capabilities";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 // D-T-275-F1: the switch as a hosted product server shows it -- no test-hook slot, so the
@@ -20,23 +22,11 @@ async function hosted(page: Page, { serverAi, webgpu }: { serverAi: boolean; web
       get: () => ({ requestAdapter: async () => adapter }),
     });
   }, webgpu);
-  await page.route("**/api/capabilities", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    await route.fulfill({
-      response,
-      json: {
-        ...body,
-        instance: { ...body.instance, assistantInstall: false, clientAi: true, testHooks: false },
-        user: { ...body.user, serverAi },
-      },
-    });
+  await overrideCapabilities(page, {
+    instance: { assistantInstall: false, clientAi: true, testHooks: false },
+    user: { serverAi },
   });
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({
-      json: { ok: true, available: true, mode: "local", reason: "", chunks: 0, premium: serverAi },
-    }),
-  );
+  await mockAssistantStatus(page, { premium: serverAi });
 }
 
 async function shoot(drawer: Locator, testInfo: TestInfo, name: string) {
@@ -46,6 +36,7 @@ async function shoot(drawer: Locator, testInfo: TestInfo, name: string) {
 }
 
 async function openAssistant(page: Page, name: string) {
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, name);
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();

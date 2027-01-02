@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { createTestWorld, expect, test } from "./support/world-fixture";
+import { seedExampleWorld } from "./support/example-world";
+import { expect, test } from "./support/world-fixture";
 
 // The server writes its structured log to QUILTOR_LOG_FILE; the suite learns the path from
 // PLAYWRIGHT_SERVER_LOG. CI must never lose this proof silently, so there a missing path is a
@@ -44,7 +45,7 @@ test("The error id the editor shows for a rejected save is the one in the server
     return;
   }
 
-  const world = await createTestWorld(page, "Fehler-ID");
+  const world = await seedExampleWorld(page, { open: false });
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("toolbar", { name: "Manuskript" }).waitFor();
   const editor = page.getByLabel("Kapiteltext");

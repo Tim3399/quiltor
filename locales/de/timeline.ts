@@ -1,15 +1,17 @@
 // Timeline-only wording. "Timeline", "Zeitpunkt", "Beziehung", "Gerichtet", and the moment
 // actions live in shared.ts because the figures and places areas also use them.
 export const timeline = {
-  timelineUndo: "Timeline rückgängig",
-  timelineRedo: "Timeline wiederholen",
+  timelineUndo: "Rückgängig",
+  timelineRedo: "Wiederholen",
+  timelineHistoryLabel: "Timeline-Verlauf",
   timelineEmptyTitle: "Noch keine Timeline",
   timelineEmptyHelp: "Ein Zeitpunkt hält fest, was sich ab dort in der Welt ändert.",
   timelinePrevious: "Vorheriger Zeitpunkt",
   timelineNext: "Nächster Zeitpunkt",
   timelineOf: "{current} von {total}",
   timelinePoint: "Zeitpunkt {number}",
-  timelineOwnChanges: "{count} eigene Änderungen. Spätere Zeitpunkte erben diesen Stand.",
+  timelineOwnChanges:
+    "{count} {count|eigene Änderung|eigene Änderungen}. Spätere Zeitpunkte erben diesen Stand.",
   timelineEarlier: "Früher",
   timelineLater: "Später",
   timelineActions: "Zeitpunktaktionen",
@@ -18,6 +20,8 @@ export const timeline = {
     "Dieser Zeitpunkt wird von Kapitel {chapters} verwendet und kann deshalb nicht gelöscht werden.",
   timelineMomentUsedByChapters:
     "Dieser Zeitpunkt wird von {count} Kapiteln verwendet ({chapters}) und kann deshalb nicht gelöscht werden.",
+  timelineMomentUsedNote: "Verwendet von Kapitel {chapters}.",
+  timelineMomentUsedNotePlural: "Verwendet von {count} Kapiteln ({chapters}).",
   timelineOpenChapter: "Kapitel „{chapter}“ öffnen",
   timelineRangeConflictTitle: "Kapitelzeitraum bleibt gültig",
   timelineRangeConflictDescription:
@@ -41,9 +45,13 @@ export const timeline = {
   timelineDeathSelected: "Klicken, um das gewählte Element zuzuordnen",
   timelineDeathHelp: "Figur hier ablegen oder zuerst auswählen",
   timelineDeleteDescription:
-    "„{title}“ und {count} eigene Änderungen werden entfernt. Spätere Zeitpunkte erben dadurch einen anderen Stand.",
+    "„{title}“ und {count} {count|eigene Änderung|eigene Änderungen} werden entfernt. Spätere Zeitpunkte erben dadurch einen anderen Stand.",
   deleteTimeMomentDescription:
     "„{title}“ wird aus der Timeline entfernt. Beziehungsänderungen an diesem Zeitpunkt fallen auf den vorherigen Stand zurück.",
+  timelineInspectorLabel: "Zeitpunkt-Inspector",
+  timelineMomentKind: "Zeitpunkt",
+  timelineOpenPanel: "Zeitpunkt öffnen",
+  timelineClosePanel: "Zeitpunkt schließen",
   timelineCloseRelation: "Beziehungs-Inspector schließen",
   timelineLabelFromHere: "Bezeichnung ab hier",
   timelineInherited: "Geerbt: {value}",

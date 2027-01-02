@@ -15,6 +15,36 @@
       "null": "reject"
     },
     {
+      "id": "grammar-groups-off",
+      "path": "/payload/grammarGroupsOff",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "style-words",
+      "path": "/payload/styleWords",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "style-ignored-words",
+      "path": "/payload/styleIgnoredWords",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "style-groups-off",
+      "path": "/payload/styleGroupsOff",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "style-thresholds",
+      "path": "/payload/styleThresholds",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
       "id": "word-description",
       "path": "/payload/words/1/d",
       "absent": "accept",
@@ -75,6 +105,50 @@
       "path": "/payload/chapters/0/storyTime/endMomentId",
       "absent": "accept",
       "null": "reject"
+    },
+    {
+      "id": "chapter-word-target",
+      "path": "/payload/chapters/0/wordTarget",
+      "absent": "accept",
+      "null": "reject"
+    },
+    { "id": "writing-goal", "path": "/payload/writingGoal", "absent": "accept", "null": "reject" },
+    {
+      "id": "writing-goal-words",
+      "path": "/payload/writingGoal/wordTarget",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "writing-goal-daily",
+      "path": "/payload/writingGoal/dailyWords",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "writing-goal-due-date",
+      "path": "/payload/writingGoal/dueDate",
+      "absent": "accept",
+      "null": "reject"
+    },
+    { "id": "writing-days", "path": "/payload/writingDays", "absent": "accept", "null": "reject" },
+    {
+      "id": "writing-garden",
+      "path": "/payload/writingGarden",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "writing-garden-minimums",
+      "path": "/payload/writingGarden/minimums",
+      "absent": "accept",
+      "null": "reject"
+    },
+    {
+      "id": "writing-garden-kept-days",
+      "path": "/payload/writingGarden/keptDays",
+      "absent": "accept",
+      "null": "reject"
     }
   ],
   "cases": [
@@ -112,6 +186,34 @@
       "path": "/payload/bookLayout/sceneSymbol",
       "value": "   ",
       "expect": "reject"
+    },
+    {
+      "id": "book-layout-line-terminator-scene-symbol",
+      "operation": "set",
+      "path": "/payload/bookLayout/sceneSymbol",
+      "value": "*\n",
+      "expect": "accept"
+    },
+    {
+      "id": "book-layout-scene-symbol-byte-order-mark",
+      "operation": "set",
+      "path": "/payload/bookLayout/sceneSymbol",
+      "value": "\ufeff",
+      "expect": "reject"
+    },
+    {
+      "id": "book-layout-scene-symbol-next-line",
+      "operation": "set",
+      "path": "/payload/bookLayout/sceneSymbol",
+      "value": "\u0085",
+      "expect": "accept"
+    },
+    {
+      "id": "book-layout-scene-symbol-unit-separator",
+      "operation": "set",
+      "path": "/payload/bookLayout/sceneSymbol",
+      "value": "\u001f",
+      "expect": "accept"
     },
     {
       "id": "book-layout-extension",
@@ -540,6 +642,34 @@
       "expect": "reject"
     },
     {
+      "id": "story-time-byte-order-mark-start",
+      "operation": "set",
+      "path": "/payload/chapters/0/storyTime/startMomentId",
+      "value": "\ufeffarrival",
+      "expect": "reject"
+    },
+    {
+      "id": "story-time-next-line-start",
+      "operation": "set",
+      "path": "/payload/chapters/0/storyTime/startMomentId",
+      "value": "\u0085arrival",
+      "expect": "accept"
+    },
+    {
+      "id": "story-time-byte-order-mark-end",
+      "operation": "set",
+      "path": "/payload/chapters/0/storyTime/endMomentId",
+      "value": "departure\ufeff",
+      "expect": "reject"
+    },
+    {
+      "id": "story-time-unit-separator-end",
+      "operation": "set",
+      "path": "/payload/chapters/0/storyTime/endMomentId",
+      "value": "departure\u001f",
+      "expect": "accept"
+    },
+    {
       "id": "story-time-identical-range-ends",
       "operation": "set",
       "path": "/payload/chapters/0/storyTime/endMomentId",
@@ -551,6 +681,66 @@
       "operation": "set",
       "path": "/payload/chapters/0/storyTime/futureField",
       "value": { "preserved": true },
+      "expect": "accept"
+    },
+    {
+      "id": "import-source-file-name-byte-order-mark",
+      "operation": "set",
+      "path": "/payload/importSource",
+      "value": {
+        "version": 2,
+        "fileName": "\ufeff",
+        "format": "docx",
+        "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "importedAt": "2026-01-01T00:00:00Z",
+        "counts": {
+          "sourceWords": 1,
+          "sourceParagraphs": 1,
+          "importedWords": 1,
+          "importedParagraphs": 1
+        },
+        "warnings": []
+      },
+      "expect": "reject"
+    },
+    {
+      "id": "import-source-file-name-next-line",
+      "operation": "set",
+      "path": "/payload/importSource",
+      "value": {
+        "version": 2,
+        "fileName": "\u0085",
+        "format": "docx",
+        "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "importedAt": "2026-01-01T00:00:00Z",
+        "counts": {
+          "sourceWords": 1,
+          "sourceParagraphs": 1,
+          "importedWords": 1,
+          "importedParagraphs": 1
+        },
+        "warnings": []
+      },
+      "expect": "accept"
+    },
+    {
+      "id": "import-source-file-name-unit-separator",
+      "operation": "set",
+      "path": "/payload/importSource",
+      "value": {
+        "version": 2,
+        "fileName": "\u001f",
+        "format": "docx",
+        "sourceSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "importedAt": "2026-01-01T00:00:00Z",
+        "counts": {
+          "sourceWords": 1,
+          "sourceParagraphs": 1,
+          "importedWords": 1,
+          "importedParagraphs": 1
+        },
+        "warnings": []
+      },
       "expect": "accept"
     },
     {
@@ -662,6 +852,327 @@
       "expect": "reject"
     },
     {
+      "id": "trash-story-time",
+      "operation": "set",
+      "path": "/payload/trash/0/chapter/storyTime",
+      "value": { "startMomentId": "arrival" },
+      "expect": "accept"
+    },
+    {
+      "id": "trash-story-time-byte-order-mark",
+      "operation": "set",
+      "path": "/payload/trash/0/chapter/storyTime",
+      "value": { "startMomentId": "\ufeffarrival" },
+      "expect": "reject"
+    },
+    {
+      "id": "grammar-group-of-a-later-version",
+      "operation": "set",
+      "path": "/payload/grammarGroupsOff",
+      "value": ["spelling", "dialogue"],
+      "expect": "accept"
+    },
+    {
+      "id": "grammar-group-not-a-string",
+      "operation": "set",
+      "path": "/payload/grammarGroupsOff",
+      "value": [null],
+      "expect": "reject"
+    },
+    {
+      "id": "grammar-groups-above-max",
+      "operation": "set",
+      "path": "/payload/grammarGroupsOff",
+      "value": { "$special": "list", "of": "a", "count": 51 },
+      "expect": "reject"
+    },
+    {
+      "id": "style-thresholds-at-max",
+      "operation": "set",
+      "path": "/payload/styleThresholds",
+      "value": {
+        "group-0": 1,
+        "group-1": 1,
+        "group-2": 1,
+        "group-3": 1,
+        "group-4": 1,
+        "group-5": 1,
+        "group-6": 1,
+        "group-7": 1,
+        "group-8": 1,
+        "group-9": 1,
+        "group-10": 1,
+        "group-11": 1,
+        "group-12": 1,
+        "group-13": 1,
+        "group-14": 1,
+        "group-15": 1,
+        "group-16": 1,
+        "group-17": 1,
+        "group-18": 1,
+        "group-19": 1,
+        "group-20": 1,
+        "group-21": 1,
+        "group-22": 1,
+        "group-23": 1,
+        "group-24": 1,
+        "group-25": 1,
+        "group-26": 1,
+        "group-27": 1,
+        "group-28": 1,
+        "group-29": 1,
+        "group-30": 1,
+        "group-31": 1,
+        "group-32": 1,
+        "group-33": 1,
+        "group-34": 1,
+        "group-35": 1,
+        "group-36": 1,
+        "group-37": 1,
+        "group-38": 1,
+        "group-39": 1,
+        "group-40": 1,
+        "group-41": 1,
+        "group-42": 1,
+        "group-43": 1,
+        "group-44": 1,
+        "group-45": 1,
+        "group-46": 1,
+        "group-47": 1,
+        "group-48": 1,
+        "group-49": 1
+      },
+      "expect": "accept"
+    },
+    {
+      "id": "style-thresholds-above-max",
+      "operation": "set",
+      "path": "/payload/styleThresholds",
+      "value": {
+        "group-0": 1,
+        "group-1": 1,
+        "group-2": 1,
+        "group-3": 1,
+        "group-4": 1,
+        "group-5": 1,
+        "group-6": 1,
+        "group-7": 1,
+        "group-8": 1,
+        "group-9": 1,
+        "group-10": 1,
+        "group-11": 1,
+        "group-12": 1,
+        "group-13": 1,
+        "group-14": 1,
+        "group-15": 1,
+        "group-16": 1,
+        "group-17": 1,
+        "group-18": 1,
+        "group-19": 1,
+        "group-20": 1,
+        "group-21": 1,
+        "group-22": 1,
+        "group-23": 1,
+        "group-24": 1,
+        "group-25": 1,
+        "group-26": 1,
+        "group-27": 1,
+        "group-28": 1,
+        "group-29": 1,
+        "group-30": 1,
+        "group-31": 1,
+        "group-32": 1,
+        "group-33": 1,
+        "group-34": 1,
+        "group-35": 1,
+        "group-36": 1,
+        "group-37": 1,
+        "group-38": 1,
+        "group-39": 1,
+        "group-40": 1,
+        "group-41": 1,
+        "group-42": 1,
+        "group-43": 1,
+        "group-44": 1,
+        "group-45": 1,
+        "group-46": 1,
+        "group-47": 1,
+        "group-48": 1,
+        "group-49": 1,
+        "group-50": 1
+      },
+      "expect": "reject"
+    },
+    {
+      "id": "style-words-empty-word",
+      "operation": "set",
+      "path": "/payload/styleWords",
+      "value": [""],
+      "expect": "reject"
+    },
+    {
+      "id": "style-words-not-a-string",
+      "operation": "set",
+      "path": "/payload/styleWords",
+      "value": [{ "w": "eben" }],
+      "expect": "reject"
+    },
+    {
+      "id": "style-words-at-max",
+      "operation": "set",
+      "path": "/payload/styleWords",
+      "value": { "$special": "list", "of": "a", "count": 500 },
+      "expect": "accept"
+    },
+    {
+      "id": "style-words-above-max",
+      "operation": "set",
+      "path": "/payload/styleWords",
+      "value": { "$special": "list", "of": "a", "count": 501 },
+      "expect": "reject"
+    },
+    {
+      "id": "style-words-longest-word",
+      "operation": "set",
+      "path": "/payload/styleWords",
+      "value": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "expect": "accept"
+    },
+    {
+      "id": "style-words-word-too-long",
+      "operation": "set",
+      "path": "/payload/styleWords",
+      "value": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "expect": "reject"
+    },
+    {
+      "id": "style-ignored-words-empty-word",
+      "operation": "set",
+      "path": "/payload/styleIgnoredWords",
+      "value": [""],
+      "expect": "reject"
+    },
+    {
+      "id": "style-ignored-words-not-a-string",
+      "operation": "set",
+      "path": "/payload/styleIgnoredWords",
+      "value": [{ "w": "eben" }],
+      "expect": "reject"
+    },
+    {
+      "id": "style-ignored-words-at-max",
+      "operation": "set",
+      "path": "/payload/styleIgnoredWords",
+      "value": { "$special": "list", "of": "a", "count": 500 },
+      "expect": "accept"
+    },
+    {
+      "id": "style-ignored-words-above-max",
+      "operation": "set",
+      "path": "/payload/styleIgnoredWords",
+      "value": { "$special": "list", "of": "a", "count": 501 },
+      "expect": "reject"
+    },
+    {
+      "id": "style-ignored-words-longest-word",
+      "operation": "set",
+      "path": "/payload/styleIgnoredWords",
+      "value": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "expect": "accept"
+    },
+    {
+      "id": "style-ignored-words-word-too-long",
+      "operation": "set",
+      "path": "/payload/styleIgnoredWords",
+      "value": [
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      ],
+      "expect": "reject"
+    },
+    {
+      "id": "style-group-of-a-later-version",
+      "operation": "set",
+      "path": "/payload/styleGroupsOff",
+      "value": ["passive", "rhythm"],
+      "expect": "accept"
+    },
+    {
+      "id": "style-group-empty",
+      "operation": "set",
+      "path": "/payload/styleGroupsOff",
+      "value": [""],
+      "expect": "reject"
+    },
+    {
+      "id": "style-group-not-a-string",
+      "operation": "set",
+      "path": "/payload/styleGroupsOff",
+      "value": [1],
+      "expect": "reject"
+    },
+    {
+      "id": "style-groups-at-max",
+      "operation": "set",
+      "path": "/payload/styleGroupsOff",
+      "value": { "$special": "list", "of": "a", "count": 50 },
+      "expect": "accept"
+    },
+    {
+      "id": "style-groups-above-max",
+      "operation": "set",
+      "path": "/payload/styleGroupsOff",
+      "value": { "$special": "list", "of": "a", "count": 51 },
+      "expect": "reject"
+    },
+    {
+      "id": "style-threshold-of-a-later-version",
+      "operation": "set",
+      "path": "/payload/styleThresholds",
+      "value": { "longSentence": 0, "rhythm": 1000 },
+      "expect": "accept"
+    },
+    {
+      "id": "style-threshold-above-max",
+      "operation": "set",
+      "path": "/payload/styleThresholds/longSentence",
+      "value": 1001,
+      "expect": "reject"
+    },
+    {
+      "id": "style-threshold-below-min",
+      "operation": "set",
+      "path": "/payload/styleThresholds/longSentence",
+      "value": -1,
+      "expect": "reject"
+    },
+    {
+      "id": "style-threshold-not-an-integer",
+      "operation": "set",
+      "path": "/payload/styleThresholds/longSentence",
+      "value": 1.5,
+      "expect": "reject"
+    },
+    {
+      "id": "style-threshold-bool-is-not-integer",
+      "operation": "set",
+      "path": "/payload/styleThresholds/longSentence",
+      "value": true,
+      "expect": "reject"
+    },
+    {
+      "id": "style-thresholds-not-an-object",
+      "operation": "set",
+      "path": "/payload/styleThresholds",
+      "value": [30],
+      "expect": "reject"
+    },
+    {
       "id": "unknown-envelope-key",
       "operation": "set",
       "path": "/worldId",
@@ -679,6 +1190,550 @@
       "id": "required-payload-absent",
       "operation": "remove",
       "path": "/payload",
+      "expect": "reject"
+    },
+    {
+      "id": "chapter-word-target-at-min",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": 1,
+      "expect": "accept"
+    },
+    {
+      "id": "chapter-word-target-at-max",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": 1000000,
+      "expect": "accept"
+    },
+    {
+      "id": "chapter-word-target-zero",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": 0,
+      "expect": "reject"
+    },
+    {
+      "id": "chapter-word-target-above-max",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": 1000001,
+      "expect": "reject"
+    },
+    {
+      "id": "chapter-word-target-fraction",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": 1.5,
+      "expect": "reject"
+    },
+    {
+      "id": "chapter-word-target-bool",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": true,
+      "expect": "reject"
+    },
+    {
+      "id": "chapter-word-target-text",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": "500",
+      "expect": "reject"
+    },
+    {
+      "id": "chapter-word-target-integral-float",
+      "operation": "set",
+      "path": "/payload/chapters/0/wordTarget",
+      "value": 1500.0,
+      "expect": "accept",
+      "canonical": "integer"
+    },
+    {
+      "id": "writing-goal-words-at-min",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": 1,
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-words-at-max",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": 10000000,
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-words-zero",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": 0,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-words-above-max",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": 10000001,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-words-fraction",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": 1.5,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-words-bool",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": true,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-words-text",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": "500",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-words-integral-float",
+      "operation": "set",
+      "path": "/payload/writingGoal/wordTarget",
+      "value": 1500.0,
+      "expect": "accept",
+      "canonical": "integer"
+    },
+    {
+      "id": "writing-goal-daily-at-min",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": 1,
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-daily-at-max",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": 100000,
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-daily-zero",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": 0,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-daily-above-max",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": 100001,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-daily-fraction",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": 1.5,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-daily-bool",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": true,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-daily-text",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": "500",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-daily-integral-float",
+      "operation": "set",
+      "path": "/payload/writingGoal/dailyWords",
+      "value": 1500.0,
+      "expect": "accept",
+      "canonical": "integer"
+    },
+    {
+      "id": "writing-goal-empty",
+      "operation": "set",
+      "path": "/payload/writingGoal",
+      "value": {},
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-list",
+      "operation": "set",
+      "path": "/payload/writingGoal",
+      "value": [],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-week",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-W01-1",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-basic",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "20261231",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-leap-day",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2028-02-29",
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-due-date-no-leap-day",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-02-29",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-month-13",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-13-01",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-day-31-of-april",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-04-31",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-day-0",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-04-00",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-year-0",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "0000-01-01",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-first-year",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "0001-01-01",
+      "expect": "accept"
+    },
+    {
+      "id": "writing-goal-due-date-with-time",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-12-31T00:00:00Z",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-short",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-1-1",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-newline",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "2026-12-31\n",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-other-digits",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": "\u0662\u0660\u0662\u0666-12-31",
+      "expect": "reject"
+    },
+    {
+      "id": "writing-goal-due-date-number",
+      "operation": "set",
+      "path": "/payload/writingGoal/dueDate",
+      "value": 20261231,
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-empty",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": {},
+      "expect": "accept"
+    },
+    {
+      "id": "writing-days-at-bounds",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "2026-01-01": -10000000, "2026-01-02": 10000000, "2026-01-03": 0 },
+      "expect": "accept"
+    },
+    {
+      "id": "writing-days-below-min",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "2026-01-01": -10000001 },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-above-max",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "2026-01-01": 10000001 },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-no-day",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "2026-02-30": 5 },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-other-key",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "today": 5 },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-basic-key",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "20261231": 5 },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-fraction",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "2026-01-01": 0.5 },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-null",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": { "2026-01-01": null },
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-list",
+      "operation": "set",
+      "path": "/payload/writingDays",
+      "value": [],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-days-integral-float",
+      "operation": "set",
+      "path": "/payload/writingDays/2026-09-18",
+      "value": 12.0,
+      "expect": "accept",
+      "canonical": "integer"
+    },
+    {
+      "id": "writing-garden-empty",
+      "operation": "set",
+      "path": "/payload/writingGarden",
+      "value": {},
+      "expect": "accept"
+    },
+    {
+      "id": "writing-garden-list",
+      "operation": "set",
+      "path": "/payload/writingGarden",
+      "value": [],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-empty-lists",
+      "operation": "set",
+      "path": "/payload/writingGarden",
+      "value": { "minimums": [], "keptDays": [] },
+      "expect": "accept"
+    },
+    {
+      "id": "writing-garden-minimums-at-bounds",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01", "words": 1 }, { "from": "2026-01-02", "words": 100000 }],
+      "expect": "accept"
+    },
+    {
+      "id": "writing-garden-minimum-zero",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01", "words": 0 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-above-max",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01", "words": 100001 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-fraction",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01", "words": 1.5 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-boolean",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01", "words": true }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-integral-float",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums/0/words",
+      "value": 250.0,
+      "expect": "accept",
+      "canonical": "integer"
+    },
+    {
+      "id": "writing-garden-minimum-no-day",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-02-30", "words": 100 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-without-day",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "words": 100 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-without-words",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01" }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimum-number",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [100],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimums-out-of-order",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-02", "words": 100 }, { "from": "2026-01-01", "words": 200 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimums-same-day",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": [{ "from": "2026-01-01", "words": 100 }, { "from": "2026-01-01", "words": 200 }],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-minimums-object",
+      "operation": "set",
+      "path": "/payload/writingGarden/minimums",
+      "value": {},
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-kept-days-ascending",
+      "operation": "set",
+      "path": "/payload/writingGarden/keptDays",
+      "value": ["2024-02-29", "2026-01-01"],
+      "expect": "accept"
+    },
+    {
+      "id": "writing-garden-kept-no-day",
+      "operation": "set",
+      "path": "/payload/writingGarden/keptDays",
+      "value": ["2026-02-29"],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-kept-number",
+      "operation": "set",
+      "path": "/payload/writingGarden/keptDays",
+      "value": [20260101],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-kept-out-of-order",
+      "operation": "set",
+      "path": "/payload/writingGarden/keptDays",
+      "value": ["2026-01-02", "2026-01-01"],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-kept-twice",
+      "operation": "set",
+      "path": "/payload/writingGarden/keptDays",
+      "value": ["2026-01-01", "2026-01-01"],
+      "expect": "reject"
+    },
+    {
+      "id": "writing-garden-kept-object",
+      "operation": "set",
+      "path": "/payload/writingGarden/keptDays",
+      "value": {},
+      "expect": "reject"
+    },
+    {
+      "id": "trash-word-target",
+      "operation": "set",
+      "path": "/payload/trash/0/chapter",
+      "value": {
+        "id": "chapter-deleted-draft",
+        "inBook": false,
+        "title": "Verworfener Prolog",
+        "body": "Mara fand die Karte fr\u00fcher.",
+        "note": "",
+        "wordTarget": 900
+      },
+      "expect": "accept"
+    },
+    {
+      "id": "trash-word-target-zero",
+      "operation": "set",
+      "path": "/payload/trash/0/chapter",
+      "value": {
+        "id": "chapter-deleted-draft",
+        "inBook": false,
+        "title": "Verworfener Prolog",
+        "body": "Mara fand die Karte fr\u00fcher.",
+        "note": "",
+        "wordTarget": 0
+      },
       "expect": "reject"
     }
   ]

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { DamagedWorldSources } from "../../../modules/story-world";
-import { decodeDamagedWorldSourcesV1, decodeWorldInfoV1 } from "./worlds";
+import { decodeDamagedWorldSourcesV2, decodeWorldInfoV1 } from "./worlds";
 
 const sources: DamagedWorldSources = {
   title: "Kaputte Welt",
-  versions: [{ id: "v1", created: "2026-08-20T10:00:00", message: "Vor dem Umzug" }],
+  versions: [
+    { id: "v1", created: "2026-08-20T10:00:00", message: "Vor dem Umzug", kind: "manual" },
+  ],
   historyAvailable: true,
   local: [{ name: "backup-1.sqlite3", created: "2026-08-21T10:00:00", size: 4096 }],
 };
@@ -31,18 +33,25 @@ describe("The wire of a damaged world", () => {
   });
 
   it("reads the sources and refuses a malformed answer", () => {
-    expect(decodeDamagedWorldSourcesV1({ ok: true, ...sources })).toEqual(sources);
-    expect(() => decodeDamagedWorldSourcesV1({ title: "x", versions: [{}], local: [] })).toThrow();
+    expect(decodeDamagedWorldSourcesV2({ ok: true, ...sources })).toEqual(sources);
+    expect(() => decodeDamagedWorldSourcesV2({ title: "x", versions: [{}], local: [] })).toThrow();
+    const [version] = sources.versions;
+    const { kind: _, ...unnamed } = version;
+    for (const wrong of [unnamed, { ...version, kind: "changes" }]) {
+      expect(() =>
+        decodeDamagedWorldSourcesV2({ ok: true, ...sources, versions: [wrong] }),
+      ).toThrow();
+    }
   });
 
   it("keeps whether the history could be read and requires it", () => {
     const unread = { ...sources, versions: [], historyAvailable: false };
-    expect(decodeDamagedWorldSourcesV1({ ok: true, ...unread })).toEqual(unread);
+    expect(decodeDamagedWorldSourcesV2({ ok: true, ...unread })).toEqual(unread);
     const { historyAvailable: _, ...without } = sources;
-    expect(() => decodeDamagedWorldSourcesV1({ ok: true, ...without })).toThrow();
-    expect(() => decodeDamagedWorldSourcesV1({ ...sources, historyAvailable: "no" })).toThrow();
+    expect(() => decodeDamagedWorldSourcesV2({ ok: true, ...without })).toThrow();
+    expect(() => decodeDamagedWorldSourcesV2({ ...sources, historyAvailable: "no" })).toThrow();
     expect(() =>
-      decodeDamagedWorldSourcesV1({ ...sources, remote: { endpoint: "e", available: "no" } }),
+      decodeDamagedWorldSourcesV2({ ...sources, remote: { endpoint: "e", available: "no" } }),
     ).toThrow();
   });
 });

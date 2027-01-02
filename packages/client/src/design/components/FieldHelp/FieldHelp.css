@@ -1,0 +1,22 @@
+/* The distance to the next field stands under the text, so that an open text is near its own. */
+.ui-field-help {
+  margin: 0 0 var(--spacing-field-group);
+}
+
+.ui-field-help > :first-child {
+  margin-block-end: 0;
+}
+
+/* In a narrow panel the label breaks; the button stays beside it. */
+.ui-field-help .ui-field__header {
+  flex-wrap: nowrap;
+}
+
+.ui-field-help__text p {
+  margin: var(--spacing-field-stack) 0 0;
+  padding-inline-start: var(--spacing-compact-base);
+  border-inline-start: 2px solid var(--line-strong);
+  color: var(--muted);
+  font-size: var(--font-size-metadata);
+  line-height: 1.45;
+}

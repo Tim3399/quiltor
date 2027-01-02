@@ -1,4 +1,9 @@
-import { chapterBreadcrumb, childrenOf, manuscriptStructure } from "./binder/manuscriptTree";
+import {
+  chapterBreadcrumb,
+  childrenOf,
+  manuscriptStructure,
+  numberedItems,
+} from "./binder/manuscriptTree";
 import type { ChapterTrashEntry, Manuscript, ManuscriptStructure } from "./model";
 
 export class ChapterRestoreError extends Error {}
@@ -111,16 +116,9 @@ export function searchChapterTrash(
 }
 
 function normalizeStructure(structure: ManuscriptStructure): ManuscriptStructure {
-  const items = structure.items.map((item) => ({ ...item }));
-  const parents = new Set(items.map((item) => item.parentFolderId || undefined));
-  for (const parent of parents) {
-    childrenOf({ folders: structure.folders, items }, parent).forEach((item, position) => {
-      item.position = position;
-    });
-  }
   return {
     ...structure,
     folders: structure.folders.map((folder) => ({ ...folder })),
-    items,
+    items: numberedItems(structure),
   };
 }

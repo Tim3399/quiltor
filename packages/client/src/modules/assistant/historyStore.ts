@@ -1,5 +1,6 @@
 import { quiltorClient } from "../../platform";
 import type { AssistantEntry } from "./conversationTypes";
+import type { AssistantReply } from "./model";
 
 /**
  * The assistant conversation of a world, kept on this device (T-269 S269-6).
@@ -55,11 +56,31 @@ function remove(key: string): void {
   }
 }
 
+/**
+ * Builds before D-838 put an answered extraction aside in `before` while it ran again. Read as
+ * the two entries it is now: the answered one, and below it the one that waits. Every page makes
+ * the same id for it, so all of them store the answer alike.
+ */
+function besideEarlierReply(
+  stored: AssistantEntry & { before?: AssistantReply },
+): AssistantEntry[] {
+  const { before, ...entry } = stored;
+  if (!before) return [entry];
+  const { requestId, jobId, history, chapterIds, runBatches, progressId, ...rest } = entry;
+  const { jobNotice, ...answered } = rest;
+  const { id, question, mode, resume } = entry;
+  const asked = { requestId, jobId, history, chapterIds, runBatches, progressId };
+  return [
+    { ...answered, reply: before },
+    { id: `${id}:again`, follows: id, question, mode, resume, applied: [], ...asked },
+  ];
+}
+
 export function readAssistantHistory(sub: string | undefined, worldId: string): AssistantEntry[] {
   if (sub) remove(legacyKey(worldId));
   try {
     const stored = storage().get(assistantHistoryKey(sub, worldId));
-    return stored ? JSON.parse(stored) : [];
+    return stored ? JSON.parse(stored).flatMap(besideEarlierReply) : [];
   } catch {
     return [];
   }

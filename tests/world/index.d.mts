@@ -3,7 +3,7 @@
 // treating them as models.
 
 export type WorldLanguage = "de" | "en";
-export type WorldPart = "base" | "edge";
+export type WorldPart = "base" | "edge" | "gold" | "large";
 
 /** A chapter as the world writes it into the manuscript payload. */
 export interface ExampleWorldChapter {
@@ -31,11 +31,27 @@ export interface ExampleWorldHistory {
   versions: ExampleWorldHistoryVersion[];
 }
 
+/** The small book of the export specs (T-223): its title page, and a manuscript payload. */
+export interface ExampleExportBook {
+  title: string;
+  author: string;
+  manuscript: { chapters: ExampleWorldChapter[]; [key: string]: unknown };
+}
+
+/** The writing days of a garden with 100 grown days (T-489), and the day after the last one. */
+export interface ExampleWritingGarden {
+  today: string;
+  writingDays: Record<string, number>;
+  writingGarden: { minimums: { from: string; words: number }[]; keptDays: string[] };
+}
+
 export interface ExampleWorldPayloads {
   manuscript: { chapters: ExampleWorldChapter[]; [key: string]: unknown };
   figures: unknown;
   storyboards: unknown;
   history?: ExampleWorldHistory;
+  exportBook?: ExampleExportBook;
+  writingGarden?: ExampleWritingGarden;
 }
 
 export declare const LANGUAGES: readonly WorldLanguage[];

@@ -1,7 +1,19 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { AssistantReply } from "../../modules/assistant";
+import cancelledFixture from "../../../../../contracts/fixtures/application-api/assistant-job/cancelled.v1.json";
+import failedEngineFixture from "../../../../../contracts/fixtures/application-api/assistant-job/failed-engine.v1.json";
+import failedExtractionFixture from "../../../../../contracts/fixtures/application-api/assistant-job/failed-extraction.v1.json";
+import failedQuotaFixture from "../../../../../contracts/fixtures/application-api/assistant-job/failed-quota.v1.json";
+import partialFixture from "../../../../../contracts/fixtures/application-api/assistant-job/partial.v1.json";
+import queuedFixture from "../../../../../contracts/fixtures/application-api/assistant-job/queued.v1.json";
+import chatRequestFixture from "../../../../../contracts/fixtures/application-api/assistant-job-request/chat.v1.json";
+import extractionRequestFixture from "../../../../../contracts/fixtures/application-api/assistant-job-request/extraction.v1.json";
+import type {
+  AssistantEngineWire,
+  AssistantHistoryMessage,
+  AssistantReply,
+} from "../../modules/assistant";
 import { response } from "../../test/response";
-import { type ApplicationGateway, NetworkFailure } from "../application";
+import { type ApplicationGateway, type AssistantJobWait, NetworkFailure } from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
 import { createHttpApplicationGateway } from ".";
 
@@ -198,6 +210,76 @@ describe("assistant job API", () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["the server's AI", undefined],
+    ["a browser AI", { kind: "webllm", grammar: true } as AssistantEngineWire],
+  ])("names the job of %s that is created after the abort (T-576)", async (_, engine) => {
+    let answer!: (created: Response) => void;
+    const fetchMock = vi.fn((_url: string, _init?: RequestInit) => {
+      return new Promise<Response>((resolve) => {
+        answer = resolve;
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    const created = vi.fn();
+    const asked = application.assistant.chat(
+      "Who is Tarek?",
+      [],
+      controller.signal,
+      undefined,
+      undefined,
+      "held-key",
+      created,
+      engine,
+    );
+    controller.abort();
+    // The author is let go at once, the request is not cut off.
+    await expect(asked).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).not.toBe(true);
+    expect(created).not.toHaveBeenCalled();
+
+    answer(response({ ok: true, created: true, coalesced: false, job: queuedJob() }, 202));
+    await vi.waitFor(() =>
+      expect(created).toHaveBeenCalledWith(expect.objectContaining({ id: "job-1" })),
+    );
+    // Named, and nothing more: no wait for it begins.
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not create the job again after an abort, nor when it comes first", async () => {
+    let fail!: (error: Error) => void;
+    const fetchMock = vi.fn(
+      () =>
+        new Promise<Response>((_, reject) => {
+          fail = reject;
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    const asked = application.assistant.chat("Who is Tarek?", [], controller.signal);
+    controller.abort();
+    await expect(asked).rejects.toMatchObject({ name: "AbortError" });
+    fail(new TypeError("Failed to fetch"));
+    await new Promise((resolve) => setTimeout(resolve));
+    await expect(
+      application.assistant.chat("Who is Tarek?", [], controller.signal),
+    ).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("cancels a job in the world it was asked for, also when another one is open", async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) =>
+      response({ ok: true, job: cancelledJob() }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    await application.assistant.cancelJob("job-1", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
+      id: "job-1",
+      worldId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    });
+  });
+
   it("reports the durable server job before resuming it through the polling endpoint", async () => {
     const fetchMock = vi
       .fn()
@@ -258,6 +340,129 @@ describe("assistant job API", () => {
       "/api/assistant/job?id=job-1&world=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
       "/api/assistant/job?id=job-1&world=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     ]);
+  });
+
+  it("tells what an open job waits for: a place, the connection, or only its answer (T-585)", async () => {
+    vi.useFakeTimers();
+    const say = (job: object) => async () => response({ ok: true, job });
+    const running = { ...queuedJob(), status: "running" as const };
+    const lost = () => Promise.reject(new TypeError("Failed to fetch"));
+    let now: () => Promise<Response> = say(queuedJob());
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => now()),
+    );
+    const waits: AssistantJobWait[] = [];
+    const last = () => waits.at(-1);
+    const reply = application.assistant.wait("job-1", undefined, (wait) => waits.push(wait));
+    await vi.advanceTimersByTimeAsync(3_000);
+    // A job is queued for a moment before every run: nothing to tell yet.
+    expect(waits.every((wait) => wait === null)).toBe(true);
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(last()).toBe("queued");
+    now = say(running);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toBeNull();
+    now = lost;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toBe("unreachable");
+    now = say(running);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(last()).toBeNull();
+    now = say(completedJob());
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(reply).resolves.toEqual(REPLY);
+  });
+
+  const hanging = (_url: string, init?: RequestInit) =>
+    new Promise<Response>((_, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+    });
+
+  /** An answer whose pieces come `every` ms; without its end it goes silent after them. */
+  const inPieces =
+    (pieces: string[], every: number, ends: boolean) =>
+    async (_url: string, init?: RequestInit): Promise<Response> => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          const encoder = new TextEncoder();
+          pieces.forEach((piece, index) => {
+            setTimeout(() => controller.enqueue(encoder.encode(piece)), (index + 1) * every);
+          });
+          if (ends) setTimeout(() => controller.close(), pieces.length * every);
+          init?.signal?.addEventListener("abort", () => controller.error(init.signal?.reason));
+        },
+      });
+      return new Response(body, { status: 200 });
+    };
+
+  it("lets a long answer arrive on a slow line (F-576s9-1)", async () => {
+    vi.useFakeTimers();
+    const text = JSON.stringify({ ok: true, job: completedJob() });
+    const size = Math.ceil(text.length / 4);
+    const pieces = [0, 1, 2, 3].map((index) => text.slice(index * size, (index + 1) * size));
+    const fetchMock = vi.fn(inPieces(pieces, 15_000, true));
+    vi.stubGlobal("fetch", fetchMock);
+    const waits: AssistantJobWait[] = [];
+    const reply = application.assistant.wait("job-1", undefined, (wait) => waits.push(wait));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(waits).toEqual([]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await expect(reply).resolves.toEqual(REPLY);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives up an answer that goes silent on its way, and asks again (F-576s9-1)", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn(inPieces(['{"ok":true,'], 15_000, false))
+      .mockImplementationOnce(inPieces(['{"ok":true,'], 15_000, false))
+      .mockImplementationOnce(async () => response({ ok: true, job: completedJob() }));
+    vi.stubGlobal("fetch", fetchMock);
+    const waits: AssistantJobWait[] = [];
+    const reply = application.assistant.wait("job-1", undefined, (wait) => waits.push(wait));
+    await vi.advanceTimersByTimeAsync(34_999);
+    expect(waits).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(waits).toEqual(["unreachable"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(reply).resolves.toEqual(REPLY);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("ends at once when it is left while a poll is open (F-576s8-3)", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi.fn(hanging);
+    vi.stubGlobal("fetch", fetchMock);
+    const controller = new AbortController();
+    const waits: AssistantJobWait[] = [];
+    const failed = vi.fn();
+    application.assistant
+      .wait("job-1", controller.signal, (wait) => waits.push(wait))
+      .catch(failed);
+    await vi.advanceTimersByTimeAsync(5_000);
+    controller.abort();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(fetchMock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(failed).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "AbortError" }));
+    expect(waits).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives up a poll that is never answered, and asks again (T-585)", async () => {
+    vi.useFakeTimers();
+    const fetchMock = vi
+      .fn(hanging)
+      .mockImplementationOnce(hanging)
+      .mockImplementationOnce(async () => response({ ok: true, job: completedJob() }));
+    vi.stubGlobal("fetch", fetchMock);
+    const waits: AssistantJobWait[] = [];
+    const reply = application.assistant.wait("job-1", undefined, (wait) => waits.push(wait));
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(waits).toEqual(["unreachable"]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(reply).resolves.toEqual(REPLY);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("sends cancellation to the selected world's server job", async () => {
@@ -391,5 +596,89 @@ describe("usage limits through the job API (T-584)", () => {
     await expect(application.assistant.usage()).resolves.toEqual({ metered: false });
     await expect(application.assistant.usage()).rejects.toThrow("Not an assistant usage");
     expect(fetchMock.mock.calls[0][0]).toBe("/api/assistant/usage");
+  });
+});
+
+describe("the job contract (T-305)", () => {
+  const answered = (...answers: object[]) => {
+    const fetchMock = vi.fn();
+    for (const answer of answers) fetchMock.mockResolvedValueOnce(response(answer));
+    vi.stubGlobal("fetch", fetchMock);
+    return fetchMock;
+  };
+  const sent = (fetchMock: ReturnType<typeof answered>) =>
+    JSON.parse(String((fetchMock.mock.calls[0] as [string, RequestInit])[1].body));
+  const failure = (answer: object) => {
+    answered(answer);
+    return application.assistant.wait("job").catch((error) => error);
+  };
+
+  it("sends a question as the request contract has it", async () => {
+    const fetchMock = answered({ ok: true, created: true, job: completedJob() });
+    const { question, history } = chatRequestFixture;
+    await application.assistant.chat(question, history as AssistantHistoryMessage[]);
+    expect(sent(fetchMock)).toEqual(chatRequestFixture);
+  });
+
+  it("sends an extraction on the browser's engine as the request contract has it", async () => {
+    const fetchMock = answered({ ok: true, created: true, job: completedJob() });
+    const { question, chapterIds, runBatches, progressId, resumeFrom, engine, engineModel } =
+      extractionRequestFixture;
+    await application.assistant.chat(
+      question,
+      [],
+      undefined,
+      chapterIds,
+      { runBatches, progressId, resumeFrom, mode: "world_extraction" },
+      "request-contract",
+      undefined,
+      { ...engine, model: engineModel } as AssistantEngineWire,
+    );
+    expect(sent(fetchMock)).toEqual(extractionRequestFixture);
+  });
+
+  it("follows a queued job to its partial reply", async () => {
+    vi.useFakeTimers();
+    answered(queuedFixture, partialFixture);
+    const created = vi.fn();
+    const reply = application.assistant.chat(
+      "x",
+      [],
+      undefined,
+      undefined,
+      undefined,
+      "k",
+      created,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    const { extraction, resume } = await reply;
+    expect(extraction).toEqual(partialFixture.job.result.extraction);
+    expect(resume).toEqual({ jobId: partialFixture.job.id, part: 3 });
+    expect(created).toHaveBeenCalledWith(
+      expect.objectContaining({ id: queuedFixture.job.id, status: "queued", engine: "server" }),
+    );
+  });
+
+  it("hands on why the author's own engine or an extraction failed", async () => {
+    for (const fixture of [failedEngineFixture, failedExtractionFixture]) {
+      const error = await failure(fixture);
+      expect(error.params).toEqual({ engineError: fixture.job.engineError });
+    }
+  });
+
+  it("hands on where a failed extraction can be gone on from (T-346)", async () => {
+    const { ok, job } = failedExtractionFixture;
+    const error = await failure({ ok, job: { ...job, resumePart: 4 } });
+    expect(error.params.resume).toEqual({ jobId: job.id, part: 4 });
+  });
+
+  it("hands on a usage limit with its reset", async () => {
+    const { errorType, error: detail, resetAt } = failedQuotaFixture.job;
+    const error = await failure(failedQuotaFixture);
+    expect(error.params).toEqual({ jobError: { code: errorType, detail, resetAt } });
+  });
+
+  it("ends a cancelled job as an abort", async () => {
+    expect(await failure(cancelledFixture)).toMatchObject({ name: "AbortError" });
   });
 });

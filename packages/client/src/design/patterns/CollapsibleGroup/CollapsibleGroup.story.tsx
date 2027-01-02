@@ -30,6 +30,24 @@ export function Closed() {
   return <Group initiallyOpen={false} title="Ort" />;
 }
 
+export function Locked() {
+  return (
+    <CollapsibleGroup
+      id="story-locked"
+      icon={<MapPin />}
+      title="Ort"
+      count={1}
+      open
+      lockedReason="Während der Suche bleiben alle Gruppen aufgeklappt."
+      onOpenChange={() => {}}
+    >
+      <ul>
+        <li>Leuchtturm</li>
+      </ul>
+    </CollapsibleGroup>
+  );
+}
+
 export function LongContent() {
   return <Group initiallyOpen title="Ein Gruppentitel, der deutlich länger ist als der Platz" />;
 }

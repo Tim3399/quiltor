@@ -156,7 +156,43 @@ EXPECTED_LOCKS = {
         "sources": ["distribution/web/self-hosted/requirements.in"],
         "extras": [],
         "path": "distribution/web/self-hosted/requirements.lock",
-        "packages": {"cffi", "cryptography", "markdown-it-py", "mdurl", "pycparser", "pyjwt"},
+        "packages": {
+            "annotated-types",
+            "anthropic",
+            "anyio",
+            "cffi",
+            "cryptography",
+            "docstring-parser",
+            "h11",
+            "httpcore2",
+            "httpx2",
+            "idna",
+            "jiter",
+            "markdown-it-py",
+            "mdurl",
+            "pycparser",
+            "pydantic",
+            "pydantic-core",
+            "pyjwt",
+            "sniffio",
+            "truststore",
+            "typing-extensions",
+            "typing-inspection",
+        },
+    },
+}
+
+# Hash-pinned tools of a single test step in CI. They reach no artifact, so they are not in
+# dependency-locks.json, whose records go into the release manifest. osv-scanner reads them too
+# (tools/dev/lint-tool.mjs).
+EXPECTED_TEST_LOCKS = {
+    "distribution/schema-check-tests.requirements.txt": {
+        "attrs",
+        "jsonschema",
+        "jsonschema-specifications",
+        "referencing",
+        "rpds-py",
+        "typing-extensions",
     },
 }
 
@@ -322,6 +358,12 @@ def records(repo_root: Path = REPO_ROOT) -> list[dict[str, object]]:
     return canonical
 
 
+def validate_test_locks(repo_root: Path = REPO_ROOT) -> None:
+    for path, packages in EXPECTED_TEST_LOCKS.items():
+        if validate_lock(repo_root / path) != packages:
+            raise DependencyLockError(f"{path} package allowlist drift")
+
+
 def for_profile(profile: str, repo_root: Path = REPO_ROOT) -> list[dict[str, object]]:
     # records() validated each record's profile list.
     return [
@@ -336,10 +378,12 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     try:
         validated = records()
+        validate_test_locks()
     except (DependencyLockError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
-    print(f"Dependency locks are valid: {len(validated)} reviewed files.")
+    reviewed = len(validated) + len(EXPECTED_TEST_LOCKS)
+    print(f"Dependency locks are valid: {reviewed} reviewed files.")
     return 0
 
 

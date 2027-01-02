@@ -1,0 +1,66 @@
+{
+  "contract": "quiltor.writing-style",
+  "version": 1,
+  "grammarGroups": ["grammar", "spelling", "punctuation", "style"],
+  "categories": [
+    {
+      "name": "longSentence",
+      "threshold": {
+        "min": 5,
+        "max": 100
+      }
+    },
+    {
+      "name": "fillerWord",
+      "threshold": {
+        "min": 0,
+        "max": 100
+      }
+    },
+    {
+      "name": "passive",
+      "threshold": {
+        "min": 0,
+        "max": 100
+      }
+    },
+    {
+      "name": "repeatedWord",
+      "threshold": {
+        "min": 0,
+        "max": 5
+      }
+    },
+    {
+      "name": "phrase",
+      "threshold": {
+        "min": 0,
+        "max": 100
+      }
+    },
+    {
+      "name": "repeatedBeginning"
+    },
+    {
+      "name": "overusedWord"
+    },
+    {
+      "name": "weakVerb"
+    },
+    {
+      "name": "modalVerb"
+    },
+    {
+      "name": "indefiniteMan"
+    },
+    {
+      "name": "conjunctionBeginning"
+    },
+    {
+      "name": "simpleText"
+    },
+    {
+      "name": "shortSentences"
+    }
+  ]
+}

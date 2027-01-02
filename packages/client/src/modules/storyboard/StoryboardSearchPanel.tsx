@@ -1,42 +1,32 @@
 import {
   BookOpen,
-  Boxes,
-  Building2,
   Clock,
   ExternalLink,
   GripVertical,
   LayoutDashboard,
   Library,
-  Lightbulb,
-  MapPin,
-  PawPrint,
+  type LucideIcon,
   Search,
   StickyNote,
-  Users,
 } from "lucide-react";
 import type { DragEvent } from "react";
 import { Button, CollapsibleGroup, ScrollArea, SelectionCard, TextField } from "../../design";
 import { useI18n } from "../../i18n";
 import { useCollapsedGroups } from "../../shared/hooks/useCollapsedGroups";
 import type { CardKind } from "../graph";
-import { kindLabel } from "../story-world";
+import { FIGURE_KIND_ICON, kindLabel } from "../story-world";
 import { searchWorldReferences, type WorldReferenceCandidate } from "../world-references";
-import { groupLibraryCandidates } from "./storyboardLibraryModel";
 import {
   referenceDragValue,
   STORYBOARD_NODE_DRAG_MIME,
   STORYBOARD_REFERENCE_DRAG_MIME,
   storyboardNodeDragValue,
 } from "./storyboardCanvasModel";
+import { groupLibraryCandidates } from "./storyboardLibraryModel";
 
-const KIND_ICON: Partial<Record<CardKind, typeof Users>> = {
+const KIND_ICON: Partial<Record<CardKind, LucideIcon>> = {
   chapter: BookOpen,
-  person: Users,
-  tier: PawPrint,
-  ort: MapPin,
-  organisation: Building2,
-  objekt: Boxes,
-  konzept: Lightbulb,
+  ...FIGURE_KIND_ICON,
   timeline: Clock,
   storyboard: LayoutDashboard,
 };
@@ -140,9 +130,8 @@ export function StoryboardSearchPanel({
                   title={groupTitle(group.kind)}
                   count={group.candidates.length}
                   open={searching || !isCollapsed(group.kind)}
-                  onOpenChange={(open) => {
-                    if (!searching) setCollapsed(group.kind, !open);
-                  }}
+                  lockedReason={searching ? t("storyboardSearchGroupsOpen") : undefined}
+                  onOpenChange={(open) => setCollapsed(group.kind, !open)}
                 >
                   <ul className="storyboard-library__entries">
                     {group.candidates.map((candidate) => (

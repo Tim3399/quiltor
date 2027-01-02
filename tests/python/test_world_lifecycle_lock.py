@@ -36,6 +36,7 @@ from quiltor.infrastructure.persistence.assistant_interactions import (
 )
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.test_example_world_preview import _Server
 
 ROUTES = Path(api_routes.__file__).parent
@@ -75,6 +76,9 @@ def _name(node: ast.AST) -> str | None:
 
 
 def _takes_application_lock(expression: ast.expr) -> bool:
+    # `history_lock(world)` takes the world's history and then the application lock (T-233).
+    if isinstance(expression, ast.Call):
+        return _name(expression.func) == "history_lock"
     return _name(expression) in {"lock", "_lock"}
 
 
@@ -98,11 +102,42 @@ def _under(tree: ast.AST, takes) -> list[ast.AST]:
     return found
 
 
-def _reversed_orders(tree: ast.AST) -> list[str]:
+# Helpers that call an argument while they hold the application's lock, by the argument's position.
+CALLED_UNDER_THE_APPLICATION_LOCK = {"_read_then_render": 3}
+
+
+def _handed_under_the_lock(tree: ast.AST) -> list[ast.AST]:
     return [
-        f"{getattr(node, 'lineno', '?')} {_name(node)}"
-        for node in _under(tree, _takes_application_lock)
-        if _name(node) in LOOKUPS
+        node
+        for call in ast.walk(tree)
+        if isinstance(call, ast.Call) and _name(call.func) in CALLED_UNDER_THE_APPLICATION_LOCK
+        for node in ast.walk(call.args[CALLED_UNDER_THE_APPLICATION_LOCK[_name(call.func) or ""]])
+    ]
+
+
+def _takes_plain_application_lock(expression: ast.expr) -> bool:
+    return _name(expression) in {"lock", "_lock"}
+
+
+def _reversed_orders(tree: ast.AST) -> list[str]:
+    under = (*_under(tree, _takes_application_lock), *_handed_under_the_lock(tree))
+    # The history comes before the application lock: a holder of `lock` never waits for it.
+    taken_late = (
+        *_under(tree, _takes_plain_application_lock),
+        *_handed_under_the_lock(tree),
+    )
+    return [
+        *(
+            f"{getattr(node, 'lineno', '?')} {_name(node)}"
+            for node in under
+            if _name(node) in LOOKUPS
+        ),
+        *(
+            f"{node.lineno} {_name(node.func)}"
+            for node in taken_late
+            if isinstance(node, ast.Call)
+            and _name(node.func) in {"history_lock", "writing_history"}
+        ),
     ]
 
 
@@ -119,9 +154,6 @@ NETWORK = {
     "fetch_blob",
     "restore_remote",
 }
-# Named exceptions, rebuilt the same way in T-526: keeping a version with `push` (C) and
-# /api/backup/restore (D) still talk to the server under app.lock.
-NETWORK_UNDER_LOCK_UNTIL_T526 = {"snapshot", "restore_from_endpoint"}
 
 
 def _functions(tree: ast.AST) -> dict[str, ast.FunctionDef]:
@@ -188,7 +220,7 @@ def _network_under_a_lock(tree: ast.AST) -> list[str]:
 
     found: list[str] = []
     for function in functions.values():
-        if function.name in NETWORK_UNDER_LOCK_UNTIL_T526 or function.name in helpers:
+        if function.name in helpers:
             continue
         found.extend(
             f"{function.name}:{node.lineno} {_name(node.func)}"
@@ -212,7 +244,7 @@ class LockOrderTests(unittest.TestCase):
             ("def f():\n    with app.lock:\n        app.gather(p)\n", True),
             ("def f():\n    with holding(w), app.lock:\n        remote_section(c)\n", True),
             ("def f():\n    with app.lock:\n        x = 1\n    gather(p)\n", False),
-            ("def snapshot():\n    with app.lock:\n        gather(p)\n", False),
+            ("def snapshot():\n    with app.lock:\n        gather(p)\n", True),
             # F-525-2: a helper that takes the locks, sources() under app.lock, a restore
             # that may go to the server, and a helper that asks the server.
             (_HELPER + "def f():\n    with _locks(app, w):\n        gather(p)\n", True),
@@ -248,6 +280,13 @@ class LockOrderTests(unittest.TestCase):
             ("with app.lock, app.world_lifecycle.holding(w):\n    pass", True),
             ("with app.lock:\n    with app.world_lifecycle.holding(w):\n        pass", True),
             ("with app.world_lifecycle.holding(w), app.lock:\n    pass", False),
+            ("with app.lock:\n    with app.history_lock(w):\n        pass", True),
+            ("with app.lock, app.history_lock(w):\n    pass", True),
+            ("with app.history_lock(w), app.lock:\n    pass", False),
+            (
+                "_read_then_render(h, r, app, lambda: app.world_lifecycle.holding(w), render)",
+                True,
+            ),
         ):
             with self.subTest(source=source):
                 self.assertEqual(bool(_reversed_orders(ast.parse(source))), reversed_order)
@@ -472,7 +511,8 @@ class LockWidthTests(unittest.TestCase):
         self.assertEqual(answers, [200])
         self.assertTrue(in_time, "the other world waited for the removal")
         self.assertEqual(in_time[0][0], 200)
-        self.assertLess(in_time[0][1], 0.2)
+        # Well before the lock is free, two seconds after the request; a busy machine needs 0.4 s.
+        self.assertLess(in_time[0][1], 1.0)
 
 
 class OpenExampleSweepTests(unittest.TestCase):
@@ -919,8 +959,7 @@ class _RealServer(_Server):
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
 
 class ProductWiringTests(unittest.TestCase):

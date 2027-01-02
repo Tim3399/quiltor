@@ -1,3 +1,5 @@
+import { isRecord } from "../../../shared/isRecord";
+
 // GET /api/assistant/relay/next and POST /api/assistant/relay/answer (T-61 part 3).
 // The decoder never throws: an answer that is not a ticket is treated as no ticket.
 
@@ -27,11 +29,9 @@ export type RelayAnswerV1 = {
       };
     }
   | { error: { code: string; status?: number; detail?: string } }
+  // No answer yet: the model wrote on, and the ticket stays open a while longer (T-585).
+  | { progress: true }
 );
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
 
 function positive(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) && value > 0 ? value : fallback;

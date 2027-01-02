@@ -23,6 +23,12 @@ class TrackedMoveManuscriptContent(UnsupportedManuscriptContent):
     code = "manuscript_import.tracked_move"
 
 
+class TrackedChangesManuscriptContent(UnsupportedManuscriptContent):
+    """Tracked changes at a place where accepting them is no safe reading of the text."""
+
+    code = "manuscript_import.tracked_changes"
+
+
 class InvalidManuscriptSelection(InvalidApplicationInput):
     code = "manuscript_import.invalid_selection"
 
@@ -51,6 +57,7 @@ __all__ = [
     "ManuscriptPreviewMismatch",
     "ManuscriptPublicationFailed",
     "ManuscriptWarningsUnacknowledged",
+    "TrackedChangesManuscriptContent",
     "TrackedMoveManuscriptContent",
     "UnsupportedManuscriptContent",
 ]

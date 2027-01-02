@@ -16,6 +16,7 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Any
 
+from quiltor.infrastructure.no_redirect import NoRedirect
 from quiltor.modules.identity.auth import (
     PENDING_LOGIN_TTL,
     SESSION_TTL,
@@ -127,17 +128,12 @@ def _rejection_code(error: urllib.error.HTTPError) -> str:
     return code
 
 
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
-
-
 class UrllibJsonTransport:
     """Certificate-verifying JSON transport with bounded, non-leaky errors."""
 
     def __init__(self) -> None:
         self._opener = urllib.request.build_opener(
-            _NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context())
+            NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context())
         )
 
     def request(
@@ -170,6 +166,19 @@ class UrllibJsonTransport:
         if not isinstance(document, dict):
             raise ValueError("OIDC provider returned an invalid response.")
         return document
+
+
+def purge_pending(pending: dict[str, dict[str, Any]], now: float, ttl: float) -> None:
+    """Forget the started logins whose callback did not come in time."""
+    stale = [state for state, entry in pending.items() if now - float(entry["created_at"]) > ttl]
+    for state in stale:
+        pending.pop(state, None)
+
+
+def take_pending(pending: dict[str, dict[str, Any]], state: str) -> dict[str, Any] | None:
+    """The started login of ``state``, once; every candidate is compared in constant time."""
+    matched = next((key for key in pending if hmac.compare_digest(key, state)), None)
+    return pending.pop(matched, None) if matched is not None else None
 
 
 class StdlibIdentityGateway:
@@ -363,15 +372,37 @@ class StdlibIdentityGateway:
     def new_state(self) -> str:
         return self._token_factory(24)
 
-    def _purge_pending(self) -> None:
-        now = self._clock()
-        stale = [
-            key
-            for key, entry in self._pending.items()
-            if now - float(entry["created_at"]) > PENDING_LOGIN_TTL
-        ]
-        for key in stale:
-            self._pending.pop(key, None)
+    def authorization_request(
+        self,
+        redirect_uri: str,
+        *,
+        client_id: str,
+        scope: str,
+        issuer: str | None = None,
+        ui_locales: str | None = None,
+    ) -> tuple[str, str, dict[str, Any]]:
+        """The URL that starts a login, its state, and what the callback is checked against."""
+        document = self.discover(issuer)
+        verifier, challenge = self.new_pkce_pair()
+        state = self.new_state()
+        nonce = self.new_state()
+        params = {
+            "response_type": "code",
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "scope": scope,
+            "state": state,
+            "nonce": nonce,
+            "code_challenge": challenge,
+            "code_challenge_method": "S256",
+        }
+        if ui_locales:
+            params["ui_locales"] = ui_locales
+        return (
+            f"{document['authorization_endpoint']}?{urllib.parse.urlencode(params)}",
+            state,
+            {"verifier": verifier, "redirect_uri": redirect_uri, "nonce": nonce},
+        )
 
     def start_login(
         self,
@@ -380,13 +411,17 @@ class StdlibIdentityGateway:
         issuer: str | None = None,
         ui_locales: str | None = None,
         client: str = "",
+        restarted: bool = False,
     ) -> tuple[str, str]:
-        document = self.discover(issuer)
-        verifier, challenge = self.new_pkce_pair()
-        state = self.new_state()
-        nonce = self._token_factory(24)
+        url, state, checks = self.authorization_request(
+            redirect_uri,
+            client_id=self.client_id,
+            scope="openid email profile",
+            issuer=issuer,
+            ui_locales=ui_locales,
+        )
         with self._lock:
-            self._purge_pending()
+            purge_pending(self._pending, self._clock(), PENDING_LOGIN_TTL)
             # Refuse rather than evict: the flooder is turned away and the logins
             # already in progress stay (S268-2).
             # No known client address (empty): only the global cap below applies.
@@ -401,30 +436,26 @@ class StdlibIdentityGateway:
                 self._pending.pop(oldest, None)
             self._pending[state] = {
                 "client": client,
-                "verifier": verifier,
-                "redirect_uri": redirect_uri,
-                "nonce": nonce,
+                "restarted": restarted,
+                **checks,
                 "created_at": self._clock(),
             }
-        params = {
-            "response_type": "code",
-            "client_id": self.client_id,
-            "redirect_uri": redirect_uri,
-            "scope": "openid email profile",
-            "state": state,
-            "nonce": nonce,
-            "code_challenge": challenge,
-            "code_challenge_method": "S256",
-        }
-        if ui_locales:
-            params["ui_locales"] = ui_locales
-        return f"{document['authorization_endpoint']}?{urllib.parse.urlencode(params)}", state
+        return url, state
+
+    def login_was_restarted(self, state: str) -> bool:
+        """Whether this pending login is already a second try; the login stays pending."""
+        with self._lock:
+            purge_pending(self._pending, self._clock(), PENDING_LOGIN_TTL)
+            return any(
+                entry.get("restarted", False)
+                for key, entry in self._pending.items()
+                if hmac.compare_digest(key, state)
+            )
 
     def consume_pending_login(self, state: str) -> dict[str, Any] | None:
         with self._lock:
-            self._purge_pending()
-            matched = next((key for key in self._pending if hmac.compare_digest(key, state)), None)
-            return self._pending.pop(matched, None) if matched is not None else None
+            purge_pending(self._pending, self._clock(), PENDING_LOGIN_TTL)
+            return take_pending(self._pending, state)
 
     def exchange_code(
         self,
@@ -436,24 +467,16 @@ class StdlibIdentityGateway:
         client_id: str | None = None,
         client_secret: str | None = None,
     ) -> dict[str, Any]:
-        document = self.discover(issuer)
-        selected_client = client_id if client_id is not None else self.client_id
-        selected_secret = (
-            client_secret if client_secret is not None else self.configuration.client_secret
-        )
-        fields = {
-            "grant_type": "authorization_code",
-            "code": code,
-            "redirect_uri": redirect_uri,
-            "client_id": selected_client,
-            "code_verifier": code_verifier,
-        }
-        if selected_secret:
-            fields["client_secret"] = selected_secret
-        return self._transport.request(
-            document["token_endpoint"],
-            data=urllib.parse.urlencode(fields).encode("ascii"),
-            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        return self._token_request(
+            {
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": redirect_uri,
+                "client_id": client_id if client_id is not None else self.client_id,
+                "code_verifier": code_verifier,
+            },
+            issuer,
+            client_secret,
         )
 
     def refresh_tokens(
@@ -464,18 +487,23 @@ class StdlibIdentityGateway:
         client_id: str | None = None,
         client_secret: str | None = None,
     ) -> dict[str, Any]:
-        document = self.discover(issuer)
-        selected_client = client_id if client_id is not None else self.client_id
-        selected_secret = (
-            client_secret if client_secret is not None else self.configuration.client_secret
+        return self._token_request(
+            {
+                "grant_type": "refresh_token",
+                "refresh_token": refresh_token,
+                "client_id": client_id if client_id is not None else self.client_id,
+            },
+            issuer,
+            client_secret,
         )
-        fields = {
-            "grant_type": "refresh_token",
-            "refresh_token": refresh_token,
-            "client_id": selected_client,
-        }
-        if selected_secret:
-            fields["client_secret"] = selected_secret
+
+    def _token_request(
+        self, fields: dict[str, str], issuer: str | None, client_secret: str | None
+    ) -> dict[str, Any]:
+        document = self.discover(issuer)
+        secret = client_secret if client_secret is not None else self.configuration.client_secret
+        if secret:
+            fields["client_secret"] = secret
         return self._transport.request(
             document["token_endpoint"],
             data=urllib.parse.urlencode(fields).encode("ascii"),
@@ -597,7 +625,15 @@ class StdlibIdentityGateway:
             if key not in self._sessions:
                 self._owner_sessions.pop(owner, None)
 
-    def create_session(self, sub: str, email: str, name: str, *, ttl: float | None = None) -> str:
+    def create_session(
+        self,
+        sub: str,
+        email: str,
+        name: str,
+        *,
+        ttl: float | None = None,
+        render_world: str | None = None,
+    ) -> str:
         if not isinstance(sub, str) or not sub or len(sub) > 255:
             raise ValueError("Invalid session subject.")
         session_id = self._token_factory(32)
@@ -618,6 +654,7 @@ class StdlibIdentityGateway:
                 sub=sub,
                 email=email,
                 name=name,
+                render_world=render_world,
                 created_at=now,
                 expires_at=now + lifetime,
                 session_id=session_id,

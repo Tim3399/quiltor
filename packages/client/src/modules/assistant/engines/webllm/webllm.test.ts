@@ -1,8 +1,14 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createGpuWatch } from "./gpuReturn";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  createGpuWatch,
+  GPU_NO_ANSWER,
+  GPU_NOT_BACK,
+  GPU_SILENT,
+  OPEN_QUESTIONS,
+} from "./gpuReturn";
 import { createModelStore, type ModelStore } from "./modelStore";
-import { type GpuState, probeWebGpu } from "./webgpu";
-import { createWebllmExecutor, webllmRequest } from "./webllmExecutor";
+import { ASK_LIMIT_MS, GPU_RETURN_LIMIT_MS, type GpuState, probeWebGpu } from "./webgpu";
+import { createWebllmExecutor, SILENCE_LIMIT_MS, webllmRequest } from "./webllmExecutor";
 import { CONTEXT_WINDOW_SIZE, createWebllmRuntime, MODEL_ID } from "./webllmRuntime";
 import type {
   WebllmCompletion,
@@ -15,6 +21,9 @@ import type {
 afterEach(() => {
   vi.restoreAllMocks();
 });
+
+/** When a ticket that names no limits is answered at the latest: 30 s before the server ends it. */
+const ANSWERED_BY_MS = 270_000;
 
 const SCHEMA = { type: "object", properties: { step: { type: "object" } }, required: ["step"] };
 const PAYLOAD = {
@@ -34,6 +43,7 @@ function engineAnswering(
         create: vi.fn(typeof answer === "function" ? answer : async () => answer),
       },
     },
+    getMessage: vi.fn(async () => ""),
     interruptGenerate: vi.fn(),
     unload: vi.fn(async () => {}),
   };
@@ -303,6 +313,12 @@ describe("webllm request", () => {
     });
   });
 
+  it("passes the seed of an evaluation run on, zero included, and names none without one", () => {
+    expect(webllmRequest({ ...PAYLOAD, seed: 1000 }, true).seed).toBe(1000);
+    expect(webllmRequest({ ...PAYLOAD, seed: 0 }, true).seed).toBe(0);
+    expect(webllmRequest(PAYLOAD, true)).not.toHaveProperty("seed");
+  });
+
   it("sends no response format without grammar", () => {
     expect(webllmRequest(PAYLOAD, false).response_format).toBeUndefined();
   });
@@ -514,6 +530,8 @@ describe("webllm executor", () => {
       "OperationError",
       () => named("OperationError", "Failed to execute 'mapAsync' on 'GPUBuffer'."),
     ],
+    // D-576F-3: a lost device as Chrome 158 hands it over through the worker.
+    ["a disposed object", () => new Error("The current Object has already been disposed")],
   ];
 
   for (const [form, failure] of GPU_FAILURES) {
@@ -540,6 +558,127 @@ describe("webllm executor", () => {
       expect(runtime.load).toHaveBeenCalledTimes(2);
     });
   }
+
+  // T-576 (D-576F-3): Chrome 158 reports a device lost during a generation through the worker as
+  // this, and the engine is as dead as after the forms above.
+  const DISPOSED = () => new Error("The current Object has already been disposed");
+
+  it("runs a retry after a disposed engine on a fresh one, not on the disposed one", async () => {
+    // Both engines of the first ticket are lost; "Erneut versuchen" sends the next ticket.
+    const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
+    const engines = [engineDyingAfter(0, DISPOSED), engineDyingAfter(0, DISPOSED), fresh];
+    const runtime: WebllmRuntime = {
+      load: vi.fn(async () => engines.shift() ?? fresh),
+      isCached: vi.fn(async () => true),
+      remove: vi.fn(async () => {}),
+    };
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true });
+    await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toEqual({
+      error: { code: "engine_unavailable", detail: "The current Object has already been disposed" },
+    });
+    await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toEqual({
+      content: '{"fresh":true}',
+      finishReason: "stop",
+    });
+    expect(runtime.load).toHaveBeenCalledTimes(3);
+  });
+
+  // D-576F-4: a GPU that stops answering mid-generation (a stopped GPU process in D-576F-3)
+  // leaves web-llm's call pending for good.
+  it("ends a generation the GPU gives no answer to, and runs the next ticket on a fresh engine", async () => {
+    vi.useFakeTimers();
+    try {
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+      const silent = engineAnswering(() => new Promise<WebllmCompletion>(() => {}));
+      // Unloading on that GPU does not return either; the runtime ends it after its limit.
+      silent.unload = vi.fn(() => new Promise<void>((resolve) => setTimeout(resolve, 5_000)));
+      const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
+      const engines = [silent, fresh];
+      const runtime: WebllmRuntime = {
+        load: vi.fn(async () => engines.shift() ?? fresh),
+        isCached: vi.fn(async () => true),
+        remove: vi.fn(async () => {}),
+      };
+      const gpu = createGpuWatch({ state: async () => "ready", hadAdapter: async () => true });
+      const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true, gpu });
+      const outcome = vi.fn();
+      executor.execute(PAYLOAD, new AbortController().signal).then(outcome, outcome);
+      await vi.advanceTimersByTimeAsync(ANSWERED_BY_MS - 1);
+      expect(outcome).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1);
+      expect(outcome).toHaveBeenCalledExactlyOnceWith({
+        error: { code: "engine_unavailable", detail: GPU_SILENT },
+      });
+      expect(silent.interruptGenerate).toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith("webllm: generation got no answer from the GPU");
+      const next = executor.execute(PAYLOAD, new AbortController().signal);
+      await vi.advanceTimersByTimeAsync(4_999);
+      expect(runtime.load).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      await expect(next).resolves.toEqual({
+        content: '{"fresh":true}',
+        finishReason: "stop",
+      });
+      expect(runtime.load).toHaveBeenCalledTimes(2);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("never runs a ticket queued behind a silent generation on that engine", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const silent = engineAnswering(() => new Promise<WebllmCompletion>(() => {}));
+      const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
+      const engines = [silent, fresh];
+      const runtime: WebllmRuntime = {
+        load: vi.fn(async () => engines.shift() ?? fresh),
+        isCached: vi.fn(async () => true),
+        remove: vi.fn(async () => {}),
+      };
+      const gpu = createGpuWatch({ state: async () => "ready", hadAdapter: async () => true });
+      const executor = createWebllmExecutor(createModelStore(runtime, {}), { grammar: true, gpu });
+      const first = vi.fn();
+      const queued = vi.fn();
+      executor.execute(PAYLOAD, new AbortController().signal).then(first, first);
+      await vi.advanceTimersByTimeAsync(10_000);
+      executor.execute(PAYLOAD, new AbortController().signal).then(queued, queued);
+      await vi.advanceTimersByTimeAsync(ANSWERED_BY_MS - 9_000);
+      expect(first).toHaveBeenCalledExactlyOnceWith({
+        error: { code: "engine_unavailable", detail: GPU_SILENT },
+      });
+      expect(queued).toHaveBeenCalledExactlyOnceWith({
+        content: '{"fresh":true}',
+        finishReason: "stop",
+      });
+      expect(silent.chat.completions.create).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ends a generation that fell silent before the server ends its ticket", () => {
+    // The server keeps a ticket open PROGRESS_SECONDS = 150 after a sign of progress (tickets.py).
+    expect(SILENCE_LIMIT_MS).toBeLessThan(150_000);
+  });
+
+  it("leaves no timer behind for a generation that answers in time", async () => {
+    vi.useFakeTimers();
+    try {
+      const executor = executorFor(
+        engineAnswering({ choices: [{ message: { content: '{"ok":true}' } }] }),
+      );
+      await expect(executor.execute(PAYLOAD, new AbortController().signal)).resolves.toMatchObject({
+        content: '{"ok":true}',
+      });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("reports a GPU pipeline failure that a fresh engine repeats, without reloading on", async () => {
     const runtime: WebllmRuntime = {
@@ -958,6 +1097,336 @@ describe("webllm executor", () => {
     }
   });
 
+  // T-576: a question about the GPU that the browser never answers must not hold the wait.
+  it("ends the wait with its reason when the browser never answers about the GPU", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const lost = engineAnswering(async () => {
+        throw new Error("The device was lost.");
+      });
+      const load = vi.fn<WebllmRuntime["load"]>().mockResolvedValueOnce(lost);
+      const store = createModelStore(
+        { load, isCached: async () => true, remove: async () => {} },
+        {},
+      );
+      // The GPU is missing once; after that the browser never answers (the endless wait of T-576).
+      const asked = vi
+        .fn<() => Promise<GpuState>>(() => new Promise<GpuState>(() => {}))
+        .mockResolvedValueOnce("missing");
+      const gpu = createGpuWatch({
+        state: asked,
+        hadAdapter: () => new Promise<boolean>(() => {}),
+        onWaiting: (waiting, again) => store.setWaiting(waiting, again),
+      });
+      const executor = createWebllmExecutor(store, { grammar: true, gpu });
+      const outcome = vi.fn();
+      executor.execute(PAYLOAD, new AbortController().signal).then(outcome, outcome);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(store.getState()).toEqual({ phase: "waiting", again: false });
+      expect(outcome).not.toHaveBeenCalled();
+      // The wait's bound, plus the two questions of its last round (GPU state, earlier adapter).
+      await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS - 30_000);
+      expect(outcome).toHaveBeenCalledExactlyOnceWith({
+        error: { code: "engine_unavailable", detail: GPU_NO_ANSWER },
+      });
+      expect(store.getState().phase).not.toBe("waiting");
+      expect(asked.mock.calls.length).toBeGreaterThan(1);
+      expect(load).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops an unanswered question about the GPU on an abort", async () => {
+    const controller = new AbortController();
+    const gpu = createGpuWatch({
+      state: () => new Promise<GpuState>(() => {}),
+      hadAdapter: async () => true,
+    });
+    const back = gpu.back(controller.signal, Number.POSITIVE_INFINITY);
+    controller.abort();
+    await expect(back).rejects.toBe(controller.signal.reason);
+  });
+
+  // F-576 round 1: every branch of the bounded wait.
+  describe("the bounded GPU questions", () => {
+    const never = <T>() => new Promise<T>(() => {});
+    const answerAfter = <T>(ms: number, answer: T) =>
+      new Promise<T>((resolve) => setTimeout(() => resolve(answer), ms));
+
+    /** One ticket whose first engine is lost, or whose first load fails, on a faked clock. */
+    async function afterALoss(
+      gpu: { state: () => Promise<GpuState>; hadAdapter?: () => Promise<boolean> },
+      check: (run: {
+        outcome: ReturnType<typeof vi.fn>;
+        load: ReturnType<typeof vi.fn<WebllmRuntime["load"]>>;
+      }) => Promise<void>,
+      { loadFails = false, limits = undefined as { answerBySeconds: number } | undefined } = {},
+    ) {
+      vi.useFakeTimers();
+      try {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const fresh = engineAnswering({ choices: [{ message: { content: '{"fresh":true}' } }] });
+        const load = vi.fn<WebllmRuntime["load"]>().mockResolvedValue(fresh);
+        if (loadFails) load.mockRejectedValueOnce(new Error("Failed to fetch"));
+        else
+          load.mockResolvedValueOnce(
+            engineAnswering(async () => {
+              throw new Error("The device was lost.");
+            }),
+          );
+        const store = createModelStore(
+          { load, isCached: async () => true, remove: async () => {} },
+          {},
+        );
+        const watch = createGpuWatch({
+          state: gpu.state,
+          hadAdapter: gpu.hadAdapter ?? (async () => true),
+          onWaiting: (waiting, again) => store.setWaiting(waiting, again),
+        });
+        const executor = createWebllmExecutor(store, { grammar: true, gpu: watch });
+        const outcome = vi.fn();
+        executor.execute(PAYLOAD, new AbortController().signal, limits).then(outcome, outcome);
+        await check({ outcome, load });
+        expect(store.getState().phase).not.toBe("waiting");
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    /** `back()` of a watch that never saw a GPU, on a faked clock: its result and when it came. */
+    async function backOf(
+      gpu: { state: () => Promise<GpuState>; hadAdapter: () => Promise<boolean> },
+      latest = Number.POSITIVE_INFINITY,
+    ) {
+      const watch = createGpuWatch(gpu);
+      const start = performance.now();
+      let ended: { result: string; at: number } | undefined;
+      watch.back(new AbortController().signal, start + latest).then((result) => {
+        ended = { result, at: performance.now() - start };
+      });
+      await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+      return ended;
+    }
+
+    async function onFakeTime(check: () => Promise<void>) {
+      vi.useFakeTimers();
+      try {
+        await check();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    it("takes an answer that comes after the limit, and loads (F-576-3)", async () => {
+      const state = vi.fn(() => answerAfter<GpuState>(12_000, "ready"));
+      await afterALoss({ state }, async ({ outcome, load }) => {
+        await vi.advanceTimersByTimeAsync(14_000);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith({
+          content: '{"fresh":true}',
+          finishReason: "stop",
+        });
+        expect(load).toHaveBeenCalledTimes(2);
+        // Round 2 at 13 s asked anew, but took the first question's answer, there since 12 s.
+        expect(state).toHaveBeenCalledTimes(2);
+        // The second question's own answer, at 25 s, is no longer read.
+        await vi.advanceTimersByTimeAsync(12_000);
+      });
+    });
+
+    it("bounds the earlier-adapter question as well, both questions of a round (F-576-2)", async () => {
+      await onFakeTime(async () => {
+        const ended = await backOf({ state: never, hadAdapter: never });
+        expect(ended?.result).toBe("silent");
+        expect(ended?.at).toBeGreaterThan(GPU_RETURN_LIMIT_MS);
+        expect(ended?.at).toBeLessThanOrEqual(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+      });
+    });
+
+    it("names the silence when only the earlier-adapter question goes unanswered", async () => {
+      await onFakeTime(async () => {
+        const ended = await backOf({ state: async () => "missing", hadAdapter: never });
+        expect(ended?.result).toBe("silent");
+      });
+    });
+
+    it("gives up with the silence after a failed load, too", async () => {
+      await afterALoss(
+        { state: never },
+        async ({ outcome, load }) => {
+          await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+          expect(outcome).toHaveBeenCalledExactlyOnceWith({
+            error: { code: "engine_unavailable", detail: GPU_NO_ANSWER },
+          });
+          expect(load).toHaveBeenCalledTimes(1);
+        },
+        { loadFails: true },
+      );
+    });
+
+    it("counts the absence from the question, so a slow first answer adds no time", async () => {
+      await onFakeTime(async () => {
+        let asked = 0;
+        const state = () =>
+          asked++ === 0
+            ? answerAfter<GpuState>(9_000, "missing")
+            : Promise.resolve<GpuState>("missing");
+        const ended = await backOf({ state, hadAdapter: async () => true });
+        expect(ended).toEqual({ result: "gone", at: GPU_RETURN_LIMIT_MS });
+      });
+    });
+
+    it("names the GPU, not the silence, when a late question is answered after all", async () => {
+      let asked = 0;
+      const state = () =>
+        asked++ === 0
+          ? answerAfter<GpuState>(12_000, "missing")
+          : Promise.resolve<GpuState>("missing");
+      await afterALoss({ state }, async ({ outcome }) => {
+        await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith({
+          error: { code: "engine_unavailable", detail: GPU_NOT_BACK },
+        });
+      });
+    });
+
+    it("names the silence when the ticket's time ends the wait", async () => {
+      // 200 s granted leave 50 s for the wait (see "takes the time to wait from the ticket").
+      await afterALoss(
+        { state: never },
+        async ({ outcome }) => {
+          await vi.advanceTimersByTimeAsync(49_000);
+          expect(outcome).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(2 * ASK_LIMIT_MS);
+          expect(outcome).toHaveBeenCalledExactlyOnceWith({
+            error: { code: "engine_unavailable", detail: GPU_NO_ANSWER },
+          });
+        },
+        { limits: { answerBySeconds: 200 } },
+      );
+    });
+
+    it("leaves no timer behind for a question that throws at once", async () => {
+      await onFakeTime(async () => {
+        const watch = createGpuWatch({
+          state: async () => "missing",
+          hadAdapter: () => {
+            throw new Error("no navigator.gpu");
+          },
+        });
+        await expect(
+          watch.back(new AbortController().signal, Number.POSITIVE_INFINITY),
+        ).rejects.toThrow("no navigator.gpu");
+      });
+    });
+
+    /** Answers by the time since the first question: one function per question, in turn. */
+    function questions(...answers: ((since: number) => Promise<GpuState>)[]) {
+      let start: number | undefined;
+      let asked = 0;
+      return vi.fn(() => {
+        start ??= performance.now();
+        const since = performance.now() - start;
+        const answer = answers[Math.min(asked, answers.length - 1)];
+        asked += 1;
+        return answer(since);
+      });
+    }
+    const backAt =
+      (ms: number, delay = 0) =>
+      (since: number) =>
+        answerAfter<GpuState>(delay, since + delay >= ms ? "ready" : "missing");
+    const FRESH_ANSWER = { content: '{"fresh":true}', finishReason: "stop" };
+
+    it("is not held by a question that is lost for good (F-576-4)", async () => {
+      // The first question never settles; the GPU is back 30 s into the wait.
+      const state = questions(never, backAt(30_000));
+      await afterALoss({ state }, async ({ outcome }) => {
+        await vi.advanceTimersByTimeAsync(30_000);
+        expect(outcome).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith(FRESH_ANSWER);
+        expect(state.mock.calls.length).toBeGreaterThan(1);
+      });
+    });
+
+    it("lets an old question's late answer change nothing once a newer one was answered", async () => {
+      // The first answers "ready" at 20 s, after the second said "missing" at 14 s.
+      const state = questions(
+        () => answerAfter<GpuState>(20_000, "ready"),
+        () => answerAfter<GpuState>(1_000, "missing"),
+      );
+      await afterALoss({ state }, async ({ outcome }) => {
+        await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith({
+          error: { code: "engine_unavailable", detail: GPU_NOT_BACK },
+        });
+      });
+    });
+
+    it("reads each answer once: a GPU back at 30 s, answering in 1 s, loads at 35 s", async () => {
+      // Rounds ask at 0, 4, 8, 12, 16, 22, 28 and 34 s; the one at 34 s hears "ready" at 35 s.
+      // An answer read again would end each round at once, and the load would come at 36 s.
+      const state = questions(backAt(30_000, 1_000));
+      await afterALoss({ state }, async ({ outcome }) => {
+        await vi.advanceTimersByTimeAsync(34_999);
+        expect(outcome).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith(FRESH_ANSWER);
+      });
+    });
+
+    it("takes the newest answer when several came in during a pause", async () => {
+      // The first says "missing" at 12 s, in the pause; the second, at 13 s, "ready" at once.
+      const state = questions(
+        () => answerAfter<GpuState>(12_000, "missing"),
+        async () => "ready",
+      );
+      await afterALoss({ state }, async ({ outcome }) => {
+        await vi.advanceTimersByTimeAsync(14_000);
+        expect(outcome).toHaveBeenCalledExactlyOnceWith(FRESH_ANSWER);
+      });
+    });
+
+    // Rounds ask at 0, 13, 28 and 43 s, so the first question is the oldest of three from 28 s
+    // and leaves the race at 43 s.
+    it.each([
+      [30_000, "still read as the oldest of three", FRESH_ANSWER],
+      [
+        45_000,
+        "no longer read once a fourth was asked",
+        { error: { code: "engine_unavailable", detail: GPU_NO_ANSWER } },
+      ],
+    ])(
+      `keeps ${OPEN_QUESTIONS} unanswered questions in the race: an answer at %i ms is %s`,
+      async (at, _, expected) => {
+        const state = questions(() => answerAfter<GpuState>(at, "ready"), never);
+        await afterALoss({ state }, async ({ outcome }) => {
+          await vi.advanceTimersByTimeAsync(GPU_RETURN_LIMIT_MS + 2 * ASK_LIMIT_MS);
+          expect(outcome).toHaveBeenCalledExactlyOnceWith(expected);
+        });
+      },
+    );
+
+    it("stops an unanswered earlier-adapter question on an abort (F-576s3-1)", async () => {
+      await onFakeTime(async () => {
+        const controller = new AbortController();
+        const watch = createGpuWatch({ state: async () => "missing", hadAdapter: never });
+        const back = watch.back(controller.signal, Number.POSITIVE_INFINITY);
+        const ended = vi.fn();
+        back.then(ended, ended);
+        await vi.advanceTimersByTimeAsync(3_000);
+        controller.abort();
+        await vi.advanceTimersByTimeAsync(0);
+        expect(ended).toHaveBeenCalledExactlyOnceWith(controller.signal.reason);
+      });
+    });
+  });
+
   it("shows the wait in the store and ends it on an abort", async () => {
     await afterAReset({ backAt: Infinity }, async ({ store, controller, outcome }) => {
       await vi.advanceTimersByTimeAsync(20_000);
@@ -1276,6 +1745,144 @@ describe("webllm executor", () => {
   });
 });
 
+// T-585: a slow model keeps its ticket as long as it really writes.
+describe("webllm progress", () => {
+  const LOOK = 15_000;
+
+  /** A generation that ends when told, over an engine whose text the test writes. */
+  function writing() {
+    let finish: () => void = () => {};
+    const engine = engineAnswering(
+      () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ choices: [{ message: { content: "{}" } }] });
+        }),
+    );
+    const text = { now: "the reply before" };
+    engine.getMessage = vi.fn(async () => text.now);
+    const onProgress = vi.fn();
+    const reply = executorFor(engine).execute(
+      PAYLOAD,
+      new AbortController().signal,
+      undefined,
+      onProgress,
+    );
+    return { engine, text, onProgress, reply, finish: () => finish() };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("is reported whenever the text has grown, and not while it stands still", async () => {
+    const { text, onProgress, reply, finish } = writing();
+    await vi.advanceTimersByTimeAsync(LOOK);
+    expect(onProgress).not.toHaveBeenCalled();
+    text.now = '{"a';
+    await vi.advanceTimersByTimeAsync(LOOK);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    // Several looks, but less than the silence that ends the call.
+    await vi.advanceTimersByTimeAsync(6 * LOOK);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    text.now = '{"a":1';
+    await vi.advanceTimersByTimeAsync(LOOK);
+    expect(onProgress).toHaveBeenCalledTimes(2);
+    finish();
+    await expect(reply).resolves.toMatchObject({ content: "{}" });
+  });
+
+  it("keeps a slow generation going past the limit for a silent one (T-576)", async () => {
+    const { engine, text, reply, finish } = writing();
+    for (let at = 0; at < 480_000; at += LOOK) {
+      text.now += "x";
+      await vi.advanceTimersByTimeAsync(LOOK);
+    }
+    expect(engine.interruptGenerate).not.toHaveBeenCalled();
+    finish();
+    await expect(reply).resolves.toMatchObject({ content: "{}" });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("gives up a generation that fell silent after it had written (T-576)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { text, reply } = writing();
+    const outcome = vi.fn();
+    reply.then(outcome, outcome);
+    for (let at = LOOK; at <= 255_000; at += LOOK) {
+      text.now += "x";
+      await vi.advanceTimersByTimeAsync(LOOK);
+    }
+    await vi.advanceTimersByTimeAsync(SILENCE_LIMIT_MS - 1);
+    expect(outcome).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toHaveBeenCalledExactlyOnceWith({
+      error: { code: "engine_unavailable", detail: GPU_SILENT },
+    });
+  });
+
+  it("does not shorten the time of a generation that wrote early (T-576)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { text, onProgress, reply } = writing();
+    const outcome = vi.fn();
+    reply.then(outcome, outcome);
+    await vi.advanceTimersByTimeAsync(LOOK);
+    text.now += "x";
+    await vi.advanceTimersByTimeAsync(LOOK);
+    expect(onProgress).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(ANSWERED_BY_MS - 2 * LOOK - 1);
+    expect(outcome).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(outcome).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not asked for any more once the reply is there", async () => {
+    const { engine, text, onProgress, reply, finish } = writing();
+    await vi.advanceTimersByTimeAsync(LOOK);
+    finish();
+    await reply;
+    text.now = "the next one";
+    await vi.advanceTimersByTimeAsync(5 * LOOK);
+    expect(engine.getMessage).toHaveBeenCalledTimes(1);
+    expect(onProgress).not.toHaveBeenCalled();
+  });
+
+  it("costs the reply nothing when the engine cannot tell", async () => {
+    const { engine, onProgress, reply, finish } = writing();
+    engine.getMessage = vi.fn(() => Promise.reject(new Error("no message")));
+    await vi.advanceTimersByTimeAsync(3 * LOOK);
+    expect(engine.getMessage).toHaveBeenCalledTimes(3);
+    finish();
+    await expect(reply).resolves.toMatchObject({ content: "{}" });
+    expect(onProgress).not.toHaveBeenCalled();
+  });
+
+  it("asks one question at a time", async () => {
+    const { engine, reply, finish } = writing();
+    engine.getMessage = vi.fn(() => new Promise<string>(() => {}));
+    await vi.advanceTimersByTimeAsync(5 * LOOK);
+    expect(engine.getMessage).toHaveBeenCalledTimes(1);
+    finish();
+    await expect(reply).resolves.toMatchObject({ content: "{}" });
+  });
+
+  it("is read from the engine in the worker", async () => {
+    const engine = engineAnswering({});
+    engine.getMessage = vi.fn(async () => "so far");
+    const webllm = {
+      prebuiltAppConfig: { model_list: [] },
+      CreateWebWorkerMLCEngine: vi.fn(async () => engine),
+      hasModelInCache: vi.fn(async () => true),
+      deleteModelAllInfoInCache: vi.fn(async () => {}),
+    } satisfies WebllmPackage;
+    const worker = { terminate: vi.fn() } as unknown as Worker;
+    const loaded = await createWebllmRuntime(webllm, () => worker).load(() => {});
+    await expect(loaded.getMessage()).resolves.toBe("so far");
+  });
+});
+
 describe("webllm model store", () => {
   it("asks for persistent storage and reports progress until ready", async () => {
     const engine = engineAnswering({});
@@ -1289,6 +1896,39 @@ describe("webllm model store", () => {
     await store.download();
     expect(persist).toHaveBeenCalledTimes(1);
     expect(phases).toEqual(["absent", "downloading", "downloading", "ready"]);
+  });
+
+  it("loads without waiting for the answer about persistent storage (T-585)", async () => {
+    // Firefox leaves the question open until the author answers its prompt.
+    const persist = vi.fn(() => new Promise<boolean>(() => {}));
+    const runtime = {
+      ...runtimeWith(engineAnswering({})),
+      load: vi.fn(() => new Promise<never>(() => {})),
+    };
+    const store = createModelStore(runtime, { persist });
+    void store.download();
+    // Microtasks only: a test before may have left the clock stopped.
+    for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
+    expect(store.getState().phase).toBe("downloading");
+    expect(runtime.load).toHaveBeenCalledTimes(1);
+    expect(persist).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["is refused", async () => false],
+    ["rejects", () => Promise.reject(new Error("denied"))],
+    [
+      "throws",
+      () => {
+        throw new Error("denied");
+      },
+    ],
+  ])("loads the model when persistent storage %s", async (_, answer: () => Promise<boolean>) => {
+    const persist = vi.fn(answer);
+    const store = createModelStore(runtimeWith(engineAnswering({})), { persist });
+    await store.download();
+    expect(store.getState()).toEqual({ phase: "ready" });
+    expect(persist).toHaveBeenCalledTimes(1);
   });
 
   it("removes the model: unloads the engine and deletes it from the cache", async () => {

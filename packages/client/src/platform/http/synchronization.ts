@@ -1,28 +1,18 @@
-import {
-  ApplicationGatewayError,
-  type CloudSyncStatus,
-  type SynchronizationGateway,
-  type SyncTarget,
-} from "../application";
-import { decodeManuscriptV1 } from "../contracts/v1/manuscript";
-import { decodeStoryboardsV1 } from "../contracts/v1/storyboards";
-import { decodeStoryWorldV1 } from "../contracts/v1/storyWorld";
-import { currentMessages } from "./locale";
+import { isRecord } from "../../shared/isRecord";
+import type { CloudSyncStatus, SynchronizationGateway, SyncTarget } from "../application";
+import { decodePreviewDocuments, decodeWarnings } from "./decoding";
 import {
   type HttpApplicationState,
+  invalidResponse,
   postJson,
   requestJson,
   withWorldBody,
   withWorldQuery,
 } from "./request";
 
-function invalid(): never {
-  throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
-}
-
 function record(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== "object" || Array.isArray(value)) invalid();
-  return value as Record<string, unknown>;
+  if (!isRecord(value)) invalidResponse();
+  return value;
 }
 
 const digest = (value: unknown): value is string =>
@@ -54,7 +44,7 @@ function decodeCloudSyncStatus(value: unknown): CloudSyncStatus {
     (!wire.configured && wire.state !== "unconfigured") ||
     (wire.configured && wire.state === "unconfigured")
   )
-    invalid();
+    invalidResponse();
   if (wire.account !== undefined) {
     const account = record(wire.account);
     if (
@@ -65,7 +55,7 @@ function decodeCloudSyncStatus(value: unknown): CloudSyncStatus {
       (account.limitBytes !== null && !count(account.limitBytes)) ||
       !date(account.deleteAfter)
     )
-      invalid();
+      invalidResponse();
   }
   return wire as CloudSyncStatus;
 }
@@ -82,7 +72,7 @@ function decodeSyncTarget(value: unknown): SyncTarget {
     wire.backupUrl !== (wire.worldUrl || wire.operatorUrl) ||
     wire.source !== (wire.worldUrl ? "world" : wire.operatorUrl ? "operator" : "none")
   )
-    invalid();
+    invalidResponse();
   return {
     ok: true,
     backupUrl: wire.backupUrl as string,
@@ -106,22 +96,13 @@ export function createSynchronizationHttpGateway(
         wire.generation === 0 ||
         !digest(wire.snapshotId)
       )
-        invalid();
-      const documents = record(wire.documents);
-      try {
-        return {
-          ok: true,
-          generation: wire.generation,
-          snapshotId: wire.snapshotId,
-          documents: {
-            manuscript: decodeManuscriptV1(documents.manuscript).document,
-            figures: decodeStoryWorldV1(documents.figures).document,
-            storyboards: decodeStoryboardsV1(documents.storyboards).document,
-          },
-        };
-      } catch {
-        return invalid();
-      }
+        invalidResponse();
+      return {
+        ok: true,
+        generation: wire.generation,
+        snapshotId: wire.snapshotId,
+        documents: decodePreviewDocuments(record(wire.documents)),
+      };
     },
     target: async () =>
       decodeSyncTarget(await requestJson(withWorldQuery(state, "/api/sync/target"))),
@@ -132,12 +113,9 @@ export function createSynchronizationHttpGateway(
       if (
         wire.ok !== true ||
         typeof wire.reloadRequired !== "boolean" ||
-        (wire.localSnapshotId !== undefined && !digest(wire.localSnapshotId)) ||
-        (wire.warnings !== undefined &&
-          (!Array.isArray(wire.warnings) ||
-            wire.warnings.some((warning) => warning !== "sync.state_not_saved")))
+        (wire.localSnapshotId !== undefined && !digest(wire.localSnapshotId))
       )
-        invalid();
+        invalidResponse();
       return {
         ok: true,
         status: decodeCloudSyncStatus(wire.status),
@@ -145,9 +123,7 @@ export function createSynchronizationHttpGateway(
         ...(wire.localSnapshotId === undefined
           ? {}
           : { localSnapshotId: wire.localSnapshotId as string }),
-        ...(wire.warnings === undefined
-          ? {}
-          : { warnings: wire.warnings as Array<"sync.state_not_saved"> }),
+        ...decodeWarnings(wire.warnings, "sync.state_not_saved"),
       };
     },
   };

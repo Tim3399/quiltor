@@ -9,7 +9,7 @@ easy to lose again:
   - the page has to paginate while nobody sees it, which the client takes care
     of (framesWhileHidden.ts); a hidden WebView2 gets no animation frames.
 `QUILTOR_PDF_RENDERER=system_browser` still switches back to an installed Edge
-without a new build. Linux (webkitgtk.py) has never run and stays a known limit.
+without a new build.
 
 Unlike the macOS renderer this does not build its own web view. A WebView2
 needs an initialised environment and a window handle to attach to, and pywebview
@@ -32,6 +32,7 @@ from pathlib import Path
 
 from quiltor.infrastructure.pdf.book_document import PAPER_GEOMETRY_JS, validate_paper_mm
 from quiltor.infrastructure.pdf.hidden_window import printable_window
+from quiltor.infrastructure.pdf.read_page import read_page
 from quiltor.infrastructure.platform.restore_staging import pdf_scratch
 
 MM_PER_INCH = 25.4
@@ -39,7 +40,7 @@ MM_PER_INCH = 25.4
 
 def render(url: str, timeout: int = 90) -> bytes:
     with printable_window(url, timeout) as window:
-        paper_mm = validate_paper_mm(window.evaluate_js(PAPER_GEOMETRY_JS))
+        paper_mm = validate_paper_mm(read_page(window, PAPER_GEOMETRY_JS))
         with pdf_scratch() as target:
             _print(window, target, timeout, paper_mm)
             data = target.read_bytes()

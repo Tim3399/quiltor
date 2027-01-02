@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 from quiltor.modules.assistant.batch import run_batches
-from quiltor.modules.assistant.completion import complete_request
+from quiltor.modules.assistant.completion import CompletionRequest, complete_request
 from quiltor.modules.assistant.config import RUNTIME_CONFIG
-from quiltor.modules.assistant.extraction_run import ExtractionRun
+from quiltor.modules.assistant.extraction_run import ExtractionRun, is_cancelled, is_expected
+from quiltor.modules.assistant.kept_parts import KeptParts
 from quiltor.modules.assistant.planner import plan
 from quiltor.modules.assistant.ports import (
     AssistantProgressStore,
@@ -22,15 +22,9 @@ from quiltor.modules.assistant.ports import (
 )
 from quiltor.modules.assistant.prompts import DEFAULT_ASSISTANT_LANGUAGE, MODEL_CONTEXT_TOKENS
 from quiltor.modules.assistant.proposals import forced_proposal
-from quiltor.modules.assistant.schema_check import check as check_schema
-from quiltor.modules.assistant.schema_check import (
-    drop_invalid_proposals,
-    drop_repeated_strings,
-    drop_unknown_fields,
-    leading_proposals,
-)
-
-LOGGER = logging.getLogger(__name__)
+from quiltor.modules.assistant.reply_check import checked_reply, part_limit, trimmed_reply
+from quiltor.modules.assistant.sampling import EvalSampling
+from quiltor.modules.assistant.schema_check import leading_proposals
 
 
 class AssistantRuntime:
@@ -69,22 +63,46 @@ class AssistantRuntime:
         return {**self.inference.status(), "contextTokens": MODEL_CONTEXT_TOKENS}
 
     def _invoke_with_growth(self, payload: dict[str, Any], prompt_tokens: int) -> dict[str, Any]:
-        """Retry only truncated structured responses with bounded output headroom."""
+        """Retry only truncated structured responses with bounded output headroom.
+
+        An extraction part cut off at its output limit keeps the whole proposals it wrote before
+        the cut (F-369-1). It is asked again with more room first, unless its list is already
+        full (T-395); what it wrote stands when the longer answer is no better or never comes.
+        """
+        limit = part_limit(payload)
+
+        def whole(cut: IncompleteInferenceResponse) -> list[dict[str, Any]]:
+            return leading_proposals(cut.raw_content) if limit is not None else []
+
         try:
             return self._invoke(payload)
-        except IncompleteInferenceResponse:
-            headroom = MODEL_CONTEXT_TOKENS - prompt_tokens - RUNTIME_CONFIG.template_reserve
-            if headroom <= payload["max_tokens"]:
-                raise InferenceValidationError(
-                    "The local model did not return a valid structured response."
-                ) from None
+        except IncompleteInferenceResponse as exc:
+            kept = whole(exc)
+        headroom = MODEL_CONTEXT_TOKENS - prompt_tokens - RUNTIME_CONFIG.template_reserve
+        full = limit is not None and len(kept) >= limit
+        # An engine that adds room to think to the answer room grows both (T-712).
+        thinks = getattr(self.inference, "grows_thinking_room", False) is True
+        cut_twice = False
+        if headroom > payload["max_tokens"] and not full:
             grown = {**payload, "max_tokens": min(headroom, payload["max_tokens"] * 2)}
+            if thinks:
+                grown["thinking_scale"] = 2
             try:
                 return self._invoke(grown)
             except IncompleteInferenceResponse as exc:
-                raise InferenceValidationError(
-                    "The local model did not return a valid structured response."
-                ) from exc
+                kept = max(kept, whole(exc), key=len)
+                cut_twice = True
+            except Exception as exc:
+                if not kept or is_cancelled(exc) or not is_expected(exc):
+                    raise
+        if not kept:
+            invalid = InferenceValidationError(
+                "The local model did not return a valid structured response."
+            )
+            # Twice cut with all the room there is: a repair would pay for the same again.
+            invalid.repairable = not (thinks and cut_twice)
+            raise invalid
+        return self._checked(payload, {"proposals": kept, "citations": [], "message": ""})
 
     def complete(
         self,
@@ -105,23 +123,29 @@ class AssistantRuntime:
         should_stop: Callable[[], bool] | None = None,
         on_part: Callable[[int, int], None] | None = None,
         run: ExtractionRun | None = None,
+        kept: KeptParts | None = None,
+        sampling: EvalSampling | None = None,
     ) -> dict[str, Any]:
         return complete_request(
             self,
-            question,
+            CompletionRequest(
+                question,
+                history=history,
+                chapter_ids=chapter_ids,
+                run_batches=run_batches,
+                progress_id=progress_id,
+                language=language,
+                mode=mode,
+                storyboards=storyboards,
+                owner_sub=owner_sub,
+                world_id=world_id,
+                world_revision=world_revision,
+                should_stop=should_stop,
+                kept=kept,
+                sampling=sampling,
+            ),
             manuscript,
             figures,
-            history,
-            chapter_ids,
-            run_batches,
-            progress_id,
-            language,
-            mode,
-            storyboards=storyboards,
-            owner_sub=owner_sub,
-            world_id=world_id,
-            world_revision=world_revision,
-            should_stop=should_stop,
             on_part=on_part,
             run=run,
         )
@@ -140,6 +164,8 @@ class AssistantRuntime:
         chapter_ids: list[str] | None = None,
         mode: str = "chat",
         should_stop: Callable[[], bool] | None = None,
+        kept: KeptParts | None = None,
+        sampling: EvalSampling | None = None,
     ) -> dict[str, Any]:
         return run_batches(
             question,
@@ -158,10 +184,14 @@ class AssistantRuntime:
             identity=self.url,
             count_tokens=self.inference.count_tokens,
             should_stop=should_stop,
+            kept=kept,
+            sampling=sampling,
         )
 
-    def _plan(self, question: str, context: list[Any]) -> dict[str, Any]:
-        return plan(question, context, self._invoke)
+    def _plan(
+        self, question: str, context: list[Any], sampling: EvalSampling | None = None
+    ) -> dict[str, Any]:
+        return plan(question, context, self._invoke, sampling)
 
     def _forced_proposal(
         self, question: str, context_json: str, figures: dict[str, Any]
@@ -169,50 +199,16 @@ class AssistantRuntime:
         return forced_proposal(question, context_json, figures)
 
     def _invoke(self, payload: dict[str, Any]) -> dict[str, Any]:
-        response_format = payload.get("response_format") or {}
-        limit = getattr(response_format, "trim_proposals", None)
-        try:
-            result = self.inference.invoke(payload)
-        except IncompleteInferenceResponse as exc:
-            # An extraction part cut off at its output limit keeps the whole proposals it wrote
-            # before the cut (F-369-1); without one it is truncated as before.
-            kept = leading_proposals(exc.raw_content) if isinstance(limit, int) else []
-            if not kept:
-                raise
-            result = {"proposals": kept, "citations": [], "message": ""}
+        return self._checked(payload, self.inference.invoke(payload))
+
+    def _checked(self, payload: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
         metadata = result.pop("_runtime", {})
+        result, trimmed = trimmed_reply(payload, result)
         if isinstance(metadata, dict):
-            getattr(self, "_invocation_metrics", []).append(metadata)
-        # Every engine is checked against the original schema: the json_object fallback
-        # works on a copy, so the payload here still carries it. The full schema is the
-        # check_schema json_schema_format attached; the wire form lacks lengths and
-        # uniqueness, so it is only the fallback for a format built by hand.
-        schema = getattr(response_format, "check_schema", None)
-        if schema is None:
-            schema = (response_format.get("json_schema") or {}).get("schema")
-        if isinstance(limit, int) and isinstance(result.get("proposals"), list):
-            # WebLLM's grammar does not hold maxItems: a part wrote more proposals than allowed
-            # and failed the check (T-369). What fits is kept, the rest is dropped.
-            result = {**result, "proposals": result["proposals"][:limit]}
-        if isinstance(schema, dict):
-            result = drop_repeated_strings(result, schema)
-            # Only an extraction part is repaired; chat and planner replies fail as a whole.
-            extraction = isinstance(limit, int)
-            original = result.get("proposals")
-            if extraction:
-                result = drop_unknown_fields(result, schema)
-            violations = check_schema(result, schema)
-            if violations and extraction and isinstance(original, list):
-                # One broken proposal costs itself and what hangs on it, not the part (T-414).
-                result, dropped = drop_invalid_proposals(result, violations, original)
-                if dropped:
-                    LOGGER.warning(
-                        "assistant: dropped invalid proposals: %s", ", ".join(map(str, dropped))
-                    )
-                    violations = check_schema(result, schema)
-            if violations:
-                raise InferenceValidationError(f"schema: {violations[0]}")
-        return result
+            getattr(self, "_invocation_metrics", []).append(
+                {**metadata, "trimmedProposals": trimmed} if trimmed else metadata
+            )
+        return checked_reply(payload, result)
 
     def close(self) -> None:
         self.inference.close()

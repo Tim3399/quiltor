@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import errno
+import os
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
-from quiltor.application.backups.types import CopyCheck, RestoreLookup, RestoreRequest
+from quiltor.application.backups.types import CopyCheck, LocalBackup, RestoreLookup, RestoreRequest
 from quiltor.application.observability import StructuredLogger
+from quiltor.application.place_maps import KeptCopyUnreadable
+from quiltor.domain.json_values import JsonObject
 from quiltor.domain.manuscript import chapters_in_tree_order
-from quiltor.infrastructure.persistence import mirror
+from quiltor.infrastructure.persistence import map_image_keepers, mirror
 from quiltor.infrastructure.persistence.mirror_adoption import adopt_mirrors
 from quiltor.infrastructure.persistence.sqlite import restore, restore_receipts
+from quiltor.infrastructure.persistence.sqlite.map_image_references import ids_in_copy
 
 
 class SQLiteBackupRepository:
@@ -62,10 +66,54 @@ class SQLiteBackupRepository:
     def keep_damaged(self, database: Path, backups: Path) -> None:
         restore.keep_damaged_world(database, backups)
 
-    def list_local(self, backups: Path) -> list[dict[str, Any]]:
+    def list_local(self, backups: Path) -> list[LocalBackup]:
         return restore.list_backups(backups)
 
-    def preview_local(self, name: str, backups: Path) -> dict[str, Any]:
+    @staticmethod
+    def _rotation(backups: Path) -> list[str]:
+        """The names of the backups in the rotation, newest first."""
+        try:
+            return restore.backup_names(backups)[::-1]
+        except OSError as error:
+            raise KeptCopyUnreadable("The local backups cannot be listed.") from error
+
+    @staticmethod
+    def _rotated_out(name: str, backups: Path) -> bool:
+        """Whether a save removed the backup meanwhile; False when the folder cannot say."""
+        try:
+            return name not in os.listdir(backups)
+        except OSError:
+            return False
+
+    def noted_images(self, backups: Path) -> set[str]:
+        """The map images an earlier `map_images` found in a backup that is still there."""
+        names = set(self._rotation(backups))
+        return set(map_image_keepers.noted(backups, names, self._structured_logger))
+
+    def map_images(self, backups: Path, wanted: set[str], stopped: Callable[[], bool]) -> set[str]:
+        """Those of `wanted` any backup in the rotation refers to, noted for the next start;
+        KeptCopyUnreadable when one that has to be asked cannot be read. Damaged worlds put
+        aside are not in it and hold their own images."""
+        names = self._rotation(backups)
+        keepers: dict[str, str] = {}
+        try:
+            for name in names:
+                if stopped() or wanted <= keepers.keys():
+                    break
+                try:
+                    images = ids_in_copy(backups / name)
+                except KeptCopyUnreadable:
+                    if self._rotated_out(name, backups):
+                        continue
+                    raise
+                keepers |= dict.fromkeys((wanted & images) - keepers.keys(), name)
+        finally:
+            if keepers:
+                earlier = map_image_keepers.noted(backups, set(names))
+                map_image_keepers.note(backups, earlier | keepers, self._structured_logger)
+        return set(keepers)
+
+    def preview_local(self, name: str, backups: Path) -> dict[str, JsonObject]:
         with restore.staged_backup(name, backups) as staged:
             return staged.documents
 
@@ -91,14 +139,14 @@ class SQLiteBackupRepository:
         return restore_receipts.find_restore(database, key, owner_sub)
 
     def mirror_manuscript(
-        self, manuscript: dict[str, Any], destination: Path, *, remember: bool = True
+        self, manuscript: JsonObject, destination: Path, *, remember: bool = True
     ) -> None:
         mirror.mirror_text(
             chapters_in_tree_order(manuscript), manuscript_dir=destination, remember=remember
         )
 
     def mirror_story_world(
-        self, state: dict[str, Any], destination: Path, *, remember: bool = True
+        self, state: JsonObject, destination: Path, *, remember: bool = True
     ) -> None:
         mirror.mirror_profiles(state, profile_dir=destination, remember=remember)
 

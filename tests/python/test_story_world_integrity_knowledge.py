@@ -33,10 +33,15 @@ from quiltor.domain.story_world.knowledge import (
 TIMELINE = [
     {"id": "m1", "title": "Ankunft", "date": "1200-03-01"},
     {"id": "m2", "title": "Fest", "date": "1200-03-01"},
-    {"id": "m3", "title": "Flucht", "date": "1200-02-20"},
+    {"id": "m3", "title": "Flucht", "date": "1200-03-05"},
     {"id": "m4", "title": "Rückkehr", "date": "1200-04-10"},
     {"id": "m5", "title": "Ohne Datum"},
     {"id": "m6", "title": "Kaputtes Datum", "date": "irgendwann"},
+]
+
+# The same timeline with m3 dated before the moments in front of it.
+TIMELINE_BACK = [
+    {**moment, "date": "1200-02-20"} if moment["id"] == "m3" else moment for moment in TIMELINE
 ]
 
 
@@ -232,6 +237,7 @@ class ValidateWorldFindingsTest(unittest.TestCase):
                     {"id": "e2", "from": "iven", "to": "ghost"},
                 ],
                 presence=[stay("mara", "hafen", "m1"), stay("mara", "burg", "m3")],
+                timeline=TIMELINE_BACK,
             )
         )
         self.assertEqual(
@@ -242,16 +248,65 @@ class ValidateWorldFindingsTest(unittest.TestCase):
                 "issueMissingEndpoint",
                 "issueDuplicateRelationship",
                 "issuePresenceBackward",
+                "issueMomentDateOrder",
             ],
+        )
+
+
+class MomentDateOrderTest(unittest.TestCase):
+    def dates(self, *dates: str | None) -> list[tuple[str, dict[str, object]]]:
+        timeline = [
+            {"id": f"d{index}", "title": f"Tag {index}", **({"date": date} if date else {})}
+            for index, date in enumerate(dates)
+        ]
+        return items(validate_world(world(edges=[], timeline=timeline)))
+
+    def test_a_date_before_the_moment_in_front_is_reported_with_both_moments(self):
+        result = validate_world(world(edges=[], timeline=TIMELINE_BACK))
+        self.assertEqual(
+            items(result), [("issueMomentDateOrder", {"moment": "Flucht", "previous": "Fest"})]
+        )
+        self.assertEqual(
+            result["issues"],
+            [
+                "Zeitpunkt „Flucht“ steht in der Timeline nach „Fest“, trägt im Figurenboard aber "
+                "ein früheres Datum"
+            ],
+        )
+
+    def test_rising_and_equal_dates_are_fine(self):
+        self.assertEqual(self.dates("1200-03-01", "1200-03-01", "1200-03-02"), [])
+
+    def test_undated_and_unreadable_moments_are_stepped_over(self):
+        self.assertEqual(
+            self.dates("1200-03-02", None, "irgendwann", "1200-03-01"),
+            [("issueMomentDateOrder", {"moment": "Tag 3", "previous": "Tag 0"})],
+        )
+
+    def test_one_wrong_date_is_reported_once(self):
+        self.assertEqual(
+            self.dates("1200-03-01", "1900-01-01", "1200-03-02", "1200-03-03"),
+            [("issueMomentDateOrder", {"moment": "Tag 2", "previous": "Tag 1"})],
+        )
+
+    def test_a_moment_without_a_title_is_named_by_its_id(self):
+        timeline = [{"id": "a", "date": "1200-03-02"}, {"id": "b", "date": "1200-03-01"}]
+        self.assertEqual(
+            items(validate_world(world(edges=[], timeline=timeline))),
+            [("issueMomentDateOrder", {"moment": "b", "previous": "a"})],
         )
 
 
 class PresenceFindingsTest(unittest.TestCase):
     def presence(self, *entries: dict[str, Any], **node: Any) -> WorldValidation:
+        """The findings on the stays; m3 goes back in time, and that finding of its own is cut."""
         nodes = world()["nodes"]
         if node:
             nodes[0] = {**nodes[0], **node}
-        return validate_world(world(nodes=nodes, presence=list(entries)))
+        result = validate_world(world(nodes=nodes, presence=list(entries), timeline=TIMELINE_BACK))
+        self.assertEqual(result["issueItems"].pop()["key"], "issueMomentDateOrder")
+        result["issues"].pop()
+        return result
 
     def test_moving_back_in_time_is_a_backward_move(self):
         result = self.presence(stay("mara", "hafen", "m1"), stay("mara", "burg", "m3"))
@@ -295,10 +350,36 @@ class PresenceFindingsTest(unittest.TestCase):
         )
         self.assertEqual(items(result), [])
 
-    def test_stays_after_the_figures_death_are_ignored(self):
+    def test_a_stay_after_the_figures_death_is_reported_and_is_no_move(self):
         result = self.presence(
             stay("mara", "hafen", "m1"), stay("mara", "burg", "m3"), diedMomentId="m2"
         )
+        self.assertEqual(
+            items(result),
+            [("issuePresenceAfterDeath", {"name": "Mara", "moment": "Flucht", "death": "Fest"})],
+        )
+        self.assertEqual(
+            result["issues"],
+            [
+                "Mara ist laut Anwesenheit am Zeitpunkt „Flucht“ noch an einem Ort, stirbt aber "
+                "schon am Zeitpunkt „Fest“"
+            ],
+        )
+
+    def test_every_late_stay_is_reported_in_timeline_order(self):
+        result = self.presence(
+            stay("mara", "burg", "m4"), stay("mara", "burg", "m3"), diedMomentId="m2"
+        )
+        self.assertEqual(
+            [params["moment"] for _key, params in items(result)], ["Flucht", "Rückkehr"]
+        )
+
+    def test_a_death_at_an_unknown_moment_has_no_after(self):
+        result = self.presence(stay("mara", "burg", "m3"), diedMomentId="gone")
+        self.assertEqual(items(result), [])
+
+    def test_the_base_state_lies_before_a_death(self):
+        result = self.presence(stay("mara", "burg", None), diedMomentId="m1")
         self.assertEqual(items(result), [])
 
     def test_a_stay_at_the_moment_of_death_still_counts(self):

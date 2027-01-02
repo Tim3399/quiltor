@@ -1,0 +1,46 @@
+import { randomId } from "./id";
+
+/**
+ * Which pages of this browser are open, told by a lock each page holds under its id (T-427,
+ * T-585). The browser lets go of the lock when the page is gone, however it went. `prefix` keeps
+ * the uses apart. Without the lock API (an insecure context) no page counts as open.
+ */
+
+/** A random id without dashes, as the draft keys carry it: for a page, and for a writer of saves. */
+export const newRandomId = (): string => randomId().replaceAll("-", "");
+
+export function locks(): LockManager | undefined {
+  return globalThis.navigator?.locks;
+}
+
+/**
+ * Says that this page is open, until the returned function is called or the page is gone.
+ * `onHeld` runs once the browser holds the lock for it, and never without the lock API.
+ */
+export function holdPageLock(prefix: string, page: string, onHeld?: () => void): () => void {
+  let release: () => void = () => undefined;
+  const gone = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  locks()
+    ?.request(`${prefix}${page}`, () => {
+      onHeld?.();
+      return gone;
+    })
+    .catch(() => undefined);
+  return release;
+}
+
+export async function pagesWithLock(prefix: string): Promise<ReadonlySet<string>> {
+  try {
+    const { held = [] } = (await locks()?.query()) ?? {};
+    return new Set(
+      held
+        .map(({ name }) => name ?? "")
+        .filter((name) => name.startsWith(prefix))
+        .map((name) => name.slice(prefix.length)),
+    );
+  } catch {
+    return new Set();
+  }
+}

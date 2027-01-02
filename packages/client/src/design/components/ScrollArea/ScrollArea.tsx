@@ -6,6 +6,7 @@ import {
   forwardRef,
   type ReactElement,
 } from "react";
+import { classNames } from "../../internal/classNames";
 import "./ScrollArea.css";
 
 export type ScrollAreaAxis = "y" | "x" | "both";
@@ -49,7 +50,7 @@ function ScrollAreaImplementation(
     <Component
       {...props}
       ref={ref}
-      className={["scroll-area", className].filter(Boolean).join(" ")}
+      className={classNames("scroll-area", className)}
       data-axis={axis}
       data-gutter={gutter}
       data-overscroll={overscroll}

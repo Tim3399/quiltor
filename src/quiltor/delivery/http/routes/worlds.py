@@ -16,13 +16,17 @@ from quiltor.application.worlds.example import ExampleWorldFailed
 from quiltor.delivery.http.request_bodies import json_object
 from quiltor.delivery.http.request_keys import parse_request_key
 from quiltor.delivery.http.routes import Request, get, save
-from quiltor.delivery.http.world_quota import refuse_over_quota
+from quiltor.delivery.http.world_quota import refuse_over_preview_quota, refuse_over_quota
 
 
 @get("/api/worlds")
 def list_worlds(handler, request: Request, app) -> None:
     with app.lock:
-        handler.send_json({"ok": True, "worlds": app.worlds.list(request.session.sub)})
+        worlds = app.worlds.list(request.session.sub)
+    only = handler.render_world
+    if only is not None:  # a render session sees the world it renders, no other (T-555)
+        worlds = [world for world in worlds if world["id"] == only]
+    handler.send_json({"ok": True, "worlds": worlds})
 
 
 @get("/api/worlds/trash")
@@ -68,7 +72,10 @@ def open_example(handler, request: Request, app) -> None:
     try:
         # Without a lifecycle lock: nobody knows the new world's id before the answer.
         with app.lock:
-            if refuse_over_quota(handler, app, request.session.sub):
+            owner = request.session.sub
+            if refuse_over_preview_quota(handler, app, owner) or refuse_over_quota(
+                handler, app, owner
+            ):
                 return
             world = app.example_worlds.open(request.session.sub, lang)
     except ExampleWorldFailed:
@@ -143,22 +150,38 @@ def _world_command(handler, request: Request, app, command: str) -> None:
         return handler.send_exception(exc)
     world_id = str(payload.get("id", ""))
     handler.names_world(world_id)
-    with app.world_lifecycle.holding(world_id), app.lock:
-        # A permanent removal names the trash entry it was asked for (D-410); "" is no entry.
-        entry = payload.get("deletedAt") if command == "purge" else None
-        extra = (entry,) if isinstance(entry, str) and entry else ()
-        try:
-            changed = getattr(app.worlds, command)(world_id, request.session.sub, *extra)
-        except (FileNotFoundError, PermissionError, RequestInvalid) as exc:
-            return handler.send_exception(exc)
-        except OSError as exc:
-            if exc.errno != errno.EBUSY:
-                raise
-            # Another program holds its file: a state to wait out, not a failure (F-522-2).
-            handler.log_rejection(
-                "world.command_held", operation=command, world_id=world_id or None
-            )
-            return handler.send_exception(exc)
+    changed, refusal = None, None
+    with app.world_lifecycle.holding(world_id):
+        with app.lock:
+            # A permanent removal names the trash entry it was asked for (D-410); "" is no entry.
+            entry = payload.get("deletedAt") if command == "purge" else None
+            extra = (entry,) if isinstance(entry, str) and entry else ()
+            try:
+                changed = getattr(app.worlds, command)(world_id, request.session.sub, *extra)
+            except (FileNotFoundError, PermissionError, RequestInvalid) as exc:
+                refusal = exc
+            except OSError as exc:
+                if exc.errno != errno.EBUSY:
+                    raise
+                # Another program holds its file: a state to wait out, not a failure (F-522-2).
+                handler.log_rejection(
+                    "world.command_held", operation=command, world_id=world_id or None
+                )
+                return handler.send_exception(exc)
+            try:
+                gone = command in {"purge", "purge_damaged"} and app.worlds.is_gone(world_id)
+            except OSError as exc:
+                # Not known to be gone; the question must not decide about the answer.
+                gone = False
+                handler.log_rejection(
+                    "assistant.world_jobs_kept", world_id=world_id, error_type=type(exc).__name__
+                )
+        # Also when the world was gone before: an earlier call may have stopped in between.
+        # Outside app.lock, which must not wait for the queue's database (T-705).
+        if gone:
+            app.forget_world_jobs(request.session.sub, world_id)
+    if refusal is not None:
+        return handler.send_exception(refusal)
     # The commands name a goal state, so a repeat whose first answer was lost finds the world
     # already there and says so instead of failing (T-431). `already` appears only then.
     if not changed:
@@ -183,6 +206,8 @@ def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:
             # A sync target is device sync, which a hosted server refuses (D-61).
             return handler.send_api_error(403, error_code="sync.forbidden_hosted", retryable=False)
         owner = request.session.sub
+        if not creating and handler.refuse_foreign_render_world(str(payload.get("id", ""))):
+            return
         # Opening waits for another process before app.lock, like any request on a world: under
         # app.lock it could not wait at all (F-536-10).
         looking = (
@@ -207,12 +232,19 @@ def _open_or_create(handler, request: Request, app, *, creating: bool) -> None:
             else:
                 world_id = str(payload.get("id", ""))
                 try:
-                    app.worlds.bring_back(world_id)
-                    world = app.worlds.open(world_id, owner).summary.public()
+                    # The render only reads: it moves no file back and starts no sweep
+                    # of the world's images, both of which a person's opening does.
+                    rendering = handler.render_world is not None
+                    if not rendering:
+                        app.worlds.bring_back(world_id)
+                    opened = app.worlds.open(world_id, owner)
+                    world = opened.summary.public()
                 except FileNotFoundError as exc:
                     return handler.send_exception(exc)
                 except PermissionError as exc:
                     return handler.send_exception(exc)
+                if not rendering:
+                    app.world_opened(opened, owner)
         handler.send_json({"ok": True, "world": world})
     except Exception as exc:
         handler.send_exception(exc)

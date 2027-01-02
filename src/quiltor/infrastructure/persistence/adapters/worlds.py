@@ -31,11 +31,13 @@ from quiltor.infrastructure.persistence.sqlite import (
     story_world,
     world_catalog,
     world_purge,
+    writing_days,
 )
 from quiltor.infrastructure.persistence.sqlite import manuscript as manuscript_store
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from quiltor.infrastructure.persistence.sqlite.health import is_damage
 from quiltor.infrastructure.persistence.sqlite.purge_mark import PURGE_STARTED_KEY
+from quiltor.infrastructure.persistence.sqlite.set_aside import set_aside_files
 from quiltor.infrastructure.persistence.sqlite.world_state import (
     file_state,
     holds_no_world,
@@ -254,9 +256,11 @@ class SQLiteWorldRepository:
         """Read a world's entry again after it went to the trash, came back, or went for good."""
 
         self._last_read.pop(world_id, None)
-        world_catalog.list_worlds(
-            paths=self.paths, only=frozenset({world_id}), seen=self._last_read
-        )
+        # Listing makes a missing folder, and `is_gone` would take the empty one for an answer.
+        if self.paths.worlds.is_dir():
+            world_catalog.list_worlds(
+                paths=self.paths, only=frozenset({world_id}), seen=self._last_read
+            )
 
     def bring_back(self, world_id: str) -> bool:
         """Put the sound file of a world back that a stop left put aside; whether the world is
@@ -277,6 +281,15 @@ class SQLiteWorldRepository:
         removed = damaged_worlds.purge_damaged(world_id, owner_sub, self.paths)
         self._last_read.pop(world_id, None)
         return removed
+
+    def is_gone(self, world_id: str) -> bool:
+        # Without the folder itself (its drive is away) nothing is known about the world.
+        return (
+            self.is_valid_id(world_id)
+            and self.paths.worlds.is_dir()
+            and not world_catalog.world_db_path(world_id, paths=self.paths).exists()
+            and not set_aside_files(world_id, self.paths)
+        )
 
     # The way back to a damaged world (T-439-2): by its id, never by opening it.
     def require_damaged_owner(self, world_id: str, owner_sub: str) -> str:
@@ -312,6 +325,10 @@ class SQLiteWorldRepository:
     def list_trash(self, owner_sub: str) -> list[WorldSummary]:
         records, _, held = self._read_list(owner_sub, deleted=True)
         return [_summary(record) for record in (*records, *held)]
+
+    def list_previews(self, owner_sub: str) -> builtins.list[WorldSummary]:
+        records = world_catalog.list_worlds(owner_sub, paths=self.paths, preview=True)
+        return [_summary(record) for record in records]
 
     def create(
         self, title: str, backup_url: str, owner_sub: str, request_key: str | None = None
@@ -408,9 +425,12 @@ class SQLiteWorldRepository:
                 world
                 # None: a preview of the example world is opened by its id too, and says so.
                 for world in world_catalog.list_worlds(
-                    owner_sub=owner_sub, paths=self.paths, preview=None, unreadable=unreadable
+                    owner_sub=owner_sub,
+                    paths=self.paths,
+                    preview=None,
+                    unreadable=unreadable,
+                    only=frozenset({world_id}),  # the other worlds are not read (T-552)
                 )
-                if world["id"] == world_id
             ),
             None,
         )
@@ -470,11 +490,16 @@ class SQLiteWorldRepository:
         restore_id: str,
         target: Path,
         request: RestoreRequest | None = None,
+        *,
+        older_state: bool = True,
+        keep_writing_days: bool = False,
     ) -> None:
         """Make a staged database the one that becomes the world: everything the world must
         say about itself is in it before it is put in place, in the same step (T-436)."""
         schema.initialize(staged)
-        revisions.advance_restore_revisions(previous_revisions, db_path=staged)
+        revisions.advance_restore_revisions(
+            previous_revisions, db_path=staged, older_state=older_state
+        )
         with connection(staged) as database:
             database.executemany(
                 "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)",
@@ -483,6 +508,8 @@ class SQLiteWorldRepository:
             # The mark of an interrupted permanent deletion belongs to the file it was in.
             database.execute("DELETE FROM meta WHERE key=?", (PURGE_STARTED_KEY,))
         restore_receipts.carry_receipts(staged, target, request)
+        if keep_writing_days:
+            writing_days.carry_writing_days(staged, target)
 
     def check_restore_target(
         self,

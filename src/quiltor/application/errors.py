@@ -110,6 +110,26 @@ class ApplicationGatewayError(ApplicationError):
     retryable = True
 
 
+class SyncGatewayFailure(ApplicationGatewayError):
+    """A structured failure returned by the configured cloud endpoint.
+
+    Here rather than with the synchronization: the backups catch it too, and may not import
+    that package, which imports them. `head` is what the endpoint sent along, unchecked.
+    """
+
+    def __init__(
+        self,
+        code: str = "sync.unavailable",
+        *,
+        status: int = 502,
+        head: Mapping[str, object] | None = None,
+    ) -> None:
+        super().__init__(code, params={"status": status, **({"head": head} if head else {})})
+        self.code = code
+        self.status = status
+        self.head = head
+
+
 class ApplicationNotSupported(ApplicationError):
     code = "application.not_supported"
 
@@ -119,9 +139,19 @@ class PdfExportUnavailable(ApplicationNotSupported):
 
 
 class PdfRenderBusy(ApplicationUnavailable):
-    """Every one-shot token of the PDF render is taken: retry once some expire (D-667)."""
+    """No PDF can be rendered right now: retry in a minute.
+
+    The account or the server renders already, another account waits for its turn (T-550), or
+    every one-shot token is taken until some expire (D-667).
+    """
 
     code = "pdf.render_busy"
+
+
+class ServerStorageLow(ApplicationUnavailable):
+    """A hosted server keeps what disk is left for saving: nothing new is taken (T-553)."""
+
+    code = "server.storage_low"
 
 
 #: The only things a failed PDF render may say about itself. Chosen by the renderer from
@@ -190,6 +220,7 @@ __all__ = [
     "PdfExportUnavailable",
     "PdfRendererError",
     "SchemaNewerThanSupported",
+    "SyncGatewayFailure",
     "WorldDamaged",
     "is_drive_gone",
 ]

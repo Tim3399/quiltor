@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from quiltor.application.documents import (
+    AssistantInteraction,
     DocumentKind,
     DocumentWriter,
     InvalidChapterStoryTime,
@@ -124,12 +125,20 @@ class SQLiteDocumentRepository:
         error: str,
         database: Path | None,
         engine: str = "server",
+        provider: str = "",
     ) -> str:
         return assistant_history.log_interaction(
-            question, response, error=error, db_path=database, engine=engine
+            question,
+            response,
+            error=error,
+            db_path=database,
+            engine=engine,
+            provider=provider,
         )
 
-    def list_assistant_interactions(self, database: Path, limit: int = 50) -> list[dict[str, Any]]:
+    def list_assistant_interactions(
+        self, database: Path, limit: int = 50
+    ) -> list[AssistantInteraction]:
         return assistant_history.list_interactions(limit=limit, db_path=database)
 
 

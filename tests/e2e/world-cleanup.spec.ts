@@ -25,12 +25,14 @@ test.describe.configure({ mode: "serial" });
 const made: string[] = [];
 
 test("a test makes a world and loses its browser", async ({ page, context }) => {
+  // world: the fixture's own cleanup is the subject.
   made.push((await createTestWorld(page, "Verlorener Browser")).id);
   await context.close();
 });
 
 test("a test that fails makes a world and loses its browser", async ({ page, context }) => {
   test.fail();
+  // world: the fixture's own cleanup is the subject.
   made.push((await createTestWorld(page, "Gescheiterter Test")).id);
   await context.close();
   expect("this test", "fails on purpose").toBe("green");

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { quiltorClient } from "../platform";
-import { I18nProvider, uiLocaleStorageKey, useI18n } from "./index";
+import { I18nProvider, translateUiMessage, uiLocaleStorageKey, useI18n } from "./index";
 
 function LanguageProbe() {
   const { locale, setLocale, t } = useI18n();
@@ -46,5 +46,18 @@ describe("interface language", () => {
 
     expect(screen.getByRole("button", { name: "Language" })).toBeInTheDocument();
     expect(content).toHaveTextContent("Eigener Romantext bleibt unverändert.");
+  });
+
+  it.each(["$&", "$$", "$1", "{to}"])("shows the name %s as it was written", (name) => {
+    const names = { from: name, to: "Mara" };
+    expect(translateUiMessage("en", "createRelationshipLabel", names)).toBe(
+      `Create relationship · ${name} ↔ Mara`,
+    );
+  });
+
+  it("leaves a placeholder without a parameter in the message", () => {
+    expect(translateUiMessage("en", "createRelationshipLabel", { from: "Mara" })).toBe(
+      "Create relationship · Mara ↔ {to}",
+    );
   });
 });

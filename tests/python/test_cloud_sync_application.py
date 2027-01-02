@@ -8,33 +8,47 @@ import tempfile
 import threading
 import unittest
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import cast
-from unittest.mock import MagicMock, patch
+from typing import Literal, cast
+from unittest.mock import ANY, MagicMock, patch
 
 import _isolation  # noqa: F401
 
+from quiltor.application.backup_manifest import SyncHead
 from quiltor.application.backups import BackupAuthorization, CopyCheck, WorldBackupContext
-from quiltor.application.backups.errors import RestoreTargetChanged
+from quiltor.application.backups.errors import (
+    BackupServerAnswer,
+    BackupServerFailed,
+    BackupServerRefusedSignIn,
+    RestoreTargetChanged,
+)
+from quiltor.application.backups.types import RemoteAccount
 from quiltor.application.errors import WorldDamaged
+from quiltor.application.place_maps import UNREFERENCED_GRACE
 from quiltor.application.synchronization import (
     SyncConflict,
     SyncGatewayFailure,
     SynchronizationUseCases,
 )
 from quiltor.application.worlds import WorldRepository
+from quiltor.domain.story_world.place_map_image import identify
 from quiltor.infrastructure.backup import remote as remote_transport
 from quiltor.infrastructure.backup.adapters import HttpRemoteBackupGateway
 from quiltor.infrastructure.backup.snapshots import SnapshotStore
 from quiltor.infrastructure.backup.sync_state import JsonSyncStateStore
 from quiltor.infrastructure.persistence.adapters.documents import SQLiteDocumentRepository
-from quiltor.infrastructure.persistence.sqlite import revisions, schema
+from quiltor.infrastructure.persistence.sqlite import place_map_images, revisions, schema
 from quiltor.infrastructure.persistence.sqlite.connection import connection
 from tests.python.fake_issuer import FakeIssuer
 from tests.python.module_loader import load_module_from_path
 
 REFERENCE_SERVER = Path(__file__).resolve().parents[2] / "services" / "backup-server" / "server.py"
+
+MAP_IMAGE = (
+    Path(__file__).resolve().parents[2] / "distribution/assets/icons/icon.iconset/icon_128x128.png"
+).read_bytes()
 
 
 class _Worlds:
@@ -64,10 +78,23 @@ class _Worlds:
         revisions.advance_restore_revisions(previous_revisions, db_path=self.database)
 
     def prepare_restore(
-        self, staged, owner_sub, previous_revisions, restore_id, target, request=None
+        self,
+        staged,
+        owner_sub,
+        previous_revisions,
+        restore_id,
+        target,
+        request=None,
+        *,
+        older_state=True,
+        keep_writing_days=False,
     ):
+        # Sync compares the world with the cloud afterwards (T-204).
+        assert not keep_writing_days
         del owner_sub
-        revisions.advance_restore_revisions(previous_revisions, db_path=staged)
+        revisions.advance_restore_revisions(
+            previous_revisions, db_path=staged, older_state=older_state
+        )
         with connection(staged) as database:
             database.execute(
                 "INSERT OR REPLACE INTO meta(key,value) VALUES('restore_id',?)", (restore_id,)
@@ -91,17 +118,28 @@ class _Remote:
     def __init__(self):
         self.blobs = {}
         self.snapshots_by_world = {}
-        self.heads = {}
-        self.access = "read-write"
+        self.heads: dict[str, SyncHead] = {}
+        self.access: Literal["read-write", "read-only"] = "read-write"
         self.account_id = "account-a"
         self.lose_next_cas_response = False
         self.on_push: Callable[[], None] | None = None
         self.on_fetch: Callable[[], None] | None = None
+        self.labels: dict[str, str] = {}
+
+    def put_label(self, context, snapshot_id, kind, authorization):
+        del context, authorization
+        self.labels.setdefault(snapshot_id, kind)
+
+    def label(self, context, snapshot_id, authorization):
+        del context, authorization
+        if snapshot_id not in self.labels:
+            raise BackupServerAnswer("Backup endpoint rejected the request (404).")
+        return self.labels[snapshot_id]
 
     def default_endpoint(self):
         return "http://127.0.0.1:9911"
 
-    def account(self, endpoint, authorization):
+    def account(self, endpoint, authorization) -> RemoteAccount:
         del endpoint, authorization
         return {
             "accountId": self.account_id,
@@ -136,28 +174,34 @@ class _Remote:
             callback()
         return self.blobs[digest]
 
-    def sync_head(self, context, authorization):
+    def sync_head(self, context, authorization) -> SyncHead:
         del authorization
-        return dict(self.heads.get(context.root.name, {"generation": 0, "snapshotId": None}))
+        return self.heads.get(context.root.name, {"generation": 0, "snapshotId": None}).copy()
 
-    def compare_and_set_head(self, context, expected_generation, snapshot_id, authorization):
+    def compare_and_set_head(
+        self, context, expected_generation, snapshot_id, authorization
+    ) -> SyncHead:
         del authorization
         current = self.sync_head(context, None)
         if current["snapshotId"] == snapshot_id:
             return current
         if current["generation"] != expected_generation:
             raise SyncGatewayFailure("sync.conflict", status=409, head=current)
-        updated = {"generation": expected_generation + 1, "snapshotId": snapshot_id}
+        updated: SyncHead = {"generation": expected_generation + 1, "snapshotId": snapshot_id}
         self.heads[context.root.name] = updated
         if self.lose_next_cas_response:
             self.lose_next_cas_response = False
             raise SyncGatewayFailure("sync.unavailable", status=502)
-        return dict(updated)
+        return updated.copy()
 
 
 class _FailingState:
     def load(self, world_id, endpoint, account_id):
         del world_id, endpoint, account_id
+
+    def of_world(self, world_id):
+        del world_id
+        return []
 
     def save(self, world_id, endpoint, account_id, state):
         del world_id, endpoint, account_id, state
@@ -172,6 +216,9 @@ class _FailingFinalSaveState:
     def load(self, world_id, endpoint, account_id):
         return self.delegate.load(world_id, endpoint, account_id)
 
+    def of_world(self, world_id):
+        return self.delegate.of_world(world_id)
+
     def save(self, world_id, endpoint, account_id, state):
         self.saves += 1
         if self.saves == 2:
@@ -181,9 +228,27 @@ class _FailingFinalSaveState:
 
 class _FailingPrepareWorlds(_Worlds):
     def prepare_restore(
-        self, staged, owner_sub, previous_revisions, restore_id, target, request=None
+        self,
+        staged,
+        owner_sub,
+        previous_revisions,
+        restore_id,
+        target,
+        request=None,
+        *,
+        older_state=True,
+        keep_writing_days=False,
     ):
-        del staged, owner_sub, previous_revisions, restore_id, target, request
+        del (
+            keep_writing_days,
+            staged,
+            owner_sub,
+            previous_revisions,
+            restore_id,
+            target,
+            request,
+            older_state,
+        )
         raise OSError("prepare failed")
 
 
@@ -240,14 +305,15 @@ class CloudSyncApplicationTest(unittest.TestCase):
     def tearDown(self):
         self.temporary.cleanup()
 
-    def _save(self, device, body, *, chapters=True):
+    def _save(self, device, body, *, chapters=True, **settings):
         context, _ = self.devices[device]
         state = {
             "chapters": (
                 [{"id": "chapter-1", "title": "Chapter", "body": body, "note": "Note"}]
                 if chapters
                 else []
-            )
+            ),
+            **settings,
         }
         self.documents.save("manuscript", state, None, context.database)
 
@@ -279,6 +345,223 @@ class CloudSyncApplicationTest(unittest.TestCase):
         self.assertGreater(
             self.documents.revision("manuscript", context_b.database), revision_before
         )
+
+    def test_the_settings_and_word_lists_of_the_writing_checks_reach_the_other_device(self):
+        settings = {
+            "grammarGroupsOff": ["punctuation"],
+            "styleGroupsOff": ["passive"],
+            "styleThresholds": {"longSentence": 30},
+            "styleWords": ["plötzlich"],
+            "styleIgnoredWords": ["eben", "nun ja"],
+        }
+        self._save("a", "Original", **settings)
+        self._sync("a")
+        self._link("b")
+        loaded = self.documents.load("manuscript", self.devices["b"][0].database)
+        self.assertEqual({key: loaded.get(key) for key in settings}, settings)
+
+    def _link(self, device):
+        """The first take-over of the cloud's copy on a device that has a world of its own."""
+        context, service = self.devices[device]
+        shown = service.status(context, "owner", self.authorization)
+        self._sync(
+            device,
+            "use-remote",
+            expected_generation=shown["remote"]["generation"],
+            expected_local_fingerprint=shown["localFingerprint"],
+        )
+
+    def _unused_images(self, device):
+        now = datetime.now(UTC)
+        return place_map_images.unreferenced(
+            self.devices[device][0].database, since=now - UNREFERENCED_GRACE, now=now
+        )
+
+    def test_devices_that_take_turns_do_not_start_the_time_of_unused_images_anew(self):
+        """D-803: each pulls the other's change more often than every 30 days."""
+        database = self.devices["a"][0].database
+        image = place_map_images.store(MAP_IMAGE, identify(MAP_IMAGE), database).id
+        long_ago = (datetime.now(UTC) - timedelta(days=40)).isoformat()
+
+        def set_meta(device, key):
+            with connection(self.devices[device][0].database) as opened:
+                opened.execute(
+                    "INSERT OR REPLACE INTO meta(key,value) VALUES(?,?)", (key, long_ago)
+                )
+
+        with connection(database) as opened:
+            opened.execute("UPDATE place_map_images SET created_at=?", (long_ago,))
+        set_meta("a", "map_images_watched_since")
+        self.assertEqual(self._unused_images("a"), {image})
+        self._sync("a")
+        self._link("b")
+        self.assertEqual(self._unused_images("b"), set(), "settling a difference starts it anew")
+        set_meta("b", "last_restore_at")  # 40 days later
+        for writer, reader in (("a", "b"), ("b", "a")):
+            with self.subTest(reader=reader):
+                self._save(writer, f"Written on {writer}")
+                self._sync(writer)
+                self.assertTrue(self._sync(reader)["reloadRequired"])
+                self.assertEqual(self._unused_images(reader), {image})
+
+    def _push_a_labelled_version(self):
+        """A version of device a that a person named like a generated one."""
+        context, service = self.devices["a"]
+        context.manuscripts.mkdir(parents=True, exist_ok=True)
+        (context.manuscripts / "01 - Chapter.md").write_text("Original", encoding="utf-8")
+        service._history.commit(context, 'Chapter "Chapter" edited', False)
+        self._sync("a")
+        entry = service._history.entries(context)[-1]
+        self.assertEqual("manual", service._history.history(context)[0]["kind"])
+        return entry["id"]
+
+    def _kind_on_b(self, snapshot_id):
+        context, service = self.devices["b"]
+        return next(
+            item["kind"]
+            for item in service._history.history(context)
+            if item["hash"] == snapshot_id
+        )
+
+    def _pull_on_b(self):
+        context, service = self.devices["b"]
+        status = service.status(context, "owner", self.authorization)
+        self._sync(
+            "b",
+            "use-remote",
+            expected_generation=status["remote"]["generation"],
+            expected_local_fingerprint=status["localFingerprint"],
+        )
+
+    def test_the_second_device_reads_a_pulled_version_as_the_first_does(self):
+        snapshot_id = self._push_a_labelled_version()
+        self._pull_on_b()
+        self.assertEqual("manual", self._kind_on_b(snapshot_id))
+
+    def test_an_endpoint_without_labels_still_gives_the_version(self):
+        snapshot_id = self._push_a_labelled_version()
+        self.remote.labels.clear()
+        self._pull_on_b()
+        self.assertEqual("changes", self._kind_on_b(snapshot_id))
+
+    def test_no_generated_kind_is_taken_from_the_endpoint(self):
+        snapshot_id = self._push_a_labelled_version()
+        self.remote.labels[snapshot_id] = "automatic"
+        self._pull_on_b()
+        self.assertEqual("changes", self._kind_on_b(snapshot_id))
+        context, service = self.devices["b"]
+        self.assertNotIn(snapshot_id, service._history._labels(context))
+
+    def test_a_label_of_this_device_is_not_replaced(self):
+        snapshot_id = self._push_a_labelled_version()
+        self._pull_on_b()
+        context, service = self.devices["b"]
+        entry = next(e for e in service._history.entries(context) if e["id"] == snapshot_id)
+        before = service._history._labels_path(context).read_bytes()
+        service._history.adopt_label(context, entry, "manual")
+        self.assertEqual(before, service._history._labels_path(context).read_bytes())
+        # A different label of this device's own stays as well.
+        service._history._append_label(context, snapshot_id, "automatic")
+        service._history.adopt_label(context, entry, "manual")
+        self.assertEqual("automatic", service._history._labels(context).get(snapshot_id))
+
+    def test_an_outstanding_label_goes_with_the_next_push(self):
+        # As after a push by a Quiltor without labels, or with the endpoint gone for a moment.
+        unreachable = SyncGatewayFailure("sync.unavailable", status=502)
+        with patch.object(self.remote, "put_label", side_effect=unreachable):
+            snapshot_id = self._push_a_labelled_version()
+        self.assertEqual({}, self.remote.labels)
+        self._save("a", "Weiter")
+        self._sync("a")
+        self.assertEqual({snapshot_id: "manual"}, self.remote.labels)
+
+    def test_a_label_stays_due_until_the_endpoint_answers_about_it(self):
+        failures = {
+            "not reached": SyncGatewayFailure("sync.unavailable", status=502),
+            "sign-in": BackupServerRefusedSignIn("401"),
+            "429, 503 or no code": BackupServerFailed(params={"operation": "label"}),
+            "nothing usable": BackupServerAnswer("an answer of the wrong shape"),
+        }
+        snapshot_id = None
+        for number, (kind, failure) in enumerate(failures.items()):
+            with (
+                self.subTest(kind=kind),
+                patch.object(self.remote, "put_label", side_effect=failure) as sent,
+            ):
+                if snapshot_id is None:
+                    snapshot_id = self._push_a_labelled_version()
+                self._save("a", f"Stand {number}")
+                self._sync("a")
+                sent.assert_any_call(ANY, snapshot_id, "manual", ANY)
+        self._save("a", "Zuletzt")
+        self._sync("a")
+        assert snapshot_id is not None
+        self.assertEqual("manual", self.remote.labels[snapshot_id])
+
+    def test_an_unreached_endpoint_or_a_refused_sign_in_ends_the_round(self):
+        context, service = self.devices["a"]
+        context.manuscripts.mkdir(parents=True, exist_ok=True)
+        for failure in (
+            SyncGatewayFailure("sync.unavailable", status=502),
+            BackupServerRefusedSignIn("401"),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+                with patch.object(self.remote, "put_label", side_effect=failure) as sent:
+                    for number in (1, 2):
+                        chapter = context.manuscripts / "01 - Chapter.md"
+                        chapter.write_text(f"{type(failure).__name__} {number}", encoding="utf-8")
+                        service._history.commit(context, 'Chapter "Chapter" edited', False)
+                    self._save("a", type(failure).__name__)
+                    self._sync("a")
+                self.assertEqual(1, sent.call_count)
+
+    def test_an_endpoint_is_asked_once_a_push_unless_only_one_label_is_at_fault(self):
+        context, service = self.devices["a"]
+        context.manuscripts.mkdir(parents=True, exist_ok=True)
+        with patch.object(self.remote, "put_label") as unanswered:
+            unanswered.side_effect = SyncGatewayFailure("sync.unavailable", status=502)
+            for number in (1, 2):
+                chapter = context.manuscripts / "01 - Chapter.md"
+                chapter.write_text(f"Due {number}", encoding="utf-8")
+                service._history.commit(context, 'Chapter "Chapter" edited', False)
+            self._save("a", "First")
+            self._sync("a")
+        for status, asked in ((404, 1), (429, 1), (500, 2)):
+            with self.subTest(status=status):
+                failure = BackupServerFailed(params={"operation": "label"})
+                failure.status = status
+                with patch.object(self.remote, "put_label", side_effect=failure) as sent:
+                    self._save("a", f"Then {status}")
+                    self._sync("a")
+                self.assertEqual(asked, sent.call_count)
+        # The 500 answered nothing: both labels go with the next push.
+        with patch.object(self.remote, "put_label") as sent:
+            self._save("a", "Working again")
+            self._sync("a")
+        self.assertEqual(2, sent.call_count)
+
+    def test_a_refusal_by_name_is_not_asked_about_again(self):
+        for code in ("sync.label_unknown_version", "sync.label_refused"):
+            with self.subTest(code=code):
+                refusal = SyncGatewayFailure(code, status=404)
+                with patch.object(self.remote, "put_label", side_effect=refusal):
+                    snapshot_id = self._push_a_labelled_version()
+                self._save("a", f"Nach {code}")
+                with patch.object(self.remote, "put_label") as sent:
+                    self._sync("a")
+                self.assertNotIn(snapshot_id, [call.args[1] for call in sent.call_args_list])
+                self.tearDown()
+                self.setUp()
+
+    def test_no_label_is_asked_for_where_the_name_says_who_typed_it(self):
+        context, service = self.devices["a"]
+        context.manuscripts.mkdir(parents=True, exist_ok=True)
+        service._history.commit(context, "Fassung 2", False)
+        self._sync("a")
+        with patch.object(self.remote, "label") as asked:
+            self._pull_on_b()
+        for call in asked.call_args_list:
+            self.assertNotEqual(service._history.entries(context)[0]["id"], call.args[1])
 
     def _state_of(self, device):
         context, _ = self.devices[device]
@@ -524,7 +807,7 @@ class CloudSyncApplicationTest(unittest.TestCase):
 
         self.assertEqual(result["remote"]["generation"], 1)
         self.assertEqual(result["state"], "unlinked")
-        self.assertEqual(result["warnings"], ["sync.state_not_saved"])
+        self.assertEqual(result.get("warnings"), ["sync.state_not_saved"])
         restarted = SynchronizationUseCases(
             cast(WorldRepository, worlds),
             self.documents,
@@ -555,7 +838,7 @@ class CloudSyncApplicationTest(unittest.TestCase):
 
         self.assertEqual(result["state"], "synced")
         self.assertEqual(result["remote"]["generation"], 1)
-        self.assertEqual(result["warnings"], ["sync.state_not_saved"])
+        self.assertEqual(result.get("warnings"), ["sync.state_not_saved"])
 
     def test_invalid_remote_blob_is_rejected_before_active_world_mutation(self):
         self._sync("a")
@@ -661,13 +944,13 @@ class CloudSyncApplicationTest(unittest.TestCase):
             "sync",
         )
 
-        self.assertTrue(result["reloadRequired"])
+        self.assertTrue(result.get("reloadRequired"))
         self.assertEqual(result["state"], "unlinked")
-        self.assertEqual(result["warnings"], ["sync.state_not_saved"])
+        self.assertEqual(result.get("warnings"), ["sync.state_not_saved"])
         safety = next(
             entry
             for entry in history.entries(context_b)
-            if entry["id"] == result["localSnapshotId"]
+            if entry["id"] == result.get("localSnapshotId")
         )
         history.restore(context_b, safety)
         self.assertEqual(self.documents.load("manuscript", context_b.database), local_before)
@@ -750,14 +1033,14 @@ class CloudSyncApplicationTest(unittest.TestCase):
         seen: list[dict[str, int]] = []
         original_append = history._append_entry
 
-        def fail_remote_append(ctx, entry):
+        def fail_remote_append(ctx, entry, parsed=None):
             if (
                 ctx.root == context_b.root
                 and entry["id"] == self.remote.sync_head(context_b, None)["snapshotId"]
             ):
                 seen.append(self.documents.revision_checkpoint(context_b.database))
                 raise OSError("append failed after the world was written")
-            original_append(ctx, entry)
+            original_append(ctx, entry, parsed)
 
         with (
             patch.object(history, "_append_entry", side_effect=fail_remote_append),
@@ -863,10 +1146,10 @@ class CloudSyncApplicationTest(unittest.TestCase):
         before = self.documents.load("manuscript", context_b.database)
         original_append = history._append_entry
 
-        def fail_remote_append(ctx, entry):
+        def fail_remote_append(ctx, entry, parsed=None):
             if entry["id"] == self.remote.sync_head(context_b, None)["snapshotId"]:
                 raise OSError("append failed after active swap")
-            original_append(ctx, entry)
+            original_append(ctx, entry, parsed)
 
         with (
             patch.object(history, "_append_entry", side_effect=fail_remote_append),
@@ -902,10 +1185,10 @@ class CloudSyncApplicationTest(unittest.TestCase):
         original_restore = history.restore
         active_root = context_b.root
 
-        def fail_remote_append(ctx, entry):
+        def fail_remote_append(ctx, entry, parsed=None):
             if ctx.root == active_root and entry["id"] == remote_id:
                 raise OSError("append failed after active swap")
-            original_append(ctx, entry)
+            original_append(ctx, entry, parsed)
 
         def fail_safety_rollback(ctx, entry, fetch=None, **options):
             if ctx.root == active_root and entry["id"] != remote_id:
@@ -925,9 +1208,9 @@ class CloudSyncApplicationTest(unittest.TestCase):
                 expected_local_fingerprint=service.fingerprint(context_b),
             )
 
-        self.assertTrue(result["reloadRequired"])
+        self.assertTrue(result.get("reloadRequired"))
         self.assertEqual(result["state"], "unlinked")
-        self.assertEqual(result["warnings"], ["sync.state_not_saved"])
+        self.assertEqual(result.get("warnings"), ["sync.state_not_saved"])
         self.assertEqual(
             self.documents.load("manuscript", context_b.database)["chapters"][0]["body"],
             "Original",

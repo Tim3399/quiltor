@@ -8,14 +8,23 @@ from quiltor.modules.assistant.batch import run_batches
 
 
 class _Progress:
-    def start(self, *_args):
+    def start(self, *_args, **_kwargs):
         pass
 
-    def update(self, *_args):
+    def update(self, *_args, **_kwargs):
         pass
 
-    def finish(self, *_args):
+    def finish(self, *_args, **_kwargs):
         pass
+
+    def forget(self, *_args, **_kwargs):
+        pass
+
+    def prune(self):
+        pass
+
+    def read(self, *_args, **_kwargs):
+        return None
 
 
 class AnalysisScopeTest(unittest.TestCase):
@@ -119,6 +128,34 @@ class AnalysisScopeTest(unittest.TestCase):
         explicit = run_batches(**options, chapter_ids=["aside"])
         self.assertEqual(explicit["extraction"]["chapterIds"], ["aside"])
         self.assertIn("Zinnoberdrache", " ".join(text for _, text in calls))
+
+    def test_batch_notes_name_a_group_by_its_titles_not_by_a_count(self):
+        manuscript = {
+            "chapters": [
+                {"id": "one", "title": "Prolog", "body": "Eins"},
+                {"id": "two", "title": "Kapitel 1 Achtsamkeit", "body": "Zwei"},
+            ]
+        }
+
+        def complete(_question, _manuscript, _figures, _history, *, chapter_ids, **_options):
+            result = {"message": "ok", "proposals": [], "sources": []}
+            if chapter_ids == ["two"]:
+                result["clarification"] = {"candidates": []}
+            return result
+
+        answer = run_batches(
+            mode="world_extraction",
+            question="Prüfe den Text",
+            manuscript=manuscript,
+            figures=self.figures,
+            history=None,
+            progress_id=None,
+            complete=complete,
+            progress=_Progress(),
+            identity="test",
+            count_tokens=lambda _text: 10**9,
+        )
+        self.assertEqual(answer["batchNotes"], ["Prolog: ok", "Kapitel 1 Achtsamkeit: ok"])
 
 
 if __name__ == "__main__":

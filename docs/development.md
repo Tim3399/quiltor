@@ -34,6 +34,8 @@ $env:PYTHONPATH = "src"
 python -m unittest discover -s tests/python -t tests/python -v
 ```
 
+`python tools/dev/backend-tests.py` runs the same tests in parallel, on half the processors.
+
 Use the interpreter from the environment in which you installed the project dependencies.
 Inside an activated virtual environment, `python` refers to that environment. For a
 launcher-based installation outside a virtual environment, use `py -3.12` for both
@@ -136,4 +138,4 @@ The eleven README screenshots come from a fixed example world at 1440 × 900 pix
 npm run screenshots:readme
 ```
 
-The images are valid for Windows, where releases are prepared; font rendering differs per system, and the Linux release job only verifies the manifest. `node tools/documentation/compare_readme_screenshots.mjs <directory-a> <directory-b>` compares two runs of one version (output directory via `QUILTOR_SCREENSHOT_DIR`); a few edge pixels can differ, and the tool allows at most 0.05 % differing pixels per image. The script checks API responses and deletes the demo world afterward. The demo data lives under [`tools/documentation/`](../tools/documentation/).
+The images are valid for Windows, where releases are prepared; font rendering differs per system, and the Linux release job only verifies the manifest. `node tools/documentation/compare_readme_screenshots.mjs <directory-a> <directory-b>` compares two runs of one version (output directory via `QUILTOR_SCREENSHOT_DIR`); a few edge pixels can differ, and the tool allows at most 0.05 % differing pixels per image. The script checks API responses and deletes the demo world afterward. The demo data is that world in [`tests/world/`](../tests/world/); the scripts that take and compare the pictures are in [`tools/documentation/`](../tools/documentation/).

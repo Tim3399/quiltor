@@ -39,6 +39,32 @@ const status: WritingAssistanceStatus = {
 
 describe("GrammarInspectorPanel", () => {
   afterEach(cleanup);
+  it.each([
+    ["the text was checked", true, "Keine offenen Grammatikhinweise."],
+    ["it was not", false, ""],
+  ])("says that nothing is open only when it knows: %s (F-706s1-3)", (_, checked, words) => {
+    render(
+      <TestProviders>
+        <GrammarInspectorPanel
+          current={current}
+          manuscript={manuscript}
+          status={status}
+          issues={[]}
+          checked={checked}
+          selectedIssue={null}
+          phase="idle"
+          onCheck={vi.fn()}
+          onInstall={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onApplyIssue={vi.fn()}
+          onGrammarMode={vi.fn()}
+          onGroupsOff={vi.fn()}
+        />
+      </TestProviders>,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(words || /^$/);
+  });
+
   it("separates issue selection from applying a replacement", () => {
     const onSelectIssue = vi.fn();
     const onApplyIssue = vi.fn();
@@ -47,12 +73,14 @@ describe("GrammarInspectorPanel", () => {
       manuscript,
       status,
       issues: [issue],
+      checked: true,
       phase: "idle" as const,
       onCheck: vi.fn(),
       onInstall: vi.fn(),
       onSelectIssue,
       onApplyIssue,
       onGrammarMode: vi.fn(),
+      onGroupsOff: vi.fn(),
     };
     const view = render(
       <TestProviders>
@@ -89,6 +117,7 @@ describe("GrammarInspectorPanel", () => {
           manuscript={manuscript}
           status={missing}
           issues={[]}
+          checked
           selectedIssue={null}
           phase="idle"
           onCheck={vi.fn()}
@@ -96,6 +125,7 @@ describe("GrammarInspectorPanel", () => {
           onSelectIssue={vi.fn()}
           onApplyIssue={vi.fn()}
           onGrammarMode={vi.fn()}
+          onGroupsOff={vi.fn()}
         />
       </TestProviders>,
     );
@@ -115,6 +145,7 @@ describe("GrammarInspectorPanel", () => {
             grammar: { ...status.grammar!, available: false, installed: false },
           }}
           issues={[]}
+          checked
           selectedIssue={null}
           phase="idle"
           onCheck={vi.fn()}
@@ -122,6 +153,7 @@ describe("GrammarInspectorPanel", () => {
           onSelectIssue={vi.fn()}
           onApplyIssue={vi.fn()}
           onGrammarMode={vi.fn()}
+          onGroupsOff={vi.fn()}
         />
       </TestProviders>,
     );
@@ -146,6 +178,7 @@ describe("GrammarInspectorPanel", () => {
             },
           }}
           issues={[]}
+          checked
           selectedIssue={null}
           phase="idle"
           onCheck={vi.fn()}
@@ -153,6 +186,7 @@ describe("GrammarInspectorPanel", () => {
           onSelectIssue={vi.fn()}
           onApplyIssue={vi.fn()}
           onGrammarMode={vi.fn()}
+          onGroupsOff={vi.fn()}
         />
       </TestProviders>,
     );
@@ -169,6 +203,7 @@ describe("GrammarInspectorPanel", () => {
           manuscript={manuscript}
           status={status}
           issues={[]}
+          checked
           selectedIssue={null}
           phase="checking"
           onCheck={vi.fn()}
@@ -176,6 +211,7 @@ describe("GrammarInspectorPanel", () => {
           onSelectIssue={vi.fn()}
           onApplyIssue={vi.fn()}
           onGrammarMode={vi.fn()}
+          onGroupsOff={vi.fn()}
         />
       </TestProviders>,
     );
@@ -210,6 +246,7 @@ describe("GrammarInspectorPanel", () => {
               },
             }}
             issues={[]}
+            checked
             selectedIssue={null}
             phase="idle"
             onCheck={vi.fn()}
@@ -217,6 +254,7 @@ describe("GrammarInspectorPanel", () => {
             onSelectIssue={vi.fn()}
             onApplyIssue={vi.fn()}
             onGrammarMode={vi.fn()}
+            onGroupsOff={vi.fn()}
           />
         </CapabilitiesProvider>
       </TestProviders>,
@@ -236,5 +274,77 @@ describe("GrammarInspectorPanel", () => {
     renderWithCapabilities(true, true);
     expect(screen.queryByText("Wird vom Betreiber eingerichtet")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "LanguageTool lokal installieren" })).toBeVisible();
+  });
+
+  it("says that a check is still pending, not that there is nothing (T-286)", () => {
+    render(
+      <TestProviders>
+        <GrammarInspectorPanel
+          current={current}
+          manuscript={manuscript}
+          status={status}
+          issues={[]}
+          checked={false}
+          phase="pending"
+          selectedIssue={null}
+          onCheck={vi.fn()}
+          onInstall={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onApplyIssue={vi.fn()}
+          onGrammarMode={vi.fn()}
+          onGroupsOff={vi.fn()}
+        />
+      </TestProviders>,
+    );
+    expect(screen.getByText("Prüfung ausstehend")).toBeInTheDocument();
+    expect(screen.queryByText("Keine offenen Grammatikhinweise.")).toBeNull();
+  });
+
+  it("switches a rule group off and on again and keeps a name it does not know", () => {
+    const onGroupsOff = vi.fn();
+    const panel = (over: { off?: string[]; available?: boolean } = {}) => (
+      <TestProviders>
+        <GrammarInspectorPanel
+          current={current}
+          manuscript={{ ...manuscript, grammarGroupsOff: over.off }}
+          status={{
+            ...status,
+            grammar: status.grammar && { ...status.grammar, available: over.available ?? true },
+          }}
+          issues={[]}
+          checked
+          selectedIssue={null}
+          phase="idle"
+          onCheck={vi.fn()}
+          onInstall={vi.fn()}
+          onSelectIssue={vi.fn()}
+          onApplyIssue={vi.fn()}
+          onGrammarMode={vi.fn()}
+          onGroupsOff={onGroupsOff}
+        />
+      </TestProviders>
+    );
+    const view = render(panel());
+    fireEvent.click(screen.getByText("Regeln"));
+    const boxes = () =>
+      screen
+        .getAllByRole<HTMLInputElement>("checkbox")
+        .map((box) => [box.labels?.[0]?.textContent, box.checked]);
+    expect(boxes()).toEqual([
+      ["Grammatik", true],
+      ["Rechtschreibung", true],
+      ["Zeichensetzung", true],
+      ["Wortwahl und Ausdruck", true],
+    ]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Zeichensetzung" }));
+    expect(onGroupsOff).toHaveBeenLastCalledWith(["punctuation"]);
+
+    view.rerender(panel({ off: ["dialogue", "punctuation"] }));
+    expect(boxes()[2]).toEqual(["Zeichensetzung", false]);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Zeichensetzung" }));
+    expect(onGroupsOff).toHaveBeenLastCalledWith(["dialogue"]);
+
+    view.rerender(panel({ available: false }));
+    expect(screen.queryAllByRole("checkbox")).toEqual([]);
   });
 });

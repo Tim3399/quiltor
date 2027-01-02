@@ -71,6 +71,8 @@ export interface Chapter {
   storyTime?: ChapterStoryTime;
   mentions?: EntityMention[];
   marks?: TextMark[];
+  /** How many words the author wants this chapter to have. */
+  wordTarget?: number;
   [key: string]: unknown;
 }
 
@@ -122,7 +124,30 @@ export type WritingIssue = {
   category: string;
   message: string;
   replacements: string[];
+  /** Found by the style run; its marks and its list are not those of the grammar check. */
+  style?: boolean;
+  /** The words the issue was found with; the check that asked for it adds them. */
+  words?: string;
 };
+
+/** What the author wants to reach with the whole book (T-204).
+ * @public Named by declaration emit for exported return types (TS4058). */
+export interface WritingGoal {
+  wordTarget?: number;
+  dailyWords?: number;
+  /** A day of the calendar, YYYY-MM-DD, without a time zone. */
+  dueDate?: string;
+  [key: string]: unknown;
+}
+
+/** What the writing garden cannot derive from the writing days (T-489). */
+export interface WritingGarden {
+  /** The words a day needs to count, each from its day on; ascending. */
+  minimums?: { from: string; words: number; [key: string]: unknown }[];
+  /** Days that have counted and stay, though the two others do not say so; ascending. */
+  keptDays?: string[];
+  [key: string]: unknown;
+}
 
 export interface Manuscript {
   chapters: Chapter[];
@@ -137,5 +162,18 @@ export interface Manuscript {
   activeSymbols?: string[];
   /** World elements the insert panel does not offer. */
   hiddenElements?: string[];
+  /** Rule groups of the grammar check the author switched off. */
+  grammarGroupsOff?: string[];
+  /** Rule groups of the style run the author switched off. */
+  styleGroupsOff?: string[];
+  /** The author's thresholds of the style run, by rule group. */
+  styleThresholds?: Record<string, number>;
+  /** Words the author wants the style tab to report, and words it leaves alone. */
+  styleWords?: string[];
+  styleIgnoredWords?: string[];
+  writingGoal?: WritingGoal;
+  /** Words added minus words removed, by local calendar day (YYYY-MM-DD); 0 says it was written on. */
+  writingDays?: Record<string, number>;
+  writingGarden?: WritingGarden;
   [key: string]: unknown;
 }

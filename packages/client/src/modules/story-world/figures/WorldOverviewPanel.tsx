@@ -1,5 +1,4 @@
-import { Boxes, Building2, Lightbulb, MapPin, PawPrint, Users } from "lucide-react";
-import { useEffect, useMemo, useRef } from "react";
+import { memo, useEffect, useMemo, useRef } from "react";
 import {
   Button,
   CollapsibleGroup,
@@ -11,26 +10,9 @@ import { useI18n } from "../../../i18n";
 import { useCollapsedGroups } from "../../../shared/hooks/useCollapsedGroups";
 import type { FigureKind, FigureNode, FigureState } from "../model";
 import { belongsOnFigureBoard } from "./figureCanvasModel";
+import { FIGURE_KIND_ICON, FIGURE_KINDS } from "./figureTypes";
 import { kindLabel } from "./relationships";
 import "./WorldOverviewPanel.css";
-
-const KIND_ORDER: readonly FigureKind[] = [
-  "person",
-  "tier",
-  "ort",
-  "organisation",
-  "objekt",
-  "konzept",
-];
-
-const KIND_ICON = {
-  person: Users,
-  tier: PawPrint,
-  ort: MapPin,
-  organisation: Building2,
-  objekt: Boxes,
-  konzept: Lightbulb,
-} as const;
 
 export interface WorldOverviewPanelProps {
   state: FigureState;
@@ -48,8 +30,11 @@ export interface WorldOverviewPanelProps {
  * The canvas answers how things relate, the inspector answers what one of them is. This
  * panel answers the question neither of them can while the surface is large: what is in
  * here at all, and where do I find it without hunting across the board.
+ *
+ * Memoised: it stands beside a canvas that renders on its own for every card it measures or
+ * drags, and none of that changes the list (T-393).
  */
-export function WorldOverviewPanel({
+export const WorldOverviewPanel = memo(function WorldOverviewPanel({
   state,
   worldId,
   selectedId,
@@ -69,7 +54,7 @@ export function WorldOverviewPanel({
       if (bucket) bucket.push(node);
       else byKind.set(kind, [node]);
     }
-    return KIND_ORDER.filter((kind) => byKind.has(kind)).map((kind) => ({
+    return FIGURE_KINDS.filter((kind) => byKind.has(kind)).map((kind) => ({
       kind,
       nodes: (byKind.get(kind) ?? [])
         .slice()
@@ -97,7 +82,7 @@ export function WorldOverviewPanel({
       />
       <SidePanelBody className="world-overview__body">
         {groups.map((group) => {
-          const Icon = KIND_ICON[group.kind];
+          const Icon = FIGURE_KIND_ICON[group.kind];
           return (
             <CollapsibleGroup
               key={group.kind}
@@ -138,4 +123,4 @@ export function WorldOverviewPanel({
       </footer>
     </SidePanel>
   );
-}
+});

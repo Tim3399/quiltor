@@ -25,7 +25,6 @@ SYNC_ENDPOINTS = {
     ("GET", "/api/sync/target"),
     ("SAVE", "/api/sync/target"),
     ("GET", "/api/backup/remote"),
-    ("SAVE", "/api/backup/restore"),
     ("GET", "/api/backup/login"),
     ("SAVE", "/api/backup/login"),
     ("SAVE", "/api/backup/logout"),
@@ -49,7 +48,6 @@ SYNC_FRAGMENTS = (
     "/backup/login",
     "/backup/logout",
     "/backup/remote",
-    "/backup/restore",
     "/backup/callback",
 )
 
@@ -149,8 +147,8 @@ class HostedDeviceSyncTest(_SyncServer):
             status, _, raw = self.request(
                 "POST", "/api/backup", {"worldId": self.world_id, "push": True}
             )
-        self.assertEqual(status, 403)
-        self.assertEqual(json.loads(raw)["error"]["code"], "sync.forbidden_hosted")
+        self.assertEqual(status, 400)
+        self.assertEqual(json.loads(raw)["error"]["code"], "request.invalid")
         self.assertFalse(json.loads(raw)["error"]["retryable"])
         commit.assert_not_called()
 
@@ -168,9 +166,9 @@ class HostedDeviceSyncTest(_SyncServer):
         )
         self.assertEqual(status, 200, raw[:400])
 
-    def test_whoami_says_sync_is_not_available(self):
-        _, _, raw = self.request("GET", "/api/whoami")
-        self.assertIs(json.loads(raw)["syncAvailable"], False)
+    def test_the_capabilities_say_sync_is_not_available(self):
+        _, _, raw = self.request("GET", "/api/capabilities")
+        self.assertIs(json.loads(raw)["instance"]["deviceSync"], False)
 
 
 class LocalDeviceSyncTest(_SyncServer):
@@ -189,15 +187,6 @@ class LocalDeviceSyncTest(_SyncServer):
         self.assertEqual(status, 200)
         self.assertIs(json.loads(raw)["configured"], False)
 
-    def test_local_push_is_not_refused_as_hosted(self):
-        status, _, raw = self.request(
-            "POST", "/api/backup", {"worldId": self.world_id, "push": True}
-        )
-        # Without a target the upload fails for its own reason
-        # (backup.authorization_unavailable), never as a hosted refusal.
-        self.assertNotEqual(json.loads(raw).get("error", {}).get("code"), "sync.forbidden_hosted")
-        self.assertNotEqual(status, 200, raw[:400])
-
     def test_local_stores_the_sync_target_of_a_new_world(self):
         status, _, raw = self.request(
             "POST", "/api/worlds/create", {"title": "Mit Ziel", "backupUrl": "https://sync.example"}
@@ -205,12 +194,12 @@ class LocalDeviceSyncTest(_SyncServer):
         self.assertEqual(status, 200, raw[:400])
         self.assertEqual(json.loads(raw)["world"]["backupUrl"], "https://sync.example")
 
-    def test_whoami_says_sync_is_available(self):
+    def test_the_capabilities_say_sync_is_available(self):
         for profile in ("local", "desktop"):
             self.application.operation_profile = profile
             with self.subTest(profile=profile):
-                _, _, raw = self.request("GET", "/api/whoami")
-                self.assertIs(json.loads(raw)["syncAvailable"], True)
+                _, _, raw = self.request("GET", "/api/capabilities")
+                self.assertIs(json.loads(raw)["instance"]["deviceSync"], True)
 
 
 if __name__ == "__main__":

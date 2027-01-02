@@ -2,9 +2,7 @@
  * The ratchet behind the design-debt checks: per-file counts of named items in named categories,
  * compared exactly against a checked-in baseline manifest.
  */
-import { existsSync, readdirSync } from "node:fs";
-import { resolve } from "node:path";
-import { normalizedPath } from "./source.mjs";
+import { discoverFiles, normalizedPath } from "./source.mjs";
 
 const schemaVersion = 1;
 
@@ -97,22 +95,8 @@ export function createDebtRatchet({
   const hasDebt = (debt) =>
     entries.some(([category]) => Object.keys(debt[category] || {}).length > 0);
 
-  function discover(repositoryRoot) {
-    const files = [];
-    function visit(directory) {
-      for (const entry of readdirSync(directory, { withFileTypes: true })) {
-        const path = resolve(directory, entry.name);
-        if (entry.isDirectory()) visit(path);
-        else if (entry.isFile() && isSourceFile(path)) files.push(path);
-      }
-    }
-    for (const root of scope.roots) {
-      const directory = resolve(repositoryRoot, root);
-      if (!existsSync(directory)) throw new Error(`${title} scope is missing: ${root}`);
-      visit(directory);
-    }
-    return files.sort((left, right) => normalizedPath(left).localeCompare(normalizedPath(right)));
-  }
+  const discover = (repositoryRoot) =>
+    discoverFiles(repositoryRoot, scope.roots, isSourceFile, title);
 
   function createManifest(files) {
     const normalizedFiles = {};

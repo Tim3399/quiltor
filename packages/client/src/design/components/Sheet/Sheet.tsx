@@ -1,4 +1,4 @@
-import { X } from "lucide-react";
+import { ArrowLeft, X } from "lucide-react";
 import { forwardRef, type HTMLAttributes, type ReactNode, type RefObject, useRef } from "react";
 import { useOverlayFocus } from "../../internal/useOverlayFocus";
 import { IconButton } from "../../primitives/IconButton";
@@ -60,11 +60,13 @@ export interface SheetHeaderProps extends Omit<HTMLAttributes<HTMLElement>, "tit
   closeLabel: string;
   onClose: () => void;
   actions?: ReactNode;
+  /** The sheet lies over its parent: the button goes back and stands before the heading. */
+  back?: boolean;
 }
 
 /** Standard sheet chrome with a visible heading and mandatory accessible close action. */
 export const SheetHeader = forwardRef<HTMLElement, SheetHeaderProps>(function SheetHeader(
-  { title, closeLabel, onClose, actions, className = "", ...props },
+  { title, closeLabel, onClose, actions, back = false, className = "", ...props },
   ref,
 ) {
   return (
@@ -75,10 +77,11 @@ export const SheetHeader = forwardRef<HTMLElement, SheetHeaderProps>(function Sh
       ref={ref}
       className={`ui-sheet__header ${className}`.trim()}
     >
+      {back && <IconButton label={closeLabel} icon={<ArrowLeft />} onClick={onClose} />}
       <h2>{title}</h2>
       <div className="ui-sheet__header-actions">
         {actions}
-        <IconButton label={closeLabel} icon={<X />} onClick={onClose} />
+        {!back && <IconButton label={closeLabel} icon={<X />} onClick={onClose} />}
       </div>
     </header>
   );

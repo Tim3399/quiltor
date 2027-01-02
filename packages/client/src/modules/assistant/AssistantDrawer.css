@@ -20,6 +20,18 @@
 .assistant-drawer > .assistant-messages {
   flex: 1 1 auto;
 }
+/* An own key being set up is taller than many windows: it scrolls, and the composer stays (T-264). */
+.assistant-drawer:has(.cloud-panel > details[open]) > .assistant-status {
+  flex: 0 1 auto;
+  min-height: 12rem;
+  overflow-y: auto;
+}
+/* The same for the notice that still waits for an answer (T-713): the veiled conversation gives
+   way, and a long one does not squeeze the notice. Once agreed, nothing changes. */
+.assistant-drawer:has(.cloud-panel > details[open]) > .assistant-messages,
+.assistant-drawer:has(.assistant-consent-ask) > .assistant-messages {
+  flex-basis: 0;
+}
 .assistant-drawer-sheet .assistant-drawer {
   position: static;
   width: 100%;
@@ -61,6 +73,11 @@
   color: var(--muted);
   font-size: var(--font-size-metadata);
 }
+/* The lock over what sends or changes takes no part in the layout. */
+.assistant-lock {
+  display: contents;
+}
+
 .assistant-world-update {
   display: grid;
   gap: var(--space-5);

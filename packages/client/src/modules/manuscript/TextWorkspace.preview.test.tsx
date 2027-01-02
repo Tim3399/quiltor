@@ -80,7 +80,7 @@ it("keeps the editor mounted and its chapter frozen while preview binder navigat
   fireEvent.click(within(binder).getByText("Prolog"));
   await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(2));
 
-  fireEvent.click(screen.getByText("Kapitel Zwei"));
+  fireEvent.click(within(binder).getByText("Kapitel Zwei"));
   expect(screen.getByDisplayValue("Prolog")).toBeInTheDocument();
 
   fireEvent.click(screen.getByRole("button", { name: "Weitere Aktionen" }));

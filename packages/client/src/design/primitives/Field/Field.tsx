@@ -9,6 +9,7 @@ import {
   type ReactNode,
   useId,
 } from "react";
+import { hasContent, isInvalid, mergeIds } from "../../internal/fieldState";
 import "./Field.css";
 
 export interface FieldMessageProps {
@@ -39,20 +40,6 @@ export interface FieldProps
   /** Activates a custom nested control that cannot be targeted by native label semantics. */
   onLabelClick?: MouseEventHandler<HTMLLabelElement>;
   children: ReactElement<FieldControlProps>;
-}
-
-function hasContent(value: ReactNode): boolean {
-  return value !== undefined && value !== null && value !== false && value !== "";
-}
-
-function mergeIds(...values: Array<string | undefined>): string | undefined {
-  const ids = values.flatMap((value) => value?.split(/\s+/).filter(Boolean) ?? []);
-  const uniqueIds = [...new Set(ids)];
-  return uniqueIds.length ? uniqueIds.join(" ") : undefined;
-}
-
-function isInvalid(value: AriaAttributes["aria-invalid"]): boolean {
-  return value === true || value === "true" || value === "grammar" || value === "spelling";
 }
 
 export const Field = forwardRef<HTMLDivElement, FieldProps>(function Field(

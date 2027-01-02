@@ -2,7 +2,8 @@
 
 A job on a client engine is computed in the user's browser. The server builds the
 request and hands it out as a one-time ticket (`relay/next`); the browser runs it and
-posts back only the model's text or an error code (`relay/answer`). A page that comes back
+posts back only the model's text or an error code (`relay/answer`), and before that, while its
+model writes, that it does (`progress` on the same route, T-585). A page that comes back
 asks to go on with the job (`relay/resume`, T-421). The world is named in
 the query, so the dispatch resolves and refuses it before any body is read (D-38).
 
@@ -189,9 +190,20 @@ def _answer_from(payload: Any) -> tuple[str, dict[str, Any]] | None:
     return payload["ticket"], {"error": cleaned}
 
 
+def _progress_ticket(payload: Any) -> str | None:
+    """The ticket a body reports progress on, or None when it is no such report."""
+    if not isinstance(payload, dict) or payload.get("progress") is not True:
+        return None
+    if payload.get("output") is not None or payload.get("error") is not None:
+        return None
+    token = payload.get("ticket")
+    return token if isinstance(token, str) else None
+
+
 @save("/api/assistant/relay/answer", world=True)
 def relay_answer(handler, request: Request, app) -> None:
-    """The browser's answer to one ticket: the model's text, or an error code."""
+    """The browser's answer to one ticket: the model's text, or an error code. Or the sign that
+    its model is still writing one, which keeps the ticket open a while longer (T-585)."""
 
     if not _client_ai_or_refuse(handler, app):
         return
@@ -205,10 +217,14 @@ def relay_answer(handler, request: Request, app) -> None:
         payload = handler._read_json_body()
     except (RequestInvalid, RecursionError):
         return _invalid(handler)
-    parsed = _answer_from(payload)
-    if parsed is None:
-        return _invalid(handler)
-    token, answer = parsed
+    progressing = _progress_ticket(payload)
+    if progressing is not None:
+        token, answer = progressing, None
+    else:
+        parsed = _answer_from(payload)
+        if parsed is None:
+            return _invalid(handler)
+        token, answer = parsed
     session_id = session_key(request.session)
     # Before the answer is taken: the last one ends its job within milliseconds and would be
     # refused for the end it brought about. Another process may have ended the job (T-437).
@@ -219,14 +235,12 @@ def relay_answer(handler, request: Request, app) -> None:
         job = app.assistant_jobs.get(job_id, request.session.sub, request.world.id)
         if job is not None and job.get("status") in _ENDED:
             return _refuse_relay(handler, RelayTicketExpired())
+    caller = {"sub": request.session.sub, "session_id": session_id, "world_id": request.world.id}
     try:
-        app.relay_tickets.answer(
-            token,
-            sub=request.session.sub,
-            session_id=session_id,
-            world_id=request.world.id,
-            answer=answer,
-        )
+        if answer is None:
+            app.relay_tickets.progress(token, **caller)
+        else:
+            app.relay_tickets.answer(token, **caller, answer=answer)
     except (RelayTicketNotFound, RelayTicketExpired, RelayTooManyFailures) as refused:
         return _refuse_relay(handler, refused)
     handler.send_json({"ok": True})

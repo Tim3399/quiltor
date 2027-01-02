@@ -26,6 +26,7 @@ const test = base.extend<object, { cloud: CloudEndpoint }>({
 });
 
 test("Setting the sync target and syncing now reach a real endpoint", async ({ page, cloud }) => {
+  // world: reads no world content, an empty world is enough.
   const { id: worldId } = await createTestWorld(page, `Echter Abgleich ${crypto.randomUUID()}`);
   const saved = await page.request.put(`/api/manuscript?world=${worldId}`, {
     headers: { "If-Match": '"0"' },

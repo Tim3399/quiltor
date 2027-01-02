@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from quiltor.application.worlds.types import PublicWorld
+
 MAX_DOCX_BYTES = 8 * 1024 * 1024
 MAX_IMPORT_BYTES = MAX_DOCX_BYTES
 WARNING_CODES = frozenset(
@@ -54,6 +56,8 @@ class ParsedUnitManuscript:
     source_words: int
     source_paragraphs: int
     warnings: tuple[dict[str, Any], ...]
+    # Changes of a Word file that the import accepted; no loss, so no warning (T-202).
+    tracked_changes: int = 0
 
 
 class ManuscriptImportRepository(Protocol):
@@ -69,7 +73,7 @@ class ManuscriptImportRepository(Protocol):
         acknowledged_warnings: Any,
         request_id: str,
         owner_sub: str,
-    ) -> dict[str, str]: ...
+    ) -> PublicWorld: ...
 
     def exists(self, request_id: str, owner_sub: str) -> bool: ...
 
@@ -87,7 +91,7 @@ class ManuscriptImportRepository(Protocol):
         acknowledged_warnings: Any,
         request_id: str,
         owner_sub: str,
-    ) -> dict[str, str]: ...
+    ) -> PublicWorld: ...
 
 
 __all__ = [

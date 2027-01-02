@@ -24,7 +24,6 @@ import json
 import logging
 import os
 import tempfile
-import threading
 import time
 import unittest
 import urllib.parse
@@ -39,6 +38,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from quiltor.bootstrap import build_identity, build_web_application
 from quiltor.bootstrap.application import AssistantServices
+from quiltor.delivery.http.routes import writing_assistance
 from quiltor.hosts.web import server
 from quiltor.infrastructure.identity.runtime import (
     ProviderUnavailable,
@@ -47,13 +47,16 @@ from quiltor.infrastructure.identity.runtime import (
 )
 from quiltor.modules.identity.auth import IdentityConfiguration
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.web_support import make_directories
 
 ISSUER = "https://kc.audit.test/realms/quiltor"
 CLIENT_ID = "quiltor-audit"
 PUBLIC_URL = "https://quiltor.audit.test"
-SESSION_COOKIE = "quiltor_session"
-STATE_COOKIE = "quiltor_login_state"
+SESSION_COOKIE = "__Host-quiltor_session"
+# A render session and a server without accounts keep the plain name (T-713).
+PLAIN_COOKIE = "quiltor_session"
+STATE_COOKIE = "__Host-quiltor_login_state"
 
 
 class FakeClock:
@@ -324,15 +327,10 @@ class HostedHarness(unittest.TestCase):
         logging.getLogger("quiltor").addHandler(self.log)
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(
-            target=self.httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
     def tearDown(self) -> None:
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
         logging.getLogger("quiltor").removeHandler(self.log)
         self.gateway.clear()
         self.application.close()
@@ -354,6 +352,9 @@ class HostedHarness(unittest.TestCase):
         """One request on a fresh connection: status, headers (lower-cased), body, Set-Cookie."""
         connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=REQUEST_TIMEOUT)
         sent = dict(headers or {})
+        if method in ("POST", "PUT"):
+            # As every browser does; a hosted server refuses a write without it (T-713).
+            sent.setdefault("Origin", self.public_url)
         if cookies:
             sent["Cookie"] = "; ".join(f"{k}={v}" for k, v in cookies.items())
         payload = raw
@@ -418,3 +419,28 @@ class HostedHarness(unittest.TestCase):
         )
         self.assertEqual(status, 200, document)
         return document["world"]["id"]
+
+
+GRAMMAR_CHECK = "/api/writing-assistance/check"
+
+
+class GrammarHarness(HostedHarness):
+    """A hosted server whose grammar limiter, which is process-wide, starts every test empty."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        patcher = patch.object(
+            writing_assistance, "grammar_limiter", writing_assistance.GrammarLimiter()
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _check(self, session: str, tab: str | None = None, path: str = GRAMMAR_CHECK):
+        headers = {writing_assistance.GRAMMAR_TAB_HEADER: tab} if tab is not None else None
+        return self.json_request(
+            "POST",
+            path,
+            {"language": "de-DE", "text": "Hallo Welt.", "customWords": []},
+            headers=headers,
+            cookies={SESSION_COOKIE: session},
+        )

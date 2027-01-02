@@ -11,7 +11,7 @@ import base64
 import os
 import struct
 import tempfile
-import threading
+import time
 import unittest
 import zlib
 from pathlib import Path
@@ -24,9 +24,12 @@ from quiltor.delivery.http import routes as api_routes
 from quiltor.hosts.web import server
 from quiltor.infrastructure.identity.runtime import ProviderUnavailable
 from tests.python.logged_requests import logged_requests
+from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.test_audit268_identity_support import (
     PUBLIC_URL,
     SESSION_COOKIE,
+    STATE_COOKIE,
     HostedHarness,
     assistant_fakes,
     make_directories,
@@ -224,15 +227,10 @@ class LocalServerTests(unittest.TestCase):
             )
         app.prepare()
         httpd = server.Server(("127.0.0.1", 0), server.Handler, app)
-        thread = threading.Thread(
-            target=httpd.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True
-        )
-        thread.start()
+        stop_server = serve(httpd)
 
         def stop() -> None:
-            httpd.shutdown()
-            httpd.server_close()
-            thread.join(timeout=5)
+            stop_server()
             app.close()
 
         self.addCleanup(stop)
@@ -241,7 +239,7 @@ class LocalServerTests(unittest.TestCase):
     def _get(self, path: str, headers: dict[str, str] | None = None):
         import http.client
 
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=REQUEST_TIMEOUT)
         try:
             connection.request("GET", path, headers=headers or {})
             response = connection.getresponse()
@@ -314,7 +312,7 @@ class LoginErrorPageTests(HostedHarness):
         _location, _state, cookie = self.begin_login()
         for query in ("error=%3Cscript%3E", "code=x&state=%3Cscript%3E"):
             status, headers, _, _ = self.request(
-                "GET", f"/auth/callback?{query}", cookies={"quiltor_login_state": cookie}
+                "GET", f"/auth/callback?{query}", cookies={STATE_COOKIE: cookie}
             )
             self.assertEqual(status, 302)
             self.assertIn(headers["location"], {"/?authError=provider", "/?authError=state"})
@@ -329,7 +327,7 @@ class AccessLogTests(HostedHarness):
             self.request(
                 "GET",
                 f"/auth/callback?code={canaries[0]}&state={canaries[1]}",
-                cookies={"quiltor_login_state": canaries[1]},
+                cookies={STATE_COOKIE: canaries[1]},
             )
             self.request("GET", f"/api/state?renderToken={canaries[2]}&token={canaries[3]}")
             self.request(
@@ -403,17 +401,25 @@ class CacheHeaderTests(HostedHarness):
         self.assertEqual(headers["x-content-type-options"], "nosniff")
         self.assertIn("sandbox", headers["content-security-policy"])
 
-    @unittest.expectedFailure
-    def test_a_map_image_is_not_kept_for_a_year_in_the_browser(self) -> None:
-        """S268-7: `max-age=31536000, immutable` keeps a user's map in the browser cache
-        past logout; a shared computer's next user is served it without the server asking."""
+    def test_a_map_image_is_not_shown_again_without_asking(self) -> None:
+        """S268-7: the browser asks before it uses its copy: 304 for the account that may see
+        the image, and nothing for the next person at a shared computer."""
         session = self.login("alice")
         world = self.create_world(session)
         image = self._upload_map(session, world)
         _, headers, _, _ = self.request(
             "GET", f"/api/place-map?world={world}&id={image}", cookies={SESSION_COOKIE: session}
         )
-        self.assertNotIn("immutable", headers["cache-control"])
+        self.assertEqual(headers["cache-control"], "private, no-cache")
+
+        known = {"If-None-Match": headers["etag"]}
+        path = f"/api/place-map?world={world}&id={image}"
+        status, headers, body, _ = self.request(
+            "GET", path, headers=known, cookies={SESSION_COOKIE: session}
+        )
+        self.assertEqual((status, body), (304, b""))
+        self.assertEqual(headers["cache-control"], "private, no-cache")
+        self.assertEqual(self.request("GET", path, headers=known)[0], 401)
 
     def test_a_map_image_of_another_world_is_not_served(self) -> None:
         alice, bob = self.login("alice"), self.login("bob")
@@ -431,21 +437,22 @@ class CacheHeaderTests(HostedHarness):
 
 
 class HeadRequestTests(HostedHarness):
-    """1.17: `Handler` has no `do_HEAD` of its own; SimpleHTTPRequestHandler's answers."""
+    """1.17: HEAD passes the guards of a GET, and no API route runs for it."""
 
     def test_head_never_returns_api_data_or_metadata(self) -> None:
         session = self.login("alice")
         world = self.create_world(session)
-        for path in (
-            f"/api/state?world={world}",
-            "/api/worlds",
-            "/api/whoami",
-            "/login",
-            "/logout",
+        for path, without_session in (
+            (f"/api/state?world={world}", 401),
+            ("/api/worlds", 401),
+            ("/api/whoami", 401),
+            ("/api/version", 404),
+            ("/login", 404),
+            ("/logout", 404),
         ):
             for cookies in (None, {SESSION_COOKIE: session}):
                 status, headers, body, set_cookies = self.request("HEAD", path, cookies=cookies)
-                self.assertEqual(status, 404, path)
+                self.assertEqual(status, without_session if cookies is None else 404, path)
                 self.assertEqual(body, b"")
                 self.assertNotIn("etag", headers)
                 self.assertEqual(set_cookies, [])
@@ -478,33 +485,45 @@ class HeadRequestTests(HostedHarness):
         alice = self.login("alice")
         world = self.create_world(alice)
         self.application.render_pdf = lambda target: b"%PDF"
-        token = self.application.issue_render_token("alice")
+        token = self.application.issue_render_token("alice", world)
         _status, _, _, cookies = self.request("HEAD", f"/?world={world}&renderToken={token}")
         self.assertEqual(cookies, [])
         self.assertEqual(
             self.request("GET", f"/api/state?world={world}&renderToken={token}")[0], 200
         )
 
-    @unittest.expectedFailure
     def test_head_passes_the_same_guard_as_get(self) -> None:
-        """S268-8: HEAD skips `_dispatch`: no session check (404 where GET says 401), no
-        Host/Origin guard, and no access-log line."""
+        """S268-8: the session check of a GET."""
         status, _, _, _ = self.request("HEAD", "/api/worlds")
         self.assertEqual(status, 401)
 
-    @unittest.expectedFailure
     def test_head_is_logged_like_every_other_request(self) -> None:
-        """S268-8: a scan by HEAD leaves no trace in the access log."""
-        before = len([r for r in self.log.records if r.get("event") == "http.access"])
-        self.request("HEAD", "/api/worlds")
-        after = len([r for r in self.log.records if r.get("event") == "http.access"])
-        self.assertEqual(after, before + 1)
+        """S268-8: one line in the access log, as for a GET."""
 
-    def test_head_skips_the_host_guard_on_a_loopback_bound_server_but_only_for_public_files(
-        self,
-    ) -> None:
-        status, _, _, _ = self.request("HEAD", "/", headers={"Host": "evil.example"})
+        def lines() -> int:
+            return len([r for r in self.log.records if r.get("event") == "http.access"])
+
+        before = lines()
+        self.request("HEAD", "/api/worlds")
+        # The line is written after the answer has gone out.
+        deadline = time.monotonic() + REQUEST_TIMEOUT
+        while lines() == before and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(lines(), before + 1)
+
+    def test_head_of_the_public_shell_works_under_any_name_of_a_hosted_server(self) -> None:
+        status, _, _, _ = self.request("HEAD", "/", headers={"Host": "other.example"})
         self.assertEqual(status, 200, "the shell is public in a hosted server anyway")
+
+
+class LoopbackHeadRequestTests(HostedHarness):
+    host_binding = "127.0.0.1"
+
+    def test_head_passes_the_host_guard_of_a_loopback_bound_server(self) -> None:
+        for method in ("GET", "HEAD"):
+            status, _, body, _ = self.request(method, "/", headers={"Host": "other.example"})
+            self.assertEqual(status, 403, method)
+            self.assertEqual(body == b"", method == "HEAD")
 
 
 if __name__ == "__main__":

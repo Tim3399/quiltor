@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
+import { moveFocus } from "../../internal/moveFocus";
 import { Popover } from "../Popover";
 import "./ListboxSelect.css";
 
@@ -42,6 +43,8 @@ export function ListboxSelect<T extends string>({
   const listRef = useRef<HTMLDivElement>(null);
   const listboxId = useId();
   const [open, setOpen] = useState(false);
+  // A list opened before would still take a choice.
+  if (disabled && open) setOpen(false);
   const selected = options.find((option) => option.value === value) ?? options[0];
   const focusOption =
     options.find((option) => option.value === value && !option.disabled) ??
@@ -80,29 +83,15 @@ export function ListboxSelect<T extends string>({
   };
 
   const onListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    const items = [
-      ...(listRef.current?.querySelectorAll<HTMLElement>('[role="option"]:not(:disabled)') ?? []),
-    ];
-    const index = items.indexOf(document.activeElement as HTMLElement);
-    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && items.length) {
-      event.preventDefault();
-      const offset = event.key === "ArrowDown" ? 1 : -1;
-      items[(index + offset + items.length) % items.length]?.focus();
-    } else if (event.key === "Home" || event.key === "End") {
-      event.preventDefault();
-      items[event.key === "Home" ? 0 : items.length - 1]?.focus();
-    } else if (event.key === "Escape") {
+    if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();
       setOpen(false);
-    } else if (event.key.length === 1 && !event.altKey && !event.ctrlKey && !event.metaKey) {
-      const search = event.key.toLocaleLowerCase();
-      const start = Math.max(index + 1, 0);
-      const ordered = [...items.slice(start), ...items.slice(0, start)];
-      ordered
-        .find((item) => item.textContent?.trim().toLocaleLowerCase().startsWith(search))
-        ?.focus();
+      return;
     }
+    moveFocus(event, [
+      ...(listRef.current?.querySelectorAll<HTMLElement>('[role="option"]:not(:disabled)') ?? []),
+    ]);
   };
 
   return (
@@ -123,7 +112,11 @@ export function ListboxSelect<T extends string>({
       >
         <span className="ui-select-option__content">
           {selected?.leading}
-          <span className="ui-select-option__label">{selected?.label ?? value}</span>
+          {/* A narrow control may end the value in "...": the whole of it stays a pointer away
+              (T-373). */}
+          <span className="ui-select-option__label" title={selected?.label ?? value}>
+            {selected?.label ?? value}
+          </span>
         </span>
         <ChevronDown aria-hidden="true" />
       </button>
@@ -144,7 +137,9 @@ export function ListboxSelect<T extends string>({
               aria-selected={option.value === value}
               aria-disabled={option.disabled || undefined}
               disabled={option.disabled}
-              tabIndex={-1}
+              // One option takes part in the Tab order: the way back from the sheet's close
+              // button (F-N25s2-6). The arrow keys move among the others.
+              tabIndex={option.value === focusOption?.value ? 0 : -1}
               data-autofocus={option.value === focusOption?.value || undefined}
               onClick={() => choose(option)}
             >

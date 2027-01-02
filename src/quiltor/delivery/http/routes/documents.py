@@ -7,10 +7,11 @@ through the same strict document boundary without sharing persistence state.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+from functools import partial
 
 from quiltor.application import (
     MAX_SAFE_REVISION,
-    InvalidDocumentState,
     InvalidDocumentWireV1,
     PdfRendererError,
     RevisionConflict,
@@ -19,9 +20,16 @@ from quiltor.application import (
 )
 from quiltor.application.documents import DocumentKind, DocumentWriter
 from quiltor.application.errors import PdfExportUnavailable, PdfRenderBusy
+from quiltor.delivery.http import errors as http_errors
 from quiltor.delivery.http.routes import Request, get, save
-from quiltor.delivery.http.world_quota import refuse_growth_over_quota
+from quiltor.delivery.http.world_quota import positive_env_int, refuse_growth_over_quota
+from quiltor.domain.white_space import word_count
 
+# Book PDFs a hosted server renders at once, one per account (T-550): the server's memory is
+# small and every render is a browser. An operator with more memory raises it.
+MAX_PDF_RENDERS_ENV = "QUILTOR_MAX_PDF_RENDERS"
+DEFAULT_MAX_PDF_RENDERS = 1
+PDF_RETRY_AFTER_SECONDS = 30
 SAVE_MARK = re.compile(r"([A-Za-z0-9-]{8,64}):([1-9][0-9]{0,15})")
 MAX_CONTINUED_MARKS = 4
 
@@ -121,7 +129,8 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
             return
     try:
         wire = decode_document_v1(kind, handler._read_json_body())
-    except (InvalidDocumentWireV1, TypeError, ValueError) as error:
+    except (InvalidDocumentWireV1, TypeError, ValueError, RecursionError) as error:
+        # RecursionError: nested deeper than the copy goes, not than the parser (S268-101).
         _log_rejected(handler, kind, "document.invalid_wire", **_wire_rejection(error))
         return handler.send_api_error(400, error_code="document.invalid_wire")
 
@@ -149,9 +158,19 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
         )
         return handler.send_api_error(400, error_code="document.revision_mismatch")
     expected = header_revision if header_revision is not None else wire.revision
+    if expected is None:
+        # Nobody could say what this save would overwrite (T-556). The envelope may leave the
+        # revision out, a save over HTTP may not; saves from inside the server do not come here.
+        _log_rejected(handler, kind, "document.revision_required", reason="revision_missing")
+        return handler.send_api_error(428, error_code="document.revision_required")
     payload = wire.payload
 
     with app.lock:
+        # Asked again at the write: the body took its time, and another preview of the
+        # account may have become a world meanwhile (T-551).
+        if getattr(request.world, "preview", False) and refuse_growth_over_quota(handler, request):
+            return
+        app.before_save(request.world, request.session.sub)
         try:
             saved = app.documents.save_with_status(
                 kind,
@@ -168,10 +187,6 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
                 actual=conflict.params.get("actual"),
             )
             raise
-        except InvalidDocumentState:
-            # Expected application failures are serialized exactly once by the
-            # host's central exception mapper.
-            raise
 
     updated_revision = saved.revision
     # The write above already made a preview of the example world real, in its own
@@ -187,7 +202,7 @@ def _write(handler, request: Request, app, *, kind: DocumentKind) -> None:
     now = datetime.now().strftime("%H:%M:%S")
     if kind == "manuscript":
         chapters = payload["chapters"]
-        words = sum(len((c.get("body") or "").split()) for c in chapters)
+        words = sum(word_count(c.get("body") or "") for c in chapters)
         print(f"  · {now}  Manuscript saved — {len(chapters)} chapters, {words} words")
     elif kind == "figures":
         print(
@@ -249,11 +264,28 @@ def book_pdf(handler, request: Request, app) -> None:
         return handler.send_exception(
             PdfExportUnavailable("PDF export is unavailable on this server.")
         )
+    if not app.hosted:  # one user, their own machine: nobody to keep the place from
+        return _render_book(handler, request, app, port, world)()
+    limit = positive_env_int(MAX_PDF_RENDERS_ENV, DEFAULT_MAX_PDF_RENDERS)
+    with app.render_slots.taking(request.session.sub, limit) as taken:
+        if not taken:
+            # No token and no process for a render that may not start (T-550).
+            busy = http_errors.from_exception(PdfRenderBusy("A PDF is being rendered."))
+            return handler.send_json(
+                busy.payload(), busy.status, headers={"Retry-After": PDF_RETRY_AFTER_SECONDS}
+            )
+        answer = _render_book(handler, request, app, port, world)
+    # Sent with the place free again: a client that does not read holds nobody up.
+    answer()
+
+
+def _render_book(handler, request: Request, app, port: int, world) -> Callable[[], None]:
+    """Render the book; returns what sends the answer."""
     try:
-        token = app.issue_render_token(request.session.sub)
+        token = app.issue_render_token(request.session.sub, world.id)
     except PdfRenderBusy as busy:
         # Busy, not broken: answered with its own code and no unhandled line (F-538-6).
-        return handler.send_exception(busy)
+        return partial(handler.send_exception, busy)
     target = f"http://127.0.0.1:{port}/?world={world.id}&renderToken={token}&bookRender=1"
     failed: PdfRendererError | PdfExportUnavailable | None = None
     body = b""
@@ -287,5 +319,5 @@ def book_pdf(handler, request: Request, app) -> None:
         # Expected, not a defect: pdf.render_failed above is its one line, no unhandled one.
         # The same for a forbidden helper process, answered 501 pdf.unavailable.
         # Sent after keep_signed_in, so the answer carries the window's cookie (T-458).
-        return handler.send_exception(failed)
-    handler.send_pdf(body)
+        return partial(handler.send_exception, failed)
+    return partial(handler.send_pdf, body)

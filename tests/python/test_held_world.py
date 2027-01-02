@@ -131,6 +131,8 @@ class HeldWorldTests(_World, unittest.TestCase):
         self.addCleanup(environment.stop)
         self.server = _Server(Path(self.temp.name))
         self.addCleanup(self.server.close)
+        # Not about automatic versions, and a worker would write beside what is compared (T-233).
+        self.server.application.periodic_versions = None
         self.paths = config.SQLitePaths.from_data_directory(Path(self.temp.name))
         # A wait for a held file is real time; nothing here needs it.
         quick = patch.object(world_catalog, "_REMOVE_RETRY_DELAYS", (0.001,))
@@ -230,6 +232,32 @@ class HeldWorldTests(_World, unittest.TestCase):
     def _trash(self) -> dict[str, dict[str, Any]]:
         _, answer, _ = self.server.json("GET", "/api/worlds/trash")
         return {world["id"]: world for world in answer["worlds"]}
+
+    def _tear_the_file_its_log_makes_whole(self) -> tuple[bytes, bytes]:
+        """Stop in a checkpoint: a page of the file is broken, and its log still holds it."""
+        live = connect(self.database)
+        try:
+            live.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            live.execute("PRAGMA wal_autocheckpoint = 0")
+            root, size = (
+                live.execute("SELECT rootpage FROM sqlite_master WHERE name='meta'").fetchone()[0],
+                live.execute("PRAGMA page_size").fetchone()[0],
+            )
+            with live:
+                live.execute("UPDATE chapters SET body=?", (LOGGED,))
+                for number in range(300):
+                    live.execute(
+                        "INSERT INTO meta(key,value) VALUES(?,?)", (f"x{number}", "y" * 60)
+                    )
+                live.execute("UPDATE meta SET value=value||''")
+            file = bytearray(self.database.read_bytes())
+            log = Path(f"{self.database}-wal").read_bytes()
+        finally:
+            live.close()
+        file[(root - 1) * size : root * size] = b"\xff" * size
+        self.database.write_bytes(file)
+        Path(f"{self.database}-wal").write_bytes(log)
+        return bytes(file), log
 
     def _assert_sound(self, text: str) -> None:
         listed = self._listed()[self.world]
@@ -571,32 +599,11 @@ class HeldWorldTests(_World, unittest.TestCase):
 
     def test_a_main_file_torn_while_its_log_was_written_back_is_sound_with_the_log(self) -> None:
         """What stopping in a checkpoint leaves. Reading it changes neither file nor log."""
-        live = connect(self.database)
-        try:
-            live.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            live.execute("PRAGMA wal_autocheckpoint = 0")
-            root, size = (
-                live.execute("SELECT rootpage FROM sqlite_master WHERE name='meta'").fetchone()[0],
-                live.execute("PRAGMA page_size").fetchone()[0],
-            )
-            with live:
-                live.execute("UPDATE chapters SET body=?", (LOGGED,))
-                for number in range(300):
-                    live.execute(
-                        "INSERT INTO meta(key,value) VALUES(?,?)", (f"x{number}", "y" * 60)
-                    )
-                live.execute("UPDATE meta SET value=value||''")
-            file = bytearray(self.database.read_bytes())
-            log = Path(f"{self.database}-wal").read_bytes()
-        finally:
-            live.close()
-        file[(root - 1) * size : root * size] = b"\xff" * size
-        self.database.write_bytes(file)
-        Path(f"{self.database}-wal").write_bytes(log)
+        file, log = self._tear_the_file_its_log_makes_whole()
         self.assertIsNone(damaged_worlds.damage_state(self.world, self.paths))
         self.assertEqual(self._purge()[0], 404)
         self._listed()
-        self.assertEqual(self.database.read_bytes(), bytes(file))
+        self.assertEqual(self.database.read_bytes(), file)
         self.assertEqual(Path(f"{self.database}-wal").read_bytes(), log)
         self._assert_sound(LOGGED)
 
@@ -834,6 +841,48 @@ class HeldWorldTests(_World, unittest.TestCase):
         self.assertNotIn("damaged", listed)
         self.assertFalse(aside.exists())
         self._assert_sound(TEXT)
+
+    def test_an_empty_log_at_either_place_does_not_keep_a_sound_file_aside(self) -> None:
+        """T-604: Apple's SQLite leaves an empty log after a clean close, and it is no log. The
+        log with the text is found and stays with its file, at whichever place it lies."""
+        self._leave_text_in_the_log()
+        file, log = self.database.read_bytes(), Path(f"{self.database}-wal").read_bytes()
+        folder = self.backups / "damaged"
+        folder.mkdir(parents=True, exist_ok=True)
+        aside = folder / "world-20260101-000000-000000.sqlite3"
+        for name, at_place, at_aside in (
+            ("the text beside the file put aside", b"", log),
+            ("the text at the place of the world", log, b""),
+        ):
+            with self.subTest(name), patch.object(adapter_module, "_HELD_WAIT_SECONDS", 0):
+                world_catalog._remove_database_files(self.database)
+                aside.write_bytes(file)
+                Path(f"{self.database}-wal").write_bytes(at_place)
+                Path(f"{aside}-wal").write_bytes(at_aside)
+                self._assert_sound(LOGGED)
+                self.assertFalse(Path(f"{aside}-wal").exists())
+
+    def test_a_torn_file_with_an_empty_log_beside_it_gets_the_one_left_at_the_place(self) -> None:
+        """T-604: judged without its log, a whole world would be listed as damaged."""
+        self._tear_the_file_its_log_makes_whole()
+        folder = self.backups / "damaged"
+        folder.mkdir(parents=True, exist_ok=True)
+        aside = folder / "world-20260101-000000-000000.sqlite3"
+        shutil.move(self.database, aside)
+        Path(f"{aside}-wal").write_bytes(b"")
+        self._assert_sound(LOGGED)
+
+    def test_an_empty_log_put_aside_never_replaces_the_one_at_the_place(self) -> None:
+        self._leave_text_in_the_log()
+        log = Path(f"{self.database}-wal").read_bytes()
+        self.backups.mkdir(parents=True, exist_ok=True)
+        aside = self.backups / "aside.sqlite3"
+        shutil.move(self.database, aside)
+        Path(f"{aside}-wal").write_bytes(b"")
+        set_aside._put_back(aside, self.database)
+        self.assertEqual(Path(f"{self.database}-wal").read_bytes(), log)
+        self.assertFalse(Path(f"{aside}-wal").exists())
+        self._assert_sound(LOGGED)
 
     def test_a_file_without_a_world_that_holds_anything_is_kept_not_removed(self) -> None:
         """F-522-7: only an empty file goes; one with a table or an open journal is set aside."""

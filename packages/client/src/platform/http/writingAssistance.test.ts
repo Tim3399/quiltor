@@ -121,21 +121,35 @@ describe("writing-assistance HTTP port", () => {
           createWritingAssistanceHttpGateway().checkGrammar(
             "Dass ist ein Test.",
             ["Quiltor"],
+            ["punctuation"],
             signal,
           ),
         response: { ok: true, language: "de-DE", issues: [] },
         url: "/api/writing-assistance/check",
-        body: '{"language":"de-DE","text":"Dass ist ein Test.","customWords":["Quiltor"]}',
+        body: '{"language":"de-DE","text":"Dass ist ein Test.","customWords":["Quiltor"],"groupsOff":["punctuation"]}',
         signal: true,
       },
       {
         name: "check grammar with explicit undefined signal",
         invoke: (signal?: AbortSignal) =>
-          createWritingAssistanceHttpGateway().checkGrammar("Ein Satz.", [], signal),
+          createWritingAssistanceHttpGateway().checkGrammar("Ein Satz.", [], [], signal),
         response: { ok: true, language: "de-DE", issues: [] },
         url: "/api/writing-assistance/check",
-        body: '{"language":"de-DE","text":"Ein Satz.","customWords":[]}',
+        body: '{"language":"de-DE","text":"Ein Satz.","customWords":[],"groupsOff":[]}',
         signal: undefined,
+      },
+      {
+        name: "check style with signal",
+        invoke: (signal?: AbortSignal) =>
+          createWritingAssistanceHttpGateway().checkStyle(
+            "Ein Satz.",
+            { groupsOff: ["passive"], thresholds: { longSentence: 30 } },
+            signal,
+          ),
+        response: { ok: true, language: "de-DE", issues: [] },
+        url: "/api/writing-assistance/style",
+        body: '{"language":"de-DE","text":"Ein Satz.","groupsOff":["passive"],"thresholds":{"longSentence":30}}',
+        signal: true,
       },
     ];
 
@@ -152,7 +166,7 @@ describe("writing-assistance HTTP port", () => {
           {
             cache: "no-store",
             method: "POST",
-            headers: requestCase.url.endsWith("/check")
+            headers: /\/(check|style)$/.test(requestCase.url)
               ? { "Content-Type": "application/json", [GRAMMAR_TAB_HEADER]: grammarTabId }
               : { "Content-Type": "application/json" },
             body: requestCase.body,
@@ -288,6 +302,7 @@ describe("writing-assistance HTTP port", () => {
       createWritingAssistanceHttpGateway().checkGrammar(
         "Dass ist ein Test.",
         ["Quiltor"],
+        [],
         controller.signal,
       ),
     ).resolves.toEqual({ ok: true, locale: "de-DE", issues: [issue] });
@@ -300,17 +315,40 @@ describe("writing-assistance HTTP port", () => {
           language: "de-DE",
           text: "Dass ist ein Test.",
           customWords: ["Quiltor"],
+          groupsOff: [],
         }),
       }),
     );
+  });
+
+  it("marks what the style run found, and only that", async () => {
+    const issue = {
+      id: "style-1",
+      from: 0,
+      to: 3,
+      ruleId: "FILLER_WORDS_DE",
+      category: "fillerWord",
+      message: "Füllwort",
+      replacements: [],
+    };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => response({ ok: true, language: "de-DE", issues: [issue] })),
+    );
+    const gateway = createWritingAssistanceHttpGateway();
+    const style = await gateway.checkStyle("Nun ja.", { groupsOff: [], thresholds: {} });
+    expect(style.issues).toEqual([{ ...issue, style: true }]);
+    // An older server does not say how far it came.
+    expect(style.paragraphs).toBeUndefined();
+    expect((await gateway.checkGrammar("Nun ja.", [], [])).issues).toEqual([issue]);
   });
 
   it("names this tab with one id that the server accepts as a key", async () => {
     const fetchMock = vi.fn(async () => response({ ok: true, language: "de-DE", issues: [] }));
     vi.stubGlobal("fetch", fetchMock);
     const gateway = createWritingAssistanceHttpGateway();
-    await gateway.checkGrammar("Ein Satz.", []);
-    await createWritingAssistanceHttpGateway().checkGrammar("Noch ein Satz.", []);
+    await gateway.checkGrammar("Ein Satz.", [], []);
+    await createWritingAssistanceHttpGateway().checkGrammar("Noch ein Satz.", [], []);
 
     const tabs = fetchMock.mock.calls.map(
       (call) => (call as unknown as [string, RequestInit])[1].headers as Record<string, string>,
@@ -325,7 +363,7 @@ describe("writing-assistance HTTP port", () => {
       () => createWritingAssistanceHttpGateway().installData(),
       () => createWritingAssistanceHttpGateway().lookup("de-DE", "dictionary", "Wort"),
       () => createWritingAssistanceHttpGateway().installGrammar(),
-      () => createWritingAssistanceHttpGateway().checkGrammar("Ein Satz.", []),
+      () => createWritingAssistanceHttpGateway().checkGrammar("Ein Satz.", [], []),
     ];
 
     for (const invoke of operations) {
@@ -360,7 +398,7 @@ describe("writing-assistance HTTP port", () => {
       () => createWritingAssistanceHttpGateway().installData(),
       () => createWritingAssistanceHttpGateway().lookup("de-DE", "dictionary", "Wort"),
       () => createWritingAssistanceHttpGateway().installGrammar(),
-      () => createWritingAssistanceHttpGateway().checkGrammar("Ein Satz.", []),
+      () => createWritingAssistanceHttpGateway().checkGrammar("Ein Satz.", [], []),
     ];
 
     const lost = new TypeError("fetch failed");
@@ -397,6 +435,6 @@ describe("writing-assistance HTTP port", () => {
     await expect(gateway.installData()).resolves.toBeNull();
     await expect(gateway.installGrammar()).resolves.toBeNull();
     await expect(gateway.lookup("de-DE", "dictionary", "Wort")).rejects.toBeInstanceOf(TypeError);
-    await expect(gateway.checkGrammar("Ein Satz.", [])).rejects.toBeInstanceOf(TypeError);
+    await expect(gateway.checkGrammar("Ein Satz.", [], [])).rejects.toBeInstanceOf(TypeError);
   });
 });

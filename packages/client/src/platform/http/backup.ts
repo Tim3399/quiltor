@@ -1,17 +1,11 @@
-import {
-  ApplicationGatewayError,
-  type BackupGateway,
-  type BackupLoginStart,
-  type BackupLoginStatus,
-} from "../application";
+import type { BackupGateway, BackupLoginStart, BackupLoginStatus } from "../application";
 import type { BackupStatusWireV1 } from "../contracts/v1/backup";
 import { decodeBackupStatusV1 } from "../contracts/v1/backup";
-import { decodeManuscriptV1 } from "../contracts/v1/manuscript";
-import { decodeStoryboardsV1 } from "../contracts/v1/storyboards";
-import { decodeStoryWorldV1 } from "../contracts/v1/storyWorld";
-import { currentMessages } from "./locale";
+import { decodePreviewDocuments, decodeWarnings } from "./decoding";
+import { currentUiLocale } from "./locale";
 import {
   type HttpApplicationState,
+  invalidResponse,
   postJson,
   requestJson,
   withWorldBody,
@@ -22,7 +16,7 @@ function backupStatus(value: unknown) {
   try {
     return decodeBackupStatusV1(value);
   } catch {
-    throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
+    invalidResponse();
   }
 }
 
@@ -38,21 +32,16 @@ function snapshotResult(value: unknown) {
     wire?.ok !== true ||
     typeof wire.created !== "boolean" ||
     !Array.isArray(wire.log) ||
-    !wire.log.every((entry) => typeof entry === "string") ||
-    (wire.warnings !== undefined &&
-      (!Array.isArray(wire.warnings) ||
-        wire.warnings.some((warning) => warning !== "backup.transfer_status_failed")))
+    !wire.log.every((entry) => typeof entry === "string")
   ) {
-    throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
+    invalidResponse();
   }
   return {
     ok: true as const,
     created: wire.created,
     log: wire.log as string[],
     status: backupStatus(wire.status),
-    ...(wire.warnings === undefined
-      ? {}
-      : { warnings: wire.warnings as Array<"backup.transfer_status_failed"> }),
+    ...decodeWarnings(wire.warnings, "backup.transfer_status_failed"),
   };
 }
 
@@ -72,7 +61,7 @@ function storageLocation(value: unknown) {
     storage.scope !== "application-host" ||
     storage.canOpenFolder !== false
   ) {
-    throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
+    invalidResponse();
   }
   return {
     ok: true as const,
@@ -91,53 +80,35 @@ function storageLocation(value: unknown) {
 }
 
 function backupPreview(value: unknown) {
-  try {
-    const wire = value as { ok?: unknown; documents?: Record<string, unknown> };
-    if (wire?.ok !== true || !wire.documents) throw new Error("invalid preview");
-    return {
-      ok: true as const,
-      documents: {
-        manuscript: decodeManuscriptV1(wire.documents.manuscript).document,
-        figures: decodeStoryWorldV1(wire.documents.figures).document,
-        storyboards: decodeStoryboardsV1(wire.documents.storyboards).document,
-      },
-    };
-  } catch {
-    throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
-  }
+  const wire = value as { ok?: unknown; documents?: Record<string, unknown> };
+  if (wire?.ok !== true || !wire.documents) invalidResponse();
+  return { ok: true as const, documents: decodePreviewDocuments(wire.documents) };
 }
 
 function restoreResult(value: unknown) {
   const wire = value as { ok?: unknown; warnings?: unknown };
-  if (
-    wire?.ok !== true ||
-    (wire.warnings !== undefined &&
-      (!Array.isArray(wire.warnings) ||
-        wire.warnings.some((warning) => warning !== "backup.mirror_failed")))
-  ) {
-    throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response");
-  }
-  return {
-    ok: true as const,
-    ...(wire.warnings === undefined
-      ? {}
-      : { warnings: wire.warnings as Array<"backup.mirror_failed"> }),
-  };
+  if (wire?.ok !== true) invalidResponse();
+  return { ok: true as const, ...decodeWarnings(wire.warnings, "backup.mirror_failed") };
 }
 
 export function createBackupHttpGateway(state: HttpApplicationState): BackupGateway {
   return {
     status: async () =>
       backupStatus(await requestJson<BackupStatusWireV1>(withWorldQuery(state, "/api/backup"))),
-    saveSnapshot: async (message: string, upload: boolean) => {
-      const wire = await postJson<unknown>(
-        "/api/backup",
-        withWorldBody(state, { message, push: upload }),
-      );
+    saveSnapshot: async (message: string) => {
+      const wire = await postJson<unknown>("/api/backup", withWorldBody(state, { message }));
       return snapshotResult(wire);
     },
     loginStatus: () => requestJson<BackupLoginStatus>(withWorldQuery(state, "/api/backup/login")),
-    beginLogin: () => postJson<BackupLoginStart>(withWorldQuery(state, "/api/backup/login"), {}),
+    // The issuer's pages open in the language of the interface, as at the web login (T-227).
+    beginLogin: () =>
+      postJson<BackupLoginStart>(
+        withWorldQuery(
+          state,
+          `/api/backup/login?ui_locales=${encodeURIComponent(currentUiLocale())}`,
+        ),
+        {},
+      ),
     signOut: () =>
       postJson<{ ok: true; signedIn: false }>(withWorldQuery(state, "/api/backup/logout"), {}),
     list: () =>

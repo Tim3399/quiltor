@@ -8,9 +8,9 @@ bytes. They differ only in what does the rendering:
     window. Nothing to install, nothing to launch, and the PDF matches what the
     author was looking at.
   - **system_browser** -- Playwright driving an installed Chrome or Edge. No
-    longer chosen anywhere by default; kept as the fallback
-    `QUILTOR_PDF_RENDERER=system_browser` selects, since only the macOS native
-    path has actually been executed.
+    longer a desktop default; `quiltor run` uses it, and
+    `QUILTOR_PDF_RENDERER=system_browser` selects it as the way out where the
+    native path misbehaves.
   - **node_chromium** -- Docker and `npm run dev`, which have Node and the
     Playwright browsers anyway and no window server to print through.
 
@@ -99,10 +99,10 @@ def desktop_renderer_name(os_name: str | None = None) -> str:
     Chrome to export your book" is a poor answer from a local writing tool, and
     on Linux it is not even a reliable one -- no browser is guaranteed there.
 
-    QUILTOR_PDF_RENDERER overrides the choice. That exists because only the
-    macOS path has actually been run: setting it to `system_browser` restores
-    the old behaviour on a machine where the native path misbehaves, without
-    waiting for a new build. It needs the `browser-pdf` extra installed.
+    QUILTOR_PDF_RENDERER overrides the choice: `system_browser` helps on a
+    machine where the native path misbehaves, without waiting for a new build.
+    That matters most on Linux, whose path has only printed in a container so
+    far. It needs the `browser-pdf` extra installed.
     """
     override = os.environ.get("QUILTOR_PDF_RENDERER", "").strip()
     if override:

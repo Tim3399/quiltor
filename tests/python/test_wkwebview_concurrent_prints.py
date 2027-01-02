@@ -52,6 +52,7 @@ import _isolation  # noqa: F401
 
 from quiltor.infrastructure.pdf import wkwebview
 from quiltor.infrastructure.platform import system
+from tests.python.request_timeout import REQUEST_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[2]
 #: Unlike lengths, so one export ends while the other is still printing.
@@ -315,7 +316,7 @@ def _product_with_a_book() -> tuple[Any, Callable[..., tuple[int, bytes]], str]:
     )
     base = f"http://127.0.0.1:{port}"
     opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor())
-    opener.open(owner_url(port, application.identity), timeout=30).close()
+    opener.open(owner_url(port, application.identity), timeout=REQUEST_TIMEOUT).close()
 
     def call(method: str, path: str, body: object = None) -> tuple[int, bytes]:
         request = urllib.request.Request(

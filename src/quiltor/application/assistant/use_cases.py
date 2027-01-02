@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from quiltor.application.documents.ports import DocumentRepository
+from quiltor.application.documents.types import AssistantInteraction
 from quiltor.application.worlds.ports import WorldRepository
 
 
@@ -42,6 +43,7 @@ class AssistantAuditUseCases:
         *,
         error: str = "",
         engine: str = "server",
+        provider: str = "",
     ) -> str:
         opened = self._worlds.open(world_id, owner_sub)
         return self._documents.log_assistant_interaction(
@@ -50,9 +52,10 @@ class AssistantAuditUseCases:
             error,
             opened.paths.documents.database,
             engine,
+            provider,
         )
 
-    def list(self, database: Path, limit: int = 50) -> list[dict[str, Any]]:
+    def list(self, database: Path, limit: int = 50) -> list[AssistantInteraction]:
         return self._documents.list_assistant_interactions(database, limit)
 
 

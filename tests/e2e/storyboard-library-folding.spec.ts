@@ -10,7 +10,7 @@ async function openStoryboardLibrary(page: Page, worldId: string) {
   if (!(await library.isVisible())) {
     await page
       .getByRole("toolbar", { name: "Storyboard-Werkzeuge" })
-      .getByRole("button", { name: "Elementbibliothek ein-/ausblenden" })
+      .getByRole("button", { name: "Elementbibliothek" })
       .click();
   }
   await expect(library).toBeVisible();
@@ -24,6 +24,7 @@ test("the library groups its entries by kind and still places them after folding
     testInfo.project.name !== "wide",
     "Native drag and drop only needs one run in a stable desktop viewport.",
   );
+  // world: exact card counts on the visible board.
   const world = await createTestWorld(page, `Bibliothek Gruppen ${crypto.randomUUID()}`);
   const library = await openStoryboardLibrary(page, world.id);
 
@@ -50,7 +51,9 @@ test("the library groups its entries by kind and still places them after folding
 });
 
 test("a folded library group stays folded after a reload, in that world only", async ({ page }) => {
+  // world: reads no world content, an empty world is enough.
   const first = await createTestWorld(page, `Bibliothek Falten A ${crypto.randomUUID()}`);
+  // world: reads no world content, an empty world is enough.
   const second = await createTestWorld(page, `Bibliothek Falten B ${crypto.randomUUID()}`);
 
   let library = await openStoryboardLibrary(page, first.id);

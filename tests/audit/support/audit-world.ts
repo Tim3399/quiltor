@@ -340,7 +340,7 @@ const MAP_IMAGE = `<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="
   <path d="M225 0Q160 120 315 220T380 415Q420 495 695 500" fill="none" stroke="#a9c7cf" stroke-width="13"/>
 </svg>`;
 
-/** git word-diff output, the format VersionsPanel parses. */
+/** git word-diff output, the format modules/history/diffSegments.ts parses. */
 const HISTORY_DIFF = [
   "diff --git a/kapitel/03-sturmflutwarnungsbekanntmachungsnacht.md b/kapitel/03-sturmflutwarnungsbekanntmachungsnacht.md",
   "index 1111111..2222222 100644",
@@ -378,7 +378,14 @@ export async function mockAuditWorld(page: Page, options: AuditWorldOptions = {}
       sub: "autorin",
       email: "autorin@example.com",
       name: "Autorin",
-      multiUser: true,
+    }),
+  );
+  await page.route("**/api/capabilities", (route) =>
+    json(route, {
+      ok: true,
+      version: 1,
+      instance: { multiUser: true, signOut: true, deviceSync: true },
+      user: {},
     }),
   );
   await page.route("**/api/worlds", (route) =>
@@ -560,6 +567,23 @@ export async function mockAuditWorld(page: Page, options: AuditWorldOptions = {}
           category: "Grammatik",
           message: "Möglicherweise fehlt hier ein Komma vor der Konjunktion.",
           replacements: ["Morgen,", "Morgen"],
+        },
+      ],
+    }),
+  );
+  await page.route("**/api/writing-assistance/style*", (route) =>
+    json(route, {
+      ok: true,
+      language: "de-DE",
+      issues: [
+        {
+          id: "style-1",
+          from: 4,
+          to: 10,
+          ruleId: "AUDIT_RULE",
+          category: "repeatedWord",
+          message: "Dieses Wort steht schon im Satz davor.",
+          replacements: [],
         },
       ],
     }),

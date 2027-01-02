@@ -1,4 +1,5 @@
 import type { Edge } from "@xyflow/react";
+import type { Translate } from "../../../i18n";
 import {
   GRAPH_RELATIONSHIP_EDGE_TYPE,
   type GraphEdgeLabelBadge,
@@ -9,6 +10,7 @@ import {
 import type { FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
 import { storyNodeZIndex } from "../storyNodeStacking";
 import type { FigureFlowNode } from "./FigureNode";
+import { figureDisplayLabel } from "./figureLabel";
 import {
   figureJourney,
   journeyHandles,
@@ -21,10 +23,11 @@ import {
   relationshipHandles,
   resolveRelationship,
   resolveRelationshipOverview,
-  type SemanticZoomTier,
 } from "./relationships";
 
 const EMPTY_NODES: FigureNode[] = [];
+/** One list for every board without a journey: a new one would place all labels again. */
+const NO_EDGES: Edge[] = [];
 
 /**
  * Whether an element belongs on the figure board.
@@ -49,13 +52,15 @@ export function countBoardElements(nodes: readonly FigureNode[]): number {
   return nodes.filter(belongsOnFigureBoard).length;
 }
 
-export function createFigureFlowNodes(
-  figures: FigureNode[],
-  zoomTier: SemanticZoomTier,
-): FigureFlowNode[] {
+export function createFigureFlowNodes(figures: FigureNode[], t: Translate): FigureFlowNode[] {
   return figures.filter(belongsOnFigureBoard).map((figure) => ({
     id: figure.id,
     type: "story",
+    // From afar the card is a marker without a word on it: the name has to be said on its own.
+    ariaLabel: t("figureNodeLabel", {
+      kind: figureDisplayLabel(figure, t),
+      name: figure.name || t("untitled"),
+    }),
     position: { x: figure.x, y: figure.y },
     zIndex: storyNodeZIndex(figure.important),
     // Only ever spelled out when it is false. A node saying it is
@@ -66,7 +71,6 @@ export function createFigureFlowNodes(
       figure,
       deceased: false,
       guests: EMPTY_NODES,
-      zoomTier,
     },
   }));
 }
@@ -91,7 +95,6 @@ export function createRelationshipFlowEdges(
   state: FigureState,
   timeline: TimelineMoment[],
   activeMomentId: string | null,
-  selectedEdgeId: string | null = null,
   semanticLabels: { kinship: string; temporal: string } = {
     kinship: "Kinship",
     temporal: "Temporal history",
@@ -141,7 +144,7 @@ export function createRelationshipFlowEdges(
         sourceHandle: handles.from,
         targetHandle: handles.to,
         label: edge.label,
-        selected: edge.id === selectedEdgeId,
+        selected: false,
       };
     });
 }
@@ -153,6 +156,7 @@ export function createJourneyFlowEdges({
   presence,
   activeMomentId,
   journeyOverlayOpen,
+  t,
 }: {
   state: FigureState;
   selected: FigureNode | null;
@@ -160,13 +164,14 @@ export function createJourneyFlowEdges({
   presence: PresenceEntry[];
   activeMomentId: string | null;
   journeyOverlayOpen: boolean;
+  t: Translate;
 }): Edge[] {
   if (
     !journeyOverlayOpen ||
     !selected ||
     (selected.type !== "person" && selected.type !== "tier")
   ) {
-    return [];
+    return NO_EDGES;
   }
   const nodeById = new Map(state.nodes.map((node) => [node.id, node]));
   const stops = figureJourney(selected, presence, timeline);
@@ -186,7 +191,7 @@ export function createJourneyFlowEdges({
       label: leg.to.momentId
         ? [
             timeline.find((moment) => moment.id === leg.to.momentId)?.title,
-            stopDateDiff(leg.from, leg.to, timeline, state.timeSystem).label,
+            stopDateDiff(leg.from, leg.to, timeline, t, state.timeSystem).label,
           ]
             .filter(Boolean)
             .join(" · ")
@@ -223,7 +228,7 @@ export function createJourneyFlowEdges({
       focusable: false,
     });
   }
-  return result;
+  return result.length ? result : NO_EDGES;
 }
 
 export function combineFigureFlowEdges(

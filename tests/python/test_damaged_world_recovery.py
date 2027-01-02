@@ -77,7 +77,7 @@ DAMAGES = {"header": _break_header, "meta": _break_meta, "empty": _empty}
 
 
 SOURCES_SCHEMA = json.loads(
-    (CONTRACT / "application-api/damaged-world-sources/v1.schema.json").read_text(encoding="utf-8")
+    (CONTRACT / "application-api/damaged-world-sources/v2.schema.json").read_text(encoding="utf-8")
 )
 
 
@@ -168,6 +168,8 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
         self.addCleanup(environment.stop)
         self.server = _Server(Path(self.temp.name))
         self.addCleanup(self.server.close)
+        # Not about automatic versions, and a worker would write beside what is compared (T-233).
+        self.server.application.periodic_versions = None
         self.paths = config.SQLitePaths.from_data_directory(Path(self.temp.name))
         self._make()
 
@@ -247,6 +249,30 @@ class DamagedWorldRecoveryTests(_World, unittest.TestCase):
             backup.unlink()
         self._damage("header")
         self.assertFalse(self._listed()[self.world]["restorable"])
+
+    def test_each_version_says_who_named_it(self) -> None:
+        """T-565: the label decides, the stored name only where there is no label."""
+        self._keep_version()
+        self._save_text("Zweite Fassung.")
+        typed = "Writing backup 2026-01-01 10:00"
+        self.server.json("POST", "/api/backup", {"worldId": self.world, "message": typed})
+        self._damage("header")
+
+        def kinds() -> list[tuple[str, str]]:
+            _, answer, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
+            return [(entry["message"], entry["kind"]) for entry in answer["versions"]]
+
+        self.assertEqual([(typed, "manual"), ("gut", "manual")], kinds())
+        (labels,) = Path(self.temp.name).rglob("labels.jsonl")
+        _, answer, _ = self.server.json("GET", f"/api/backups/damaged?world={self.world}")
+        with labels.open("a", encoding="utf-8") as lines:
+            lines.write(json.dumps({"id": answer["versions"][1]["id"], "kind": "automatic"}) + "\n")
+        self.assertEqual([(typed, "manual"), ("gut", "automatic")], kinds())
+        labels.unlink()
+        self.assertEqual([(typed, "automatic"), ("gut", "manual")], kinds())
+        # Unreadable labels cost the wording, not the list.
+        labels.mkdir()
+        self.assertEqual([(typed, "automatic"), ("gut", "manual")], kinds())
 
     # 3, 4 -------------------------------------------------------------------------------
     def test_every_damage_comes_back_from_a_version_and_from_a_backup(self) -> None:
@@ -666,7 +692,7 @@ class DamagedWorldAtTheBackupServerTests(_World, BackupServerCase):
         self.paths = config.SQLitePaths.from_data_directory(Path(self.data.name))
         self._make(self.endpoint)
         status, answer, _ = self.server.json(
-            "POST", "/api/backup", {"worldId": self.world, "message": "Stand", "push": True}
+            "POST", "/api/sync", {"worldId": self.world, "action": "sync"}
         )
         assert status == 200, answer
 

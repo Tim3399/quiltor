@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -7,6 +8,11 @@ import { anchorsOf, checkMarkdownLinks, REPOSITORY_URL, slug } from "./markdown_
 
 const repositoryRoot = resolve(import.meta.dirname, "../..");
 const scratch = [];
+// The git calls below, the checked function's included, are about a scratch repository: with the
+// caller's GIT_DIR or GIT_WORK_TREE they would act on the caller's (D-582).
+for (const name of Object.keys(process.env)) {
+  if (/^GIT_/i.test(name)) delete process.env[name];
+}
 after(() => {
   for (const directory of scratch) rmSync(directory, { recursive: true, force: true });
 });
@@ -90,6 +96,18 @@ test("links inside code are not links", () => {
     "a.md": "```md\n[gone](missing.md)\n```\n\nInline `[gone](missing.md)` too.\n",
   });
   assert.deepEqual(check(), []);
+});
+
+test("only tracked files are checked, not a local note", () => {
+  const { root } = workspace({
+    "tracked.md": "[gone](missing.md)\n",
+    "note.md": "[gone too](missing.md)\n",
+  });
+  execFileSync("git", ["init", "--quiet"], { cwd: root });
+  execFileSync("git", ["add", "tracked.md"], { cwd: root });
+  assert.deepEqual(checkMarkdownLinks(root), [
+    "tracked.md:1: missing.md names a file that does not exist.",
+  ]);
 });
 
 test("the README anchors other documents point at exist", () => {

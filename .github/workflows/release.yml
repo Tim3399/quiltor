@@ -67,6 +67,7 @@ jobs:
     uses: ./.github/workflows/test.yml # zizmor: ignore[self-repository] as llama-conformance in test.yml
     with:
       full_matrix: true
+      design_on_every_system: true
     permissions:
       contents: read
 
@@ -612,11 +613,17 @@ jobs:
         env:
           MACOS_DIRECT: ${{ needs.version-check.outputs.macos_direct }}
           WINDOWS_DIRECT: ${{ needs.version-check.outputs.windows_direct }}
+          # The attempt the tests passed in, not this job's own: a rerun of this job keeps it.
+          TEST_VERDICT: ${{ needs.tests.outputs.verdict }}
+          TEST_RUN_ATTEMPT: ${{ needs.tests.outputs.run_attempt }}
         run: |
           set -euo pipefail
           args=(
             --version "${{ needs.version-check.outputs.version }}"
             --source-revision "$GITHUB_SHA"
+            --test-verdict "$TEST_VERDICT"
+            --test-run-id "$GITHUB_RUN_ID"
+            --test-run-attempt "$TEST_RUN_ATTEMPT"
             --web-image "${{ needs.web-image.outputs.image }}"
             --backup-image "${{ needs.backup-image.outputs.image }}"
             --artifact "release-assets/quiltor-${{ needs.version-check.outputs.version }}-py3-none-any.whl"

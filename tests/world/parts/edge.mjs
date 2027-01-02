@@ -250,9 +250,33 @@ export function describeEdge(api, world) {
 
   describeLongChapters(api, world);
   describeLongTitle(api, world);
+  describeExportBook(api, world);
+  describeWritingGarden(world);
   describeFanOut(api, world);
+  describeQuayChapter(api, world);
+  describeChapterSetAside(api, world);
 
   return world;
+}
+
+/** A chapter set aside: kept in the manuscript and left out of the book. */
+function describeChapterSetAside(api, world) {
+  const { t } = api;
+  const { manuscript } = world;
+  manuscript.chapters.push({
+    id: "x-aside",
+    title: t("ch.x-aside.title"),
+    body: t("ch.x-aside.body"),
+    note: t("ch.x-aside.note"),
+    inBook: false,
+  });
+  manuscript.structure.items.push({
+    id: "item-x-aside",
+    kind: "chapter",
+    chapterId: "x-aside",
+    parentFolderId: "act-two",
+    position: manuscript.structure.items.filter((item) => item.parentFolderId === "act-two").length,
+  });
 }
 
 /**
@@ -270,7 +294,7 @@ const FAN_OUT = Array.from({ length: 8 }, (_, index) => ({
 function describeFanOut(api, world) {
   const { t } = api;
   const { figures } = world;
-  const node = (id, type, x, y) => ({
+  const node = (id, type, x, y, extra = {}) => ({
     id,
     x,
     y,
@@ -280,6 +304,7 @@ function describeFanOut(api, world) {
     sub: t(`el.${id}.sub`),
     accent: "ink",
     profile: { notes: t(`el.${id}.notes`), fields: [] },
+    ...extra,
   });
   figures.nodes.push(
     node("x-die-acht", "organisation", 3880, 885),
@@ -295,6 +320,125 @@ function describeFanOut(api, world) {
       lineStyle: "solid",
     })),
   );
+
+  // A place where ten people have been, enough to make its inspector scroll (T-121). On the map
+  // it stands between the others: far out it made every first view of the places tiny.
+  figures.nodes.push(node("x-hafen-gedraengt", "ort", 4640, 885, { mapX: 1420, mapY: 1440 }));
+  const crowd = [...FAN_OUT.map((spec) => spec.id), "x-hinrik", "x-jorun"];
+  figures.presence.push(
+    ...crowd.map((elementId, index) => ({
+      id: `x-presence-crowd-${index + 1}`,
+      elementId,
+      placeId: "x-hafen-gedraengt",
+    })),
+  );
+}
+
+/**
+ * The writing days of a garden in which 100 days have grown (T-489), from 1 January 2026 on:
+ * the minimum rises from 100 to 200 words on 1 March, five days stay below the minimum of their
+ * time, and one day is kept although it was cut to 30 words afterwards. It stands beside the
+ * manuscript, not in it: many specs compare the manuscript as a whole.
+ */
+function describeWritingGarden(world) {
+  const date = (index) => new Date(Date.UTC(2026, 0, 1 + index)).toISOString().slice(0, 10);
+  const raised = 59;
+  const kept = 40;
+  const words = (index) => {
+    if (index === kept) return 30;
+    const late = index >= raised;
+    if (index % 21 === 10) return late ? 150 : 60;
+    return (late ? 240 : 140) + ((index * 37) % 400);
+  };
+  world.writingGarden = {
+    today: date(105),
+    writingDays: Object.fromEntries(
+      Array.from({ length: 105 }, (_, index) => [date(index), words(index)]),
+    ),
+    writingGarden: { minimums: [{ from: date(raised), words: 200 }], keptDays: [date(kept)] },
+  };
+}
+
+/**
+ * A small book of its own for the export specs (T-223): a folder in a folder, chapters stored in
+ * another order than the book's, a chapter left out of the book, a planning note, and two marks
+ * around a letter of two UTF-16 units: bold begins on it, italic stands behind it and begins on a
+ * line break. It stands beside the manuscript, not in it: the exports count and compare a whole
+ * book, and the lists of the other specs stay as they are.
+ */
+function describeExportBook(api, world) {
+  const { t, mark } = api;
+  const arrival = t("ch.x-export-arrival.body");
+  world.exportBook = {
+    title: t("x.export.title"),
+    author: t("x.export.author"),
+    manuscript: {
+      chapters: [
+        {
+          id: "x-export-departure",
+          title: t("ch.x-export-departure.title"),
+          body: t("ch.x-export-departure.body"),
+          note: t("ch.x-export-departure.note"),
+        },
+        {
+          id: "x-export-arrival",
+          title: t("ch.x-export-arrival.title"),
+          body: arrival,
+          note: "",
+          marks: [
+            mark(arrival, "ch.x-export-arrival.bold", "bold"),
+            mark(arrival, "ch.x-export-arrival.italic", "italic"),
+          ],
+        },
+        {
+          id: "x-export-aside",
+          title: t("ch.x-export-aside.title"),
+          body: t("ch.x-export-aside.body"),
+          note: "",
+          inBook: false,
+        },
+      ],
+      trash: [],
+      words: [],
+      activeSymbols: [],
+      structure: {
+        folders: [
+          { id: "x-export-part", title: t("folder.x-export-part") },
+          { id: "x-export-section", title: t("folder.x-export-section") },
+        ],
+        items: [
+          { id: "item-x-export-part", kind: "folder", folderId: "x-export-part", position: 0 },
+          {
+            id: "item-x-export-section",
+            kind: "folder",
+            folderId: "x-export-section",
+            parentFolderId: "x-export-part",
+            position: 0,
+          },
+          {
+            id: "item-x-export-arrival",
+            kind: "chapter",
+            chapterId: "x-export-arrival",
+            parentFolderId: "x-export-section",
+            position: 0,
+          },
+          {
+            id: "item-x-export-departure",
+            kind: "chapter",
+            chapterId: "x-export-departure",
+            parentFolderId: "x-export-section",
+            position: 1,
+          },
+          {
+            id: "item-x-export-aside",
+            kind: "chapter",
+            chapterId: "x-export-aside",
+            position: 1,
+          },
+        ],
+      },
+    },
+  };
 }
 
 /** A chapter whose title is far longer than any list is wide (T-540), appended to act two. */
@@ -314,6 +458,33 @@ function describeLongTitle(api, world) {
     id: "item-x-long-title",
     kind: "chapter",
     chapterId: "x-long-title",
+    parentFolderId: "act-two",
+    position: actTwo.length,
+  });
+}
+
+/**
+ * A long chapter with one sentence in the middle of its filler (T-276): a cited passage has to be
+ * scrolled to.
+ */
+function describeQuayChapter({ t }, world) {
+  const { manuscript } = world;
+  const actTwo = manuscript.structure.items.filter(
+    (item) => item.kind === "chapter" && item.parentFolderId === "act-two",
+  );
+  const filler = Array.from({ length: 60 }, (_, number) =>
+    t("ch.x-kai.filler").replace("{n}", String(number)),
+  );
+  manuscript.chapters.push({
+    id: "x-kai",
+    title: t("ch.x-kai.title"),
+    body: [...filler, t("ch.x-kai.cited"), ...filler].join("\n\n"),
+    note: "",
+  });
+  manuscript.structure.items.push({
+    id: "item-x-kai",
+    kind: "chapter",
+    chapterId: "x-kai",
     parentFolderId: "act-two",
     position: actTwo.length,
   });
@@ -574,6 +745,7 @@ export const PURPOSE = {
       `one of eight places stacked on one point (T-129)${spec.important ? "; the favourite" : ""}`,
     ]),
   ),
+  "x-aside": "chapter set aside: kept in the manuscript, left out of the book (T-276)",
   "x-long-name": "person whose name is one unbreakable word of 65 letters (T-129, T-183)",
   "x-long-place": "long place name inside Nordhafen (cut as North Harb... in T-173 B)",
   "x-long-org": "long organisation name with an apostrophe (cut in T-173 B)",
@@ -593,6 +765,12 @@ export const PURPOSE = {
   "x-empty-chapter": "chapter without text and without a note",
   "x-long-title":
     "chapter without text whose title is long and holds one long compound word; lists wrap it, never scroll sideways (T-540)",
+  "x-export-arrival":
+    "export book, first in reading order, stored second; bold begins on a letter of two UTF-16 units, italic stands behind it (T-223)",
+  "x-export-departure": "export book, second in reading order; a scene break and a planning note",
+  "x-export-aside": "export book, chapter that is left out of the book (T-223)",
+  "x-kai":
+    "long chapter with one sentence between 120 filler paragraphs, for a jump to a cited passage (T-276)",
   "x-trash-orphan": "chapter in the bin whose folder no longer exists",
   "x-chronicle":
     "chapter with three texts; seedExampleWorldWithHistory saves them as versions, the first creates it (T-86)",
@@ -620,6 +798,8 @@ export const PURPOSE = {
     "long chapter, 8,000 to 9,000 words, days 12 to 17 of the Tide Reckoning; checkpoints a-* (T-355)",
   "x-siegel":
     "long chapter, 5,500 to 6,500 words, days 25 to 30 of the Tide Reckoning; checkpoints b-* (T-355)",
+  "x-hafen-gedraengt":
+    "a place where ten people have been, its inspector has to scroll (T-121, T-276)",
   "x-die-acht":
     "organisation with eight outgoing relations of one kind, all on one trunk; their labels must sit on the edges' own parts (T-579)",
   ...Object.fromEntries(

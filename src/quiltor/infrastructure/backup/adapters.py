@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import http.client
 import time
-from collections.abc import Callable
-from typing import Any, TypeVar
+from collections.abc import Callable, Mapping
+from typing import TypeVar
 
-from quiltor.application.backup_manifest import BackupContractError
+from quiltor.application.backup_manifest import BackupContractError, SnapshotManifest, SyncHead
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.backups.errors import (
     BackupServerAnswer,
@@ -15,6 +15,7 @@ from quiltor.application.backups.errors import (
     BackupServerRefusedSignIn,
     BackupSignOutFailed,
 )
+from quiltor.application.backups.types import LoginStatus, RemoteAccount, RemoteWorld
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.observability import Metrics, StructuredLogger
 from quiltor.infrastructure.backup import remote
@@ -49,8 +50,10 @@ class HttpRemoteBackupGateway:
         return remote.canonical_endpoint(configured) if configured else ""
 
     def _request(self, operation: str, call: Callable[[], T]) -> T:
-        """Observe only bounded operation names, never endpoints or credentials."""
+        """Every request to the backup server. Refused where the runtime has no remote backup;
+        observed by bounded operation names only, never endpoints or credentials."""
 
+        self._require_remote_backup()
         started = time.monotonic()
         try:
             result = call()
@@ -77,7 +80,9 @@ class HttpRemoteBackupGateway:
                 # The server refused, answered in a shape we do not accept, or broke off: its
                 # fault, not a defect here, and the author may try again later (T-537). A defect
                 # of ours (TypeError, RecursionError, ...) passes on untouched (F-537-5).
-                raise BackupServerFailed(params={"operation": operation}) from exc
+                failed = BackupServerFailed(params={"operation": operation})
+                failed.status = getattr(exc, "status", None)
+                raise failed from exc
             raise
         else:
             if self._metrics is not None:
@@ -98,21 +103,35 @@ class HttpRemoteBackupGateway:
     def push(
         self,
         context: WorldBackupContext,
-        entry: dict[str, Any],
+        entry: Mapping[str, object],
         read_blob,
         authorization: BackupAuthorization,
     ) -> None:
-        self._require_remote_backup()
         self._request("push", lambda: remote.push(context, entry, read_blob, authorization))
 
-    def worlds(self, endpoint: str, authorization: BackupAuthorization) -> list[dict[str, Any]]:
-        self._require_remote_backup()
+    def put_label(
+        self,
+        context: WorldBackupContext,
+        snapshot_id: str,
+        kind: str,
+        authorization: BackupAuthorization,
+    ) -> None:
+        self._request("label", lambda: remote.put_label(context, snapshot_id, kind, authorization))
+
+    def label(
+        self,
+        context: WorldBackupContext,
+        snapshot_id: str,
+        authorization: BackupAuthorization,
+    ) -> str:
+        return self._request("label", lambda: remote.label(context, snapshot_id, authorization))
+
+    def worlds(self, endpoint: str, authorization: BackupAuthorization) -> list[RemoteWorld]:
         return self._request("worlds", lambda: remote.worlds(endpoint, authorization))
 
     def snapshots(
         self, context: WorldBackupContext, authorization: BackupAuthorization
-    ) -> list[dict[str, Any]]:
-        self._require_remote_backup()
+    ) -> list[SnapshotManifest]:
         return self._request("snapshots", lambda: remote.snapshots(context, authorization))
 
     def fetch_blob(
@@ -121,19 +140,16 @@ class HttpRemoteBackupGateway:
         digest: str,
         authorization: BackupAuthorization,
     ) -> bytes:
-        self._require_remote_backup()
         return self._request(
             "fetch_blob", lambda: remote.fetch_blob(context, digest, authorization)
         )
 
-    def account(self, endpoint: str, authorization: BackupAuthorization) -> dict[str, Any]:
-        self._require_remote_backup()
+    def account(self, endpoint: str, authorization: BackupAuthorization) -> RemoteAccount:
         return self._request("account", lambda: remote.account(endpoint, authorization))
 
     def sync_head(
         self, context: WorldBackupContext, authorization: BackupAuthorization
-    ) -> dict[str, Any]:
-        self._require_remote_backup()
+    ) -> SyncHead:
         return self._request("sync_head", lambda: remote.sync_head(context, authorization))
 
     def compare_and_set_head(
@@ -142,8 +158,7 @@ class HttpRemoteBackupGateway:
         expected_generation: int,
         snapshot_id: str,
         authorization: BackupAuthorization,
-    ) -> dict[str, Any]:
-        self._require_remote_backup()
+    ) -> SyncHead:
         return self._request(
             "compare_and_set_head",
             lambda: remote.compare_and_set_head(
@@ -156,11 +171,11 @@ class OidcBackupLoginGateway:
     def __init__(self, runtime: BackupLoginRuntime) -> None:
         self._runtime = runtime
 
-    def status(self, endpoint: str) -> dict[str, Any]:
+    def status(self, endpoint: str) -> LoginStatus:
         return self._runtime.status(endpoint)
 
-    def begin(self, endpoint: str, redirect_uri: str) -> str:
-        return self._runtime.begin(endpoint, redirect_uri)
+    def begin(self, endpoint: str, redirect_uri: str, ui_locale: str | None = None) -> str:
+        return self._runtime.begin(endpoint, redirect_uri, ui_locale)
 
     def sign_out(self, endpoint: str) -> None:
         try:

@@ -108,6 +108,9 @@ FIELD_RULES: dict[str, Callable[[Any], Any | None]] = {
     "error_type": _matching(_IDENTIFIER_RE, 128),
     # A name the code chose (push, worlds, fetch_blob, ...), never an endpoint or a world.
     "operation": _matching(_IDENTIFIER_RE, 64),
+    # A folder of a world's text mirrors, and how many of its files a line is about.
+    "folder": _matching(_IDENTIFIER_RE, 64),
+    "count": _integer,
     "traceback": _text(MAX_TRACEBACK),
     "sqlite_code": _integer,
     "sqlite_name": _matching(_IDENTIFIER_RE, 128),
@@ -181,7 +184,7 @@ EVENTS: dict[str, frozenset[str]] = {
     # routes/documents.py, when the PDF renderer fails: a category the renderer chose and
     # its exit code. Never its stderr, which can carry the render URL and its token.
     "pdf.render_failed": frozenset({"request_id", "category", "exit_code"}),
-    # apps/web/server.py, at every start with QUILTOR_PDF_SANDBOX=off.
+    # Every host, at every start with QUILTOR_PDF_SANDBOX=off.
     "pdf.sandbox_disabled": frozenset(),
     "logging.configured": frozenset({"log_level", "file"}),
     "install.forbidden_hosted": frozenset({"request_id", "route"}),
@@ -193,7 +196,6 @@ EVENTS: dict[str, frozenset[str]] = {
             "backup.preview_failed",
             "backup.remote_worlds_failed",
             "backup.snapshot_failed",
-            "backup.remote_restore_failed",
             "backup.local_restore_request_invalid",
             "backup.login_start_failed",
             "backup.logout_failed",
@@ -214,6 +216,12 @@ EVENTS: dict[str, frozenset[str]] = {
     # infrastructure/backup/snapshots.py, when the kind of a snapshot that was written
     # could not be recorded: the exception's type only, never its text or path (T-165).
     "backup.label_failed": frozenset({"request_id", "error_type"}),
+    # bootstrap/periodic_versions.py, when an automatic version could not be made: the world and
+    # the exception's type only; and the file of a synchronization state that cannot be read.
+    "history.periodic_failed": frozenset({"request_id", "world_id", "error_type"}),
+    "history.sync_state_unreadable": frozenset({"request_id", "file"}),
+    "backup.mirror_rename_failed": frozenset({"request_id", "error_type"}),
+    "backup.file_left_out": frozenset({"request_id", "world_id", "folder", "reason", "count"}),
     # Never email or name: `sub` is the one identifier an operator needs (D-49).
     # hosts/web/server.py, when /login finds the identity provider away: the exception's
     # type only (T-253).
@@ -222,6 +230,13 @@ EVENTS: dict[str, frozenset[str]] = {
     # modules/assistant/jobs.py, when the job queue itself fails under a worker: which
     # worker (server or client) and the exception's type; the worker keeps running (T-61).
     "assistant.claim_failed": frozenset({"operation", "error_type"}),
+    # modules/assistant/jobs.py and routes/worlds.py, when a world was removed for good and its
+    # assistant jobs or their progress could not be: the exception's type only (T-705).
+    "assistant.world_jobs_kept": frozenset({"request_id", "world_id", "error_type"}),
+    # modules/assistant/jobs.py, when the daily prune fails: which file (jobs or progress) and
+    # the exception's type; the worker keeps running (T-705).
+    "assistant.prune_failed": frozenset({"operation", "error_type"}),
+    "assistant.client_job_not_started": frozenset({"error_type"}),
     # bootstrap/web.py, when another start on the same data folder holds the start lock too
     # long: which of the two places waited (build or run); the start goes on (T-437).
     "startup.lock_timeout": frozenset({"operation"}),
@@ -236,6 +251,17 @@ EVENTS: dict[str, frozenset[str]] = {
     # bootstrap/web.py, after a start has removed staging files a killed process left, or
     # could not: counts and the exception's type, never a name or a path (T-435).
     "storage.staging_swept": frozenset({"removed", "failed", "error_type"}),
+    # bootstrap/map_image_sweeps.py, when opening a world removed map images nothing had used
+    # for 30 days, or could not tell and kept them all: a count, the exception's type (D-781).
+    # The look for candidates runs in the request that opens the world, the rest behind it.
+    "storage.map_images_removed": frozenset({"world_id", "removed"}),
+    "storage.map_images_kept": frozenset({"request_id", "world_id", "error_type"}),
+    # map_image_keepers.py, when the note of what keeps an image cannot be read or written: the
+    # versions and backups are read instead, and nothing is removed because of it (T-631).
+    "storage.map_image_note_failed": frozenset({"world_id", "error_type"}),
+    # map_image_sweeps.py again, when the images are gone but the synchronization could not take note of it: the
+    # world then counts as changed on this device (T-631).
+    "sync.baseline_not_saved": frozenset({"world_id", "error_type"}),
     # The limits file of the server engine (T-584): the variable is unset (once at start); the
     # file is missing or invalid at start, or after a change (once per change), with the
     # operator's path, a reason (missing, unreadable, too_large, invalid), the JSON pointer of
@@ -250,6 +276,12 @@ EVENTS: dict[str, frozenset[str]] = {
     # bootstrap/web.py, once, when the usage ledger cannot be used: the operator's path and the
     # reason (newer_version, unreadable). The server engine is refused, the server runs (T-584).
     "assistant.usage_ledger_unavailable": frozenset({"file", "reason"}),
+    # infrastructure/inference/anthropic_engine.py (T-712). The first says which variable
+    # refuses the engine; the status carries the sentence. The others say once what the
+    # provider refused: the access (status, variable) or the money (status).
+    "assistant.engine_refused": frozenset({"variable"}),
+    "assistant.provider_access_refused": frozenset({"status", "variable"}),
+    "assistant.provider_out_of_credit": frozenset({"status"}),
 }
 
 # Events written before the schema existed. Their fields are not filtered, so their

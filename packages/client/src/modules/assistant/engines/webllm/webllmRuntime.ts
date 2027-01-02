@@ -1,4 +1,4 @@
-import type { WebllmEngine, WebllmPackage, WebllmRuntime } from "./webllmTypes";
+import type { WebllmAppConfig, WebllmEngine, WebllmPackage, WebllmRuntime } from "./webllmTypes";
 
 /** The model T-54 measured (D-42): Qwen3-4B, 4-bit, about 2.5 GB. */
 export const MODEL_ID = "Qwen3-4B-q4f16_1-MLC";
@@ -43,6 +43,7 @@ function withWorker(engine: WebllmEngine, worker: Worker): WebllmEngine {
         },
       },
     },
+    getMessage: () => Promise.race([engine.getMessage(), ended]),
     interruptGenerate: () => engine.interruptGenerate(),
     unload() {
       unloading ??= (async () => {
@@ -67,6 +68,19 @@ function withWorker(engine: WebllmEngine, worker: Worker): WebllmEngine {
 }
 
 /**
+ * The package removes the files the model's index lists and leaves the index itself,
+ * tensor-cache.json (T-280). Every entry below the model's address goes; others stay.
+ */
+async function forgetModelIndex(appConfig: WebllmAppConfig) {
+  const model = appConfig.model_list.find((record) => record.model_id === MODEL_ID)?.model;
+  if (!model || !globalThis.caches) return;
+  const cache = await caches.open("webllm/model");
+  const below = `${model.replace(/\/$/, "")}/`;
+  const left = (await cache.keys()).filter((request) => request.url.startsWith(below));
+  await Promise.all(left.map((request) => cache.delete(request)));
+}
+
+/**
  * The runtime of one model on the package: loaded in a web worker so inference never blocks
  * the page, from the package's own model catalog.
  */
@@ -76,8 +90,12 @@ export function createWebllmRuntime(
 ): WebllmRuntime {
   const appConfig = webllm.prebuiltAppConfig;
   return {
-    async load(onProgress) {
+    async load(onProgress, signal) {
+      signal?.throwIfAborted();
       const worker = createWorker();
+      // A load that is given up may never return: its worker ends with the abort (T-576).
+      const end = () => worker.terminate();
+      signal?.addEventListener("abort", end, { once: true });
       try {
         const engine = await webllm.CreateWebWorkerMLCEngine(
           worker,
@@ -89,9 +107,14 @@ export function createWebllmRuntime(
       } catch (error) {
         worker.terminate();
         throw error;
+      } finally {
+        signal?.removeEventListener("abort", end);
       }
     },
     isCached: () => webllm.hasModelInCache(MODEL_ID, appConfig),
-    remove: () => webllm.deleteModelAllInfoInCache(MODEL_ID, appConfig),
+    async remove() {
+      await webllm.deleteModelAllInfoInCache(MODEL_ID, appConfig);
+      await forgetModelIndex(appConfig);
+    },
   };
 }

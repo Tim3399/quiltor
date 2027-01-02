@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { TextSearchTarget, ViewportMode, Workspace } from "../../shared";
 import type { FigureState } from "../story-world";
 import type {
@@ -18,6 +19,18 @@ export interface ManuscriptEditorSessionState {
 
 export type ManuscriptChapterFilter = "all" | "in-book" | "set-aside";
 
+export type ManuscriptUpdate = (
+  next: (manuscript: Manuscript) => Manuscript,
+  options?: {
+    /** Void once another text was loaded. */
+    onlyInEpoch?: number;
+    /** The change is not the author's typing: an open editor shows it. */
+    replacesText?: boolean;
+    /** The change gets an undo step of its own. */
+    separateHistoryStep?: boolean;
+  },
+) => void;
+
 export interface TextWorkspaceProps {
   worldTitle?: string;
   /** False while the application is still loading the world's documents. Defaults to true. */
@@ -27,10 +40,7 @@ export interface TextWorkspaceProps {
   orphanedMentions?: number;
   onChange: (value: Manuscript) => void;
   /** Changes the manuscript as it is by then; void outside the given epoch. */
-  onUpdate?: (
-    next: (manuscript: Manuscript) => Manuscript,
-    options?: { onlyInEpoch?: number },
-  ) => void;
+  onUpdate?: ManuscriptUpdate;
   /** Counts the texts that came from outside the editor; see `useHistoryState`. */
   epoch?: number;
   onOpenEntity?: (target: { workspace: Workspace; id: string }) => void;
@@ -43,7 +53,14 @@ export interface TextWorkspaceProps {
   targetId?: string;
   targetRequestId?: number;
   textSearch?: TextSearchTarget;
+  /** The text of a cited passage to open the chapter at (T-432). */
+  passage?: string;
+  /** Not 0: the palette asks for the trash. */
   openChapterTrashToken?: number;
+  onChapterTrashOpened?: () => void;
+  /** Not 0: the shortcut or the palette asks for the replace bar. */
+  replaceRequest?: number;
+  onReplaceRequestTaken?: () => void;
   chapterFilter?: ManuscriptChapterFilter;
   onChapterFilter?: (filter: ManuscriptChapterFilter) => void;
   onUndo?: () => void;
@@ -51,6 +68,11 @@ export interface TextWorkspaceProps {
   canUndo?: boolean;
   canRedo?: boolean;
   onSave?: () => Promise<void>;
+  /** Opens the goals of the book, a dialog of the application: the palette opens it too. */
+  onOpenWritingGoals?: () => void;
+  onOpenGarden?: () => void;
+  /** The small writing garden, below the list of chapters. */
+  garden?: ReactNode;
   viewportMode?: ViewportMode;
   binderOpen?: boolean;
   onBinderOpen?: (open: boolean) => void;
@@ -64,6 +86,6 @@ export interface TextWorkspaceProps {
   onInspectorWidth?: (width: number) => void;
 }
 
-export type HelperMode = "lookup" | "check" | "insert";
+export type HelperMode = "lookup" | "check" | "style" | "insert";
 export type WritingTool = "lookup" | "synonyms" | "translate";
 export type WorkspaceSelection = EditorTextSelection & { chapterId: string; revision: string };

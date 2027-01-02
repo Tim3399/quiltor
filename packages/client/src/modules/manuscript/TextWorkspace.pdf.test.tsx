@@ -8,6 +8,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// printBook's FileSaveError branch is held by ../../platform/http/bookPdfSave.test.tsx.
 async function exportBookPdf() {
   renderWorkspace({
     manuscript,

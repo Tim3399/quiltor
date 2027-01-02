@@ -2,6 +2,7 @@ import { RotateCw } from "lucide-react";
 import { Alert, Button, SidePanelBody, Tab, TabList, TabPanel, Tabs } from "../../design";
 import { useI18n } from "../../i18n";
 import { GrammarInspectorPanel } from "./GrammarInspectorPanel";
+import { StyleInspectorPanel } from "./StyleInspectorPanel";
 import type { WritingAidInspectorProps } from "./WritingAidInspector.types";
 import { WritingInsertPanel } from "./WritingInsertPanel";
 import { WritingLookupPanel } from "./WritingLookupPanel";
@@ -31,7 +32,11 @@ export function WritingAidInspector({
   grammarIssues,
   selectedIssue,
   grammarPhase,
+  grammarChecked,
   grammarError,
+  style,
+  onRevealIssue,
+  onStyleSettings,
   ambiguousMentions,
   symbolPicker,
   onSymbolPicker,
@@ -45,6 +50,7 @@ export function WritingAidInspector({
   onSelectIssue,
   onApplyIssue,
   onGrammarMode,
+  onGrammarGroupsOff,
   onInsertEntity,
   onResolveAmbiguous,
   onManageTerms,
@@ -54,7 +60,12 @@ export function WritingAidInspector({
 }: WritingAidInspectorProps) {
   const { t } = useI18n();
   const modeLabel = (mode: HelperMode) =>
-    mode === "lookup" ? t("helperLookup") : mode === "check" ? t("helperCheck") : t("helperInsert");
+    ({
+      lookup: t("helperLookup"),
+      check: t("helperCheck"),
+      style: t("helperStyle"),
+      insert: t("helperInsert"),
+    })[mode];
 
   return (
     <SidePanelBody className="helper-panel">
@@ -73,13 +84,15 @@ export function WritingAidInspector({
           </TabList>
         </WritingTabScroller>
         <TabPanel className="writing-aid-tabs__panel" value={activeMode}>
-          {statusFailed && activeMode !== "insert" ? (
+          {statusFailed && activeMode !== "insert" && (
             <Alert className="writing-status-error" tone="danger" title={t("writingStatusError")}>
               <Button size="compact" icon={<RotateCw />} onClick={onRetryStatus}>
                 {t("retry")}
               </Button>
             </Alert>
-          ) : activeMode === "lookup" ? (
+          )}
+          {statusFailed &&
+          (activeMode === "lookup" || activeMode === "check") ? null : activeMode === "lookup" ? (
             <WritingLookupPanel
               selectionTool={selectionTool}
               writingLocale={writingLocale}
@@ -104,12 +117,26 @@ export function WritingAidInspector({
               issues={grammarIssues}
               selectedIssue={selectedIssue}
               phase={grammarPhase}
+              checked={grammarChecked}
               errorMessage={grammarError}
               onCheck={onCheckGrammar}
               onInstall={onInstallGrammar}
               onSelectIssue={onSelectIssue}
               onApplyIssue={onApplyIssue}
               onGrammarMode={onGrammarMode}
+              onGroupsOff={onGrammarGroupsOff}
+            />
+          ) : activeMode === "style" ? (
+            <StyleInspectorPanel
+              current={current}
+              manuscript={manuscript}
+              status={status}
+              style={style}
+              grammarPhase={grammarPhase}
+              grammarError={grammarError}
+              onInstall={onInstallGrammar}
+              onReveal={onRevealIssue}
+              onSettings={onStyleSettings}
             />
           ) : (
             <WritingInsertPanel

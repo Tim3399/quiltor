@@ -1,11 +1,14 @@
 # Measurement 1 (schema_fidelity.py). Own venv, never the project's. Exact pins, resolved with
 # Python 3.12 on Windows; no hashes because torch (pulled in by xgrammar) ships a different
 # wheel per platform. xgrammar must equal "xgrammar" in versions.json; the script checks it.
+# osv-scanner reads this file (tools/dev/lint-tool.mjs).
 xgrammar==0.1.27
 jsonschema==4.26.0
-transformers==5.21.0
+transformers==5.25.0
+kernels==0.19.3
+tomlkit==0.15.3
 tokenizers==0.23.3
-huggingface_hub==2.3.0
+huggingface_hub==2.5.0
 torch==2.14.1
 numpy==2.5.4
 pydantic==2.14.1
@@ -22,7 +25,7 @@ regex==2026.9.29
 packaging==26.3
 PyYAML==6.0.3
 tqdm==4.70.1
-filelock==4.2.4
+filelock==4.3.0
 fsspec==2026.9.0
 hf-xet==1.7.0
 httpx2==2.16.0

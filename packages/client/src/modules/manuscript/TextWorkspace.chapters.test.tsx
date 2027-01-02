@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { describe, expect, it, vi } from "vitest";
+import { uiLocaleStorageKey } from "../../i18n";
 import { quiltorClient } from "../../platform";
 import { editorViewOf } from "../../test/editorViewOf";
 import type { Manuscript } from "./model";
@@ -14,6 +15,35 @@ import {
 } from "./TextWorkspace.testSupport";
 
 describe("TextWorkspace chapter binder", () => {
+  it("keeps a chapter chosen before the effects of the first picture ran (T-714)", () => {
+    const first = requireValue(manuscript.chapters[0]);
+    const two: Manuscript = {
+      ...manuscript,
+      chapters: [first, { ...first, id: "chosen", title: "Gewählt" }],
+    };
+    let open = "";
+    function App() {
+      const [chapterId, setChapterId] = useState(first.id);
+      open = chapterId;
+      // The choice comes right after the commit, as a click on a slow machine does.
+      useLayoutEffect(() => setChapterId("chosen"), []);
+      return (
+        <TextWorkspace
+          manuscript={two}
+          figures={figures}
+          onChange={vi.fn()}
+          focus={false}
+          onFocus={vi.fn()}
+          currentChapterId={chapterId}
+          onCurrentChapterId={setChapterId}
+        />
+      );
+    }
+    render(<App />, { wrapper: TestProviders });
+    expect(open).toBe("chosen");
+    expect(screen.getByLabelText("Kapiteltitel")).toHaveValue("Gewählt");
+  });
+
   it("saves the chapter note from the right column", () => {
     const onChange = vi.fn();
     const view = renderWorkspace({
@@ -39,6 +69,80 @@ describe("TextWorkspace chapter binder", () => {
         chapters: [expect.objectContaining({ id: "c1", note: "Die Unruhe nur andeuten." })],
       }),
     );
+  });
+
+  it("sets the goal of the open chapter and leads to the goals of the book", async () => {
+    const onChange = vi.fn();
+    const onOpenWritingGoals = vi.fn();
+    const view = renderWorkspace({
+      manuscript,
+      figures,
+      onChange,
+      onOpenWritingGoals,
+      focus: false,
+      onFocus: vi.fn(),
+      viewportMode: "wide",
+      binderOpen: true,
+      inspectorOpen: true,
+    });
+    const details = within(within(view.container).getByRole("complementary", { name: "Details" }));
+    const goal = details.getByRole("textbox", { name: "Wortziel des Kapitels" });
+    fireEvent.change(goal, { target: { value: "2.000" } });
+    fireEvent.blur(goal);
+    expect(onChange).toHaveBeenCalledWith(
+      expect.objectContaining({
+        chapters: [expect.objectContaining({ id: "c1", wordTarget: 2000 })],
+      }),
+    );
+    fireEvent.click(details.getByRole("button", { name: "Schreibziele für das Buch" }));
+    expect(onOpenWritingGoals).toHaveBeenCalledTimes(1);
+    fireEvent.click(within(view.container).getByRole("button", { name: "Weitere Aktionen" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Schreibziele" }));
+    expect(onOpenWritingGoals).toHaveBeenCalledTimes(2);
+  });
+
+  it("has the garden between the chapters and the trash, and in the menu", async () => {
+    const onOpenGarden = vi.fn();
+    const view = renderWorkspace({
+      manuscript,
+      figures,
+      onChange: vi.fn(),
+      onOpenGarden,
+      garden: <p>garden</p>,
+      focus: false,
+      onFocus: vi.fn(),
+      viewportMode: "wide",
+      binderOpen: true,
+      inspectorOpen: false,
+    });
+    const garden = within(view.container).getByText("garden");
+    const sideOf = (text: string) =>
+      garden.compareDocumentPosition(within(view.container).getAllByText(text)[0]);
+    expect(sideOf("Papierkorb")).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(sideOf("Prolog")).toBe(Node.DOCUMENT_POSITION_PRECEDING);
+    fireEvent.click(within(view.container).getByRole("button", { name: "Weitere Aktionen" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Schreibgarten" }));
+    expect(onOpenGarden).toHaveBeenCalledOnce();
+  });
+
+  it("writes the standard pages of a chapter with a decimal point in English", () => {
+    localStorage.setItem(uiLocaleStorageKey, "en");
+    try {
+      const view = renderWorkspace({
+        manuscript,
+        figures,
+        onChange: vi.fn(),
+        focus: false,
+        onFocus: vi.fn(),
+        viewportMode: "wide",
+        binderOpen: true,
+        inspectorOpen: true,
+      });
+      const pages = within(view.container).getByText("Standard pages");
+      expect(pages.nextSibling).toHaveTextContent("0.0");
+    } finally {
+      localStorage.removeItem(uiLocaleStorageKey);
+    }
   });
 
   it("shows words, characters and standard pages in the chapter section", async () => {
@@ -157,6 +261,7 @@ describe("TextWorkspace chapter binder", () => {
       inspectorOpen: true,
       openChapterTrashToken: 0,
     });
+    const opened = vi.fn();
     view.rerender(
       <TestProviders>
         <TextWorkspace
@@ -169,10 +274,41 @@ describe("TextWorkspace chapter binder", () => {
           binderOpen
           inspectorOpen
           openChapterTrashToken={1}
+          onChapterTrashOpened={opened}
         />
       </TestProviders>,
     );
     expect(await screen.findByRole("dialog", { name: "Papierkorb" })).toBeVisible();
+    // The app takes its request back with this, so a manuscript shown again opens no trash.
+    expect(opened).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["de", "Weitere Aktionen", "Manuskript als Markdown", "Quiltor-Manuskript-"],
+    ["en", "More actions", "Manuscript as Markdown", "Quiltor-Manuscript-"],
+  ])("names the markdown export in the interface language %s (T-299)", async (...row) => {
+    const [locale, more, action, name] = row;
+    localStorage.setItem(uiLocaleStorageKey, locale);
+    try {
+      const save = vi
+        .spyOn(quiltorClient.platform.files, "save")
+        .mockResolvedValue({ status: "saved" });
+      renderWorkspace({
+        manuscript,
+        figures,
+        onChange: vi.fn(),
+        focus: false,
+        onFocus: vi.fn(),
+        viewportMode: "wide",
+      });
+      fireEvent.click(screen.getByRole("button", { name: more }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: action }));
+      await waitFor(() => expect(save).toHaveBeenCalledOnce());
+      expect(save.mock.calls[0][0]).toMatch(new RegExp(`^${name}[0-9-]{10}\\.md$`));
+      save.mockRestore();
+    } finally {
+      localStorage.removeItem(uiLocaleStorageKey);
+    }
   });
 
   it("excludes set-aside chapters from the full markdown export", async () => {
@@ -276,7 +412,12 @@ describe("TextWorkspace chapter binder", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Kapitel löschen" }));
     expect(await screen.findByText(/Kapitel wurde in den Papierkorb verschoben/)).toBeVisible();
     // The undo button sits in the toast's action slot (right edge), not inline after the text.
-    expect(screen.getByRole("button", { name: "Rückgängig" }).parentElement).toHaveClass(
+    const notice = within(
+      screen
+        .getByText(/Kapitel wurde in den Papierkorb verschoben/)
+        .closest(".design-toast") as HTMLElement,
+    );
+    expect(notice.getByRole("button", { name: "Rückgängig" }).parentElement).toHaveClass(
       "design-toast__action",
     );
 
@@ -347,5 +488,44 @@ describe("TextWorkspace chapter binder", () => {
         ],
       }),
     );
+  });
+
+  it.each([
+    { name: "a second chapter", chapters: manuscript.chapters, button: "Neues Kapitel" },
+    { name: "the first chapter", chapters: [], button: "Erstes Kapitel anlegen" },
+  ])("gives $name an empty title and puts the focus in the title field", ({ chapters, button }) => {
+    let latest: Manuscript = { chapters };
+    function Stateful() {
+      const [value, setValue] = useState<Manuscript>(latest);
+      latest = value;
+      return (
+        <TextWorkspace
+          manuscript={value}
+          figures={figures}
+          onChange={setValue}
+          focus={false}
+          onFocus={vi.fn()}
+          viewportMode="wide"
+          binderOpen
+          inspectorOpen
+        />
+      );
+    }
+    const view = render(
+      <TestProviders>
+        <Stateful />
+      </TestProviders>,
+    );
+    const rendered = within(view.container);
+    fireEvent.click(rendered.getByRole("button", { name: button }));
+
+    expect(latest.chapters).toHaveLength(chapters.length + 1);
+    expect(latest.chapters.at(-1)?.title).toBe("");
+    const title = rendered.getByLabelText("Kapiteltitel");
+    expect(title).toHaveValue("");
+    expect(title).toHaveFocus();
+    const binder = within(rendered.getByRole("complementary", { name: "Kapitel" }));
+    expect(binder.getByText("Ohne Titel")).toBeInTheDocument();
+    expect(view.container).not.toHaveTextContent(/Kapitel \d/);
   });
 });

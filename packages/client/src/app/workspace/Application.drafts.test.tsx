@@ -1,8 +1,11 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Manuscript } from "../../modules/manuscript";
+import { DEFAULT_BOOK_LAYOUT, type Manuscript } from "../../modules/manuscript";
 import type { FigureState } from "../../modules/story-world";
 import { ApplicationGatewayError, NetworkFailure, quiltorClient } from "../../platform";
+import { SAVE_INVALID_CODE } from "../../platform/application/errors";
+import { encodeManuscriptV1 } from "../../platform/contracts/v1/manuscript";
+import { WireContractError } from "../../platform/contracts/v1/validation";
 import type { LoadedWorldDocuments, WorldBinding } from "../world/useWorldSession";
 import {
   capabilitiesStub,
@@ -160,6 +163,109 @@ afterEach(() => {
   localStorage.clear();
 });
 
+/**
+ * Saves of the manuscript that write the document down with the real contract, as the HTTP gateway
+ * does before it sends anything; that the gateway refuses in these words is held by
+ * documents.test.ts. Returns the documents that would have gone out.
+ */
+function checkedSaves() {
+  const sent: ReturnType<typeof encodeManuscriptV1>[] = [];
+  const save = async (data: Manuscript, revision?: number) => {
+    try {
+      sent.push(encodeManuscriptV1(data, revision));
+    } catch (reason) {
+      if (!(reason instanceof WireContractError)) throw reason;
+      throw new ApplicationGatewayError("refused", SAVE_INVALID_CODE, {
+        category: "invalid_request",
+        params: { path: reason.path },
+      });
+    }
+    return saved;
+  };
+  const { manuscript } = quiltorClient.application;
+  vi.spyOn(manuscript, "save").mockImplementation((data) => save(data));
+  vi.spyOn(manuscript, "saveExpected").mockImplementation(save);
+  return sent;
+}
+
+const textOf = (blob: Blob) =>
+  new Promise<string>((resolve) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.readAsText(blob);
+  });
+
+// T-700: the client's own check refuses the document, so no request goes out.
+describe("a text this version cannot send", () => {
+  const open = async () => {
+    const loaded = documents("Beginn");
+    const bookLayout = { ...DEFAULT_BOOK_LAYOUT, widows: "6" as never };
+    await act(async () =>
+      session.load?.(
+        { ...loaded, manuscript: { ...loaded.manuscript, bookLayout } },
+        { worldId: "world-a", generation: 2, source: "open" },
+      ),
+    );
+    return bookLayout;
+  };
+
+  it("is kept as a draft right after the failed save, and offered at the next visit", async () => {
+    const sent = checkedSaves();
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    const bookLayout = await open();
+    await type("Beginn");
+    await waitFor(() => expect(drafts()).toHaveLength(1), { timeout: 3000 });
+    expect(sent).toEqual([]);
+    expect(drafts()[0].value).toMatchObject({ chapters: [{ body: "Beginn+" }], bookLayout });
+
+    const status = document.querySelector(".app-save-status");
+    expect(status).toHaveTextContent(
+      "Quiltor kann diesen Stand nicht speichern, weil er einen ungültigen Wert enthält. Deine letzten Änderungen liegen als Entwurf in diesem Browser. Mach die Änderung rückgängig, seit der das Speichern nicht mehr klappt, oder sichere deinen Text mit „Entwurf retten“.",
+    );
+    // The path of the refused value is for the console alone.
+    expect(console.warn).toHaveBeenCalledWith(
+      "save failed",
+      expect.objectContaining({
+        code: "save.client_invalid",
+        path: expect.stringContaining("bookLayout.widows"),
+      }),
+    );
+    expect(document.body).not.toHaveTextContent(/wire value|bookLayout/);
+
+    cleanup();
+    renderApp();
+    await offer();
+    const file = vi
+      .spyOn(quiltorClient.platform.files, "save")
+      .mockResolvedValue({ status: "saved" });
+    fireEvent.click(screen.getByRole("button", { name: "Entwurf herunterladen" }));
+    await waitFor(() => expect(file).toHaveBeenCalledOnce());
+    const [name, content] = file.mock.calls[0];
+    expect(name).toBe("Quiltor-Entwurf.txt");
+    expect(await textOf(content as Blob)).toContain("Beginn+");
+    expect(drafts()[0].value).toMatchObject({ chapters: [{ body: "Beginn+" }], bookLayout });
+  });
+
+  it("asks for the window to stay open where no draft can be kept", async () => {
+    checkedSaves();
+    vi.spyOn(localStorage, "setItem").mockImplementation(() => {
+      throw new DOMException("", "SecurityError");
+    });
+    renderApp();
+    await screen.findByRole("button", { name: "Anfang" });
+    await open();
+    await type("Beginn");
+    await waitFor(
+      () =>
+        expect(document.querySelector(".app-save-status")).toHaveTextContent(
+          "Lass dieses Fenster offen. Mach die Änderung rückgängig, seit der das Speichern nicht mehr klappt, oder sichere deinen Text mit „Entwurf retten“.",
+        ),
+      { timeout: 3000 },
+    );
+  });
+});
+
 describe("a save the server did not confirm", () => {
   it.each([
     ["a lost connection", () => lost()],
@@ -291,6 +397,25 @@ describe("taking a draft over", () => {
     expect(drafts()).toEqual([{ ...before, saves: [MARK, { writer: "writer-2", seq: 1 }] }]);
     await act(async () => answer(saved));
     await waitFor(() => expect(draftKeys()).toEqual([]));
+  });
+
+  it("takes one over whose book layout is outside the contract, with its text (T-697)", async () => {
+    const value = { ...DRAFT, bookLayout: { ...DEFAULT_BOOK_LAYOUT, widows: 6 } };
+    keepPageDraft(
+      { holder: ADA, worldId: "world-a", family: "manuscript", page: "alt" },
+      { value, baseRevision: 3 },
+      { isAlive: () => false },
+    );
+    // It is the encoding that refused the layout.
+    const sent = checkedSaves();
+    renderApp();
+    await adopt();
+    await screen.findByRole("button", { name: "Entwurf" });
+    await waitFor(() => expect(draftKeys()).toEqual([]));
+    expect(sent).toHaveLength(1);
+    const [request] = sent;
+    expect(request.payload.chapters).toEqual([expect.objectContaining(DRAFT.chapters[0])]);
+    expect(request.payload.bookLayout).toEqual({ ...value.bookLayout, widows: 5 });
   });
 
   it("writes nothing down when nothing was sent", async () => {
@@ -463,12 +588,14 @@ describe("taking a draft over", () => {
     await offer();
     expect(
       screen.getByText(
-        "Dieser Entwurf stammt aus einer anderen Version von Quiltor und lässt sich nicht übernehmen. Du kannst den Text herunterladen.",
+        "Dieser Entwurf lässt sich nicht übernehmen, weil er etwas enthält, das diese Version von Quiltor nicht speichern kann. Du kannst ihn herunterladen.",
       ),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Entwurf übernehmen" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Entwurf herunterladen" }));
     await waitFor(() => expect(file).toHaveBeenCalledOnce());
+    // No chapters to read a text from: the data as it is.
+    expect(file.mock.calls[0][0]).toBe("Quiltor-Entwurf.json");
     fireEvent.click(screen.getByRole("button", { name: "Entwurf verwerfen" }));
     await waitFor(() => expect(draftKeys()).toEqual([]));
   });
@@ -762,7 +889,7 @@ describe("an expired draft (T-528)", () => {
     earlier({ savedAt: old() });
     renderApp();
     await offer();
-    expect(listDrafts(ADA)[0].key in readSeen(ADA)).toBe(true);
+    await waitFor(() => expect(listDrafts(ADA)[0].key in readSeen(ADA)).toBe(true));
     expect(
       screen.getByText("Dieser Entwurf ist abgelaufen. Wenn du ihn schließt, wird er gelöscht."),
     ).toBeVisible();

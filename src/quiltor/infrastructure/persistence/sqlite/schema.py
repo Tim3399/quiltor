@@ -13,7 +13,7 @@ from quiltor.infrastructure.persistence.sqlite import config
 from quiltor.infrastructure.persistence.sqlite.connection import connection, reading_uri
 from quiltor.infrastructure.persistence.start_retry import retry_colliding_start
 
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 SCHEMA = """
 PRAGMA foreign_keys = ON;
@@ -270,7 +270,8 @@ CREATE TABLE IF NOT EXISTS assistant_interactions (
   response_json TEXT,
   status TEXT NOT NULL CHECK (status IN ('completed','failed')),
   error TEXT NOT NULL DEFAULT '',
-  engine TEXT NOT NULL DEFAULT 'server'
+  engine TEXT NOT NULL DEFAULT 'server',
+  provider TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS assistant_interactions_created
   ON assistant_interactions(created_at DESC);
@@ -339,6 +340,17 @@ def _execute_schema(database: sqlite3.Connection) -> None:
             statement = ""
     if statement.strip():
         raise ValueError("Schema contains an incomplete SQL statement.")
+
+
+def holds_world(database: sqlite3.Connection) -> bool:
+    """Whether a database has a world document table. A legacy one may have only one family."""
+
+    return (
+        database.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('chapters','figures')"
+        ).fetchone()
+        is not None
+    )
 
 
 def _validate_migrated_database(database: sqlite3.Connection) -> None:
@@ -422,4 +434,4 @@ def _initialize_once(database_path: Path) -> bool:
         safety_temp.unlink(missing_ok=True)
 
 
-__all__ = ["SCHEMA", "SCHEMA_VERSION", "initialize"]
+__all__ = ["SCHEMA", "SCHEMA_VERSION", "holds_world", "initialize"]

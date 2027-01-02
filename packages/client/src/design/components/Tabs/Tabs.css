@@ -72,7 +72,30 @@
 }
 
 @media (max-width: 719px), (pointer: coarse) {
+  /* Three tabs on a phone leave each a third of the width: a label wraps rather than ending
+     in "...", so "Mit anderen Geräten abgleichen" stays readable (T-373). No tab gets narrower
+     than its longest word; where they do not fit side by side, the list takes a second row. */
+  .design-tabs__list {
+    flex-wrap: wrap;
+  }
+
+  .design-tabs--vertical .design-tabs__list {
+    flex-wrap: nowrap;
+  }
+
+  .design-tabs__list > .design-tabs__tab,
+  .design-tabs__list[data-distribution="content"] > .design-tabs__tab {
+    min-width: min-content;
+    flex-basis: 0;
+  }
+
   .design-tabs__tab {
     min-height: var(--control-touch);
+    padding-block: var(--spacing-optical-wide);
+    overflow: visible;
+    line-height: 1.2;
+    text-overflow: clip;
+    text-wrap: balance;
+    white-space: normal;
   }
 }

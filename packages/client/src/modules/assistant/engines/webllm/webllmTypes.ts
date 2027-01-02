@@ -8,6 +8,7 @@ export type WebllmCompletionRequest = {
   messages: unknown[];
   temperature?: number;
   max_tokens?: number;
+  seed?: number;
   stream: false;
   response_format?: { type: "json_object"; schema: string };
   extra_body?: { enable_thinking: boolean };
@@ -21,19 +22,22 @@ export type WebllmCompletion = {
 /** A loaded engine: an MLCEngine, or its web worker proxy. */
 export interface WebllmEngine {
   chat: { completions: { create(request: WebllmCompletionRequest): Promise<WebllmCompletion> } };
+  /** What the current generation has written so far, or the last one until the next begins. */
+  getMessage(): Promise<string>;
   interruptGenerate(): void;
+  /** Ends within a limit, whatever the GPU does: the next load waits for it. */
   unload(): Promise<void>;
 }
 
 /** What the model store needs from the package for one model. */
 export interface WebllmRuntime {
-  /** Loads the model, downloading what the browser cache lacks. */
-  load(onProgress: (progress: WebllmProgress) => void): Promise<WebllmEngine>;
+  /** Loads the model, downloading what the browser cache lacks. An abort gives the load up. */
+  load(onProgress: (progress: WebllmProgress) => void, signal?: AbortSignal): Promise<WebllmEngine>;
   isCached(): Promise<boolean>;
   remove(): Promise<void>;
 }
 
-type WebllmAppConfig = {
+export type WebllmAppConfig = {
   model_list: Array<{ model_id: string; model: string; model_lib: string }>;
 };
 

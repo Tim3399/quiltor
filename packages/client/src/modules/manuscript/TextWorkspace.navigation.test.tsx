@@ -86,23 +86,49 @@ afterEach(() => {
 });
 
 describe("continuous chapter navigation", () => {
+  it("names the neighbouring chapter by its title alone, never by a counted number", () => {
+    const view = renderWorkspace({
+      manuscript: {
+        chapters: [
+          { id: "c1", title: "Prolog", body: "Eins", note: "" },
+          { id: "c2", title: "Kapitel 1 Achtsamkeit", body: "Zwei", note: "" },
+          { id: "c3", title: "", body: "Drei", note: "" },
+        ],
+      },
+      figures,
+      onChange: vi.fn(),
+      focus: false,
+      onFocus: vi.fn(),
+    });
+    immediateAnimationFrames();
+    const rendered = within(view.container);
+
+    const next = rendered.getByRole("button", {
+      name: "Nächstes Kapitel: Kapitel 1 Achtsamkeit",
+    });
+    expect(next.querySelector("strong")?.textContent).toBe("Kapitel 1 Achtsamkeit");
+    fireEvent.click(next);
+    expect(
+      rendered.getByRole("button", { name: "Vorheriges Kapitel: Prolog" }),
+    ).toBeInTheDocument();
+    const untitled = rendered.getByRole("button", { name: "Nächstes Kapitel: Ohne Titel" });
+    expect(untitled.querySelector("strong")?.textContent).toBe("Ohne Titel");
+    expect(view.container).not.toHaveTextContent("Kapitel 2");
+  });
+
   it("follows the flattened binder order across folder boundaries", () => {
     const view = renderNavigation();
     immediateAnimationFrames();
     const rendered = within(view.container);
 
     expect(rendered.queryByRole("button", { name: /Vorheriges Kapitel/ })).toBeNull();
-    fireEvent.click(
-      rendered.getByRole("button", { name: "Nächstes Kapitel: Kapitel 2 · Im Wald" }),
-    );
+    fireEvent.click(rendered.getByRole("button", { name: "Nächstes Kapitel: Im Wald" }));
     expect(rendered.getByLabelText("Kapiteltitel")).toHaveValue("Im Wald");
     expect(
-      rendered.getByRole("button", { name: "Vorheriges Kapitel: Kapitel 1 · Prolog" }),
+      rendered.getByRole("button", { name: "Vorheriges Kapitel: Prolog" }),
     ).toBeInTheDocument();
 
-    fireEvent.click(
-      rendered.getByRole("button", { name: "Nächstes Kapitel: Kapitel 3 · Rückkehr" }),
-    );
+    fireEvent.click(rendered.getByRole("button", { name: "Nächstes Kapitel: Rückkehr" }));
     expect(rendered.getByLabelText("Kapiteltitel")).toHaveValue("Rückkehr");
     expect(rendered.queryByRole("button", { name: /Nächstes Kapitel/ })).toBeNull();
   });
@@ -113,15 +139,11 @@ describe("continuous chapter navigation", () => {
     const scroller = editorScroller(view.container);
     const rendered = within(view.container);
 
-    fireEvent.click(
-      rendered.getByRole("button", { name: "Nächstes Kapitel: Kapitel 2 · Im Wald" }),
-    );
+    fireEvent.click(rendered.getByRole("button", { name: "Nächstes Kapitel: Im Wald" }));
     expect(scroller.scrollTop).toBe(0);
 
     scroller.scrollTop = 120;
-    fireEvent.click(
-      rendered.getByRole("button", { name: "Vorheriges Kapitel: Kapitel 1 · Prolog" }),
-    );
+    fireEvent.click(rendered.getByRole("button", { name: "Vorheriges Kapitel: Prolog" }));
     expect(scroller.scrollTop).toBe(800);
   });
 
@@ -261,7 +283,7 @@ describe("continuous chapter navigation", () => {
 
     fireEvent.wheel(scroller, { deltaY: 24 });
     const action = rendered.getByRole("button", {
-      name: "Nächstes Kapitel: Kapitel 2 · Im Wald",
+      name: "Nächstes Kapitel: Im Wald",
     });
     action.focus();
     expect(action).toHaveFocus();
@@ -400,12 +422,8 @@ describe("continuous chapter navigation", () => {
     fireEvent.wheel(scroller, { deltaY: -24 });
     expect(scroller).toHaveAttribute("data-chapter-turn", "idle");
 
-    fireEvent.click(
-      rendered.getByRole("button", { name: "Nächstes Kapitel: Kapitel 2 · Im Wald" }),
-    );
-    fireEvent.click(
-      rendered.getByRole("button", { name: "Nächstes Kapitel: Kapitel 3 · Rückkehr" }),
-    );
+    fireEvent.click(rendered.getByRole("button", { name: "Nächstes Kapitel: Im Wald" }));
+    fireEvent.click(rendered.getByRole("button", { name: "Nächstes Kapitel: Rückkehr" }));
     scroller.scrollTop = 800;
     fireEvent.wheel(scroller, { deltaY: 24 });
     expect(scroller).toHaveAttribute("data-chapter-turn", "idle");

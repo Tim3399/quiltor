@@ -5,7 +5,6 @@ import http.client
 import json
 import os
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -17,6 +16,7 @@ from quiltor.bootstrap.application import AssistantServices
 from quiltor.hosts.web import server
 from quiltor.infrastructure.persistence.sqlite import place_map_images
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.web_support import make_directories
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -64,8 +64,7 @@ class PlaceMapHttpTests(unittest.TestCase):
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
         status, payload, _ = self._json_request(
             "POST", "/api/worlds/create", {"title": "Kartenprüfung", "backupUrl": ""}
@@ -78,9 +77,7 @@ class PlaceMapHttpTests(unittest.TestCase):
         ).documents.database
 
     def tearDown(self):
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
         self.application.close()
         self.environment_patch.stop()
         self.temp.cleanup()

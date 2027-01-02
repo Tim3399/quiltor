@@ -6,6 +6,7 @@ import type { FigureEdge, FigureNode, FigureState } from "../model";
 import {
   patchRelationship,
   relationshipConflicts,
+  relationshipInspectorLabels,
   relationshipLabelEditor,
   resolveRelationship,
 } from "./relationships";
@@ -16,12 +17,14 @@ export function FigureRelationshipsPanel({
   activeMomentId,
   onState,
   onRequestDelete,
+  onOpenEdge,
 }: {
   figure: FigureNode;
   state: FigureState;
   activeMomentId: string | null;
   onState: (state: FigureState) => void;
   onRequestDelete: (edge: FigureEdge, name: string) => void;
+  onOpenEdge: (id: string, entry: HTMLElement) => void;
 }) {
   const { t } = useI18n();
   const linked = state.edges.filter((edge) => edge.from === figure.id || edge.to === figure.id);
@@ -65,9 +68,7 @@ export function FigureRelationshipsPanel({
                 directed: true,
               })
             : false;
-          const directionLabel = t("reverseDirectionTo")
-            .replace("{from}", sourceName)
-            .replace("{to}", targetName);
+          const directionLabel = t("reverseDirectionTo", { from: sourceName, to: targetName });
           return (
             <div key={edge.id} className={!resolved.active ? "outside-moment" : ""}>
               <GraphEdgeInspector
@@ -78,27 +79,10 @@ export function FigureRelationshipsPanel({
                 lineStyle={graphEdgeLineStyle(resolved)}
                 color={resolved.color ?? (resolved.style === "gold" ? "gold" : "auto")}
                 labels={{
-                  title: t("relationship"),
-                  label: t("relationToName").replace("{name}", other?.name || ""),
+                  ...relationshipInspectorLabels(t),
+                  label: t("relationToName", { name: other?.name || "" }),
                   labelPlaceholder: t("nameRelationship"),
-                  directed: t("directed"),
                   reverse: directionLabel,
-                  conflict: t("relationConflict"),
-                  lineStyle: t("edgeLineStyle"),
-                  lineStyleOptions: {
-                    solid: t("edgeLineSolid"),
-                    dashed: t("edgeLineDashed"),
-                    dotted: t("edgeLineDotted"),
-                  },
-                  color: t("edgeColor"),
-                  colorOptions: {
-                    auto: t("edgeColorAuto"),
-                    ink: t("edgeColorInk"),
-                    gold: t("edgeColorGold"),
-                    rose: t("edgeColorRose"),
-                    moss: t("edgeColorMoss"),
-                    blue: t("edgeColorBlue"),
-                  },
                 }}
                 labelPlaceholder={labelEditor.inherited || t("nameRelationship")}
                 disabled={!resolved.active}
@@ -109,6 +93,8 @@ export function FigureRelationshipsPanel({
                 onLineStyleChange={(lineStyle) => patchEdge({ lineStyle })}
                 onColorChange={(color) => patchEdge({ color })}
                 onReverse={() => patchEdge({ from: resolved.to, to: resolved.from })}
+                openLabel={t("openRelationship")}
+                onOpen={(entry) => onOpenEdge(edge.id, entry)}
                 semanticControls={
                   <>
                     <Checkbox
@@ -136,6 +122,7 @@ export function FigureRelationshipsPanel({
                     )}
                     <IconButton
                       className="relationship-delete-action"
+                      data-delete-scope="row"
                       tone="danger"
                       label={t("deleteConnection")}
                       icon={<Trash2 />}

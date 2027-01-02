@@ -1,6 +1,10 @@
+import { randomId } from "../../shared/id";
+import { isRecord } from "../../shared/isRecord";
+
 const NATIVE_BRIDGE_VERSION = 1 as const;
 const FILE_SAVE_OPERATION = "file.save" as const;
 const SESSION_REOPEN_OPERATION = "session.reopen" as const;
+const BROWSER_OPEN_OPERATION = "browser.open" as const;
 
 interface NativeBridgeError {
   code: string;
@@ -14,7 +18,13 @@ interface FileSavePayload {
   encoding: "base64";
 }
 
-type FileSaveNativeResult = { status: "saved" } | { status: "cancelled" };
+/** What the desktop shell answers: how the operation ended, or why it did not. */
+type StatusResponse<Status extends string> =
+  | { version: typeof NATIVE_BRIDGE_VERSION; id: string; ok: true; result: { status: Status } }
+  | { version: typeof NATIVE_BRIDGE_VERSION; id: string; ok: false; error: NativeBridgeError };
+
+export type FileSaveResponse = StatusResponse<"saved" | "cancelled">;
+export type BrowserOpenResponse = StatusResponse<"opened">;
 
 export interface FileSaveRequest {
   version: typeof NATIVE_BRIDGE_VERSION;
@@ -23,20 +33,6 @@ export interface FileSaveRequest {
   payload: FileSavePayload;
 }
 
-export type FileSaveResponse =
-  | {
-      version: typeof NATIVE_BRIDGE_VERSION;
-      id: string;
-      ok: true;
-      result: FileSaveNativeResult;
-    }
-  | {
-      version: typeof NATIVE_BRIDGE_VERSION;
-      id: string;
-      ok: false;
-      error: NativeBridgeError;
-    };
-
 export interface SessionReopenRequest {
   version: typeof NATIVE_BRIDGE_VERSION;
   id: string;
@@ -44,17 +40,19 @@ export interface SessionReopenRequest {
   payload: Record<string, never>;
 }
 
-export interface NativeBridgeV1 {
-  invoke(request: FileSaveRequest | SessionReopenRequest): Promise<unknown>;
+export interface BrowserOpenRequest {
+  version: typeof NATIVE_BRIDGE_VERSION;
+  id: string;
+  operation: typeof BROWSER_OPEN_OPERATION;
+  payload: { url: string };
 }
 
-let requestSequence = 0;
+export interface NativeBridgeV1 {
+  invoke(request: FileSaveRequest | SessionReopenRequest | BrowserOpenRequest): Promise<unknown>;
+}
 
 export function nextNativeRequestId(): string {
-  const randomId = globalThis.crypto?.randomUUID?.();
-  if (randomId) return randomId;
-  requestSequence += 1;
-  return `file-save-${Date.now()}-${requestSequence}`;
+  return randomId();
 }
 
 export function fileSaveRequest(id: string, name: string, content: string): FileSaveRequest {
@@ -70,8 +68,13 @@ export function sessionReopenRequest(id: string): SessionReopenRequest {
   return { version: NATIVE_BRIDGE_VERSION, id, operation: SESSION_REOPEN_OPERATION, payload: {} };
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
+export function browserOpenRequest(id: string, url: string): BrowserOpenRequest {
+  return {
+    version: NATIVE_BRIDGE_VERSION,
+    id,
+    operation: BROWSER_OPEN_OPERATION,
+    payload: { url },
+  };
 }
 
 function hasOnlyKeys(value: Record<string, unknown>, expected: string[]): boolean {
@@ -81,14 +84,14 @@ function hasOnlyKeys(value: Record<string, unknown>, expected: string[]): boolea
 
 function isNativeBridgeError(value: unknown): value is NativeBridgeError {
   return (
-    isObject(value) &&
+    isRecord(value) &&
     Object.keys(value).every((key) => ["code", "params", "retryable"].includes(key)) &&
     typeof value.code === "string" &&
     value.code.length >= 3 &&
     value.code.length <= 128 &&
     /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/.test(value.code) &&
     (value.params === undefined ||
-      (isObject(value.params) &&
+      (isRecord(value.params) &&
         ((hasOnlyKeys(value.params, ["supported"]) && value.params.supported === 1) ||
           (hasOnlyKeys(value.params, ["operation"]) &&
             typeof value.params.operation === "string" &&
@@ -98,52 +101,47 @@ function isNativeBridgeError(value: unknown): value is NativeBridgeError {
   );
 }
 
+function parseStatusResponse<Status extends string>(
+  value: unknown,
+  requestId: string,
+  statuses: readonly Status[],
+): StatusResponse<Status> | null {
+  if (!isRecord(value) || value.version !== NATIVE_BRIDGE_VERSION || value.id !== requestId) {
+    return null;
+  }
+  const answer = { version: NATIVE_BRIDGE_VERSION, id: requestId };
+  if (value.ok === true && hasOnlyKeys(value, ["version", "id", "ok", "result"])) {
+    const { result } = value;
+    if (!isRecord(result) || !hasOnlyKeys(result, ["status"])) return null;
+    const status = statuses.find((known) => known === result.status);
+    return status === undefined ? null : { ...answer, ok: true, result: { status } };
+  }
+  if (value.ok === false && hasOnlyKeys(value, ["version", "id", "ok", "error"])) {
+    return isNativeBridgeError(value.error) ? { ...answer, ok: false, error: value.error } : null;
+  }
+  return null;
+}
+
 export function parseFileSaveResponse(value: unknown, requestId: string): FileSaveResponse | null {
-  if (
-    !isObject(value) ||
-    value.version !== NATIVE_BRIDGE_VERSION ||
-    value.id !== requestId ||
-    typeof value.ok !== "boolean"
-  ) {
-    return null;
-  }
-  if (value.ok) {
-    const result = value.result;
-    if (
-      !hasOnlyKeys(value, ["version", "id", "ok", "result"]) ||
-      !isObject(result) ||
-      !hasOnlyKeys(result, ["status"]) ||
-      (result.status !== "saved" && result.status !== "cancelled")
-    ) {
-      return null;
-    }
-    return {
-      version: NATIVE_BRIDGE_VERSION,
-      id: requestId,
-      ok: true,
-      result: { status: result.status },
-    };
-  }
-  if (!hasOnlyKeys(value, ["version", "id", "ok", "error"]) || !isNativeBridgeError(value.error)) {
-    return null;
-  }
-  return {
-    version: NATIVE_BRIDGE_VERSION,
-    id: requestId,
-    ok: false,
-    error: value.error,
-  };
+  return parseStatusResponse(value, requestId, ["saved", "cancelled"]);
+}
+
+export function parseBrowserOpenResponse(
+  value: unknown,
+  requestId: string,
+): BrowserOpenResponse | null {
+  return parseStatusResponse(value, requestId, ["opened"]);
 }
 
 /** The one-time open code of a `session.reopen` answer, or null for anything else. */
 export function parseSessionReopenResponse(value: unknown, requestId: string): string | null {
   if (
-    !isObject(value) ||
+    !isRecord(value) ||
     value.version !== NATIVE_BRIDGE_VERSION ||
     value.id !== requestId ||
     value.ok !== true ||
     !hasOnlyKeys(value, ["version", "id", "ok", "result"]) ||
-    !isObject(value.result) ||
+    !isRecord(value.result) ||
     !hasOnlyKeys(value.result, ["code"])
   ) {
     return null;

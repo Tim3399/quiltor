@@ -63,7 +63,7 @@ export function TimelineStrip({
   deleteBlockedReason,
   rootRef,
 }: TimelineStripProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [draft, setDraft] = useState("");
   const [draftDate, setDraftDate] = useState("");
   const trackRef = useRef<HTMLDivElement>(null);
@@ -192,7 +192,7 @@ export function TimelineStrip({
             >
               <span className="timeline-moment-copy">
                 <b>{moment.title}</b>
-                {moment.date && <small>{formatMomentDate(moment.date)}</small>}
+                {moment.date && <small>{formatMomentDate(moment.date, locale)}</small>}
               </span>
             </Button>
           </div>
@@ -265,6 +265,7 @@ export function TimelineStrip({
           />
           <IconButton
             className="timeline-delete-action"
+            data-delete-scope="strip"
             tone="danger"
             label={t("deleteMoment")}
             icon={<Trash2 />}

@@ -1,5 +1,6 @@
-import { useId, useRef, type HTMLAttributes, type ReactNode, type RefObject } from "react";
 import { X } from "lucide-react";
+import { type HTMLAttributes, type ReactNode, type RefObject, useId, useRef } from "react";
+import { classNames } from "../../internal/classNames";
 import { useOverlayFocus } from "../../internal/useOverlayFocus";
 import { IconButton } from "../../primitives/IconButton";
 import "./Dialog.css";
@@ -20,10 +21,6 @@ export interface DialogProps {
   describedById?: string;
   className?: string;
   returnFocusRef?: RefObject<HTMLElement | null>;
-}
-
-function classNames(...names: Array<string | false | null | undefined>) {
-  return names.filter(Boolean).join(" ");
 }
 
 export function Dialog({

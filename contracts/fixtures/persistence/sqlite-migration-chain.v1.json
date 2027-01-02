@@ -2,7 +2,7 @@
   "contract": "quiltor.sqlite-migrations",
   "version": 1,
   "baselineSchemaVersion": 1,
-  "currentSchemaVersion": 16,
+  "currentSchemaVersion": 17,
   "direction": "forward-only",
   "steps": [
     {
@@ -100,6 +100,13 @@
       "to": 16,
       "guarantees": [
         "Adds the column `engine` to `assistant_interactions`, so the audit names the kind of engine that computed an answer (`server`, `webllm` or `cloud`), never a model name or a key. Every interaction recorded before reads `server`, the column's default, because only the server engine existed. Runs when a world is opened, checks `sqlite_master` first and does nothing for a database without the table, leaves document revisions and every other table untouched, and is idempotent."
+      ]
+    },
+    {
+      "from": 16,
+      "to": 17,
+      "guarantees": [
+        "Adds the column `provider` to `assistant_interactions`, so the audit names whose API an author's own key called (`openai`, `openrouter` or `anthropic`), never the key, the model or the prompt. It is empty for every other engine and for every interaction recorded before. Runs when a world is opened, checks `sqlite_master` first and does nothing for a database without the table, leaves document revisions and every other table untouched, and is idempotent."
       ]
     }
   ]

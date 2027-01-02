@@ -9,6 +9,7 @@ import { usePlaceCanvas } from "./usePlaceCanvas";
 vi.mock("@xyflow/react", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@xyflow/react")>()),
   useUpdateNodeInternals: () => () => undefined,
+  useStoreApi: () => ({ getState: () => ({ nodeLookup: new Map() }) }),
 }));
 
 afterEach(() => {
@@ -91,7 +92,11 @@ describe("the map edge hint", () => {
   it("keeps the minimap's strip free in a fit only once the view is released from the map (T-572)", () => {
     const matchMedia = window.matchMedia;
     // A desktop-wide canvas with a pointer: the minimap is shown.
-    window.matchMedia = (() => ({ matches: false })) as never;
+    window.matchMedia = (() => ({
+      matches: false,
+      addEventListener: noop,
+      removeEventListener: noop,
+    })) as never;
     try {
       const view = mount();
       expect(view.result.current.fitViewOptions.padding).toBe(0.12);
@@ -104,6 +109,58 @@ describe("the map edge hint", () => {
     } finally {
       window.matchMedia = matchMedia;
     }
+  });
+
+  it("reserves the strip of the minimap as it stands after the window changed its width (T-407)", () => {
+    const matchMedia = window.matchMedia;
+    let width = 1440;
+    const matches = (query: string) => width <= Number(query.match(/max-width: (\d+)px/)?.[1]);
+    // Per query, as in a browser: a query calls its own listeners, and only when it flips.
+    const listeners = new Map<string, Set<() => void>>();
+    const listenersOf = (query: string) => {
+      const known = listeners.get(query) ?? new Set();
+      listeners.set(query, known);
+      return known;
+    };
+    window.matchMedia = ((query: string) => ({
+      get matches() {
+        return matches(query);
+      },
+      addEventListener: (_: string, listener: () => void) => listenersOf(query).add(listener),
+      removeEventListener: (_: string, listener: () => void) => listenersOf(query).delete(listener),
+    })) as never;
+    const resize = (next: number) =>
+      act(() => {
+        const before = [...listeners.keys()].filter(matches);
+        width = next;
+        for (const [query, own] of listeners) {
+          if (before.includes(query) !== matches(query)) for (const listener of own) listener();
+        }
+      });
+    try {
+      const view = mount();
+      act(() => view.result.current.setBoundToGround(false));
+      const wide = { x: 0.12, top: 0.12, bottom: "174px" };
+      expect(view.result.current.fitViewOptions.padding).toEqual(wide);
+      resize(800);
+      expect(view.result.current.fitViewOptions.padding).toEqual({ ...wide, bottom: "129px" });
+      resize(700);
+      expect(view.result.current.fitViewOptions.padding).toBe(0.12);
+      resize(1440);
+      expect(view.result.current.fitViewOptions.padding).toEqual(wide);
+      view.unmount();
+      expect([...listeners.values()].map((own) => own.size)).toEqual([0, 0]);
+    } finally {
+      window.matchMedia = matchMedia;
+    }
+  });
+
+  it("keeps the tier of the zoom just under a boundary, on a move as on init (T-398)", () => {
+    const view = mount();
+    act(() => view.result.current.onInit({ getZoom: () => 0.67996 } as never));
+    expect(view.result.current.zoomTier).toBe("compact");
+    moveTo(view, 0.67996);
+    expect(view.result.current.zoomTier).toBe("compact");
   });
 
   it("appears when a zoom-out arrives at the edge, and not before", () => {

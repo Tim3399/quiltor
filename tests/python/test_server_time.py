@@ -12,11 +12,13 @@ import tempfile
 import unittest
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from typing import cast
 from unittest.mock import Mock, patch
 
 import _isolation  # noqa: F401
 
 from quiltor.application import server_time
+from quiltor.application.backup_manifest import SnapshotManifest
 from quiltor.application.backups.damaged import DamagedWorldRecovery
 from quiltor.application.backups.repeats import restore_answer
 from quiltor.application.server_time import wire_time, wire_timestamp
@@ -150,6 +152,7 @@ class RecoveryAnswersInUtcTest(unittest.TestCase):
         local.list_local.return_value = []
         history = Mock()
         history.entries.return_value = entries
+        history.kinds.return_value = ["manual"] * len(entries)
         remote = Mock()
         remote.snapshots.return_value = snapshots
         return DamagedWorldRecovery(worlds, Mock(), Mock(), local, history, remote, Mock())
@@ -161,12 +164,13 @@ class RecoveryAnswersInUtcTest(unittest.TestCase):
             result, _context, _error = recovery.local_sources("w", "owner", "")
             remote = recovery.remote_section(Mock(), "http://server", lambda: Mock())
         self.assertEqual(result["versions"][0]["created"], UTC_ANSWER)
+        self.assertEqual(result["versions"][0]["kind"], "manual")
         self.assertEqual(remote["snapshots"][0]["created"], UTC_ANSWER)
 
     def test_the_dated_restore_answer_carries_the_offset(self):
-        entry = {"id": "v", "created": "2026-11-10T11:04:00", "files": {}}
+        entry = cast(SnapshotManifest, {"id": "v", "created": "2026-11-10T11:04:00", "files": {}})
         with _server_in_utc():
-            self.assertEqual(restore_answer(entry, dated=True)["created"], UTC_ANSWER)
+            self.assertEqual(restore_answer(entry, dated=True).get("created"), UTC_ANSWER)
         self.assertNotIn("created", restore_answer(entry))
 
 

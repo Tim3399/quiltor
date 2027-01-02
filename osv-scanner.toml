@@ -13,3 +13,8 @@
 id = "GHSA-rr9w-vmjp-9cg9"
 ignoreUntil = 2027-01-15
 reason = "No released fix: Pillow 13.0.0 is the latest, the fix comes with 13.1.0. The flaw needs ImageMath divide or modulo on an untrusted image; Quiltor uses no ImageMath and opens only its own icons."
+
+[[IgnoredVulns]]
+id = "GHSA-7rgv-gqhr-fxg3"
+ignoreUntil = 2027-03-31
+reason = "xgrammar 0.1.27 in the browser measurement only. It must equal the version @mlc-ai/web-llm bundles, or the measurement says nothing about it. The flaw is a crash on a grammar with thousands of nested levels; the script compiles only the project's own schemas."

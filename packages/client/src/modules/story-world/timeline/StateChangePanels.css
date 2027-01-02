@@ -3,14 +3,16 @@
    the same name -- two files, the same base rule, different additions, and the one loaded
    later won. This view has nothing to do with a storyboard. */
 .state-change-layout {
+  /* The drawer of the detail panel lies over this box. */
+  position: relative;
   min-width: 0;
   min-height: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   overflow: hidden;
 }
-.state-change-layout.has-inspector {
-  grid-template-columns: minmax(0, 1fr) 340px;
+.state-change-layout.has-panel {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 .state-change-main {
   min-width: 0;
@@ -59,8 +61,11 @@
   text-align: left;
   cursor: pointer;
 }
+/* A button keeps its label on one line; this one holds a heading and a sentence, and on a phone
+   the sentence needs two (T-258-F3). */
 .timeline-section-toggle > span:first-child {
   flex: 1;
+  white-space: normal;
 }
 .timeline-section-content {
   min-width: 0;
@@ -172,21 +177,12 @@
   text-transform: uppercase;
   letter-spacing: 0.08em;
 }
-.state-change-inspector {
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  border-left: 1px solid var(--line);
-  background: var(--panel);
-}
 .state-change-inspector > header {
-  min-height: 64px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-10);
-  padding: var(--space-10) var(--space-14);
-  border-bottom: 1px solid var(--line);
+  margin-bottom: var(--space-14);
 }
 .state-change-inspector > header > div {
   min-width: 0;
@@ -201,16 +197,8 @@
   letter-spacing: 0.1em;
 }
 .state-change-inspector > header strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   font: 600 var(--font-size-body-emphasis) var(--prose);
-}
-.state-change-inspector-body {
-  min-height: 0;
-  flex: 1;
-  overflow-y: auto;
-  padding: var(--space-16);
 }
 .timeline-manager-section.open > header {
   border-bottom: 1px solid var(--line);
@@ -363,21 +351,6 @@
   color: var(--muted);
   text-align: center;
 }
-@media (max-width: 900px) {
-  .state-change-layout.has-inspector {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .state-change-inspector {
-    position: fixed;
-    z-index: var(--z-drawer-panel);
-    right: 0;
-    top: var(--bar);
-    bottom: 0;
-    width: min(360px, 92vw);
-    border-left: 1px solid var(--line);
-    box-shadow: var(--shadow);
-  }
-}
 
 @media (max-width: 640px) {
   .state-change-main {
@@ -402,19 +375,5 @@
   }
   .timeline-manager-section header p {
     overflow-wrap: break-word;
-  }
-}
-
-@media (max-width: 640px) {
-  .state-change-inspector {
-    top: var(--bar);
-    width: 100%;
-  }
-  .state-change-inspector-sheet .state-change-inspector {
-    position: static;
-    width: 100%;
-    height: 100%;
-    border-left: 0;
-    box-shadow: none;
   }
 }

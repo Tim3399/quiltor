@@ -129,6 +129,9 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+const NOT_OPENED =
+  "Die Anmeldeseite konnte nicht im Browser geöffnet werden. Versuche es noch einmal.";
+
 beforeEach(() => {
   vi.spyOn(quiltorClient.application.backup, "loginStatus").mockResolvedValue({
     ok: true,
@@ -150,7 +153,7 @@ beforeEach(() => {
     status: cloudStatus({ state: "synced", baseGeneration: 2 }),
     reloadRequired: false,
   });
-  vi.spyOn(quiltorClient.platform.externalNavigation, "open").mockImplementation(() => undefined);
+  vi.spyOn(quiltorClient.platform.externalNavigation, "open").mockResolvedValue(true);
 });
 
 afterEach(() => {
@@ -160,23 +163,23 @@ afterEach(() => {
 
 function renderDialog({
   flush = vi.fn().mockResolvedValue(undefined),
-  onClose = vi.fn(),
+  onBusyChange = vi.fn(),
   manuscript = localManuscript,
 }: {
   flush?: () => Promise<void>;
-  onClose?: () => void;
+  onBusyChange?: (busy: boolean) => void;
   manuscript?: Manuscript;
 } = {}) {
   return {
     flush,
-    onClose,
+    onBusyChange,
     ...render(
       <I18nProvider>
         <CloudDialog
           onDocumentsReplaced={vi.fn()}
           flush={flush}
           manuscript={manuscript}
-          onClose={onClose}
+          onBusyChange={onBusyChange}
         />
       </I18nProvider>,
     ),
@@ -208,7 +211,6 @@ describe("a sync without a confirmation (T-447)", () => {
         onDocumentsReplaced={vi.fn()}
         flush={flush}
         manuscript={localManuscript}
-        onClose={vi.fn()}
         outcome={outcome}
       />
     </I18nProvider>
@@ -399,6 +401,26 @@ describe("CloudDialog", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("removes the project's own target in place, as part of the form, without a confirmation", async () => {
+    renderDialog();
+    fireEvent.click(await screen.findByText("Ziel ändern"));
+    const remove = screen.getByRole("button", { name: "Ziel entfernen" });
+
+    // A target is a setting, not an element: no red delete button, no element delete scope.
+    expect(remove).not.toHaveAttribute("data-delete-scope");
+    expect(remove).not.toHaveAttribute("data-tone", "danger");
+    expect(remove.closest("form")).toHaveClass("cloud-sync__target");
+
+    // Re-entering the address undoes it, so it applies at once instead of asking first.
+    vi.mocked(quiltorClient.application.synchronization.target).mockResolvedValue(NO_TARGET);
+    fireEvent.click(remove);
+    expect(screen.queryByRole("dialog", { name: /entfernen/ })).not.toBeInTheDocument();
+    await waitFor(() =>
+      expect(quiltorClient.application.synchronization.setTarget).toHaveBeenCalledWith(""),
+    );
+    expect(await screen.findByText(/Ziel entfernt/)).toBeVisible();
+  });
+
   it("returns a project that overrides the operator to the operator default", async () => {
     vi.mocked(quiltorClient.application.synchronization.target).mockResolvedValue(
       syncTarget({ operatorUrl: "https://operator.example" }),
@@ -427,6 +449,71 @@ describe("CloudDialog", () => {
     );
     expect(quiltorClient.application.synchronization.status).not.toHaveBeenCalled();
     expect(quiltorClient.application.synchronization.synchronize).not.toHaveBeenCalled();
+    expect(screen.queryByText(NOT_OPENED)).toBeNull();
+  });
+
+  it("says that the sign-in page could not be opened, until a click opens it", async () => {
+    vi.mocked(quiltorClient.application.backup.loginStatus).mockResolvedValue({
+      ok: true,
+      configured: true,
+      endpoint: "https://cloud.example.test",
+      signedIn: false,
+    });
+    vi.mocked(quiltorClient.platform.externalNavigation.open).mockResolvedValueOnce(false);
+    renderDialog();
+    const signIn = await screen.findByRole("button", { name: "Bei der Sicherung anmelden" });
+
+    fireEvent.click(signIn);
+    // One alert of its own, in the tone of a failure, and not inside the hint's box.
+    const failure = (await screen.findByText(NOT_OPENED)).closest('[role="alert"]');
+    expect(failure?.getAttribute("data-tone")).toBe("danger");
+    const alerts = screen.getAllByRole("alert");
+    expect(alerts.filter((alert) => alert.textContent?.includes(NOT_OPENED))).toEqual([failure]);
+    expect(failure?.querySelector('[role="alert"]')).toBeNull();
+
+    await waitFor(() => expect((signIn as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(signIn);
+    await waitFor(() => expect(screen.queryByText(NOT_OPENED)).toBeNull());
+    expect(quiltorClient.platform.externalNavigation.open).toHaveBeenCalledTimes(2);
+  });
+
+  it("presents the standing sign-in hint as a note, not as an alert", async () => {
+    vi.mocked(quiltorClient.application.backup.loginStatus).mockResolvedValue({
+      ok: true,
+      configured: true,
+      endpoint: "https://cloud.example.test",
+      signedIn: false,
+    });
+    renderDialog();
+
+    const note = await screen.findByRole("note");
+
+    expect(note.textContent).toContain("noch nicht angemeldet");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("takes the sentence away at the next click, also when that one fails earlier", async () => {
+    vi.mocked(quiltorClient.application.backup.loginStatus).mockResolvedValue({
+      ok: true,
+      configured: true,
+      endpoint: "https://cloud.example.test",
+      signedIn: false,
+    });
+    vi.mocked(quiltorClient.platform.externalNavigation.open).mockResolvedValueOnce(false);
+    renderDialog();
+    const signIn = await screen.findByRole("button", { name: "Bei der Sicherung anmelden" });
+    fireEvent.click(signIn);
+    await screen.findByText(NOT_OPENED);
+    await waitFor(() => expect((signIn as HTMLButtonElement).disabled).toBe(false));
+
+    vi.mocked(quiltorClient.application.backup.beginLogin).mockRejectedValueOnce(
+      new Error("Anmeldung nicht begonnen"),
+    );
+    fireEvent.click(signIn);
+
+    await screen.findByText("Anmeldung nicht begonnen");
+    expect(screen.queryByText(NOT_OPENED)).toBeNull();
+    expect(quiltorClient.platform.externalNavigation.open).toHaveBeenCalledTimes(1);
   });
 
   describe("signing out", () => {
@@ -545,6 +632,21 @@ describe("CloudDialog", () => {
     );
   });
 
+  it("lists a chapter without a title by that name, also in the trash", async () => {
+    const [chapter] = localManuscript.chapters;
+    const [trashed] = localManuscript.trash ?? [];
+    renderDialog({
+      manuscript: {
+        chapters: [{ ...chapter, title: "" }],
+        trash: [{ ...trashed, chapter: { ...trashed.chapter, title: "" } }],
+      },
+    });
+    await inspectConflict();
+
+    expect(screen.getByText("Ohne Titel")).toBeInTheDocument();
+    expect(screen.getByText("Ohne Titel · Im Papierkorb")).toBeInTheDocument();
+  });
+
   it("invalidates a loaded preview when status is refreshed", async () => {
     renderDialog();
     await inspectConflict();
@@ -616,8 +718,7 @@ describe("CloudDialog", () => {
     vi.mocked(quiltorClient.application.synchronization.synchronize).mockReturnValue(
       pending.promise,
     );
-    const onClose = vi.fn();
-    renderDialog({ onClose });
+    const { onBusyChange } = renderDialog();
     await inspectConflict();
     fireEvent.click(screen.getByRole("button", { name: "Cloud-Fassung übernehmen" }));
     fireEvent.click(
@@ -630,9 +731,8 @@ describe("CloudDialog", () => {
       expect(quiltorClient.application.synchronization.synchronize).toHaveBeenCalledOnce(),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
     fireEvent.click(screen.getByRole("button", { name: "Cloud-Fassung übernehmen" }));
-    expect(onClose).not.toHaveBeenCalled();
     expect(quiltorClient.application.synchronization.synchronize).toHaveBeenCalledOnce();
 
     pending.resolve({
@@ -641,8 +741,7 @@ describe("CloudDialog", () => {
       reloadRequired: true,
     });
     expect(await screen.findByRole("button", { name: "Quiltor neu laden" })).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
     expect(
       screen.queryByRole("button", { name: "Cloud-Fassung übernehmen" }),
     ).not.toBeInTheDocument();
@@ -683,12 +782,11 @@ describe("CloudDialog", () => {
     vi.mocked(quiltorClient.application.synchronization.synchronize).mockRejectedValue(
       new ApplicationGatewayError("Projektstand muss geprüft werden.", "sync.recovery_required"),
     );
-    const { onClose } = renderDialog();
+    const { onBusyChange } = renderDialog();
     fireEvent.click(await screen.findByRole("button", { name: "Jetzt synchronisieren" }));
     expect(await screen.findByText("Projektstand muss geprüft werden.")).toBeVisible();
     expect(screen.getByRole("button", { name: "Quiltor neu laden" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
     expect(screen.queryByText(/Dein lokaler Stand bleibt erhalten/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Der Cloud-Stand wurde übernommen/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Status aktualisieren" })).not.toBeInTheDocument();
@@ -704,14 +802,13 @@ describe("CloudDialog", () => {
       reloadRequired: true,
       warnings: ["sync.state_not_saved"],
     });
-    const { onClose } = renderDialog();
+    const { onBusyChange } = renderDialog();
     fireEvent.click(await screen.findByRole("button", { name: "Jetzt synchronisieren" }));
     expect(
       await screen.findByText(/Status konnte lokal nicht vollständig gespeichert/),
     ).toBeVisible();
     expect(screen.getByRole("button", { name: "Quiltor neu laden" })).toBeEnabled();
-    fireEvent.click(screen.getByRole("button", { name: "Schließen" }));
-    expect(onClose).not.toHaveBeenCalled();
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
     expect(screen.queryByRole("button", { name: "Jetzt synchronisieren" })).not.toBeInTheDocument();
   });
 });

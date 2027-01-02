@@ -1,4 +1,5 @@
 import { encodeManuscriptV1 } from "../../packages/client/src/platform/contracts/v1/manuscript";
+import { overrideCapabilities } from "./support/capabilities";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 // On a hosted server the operator installs LanguageTool and the language data
@@ -8,6 +9,7 @@ test("A server that is not installable offers no grammar install, only the opera
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "wide", "The writing aid sits beside the text when wide.");
+  // world: reads no world content, an empty world is enough.
   const world = await createTestWorld(page, `Betreiber ${crypto.randomUUID()}`);
   const seeded = await page.request.put(`/api/manuscript?world=${world.id}`, {
     headers: { "If-Match": '"0"' },
@@ -18,16 +20,8 @@ test("A server that is not installable offers no grammar install, only the opera
   });
   expect(seeded.ok(), await seeded.text()).toBeTruthy();
   // The capabilities decide since T-102; the status fields are only their fallback.
-  await page.route("**/api/capabilities", async (route) => {
-    const response = await route.fetch();
-    const body = await response.json();
-    await route.fulfill({
-      response,
-      json: {
-        ...body,
-        instance: { ...body.instance, writingDataInstall: false, grammarInstall: false },
-      },
-    });
+  await overrideCapabilities(page, {
+    instance: { writingDataInstall: false, grammarInstall: false },
   });
   await page.route("**/api/writing-assistance/status", (route) =>
     route.fulfill({
@@ -62,7 +56,7 @@ test("A server that is not installable offers no grammar install, only the opera
 
   await page.goto(`/?world=${world.id}`);
   await page.getByRole("radio", { name: "Schreibhilfe", exact: true }).click();
-  await page.getByRole("tab", { name: "Prüfen", exact: true }).click();
+  await page.getByRole("tab", { name: "Grammatik", exact: true }).click();
 
   await expect(page.getByText("Wird vom Betreiber eingerichtet")).toBeVisible();
   await expect(page.getByRole("button", { name: "LanguageTool lokal installieren" })).toHaveCount(

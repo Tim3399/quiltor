@@ -308,7 +308,7 @@ for (const viewport of [
 
       await page.locator('.react-flow__node[data-id="x-graufurth"]').click();
       if (viewport.width <= 820) {
-        const sheet = page.getByRole("dialog", { name: "Orte-Inspector" });
+        const sheet = page.getByRole("complementary", { name: "Orte-Inspector" });
         await expect(sheet).toBeVisible();
         await expect
           .poll(
@@ -518,7 +518,7 @@ test("Timeline: the toolbar with a custom calendar keeps undo and redo in view w
     for (const finding of await page.evaluate(toolbarRowFindings, TOLERANCE)) {
       messages.push(`${width}px: ${finding.message}`);
     }
-    for (const name of ["Timeline rückgängig", "Timeline wiederholen"]) {
+    for (const name of ["Rückgängig", "Wiederholen"]) {
       const covered = await page.getByRole("button", { name, exact: true }).evaluate((button) => {
         const box = button.getBoundingClientRect();
         const toolbar = button.closest(".timeline-toolbar")?.getBoundingClientRect();
@@ -533,6 +533,57 @@ test("Timeline: the toolbar with a custom calendar keeps undo and redo in view w
       });
       if (covered) messages.push(`${width}px: ${name} is ${covered}`);
     }
+  }
+  expect(messages).toEqual([]);
+});
+
+/*
+ * T-649: the rule of T-148 itself, between 641 and 820px. The tests above only reach it with a
+ * font a few pixels wider than the row, so on Linux they passed without it. Here the calendar's
+ * name alone is made far wider than any row at these widths: the time system select has to give
+ * way, and every button has to keep its place. What the system font measures does not matter.
+ */
+test("Timeline: the time system select gives way between 641 and 820px, whatever its text measures", async ({
+  page,
+}) => {
+  await openWorld(page);
+  await page.getByRole("button", { name: "Timeline", exact: true }).click();
+  const select = page.locator(".timeline-toolbar .timeline-time-system-select");
+  await expect(select).toContainText("Gezeitenrechnung");
+  // Test-only: 16 letters, each 40px wider, so the name alone asks for more than 640px.
+  await page.addStyleTag({
+    content:
+      ".timeline-time-system-select, .timeline-time-system-select * { letter-spacing: 40px !important; }",
+  });
+  await expect(select).toHaveCSS("letter-spacing", "40px");
+  const messages: string[] = [];
+  for (const width of [820, 768, 719, 680, 641]) {
+    await page.setViewportSize({ width, height: 900 });
+    await waitForSettledLayout(page);
+    for (const finding of await page.evaluate(toolbarRowFindings, TOLERANCE)) {
+      messages.push(`${width}px: ${finding.message}`);
+    }
+    const selectWidth = (await select.boundingBox())?.width ?? 0;
+    const settings = await page.locator(".timeline-time-settings-trigger").boundingBox();
+    const undo = await page
+      .getByRole("toolbar")
+      .getByRole("button", { name: "Rückgängig", exact: true })
+      .boundingBox();
+    if (!settings || !undo) throw new Error(`${width}px: a toolbar button is not rendered`);
+    const gap = undo.x - (settings.x + settings.width);
+    // The label clips the name itself; the box around it never overflows.
+    const cut = await select
+      .locator(".ui-select-option__label")
+      .evaluate((label) => label.scrollWidth - label.clientWidth);
+    // The premise: the name asks for more than the select has, so something has to give way.
+    if (cut <= 0) messages.push(`${width}px: the name fits the select, the row proves nothing`);
+    // Neither rule above sees these two: a control squeezed to nothing, one lying on another.
+    if (selectWidth < 60) messages.push(`${width}px: the select is only ${selectWidth}px wide`);
+    if (gap < 0) messages.push(`${width}px: the settings button lies ${-gap}px on undo`);
+    test.info().annotations.push({
+      type: "timeline toolbar",
+      description: `${width}px: select ${Math.round(selectWidth)}px, ${cut}px of the name cut, settings to undo ${Math.round(gap)}px`,
+    });
   }
   expect(messages).toEqual([]);
 });

@@ -5,6 +5,7 @@ import revisionsFixture from "../../../../../contracts/fixtures/application-api/
 import storyWorldFixture from "../../../../../contracts/fixtures/application-api/story-world/wire.v1.json";
 import storyboardsFixture from "../../../../../contracts/fixtures/application-api/storyboards/wire.v1.json";
 import revisionConflict from "../../../../../contracts/fixtures/application-api/structured-error/revision-conflict.v1.json";
+import { DEFAULT_BOOK_LAYOUT } from "../../modules/manuscript";
 import { deferred } from "../../test/deferred";
 import { response } from "../../test/response";
 import type {
@@ -12,8 +13,14 @@ import type {
   ManuscriptDocxPreview,
   ManuscriptEpubPreview,
 } from "../application";
-import { BOOK_PDF_TIMEOUT_CODE, NetworkFailure, SAVE_TIMEOUT_CODE } from "../application";
+import {
+  BOOK_PDF_TIMEOUT_CODE,
+  NetworkFailure,
+  SAVE_INVALID_CODE,
+  SAVE_TIMEOUT_CODE,
+} from "../application";
 import { createPlatformGateway } from "../createPlatformGateway";
+import { whileExporting } from "../exportClock";
 import { createHttpApplicationGateway } from ".";
 import {
   BOOK_PDF_TIMEOUT_MS,
@@ -202,6 +209,24 @@ describe("document HTTP v1 boundary", () => {
 
     await expect(application.documents.previewManuscriptDocx("editor")).resolves.toMatchObject({
       preview: { chapters: [{ title: "" }] },
+    });
+  });
+
+  it("takes a standard-page preview only under its own file name", async () => {
+    const preview = { ...docxPreview, preset: "normseite", fileName: "Quiltor-Normseite.docx" };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response({ ok: true, preview }))
+      .mockResolvedValueOnce(
+        response({ ok: true, preview: { ...preview, fileName: docxPreview.fileName } }),
+      );
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(application.documents.previewManuscriptDocx("normseite")).resolves.toMatchObject({
+      preview: { fileName: "Quiltor-Normseite.docx" },
+    });
+    await expect(application.documents.previewManuscriptDocx("normseite")).rejects.toMatchObject({
+      code: "invalid_response",
     });
   });
 
@@ -395,6 +420,36 @@ describe("document HTTP v1 boundary", () => {
     ).rejects.toMatchObject({ code: "invalid_response" });
   });
 
+  it.each([
+    [
+      "de",
+      ["Quiltor-Manuskript.docx", "Quiltor-Normseite.docx", "Quiltor-Manuskript.epub"],
+      "Quiltor-Buchfassung-",
+    ],
+    [
+      "en",
+      ["Quiltor-Manuscript.docx", "Quiltor-Standard-Page.docx", "Quiltor-Manuscript.epub"],
+      "Quiltor-Book-",
+    ],
+  ])("names the saved files in the interface language %s (T-299)", async (locale, names, book) => {
+    localStorage.setItem("quiltor-interface-language", locale);
+    try {
+      const save = vi.fn().mockResolvedValue({ status: "saved" });
+      application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+      const { documents } = application;
+      const blob = new Blob(["file"]);
+      await documents.saveManuscriptDocx(blob, "Quiltor-Manuskript.docx");
+      await documents.saveManuscriptDocx(blob, "Quiltor-Normseite.docx");
+      await documents.saveManuscriptExport(blob, "Quiltor-Manuskript.epub");
+      await documents.saveBookPdf(blob);
+      const saved = save.mock.calls.map(([name]) => name);
+      expect(saved.slice(0, 3)).toEqual(names);
+      expect(saved[3]).toMatch(new RegExp(`^${book}[0-9-]{10}\\.pdf$`));
+    } finally {
+      localStorage.removeItem("quiltor-interface-language");
+    }
+  });
+
   it("renders and saves a book PDF as separate operations", async () => {
     const fetchMock = vi
       .fn()
@@ -445,6 +500,48 @@ describe("document HTTP v1 boundary", () => {
     });
     const rendered = await application.documents.renderBookPdf();
     await expect(application.documents.saveBookPdf(rendered)).rejects.toThrow("disk full");
+  });
+
+  it("names a desktop save failure by its code", async () => {
+    const save = vi.fn().mockResolvedValue({ status: "failed", code: "file.dialog_failed" });
+    application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+    application.worlds.select(WORLD_ID);
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response("pdf", { status: 200, headers: { "Content-Type": "application/pdf" } }),
+        ),
+    );
+    const rendered = await application.documents.renderBookPdf();
+    await expect(application.documents.saveBookPdf(rendered)).rejects.toThrow(
+      "Der Speichern-Dialog ließ sich nicht öffnen.",
+    );
+  });
+
+  it("keeps the export sentence for a book PDF save code it has no words for", async () => {
+    const save = vi.fn().mockResolvedValue({ status: "failed", code: "file.decode_failed" });
+    application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+    await expect(application.documents.saveBookPdf(new Blob(["pdf"]))).rejects.toThrow(
+      "Der Export konnte nicht gespeichert werden.",
+    );
+  });
+
+  it("names a failed manuscript export save by its code", async () => {
+    const save = vi.fn().mockResolvedValue({ status: "failed", code: "native_bridge.not_ready" });
+    application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+    await expect(
+      application.documents.saveManuscriptExport(new Blob(["docx"]), "Quiltor-Manuskript.docx"),
+    ).rejects.toThrow("Die Desktop-App ist noch nicht bereit.");
+  });
+
+  it("keeps the export sentence for a manuscript save code it has no words for", async () => {
+    const save = vi.fn().mockResolvedValue({ status: "failed", code: "file.decode_failed" });
+    application = createHttpApplicationGateway(createPlatformGateway({ files: { save } }));
+    await expect(
+      application.documents.saveManuscriptExport(new Blob(["docx"]), "Quiltor-Manuskript.docx"),
+    ).rejects.toThrow("Der Export konnte nicht gespeichert werden.");
   });
 
   it("keeps bookPdf as a render-then-save compatibility wrapper", async () => {
@@ -656,7 +753,7 @@ describe("document HTTP v1 boundary", () => {
     },
   );
 
-  it.each(['"7-deflate"', '"7-"', '"abc"', "7", '"7"x'])(
+  it.each(['"7-deflate"', '"7-"', '"abc"', "7", '"7"x', 'x"7"'])(
     "still refuses the tag %s",
     async (etag) => {
       vi.stubGlobal(
@@ -1361,6 +1458,34 @@ describe("document HTTP v1 boundary", () => {
   });
 });
 
+describe("a document the contract refuses (T-700)", () => {
+  const layout = { ...DEFAULT_BOOK_LAYOUT, widows: "6" as never };
+  it.each([
+    ["save", "a value out of place", { bookLayout: layout }, "widows"],
+    ["saveExpected", "a value out of place", { bookLayout: layout }, "widows"],
+    ["save", "no list of chapters", { chapters: "kaputt" as never }, "chapters"],
+  ] as const)(
+    "%s sends nothing with %s and says so in the author's words",
+    async (way, _what, wrong, path) => {
+      const fetchMock = vi.fn(async () => response(manuscriptFixture));
+      vi.stubGlobal("fetch", fetchMock);
+      const manuscript = { ...(await application.manuscript.load()), ...wrong };
+      fetchMock.mockClear();
+      const saving =
+        way === "save"
+          ? application.manuscript.save(manuscript)
+          : application.manuscript.saveExpected(manuscript, 7);
+      await expect(saving).rejects.toMatchObject({
+        code: SAVE_INVALID_CODE,
+        message:
+          "Quiltor kann diesen Stand nicht speichern, weil er einen ungültigen Wert enthält.",
+        params: { path: expect.stringContaining(path) },
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    },
+  );
+});
+
 describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
   /** A PUT that only ends when it is aborted; every GET answers with `read()`. */
   function serverThatHangs(read: () => Promise<Response> | Response) {
@@ -1460,6 +1585,57 @@ describe("a manuscript save whose answer does not come (D-F-R2-5)", () => {
     expect(question?.signal?.aborted).toBe(false);
     await vi.advanceTimersByTimeAsync(1);
     await outcome;
+  });
+
+  /** An export of this window that lasts until the returned function is called. */
+  function exportBegins() {
+    let end = () => {};
+    const exported = whileExporting(() => new Promise<void>((resolve) => (end = resolve)));
+    return async () => {
+      end();
+      await exported;
+    };
+  }
+
+  const hangs = (init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () =>
+        reject(new DOMException("aborted", "AbortError")),
+      );
+    });
+
+  it("does not give up the question while this window makes a PDF (T-555)", async () => {
+    const { manuscript, fetchMock } = await loadedAtSeven(() => new Promise<Response>(() => {}));
+    fetchMock.mockImplementation((_url: string, init?: RequestInit) => hangs(init));
+    const saving = application.manuscript.save(manuscript);
+    const outcome = expect(saving).rejects.toMatchObject({ code: SAVE_TIMEOUT_CODE });
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    const end = exportBegins();
+    await vi.advanceTimersByTimeAsync(SAVE_CLARIFY_TIMEOUT_MS * 2);
+    expect(fetchMock.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(false);
+    await end();
+    await vi.advanceTimersByTimeAsync(SAVE_CLARIFY_TIMEOUT_MS);
+    await outcome;
+  });
+
+  it("does not give up the question for the world while this window makes a PDF", async () => {
+    const { manuscript, fetchMock } = await loadedAtSeven(() =>
+      response(manuscriptAtRevision(8), 200, { ETag: '"8"' }),
+    );
+    const answered = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+      url.startsWith("/api/worlds") ? hangs(init) : answered(url, init),
+    );
+    const saving = application.manuscript.save(manuscript);
+    await vi.advanceTimersByTimeAsync(MANUSCRIPT_SAVE_TIMEOUT_MS);
+    const end = exportBegins();
+    await vi.advanceTimersByTimeAsync(SAVE_CLARIFY_TIMEOUT_MS * 2);
+    const world = fetchMock.mock.calls.at(-1);
+    expect(world?.[0]).toBe("/api/worlds");
+    expect(world?.[1]?.signal?.aborted).toBe(false);
+    await end();
+    await vi.advanceTimersByTimeAsync(SAVE_CLARIFY_TIMEOUT_MS);
+    await expect(saving).resolves.toMatchObject({ ok: true, revision: 8 });
   });
 
   it("goes on on the same line when tried again, so a late arrival is no conflict (D-430)", async () => {

@@ -70,8 +70,9 @@ describe("TimeSystemControls", () => {
     expect(css).toMatch(
       /\.timeline-time-settings-popover > \.timeline-time-settings-panel\s*\{[^}]*width:\s*100%;/s,
     );
+    // On a phone the sheet measures the room; the panel takes what the header leaves it.
     expect(css).toMatch(
-      /@media \(max-width: 719px\)[\s\S]*?\.timeline-time-settings-popover:has\(\.timeline-time-settings-panel\)\s*\{[^}]*overflow:\s*clip;[^}]*\}[\s\S]*?\.timeline-time-settings-popover \.timeline-time-settings-panel\s*\{[^}]*max-height:\s*calc\(\s*88dvh -\s*var\(--spacing-regular-tight\) -\s*var\(--spacing-regular-tight\) -\s*var\(--space-1\)\s*\);/s,
+      /@media \(max-width: 719px\)[\s\S]*?\.timeline-time-settings-popover \.timeline-time-settings-panel\s*\{[^}]*min-height:\s*0;[^}]*max-height:\s*none;/s,
     );
     expect(css).toMatch(/\.timeline-time-settings-panel\s*\{[^}]*contain:\s*paint;/s);
   });

@@ -1,6 +1,7 @@
 import type { Manuscript } from "../../modules/manuscript";
 import type { FigureState } from "../../modules/story-world";
 import type { StoryboardState } from "../../modules/storyboard";
+import { isRecord } from "../../shared/isRecord";
 import type {
   DocumentsGateway,
   ManuscriptDocxPreset,
@@ -19,17 +20,22 @@ import { isSameDocumentV1 } from "../contracts/v1/documentCheck";
 import { decodeManuscriptV1, encodeManuscriptV1 } from "../contracts/v1/manuscript";
 import { decodeStoryboardsV1, encodeStoryboardsV1 } from "../contracts/v1/storyboards";
 import { decodeStoryWorldV1, encodeStoryWorldV1 } from "../contracts/v1/storyWorld";
-import { saveBlob } from "../fileSave";
+import { FileSaveError, saveBlob, saveFailureMessage } from "../fileSave";
 import type { PlatformGateway } from "../PlatformGateway";
+import { whileExporting } from "../exportClock";
 import { createDocumentTransport } from "./documentTransport";
 import { currentMessages } from "./locale";
 import {
+  BOOK_PDF_PATH,
   fetchOrFail,
   type HttpApplicationState,
   httpResponseError,
+  invalidResponse,
+  postJson,
   readBlob,
   readJson,
   requestJson,
+  safeCount,
   withWorldBody,
   withWorldQuery,
 } from "./request";
@@ -43,6 +49,11 @@ const EXPORT_WARNING_CODES = new Set<ManuscriptExportWarningCode>([
   "excluded_chapters",
   "extensions",
 ]);
+const EXPORT_FILE_NAMES = {
+  editor: "Quiltor-Manuskript.docx",
+  normseite: "Quiltor-Normseite.docx",
+  epub: "Quiltor-Manuskript.epub",
+} as const satisfies Record<ManuscriptExportPreset, ManuscriptExportPreview["fileName"]>;
 const PREVIEW_BASE_KEYS = [
   "preset",
   "revision",
@@ -63,29 +74,12 @@ function unicodeLength(value: string): number {
   return [...value].length;
 }
 
-function invalidDocumentResponse(): never {
-  throw new ApplicationGatewayError(currentMessages().errorInvalidResponse, "invalid_response", {
-    category: "invalid_response",
-  });
-}
-
-function safeCount(value: unknown): number {
-  if (!Number.isSafeInteger(value) || Number(value) < 0) invalidDocumentResponse();
-  return Number(value);
-}
-
 function decodeManuscriptExportPreview(
-  value: unknown,
+  record: unknown,
   expectedPreset: ManuscriptExportPreset,
 ): ManuscriptExportPreview {
-  if (!value || typeof value !== "object" || Array.isArray(value)) invalidDocumentResponse();
-  const record = value as Record<string, unknown>;
-  const expectedFileName =
-    expectedPreset === "editor"
-      ? "Quiltor-Manuskript.docx"
-      : expectedPreset === "normseite"
-        ? "Quiltor-Normseite.docx"
-        : "Quiltor-Manuskript.epub";
+  if (!isRecord(record)) invalidResponse();
+  const expectedFileName = EXPORT_FILE_NAMES[expectedPreset];
   const expectedKeys =
     expectedPreset === "epub" ? [...PREVIEW_BASE_KEYS, "metadata"] : PREVIEW_BASE_KEYS;
   if (
@@ -99,19 +93,16 @@ function decodeManuscriptExportPreview(
     !Array.isArray(record.chapters) ||
     record.chapters.length < 1 ||
     record.chapters.length > 10_000 ||
-    !record.counts ||
-    typeof record.counts !== "object" ||
-    Array.isArray(record.counts) ||
+    !isRecord(record.counts) ||
     !Array.isArray(record.warnings) ||
     record.warnings.length > EXPORT_WARNING_CODES.size
   ) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   const chapterIds = new Set<string>();
-  const chapters = record.chapters.map((value) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) invalidDocumentResponse();
-    const chapter = value as Record<string, unknown>;
+  const chapters = record.chapters.map((chapter) => {
     if (
+      !isRecord(chapter) ||
       !hasExactKeys(chapter, ["id", "title", "words", "excerpt"]) ||
       typeof chapter.id !== "string" ||
       unicodeLength(chapter.id) < 1 ||
@@ -121,9 +112,9 @@ function decodeManuscriptExportPreview(
       typeof chapter.excerpt !== "string" ||
       unicodeLength(chapter.excerpt) > 280
     ) {
-      invalidDocumentResponse();
+      invalidResponse();
     }
-    if (chapterIds.has(chapter.id)) invalidDocumentResponse();
+    if (chapterIds.has(chapter.id)) invalidResponse();
     chapterIds.add(chapter.id);
     return {
       id: chapter.id,
@@ -132,7 +123,7 @@ function decodeManuscriptExportPreview(
       excerpt: chapter.excerpt,
     };
   });
-  const countsRecord = record.counts as Record<string, unknown>;
+  const countsRecord = record.counts;
   if (
     !hasExactKeys(countsRecord, [
       "manuscriptChapters",
@@ -141,7 +132,7 @@ function decodeManuscriptExportPreview(
       "exportedWords",
     ])
   ) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   const counts = {
     manuscriptChapters: safeCount(countsRecord.manuscriptChapters),
@@ -151,7 +142,7 @@ function decodeManuscriptExportPreview(
   };
   let exportedWords = 0;
   for (const chapter of chapters) {
-    if (exportedWords > Number.MAX_SAFE_INTEGER - chapter.words) invalidDocumentResponse();
+    if (exportedWords > Number.MAX_SAFE_INTEGER - chapter.words) invalidResponse();
     exportedWords += chapter.words;
   }
   if (
@@ -160,20 +151,17 @@ function decodeManuscriptExportPreview(
     counts.manuscriptChapters < counts.exportedChapters ||
     counts.manuscriptWords < counts.exportedWords
   ) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   const seenWarnings = new Set<ManuscriptExportWarningCode>();
-  const warnings = record.warnings.map((value) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) invalidDocumentResponse();
-    const warning = value as Record<string, unknown>;
-    if (!hasExactKeys(warning, ["code", "count"])) invalidDocumentResponse();
-    if (!EXPORT_WARNING_CODES.has(warning.code as ManuscriptExportWarningCode))
-      invalidDocumentResponse();
+  const warnings = record.warnings.map((warning) => {
+    if (!isRecord(warning) || !hasExactKeys(warning, ["code", "count"])) invalidResponse();
+    if (!EXPORT_WARNING_CODES.has(warning.code as ManuscriptExportWarningCode)) invalidResponse();
     const code = warning.code as ManuscriptExportWarningCode;
-    if (seenWarnings.has(code)) invalidDocumentResponse();
+    if (seenWarnings.has(code)) invalidResponse();
     seenWarnings.add(code);
     const count = safeCount(warning.count);
-    if (count < 1) invalidDocumentResponse();
+    if (count < 1) invalidResponse();
     return { code, count };
   });
   const base = {
@@ -186,11 +174,9 @@ function decodeManuscriptExportPreview(
     warnings,
   };
   if (expectedPreset !== "epub") return base as ManuscriptDocxPreview;
-  if (!record.metadata || typeof record.metadata !== "object" || Array.isArray(record.metadata)) {
-    invalidDocumentResponse();
-  }
-  const metadata = record.metadata as Record<string, unknown>;
+  const { metadata } = record;
   if (
+    !isRecord(metadata) ||
     !hasExactKeys(metadata, ["title", "author", "language"]) ||
     typeof metadata.title !== "string" ||
     !metadata.title.trim() ||
@@ -203,18 +189,31 @@ function decodeManuscriptExportPreview(
     unicodeLength(metadata.language) > 64 ||
     !EPUB_LANGUAGE.test(metadata.language)
   ) {
-    invalidDocumentResponse();
+    invalidResponse();
   }
   return {
     ...base,
     preset: "epub",
-    fileName: "Quiltor-Manuskript.epub",
+    fileName: EXPORT_FILE_NAMES.epub,
     metadata: {
-      title: metadata.title as string,
-      author: metadata.author as string,
-      language: metadata.language as string,
+      title: metadata.title,
+      author: metadata.author,
+      language: metadata.language,
     },
   };
+}
+
+/** The server names the file in its contract; the author gets it in the interface language. */
+function exportFileName(name: ManuscriptExportPreview["fileName"]): string {
+  const messages = currentMessages();
+  switch (name) {
+    case "Quiltor-Manuskript.docx":
+      return `${messages.fileManuscript}.docx`;
+    case "Quiltor-Normseite.docx":
+      return `${messages.fileStandardPage}.docx`;
+    case "Quiltor-Manuskript.epub":
+      return `${messages.fileManuscript}.epub`;
+  }
 }
 
 /**
@@ -273,12 +272,14 @@ export function createDocumentsHttpGateway(
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), BOOK_PDF_TIMEOUT_MS);
     try {
-      const response = await fetchOrFail("/api/book.pdf", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(withWorldBody(state, {})),
-        signal: controller.signal,
-      });
+      const response = await whileExporting(() =>
+        fetchOrFail(BOOK_PDF_PATH, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(withWorldBody(state, {})),
+          signal: controller.signal,
+        }),
+      );
       if (!response.ok) throw httpResponseError(response, await readJson(response));
       return await readBlob(response);
     } catch (error) {
@@ -301,24 +302,18 @@ export function createDocumentsHttpGateway(
   const saveBookPdf = (blob: Blob): Promise<void> =>
     saveBlob(
       platform,
-      `Quiltor-Buchfassung-${new Date().toISOString().slice(0, 10)}.pdf`,
+      `${currentMessages().fileBook}-${new Date().toISOString().slice(0, 10)}.pdf`,
       blob,
       currentMessages().exportFailed,
     );
 
   const previewManuscriptExport = async (preset: ManuscriptExportPreset) => {
-    const response = await fetchOrFail(withWorldQuery(state, "/api/manuscript-export/preview"), {
-      method: "POST",
-      cache: "no-store",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ preset }),
+    const data = await postJson<unknown>(withWorldQuery(state, "/api/manuscript-export/preview"), {
+      preset,
     });
-    const data = await readJson(response);
-    if (!response.ok) throw httpResponseError(response, data);
-    if (!data || typeof data !== "object" || Array.isArray(data)) invalidDocumentResponse();
-    const record = data as Record<string, unknown>;
-    if (!hasExactKeys(record, ["ok", "preview"]) || record.ok !== true) invalidDocumentResponse();
-    return { ok: true as const, preview: decodeManuscriptExportPreview(record.preview, preset) };
+    if (!isRecord(data) || !hasExactKeys(data, ["ok", "preview"]) || data.ok !== true)
+      invalidResponse();
+    return { ok: true as const, preview: decodeManuscriptExportPreview(data.preview, preset) };
   };
 
   const renderManuscriptExport = async (
@@ -343,10 +338,10 @@ export function createDocumentsHttpGateway(
     );
     if (!response.ok) throw httpResponseError(response, await readJson(response));
     if (response.headers.get("Content-Type")?.split(";", 1)[0].trim().toLowerCase() !== mediaType) {
-      invalidDocumentResponse();
+      invalidResponse();
     }
     const blob = await readBlob(response);
-    if (!blob.size) invalidDocumentResponse();
+    if (!blob.size) invalidResponse();
     return blob;
   };
 
@@ -354,9 +349,9 @@ export function createDocumentsHttpGateway(
     blob: Blob,
     fileName: ManuscriptExportPreview["fileName"],
   ): Promise<"saved" | "cancelled"> => {
-    const result = await platform.files.save(fileName, blob);
+    const result = await platform.files.save(exportFileName(fileName), blob);
     if (result.status === "saved" || result.status === "cancelled") return result.status;
-    throw new Error(result.error || currentMessages().exportFailed);
+    throw new FileSaveError(saveFailureMessage(result, currentMessages().exportFailed));
   };
 
   const previewManuscriptDocx = async (preset: ManuscriptDocxPreset) => {
@@ -375,7 +370,7 @@ export function createDocumentsHttpGateway(
       withWorldQuery(state, "/api/revisions"),
     );
     const { manuscript, figures, storyboards } = (data?.revisions ?? {}) as Record<string, unknown>;
-    if (data?.ok !== true) invalidDocumentResponse();
+    if (data?.ok !== true) invalidResponse();
     return {
       manuscript: safeCount(manuscript),
       figures: safeCount(figures),

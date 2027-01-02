@@ -6,4 +6,5 @@ export const menus = {
   cancel: "Abbrechen",
   delete: "Löschen",
   close: "Schließen",
+  back: "Zurück",
 } as const;

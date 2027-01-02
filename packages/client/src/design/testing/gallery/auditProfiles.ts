@@ -34,7 +34,12 @@ export const designAuditProfiles = {
   },
   Alert: {
     priority: "P1",
-    coverage: { default: ["Tones"], feedbackTones: ["Tones"], longContent: ["LongContent"] },
+    coverage: {
+      default: ["Tones"],
+      feedbackTones: ["Tones"],
+      longContent: ["LongContent"],
+      disabled: ["AboveVeiledArea"],
+    },
   },
   Button: {
     priority: "P0",
@@ -79,6 +84,18 @@ export const designAuditProfiles = {
       default: ["Default"],
       variants: ["HoldToConfirm"],
       keyboard: ["Default", "HoldToConfirm"],
+    },
+  },
+  DetailPanel: {
+    priority: "P0",
+    coverage: {
+      default: ["Default"],
+      variants: ["WithTabs", "Drawer"],
+      empty: ["Empty"],
+      disabled: ["Drawer"],
+      keyboard: ["WithTabs", "Drawer"],
+      longContent: ["WithTabs"],
+      responsive: ["Default", "Drawer"],
     },
   },
   Dialog: {
@@ -126,6 +143,10 @@ export const designAuditProfiles = {
       error: ["ErrorState"],
       longContent: ["LongContent"],
     },
+  },
+  FieldHelp: {
+    priority: "P2",
+    coverage: { default: ["Closed"], variants: ["BesideACheckbox"], longContent: ["Open"] },
   },
   IconButton: {
     priority: "P0",
@@ -224,6 +245,7 @@ export const designAuditProfiles = {
     coverage: {
       default: ["Open"],
       variants: ["Closed"],
+      disabled: ["Locked"],
       longContent: ["LongContent"],
     },
   },

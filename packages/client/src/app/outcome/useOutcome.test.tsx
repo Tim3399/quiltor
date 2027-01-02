@@ -10,7 +10,7 @@ import {
   type StoredRevisions,
 } from "../../platform";
 import { useLatest } from "../../shared/hooks/useLatest";
-import type { DocumentFamily } from "../workspace/draftStore";
+import type { DocumentFamily } from "../workspace/documentFamilies";
 import { leaveField } from "./fields";
 import { readStoredDocuments, type StoredDocuments } from "./loadStored";
 import { useOutcome } from "./useOutcome";

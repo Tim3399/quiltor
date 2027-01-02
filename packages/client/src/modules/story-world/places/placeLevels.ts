@@ -205,36 +205,16 @@ export function anchorOf(
   return { u: clampUnit(u), v: clampUnit(v) };
 }
 
-/**
- * The scale a distance between two places is read with.
- *
- * Both inside the same expanded place means that place's own scale governs;
- * anything else is measured with the scale of the level being looked at. A
- * measurement never spans a descent, so there is no third case.
- */
-export function scaleForPair(
-  nodes: readonly FigureNode[],
-  first: FigureNode,
-  second: FigureNode,
-  levelScale?: MapScale,
-): MapScale | undefined {
-  const host = first.parentPlaceId;
-  if (host && host === second.parentPlaceId) {
-    const owner = nodes.find((node) => node.id === host);
-    if (owner?.mapExpanded && owner.mapScale) return owner.mapScale;
-  }
-  return levelScale;
-}
-
 /** One end of a measured stretch: a place, or a free point on the surface. */
 export type MeasureEndpoint = { place: FigureNode } | { point: { x: number; y: number } };
 
 /**
- * `scaleForPair` for stretches that may end at a free point.
+ * The scale a measured stretch is read with.
  *
  * A place belongs to the map it is pinned on; a free point to the map it falls on.
  * When both ends belong to the same laid-out map with a scale, that scale reads the
- * stretch; anything else is read in the level's units.
+ * stretch; anything else is read in the level's units. A measurement never spans a
+ * descent, so there is no third case.
  */
 export function scaleForPoints(
   nodes: readonly FigureNode[],

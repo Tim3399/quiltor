@@ -53,13 +53,10 @@ class StorageFailureTests(unittest.TestCase):
                     blocker.execute("BEGIN IMMEDIATE")
 
                 @contextmanager
-                def restricted_connection(database_path, *, failure=failure):
-                    uri = (
-                        f"{database_path.resolve().as_uri()}?mode=ro"
-                        if failure == "read_only"
-                        else str(database_path)
-                    )
-                    connection = sqlite3.connect(uri, uri=failure == "read_only", timeout=0.01)
+                def restricted_connection(database_path, *, must_exist=False, failure=failure):
+                    mode = "ro" if failure == "read_only" else "rw" if must_exist else "rwc"
+                    uri = f"{database_path.resolve().as_uri()}?mode={mode}"
+                    connection = sqlite3.connect(uri, uri=True, timeout=0.01)
                     connection.row_factory = sqlite3.Row
                     try:
                         if failure == "full":

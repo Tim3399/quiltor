@@ -15,9 +15,11 @@ on:
 # Nothing at workflow level. The one job asks for exactly what it needs.
 permissions: {}
 
+# A pull request cancels its superseded run; a push to main and the weekly run never lose theirs,
+# so each has a group of its own (D-700).
 concurrency:
-  group: codeql-${{ github.ref }}
-  cancel-in-progress: true
+  group: codeql-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   analyze:

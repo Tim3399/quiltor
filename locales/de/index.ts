@@ -4,6 +4,8 @@ import { assistantUsage } from "./assistantUsage";
 import { auth } from "./auth";
 import { common } from "./common";
 import { figures } from "./figures";
+import { files } from "./files";
+import { garden } from "./garden";
 import { manuscript } from "./manuscript";
 import { manuscriptExport } from "./manuscriptExport";
 import { manuscriptImport } from "./manuscriptImport";
@@ -36,6 +38,8 @@ const catalog = {
   ...menus,
   ...auth,
   ...storyboard,
+  ...files,
+  ...garden,
 } as const;
 
 export { catalog as de };

@@ -8,11 +8,15 @@ import { FigureCanvas } from "./FigureCanvas";
 import type { FigureFlowNode } from "./FigureNode";
 import type { FigureCanvasController } from "./useFigureCanvas";
 
+/** What the last render handed to React Flow, for the test of its identity. */
+const handed = vi.hoisted(() => ({ last: {} as Record<string, unknown> }));
+
 vi.mock("../StoryGraphCanvas", () => ({
   StoryGraphCanvas: ({
     nodes,
     edges,
     flowProps,
+    minimapProps,
     flowChildren,
     children,
   }: {
@@ -21,44 +25,60 @@ vi.mock("../StoryGraphCanvas", () => ({
     flowProps: {
       onNodeContextMenu?: (event: ReactMouseEvent<HTMLElement>, node: FigureFlowNode) => void;
       onEdgeClick?: (event: ReactMouseEvent<HTMLElement>, edge: Edge) => void;
+      onNodeClick?: unknown;
       connectionLineType?: string;
       defaultEdgeOptions?: { type?: string };
+      nodeTypes?: unknown;
+      edgeTypes?: unknown;
     };
+    minimapProps?: { nodeColor?: unknown; nodeComponent?: unknown };
     flowChildren?: ReactNode;
     children?: ReactNode;
-  }) => (
-    <div
-      className="flow-area"
-      data-testid="figure-flow-contract"
-      data-connection-line-type={flowProps.connectionLineType}
-      data-default-edge-type={flowProps.defaultEdgeOptions?.type}
-    >
-      {nodes.map((node) => (
-        // biome-ignore lint/a11y/useSemanticElements: React Flow exposes its focusable node wrapper as a div with button semantics.
-        <div
-          className="react-flow__node"
-          data-id={node.id}
-          key={node.id}
-          role="button"
-          tabIndex={0}
-          onContextMenu={(event) => flowProps.onNodeContextMenu?.(event, node)}
-        >
-          {node.id}
-        </div>
-      ))}
-      {edges.map((edge) => (
-        <button
-          type="button"
-          key={edge.id}
-          onClick={(event) => flowProps.onEdgeClick?.(event, edge)}
-        >
-          Edge {edge.id}
-        </button>
-      ))}
-      {flowChildren}
-      {children}
-    </div>
-  ),
+  }) => {
+    handed.last = {
+      nodeTypes: flowProps.nodeTypes,
+      edgeTypes: flowProps.edgeTypes,
+      defaultEdgeOptions: flowProps.defaultEdgeOptions,
+      onEdgeClick: flowProps.onEdgeClick,
+      onNodeClick: flowProps.onNodeClick,
+      onNodeContextMenu: flowProps.onNodeContextMenu,
+      minimapNodeColor: minimapProps?.nodeColor,
+      minimapNodeComponent: minimapProps?.nodeComponent,
+    };
+    return (
+      <div
+        className="flow-area"
+        data-testid="figure-flow-contract"
+        data-connection-line-type={flowProps.connectionLineType}
+        data-default-edge-type={flowProps.defaultEdgeOptions?.type}
+      >
+        {nodes.map((node) => (
+          // biome-ignore lint/a11y/useSemanticElements: React Flow exposes its focusable node wrapper as a div with button semantics.
+          <div
+            className="react-flow__node"
+            data-id={node.id}
+            key={node.id}
+            role="button"
+            tabIndex={0}
+            onContextMenu={(event) => flowProps.onNodeContextMenu?.(event, node)}
+          >
+            {node.id}
+          </div>
+        ))}
+        {edges.map((edge) => (
+          <button
+            type="button"
+            key={edge.id}
+            onClick={(event) => flowProps.onEdgeClick?.(event, edge)}
+          >
+            Edge {edge.id}
+          </button>
+        ))}
+        {flowChildren}
+        {children}
+      </div>
+    );
+  },
 }));
 
 const node: FigureFlowNode = {
@@ -69,7 +89,6 @@ const node: FigureFlowNode = {
     figure: { id: "ada", x: 0, y: 0, name: "Ada", type: "person" },
     deceased: false,
     guests: [],
-    zoomTier: "detail",
   },
 };
 
@@ -77,8 +96,10 @@ function controller(edges: Edge[] = []): FigureCanvasController {
   return {
     nodes: [node],
     edges,
+    selectedEdgeId: null,
     zoomTier: "detail",
     nodeZoom: createBoardZoom(),
+    fitViewOptions: { padding: 0.1 },
     snapToGrid: true,
     gridOverride: false,
     setSnapToGrid: vi.fn(),
@@ -90,7 +111,10 @@ function controller(edges: Edge[] = []): FigureCanvasController {
     onInit: vi.fn(),
     onMove: vi.fn(),
     onNodesChange: vi.fn(),
+    onNodeClick: vi.fn(),
+    onNodeKey: vi.fn(),
     onNodeDragStop: vi.fn(),
+    onSelectionEnd: vi.fn(),
   };
 }
 
@@ -107,7 +131,6 @@ function renderCanvas(
           connecting={false}
           playing={false}
           onCancelConnecting={vi.fn()}
-          onSelectNode={vi.fn()}
           onSelectEdge={onSelectEdge}
           onOpenNodeMenu={onOpenNodeMenu}
           onClearSelection={vi.fn()}
@@ -134,6 +157,35 @@ afterEach(() => {
   cleanup();
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe("FigureCanvas props React Flow keeps in its store", () => {
+  // Each new one makes React Flow render every edge, every card's frame or every minimap node
+  // again, on every step of the zoom (T-372, T-396, F-393s6-3).
+  it("stay the same objects while the zoom, the nodes and the callbacks change", () => {
+    const board = (zoomTier: FigureCanvasController["zoomTier"]) => (
+      <I18nProvider>
+        <FigureCanvas
+          controller={{ ...controller(), zoomTier }}
+          connecting={false}
+          playing={false}
+          onCancelConnecting={vi.fn()}
+          onSelectEdge={vi.fn()}
+          onOpenNodeMenu={vi.fn()}
+          onClearSelection={vi.fn()}
+        />
+      </I18nProvider>
+    );
+    const { rerender } = render(board("detail"));
+    const first = handed.last;
+    rerender(board("compact"));
+
+    expect(handed.last).not.toBe(first);
+    for (const [name, value] of Object.entries(first)) {
+      expect(value, name).toBeDefined();
+      expect(handed.last[name], name).toBe(value);
+    }
+  });
 });
 
 describe("FigureCanvas node menu interactions", () => {

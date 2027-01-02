@@ -10,12 +10,15 @@ function call(profile: ProviderProfileId, signal = new AbortController().signal)
   return createProviderCallGateway().callProvider(profile, { key: "k", body: "{}", signal });
 }
 
-describe("provider call (T-61 part 8a)", () => {
-  it("calls the test profile at the origin the server allows with QUILTOR_TEST_HOOKS=1", () => {
+describe("provider call (T-264)", () => {
+  it("knows exactly the addresses the page's policy allows", () => {
     const policy = JSON.parse(
       readFileSync(join(process.cwd(), "src/quiltor/bootstrap/csp-policy.json"), "utf8"),
-    ) as { testHooksOrigin: string };
-    expect(new URL(providerUrl("test")).origin).toBe(policy.testHooksOrigin);
+    ) as { providerHosts: string[] };
+    const origins = (["openai", "openrouter", "anthropic"] as const).map(
+      (id) => new URL(providerUrl(id)).origin,
+    );
+    expect(origins).toEqual(policy.providerHosts);
   });
 
   it("takes no free URL: anything but a known profile id is refused before fetch", async () => {
@@ -30,11 +33,29 @@ describe("provider call (T-61 part 8a)", () => {
   it("posts the body with the key and returns status and JSON", async () => {
     const fetchImpl = vi.fn(async () => new Response('{"a":1}', { status: 429 }));
     vi.stubGlobal("fetch", fetchImpl);
-    await expect(call("test")).resolves.toEqual({ kind: "answer", status: 429, body: { a: 1 } });
+    await expect(call("openai")).resolves.toEqual({ kind: "answer", status: 429, body: { a: 1 } });
     const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe(providerUrl("test"));
+    expect(url).toBe(providerUrl("openai"));
     expect(init.body).toBe("{}");
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer k");
+    // Nothing else goes along, and the key follows no redirect.
+    expect(init).toMatchObject({
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      redirect: "error",
+    });
+  });
+
+  it("gives Anthropic the key in its own header", async () => {
+    const fetchImpl = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetchImpl);
+    await call("anthropic");
+    const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
+    const headers = new Headers(init.headers);
+    expect(headers.get("x-api-key")).toBe("k");
+    expect(headers.get("anthropic-version")).toBe("2026-10-21");
+    expect(headers.get("anthropic-dangerous-direct-browser-access")).toBe("true");
+    expect(headers.has("Authorization")).toBe(false);
   });
 
   it("reports a failed fetch as network and rethrows an abort", async () => {
@@ -44,7 +65,7 @@ describe("provider call (T-61 part 8a)", () => {
         throw new TypeError("Failed to fetch");
       }),
     );
-    await expect(call("test")).resolves.toEqual({ kind: "network" });
+    await expect(call("openai")).resolves.toEqual({ kind: "network" });
     const controller = new AbortController();
     controller.abort();
     vi.stubGlobal(
@@ -53,6 +74,6 @@ describe("provider call (T-61 part 8a)", () => {
         throw new DOMException("Aborted", "AbortError");
       }),
     );
-    await expect(call("test", controller.signal)).rejects.toThrow("Aborted");
+    await expect(call("openai", controller.signal)).rejects.toThrow("Aborted");
   });
 });

@@ -6,10 +6,10 @@ import hashlib
 import json
 import re
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, TypedDict
+from typing import Any, Literal, TypedDict, TypeGuard
 
 from quiltor.domain.json_values import JsonObject, as_object
 
@@ -23,10 +23,14 @@ DIGEST_RE = re.compile(r"^[0-9a-f]{64}$")
 WORLD_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 CREATED_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})?$")
 ENCODED_PATH_TOKEN_RE = re.compile(r"%(?:2e|2f|5c)", re.IGNORECASE)
+# The whole run before "2e", "2f" or "5c": "%%2e" is a token again once one "%" is gone. The
+# look behind starts a match at a run's first "%" only, which keeps the search linear.
+_PERCENT_BEFORE_TOKEN_RE = re.compile(r"(?<!%)%+(?=2e|2f|5c)", re.IGNORECASE)
 
 MANIFEST_FIELDS = frozenset(
     {"format", "encryption", "created", "world", "title", "message", "parent", "files", "id"}
 )
+_TEXT_FIELDS = MANIFEST_FIELDS - {"format", "encryption", "files"}
 FILE_RECORD_FIELDS = frozenset({"sha256", "size"})
 
 MAX_MANIFEST_BYTES = 2 * 1024 * 1024
@@ -50,6 +54,23 @@ _WINDOWS_RESERVED = frozenset(
     }
 )
 _CONFUSABLE_SEPARATORS = frozenset({"\u2044", "\u2215", "\u29f8", "\ufe68", "\uff0f", "\uff3c"})
+_UNPORTABLE_CHARACTERS = _CONFUSABLE_SEPARATORS | frozenset('<>:"/\\|?*')
+
+
+# Who named a snapshot (contracts/persistence/history-labels). The store keeps it
+# beside the history; the client words every kind but "manual" itself.
+SaidKind = Literal[
+    "manual",
+    "automatic",
+    "changes",
+    "before-restore",
+    "cloud-sync",
+    "before-cloud-sync",
+    "cloud-sync-conflict",
+]
+# A writing backup Quiltor made on its own as the author worked (T-233): the only kind that may
+# be thinned out. "automatic" to every reader of a list.
+SnapshotKind = Literal[SaidKind, "periodic"]
 
 
 class BackupContractError(ValueError):
@@ -58,6 +79,35 @@ class BackupContractError(ValueError):
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
         self.code = code
+
+
+class ManifestFileDescriptor(TypedDict):
+    """One file of a V2 manifest, as it is written into the manifest."""
+
+    sha256: str
+    size: int
+
+
+class SnapshotManifest(TypedDict):
+    """A manifest `validate_manifest` accepted (contracts/backup)."""
+
+    format: Literal[1, 2]
+    encryption: Literal["none"]
+    created: str
+    world: str
+    title: str
+    message: str
+    parent: str
+    # V1 names the digest alone.
+    files: dict[str, str] | dict[str, ManifestFileDescriptor]
+    id: str
+
+
+class SyncHead(TypedDict):
+    """The version a backup server holds as the current one (contracts/backup/sync-head)."""
+
+    generation: int
+    snapshotId: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,7 +123,7 @@ class ManifestFile:
 
 @dataclass(frozen=True, slots=True)
 class ValidatedBackupManifest:
-    document: dict[str, Any]
+    document: SnapshotManifest
     files: tuple[ManifestFile, ...]
 
     @property
@@ -134,7 +184,9 @@ def strict_json_loads(payload: object, *, maximum_bytes: int) -> Any:
         raise _invalid() from exc
 
 
-def canonical_manifest_bytes(document_without_id: dict[str, Any], format_version: int) -> bytes:
+def canonical_manifest_bytes(
+    document_without_id: Mapping[str, object], format_version: int
+) -> bytes:
     """Canonical bytes used to derive a snapshot identifier.
 
     V1 preserves the historical Python serialization used by released builds.
@@ -155,8 +207,39 @@ def canonical_manifest_bytes(document_without_id: dict[str, Any], format_version
     return encoded.encode("utf-8")
 
 
-def manifest_identifier(document_without_id: dict[str, Any], format_version: int) -> str:
+def manifest_identifier(document_without_id: Mapping[str, object], format_version: int) -> str:
     return hashlib.sha256(canonical_manifest_bytes(document_without_id, format_version)).hexdigest()
+
+
+def _is_manifest(value: JsonObject) -> TypeGuard[SnapshotManifest]:
+    """Whether every field holds the type `SnapshotManifest` names. What the texts, paths and
+    digests may say is up to `validate_manifest`."""
+
+    files = as_object(value.get("files"))
+    return (
+        frozenset(value) == MANIFEST_FIELDS
+        and type(value["format"]) is int
+        and value["format"] in SUPPORTED_FORMAT_VERSIONS
+        and value["encryption"] == ENCRYPTION_NONE
+        and all(type(value[name]) is str for name in _TEXT_FIELDS)
+        and files is not None
+        and (_all_digests(files) if value["format"] == 1 else _all_descriptors(files))
+    )
+
+
+def _all_digests(files: JsonObject) -> bool:
+    return all(type(value) is str for value in files.values())
+
+
+def _all_descriptors(files: JsonObject) -> bool:
+    records = [as_object(value) for value in files.values()]
+    return all(
+        record is not None
+        and frozenset(record) == FILE_RECORD_FIELDS
+        and type(record["sha256"]) is str
+        and type(record["size"]) is int
+        for record in records
+    )
 
 
 def _exact_object(value: object) -> JsonObject | None:
@@ -204,13 +287,28 @@ def _validate_logical_path(path: object) -> str:
         or not filename.casefold().endswith(".md")
         or len(filename.encode("utf-8")) > MAX_FILENAME_BYTES
         or any(ord(character) < 32 for character in filename)
-        or any(character in '<>:"|?*' for character in filename)
-        or any(character in _CONFUSABLE_SEPARATORS for character in filename)
+        or any(character in _UNPORTABLE_CHARACTERS for character in filename)
     ):
         raise _invalid()
     if filename.split(".", 1)[0].casefold() in _WINDOWS_RESERVED:
         raise _invalid()
     return path
+
+
+def portable_name(name: str, max_bytes: int | None = None) -> str:
+    """`name` without what `_validate_logical_path` refuses in a part of a file name, at most
+    `max_bytes` long. Whoever makes a file that a version takes along names it with this."""
+    name = "".join(
+        character
+        for character in name
+        if ord(character) >= 32 and character not in _UNPORTABLE_CHARACTERS
+    )
+    # After the removals: one between a letter and a combining mark kept the two apart.
+    name = unicodedata.normalize("NFC", name)
+    name = _PERCENT_BEFORE_TOKEN_RE.sub("", name)
+    if max_bytes is not None:
+        name = name.encode("utf-8")[:max_bytes].decode("utf-8", "ignore")
+    return name
 
 
 def _descriptor(path: str, value: object, format_version: int) -> ManifestFile:
@@ -296,7 +394,10 @@ def validate_manifest(
         raise BackupContractError(
             "backup_id_mismatch", "Backup snapshot identifier failed verification."
         )
-    return ValidatedBackupManifest(document=dict(manifest), files=tuple(records))
+    if not _is_manifest(manifest):
+        # Refused above already; this says it to the type checker.
+        raise _invalid()
+    return ValidatedBackupManifest(document=manifest.copy(), files=tuple(records))
 
 
 def verify_blob(record: ManifestFile, payload: object) -> bytes:
@@ -309,11 +410,39 @@ def verify_blob(record: ManifestFile, payload: object) -> bytes:
     return payload
 
 
-class ManifestFileDescriptor(TypedDict):
-    """One file of a V2 manifest, as it is written into the manifest."""
+def version_file_paths(directory: str, filenames: Iterable[str]) -> tuple[dict[str, str], int]:
+    """The paths a version keeps the files of one text folder under, each with its name on the
+    disk, and how many it has to leave out (N3-F3).
 
-    sha256: str
-    size: int
+    Whoever makes a file there chooses its name: Finder stores "für" decomposed, which a version
+    refuses. Such a file goes under its composed name; one whose name is refused even then is
+    left out, so that one file never keeps the whole world from being kept. Of two names that
+    only differ in composition or case, the already composed one keeps the name.
+    """
+
+    kept: dict[str, str] = {}
+    taken: set[str] = set()
+    left_out = 0
+    composed_first = sorted(
+        filenames, key=lambda name: (unicodedata.normalize("NFC", name) != name, name)
+    )
+    for filename in composed_first:
+        composed = unicodedata.normalize("NFC", filename)
+        stem, suffix = composed[:-3], composed[-3:]
+        candidate, attempt = composed, 1
+        while True:
+            try:
+                path = _validate_logical_path(f"{directory}/{candidate}")
+            except (BackupContractError, UnicodeError):
+                left_out += 1
+                break
+            if path.casefold() not in taken:
+                taken.add(path.casefold())
+                kept[path] = filename
+                break
+            attempt += 1
+            candidate = f"{stem} ({attempt}){suffix}"
+    return kept, left_out
 
 
 def build_manifest_files(
@@ -352,10 +481,16 @@ __all__ = [
     "MAX_TOTAL_BYTES",
     "BackupContractError",
     "ManifestFile",
+    "SaidKind",
+    "SnapshotKind",
+    "SnapshotManifest",
+    "SyncHead",
     "ValidatedBackupManifest",
     "build_manifest_files",
     "manifest_identifier",
+    "portable_name",
     "strict_json_loads",
     "validate_manifest",
     "verify_blob",
+    "version_file_paths",
 ]

@@ -33,7 +33,7 @@ app = typer.Typer(
 )
 config_app = typer.Typer(help="Read or write persisted QUILTOR_* settings (~/.quiltor/config.env).")
 app.add_typer(config_app, name="config")
-usage_app = typer.Typer(help="Reports of the assistant usage ledger of this host (operators).")
+usage_app = typer.Typer(help="Usage ledger and Claude engine of this host (operators).")
 app.add_typer(usage_app, name="usage")
 
 DEFAULT_HOME = Path.home() / ".quiltor"
@@ -46,6 +46,16 @@ KNOWN_KEYS: dict[str, str] = {
     "QUILTOR_OIDC_CLIENT_SECRET": "OIDC client secret.",
     "QUILTOR_PUBLIC_URL": "Public base URL Quiltor is reachable at (must match the OIDC redirect URI).",
     "QUILTOR_COOKIE_SECURE": "Session cookie Secure flag: auto (default), 0, or 1.",
+    "QUILTOR_AI_PROVIDER": (
+        "anthropic = the server AI is Claude, over Anthropic's own API at a fixed address; the key "
+        "comes from QUILTOR_AI_KEY_FILE only, and QUILTOR_AI_URL and QUILTOR_AI_KEY stay unset. "
+        "Needs QUILTOR_AI_MODEL_NAME and a limits file with a price for that model. A hosted "
+        "account is asked to agree before its texts go there. Unset = the local or "
+        "OpenAI-compatible engine."
+    ),
+    "QUILTOR_AI_EFFORT": (
+        "How hard Claude thinks: low, medium, high, xhigh or max. Default: medium."
+    ),
     "QUILTOR_AI_URL": (
         "Inference endpoint: base URL without /v1. Unset = spawn the bundled local runtime. "
         "With QUILTOR_AI_KEY it is an external OpenAI-compatible provider and must be https."
@@ -54,11 +64,11 @@ KNOWN_KEYS: dict[str, str] = {
         "API key of an external OpenAI-compatible provider at QUILTOR_AI_URL. Set = external mode, "
         "no local runtime. Not together with QUILTOR_AI_KEY_FILE."
     ),
-    "QUILTOR_AI_KEY_FILE": "File holding that API key instead (e.g. a Docker secret).",
-    "QUILTOR_AI_MODEL_NAME": "The request's model field for the endpoint, e.g. gpt-4o-mini. Default: local.",
+    "QUILTOR_AI_KEY_FILE": "File holding that API key, or the Claude key (e.g. a Docker secret).",
+    "QUILTOR_AI_MODEL_NAME": "The request's model field, e.g. gpt-4o-mini or claude-sonnet-5-6. Default: local.",
     "QUILTOR_AI_JSON_MODE": (
-        "json_object for providers that ignore response_format json_schema (Anthropic); the "
-        "schema then goes into the prompt."
+        "json_object for providers that ignore response_format json_schema; the schema then "
+        "goes into the prompt."
     ),
     "QUILTOR_TRUSTED_PROXIES": (
         "Comma-separated IP addresses of the reverse proxies in front of Quiltor. Only their "
@@ -80,7 +90,8 @@ KNOWN_KEYS: dict[str, str] = {
         "Default: 120."
     ),
     "QUILTOR_ASSISTANT_RELAY_JOB_MINUTES": (
-        "Minutes one assistant job on the user's own AI may take in all, 1-120. Default: 20."
+        "Minutes one assistant job on the user's own AI may take in all, 1-120. Default: 40 on "
+        "the in-browser AI, 20 on a cloud provider."
     ),
     "QUILTOR_ASSISTANT_CLIENT_AI": (
         "Whether assistant jobs may run on the user's own AI (in-browser or cloud engine): 1 or "
@@ -89,10 +100,7 @@ KNOWN_KEYS: dict[str, str] = {
     "QUILTOR_ASSISTANT_CLIENT_JOBS": (
         "How many assistant jobs on the user's own AI run at once on this server, 1-64. Default: 8."
     ),
-    "QUILTOR_CSP": (
-        "Content-Security-Policy mode: enforce, report-only or off. Default: enforce, "
-        "report-only on the desktop app."
-    ),
+    "QUILTOR_CSP": ("Content-Security-Policy mode: enforce, report-only or off. Default: enforce."),
     "QUILTOR_CSP_CONNECT_EXTRA": (
         "Extra https:// origins the page may connect to, space-separated, no path, no wildcard "
         "(e.g. a changed model host)."
@@ -112,6 +120,20 @@ KNOWN_KEYS: dict[str, str] = {
     "QUILTOR_MAX_WORLD_BYTES_PER_ACCOUNT": (
         "Hosted instances: bytes all worlds of one account may take on disk, backups and history included. "
         "Default: 2 GiB."
+    ),
+    "QUILTOR_MAX_PERIODIC_BYTES_PER_ACCOUNT": (
+        "Hosted instances: bytes the automatic versions of one account may take, beside the limit "
+        "above. Default: a quarter of it. 0 turns them off."
+    ),
+    "QUILTOR_MAX_PREVIEWS_PER_ACCOUNT": (
+        "Hosted instances: unchanged example worlds one account may have open at once. Default: 5."
+    ),
+    "QUILTOR_MAX_PDF_RENDERS": (
+        "Hosted instances: book PDFs rendered at once, one per account. Default: 1."
+    ),
+    "QUILTOR_MIN_FREE_BYTES": (
+        "Hosted instances: free disk in bytes below which nothing new is taken; saving goes on. "
+        "Default: 512 MiB."
     ),
     "QUILTOR_MAX_HANDLER_THREADS": "Most request-handler threads at once; further connections get 503. Default: 128.",
     "QUILTOR_GRAMMAR_MAX_CONCURRENT": "Grammar checks one account may run at once. Default: 2.",
@@ -241,14 +263,11 @@ def _start_server(port: int, no_open: bool, print_token: bool) -> None:
     # A stop signal during the imports and the build is kept for the server (T-615).
     with stop_signals.held():
         from quiltor.hosts.web import server
-        from quiltor.infrastructure.pdf import python_package_renderer
+        from quiltor.infrastructure.pdf import python_package_renderer, warn_if_sandbox_disabled
 
-        server.run(
-            port=port,
-            no_open=no_open,
-            print_token=print_token,
-            application=server.build_web_application(render_pdf=python_package_renderer()),
-        )
+        application = server.build_web_application(render_pdf=python_package_renderer())
+        warn_if_sandbox_disabled(application.observability.logger)
+        server.run(port=port, no_open=no_open, print_token=print_token, application=application)
 
 
 @app.command()
@@ -472,6 +491,15 @@ def usage_report(
     if limits:
         argv += ["--limits", limits]
     raise typer.Exit(code=run_usage_report(argv))
+
+
+@usage_app.command("probe")
+def usage_probe() -> None:
+    """One small real call to Claude: model, token classes and cost; the provider bills it."""
+    _load_config()
+    from quiltor.hosts.cli.usage_probe import run as run_usage_probe
+
+    raise typer.Exit(code=run_usage_probe([]))
 
 
 def main_entry() -> None:

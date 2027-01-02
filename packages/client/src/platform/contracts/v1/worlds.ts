@@ -1,4 +1,5 @@
 import type { DamagedWorldSources, WorldInfo } from "../../../modules/story-world";
+import { isRecord } from "../../../shared/isRecord";
 
 export interface WorldInfoWireV1 {
   id: string;
@@ -69,10 +70,6 @@ function requireWorldInfo(value: unknown): WorldInfoWireV1 {
   return wire as WorldInfoWireV1;
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-
 function strings<K extends string>(value: unknown, keys: readonly K[]): Record<K, string> {
   if (!isRecord(value) || !keys.every((key) => typeof value[key] === "string")) {
     throw new TypeError("Invalid damaged world source");
@@ -80,8 +77,8 @@ function strings<K extends string>(value: unknown, keys: readonly K[]): Record<K
   return Object.fromEntries(keys.map((key) => [key, value[key]])) as Record<K, string>;
 }
 
-/** The answer of GET /api/backups/damaged (T-439-2). */
-export function decodeDamagedWorldSourcesV1(value: unknown): DamagedWorldSources {
+/** The answer of GET /api/backups/damaged (T-439-2), contract version 2 (`kind`, T-565). */
+export function decodeDamagedWorldSourcesV2(value: unknown): DamagedWorldSources {
   if (!isRecord(value) || typeof value.title !== "string") {
     throw new TypeError("Invalid damaged world sources");
   }
@@ -93,7 +90,14 @@ export function decodeDamagedWorldSourcesV1(value: unknown): DamagedWorldSources
   }
   const result: DamagedWorldSources = {
     title: value.title,
-    versions: value.versions.map((entry) => strings(entry, ["id", "created", "message"] as const)),
+    versions: value.versions.map((entry) => {
+      const version = strings(entry, ["id", "created", "message", "kind"] as const);
+      const { kind } = version;
+      if (kind !== "automatic" && kind !== "manual") {
+        throw new TypeError("Invalid damaged world source");
+      }
+      return { ...version, kind };
+    }),
     historyAvailable: value.historyAvailable,
     local: value.local.map((entry) => {
       const named = strings(entry, ["name", "created"] as const);

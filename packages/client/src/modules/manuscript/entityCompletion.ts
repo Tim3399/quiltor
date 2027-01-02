@@ -37,14 +37,15 @@ function completionSpellings(value: string): readonly [string, string] {
 }
 
 /**
- * One edit per five folded characters turns the writer's 80% similarity requirement into a
- * countable rule at every name length. The rule doubles as the length threshold: below five
+ * One edit per five folded characters, never more than two, as on the server
+ * (entity_resolution.edit_budget): a long name must not be guessed further here than the server
+ * would resolve it (T-297). The rule doubles as the length threshold: below five
  * characters the budget is zero and nothing is guessed at all. That matters, because at two or
  * three letters almost every name is one edit from almost every other beginning, and a wrong
  * suggestion accepted with a single Tab silently replaces a correctly typed word.
  */
-function editBudget(length: number): number {
-  return Math.floor(length / 5);
+export function editBudget(length: number): number {
+  return Math.min(2, Math.floor(length / 5));
 }
 
 /**
@@ -164,7 +165,7 @@ function closestName(
   const typedSpellings = completionSpellings(prefix);
   const typed = typedSpellings[1];
   if (!typed) return null;
-  // The 80% threshold belongs to what the writer actually entered. A valid `ph` pair may collapse
+  // The edit budget belongs to what the writer actually entered. A valid `ph` pair may collapse
   // for phonetic comparison, but must not make the input look shorter and therefore stricter.
   const budget = editBudget(typedSpellings[0].length);
   if (!budget) return null;

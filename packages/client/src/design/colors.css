@@ -313,6 +313,10 @@
   --edge-label-bg: var(--graph-edge-label-bg);
   --edge-label-text: var(--graph-edge-label-text);
 
+  /* The writing garden: growth is what these two mean (T-489). */
+  --garden-leaf: var(--moss);
+  --garden-blossom: var(--gold);
+
   /* Compatibility aliases. New component CSS should use the semantic names above. */
   --canvas: var(--surface-canvas);
   --chrome: var(--surface-chrome);

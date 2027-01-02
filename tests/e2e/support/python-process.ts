@@ -1,5 +1,8 @@
-import { type ChildProcess, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 /**
@@ -46,7 +49,7 @@ const MACHINE_PATHS = new Set([
  * This process's environment for a spec's own Quiltor: whatever the machine has set, data,
  * models and settings lie below `home`, and a sign-in stays in memory (D-T-527-2).
  */
-export function isolatedEnvironment(home: string): NodeJS.ProcessEnv {
+function isolatedEnvironment(home: string): NodeJS.ProcessEnv {
   const inherited = Object.entries(process.env).filter(([name]) => !MACHINE_PATHS.has(name));
   return {
     ...Object.fromEntries(inherited),
@@ -95,7 +98,7 @@ function describeFetchError(error: unknown): string {
   return reason ? `${error.message} (${reason})` : error.message;
 }
 
-export async function waitFor(url: string, process_: ChildProcess, output: () => string) {
+async function waitFor(url: string, process_: ChildProcess, output: () => string) {
   const deadline = Date.now() + 45_000;
   let last = "no request was made";
   while (Date.now() < deadline) {
@@ -113,7 +116,7 @@ export async function waitFor(url: string, process_: ChildProcess, output: () =>
   throw new Error(`${url} did not come up. Last attempt: ${last}.\n${output()}`);
 }
 
-export async function terminate(child: ChildProcess) {
+async function terminate(child: ChildProcess) {
   if (child.exitCode !== null || child.pid === undefined) return;
   const exited = new Promise((resolve) => child.once("exit", resolve));
   // The Windows launcher starts the interpreter as a child, so kill the whole tree there.
@@ -123,4 +126,53 @@ export async function terminate(child: ChildProcess) {
     child.kill("SIGTERM");
   }
   await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, 5_000))]);
+}
+
+/** Python processes of one spec: they share a scratch folder and end together. */
+export class PythonProcesses {
+  readonly scratch: string;
+  private readonly python = pythonCommand();
+  private readonly children: ChildProcess[] = [];
+  private readonly logs: string[] = [];
+
+  /** `home`: the folder in the scratch folder that is every process's QUILTOR_HOME. */
+  constructor(
+    prefix: string,
+    private readonly home: string,
+  ) {
+    this.scratch = mkdtempSync(join(tmpdir(), prefix));
+  }
+
+  /** Starts a process and waits until all its addresses answer. */
+  async start(
+    name: string,
+    args: string[],
+    environment: Record<string, string>,
+    ...urls: string[]
+  ): Promise<void> {
+    const [python, prefix] = this.python;
+    const child = spawn(python, [...prefix, ...args], {
+      cwd: ROOT,
+      env: {
+        ...isolatedEnvironment(join(this.scratch, this.home)),
+        PYTHONUNBUFFERED: "1",
+        ...environment,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const collect = (chunk: Buffer) => this.logs.push(`[${name}] ${chunk.toString()}`);
+    child.stdout?.on("data", collect);
+    child.stderr?.on("data", collect);
+    this.children.push(child);
+    for (const url of urls) await waitFor(url, child, this.output);
+  }
+
+  /** The tail of what the processes wrote, for a failure report. */
+  readonly output = () => this.logs.join("").slice(-4000);
+
+  readonly stop = async () => {
+    await Promise.all(this.children.map(terminate));
+    // Windows may free a dead process's locks (`.quiltor-processes`, T-437) a moment after it ended.
+    rmSync(this.scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  };
 }

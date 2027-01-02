@@ -32,6 +32,7 @@ from quiltor.bootstrap.application import AssistantServices
 from quiltor.hosts.web import server
 from quiltor.infrastructure.persistence.sqlite import config, world_catalog
 from tests.python.request_timeout import REQUEST_TIMEOUT
+from tests.python.serving import serve
 from tests.python.web_support import make_directories
 
 TITLE_DE = "Der gläserne Atlas"
@@ -53,13 +54,10 @@ class _Server:
         self.application.prepare()
         self.httpd = server.Server(("127.0.0.1", 0), server.Handler, self.application)
         self.port = self.httpd.server_address[1]
-        self.thread = threading.Thread(target=self.httpd.serve_forever, daemon=True)
-        self.thread.start()
+        self.stop_server = serve(self.httpd)
 
     def close(self) -> None:
-        self.httpd.shutdown()
-        self.httpd.server_close()
-        self.thread.join(timeout=5)
+        self.stop_server()
         self.application.close()
 
     def request(self, method: str, path: str, payload=None, headers=None):
@@ -652,7 +650,7 @@ class PreviewOwnershipTests(unittest.TestCase):
     def _change(self, world_id):
         location = self.worlds.paths_for(world_id).documents
         manuscript = self.documents.load("manuscript", location.database)
-        state = manuscript.state
+        state: dict[str, Any] = manuscript.state
         state["chapters"][0]["body"] += " Neu."
         self.documents.save("manuscript", state, manuscript.revision, location)
         return self.worlds.finish_promotion(world_id)

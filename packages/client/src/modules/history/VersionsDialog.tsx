@@ -105,8 +105,6 @@ export function VersionsDialog({
           <TabPanel value="backups" className="versions-dialog__panel">
             {active === "backups" && (
               <BackupDialog
-                embedded
-                onClose={onClose}
                 flush={flush}
                 onDocumentsReplaced={onDocumentsReplaced}
                 outcome={outcome}
@@ -120,8 +118,6 @@ export function VersionsDialog({
               {active === "sync" && (
                 <div className="versions-dialog__pane">
                   <CloudDialog
-                    embedded
-                    onClose={onClose}
                     flush={flush}
                     manuscript={manuscript}
                     onDocumentsReplaced={onDocumentsReplaced}

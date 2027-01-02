@@ -8,6 +8,7 @@
  */
 
 import {
+  ascii,
   orientationTransform,
   readExifOrientation,
   withUprightOrientation,
@@ -55,12 +56,6 @@ export async function preparedMapImageIssue(content: Blob): Promise<PreparedMapI
     return null;
   }
   return "unsupported_format";
-}
-
-function ascii(bytes: Uint8Array, offset: number, expected: string): boolean {
-  return [...expected].every(
-    (character, index) => bytes[offset + index] === character.charCodeAt(0),
-  );
 }
 
 export async function prepareMapImage(file: Blob): Promise<Blob> {

@@ -28,7 +28,7 @@ export function createPlaceFlowNodes({
   onPlaceDisplayChange,
   sourceUrl,
   host,
-  livePosition,
+  livePositions,
   zoomTier,
   viewportZoom,
   t,
@@ -45,7 +45,7 @@ export function createPlaceFlowNodes({
    */
   host?: LevelRect;
   /**
-   * Where a card is being dragged to right now.
+   * Where the cards being dragged are right now.
    *
    * A card standing on a laid-out map is derived from that map's anchor rather
    * than held in the flow's own node list, so the movement React Flow reports
@@ -53,7 +53,7 @@ export function createPlaceFlowNodes({
    * gesture and appear somewhere else on release. The same reason the map and
    * its frame needed it; the same cure.
    */
-  livePosition?: { id: string; x: number; y: number } | null;
+  livePositions?: LivePositions;
   measuring: boolean;
   measureSelection: string[];
   onOpenLevel: (place: FigureNode) => void;
@@ -77,6 +77,7 @@ export function createPlaceFlowNodes({
     // story-node graphs the favourite stacking (T-129, D-73 R7) is written for. A pin is only
     // ever drawn on a map, and `host` is the map it stands on.
     const onMap = pin || host !== undefined;
+    const live = livePositions?.get(place.id);
     return {
       id: place.id,
       type: "place",
@@ -93,11 +94,7 @@ export function createPlaceFlowNodes({
           ? { origin: [0.5, 0.5] as [number, number] }
           : {}),
       position:
-        livePosition?.id === place.id
-          ? { x: livePosition.x, y: livePosition.y }
-          : host
-            ? anchoredPoint(place, host, guesses.get(place.id))
-            : placePosition(place),
+        live ?? (host ? anchoredPoint(place, host, guesses.get(place.id)) : placePosition(place)),
       // Only ever spelled out when it is false. A node saying it is
       // draggable overrides the surface's own interactivity switch, which
       // is why the dock's lock left everything as movable as before.
@@ -171,6 +168,9 @@ export function mapBoxPatch(
   return { mapX: box.x, mapY: box.y, mapWidth: box.width, mapHeight: box.height };
 }
 
+/** Where a running drag has taken what is derived from the level: maps and the places on them. */
+export type LivePositions = ReadonlyMap<string, { x: number; y: number }>;
+
 /**
  * The maps opened out on this level.
  *
@@ -187,7 +187,7 @@ export function createPlaceMapNodes({
   cropOverride,
   adjustingId,
   liveSize,
-  livePosition,
+  livePositions,
   gridSize,
   zoom,
   picturesVisible,
@@ -212,14 +212,14 @@ export function createPlaceMapNodes({
    */
   liveSize: ({ id: string } & MapBox) | null;
   /**
-   * Where a handle is dragging this map right now.
+   * Where the maps being dragged are right now.
    *
    * Same reason as the size above: React Flow reports the position it is
    * dragging a node to as a change, and a derived node is not in the list those
    * changes are applied to, so the map would sit still and then appear at its
    * new place the moment the pointer is released.
    */
-  livePosition: { id: string; x: number; y: number } | null;
+  livePositions: LivePositions;
   gridSize: number;
   /** What the canvas is magnified by right now. */
   zoom: number;
@@ -230,7 +230,7 @@ export function createPlaceMapNodes({
 }): PlaceMapFlowNode[] {
   return places.filter(isExpandedMap).map((place) => {
     const live = liveSize?.id === place.id ? liveSize : undefined;
-    const moved = livePosition?.id === place.id ? livePosition : undefined;
+    const moved = livePositions.get(place.id);
     // Always present here: `isExpandedMap` lets no map through without both sides.
     const width = live?.width ?? (place.mapWidth as number);
     const height = live?.height ?? (place.mapHeight as number);
@@ -389,49 +389,18 @@ export function createMeasurePointNodes(points: readonly { x: number; y: number 
  * along when the map underneath is moved or resized.
  */
 export function createPinNodes({
-  nodes,
   maps,
-  measuring,
-  measureSelection,
-  onOpenLevel,
-  onExpandMap,
-  onPlaceDisplayChange,
-  sourceUrl,
-  livePosition,
-  zoomTier,
-  viewportZoom,
-  t,
-}: {
-  nodes: FigureNode[];
+  ...options
+}: Omit<Parameters<typeof createPlaceFlowNodes>[0], "places" | "host"> & {
   maps: FigureNode[];
-  measuring: boolean;
-  measureSelection: string[];
-  onOpenLevel: (place: FigureNode) => void;
-  onExpandMap: (place: FigureNode) => void;
-  onPlaceDisplayChange?: (place: FigureNode, display: "card" | "pin") => void;
-  sourceUrl: (imageId: string) => string;
-  livePosition?: { id: string; x: number; y: number } | null;
-  zoomTier: SemanticZoomTier;
-  viewportZoom: number;
-  t: Translate;
 }): PlaceFlowNode[] {
   return maps.flatMap((map) => {
     const host = mapRect(map);
     if (!host) return [];
     return createPlaceFlowNodes({
-      nodes,
-      places: nodes.filter((node) => isPlace(node) && node.parentPlaceId === map.id),
-      measuring,
-      measureSelection,
-      onOpenLevel,
-      onExpandMap,
-      onPlaceDisplayChange,
-      sourceUrl,
+      ...options,
+      places: options.nodes.filter((node) => isPlace(node) && node.parentPlaceId === map.id),
       host,
-      livePosition,
-      zoomTier,
-      viewportZoom,
-      t,
     });
   });
 }

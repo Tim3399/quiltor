@@ -4,12 +4,8 @@ import requestFixture from "../../../../../contracts/fixtures/native-bridge/requ
 import successFixture from "../../../../../contracts/fixtures/native-bridge/success.v1.json";
 import manifest from "../../../../../contracts/manifest.json";
 import schema from "../../../../../contracts/native-bridge/v1.schema.json";
+import { installBrokenHost, installDesktopHost } from "../testing/desktopHost";
 import { desktopFileGateway } from "./desktopFileGateway";
-import type { NativeBridgeV1 } from "./nativeBridgeV1";
-
-function installBridge(invoke: ReturnType<typeof vi.fn>) {
-  window.pywebview = { api: { invoke: invoke as NativeBridgeV1["invoke"] } };
-}
 
 afterEach(() => {
   delete window.pywebview;
@@ -19,7 +15,7 @@ afterEach(() => {
 describe("native bridge v1", () => {
   it("builds the registered file.save request and correlates its success response", async () => {
     const invoke = vi.fn().mockResolvedValue(successFixture);
-    installBridge(invoke);
+    installDesktopHost(invoke);
     const gateway = desktopFileGateway(() => requestFixture.id);
 
     await expect(gateway?.save("Kapitel.md", new Blob(["# Kapitel\n"]))).resolves.toEqual({
@@ -29,7 +25,7 @@ describe("native bridge v1", () => {
   });
 
   it("keeps structured native error codes intact", async () => {
-    installBridge(vi.fn().mockResolvedValue(errorFixture));
+    installDesktopHost(vi.fn().mockResolvedValue(errorFixture));
     const gateway = desktopFileGateway(() => errorFixture.id);
 
     await expect(gateway?.save("Kapitel.md", new Blob(["Text"]))).resolves.toEqual({
@@ -39,7 +35,7 @@ describe("native bridge v1", () => {
   });
 
   it("turns rejected bridge promises into a stable local code", async () => {
-    installBridge(vi.fn().mockRejectedValue(new Error("C:/private/traceback.py:42")));
+    installBrokenHost();
     const gateway = desktopFileGateway(() => "request-rejected");
 
     await expect(gateway?.save("Kapitel.md", new Blob(["Text"]))).resolves.toEqual({
@@ -69,7 +65,7 @@ describe("native bridge v1", () => {
       },
     },
   ])("rejects a response outside the strict v1 envelope", async (response) => {
-    installBridge(vi.fn().mockResolvedValue(response));
+    installDesktopHost(vi.fn().mockResolvedValue(response));
     const gateway = desktopFileGateway(() => successFixture.id);
 
     await expect(gateway?.save("Kapitel.md", new Blob(["Text"]))).resolves.toEqual({
@@ -79,7 +75,7 @@ describe("native bridge v1", () => {
   });
 
   it("does not take a session.reopen result for the answer to a file save", async () => {
-    installBridge(
+    installDesktopHost(
       vi.fn().mockResolvedValue({ ...successFixture, result: { code: "b1Zk0xQ2u9d7" } }),
     );
     const gateway = desktopFileGateway(() => successFixture.id);
@@ -100,10 +96,17 @@ describe("native bridge v1", () => {
       "fixtures/native-bridge/error.v1.json",
       "fixtures/native-bridge/session-reopen-request.v1.json",
       "fixtures/native-bridge/session-reopen-success.v1.json",
+      "fixtures/native-bridge/browser-open-request.v1.json",
+      "fixtures/native-bridge/browser-open-success.v1.json",
     ]);
     expect(request.required).toEqual(["version", "id", "operation", "payload"]);
     expect(request.properties.version.const).toBe(1);
-    expect(request.properties.operation.enum).toEqual(["file.save", "session.reopen"]);
+    expect(request.properties.operation.enum).toEqual([
+      "file.save",
+      "session.reopen",
+      "browser.open",
+    ]);
+    expect(schema.$defs.browserOpenPayload.required).toEqual(["url"]);
     expect(schema.$defs.fileSavePayload.required).toEqual(["name", "content", "encoding"]);
     expect(schema.$defs.fileSavePayload.properties.encoding.const).toBe("base64");
     expect(schema.$defs.nativeError.properties.params.oneOf).toHaveLength(2);

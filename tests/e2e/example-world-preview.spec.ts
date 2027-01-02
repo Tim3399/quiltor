@@ -234,6 +234,7 @@ test.describe("example world preview", () => {
   test("a second one gets a number, is marked and comes after the author's own", async ({
     page,
   }) => {
+    // world: reads no world content, an empty world is enough.
     const ownWorld = await createTestWorld(page, TITLE_DE);
     await page.goto("/");
     const id = await openExampleFromHelp(page);

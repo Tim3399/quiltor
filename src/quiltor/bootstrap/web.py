@@ -6,9 +6,10 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import threading
 from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
@@ -18,8 +19,10 @@ from quiltor import resources, start_stop
 from quiltor.application.backups import BackupAuthorization, WorldBackupContext
 from quiltor.application.capabilities import Feature, FeatureAvailability
 from quiltor.application.documents import DocumentLocation
+from quiltor.application.render_slots import RenderSlots
 from quiltor.application.worlds.active_writes import ActiveWorldWrites
 from quiltor.application.worlds.lifecycle_locks import WorldLifecycleLocks
+from quiltor.application.worlds.types import OpenedWorld
 from quiltor.bootstrap.application import (
     ApplicationServices,
     AssistantServices,
@@ -32,19 +35,34 @@ from quiltor.bootstrap.application import (
     build_identity,
     build_observability,
     build_writing_assistance_service,
+    configured_whole_number,
+)
+from quiltor.bootstrap.map_image_sweeps import MapImageSweeps
+from quiltor.bootstrap.periodic_versions import PeriodicVersions
+from quiltor.delivery.http.rate_limit import JobRateLimiter
+from quiltor.delivery.http.world_quota import (
+    DEFAULT_MAX_BYTES,
+    DEFAULT_MIN_FREE,
+    MAX_BYTES_ENV,
+    MIN_FREE_ENV,
+    positive_env_int,
+    storage_low,
 )
 from quiltor.infrastructure.backup.authorization import EndpointBoundBackupAuthorizer
 from quiltor.infrastructure.inference.endpoint import DEFAULT_MODEL_NAME
 from quiltor.infrastructure.inference.usage_limits_file import UsageLimitsSource
+from quiltor.infrastructure.observability.metered_lock import MeteredLock
 from quiltor.infrastructure.pdf import unavailable
+from quiltor.infrastructure.persistence.assistant_consent import SQLiteConsentStore
 from quiltor.infrastructure.persistence.assistant_usage import (
     AssistantUsageLedger,
     UsageWindows,
     ledger_path,
 )
 from quiltor.infrastructure.persistence.sqlite.config import SQLitePaths
-from quiltor.infrastructure.persistence.sqlite.health import is_damage
+from quiltor.infrastructure.persistence.sqlite.health import check_copy, is_damage
 from quiltor.infrastructure.persistence.staging_sweep import sweep_orphaned_staging
+from quiltor.infrastructure.persistence.world_locks import HistoryThenApplication
 from quiltor.infrastructure.platform.ports import AppDirectories
 from quiltor.infrastructure.platform.process_presence import (
     ALONE,
@@ -54,7 +72,9 @@ from quiltor.infrastructure.platform.process_presence import (
 )
 from quiltor.infrastructure.platform.restore_staging import start_restore_sweep
 from quiltor.infrastructure.platform.runtime_target import ProcessRole, current_target
+from quiltor.modules.assistant.consent import ServerAiConsent
 from quiltor.modules.assistant.ports import AssistantInstallation, InferenceEngine
+from quiltor.modules.assistant.sampling import MAX_SEED, EvalSampling, is_seed
 from quiltor.modules.assistant.usage_meter import UsageMeter
 from quiltor.modules.assistant.usage_policy import LimitsPolicy
 from quiltor.modules.identity.auth import SessionData
@@ -86,24 +106,32 @@ class WebWorldContext:
         return self.document_location.backups
 
 
+#: A world's history lock and then the application lock, by world id.
+HistoryLock = Callable[[str], AbstractContextManager[None]]
+
+
 @dataclass(frozen=True, slots=True)
 class WorldRouteServices:
     worlds: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     syncable: bool = True
     example_worlds: Any = None
     # A preview a save is on its way to is not discarded (T-430).
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
     # No default: a table of its own would exclude nobody (T-502).
     world_lifecycle: WorldLifecycleLocks = field(kw_only=True)
+    # A person opened a world, with its owner: called under `lock` (D-781).
+    world_opened: Callable[[OpenedWorld, str], None] = lambda _world, _owner: None
+    # Removes the assistant's jobs of a world that is gone for good, by owner and world (T-705).
+    forget_world_jobs: Callable[[str, str], None] = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
 class DocumentRouteServices:
     documents: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     render_pdf: Callable[[str], bytes]
-    issue_render_token: Callable[[str], str]
+    issue_render_token: Callable[[str, str], str]
     # A preview's first saved change makes it a real world with a title of its own.
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
     # The PDF route logs its failure category (F-269-13).
@@ -113,12 +141,17 @@ class DocumentRouteServices:
     # No token without a renderer, and none kept after a failed render (N2, D-667).
     render_available: bool = True
     release_render_token: Callable[[str], object] = lambda _token: None
+    # A hosted server renders only a few books at once (T-550).
+    hosted: bool = False
+    render_slots: RenderSlots = field(default_factory=RenderSlots)
+    # A new sitting keeps an automatic version of the state before it (T-233).
+    before_save: Callable[[WebWorldContext, str], None] = lambda _world, _owner: None
 
 
 @dataclass(frozen=True, slots=True)
 class ManuscriptExportRouteServices:
     manuscript_export: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,15 +162,22 @@ class AssistantRouteServices:
     assistant: Any
     assistant_jobs: Any
     assistant_installation: AssistantInstallation
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     identity: Identity
     # None where one person owns the server: the limit only protects a shared one.
     max_open_jobs: int | None
-    installable: bool = True
     # Whether jobs may name a client engine (T-61, QUILTOR_ASSISTANT_CLIENT_AI).
     client_ai: bool = True
     # Hands the model calls of client-engine jobs to the browser (T-61).
     relay_tickets: Any = None
+    # A nearly full disk of a hosted server takes no new job (T-553).
+    disk_low: Callable[[], bool] = lambda: False
+    # QUILTOR_EVAL=1 only (T-289): the evaluation runner's sampling; None in the product.
+    eval_sampling: EvalSampling | None = None
+    # None where the server engine needs no agreement: one owner, or a model of her own.
+    consent: ServerAiConsent | None = None
+    # None where one person owns the server.
+    job_limiter: JobRateLimiter | None = None
 
 
 class BackupAuthorizationSource(Protocol):
@@ -152,38 +192,43 @@ class BackupRouteServices:
     worlds: Any
     identity: Identity
     observability: ObservabilityServices
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     backup_authorization: BackupAuthorizationSource
     syncable: bool = True
+    # A hosted server does not tell where its folders are (S268-10).
+    hosted: bool = field(default=False, kw_only=True)
     # After a successful restore: damage met later is new and is logged again (D-536).
     forget_world_damage: Callable[[str], None] = lambda _world_id: None
     # The way back to a world whose file cannot be read (T-439-2).
     damaged_worlds: Any = None
     # No default: a table of its own would exclude nobody (T-502).
     world_lifecycle: WorldLifecycleLocks = field(kw_only=True)
+    # The world's history lock, then `lock`: around every write of a history (T-233).
+    history_lock: HistoryLock = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
 class SynchronizationRouteServices:
     synchronization: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     backup_authorization: BackupAuthorizationSource
     worlds: Any = None
     default_endpoint: Callable[[], str] = lambda: ""
+    history_lock: HistoryLock = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
 class PlaceMapRouteServices:
     place_maps: Any
     observability: ObservabilityServices
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     finish_promotion: Callable[[str], Mapping[str, Any]] = lambda _world_id: {}
 
 
 @dataclass(frozen=True, slots=True)
 class ProjectTransferRouteServices:
     project_transfer: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     worlds: Any = None  # the world limit of a hosted account (S268-9)
     syncable: bool = True
 
@@ -191,7 +236,7 @@ class ProjectTransferRouteServices:
 @dataclass(frozen=True, slots=True)
 class ManuscriptImportRouteServices:
     manuscript_import: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     worlds: Any = None  # the world limit of a hosted account (S268-9)
     syncable: bool = True
 
@@ -199,7 +244,7 @@ class ManuscriptImportRouteServices:
 @dataclass(frozen=True, slots=True)
 class HistoryRouteServices:
     history: Any
-    lock: threading.Lock
+    lock: AbstractContextManager[bool]
     # The one write the history routes have (T-87 B): putting a version back. Only
     # that bound use case, not the whole backups slice, so the routes stay narrow.
     restore_version: Any = None
@@ -207,6 +252,9 @@ class HistoryRouteServices:
     version_restored: Any = None
     # After a successful restore: damage met later is new and is logged again (D-536).
     forget_world_damage: Callable[[str], None] = lambda _world_id: None
+    # Why automatic versions have stopped for a world (T-233), None where they have not.
+    automatic_stopped: Callable[[str], str | None] = lambda _world_id: None
+    history_lock: HistoryLock = field(kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -214,7 +262,6 @@ class IdentityRouteServices:
     identity: Identity
     observability: ObservabilityServices
     version: str
-    syncable: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,17 +307,10 @@ def assistant_client_ai(configured: str) -> bool:
 
 def assistant_max_open_jobs(configured: str) -> int:
     """QUILTOR_ASSISTANT_MAX_OPEN_JOBS, or the default when unset or empty."""
-    configured = configured.strip()
-    if not configured:
-        return DEFAULT_ASSISTANT_MAX_OPEN_JOBS
-    if not (configured.isascii() and configured.isdigit()) or not (
-        1 <= int(configured) <= MAX_ASSISTANT_MAX_OPEN_JOBS
-    ):
-        raise RuntimeError(
-            "QUILTOR_ASSISTANT_MAX_OPEN_JOBS must be a whole number from 1 to "
-            f"{MAX_ASSISTANT_MAX_OPEN_JOBS}."
-        )
-    return int(configured)
+    number = configured_whole_number(
+        "QUILTOR_ASSISTANT_MAX_OPEN_JOBS", configured, 1, MAX_ASSISTANT_MAX_OPEN_JOBS
+    )
+    return DEFAULT_ASSISTANT_MAX_OPEN_JOBS if number is None else number
 
 
 def trusted_proxies(configured: str) -> frozenset[str]:
@@ -294,23 +334,19 @@ CSP_MODES = ("report-only", "enforce", "off")
 _CSP_ORIGIN = re.compile(r"https://[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*(?::[0-9]{1,5})?")
 
 
-def csp_mode(configured: str, profile: str = "local") -> str:
-    """QUILTOR_CSP: `enforce`, `report-only` or `off`, with a default per operation profile.
+def csp_mode(configured: str) -> str:
+    """QUILTOR_CSP: `enforce`, `report-only` or `off`; `enforce` where nobody set it.
 
-    D-198 (S269-1). The default comes from the profile, so an instance enforces without anyone
-    setting a variable: hosted and every web instance without identity (local, self-hosted).
-    An operator may step back to `report-only` while a blocked resource is reported, or widen
-    connect-src with QUILTOR_CSP_CONNECT_EXTRA when a model host changes (D-197); both are the
-    documented ways out (docker-compose.yml). The desktop window stays on `report-only` until an
-    export under `enforce` has been proven in WebView2 and WKWebView: pywebview builds its
-    bridge with `new Function`.
+    D-198 (S269-1): so every instance enforces without a variable. The desktop app does since
+    T-277, when its bridge stopped needing `eval`; `tests/desktop/window_smoke.py` runs it that
+    way in all three web views. An operator may step back to `report-only` while a blocked
+    resource is reported, or widen connect-src with QUILTOR_CSP_CONNECT_EXTRA when a model host
+    changes (D-197).
     """
     configured = configured.strip()
     if configured and configured not in CSP_MODES:
         raise RuntimeError("QUILTOR_CSP must be report-only, enforce or off.")
-    if configured:
-        return configured
-    return "report-only" if profile == DESKTOP else "enforce"
+    return configured or "enforce"
 
 
 def csp_connect_extra(configured: str) -> tuple[str, ...]:
@@ -326,9 +362,13 @@ def csp_connect_extra(configured: str) -> tuple[str, ...]:
 
 
 def content_security_policy(
-    mode: str, *, connect_extra: tuple[str, ...] = (), test_hooks: bool = False
+    mode: str,
+    *,
+    connect_extra: tuple[str, ...] = (),
+    client_ai: bool = True,
 ) -> tuple[str, str] | None:
-    """The header name and value every HTML answer carries, or None when switched off.
+    """The header name and value every HTML answer and the model's worker carry, or None when
+    switched off.
 
     No report-uri: violations are seen in the browser console and by the product suite.
     """
@@ -336,9 +376,9 @@ def content_security_policy(
         return None
     policy = json.loads(CSP_POLICY_FILE.read_text(encoding="utf-8"))
     directives = {name: list(values) for name, values in policy["directives"].items()}
-    directives["connect-src"] += policy["webllmHosts"]
-    if test_hooks:
-        directives["connect-src"].append(policy["testHooksOrigin"])
+    if client_ai:  # all only for an engine of the author's own (T-287, T-277, T-264)
+        directives["script-src"] += policy["clientAiScriptSrc"]
+        directives["connect-src"] += policy["webllmHosts"] + policy["providerHosts"]
     directives["connect-src"] += list(connect_extra)
     value = "; ".join(f"{name} {' '.join(values)}" for name, values in directives.items())
     name = "Content-Security-Policy" if mode == "enforce" else "Content-Security-Policy-Report-Only"
@@ -348,6 +388,59 @@ def content_security_policy(
 HOSTED = "hosted"
 DESKTOP = "desktop"
 LOCAL = "local"
+
+
+def eval_sampling(flag: str, raw: str, operation_profile: str) -> EvalSampling | None:
+    """QUILTOR_EVAL and QUILTOR_EVAL_SAMPLING, read once at startup (T-289, D-213).
+
+    Unset, empty or `0`: no override, and QUILTOR_EVAL_SAMPLING is ignored. `1`: the JSON
+    object `{temperature, seed, max_tokens}` fixes those values; any of them may be left
+    out, and without the variable the product values stay while a job may still name its
+    own `evalSeed`. A hosted server refuses to start with the switch on (D-215), because
+    there one account's evaluation would steer the sampling of everybody's jobs.
+    """
+
+    if flag in ("", "0"):
+        return None
+    if flag != "1":
+        raise RuntimeError("QUILTOR_EVAL must be 0 or 1.")
+    if operation_profile == HOSTED:
+        raise RuntimeError(
+            "QUILTOR_EVAL=1 is for evaluation runs only and is refused on a hosted "
+            "(multi-user) server."
+        )
+    if not raw.strip():
+        return EvalSampling()
+    error = (
+        "QUILTOR_EVAL_SAMPLING must be a JSON object with temperature (0 to 2), seed "
+        f"(0 to {MAX_SEED}) and max_tokens (at least 1), each optional."
+    )
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        raise RuntimeError(error) from None
+    if not isinstance(value, dict) or set(value) - {"temperature", "seed", "max_tokens"}:
+        raise RuntimeError(error)
+    temperature = value.get("temperature")
+    seed = value.get("seed")
+    max_tokens = value.get("max_tokens")
+    if temperature is not None and (
+        isinstance(temperature, bool)
+        or not isinstance(temperature, (int, float))
+        or not 0 <= temperature <= 2
+    ):
+        raise RuntimeError(error)
+    if seed is not None and not is_seed(seed):
+        raise RuntimeError(error)
+    if max_tokens is not None and (
+        isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or max_tokens < 1
+    ):
+        raise RuntimeError(error)
+    return EvalSampling(
+        temperature=None if temperature is None else float(temperature),
+        seed=seed,
+        max_tokens=max_tokens,
+    )
 
 
 def operation_profile_for(*, multi_user: bool, process_role: ProcessRole | None) -> str:
@@ -368,8 +461,7 @@ def operation_profile_for(*, multi_user: bool, process_role: ProcessRole | None)
 def assistant_installable(app: WebApplication) -> bool:
     """Whether a request may install the assistant runtime and model (T-101).
 
-    The status route and GET /api/capabilities both report this, so the two
-    answers cannot drift apart (T-102).
+    GET /api/capabilities is the one place that says so (T-102, T-188).
 
     Both axes count as well (T-102 D2, D-105 F7): without them the install
     route starts nothing (`LocalAssistantInstallation.start_async` answers
@@ -389,8 +481,11 @@ def writing_data_installable(app: WebApplication) -> bool:
 
 
 def grammar_installable(app: WebApplication) -> bool:
-    """Whether a request may install LanguageTool (T-101, T-102)."""
-    return app.installable
+    """Whether a request may install LanguageTool (T-101, T-102).
+
+    Without the grammar feature the installed program would check nothing (T-216).
+    """
+    return app.installable and app.capabilities.is_available(Feature.WRITING_ASSISTANCE_GRAMMAR)
 
 
 @dataclass(slots=True)
@@ -410,19 +505,27 @@ class WebApplication:
     version: str
     public_url: str
     bound_to_loopback: bool
-    lock: threading.Lock
+    lock: MeteredLock
     operation_profile: str = LOCAL
     # How many queued or running assistant jobs one account may have (OIDC only).
     assistant_max_open_jobs: int = DEFAULT_ASSISTANT_MAX_OPEN_JOBS
     # Whether a job may name a client engine (QUILTOR_ASSISTANT_CLIENT_AI, T-61).
     assistant_client_ai: bool = True
+    # The agreement a hosted account gives before an outside provider sees its texts (T-713).
+    server_ai_consent: ServerAiConsent | None = None
+    # How often an account may start jobs (T-713); None on a server with one owner.
+    job_limiter: JobRateLimiter | None = None
     # Reverse proxies whose X-Forwarded-For is believed (QUILTOR_TRUSTED_PROXIES, S268-2).
     trusted_proxies: frozenset[str] = frozenset()
-    # Header for every text/html answer (QUILTOR_CSP, T-61); None sends none.
+    # Header for every text/html answer and the model's worker (QUILTOR_CSP, T-61, T-287);
+    # None sends none.
     content_security_policy: tuple[str, str] | None = None
     # QUILTOR_TEST_HOOKS=1, read from the environment only, never from a request (T-61).
     test_hooks: bool = False
+    # QUILTOR_EVAL=1 only, read at startup (T-289); None means the product's sampling.
+    eval_sampling: EvalSampling | None = None
     active_writes: ActiveWorldWrites = field(default_factory=ActiveWorldWrites)
+    render_slots: RenderSlots = field(default_factory=RenderSlots)
     # One lock per world, held while it is looked up and while a route removes, replaces or
     # sets aside its files (T-501, T-502). Order: always taken BEFORE `lock`, never while
     # `lock` is held, and never two worlds' at once.
@@ -432,6 +535,9 @@ class WebApplication:
     # The sweep of `sweep_staging`, while it runs (T-435).
     sweeping: threading.Thread | None = None
     stop_sweeping: threading.Event = field(default_factory=threading.Event)
+    # Removes the map images an opened world no longer uses (D-781).
+    map_image_sweeps: MapImageSweeps | None = None
+    periodic_versions: PeriodicVersions | None = None
     # World damage already logged, as (world, reason): a client that keeps asking a broken
     # world would otherwise fill the log (T-477).
     damage_logged: set[tuple[str | None, str]] = field(default_factory=set)
@@ -486,6 +592,7 @@ class WebApplication:
             jobs = self.assistant_jobs
             jobs.runner = presence.name
             jobs.release_ended = lambda: presence.release_ended(jobs.release_runner)
+            jobs.look_for_ended = lambda: presence.release_ended(jobs.release_runner, seconds=0)
             start_stop.checkpoint()
             start_restore_sweep(
                 lambda level, name, fields: self.observability.logger.event(level, name, **fields)
@@ -543,6 +650,11 @@ class WebApplication:
         self.sweeping = threading.Thread(target=sweep, name="staging-sweep", daemon=True)
         self.sweeping.start()
 
+    def world_opened(self, world: OpenedWorld, owner_sub: str) -> None:
+        """A person opened this world; called under `lock`."""
+        if self.map_image_sweeps is not None:
+            self.map_image_sweeps.opened(world, owner_sub)
+
     def resolve_world(self, session: SessionData, world_id: str) -> WebWorldContext:
         try:
             opened = self.application.worlds.open(world_id, session.sub)
@@ -569,8 +681,8 @@ class WebApplication:
             summary=opened.summary.public(),
         )
 
-    def issue_render_token(self, subject: str) -> str:
-        return self.identity.issue_render_token(subject)
+    def issue_render_token(self, subject: str, world_id: str = "") -> str:
+        return self.identity.issue_render_token(subject, world_id)
 
     def redeem_render_token(self, token: str) -> str | None:
         return self.identity.redeem_render_token(token)
@@ -589,12 +701,28 @@ class WebApplication:
         self.assistant_jobs.close()
         self.assistant.close()
         self.writing_assistance.close()
-        # The sweep ends before others may take this data folder for free.
+        # The sweeps end before others may take this data folder for free.
+        if self.map_image_sweeps is not None:
+            self.map_image_sweeps.close(SWEEP_STOP_SECONDS)
         self.stop_sweeping.set()
         if self.sweeping is not None:
             self.sweeping.join(timeout=SWEEP_STOP_SECONDS)
+        if self.periodic_versions is not None:
+            self.periodic_versions.close(SWEEP_STOP_SECONDS)
         if self.presence is not None:
             self.presence.leave()
+
+    def before_save(self, world: WebWorldContext, owner_sub: str) -> None:
+        """Called under `lock` before a document of the world is written."""
+        if self.periodic_versions is not None and not world.preview:
+            title = str((world.summary or {}).get("title", ""))
+            self.periodic_versions.before_save(world.id, title, world.document_location, owner_sub)
+
+    def history_lock(self, world_id: str) -> AbstractContextManager[None]:
+        """The world's history lock and then `lock`, for a request that writes a history."""
+        return HistoryThenApplication(
+            lambda: self.application.world_locks.writing_history(world_id), self.lock
+        )
 
     def route_services(self, path: str):
         """Expose only the capabilities owned by the selected route context."""
@@ -607,6 +735,10 @@ class WebApplication:
                 self.application.example_worlds,
                 self.active_writes,
                 world_lifecycle=self.world_lifecycle,
+                world_opened=self.world_opened,
+                forget_world_jobs=lambda owner_sub, world_id: self.assistant_jobs.forget_world(
+                    owner_sub, world_id
+                ),
             )
         if path in {
             "/api/state",
@@ -626,6 +758,9 @@ class WebApplication:
                 render_available=self.render_pdf is not unavailable.render,
                 # Redeeming takes the token out of the store: what a release needs.
                 release_render_token=self.redeem_render_token,
+                hosted=not self.syncable,
+                render_slots=self.render_slots,
+                before_save=self.before_save,
             )
         if path.startswith("/api/assistant"):
             return AssistantRouteServices(
@@ -638,9 +773,12 @@ class WebApplication:
                 self.lock,
                 self.identity,
                 self.assistant_max_open_jobs if self.identity.multi_user else None,
-                assistant_installable(self),
                 self.assistant_client_ai,
                 self.assistant_services.relay_tickets,
+                lambda: storage_low(self.syncable, self.application.worlds),
+                self.eval_sampling,
+                self.server_ai_consent,
+                self.job_limiter,
             )
         if path.startswith("/api/sync"):
             return SynchronizationRouteServices(
@@ -649,6 +787,7 @@ class WebApplication:
                 self.backup_authorization,
                 self.application.worlds,
                 self.application.backups.default_endpoint,
+                history_lock=self.history_lock,
             )
         if path.startswith("/api/backup") or path == "/backup/callback":
             return BackupRouteServices(
@@ -661,7 +800,9 @@ class WebApplication:
                 self.syncable,
                 self.forget_world_damage,
                 self.application.damaged_worlds,
+                hosted=self.operation_profile == HOSTED,
                 world_lifecycle=self.world_lifecycle,
+                history_lock=self.history_lock,
             )
         if path.startswith("/api/place-map"):
             return PlaceMapRouteServices(
@@ -694,6 +835,12 @@ class WebApplication:
                 self.application.worlds.finish_promotion,
                 self.application.backups.version_restored,
                 self.forget_world_damage,
+                automatic_stopped=(
+                    self.periodic_versions.stopped
+                    if self.periodic_versions is not None
+                    else lambda _world_id: None
+                ),
+                history_lock=self.history_lock,
             )
         if path.startswith("/api/writing-assistance"):
             return WritingAssistanceRouteServices(
@@ -713,7 +860,58 @@ class WebApplication:
                 test_hooks=self.test_hooks,
                 window_store_kept=self.window_store_kept,
             )
-        return IdentityRouteServices(self.identity, self.observability, self.version, self.syncable)
+        return IdentityRouteServices(self.identity, self.observability, self.version)
+
+
+#: Set by docker-compose.yml: this deployment has no one-user mode to fall back to.
+OIDC_REQUIRED_ENV = "QUILTOR_OIDC_REQUIRED"
+_REQUIRED = {"1", "true", "yes", "on"}
+_NOT_REQUIRED = {"", "0", "false", "no", "off"}
+_SIGN_IN_VARIABLES = (
+    "QUILTOR_OIDC_ISSUER",
+    "QUILTOR_OIDC_CLIENT_ID",
+    "QUILTOR_OIDC_CLIENT_SECRET",
+    "QUILTOR_PUBLIC_URL",
+)
+
+
+#: What the automatic versions of one account may take on a hosted server; 0 turns them off.
+MAX_PERIODIC_BYTES_ENV = "QUILTOR_MAX_PERIODIC_BYTES_PER_ACCOUNT"
+
+
+def periodic_allowance(hosted: bool) -> int | None:
+    """None on a local server; else a quarter of the account's byte limit unless set."""
+    if not hosted:
+        return None
+    configured = os.environ.get(MAX_PERIODIC_BYTES_ENV, "").strip()
+    if configured.isdecimal():
+        return int(configured)
+    return positive_env_int(MAX_BYTES_ENV, DEFAULT_MAX_BYTES) // 4
+
+
+def _disk_below_floor(folder: Path, size: int) -> bool:
+    try:
+        free = shutil.disk_usage(folder).free
+    except OSError:
+        return False
+    return free - size < positive_env_int(MIN_FREE_ENV, DEFAULT_MIN_FREE)
+
+
+def _require_sign_in_configuration() -> None:
+    """Refuse the start where sign-in is required and not configured (T-686).
+
+    Compose cannot refuse it: it would refuse the backup endpoint alone as well. Without the
+    refusal an empty issuer would silently mean the local identity. So would a value nobody
+    understands: it refuses the start as well.
+    """
+    required = os.environ.get(OIDC_REQUIRED_ENV, "").strip().lower()
+    if required in _NOT_REQUIRED:
+        return
+    if required not in _REQUIRED:
+        raise RuntimeError(f"{OIDC_REQUIRED_ENV} must be 1 or 0.")
+    missing = [name for name in _SIGN_IN_VARIABLES if not os.environ.get(name, "").strip()]
+    if missing:
+        raise RuntimeError(f"Set {', '.join(missing)} before starting (.env, see .env.example).")
 
 
 def _validated_public_url(identity: Identity) -> str:
@@ -753,7 +951,10 @@ def build_usage_meter(
     """
     endpoint = getattr(inference, "endpoint", None)
     model = getattr(endpoint, "model_name", None)
-    limits = UsageLimitsSource.from_environment(os.environ, observability.logger)
+    # The Claude engine reads the limits file itself (T-712): one source, one log line.
+    limits = getattr(inference, "limits_source", None)
+    if not isinstance(limits, UsageLimitsSource):
+        limits = UsageLimitsSource.from_environment(os.environ, observability.logger)
     path = ledger_path(data)
     ledger = AssistantUsageLedger(
         path,
@@ -769,6 +970,12 @@ def build_usage_meter(
     )
 
 
+def server_ai_is_outside(environ: Mapping[str, str]) -> bool:
+    """Whether the server engine is an outside provider, which an account must agree to before
+    its texts go there (T-713). A model of the operator's own needs no agreement."""
+    return environ.get("QUILTOR_AI_PROVIDER", "").strip().lower() == "anthropic"
+
+
 def _lock_timed_out(observability: ObservabilityServices, operation: str) -> None:
     observability.logger.event("warning", "startup.lock_timeout", operation=operation)
 
@@ -782,6 +989,7 @@ def build_web_application(
 ) -> WebApplication:
     """Build one independent web runtime; calling this is the stateful action."""
     start_stop.checkpoint()
+    _require_sign_in_configuration()
 
     base = resources.source_root()
     capabilities = build_feature_availability()
@@ -804,7 +1012,7 @@ def build_web_application(
     ):
         selected_identity.require_token()
     public_url = _validated_public_url(selected_identity)
-    lock = threading.Lock()
+    lock = MeteredLock(observability.metrics)
     # Taken before `lock`, never under it (T-501): the HTTP lookups and the assistant worker.
     # Across processes too, on the same data folder (T-536).
     world_lifecycle = WorldLifecycleLocks(across=application.world_locks.hold)
@@ -815,6 +1023,11 @@ def build_web_application(
     )
     installation = build_assistant_installation(capabilities, runtime_home)
     data = application.worlds.data_directory
+    consent = (
+        ServerAiConsent(SQLiteConsentStore(data / "assistant-consent.sqlite3"))
+        if selected_identity.multi_user and server_ai_is_outside(os.environ)
+        else None
+    )
     # The progress store and the move of the writing assistance's files meet another start
     # here already, before anything runs (T-437).
     with start_lock(data, on_timeout=lambda: _lock_timed_out(observability, "build")):
@@ -827,6 +1040,7 @@ def build_web_application(
             observability=observability,
             capabilities=capabilities,
             inference=inference,
+            before_start=installation.update_runtime,
             # Hosted accounts only; a single local owner has no role to lose (S268-100).
             server_job_gate=(
                 (
@@ -837,6 +1051,7 @@ def build_web_application(
                 if selected_identity.multi_user
                 else None
             ),
+            server_consent=None if consent is None else consent.allows,
         )
         if selected_identity.multi_user:
             # Hosted accounts only: a single local owner is never metered (T-584 p2, F-584-1).
@@ -851,6 +1066,12 @@ def build_web_application(
     operation_profile = operation_profile_for(
         multi_user=selected_identity.multi_user,
         process_role=current_target().process_role,
+    )
+    # Before anything else is handed out: a hosted server with the switch does not start.
+    sampling = eval_sampling(
+        os.environ.get("QUILTOR_EVAL", ""),
+        os.environ.get("QUILTOR_EVAL_SAMPLING", ""),
+        operation_profile,
     )
     return WebApplication(
         application=application,
@@ -868,18 +1089,43 @@ def build_web_application(
         bound_to_loopback=(os.environ.get("QUILTOR_HOST", "127.0.0.1") in LOOPBACK_HOSTS),
         lock=lock,
         world_lifecycle=world_lifecycle,
+        map_image_sweeps=MapImageSweeps(
+            application.map_image_sweep,
+            application.worlds.open_if_there,
+            lock,
+            world_lifecycle,
+            observability.logger,
+        ),
         operation_profile=operation_profile,
+        server_ai_consent=consent,
+        # Hosted accounts only: the local owner pays with her own machine.
+        job_limiter=JobRateLimiter() if selected_identity.multi_user else None,
+        periodic_versions=PeriodicVersions(
+            application.history_store,
+            application.sync_states,
+            application.world_locks,
+            lock,
+            lambda: application.worlds,
+            observability.logger,
+            check_copy,
+            account_allowance=periodic_allowance(selected_identity.multi_user),
+            disk_low=lambda size: (
+                selected_identity.multi_user
+                and _disk_below_floor(application.worlds.data_directory, size)
+            ),
+        ),
         assistant_max_open_jobs=assistant_max_open_jobs(
             os.environ.get("QUILTOR_ASSISTANT_MAX_OPEN_JOBS", "")
         ),
         assistant_client_ai=assistant_client_ai(os.environ.get("QUILTOR_ASSISTANT_CLIENT_AI", "")),
         trusted_proxies=trusted_proxies(os.environ.get("QUILTOR_TRUSTED_PROXIES", "")),
         content_security_policy=content_security_policy(
-            csp_mode(os.environ.get("QUILTOR_CSP", ""), operation_profile),
+            csp_mode(os.environ.get("QUILTOR_CSP", "")),
             connect_extra=csp_connect_extra(os.environ.get("QUILTOR_CSP_CONNECT_EXTRA", "")),
-            test_hooks=test_hooks,
+            client_ai=assistant_client_ai(os.environ.get("QUILTOR_ASSISTANT_CLIENT_AI", "")),
         ),
         test_hooks=test_hooks,
+        eval_sampling=sampling,
     )
 
 
@@ -897,5 +1143,6 @@ __all__ = [
     "WorldRouteServices",
     "WritingAssistanceRouteServices",
     "build_web_application",
+    "eval_sampling",
     "operation_profile_for",
 ]

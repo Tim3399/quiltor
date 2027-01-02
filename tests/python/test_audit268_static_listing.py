@@ -1,10 +1,4 @@
-"""T-268 audit D1 follow-up (r2): the static file edge lists directories.
-
-`Handler` derives from `SimpleHTTPRequestHandler` and does not override
-`list_directory`, so `GET /assets/` answers 200 with an HTML index of every built
-file. The names are public anyway (index.html references them), so the severity is low.
-The gap test is `@unittest.expectedFailure` and names S268-107.
-"""
+"""T-268 audit D1 follow-up (r2): the static file edge lists no directory (S268-107)."""
 
 from __future__ import annotations
 
@@ -30,7 +24,6 @@ class StaticListingTests(HostedHarness):
         self.assertEqual(status, 200)
         self.assertGreater(len(body), 0)
 
-    @unittest.expectedFailure
     def test_s268_107_assets_directory_must_not_be_listed(self) -> None:
         """S268-107 (low, 3.10): GET /assets/ must not answer with a directory index."""
         status, _, body, _ = self.request("GET", "/assets/")

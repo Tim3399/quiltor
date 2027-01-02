@@ -10,6 +10,7 @@ import urllib.parse
 import _isolation  # noqa: F401
 
 from tests.python.fake_issuer import FakeIssuer
+from tests.python.request_timeout import REQUEST_TIMEOUT
 
 INJECTED = "http://127.0.0.1:1/back%0d%0aX-Injected:%201"
 
@@ -22,7 +23,7 @@ class HeaderInjectionTests(unittest.TestCase):
     def get(self, path: str) -> tuple[int, str | None, bytes]:
         """One request, the redirect not followed."""
         port = urllib.parse.urlsplit(self.issuer.url).port
-        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=REQUEST_TIMEOUT)
         self.addCleanup(connection.close)
         connection.request("GET", path)
         response = connection.getresponse()

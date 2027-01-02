@@ -30,7 +30,7 @@
   // The Playwright plugin reads only playwright.config.ts by default. Without this pattern the extra
   // configs (playwright.design.config.ts, playwright.audit.config.ts) are plain entries, so their
   // testDir/testMatch and globalSetup/globalTeardown are never evaluated and the specs look unused.
-  "playwright": { "config": ["playwright*.config.ts"] },
+  "playwright": { "config": ["playwright*.config.ts", "tools/dev/probe/playwright.config.ts"] },
   "project": ["**/*.{ts,tsx,mjs,js}"],
   // Build output, committed for the wheel and the Docker image (CLAUDE.md); not source.
   "ignore": ["dist/**"],

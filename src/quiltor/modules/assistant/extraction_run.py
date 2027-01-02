@@ -17,13 +17,17 @@ from typing import Any
 
 from quiltor.domain.story_world.knowledge import chapter_parts, scoped_chapters
 from quiltor.modules.assistant.engines import ClientEngineFailure
+from quiltor.modules.assistant.kept_parts import KeptParts
 from quiltor.modules.assistant.ports import (
     ChapterTooLongError,
     ExtractionIncompleteError,
     ExtractionPartFailedError,
     IncompleteInferenceResponse,
+    InferenceBusyError,
+    InferenceConnectionLostError,
     InferenceContextTooLargeError,
     InferenceDeadlineError,
+    InferenceRefusedError,
     InferenceTimeoutError,
     InferenceUnavailableError,
     InferenceValidationError,
@@ -54,7 +58,14 @@ def is_cancelled(exc: BaseException) -> bool:
 def may_retry(exc: Exception) -> bool:
     """Whether the same part can pass on a second try with the same input."""
     if is_cancelled(exc) or isinstance(
-        exc, (InferenceDeadlineError, InferenceContextTooLargeError, UsageRefused)
+        exc,
+        (
+            InferenceConnectionLostError,
+            InferenceDeadlineError,
+            InferenceContextTooLargeError,
+            InferenceRefusedError,
+            UsageRefused,
+        ),
     ):
         return False
     return not (isinstance(exc, ClientEngineFailure) and exc.code == "client_unavailable")
@@ -62,7 +73,9 @@ def may_retry(exc: Exception) -> bool:
 
 def ends_job(exc: Exception) -> bool:
     """Nothing after this part can go better: the engine is gone, or the usage limit
-    reached (T-584: the run ends with what it has read)."""
+    reached (T-584: the run ends with what it has read). A busy engine is not gone (T-245)."""
+    if isinstance(exc, InferenceBusyError):
+        return False
     if isinstance(exc, ClientEngineFailure):
         return exc.code in {"engine_unavailable", "client_unavailable"}
     return isinstance(exc, (InferenceUnavailableError, UsageRefused))
@@ -71,6 +84,11 @@ def ends_job(exc: Exception) -> bool:
 def ends_group(exc: Exception) -> bool:
     """No engine error: the text of this group cannot be taken further, the next group may."""
     return isinstance(exc, (ChapterTooLongError, ExtractionIncompleteError))
+
+
+def may_go_on(exc: Exception) -> bool:
+    """Whether a later run with the same text and model can answer this part (T-346)."""
+    return not isinstance(exc, InferenceContextTooLargeError)
 
 
 def reason_of(exc: Exception) -> str:
@@ -84,11 +102,15 @@ def reason_of(exc: Exception) -> str:
         if exc.code == "client_unavailable":
             return "not_picked_up"
         return "engine" if exc.code in {"engine_unavailable", "provider_error"} else "other"
-    if isinstance(exc, InferenceUnavailableError):
+    if isinstance(exc, (InferenceUnavailableError, InferenceConnectionLostError)):
         return "engine"
     if isinstance(exc, ExtractionIncompleteError):
         return "other"
-    return "too_long" if isinstance(exc, InferenceContextTooLargeError) else "other"
+    # The chapter takes too many parts: splitting it helps. A call that is too much for the
+    # window of the AI is another matter: splitting does not reliably help (T-456).
+    if isinstance(exc, ChapterTooLongError):
+        return "too_long"
+    return "context_too_large" if isinstance(exc, InferenceContextTooLargeError) else "other"
 
 
 def is_expected(exc: BaseException) -> bool:
@@ -98,7 +120,9 @@ def is_expected(exc: BaseException) -> bool:
         (
             ExtractionPartFailedError,
             IncompleteInferenceResponse,
+            InferenceConnectionLostError,
             InferenceContextTooLargeError,
+            InferenceRefusedError,
             InferenceTimeoutError,
             InferenceUnavailableError,
             InferenceValidationError,
@@ -237,6 +261,10 @@ class ExtractionRun:
     #: What every failed part ended with, by type and reason only (F-416-8).
     failures: list[dict[str, str]] = field(default_factory=list)
     _notes: dict[str, str] = field(default_factory=dict)
+    #: The tempIds of the ambiguous creates kept so far: cards that wait for the author (T-397).
+    open_choices: set[str] = field(default_factory=set)
+    #: The finished parts, for a later run to go on from (T-346); None outside a stored job.
+    kept: KeptParts | None = None
 
     def answered(self) -> None:
         self.succeeded += 1

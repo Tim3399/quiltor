@@ -22,6 +22,22 @@ describe("StatusBar", () => {
     );
   });
 
+  it("marks the one item that stays whole on a narrow line", () => {
+    render(
+      <StatusBar
+        label="Status"
+        start={
+          <>
+            <StatusBarItem essential>Heute 3 von 500 Wörtern</StatusBarItem>
+            <StatusBarItem>4 Kapitel</StatusBarItem>
+          </>
+        }
+      />,
+    );
+    expect(document.querySelectorAll("[data-essential]")).toHaveLength(1);
+    expect(document.querySelector("[data-essential]")).toHaveTextContent("Heute 3 von 500");
+  });
+
   it("carries no interactive control", () => {
     const { container } = render(
       <StatusBar label="Status" start={<StatusBarItem>4 Kapitel</StatusBarItem>} />,

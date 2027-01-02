@@ -3,9 +3,15 @@ import { ApplicationGatewayError } from "../../platform";
 
 type Translate = ReturnType<typeof useI18n>["t"];
 
-/** The two places the writing aid reports a failure; a code like
+/** The places the writing aid reports a failure; a code like
  * `not_installed` means different things in each. */
-export type WritingErrorContext = "lookup" | "grammar";
+export type WritingErrorContext = "lookup" | "grammar" | "style";
+
+const GENERIC_MESSAGE = {
+  lookup: "writingRequestError",
+  grammar: "grammarCheckError",
+  style: "styleCheckError",
+} as const;
 
 function errorCode(error: unknown): string {
   return error instanceof ApplicationGatewayError ? error.code : "";
@@ -76,12 +82,12 @@ export function writingAssistanceErrorMessage(
     case "writing_assistance.grammar_start_failed":
       return t("grammarStartFailed");
     case "writing_assistance.grammar_unavailable":
-      return t("grammarServerUnavailable");
+      return t(context === "style" ? "styleServerUnavailable" : "grammarServerUnavailable");
     case "writing_assistance.rate_limited":
       return t("writingRateLimited");
     case "writing_assistance.external_opt_in_required":
       return t("grammarExternalOptInRequired");
     default:
-      return context === "lookup" ? t("writingRequestError") : t("grammarCheckError");
+      return t(GENERIC_MESSAGE[context]);
   }
 }

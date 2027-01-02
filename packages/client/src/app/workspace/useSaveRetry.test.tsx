@@ -28,6 +28,7 @@ describe("a failure tried again", () => {
     ["a lost connection", lost(), true],
     ["a gateway without a server", answered(502, "unavailable"), true],
     ["a server that is not there", answered(503, "unavailable"), true],
+    ["a server that is busy", answered(503, "unavailable", "server.busy"), true],
     ["a gateway that waited too long", answered(504, "unavailable"), true],
     ["an error of the server itself", answered(500, "unavailable"), false],
     ["a full disk", answered(507, "unavailable"), false],

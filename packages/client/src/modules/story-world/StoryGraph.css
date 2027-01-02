@@ -13,6 +13,8 @@
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
+  /* The column is the frame's, not the panel's: a docked DetailPanel fills it at every width. */
+  --detail-panel-width: auto;
 }
 
 /* Structure on the left, canvas in the middle, controls on the right -- the same rule as

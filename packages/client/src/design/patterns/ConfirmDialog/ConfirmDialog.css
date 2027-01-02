@@ -29,6 +29,8 @@
 }
 
 .ui-confirm-dialog__hold {
+  /* A trembling finger must not turn into a scroll, which would cancel the hold. */
+  touch-action: none;
   position: relative;
   min-width: 190px;
   overflow: hidden;

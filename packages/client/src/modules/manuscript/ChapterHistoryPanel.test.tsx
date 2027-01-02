@@ -58,6 +58,28 @@ describe("ChapterHistoryPanel", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("offers another try while no place for the comparison is free (T-692)", () => {
+    const onRetry = vi.fn();
+    render(
+      <I18nProvider>
+        <ChapterHistoryPanel
+          commits={[]}
+          selectedRef=""
+          selected={null}
+          previous={null}
+          projection={null}
+          state="busy"
+          onClose={() => undefined}
+          onRefChange={() => undefined}
+          onRetry={onRetry}
+        />
+      </I18nProvider>,
+    );
+    expect(screen.getByText(/^Gerade laufen noch andere Vergleiche\./)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Erneut versuchen" }));
+    expect(onRetry).toHaveBeenCalledOnce();
+  });
+
   it("summarizes text and formatting changes in its legend", () => {
     render(
       <I18nProvider>

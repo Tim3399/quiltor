@@ -1,7 +1,7 @@
+import type { VersionedDocument } from "../../platform";
 import type { Manuscript } from "../manuscript";
 import type { FigureState } from "../story-world";
 import type { StoryboardState } from "../storyboard";
-import type { VersionedDocument } from "../../platform";
 
 export interface RecoveryDocuments {
   manuscript: Manuscript;
@@ -15,7 +15,7 @@ export interface PersistedRecoveryDocuments {
   storyboards: VersionedDocument<StoryboardState>;
 }
 
-export function manuscriptText(manuscript: Manuscript): string {
+export function manuscriptText(manuscript: Pick<Manuscript, "chapters">): string {
   return manuscript.chapters
     .map((chapter) => [chapter.title, chapter.body].filter(Boolean).join("\n\n"))
     .filter(Boolean)

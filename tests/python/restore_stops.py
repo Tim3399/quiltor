@@ -110,9 +110,9 @@ def install_stops(point: str, which: str = "world", turn: int = 1) -> None:
 
     real_append = SnapshotStore._append_entry
 
-    def append(self: Any, ctx: Any, entry: Any) -> None:
+    def append(self: Any, ctx: Any, entry: Any, parsed: Any = None) -> None:
         stop("appending")
-        real_append(self, ctx, entry)
+        real_append(self, ctx, entry, parsed)
         stop("appended")
 
     real_refresh = SQLiteWorldRepository.refresh_mirrors
@@ -192,10 +192,10 @@ def main() -> None:
         if job["caller"] == "way-back":
             real = SnapshotStore._append_entry
 
-            def append(self: Any, ctx: Any, entry: Any) -> None:
+            def append(self: Any, ctx: Any, entry: Any, parsed: Any = None) -> None:
                 if ctx.root == context.root and entry["id"] == job["entry"]:
                     raise OSError("the pull fails after the world was written")
-                real(self, ctx, entry)
+                real(self, ctx, entry, parsed)
 
             SnapshotStore._append_entry = append  # type: ignore[method-assign]
         app.sync.synchronize(

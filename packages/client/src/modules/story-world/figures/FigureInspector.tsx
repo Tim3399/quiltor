@@ -1,17 +1,15 @@
-import { Trash2 } from "lucide-react";
 import { useState } from "react";
 import {
-  Button,
   ConfirmDialog,
-  SidePanelBody,
-  Tab,
-  TabList,
+  DetailPanelBody,
+  DetailPanelDeleteButton,
+  DetailPanelFooter,
+  DetailPanelTabs,
   TabPanel,
-  Tabs,
 } from "../../../design";
 import { useI18n } from "../../../i18n";
+import { deleteConfirmProps } from "../../../shared";
 import type { FigureEdge, FigureNode, FigureState } from "../model";
-import { storyShortcutLabel } from "../shortcutLabels";
 import { FigureCardPanel } from "./FigureCardPanel";
 import { FigureProfilePanel } from "./FigureProfilePanel";
 import { FigureRelationshipsPanel } from "./FigureRelationshipsPanel";
@@ -26,6 +24,10 @@ export type FigureInspectorProps = {
   onState: (state: FigureState) => void;
   onDelete: () => void;
   onSelectMoment: (id: string | null) => void;
+  /** Opens a relationship on the board, asked for by this entry of the list. */
+  onOpenEdge: (id: string, entry: HTMLElement) => void;
+  /** Kept mounted while a relationship fills the panel, so the tab is still there afterwards. */
+  hidden?: boolean;
 };
 
 type InspectorTab = "card" | "profile" | "links";
@@ -38,64 +40,66 @@ export function FigureInspector({
   onState,
   onDelete,
   onSelectMoment,
+  onOpenEdge,
+  hidden = false,
 }: FigureInspectorProps) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const [tab, setTab] = useState<InspectorTab>("card");
   const [deleteEdge, setDeleteEdge] = useState<{ edge: FigureEdge; name: string } | null>(null);
 
   return (
     <>
-      <Tabs
-        className="figure-inspector-tabs"
-        value={tab}
-        onValueChange={(value) => setTab(value as InspectorTab)}
-      >
-        <TabList label={t("inspector")} distribution="content">
-          <Tab value="card">{t("card")}</Tab>
-          <Tab value="profile">{t("profile")}</Tab>
-          <Tab value="links">{t("relationships")}</Tab>
-        </TabList>
-        <SidePanelBody className="figure-inspector-body">
-          <TabPanel className="figure-inspector-tab-panel" value="card">
-            <FigureCardPanel
-              figure={figure}
-              state={state}
-              activeMomentId={activeMomentId}
-              onPatch={onPatch}
-              onState={onState}
-              onSelectMoment={onSelectMoment}
-            />
-          </TabPanel>
-          <TabPanel className="figure-inspector-tab-panel" value="profile">
-            <FigureProfilePanel figure={figure} onPatch={onPatch} />
-          </TabPanel>
-          <TabPanel className="figure-inspector-tab-panel" value="links">
-            <FigureRelationshipsPanel
-              figure={figure}
-              state={state}
-              activeMomentId={activeMomentId}
-              onState={onState}
-              onRequestDelete={(edge, name) => setDeleteEdge({ edge, name })}
-            />
-          </TabPanel>
-          <Button
-            className="figure-inspector-delete"
-            tone="danger"
-            icon={<Trash2 />}
+      <div className="figure-inspector-content" hidden={hidden}>
+        <DetailPanelTabs
+          label={t("inspector")}
+          value={tab}
+          onValueChange={(value) => setTab(value as InspectorTab)}
+          tabs={[
+            { value: "card", label: t("card") },
+            { value: "profile", label: t("profile") },
+            { value: "links", label: t("relationships") },
+          ]}
+        >
+          <DetailPanelBody>
+            <TabPanel className="figure-inspector-tab-panel" value="card">
+              <FigureCardPanel
+                figure={figure}
+                state={state}
+                activeMomentId={activeMomentId}
+                onPatch={onPatch}
+                onState={onState}
+                onSelectMoment={onSelectMoment}
+              />
+            </TabPanel>
+            <TabPanel className="figure-inspector-tab-panel" value="profile">
+              <FigureProfilePanel figure={figure} onPatch={onPatch} />
+            </TabPanel>
+            <TabPanel className="figure-inspector-tab-panel" value="links">
+              <FigureRelationshipsPanel
+                figure={figure}
+                state={state}
+                activeMomentId={activeMomentId}
+                onState={onState}
+                onRequestDelete={(edge, name) => setDeleteEdge({ edge, name })}
+                onOpenEdge={onOpenEdge}
+              />
+            </TabPanel>
+          </DetailPanelBody>
+        </DetailPanelTabs>
+        <DetailPanelFooter>
+          <DetailPanelDeleteButton
+            label={t("deleteKind").replace("{kind}", kindLabel(figure.type, t))}
             onClick={onDelete}
-          >
-            {t("deleteKind").replace("{kind}", kindLabel(figure.type, t))}
-          </Button>
-        </SidePanelBody>
-      </Tabs>
+          />
+        </DetailPanelFooter>
+      </div>
       {deleteEdge && (
         <ConfirmDialog
-          title={t("deleteConnection")}
-          description={t("deleteConnectionDescription", { name: deleteEdge.name })}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", locale) })}
-          closeLabel={t("closeDialog")}
-          cancelLabel={t("cancel")}
-          confirmLabel={t("deleteConnection")}
+          {...deleteConfirmProps(
+            t,
+            t("deleteConnection"),
+            t("deleteConnectionDescription", { name: deleteEdge.name }),
+          )}
           onConfirm={() =>
             onState({
               ...state,

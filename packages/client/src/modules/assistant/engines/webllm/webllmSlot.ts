@@ -1,9 +1,13 @@
+import { quiltorClient } from "../../../../platform";
+import { newRandomId } from "../../../../shared/pageLocks";
 import type { ClientEngineSlot } from "../registry";
-import { createModelStore } from "./modelStore";
-import { createWebllmExecutor } from "./webllmExecutor";
-import { createWebllmRuntime } from "./webllmRuntime";
-import type { WebllmPackage, WebllmRuntime } from "./webllmTypes";
+import { createModelStore, lacksModel, type ModelState } from "./modelStore";
+import { createResumeExecutor } from "./resumeExecutor";
+import { createRunGuard, guardedRuntime } from "./runGuard";
 import { createWebllmPanel } from "./WebllmPanel";
+import { createWebllmExecutor } from "./webllmExecutor";
+import { createWebllmRuntime, MODEL_ID } from "./webllmRuntime";
+import type { WebllmPackage, WebllmRuntime } from "./webllmTypes";
 
 // The package is loaded on first use: it is large, and most users never pick this engine.
 let runtime: Promise<WebllmRuntime> | null = null;
@@ -11,25 +15,47 @@ function loaded(): Promise<WebllmRuntime> {
   runtime ??= import("@mlc-ai/web-llm").then((webllm) =>
     createWebllmRuntime(
       webllm as unknown as WebllmPackage,
-      () => new Worker(new URL("./webllm.worker.ts", import.meta.url), { type: "module" }),
+      () => new Worker(new URL("./browserAi.worker.ts", import.meta.url), { type: "module" }),
     ),
   );
-  return runtime;
+  // One that failed is not kept, or no later try could end otherwise (F-N23s9-2).
+  const own = runtime;
+  own.catch(() => {
+    if (runtime === own) runtime = null;
+  });
+  return own;
 }
 
-const store = createModelStore({
-  load: async (onProgress) => (await loaded()).load(onProgress),
-  isCached: async () => (await loaded()).isCached(),
-  remove: async () => (await loaded()).remove(),
+const guard = createRunGuard(quiltorClient.platform.preferences, newRandomId());
+const store = createModelStore(
+  guardedRuntime(
+    {
+      load: async (onProgress, signal) => (await loaded()).load(onProgress, signal),
+      isCached: async () => (await loaded()).isCached(),
+      remove: async () => (await loaded()).remove(),
+    },
+    guard,
+  ),
+);
+const executor = createWebllmExecutor(store, { grammar: true });
+
+/** What the drawer reads of the model's state, told of every change. */
+const fromStore = (read: (state: ModelState) => boolean) => ({
+  subscribe: store.subscribe,
+  get: () => read(store.getState()),
 });
 
-/** The in-browser engine, registered when the server reports instance.clientAi. */
-export const WEBLLM_SLOT: ClientEngineSlot = {
-  executor: createWebllmExecutor(store, { grammar: true }),
-  wire: () => ({ kind: "webllm", grammar: true }),
-  Panel: createWebllmPanel(store),
-  waiting: {
-    subscribe: (listener) => store.subscribe(listener),
-    get: () => store.getState().phase === "waiting",
-  },
+/**
+ * The in-browser engine, registered when the server reports instance.clientAi. It has a model on
+ * this device, so it must say everything a slot can (F-676s6-3).
+ */
+export const WEBLLM_SLOT: Required<ClientEngineSlot> = {
+  executor,
+  resumeExecutor: createResumeExecutor(executor, guard),
+  wire: () => ({ kind: "webllm", grammar: true, model: MODEL_ID }),
+  Panel: createWebllmPanel(store, guard),
+  waiting: fromStore((state) => state.phase === "waiting"),
+  downloading: fromStore((state) => state.phase === "downloading"),
+  removing: fromStore((state) => state.phase === "removing"),
+  unready: fromStore(lacksModel),
 };

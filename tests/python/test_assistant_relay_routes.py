@@ -92,7 +92,9 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
 
     # ---------- helpers ----------
 
-    def _job(self, session: str | None = None, world: str | None = None, engine=None) -> str:
+    def _job(
+        self, session: str | None = None, world: str | None = None, engine=None, **more: Any
+    ) -> str:
         session, world = session or self.alice, world or self.world
         status, _, raw, _ = self._request(
             "POST",
@@ -101,9 +103,10 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
                 "worldId": world,
                 "question": "Wer ist Tarek?",
                 "engine": engine or {"kind": "webllm"},
+                **more,
             },
             headers={"Idempotency-Key": f"key-{time.monotonic_ns()}"},
-            cookies={"quiltor_session": session},
+            cookies={"__Host-quiltor_session": session},
         )
         self.assertIn(status, {200, 202}, raw)
         return json.loads(raw)["job"]["id"]
@@ -112,7 +115,7 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
         status, _, raw, _ = self._request(
             "GET",
             f"/api/assistant/relay/next?world={world or self.world}&job={job}",
-            cookies={"quiltor_session": session or self.alice},
+            cookies={"__Host-quiltor_session": session or self.alice},
         )
         body: dict[str, Any] = json.loads(raw) if raw else {}
         return status, body
@@ -125,7 +128,7 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
             self.port,
             "POST",
             f"/api/assistant/relay/answer?world={world or self.world}",
-            headers={**headers, "Cookie": f"quiltor_session={session}"},
+            headers={**headers, "Cookie": f"__Host-quiltor_session={session}"},
             body=data,
             pause=0,
         )
@@ -142,6 +145,14 @@ class RelayRouteTestCase(_LiveAuthServerTestCase):
 
 
 class RelayRouteTests(RelayRouteTestCase):
+    def test_the_job_keeps_the_model_the_browser_names(self):
+        for named, kept in (("Qwen3-4B", "Qwen3-4B"), ("x" * 200, "x" * 128), (None, None)):
+            with self.subTest(named=named):
+                job = self._job(**({"engineModel": named} if named else {}))
+                self.assertEqual(self.runner.store.request_for(job).get("engineModel"), kept)
+                self.runner.cancel(job, "alice", self.world)
+                self._job_state(job)
+
     def test_the_browser_picks_up_the_call_and_its_answer_finishes_the_job(self):
         job = self._job()
         request = self._ticket(job)
@@ -163,6 +174,21 @@ class RelayRouteTests(RelayRouteTestCase):
         self.assertEqual(done["status"], "completed")
         self.assertEqual(done["result"]["message"], "Ein Kartograph.")
 
+    def test_a_browser_still_writing_says_so_and_then_answers(self):
+        """T-585: the same route takes the sign of progress and leaves the ticket open."""
+        job = self._job()
+        ticket = self._ticket(job)["ticket"]
+        with patch.object(self.tickets, "progress", wraps=self.tickets.progress) as progress:
+            for _ in range(2):
+                status, body = self._answer({"ticket": ticket, "seq": 1, "progress": True})
+                self.assertEqual((status, body), (200, {"ok": True}))
+        self.assertEqual([call.args for call in progress.call_args_list], [(ticket,)] * 2)
+        output = {"content": '{"message": "Tarek."}', "finishReason": "stop"}
+        self.assertEqual(self._answer({"ticket": ticket, "output": output})[0], 200)
+        self.assertEqual(self._job_state(job)["status"], "completed")
+        status, body = self._answer({"ticket": ticket, "progress": True})
+        self.assertEqual((status, body["error"]["code"]), (410, "relay.ticket_expired"))
+
     def test_someone_else_and_another_session_get_nothing(self):
         job = self._job()
         bob = self._login("bob", roles=())
@@ -183,7 +209,7 @@ class RelayRouteTests(RelayRouteTestCase):
             "/api/assistant/jobs",
             {"worldId": world, "question": "Wer?"},
             headers={"Idempotency-Key": "server-key"},
-            cookies={"quiltor_session": paid},
+            cookies={"__Host-quiltor_session": paid},
         )
         self.assertEqual(status, 202, raw)
         job = json.loads(raw)["job"]["id"]
@@ -212,7 +238,7 @@ class RelayRouteTests(RelayRouteTestCase):
                     f"/api/assistant/relay/answer?world={self.world}",
                     headers={
                         "Content-Type": "application/json",
-                        "Cookie": f"quiltor_session={self.alice}",
+                        "Cookie": f"__Host-quiltor_session={self.alice}",
                     },
                     body=b"",
                     length=length,
@@ -230,6 +256,8 @@ class RelayRouteTests(RelayRouteTestCase):
             b"no json",
             b"[" * 100_000,
             json.dumps({"ticket": ticket}).encode(),
+            json.dumps({"ticket": ticket, "progress": 1}).encode(),
+            json.dumps({"ticket": 7, "progress": True}).encode(),
             json.dumps({"ticket": ticket, "output": {"content": 7}}).encode(),
             json.dumps({"ticket": ticket, "error": {"code": "nonsense"}}).encode(),
             json.dumps(
@@ -261,7 +289,7 @@ class RelayRouteTests(RelayRouteTestCase):
                     f"/api/assistant/relay/answer?world={self.world}",
                     headers={
                         "Content-Type": "application/json",
-                        "Cookie": f"quiltor_session={bob}",
+                        "Cookie": f"__Host-quiltor_session={bob}",
                     },
                     body=b'{"ticket": "x", "output": {"content": "{}"}}',
                 )
@@ -269,6 +297,7 @@ class RelayRouteTests(RelayRouteTestCase):
                 self.assertFalse(answer.json()["ok"])
 
     def test_a_foreign_origin_gets_its_whole_403(self):
+        """Refused without waiting for the body (D-836): one that comes at once is still dropped."""
         for attempt in range(30):
             with self.subTest(attempt=attempt):
                 answer = late_body.send(
@@ -278,9 +307,10 @@ class RelayRouteTests(RelayRouteTestCase):
                     headers={
                         "Content-Type": "application/json",
                         "Origin": "https://evil.example",
-                        "Cookie": f"quiltor_session={self.alice}",
+                        "Cookie": f"__Host-quiltor_session={self.alice}",
                     },
                     body=b'{"ticket": "x"}',
+                    pause=0,
                 )
                 self.assertEqual(answer.status, 403, answer.body[:200])
                 self.assertEqual(answer.json()["error"]["code"], "request.untrusted_origin")
@@ -379,7 +409,7 @@ class RelayRouteTests(RelayRouteTestCase):
             "POST",
             "/api/assistant/job/cancel",
             {"worldId": self.world, "id": job},
-            cookies={"quiltor_session": self.alice},
+            cookies={"__Host-quiltor_session": self.alice},
         )[0::2]
         self.assertEqual(status, 200, raw)
         poll.join(5)
@@ -425,7 +455,7 @@ class RelayFinishedJobTests(RelayRouteTestCase):
             "POST",
             "/api/assistant/job/cancel",
             {"worldId": self.world, "id": job},
-            cookies={"quiltor_session": self.alice},
+            cookies={"__Host-quiltor_session": self.alice},
         )[0::2]
         self.assertEqual(status, 200)
         self.assertEqual(self._job_state(job)["status"], "cancelled")

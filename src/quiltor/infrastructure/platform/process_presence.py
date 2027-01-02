@@ -162,21 +162,26 @@ class ProcessPresence:
         """The name of this process's file, written with the jobs it claims; empty without one."""
         return self._path.stem if self._path is not None and self._descriptor is not None else ""
 
-    def release_ended(self, release: Callable[[str], object]) -> None:
+    def release_ended(
+        self, release: Callable[[str], object], *, seconds: float | None = None
+    ) -> None:
         """Hand every file whose process has ended to `release`, then remove it (T-453).
 
-        Called once this process has its port. The start lock is taken again, so no start makes
+        Called once this process has its port, and now and then while it runs, then with
+        `seconds=0`: a start under way is not waited for (T-464). The start lock is taken again, so no start makes
         a file meanwhile. Without it nothing is released and nothing removed: a file is the only
         proof that its jobs are an ended process's. A file whose `release` fails stays.
         """
-        if self._path is None:
+        own = self._path
+        if own is None:
             return
-        with start_lock(self._data) as held:
+        wait = START_LOCK_SECONDS if seconds is None else seconds
+        with start_lock(self._data, seconds=wait) as held:
             if not held:
                 return
             folder = _folder(self._data)
             for path in sorted(folder.iterdir()):
-                if path == self._path or not _PROCESS_FILE.fullmatch(path.name):
+                if path == own or not _PROCESS_FILE.fullmatch(path.name):
                     continue
                 try:
                     if not stat.S_ISREG(path.lstat().st_mode):
@@ -192,7 +197,7 @@ class ProcessPresence:
                 try:
                     # One look, no wait: this runs under the start lock, and waiting on every
                     # living neighbour kept other starts out past START_LOCK_SECONDS. A file
-                    # that still looks held stays for the next start.
+                    # that still looks held stays for the next look.
                     ended = _try_lock(descriptor)
                     if ended:
                         _unlock(descriptor)
@@ -202,7 +207,7 @@ class ProcessPresence:
                     continue
                 try:
                     release(path.stem)
-                except Exception:  # noqa: BLE001, S112 - the file stays, the next start tries again
+                except Exception:  # noqa: BLE001, S112 - the file stays, the next look tries again
                     continue
                 with suppress(OSError):
                     path.unlink()

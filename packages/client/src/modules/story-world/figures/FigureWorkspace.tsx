@@ -1,23 +1,15 @@
-import { Panel, ReactFlowProvider } from "@xyflow/react";
-import { UserRound, X } from "lucide-react";
+import { ReactFlowProvider } from "@xyflow/react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Checkbox,
-  ConfirmDialog,
-  IconButton,
-  SidePanel,
-  SidePanelEmpty,
-  SidePanelHeader,
-  Toast,
-} from "../../../design";
+import { Checkbox, ConfirmDialog, DetailPanel, DetailPanelBody, Toast } from "../../../design";
 import { useI18n } from "../../../i18n";
-import { useLatest } from "../../../shared/hooks/useLatest";
+import { cardOf } from "../cardFocus";
+import { deleteConfirmProps } from "../../../shared";
+import { useChangeAhead, useLatest } from "../../../shared/hooks/useLatest";
 import { useWorkspaceKeydown } from "../../../shared/hooks/useWorkspaceKeydown";
 import { uid } from "../../../shared/id";
 import { GraphEdgeInspector, graphEdgeLineStyle, graphRelationshipKind } from "../../graph";
 import type { Manuscript } from "../../manuscript";
 import type { FigureEdge, FigureNode, FigureState, PresenceEntry, TimelineMoment } from "../model";
-import { storyShortcutLabel } from "../shortcutLabels";
 import { timelineMomentUsageText } from "../timeline/MomentHeader";
 import { insertTimelineMoment, removeTimelineMoment } from "../timeline/order";
 import { chaptersUsingTimelineMoment } from "../timeline/TimelineWorkspace";
@@ -27,8 +19,10 @@ import { FigureNodeContextMenu, type FigureNodeMenuState } from "./FigureNodeCon
 import { FigureToolbar } from "./FigureToolbar";
 import { prunePresence } from "./presence";
 import {
+  kindLabel,
   patchRelationship,
   relationshipConflicts,
+  relationshipInspectorLabels,
   relationshipLabelEditor,
   resolveRelationship,
 } from "./relationships";
@@ -74,9 +68,13 @@ function FigureWorkspaceInner({
   canRedo = false,
   manuscript,
 }: FigureWorkspaceProps) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  // The entry of the figure's list that opened a relationship: the relationship's panel takes the
+  // focus and hands it back there. A new object per opening, so the same entry works twice.
+  const [openedFrom, setOpenedFrom] = useState<{ entry: HTMLElement } | null>(null);
+  const edgePanelRef = useRef<HTMLElement>(null);
   const [connecting, setConnecting] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [relationshipsVisible, setRelationshipsVisible] = useState(true);
@@ -87,9 +85,8 @@ function FigureWorkspaceInner({
   const [playing, setPlaying] = useState(false);
   const [deleteMoment, setDeleteMoment] = useState<TimelineMoment | null>(null);
   const [connectionError, setConnectionError] = useState("");
-  // Writable: patchSelectedEdge moves it ahead to the value it hands to onChange, so a second
-  // edit before the next commit builds on the first.
   const latestStateRef = useLatest(state);
+  const changeState = useChangeAhead(latestStateRef, onChange);
 
   const selected = state.nodes.find((node) => node.id === selectedId) ?? null;
   const timeline = state.timeline ?? EMPTY_TIMELINE;
@@ -110,6 +107,19 @@ function FigureWorkspaceInner({
     setSelectedId(id);
     setSelectedEdgeId(null);
   }, []);
+  const edgePanelOpen = Boolean(visibleSelectedEdge);
+  const nodeName = (id: string) => state.nodes.find((node) => node.id === id)?.name ?? t("unknown");
+  const relationshipEnds = (edge: FigureEdge) =>
+    `${nodeName(edge.from)} ${edge.directed ? "→" : "↔"} ${nodeName(edge.to)}`;
+  if (openedFrom && !edgePanelOpen) setOpenedFrom(null);
+  useEffect(() => {
+    if (!openedFrom) return;
+    edgePanelRef.current?.focus();
+    return () => {
+      // The focus went with the panel. Anywhere else it was put there on purpose and stays.
+      if (document.activeElement === document.body) openedFrom.entry.focus();
+    };
+  }, [openedFrom]);
   const closeNodeMenu = useCallback(() => setNodeMenu(null), []);
   // Stable, because the board places every edge label again when it changes: an inline
   // handler did that on every zoom step and handed React Flow all edges anew (T-372).
@@ -127,6 +137,7 @@ function FigureWorkspaceInner({
     relationshipsVisible,
     selectedEdgeId,
     onSelectNode: selectNode,
+    onDeselectNode: () => setSelectedId(null),
     onSelectEdge: setSelectedEdgeId,
     onStopConnecting: () => setConnecting(false),
     onEnsureRelationshipsVisible: () => setRelationshipsVisible(true),
@@ -174,29 +185,21 @@ function FigureWorkspaceInner({
     return () => window.clearTimeout(timer);
   }, [playing, playbackAtEnd, playbackIndex, timeline]);
 
-  // From the latest state, not the render-time prop: two patches in one batch must both land.
-  const patchNode = (id: string, patch: Partial<FigureNode>) => {
-    const current = latestStateRef.current;
-    const next = {
+  const patchNode = (id: string, patch: Partial<FigureNode>) =>
+    changeState((current) => ({
       ...current,
       nodes: current.nodes.map((node) => (node.id === id ? { ...node, ...patch } : node)),
-    };
-    latestStateRef.current = next;
-    onChange(next);
-  };
+    }));
   const patchSelectedEdge = (patch: Partial<FigureEdge>) => {
     if (!selectedEdge) return;
-    const current = latestStateRef.current;
-    const next = {
+    changeState((current) => ({
       ...current,
       edges: current.edges.map((edge) =>
         edge.id === selectedEdge.id
           ? patchRelationship(edge, current.timeline ?? EMPTY_TIMELINE, activeMomentId, patch)
           : edge,
       ),
-    };
-    latestStateRef.current = next;
-    onChange(next);
+    }));
   };
   const edgeConflict = (
     edge: FigureEdge & { active: boolean },
@@ -318,7 +321,6 @@ function FigureWorkspaceInner({
             connecting={connecting}
             playing={playing}
             onCancelConnecting={() => setConnecting(false)}
-            onSelectNode={selectNode}
             onSelectEdge={selectEdge}
             onOpenNodeMenu={(node, x, y, trigger) => {
               selectNode(node.id);
@@ -329,127 +331,103 @@ function FigureWorkspaceInner({
               setSelectedEdgeId(null);
               setNodeMenu(null);
             }}
-            edgeInspector={
-              selectedEdge && visibleSelectedEdge && selectedEdgeLabel ? (
-                <Panel position="top-right" className="graph-edge-inspector-panel">
-                  <GraphEdgeInspector
-                    sourceLabel={
-                      state.nodes.find((node) => node.id === visibleSelectedEdge.from)?.name ??
-                      t("unknown")
-                    }
-                    targetLabel={
-                      state.nodes.find((node) => node.id === visibleSelectedEdge.to)?.name ??
-                      t("unknown")
-                    }
-                    value={selectedEdgeLabel.value}
-                    directed={!!visibleSelectedEdge.directed}
-                    lineStyle={graphEdgeLineStyle(visibleSelectedEdge)}
-                    color={
-                      visibleSelectedEdge.color ??
-                      (visibleSelectedEdge.style === "gold" ? "gold" : "auto")
-                    }
-                    semanticControls={
-                      <Checkbox
-                        containerClassName="graph-edge-inspector__kinship"
-                        label={t("kinship")}
-                        hint={t("kinshipHint")}
-                        checked={graphRelationshipKind(visibleSelectedEdge) === "kinship"}
-                        onChange={(event) =>
-                          patchSelectedEdge({
-                            relationshipKind: event.target.checked ? "kinship" : "general",
-                          })
-                        }
-                      />
-                    }
-                    labels={{
-                      title: t("relationship"),
-                      label: t("nameRelationship"),
-                      labelPlaceholder: t("nameRelationship"),
-                      directed: t("directed"),
-                      reverse: t("reverseDirection"),
-                      conflict: t("relationConflict"),
-                      lineStyle: t("edgeLineStyle"),
-                      lineStyleOptions: {
-                        solid: t("edgeLineSolid"),
-                        dashed: t("edgeLineDashed"),
-                        dotted: t("edgeLineDotted"),
-                      },
-                      color: t("edgeColor"),
-                      colorOptions: {
-                        auto: t("edgeColorAuto"),
-                        ink: t("edgeColorInk"),
-                        gold: t("edgeColorGold"),
-                        rose: t("edgeColorRose"),
-                        moss: t("edgeColorMoss"),
-                        blue: t("edgeColorBlue"),
-                      },
-                    }}
-                    labelPlaceholder={selectedEdgeLabel.inherited || t("nameRelationship")}
-                    toggleConflict={toggleEdgeConflict}
-                    reverseConflict={reverseEdgeConflict}
-                    onLabelChange={(label) => patchSelectedEdge({ label })}
-                    onLineStyleChange={(lineStyle) => patchSelectedEdge({ lineStyle })}
-                    onColorChange={(color) => patchSelectedEdge({ color })}
-                    onDirectedChange={(directed) => {
-                      if (toggleEdgeConflict) return;
-                      patchSelectedEdge({ directed: directed });
-                    }}
-                    onReverse={() => {
-                      if (reverseEdgeConflict) return;
-                      patchSelectedEdge({
-                        from: visibleSelectedEdge.to,
-                        to: visibleSelectedEdge.from,
-                      });
-                    }}
-                  />
-                </Panel>
-              ) : undefined
-            }
           />
         </div>
-        {inspectorOpen && (
-          <SidePanel
-            className={`figure-inspector ${selected ? "has-selection" : ""}`}
-            label={t("figureInspectorLabel")}
-            width="fill"
-          >
-            <SidePanelHeader
-              className="figure-inspector-header"
-              title={selected ? t("selection") : t("inspector")}
-              actions={
-                selected ? (
-                  <IconButton
-                    label={t("closeSelection")}
-                    icon={<X />}
-                    onClick={() => setSelectedId(null)}
-                  />
-                ) : undefined
-              }
+        <DetailPanel
+          className="figure-inspector"
+          label={t("figureInspectorLabel")}
+          open={inspectorOpen}
+          eyebrow={
+            edgePanelOpen ? t("relationship") : selected ? kindLabel(selected.type, t) : undefined
+          }
+          title={
+            edgePanelOpen && visibleSelectedEdge
+              ? relationshipEnds(visibleSelectedEdge)
+              : selected?.name
+          }
+          closeLabel={t("closeSelection")}
+          // The card that was selected gets the focus back; a relationship's panel hands it to
+          // the entry of the list instead (below), so it asks nothing here.
+          returnFocus={() => (edgePanelOpen ? null : cardOf(selected?.id))}
+          onClose={() => {
+            if (edgePanelOpen) setSelectedEdgeId(null);
+            else setSelectedId(null);
+          }}
+        >
+          {selected && (
+            <FigureInspector
+              figure={selected}
+              state={state}
+              activeMomentId={activeMomentId}
+              hidden={edgePanelOpen}
+              onPatch={(patch) => patchNode(selected.id, patch)}
+              onState={onChange}
+              onDelete={() => setConfirmDelete(true)}
+              onOpenEdge={(id, entry) => {
+                setRelationshipsVisible(true);
+                setSelectedEdgeId(id);
+                setOpenedFrom({ entry });
+              }}
+              onSelectMoment={(id) => {
+                setPlaying(false);
+                setActiveMomentId(id);
+              }}
             />
-            {!selected ? (
-              <SidePanelEmpty
-                className="figure-inspector-empty"
-                icon={<UserRound />}
-                title={t("selectElement")}
-              >
-                <p>{t("selectElementHelp")}</p>
-              </SidePanelEmpty>
-            ) : (
-              <FigureInspector
-                figure={selected}
-                state={state}
-                activeMomentId={activeMomentId}
-                onPatch={(patch) => patchNode(selected.id, patch)}
-                onState={onChange}
-                onDelete={() => setConfirmDelete(true)}
-                onSelectMoment={(id) => {
-                  setPlaying(false);
-                  setActiveMomentId(id);
+          )}
+          {visibleSelectedEdge && selectedEdgeLabel && (
+            <DetailPanelBody>
+              <GraphEdgeInspector
+                embedded
+                panelRef={edgePanelRef}
+                sourceLabel={nodeName(visibleSelectedEdge.from)}
+                targetLabel={nodeName(visibleSelectedEdge.to)}
+                value={selectedEdgeLabel.value}
+                directed={!!visibleSelectedEdge.directed}
+                lineStyle={graphEdgeLineStyle(visibleSelectedEdge)}
+                color={
+                  visibleSelectedEdge.color ??
+                  (visibleSelectedEdge.style === "gold" ? "gold" : "auto")
+                }
+                semanticControls={
+                  <Checkbox
+                    containerClassName="graph-edge-inspector__kinship"
+                    label={t("kinship")}
+                    hint={t("kinshipHint")}
+                    checked={graphRelationshipKind(visibleSelectedEdge) === "kinship"}
+                    onChange={(event) =>
+                      patchSelectedEdge({
+                        relationshipKind: event.target.checked ? "kinship" : "general",
+                      })
+                    }
+                  />
+                }
+                labels={{
+                  ...relationshipInspectorLabels(t),
+                  label: t("nameRelationship"),
+                  labelPlaceholder: t("nameRelationship"),
+                  reverse: t("reverseDirection"),
+                }}
+                labelPlaceholder={selectedEdgeLabel.inherited || t("nameRelationship")}
+                toggleConflict={toggleEdgeConflict}
+                reverseConflict={reverseEdgeConflict}
+                onLabelChange={(label) => patchSelectedEdge({ label })}
+                onLineStyleChange={(lineStyle) => patchSelectedEdge({ lineStyle })}
+                onColorChange={(color) => patchSelectedEdge({ color })}
+                onDirectedChange={(directed) => {
+                  if (toggleEdgeConflict) return;
+                  patchSelectedEdge({ directed: directed });
+                }}
+                onReverse={() => {
+                  if (reverseEdgeConflict) return;
+                  patchSelectedEdge({
+                    from: visibleSelectedEdge.to,
+                    to: visibleSelectedEdge.from,
+                  });
                 }}
               />
-            )}
-          </SidePanel>
-        )}
+            </DetailPanelBody>
+          )}
+        </DetailPanel>
       </div>
       <FigureNodeContextMenu
         menu={nodeMenu}
@@ -465,11 +443,6 @@ function FigureWorkspaceInner({
           setNodeMenu(null);
         }}
         onPatch={patchNode}
-        onDelete={(id) => {
-          setSelectedId(id);
-          setConfirmDelete(true);
-          setNodeMenu(null);
-        }}
       />
       {connectionError && (
         <Toast
@@ -482,24 +455,22 @@ function FigureWorkspaceInner({
       )}
       {selected && confirmDelete && (
         <ConfirmDialog
-          title={t("deleteElement")}
-          description={t("deleteElementDescription").replace("{name}", selected.name)}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", locale) })}
-          closeLabel={t("closeDialog")}
-          cancelLabel={t("cancel")}
-          confirmLabel={t("deleteElement")}
+          {...deleteConfirmProps(
+            t,
+            t("deleteKind").replace("{kind}", kindLabel(selected.type, t)),
+            t("deleteElementDescription", { name: selected.name }),
+          )}
           onConfirm={removeSelected}
           onClose={() => setConfirmDelete(false)}
         />
       )}
       {deleteMoment && (
         <ConfirmDialog
-          title={t("deleteMoment")}
-          description={t("deleteTimeMomentDescription").replace("{title}", deleteMoment.title)}
-          supportingText={t("undoHint", { shortcut: storyShortcutLabel("Z", locale) })}
-          closeLabel={t("closeDialog")}
-          cancelLabel={t("cancel")}
-          confirmLabel={t("deleteMoment")}
+          {...deleteConfirmProps(
+            t,
+            t("deleteMoment"),
+            t("deleteTimeMomentDescription", { title: deleteMoment.title }),
+          )}
           onConfirm={() => {
             if (chaptersUsingMoment(deleteMoment.id).length) {
               setDeleteMoment(null);

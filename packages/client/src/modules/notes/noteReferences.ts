@@ -1,4 +1,6 @@
 import { normalizeNoteReferenceSurface } from "../../shared";
+import { randomId } from "../../shared/id";
+import { isUtf16Boundary } from "../../shared/utf16";
 import type { NoteReference, WorldReferenceCandidate } from "../world-references";
 
 export interface ActiveNoteReferenceQuery {
@@ -25,17 +27,8 @@ const queryCharacters = /^[\p{L}\p{M}\p{N}_'’.-]*$/u;
 const wordCharacter = /[\p{L}\p{M}\p{N}_]/u;
 const targetKinds = new Set(["entity", "place", "timeline", "chapter", "storyboard"]);
 
-function isHighSurrogate(value: number) {
-  return value >= 0xd800 && value <= 0xdbff;
-}
-
 function isLowSurrogate(value: number) {
   return value >= 0xdc00 && value <= 0xdfff;
-}
-
-function isUtf16Boundary(text: string, offset: number) {
-  if (offset <= 0 || offset >= text.length) return true;
-  return !(isHighSurrogate(text.charCodeAt(offset - 1)) && isLowSurrogate(text.charCodeAt(offset)));
 }
 
 function codePointBefore(text: string, offset: number) {
@@ -136,30 +129,18 @@ function mapThroughReplacement(
   const removedLength = replacement.to - replacement.from;
   const delta = replacement.insert.length - removedLength;
 
+  const moved = (reference: NoteReference): NoteReference => ({
+    ...reference,
+    from: reference.from + delta,
+    to: reference.to + delta,
+  });
   const mapped = references.flatMap((reference): NoteReference[] => {
     if (removedLength === 0) {
       if (replacement.from > reference.from && replacement.from < reference.to) return [];
-      if (replacement.from <= reference.from) {
-        return [
-          {
-            ...reference,
-            from: reference.from + delta,
-            to: reference.to + delta,
-          },
-        ];
-      }
-      return [reference];
+      return [replacement.from <= reference.from ? moved(reference) : reference];
     }
 
-    if (replacement.to <= reference.from) {
-      return [
-        {
-          ...reference,
-          from: reference.from + delta,
-          to: reference.to + delta,
-        },
-      ];
-    }
+    if (replacement.to <= reference.from) return [moved(reference)];
     if (replacement.from >= reference.to) return [reference];
     return [];
   });
@@ -234,7 +215,7 @@ export function insertNoteReference(
   references: readonly NoteReference[],
   query: ActiveNoteReferenceQuery,
   candidate: WorldReferenceCandidate,
-  idFactory: () => string = () => crypto.randomUUID(),
+  idFactory: () => string = () => randomId(),
 ): NoteReferenceInsertion {
   const active = findActiveNoteReferenceQuery(text, query.to);
   if (

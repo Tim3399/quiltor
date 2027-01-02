@@ -2,6 +2,7 @@
 
 from quiltor.application.documents.ports import DocumentKind, DocumentRepository, RevisionConflict
 from quiltor.application.documents.types import (
+    AssistantInteraction,
     DocumentLocation,
     DocumentWriter,
     StoredDocument,
@@ -14,6 +15,7 @@ from quiltor.application.documents.use_cases import (
 )
 
 __all__ = [
+    "AssistantInteraction",
     "DocumentKind",
     "DocumentLocation",
     "DocumentRepository",

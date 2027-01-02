@@ -18,14 +18,13 @@ too, so "Oda" and "Frau Brandt" find "Oda Brandt" (D-243, F-344-7).
 
 from __future__ import annotations
 
-import json
 import math
 import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from quiltor.domain.story_world.name_parts import NAME_PART_TYPES, name_parts
-from quiltor.modules.assistant.contract import FittedWorld, structured_world_state
+from quiltor.modules.assistant.contract import FittedWorld, as_json, structured_world_state
 
 #: Moments either side of the chapter's storyTime span (D-244, F-344-8).
 WINDOW = 5
@@ -47,10 +46,6 @@ class SelectedWorld(FittedWorld):
     @property
     def header(self) -> str:
         return SELECTED_WORLD_HEADER
-
-
-def _dump(value: Any) -> str:
-    return json.dumps(value, ensure_ascii=False)
 
 
 def _aliases(node: Mapping[str, Any]) -> list[str]:
@@ -229,7 +224,7 @@ def select_world_state(
     state: dict[str, Any] = {"selected": True}
 
     def cost(value: Any) -> int:
-        return count(_dump(value))
+        return count(as_json(value))
 
     # 1. The register, cut by relevance only when it alone would take too much.
     register_nodes = list(nodes)

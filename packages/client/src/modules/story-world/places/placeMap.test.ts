@@ -1,7 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { de } from "../../../../../../locales/de";
-import en from "../../../../../../locales/en";
-import type { MessageKey } from "../../../i18n";
+import { type MessageKey, translateUiMessage } from "../../../i18n";
 import {
   formatDistance,
   formatScale,
@@ -16,8 +14,10 @@ import {
   zoomRescaledScale,
 } from "./placeMap";
 
-const t = (key: MessageKey) => de[key];
-const tEn = (key: MessageKey) => en[key];
+const t = (key: MessageKey, params?: Record<string, string | number>) =>
+  translateUiMessage("de", key, params);
+const tEn = (key: MessageKey, params?: Record<string, string | number>) =>
+  translateUiMessage("en", key, params);
 
 describe("map scale instruments", () => {
   const scale = { unitsPer100px: 25, unitLabel: "km" };

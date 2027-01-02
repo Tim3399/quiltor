@@ -167,3 +167,49 @@ it("offers the versions only where the world keeps them", () => {
   fireEvent.click(screen.getByRole("button", { name: "Weitere Aktionen" }));
   expect(screen.queryByRole("menuitem", { name: "Versionen" })).toBeNull();
 });
+
+it("keeps undo and redo in the row below 360 px and offers focus in the menu (T-258)", () => {
+  vi.stubGlobal(
+    "matchMedia",
+    (query: string) =>
+      ({
+        matches: query === "(max-width: 359px)",
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }) as unknown as MediaQueryList,
+  );
+  const onFocus = vi.fn();
+  render(
+    <I18nProvider>
+      <ManuscriptToolbar
+        focus={false}
+        binderOpen={false}
+        inspectorOpen={false}
+        historyOpen={false}
+        canUndo
+        canRedo
+        pdfState="idle"
+        preview={false}
+        onAddChapter={vi.fn()}
+        onBinderOpen={vi.fn()}
+        onInspectorOpen={vi.fn()}
+        onFocus={onFocus}
+        onHistoryOpen={vi.fn()}
+        onExport={vi.fn()}
+        onExportDocx={vi.fn()}
+        onExportEpub={vi.fn()}
+        onPrint={vi.fn()}
+        onPreview={vi.fn()}
+        onInsertSceneBreak={vi.fn()}
+      />
+    </I18nProvider>,
+  );
+  expect(screen.getByRole("button", { name: "Rückgängig" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Wiederholen" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Fokus" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Weitere Aktionen" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Fokus" }));
+  expect(onFocus).toHaveBeenCalledWith(true);
+  vi.unstubAllGlobals();
+});

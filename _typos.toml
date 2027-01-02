@@ -72,6 +72,20 @@ extend-exclude = [
 
 [default]
 extend-ignore-re = [
+  # The German words the interface check looks for in the client (tools/quality/german_literals.mjs).
+  '"(?:aus|mit|Anfang|Figuren|Notizen|Stimme|Welten)\|[^"]*"',
+
+  # What the interface says of proposals that were left (proposalCards.test.tsx).
+  "Noch offen: ",
+  # The German words a sentence opens with after an abbreviation (manuscript/readability.ts).
+  "\\(\\?:Der\\|[^)]*\\)",
+  # The plural forms the count test looks for (i18n/plurals.test.ts).
+  "\\|Tage\\|",
+  # The server's own sentence on a stay after a death (domain/story_world/integrity.py).
+  "ist laut Anwesenheit am Zeitpunkt",
+  # A German word with its soft hyphens written out (the book's hyphenation tests, T-336).
+  '"[^"\n]*\\u00ad[^"\n]*"',
+
   # The German half of the bilingual SECURITY.md, up to its English heading.
   "(?s)\n## Deutsch\n.*?\n## English\n",
   # Commit hashes quoted in documents ("13dbe50" reads as "dbe").
@@ -92,6 +106,8 @@ extend-ignore-re = [
   # them, and types one German sentence of fixture prose.
   "name: \"Ordner hinzufügen\"",
   "name: \"Assistent\"",
+  # The browser specs' helper that opens the assistant (tests/e2e/support/assistant.ts).
+  "name: \"Lokaler Assistent\"",
   "Rundgang-Satz am Ende des Kapitels\\.",
   # ... and the export menu entry the stage script clicks (stage-exports.mjs).
   "Manuskript als Markdown",
@@ -104,6 +120,8 @@ extend-ignore-re = [
   # Deliberate misspellings: the grammar and autocomplete tests feed them in on purpose.
   "\\bHelo\\b",
   "suggest\\(\"Trak\"",
+  # ... and a mistyped "true" the hosted start refuses (test_audit268_compose.py).
+  "\"QUILTOR_OIDC_REQUIRED\": \"ture\"",
   # Unicode character name in a fixture id (CYRILLIC LETTER TJE).
   "cyrillic-tje",
 
@@ -149,6 +167,8 @@ extend-ignore-re = [
   "\\(er\\|sie\\|",
   "Papyrus Autor",
   "KI-Suche",
+  # The German articles the gold-set matcher drops from names (tools/evaluation/assistant/goldset_match.py).
+  "ARTICLES_DE = \"der die das den dem des ein eine einen einem\"",
   # The questions of the T-307 real-model runs (tools/evaluation/assistant/run_t307.py).
   "Wer kommt in dieser Welt vor",
   "Wer ist die Hafenmeisterin",
@@ -226,6 +246,9 @@ opf = "opf"
 # GObject Introspection: the Debian packages gir1.2-gtk-3.0 and gir1.2-webkit2-4.1 and the headers
 # libgirepository1.0-dev in tools/dev/gates.Dockerfile (the window smoke, T-460).
 gir = "gir"
+# A parameter of difflib.SequenceMatcher.find_longest_match, whose override takes the same names
+# (src/quiltor/infrastructure/backup/comparison.py).
+alo = "alo"
 
 # German vocabulary, allowed only where German interface text and fixture prose are asserted:
 # test, story and spec files and the contract fixtures. typos gives every file exactly one
@@ -260,6 +283,7 @@ lokales = "lokales"
 sie = "sie"
 falke = "falke"
 modell = "modell"
+modells = "modells"
 ende = "ende"
 ordner = "ordner"
 suche = "suche"
@@ -285,3 +309,8 @@ dokument = "dokument"
 worte = "worte"
 adresse = "adresse"
 passt = "passt"
+stil = "stil"
+passiv = "passiv"
+initiale = "initiale"
+wege = "wege"
+Wege = "Wege"

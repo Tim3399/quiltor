@@ -7,13 +7,14 @@ canvas library.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from math import isfinite
 from typing import Literal, NotRequired, Required, TypedDict, TypeGuard
 
 from quiltor.domain.json_values import MAX_SAFE_INTEGER, JsonObject, as_array, as_object
 from quiltor.domain.notes import valid_note_marks
 from quiltor.domain.storyboard.element_notes import MAX_NOTE_REFERENCES
+from quiltor.domain.white_space import ECMASCRIPT_WHITESPACE
 
 DEFAULT_STORYBOARD_ID = "main-storyboard"
 DEFAULT_STORYBOARD_TITLE = "Main Storyboard"
@@ -34,6 +35,9 @@ MAX_EDGES = 200_000
 MAX_ID_LENGTH = 500
 MAX_TITLE_LENGTH = 1_000
 MAX_TEXT_LENGTH = 100_000
+
+
+_IdRule = Callable[[object], TypeGuard[str]]
 
 
 class StoryboardBoard(TypedDict, total=False):
@@ -88,14 +92,19 @@ def default_storyboard_document() -> StoryboardDocument:
     }
 
 
-def valid_storyboard_document(value: object) -> bool:
+def valid_storyboard_document(value: object, *, stored: bool = False) -> bool:
     """Validate local Storyboard invariants without consulting canonical data.
 
     External reference targets intentionally remain ID-only.  A deleted Figure,
     Place, Timeline moment, or Chapter therefore leaves a resolvable missing
     reference instead of coupling this planning document to another aggregate.
     Board links and edges, in contrast, are local and must resolve here.
+
+    `stored` is for reading and rewriting what a world already holds: it also takes the ids
+    that earlier releases accepted (U+FEFF at an edge), so that no stored world is lost.
     """
+
+    is_id = _stored_id if stored else _non_empty_id
 
     document = as_object(value)
     if not _valid_json_value(value) or document is None:
@@ -110,37 +119,35 @@ def valid_storyboard_document(value: object) -> bool:
 
     board_ids: set[str] = set()
     for board in boards:
-        if not _valid_board(board) or board["id"] in board_ids:
+        if not _valid_board(board, is_id) or board["id"] in board_ids:
             return False
         board_ids.add(board["id"])
 
     node_ids: set[str] = set()
     nodes_by_id: dict[str, StoryboardNode] = {}
     for node in nodes:
-        if not _valid_node(node, board_ids) or node["id"] in node_ids:
+        if not _valid_node(node, board_ids, is_id) or node["id"] in node_ids:
             return False
         node_ids.add(node["id"])
         nodes_by_id[node["id"]] = node
 
     edge_ids: set[str] = set()
     for edge in edges:
-        if not _valid_edge(edge, board_ids, nodes_by_id) or edge["id"] in edge_ids:
+        if not _valid_edge(edge, board_ids, nodes_by_id, is_id) or edge["id"] in edge_ids:
             return False
         edge_ids.add(edge["id"])
     return True
 
 
-def _valid_board(value: object) -> TypeGuard[StoryboardBoard]:
+def _valid_board(value: object, is_id: _IdRule) -> TypeGuard[StoryboardBoard]:
     board = as_object(value)
     if board is None:
         return False
     title = board.get("title")
-    return (
-        _non_empty_id(board.get("id")) and isinstance(title, str) and len(title) <= MAX_TITLE_LENGTH
-    )
+    return is_id(board.get("id")) and isinstance(title, str) and len(title) <= MAX_TITLE_LENGTH
 
 
-def _valid_node(value: object, board_ids: set[str]) -> TypeGuard[StoryboardNode]:
+def _valid_node(value: object, board_ids: set[str], is_id: _IdRule) -> TypeGuard[StoryboardNode]:
     node = as_object(value)
     if node is None:
         return False
@@ -148,8 +155,8 @@ def _valid_node(value: object, board_ids: set[str]) -> TypeGuard[StoryboardNode]
     board_id = node.get("boardId")
     kind = node.get("kind")
     if (
-        not _non_empty_id(node_id)
-        or not _non_empty_id(board_id)
+        not is_id(node_id)
+        or not is_id(board_id)
         or board_id not in board_ids
         or not isinstance(kind, str)
         or kind not in _NODE_KINDS
@@ -179,7 +186,7 @@ def _valid_node(value: object, board_ids: set[str]) -> TypeGuard[StoryboardNode]
     has_target = "target" in node
     target = node.get("target")
     if kind == "reference":
-        if not _valid_target(target, _REFERENCE_KINDS):
+        if not _valid_target(target, _REFERENCE_KINDS, is_id):
             return False
         # A reference card shows the note of its element and keeps none of its own (T-177).
         # Empty values stay allowed: the client creates every card with them, and nothing
@@ -187,17 +194,19 @@ def _valid_node(value: object, board_ids: set[str]) -> TypeGuard[StoryboardNode]
         if text or node.get("noteReferences") or node.get("noteMarks"):
             return False
     elif kind == "storyboard":
-        if not _valid_target(target, {"storyboard"}) or target["id"] not in board_ids:
+        if not _valid_target(target, {"storyboard"}, is_id) or target["id"] not in board_ids:
             return False
     elif has_target:
         return False
 
-    return ("noteReferences" not in node or _valid_note_references(node, board_ids)) and (
+    return ("noteReferences" not in node or _valid_note_references(node, board_ids, is_id)) and (
         "noteMarks" not in node or valid_note_marks(node, "text")
     )
 
 
-def _valid_target(value: object, allowed: set[str]) -> TypeGuard[StoryboardReferenceTarget]:
+def _valid_target(
+    value: object, allowed: set[str], is_id: _IdRule
+) -> TypeGuard[StoryboardReferenceTarget]:
     target = as_object(value)
     if target is None:
         return False
@@ -206,7 +215,7 @@ def _valid_target(value: object, allowed: set[str]) -> TypeGuard[StoryboardRefer
         return False
     target_id = target.get("id")
     if kind == "storyboard":
-        return _non_empty_id(target_id)
+        return is_id(target_id)
     # Canonical source-document IDs predate Storyboard's bounded local IDs.
     # Keep them lossless and only require a non-empty string at this boundary.
     return isinstance(target_id, str) and len(target_id) > 0
@@ -216,6 +225,7 @@ def _valid_edge(
     value: object,
     board_ids: set[str],
     nodes_by_id: Mapping[str, StoryboardNode],
+    is_id: _IdRule,
 ) -> TypeGuard[StoryboardEdge]:
     edge = as_object(value)
     if edge is None:
@@ -223,7 +233,7 @@ def _valid_edge(
     board_id = edge.get("boardId")
     source_id = edge.get("sourceNodeId")
     target_id = edge.get("targetNodeId")
-    if not _non_empty_id(board_id) or not _non_empty_id(source_id) or not _non_empty_id(target_id):
+    if not is_id(board_id) or not is_id(source_id) or not is_id(target_id):
         return False
     source = nodes_by_id.get(source_id)
     target = nodes_by_id.get(target_id)
@@ -231,7 +241,7 @@ def _valid_edge(
     color = edge.get("color", "auto")
     line_style = edge.get("lineStyle", "solid")
     return (
-        _non_empty_id(edge.get("id"))
+        is_id(edge.get("id"))
         and board_id in board_ids
         and source is not None
         and target is not None
@@ -247,7 +257,7 @@ def _valid_edge(
     )
 
 
-def _valid_note_references(owner: JsonObject, board_ids: set[str]) -> bool:
+def _valid_note_references(owner: JsonObject, board_ids: set[str], is_id: _IdRule) -> bool:
     text = owner.get("text", "")
     references = as_array(owner.get("noteReferences"))
     if not isinstance(text, str) or references is None or len(references) > MAX_NOTE_REFERENCES:
@@ -263,9 +273,9 @@ def _valid_note_references(owner: JsonObject, board_ids: set[str]) -> bool:
         surface = reference.get("surface")
         reference_id = reference.get("id")
         if (
-            not _non_empty_id(reference_id)
+            not is_id(reference_id)
             or reference_id in ids
-            or not _valid_target(target, _ALL_REFERENCE_KINDS)
+            or not _valid_target(target, _ALL_REFERENCE_KINDS, is_id)
             or type(start) is not int
             or type(end) is not int
             or start > MAX_SAFE_INTEGER
@@ -311,7 +321,19 @@ def _utf16_offsets_to_indices(text: str, offsets: tuple[int, int]) -> tuple[int,
 
 
 def _non_empty_id(value: object) -> TypeGuard[str]:
-    return isinstance(value, str) and 1 <= len(value) <= MAX_ID_LENGTH and value == value.strip()
+    return (
+        isinstance(value, str)
+        and 1 <= len(value) <= MAX_ID_LENGTH
+        and value == value.strip(ECMASCRIPT_WHITESPACE)
+    )
+
+
+def _stored_id(value: object) -> TypeGuard[str]:
+    """An id a world may hold: today's rule, or the `str.strip()` rule of up to v3.26.3."""
+
+    return _non_empty_id(value) or (
+        isinstance(value, str) and 1 <= len(value) <= MAX_ID_LENGTH and value == value.strip()
+    )
 
 
 def _finite_number(value: object) -> TypeGuard[int | float]:

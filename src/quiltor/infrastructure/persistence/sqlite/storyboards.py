@@ -10,7 +10,7 @@ from typing import Any
 
 from quiltor.domain.storyboard import default_storyboard_document, valid_storyboard_document
 from quiltor.infrastructure.persistence.sqlite.codec import decode_extra, encode_extra
-from quiltor.infrastructure.persistence.sqlite.connection import connection
+from quiltor.infrastructure.persistence.sqlite.connection import connection, delete_missing_rows
 
 _DOCUMENT_FIELDS = {"boards", "nodes", "edges"}
 _BOARD_FIELDS = {"id", "title"}
@@ -86,23 +86,9 @@ def load(db_path: Path | None = None, conn: sqlite3.Connection | None = None) ->
             edges.append(edge)
 
         result.update(boards=boards, nodes=nodes, edges=edges)
-        if not valid_storyboard_document(result):
+        if not valid_storyboard_document(result, stored=True):
             raise ValueError("invalid persisted Storyboard document")
         return result
-
-
-def _delete_missing_rows(
-    database: sqlite3.Connection,
-    table: str,
-    retained_ids: set[str],
-) -> None:
-    removed = [
-        (row[0],)
-        for row in database.execute(f"SELECT id FROM {table}")  # noqa: S608 - table is a module constant
-        if row[0] not in retained_ids
-    ]
-    if removed:
-        database.executemany(f"DELETE FROM {table} WHERE id=?", removed)  # noqa: S608 - table is a module constant
 
 
 def _node_extra(node: dict[str, Any]) -> str:
@@ -118,7 +104,9 @@ def _node_extra(node: dict[str, Any]) -> str:
 
 
 def _sync(state: dict[str, Any], database: sqlite3.Connection) -> None:
-    if not valid_storyboard_document(state):
+    # New input is judged where it arrives (wire and use case); the project archive import
+    # writes what a world already held.
+    if not valid_storyboard_document(state, stored=True):
         raise ValueError("invalid Storyboard document")
 
     boards = state["boards"]
@@ -207,9 +195,9 @@ def _sync(state: dict[str, Any], database: sqlite3.Connection) -> None:
             ),
         )
 
-    _delete_missing_rows(database, "storyboard_edges", {edge["id"] for edge in edges})
-    _delete_missing_rows(database, "storyboard_nodes", {node["id"] for node in nodes})
-    _delete_missing_rows(database, "storyboards", {board["id"] for board in boards})
+    delete_missing_rows(database, "storyboard_edges", {edge["id"] for edge in edges})
+    delete_missing_rows(database, "storyboard_nodes", {node["id"] for node in nodes})
+    delete_missing_rows(database, "storyboards", {board["id"] for board in boards})
     database.execute(
         "INSERT OR REPLACE INTO meta(key,value) VALUES('storyboards_extra_json',?)",
         (encode_extra(state, _DOCUMENT_FIELDS),),

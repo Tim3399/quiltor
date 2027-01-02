@@ -1,58 +1,50 @@
+import {
+  askAssistant,
+  mockAssistantStatus,
+  mockCompletedJob,
+  openAssistantDrawer,
+} from "./support/assistant";
 import { createTestWorld, expect, test } from "./support/world-fixture";
 
 test("A skipped assistant relationship remains retryable after its elements are accepted", async ({
   page,
 }) => {
-  await page.route("**/api/assistant/status*", (route) =>
-    route.fulfill({ json: { ok: true, available: true, mode: "local", reason: "", chunks: 0 } }),
-  );
-  await page.route("**/api/assistant/jobs", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        created: true,
-        job: {
-          id: "job-proposal-retry",
-          status: "completed",
-          error: "",
-          errorType: "",
-          cancelRequested: false,
-          createdAt: "2026-09-08T12:00:00Z",
-          result: {
-            ok: true,
-            message: "Ich habe Ada, Bela und ihre Beziehung als Vorschläge vorbereitet.",
-            sources: [],
-            proposals: [
-              {
-                kind: "create_element",
-                tempId: "new:ada",
-                element: { type: "person", name: "Ada" },
-              },
-              {
-                kind: "create_element",
-                tempId: "new:bela",
-                element: { type: "person", name: "Bela" },
-              },
-              {
-                kind: "create_relationship",
-                relationship: {
-                  from: "new:ada",
-                  to: "new:bela",
-                  label: "Vertrauen",
-                  directed: false,
-                },
-              },
-            ],
-            proposalGroups: [
-              { id: "elements", proposalIndexes: [0, 1] },
-              { id: "relationships", proposalIndexes: [2] },
-            ],
+  await mockAssistantStatus(page);
+  await mockCompletedJob(page, {
+    id: "job-proposal-retry",
+    createdAt: "2026-09-08T12:00:00Z",
+    result: {
+      message: "Ich habe Ada, Bela und ihre Beziehung als Vorschläge vorbereitet.",
+      sources: [],
+      proposals: [
+        {
+          kind: "create_element",
+          tempId: "new:ada",
+          element: { type: "person", name: "Ada" },
+        },
+        {
+          kind: "create_element",
+          tempId: "new:bela",
+          element: { type: "person", name: "Bela" },
+        },
+        {
+          kind: "create_relationship",
+          relationship: {
+            from: "new:ada",
+            to: "new:bela",
+            label: "Vertrauen",
+            directed: false,
           },
         },
-      },
-    }),
-  );
+      ],
+      proposalGroups: [
+        { id: "elements", proposalIndexes: [0, 1] },
+        { id: "relationships", proposalIndexes: [2] },
+      ],
+    },
+  });
 
+  // world: accepting creates figures the shared world already has.
   const world = await createTestWorld(page, "Vorschläge erneut übernehmen");
   const readStoredWorld = async () => {
     const response = await page.request.get(`/api/state?world=${world.id}`);
@@ -80,15 +72,8 @@ test("A skipped assistant relationship remains retryable after its elements are 
 
   await page.goto(`/?world=${world.id}`);
   await expect(page.getByRole("toolbar", { name: "Manuskript" })).toBeVisible();
-  await page.getByRole("button", { name: "Lokalen Assistenten öffnen" }).click();
-  const drawer =
-    (page.viewportSize()?.width || 0) < 720
-      ? page.getByRole("dialog", { name: "Lokaler Assistent" })
-      : page.getByRole("complementary", { name: "Lokaler Assistent" });
-  await drawer
-    .getByRole("textbox", { name: "Nachricht an den lokalen Assistenten" })
-    .fill("Lege Ada und Bela mit ihrer Beziehung an.");
-  await drawer.getByRole("button", { name: "Nachricht senden" }).click();
+  const drawer = await openAssistantDrawer(page);
+  await askAssistant(drawer, "Lege Ada und Bela mit ihrer Beziehung an.");
 
   const relationships = drawer.locator(".assistant-proposal-group").filter({
     has: page.getByText("Beziehungen", { exact: true }),

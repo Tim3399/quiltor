@@ -1,11 +1,11 @@
 import { Cloud, LogIn, LogOut, RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Alert, Button, ConfirmDialog, Dialog, Disclosure, TextField } from "../../design";
+import { Alert, Button, ConfirmDialog, Disclosure, TextField } from "../../design";
 import { type MessageKey, useI18n } from "../../i18n";
 import {
-  applicationErrorMessage,
   ApplicationGatewayError,
+  applicationErrorMessage,
   type BackupLoginStatus,
   type CloudSyncAction,
   type CloudSyncPreview,
@@ -16,6 +16,7 @@ import {
   type SyncTarget,
 } from "../../platform";
 import { useFlushedEffect } from "../../shared/hooks/useFlushedEffect";
+import { useReloadOnLoad } from "../../shared/hooks/useReloadOnLoad";
 import type { Manuscript } from "../manuscript";
 import "./CloudDialog.css";
 
@@ -29,21 +30,16 @@ const stateLabels: Record<CloudSyncState, MessageKey> = {
 };
 
 export function CloudDialog({
-  onClose,
   flush,
   manuscript,
   onDocumentsReplaced,
-  embedded = false,
   onBusyChange,
   outcome,
 }: {
-  onClose: () => void;
   flush: () => Promise<void>;
   manuscript: Manuscript;
   /** The server now holds other documents than the open workspace; nothing may save over them. */
   onDocumentsReplaced: () => void;
-  /** Body and actions without the dialog frame: the versions dialog hosts it as a tab. */
-  embedded?: boolean;
   /** Reports a running sync or a pending reload, so the host can keep the tab from changing. */
   onBusyChange?: (busy: boolean) => void;
   /** What is known after a restore or sync without a confirmation (T-447). */
@@ -67,6 +63,7 @@ export function CloudDialog({
   const [targetSaved, setTargetSaved] = useState(false);
   // A sync got no confirmation: what the status says is from before it, until it is read again.
   const [statusOutdated, setStatusOutdated] = useState(false);
+  const [signInNotOpened, setSignInNotOpened] = useState(false);
   const operation = useRef(false);
 
   const load = async () => {
@@ -163,14 +160,7 @@ export function CloudDialog({
       setStatusOutdated(false);
     }
   }
-  const loads = outcome?.loads ?? 0;
-  const loadsRead = useRef(loads);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: only a load reads the status again.
-  useEffect(() => {
-    if (loads === loadsRead.current) return;
-    loadsRead.current = loads;
-    void run(load);
-  }, [loads]);
+  useReloadOnLoad(outcome?.loads ?? 0, () => void run(load));
   // Setting the address needs no save first: it changes where the project syncs, not the project.
   const saveTarget = (value: string) =>
     run(async () => {
@@ -230,13 +220,16 @@ export function CloudDialog({
       {document.chapters.map((chapter) => (
         <Disclosure
           key={chapter.id}
-          summary={`${chapter.title}${chapter.inBook === false ? ` · ${t("cloudSetAside")}` : ""}`}
+          summary={`${chapter.title || t("untitled")}${chapter.inBook === false ? ` · ${t("cloudSetAside")}` : ""}`}
         >
           <p className="cloud-sync__text">{chapter.body || t("backupEmptyChapter")}</p>
         </Disclosure>
       ))}
       {(document.trash ?? []).map(({ chapter }) => (
-        <Disclosure key={`trash-${chapter.id}`} summary={`${chapter.title} · ${t("cloudInTrash")}`}>
+        <Disclosure
+          key={`trash-${chapter.id}`}
+          summary={`${chapter.title || t("untitled")} · ${t("cloudInTrash")}`}
+        >
           <p className="cloud-sync__text">{chapter.body || t("backupEmptyChapter")}</p>
         </Disclosure>
       ))}
@@ -305,7 +298,7 @@ export function CloudDialog({
         </section>
       )}
       {login?.configured && !login.signedIn && (
-        <Alert tone="info">
+        <Alert tone="info" role="note">
           <p>{t("backupSignInHint")}</p>
           <Button
             appearance="secondary"
@@ -313,14 +306,19 @@ export function CloudDialog({
             disabled={busy}
             onClick={() =>
               void run(async () => {
+                setSignInNotOpened(false);
                 const result = await quiltorClient.application.backup.beginLogin();
-                quiltorClient.platform.externalNavigation.open(result.authorizeUrl);
+                const { externalNavigation } = quiltorClient.platform;
+                setSignInNotOpened(!(await externalNavigation.open(result.authorizeUrl)));
               })
             }
           >
             {t("backupSignIn")}
           </Button>
         </Alert>
+      )}
+      {login?.configured && !login.signedIn && signInNotOpened && (
+        <Alert tone="danger">{t("backupSignInNotOpened")}</Alert>
       )}
       {status && (
         <>
@@ -460,25 +458,9 @@ export function CloudDialog({
   );
   return (
     <>
-      {embedded ? (
-        <>
-          {body}
-          <div className="cloud-sync__footer">{footer}</div>
-        </>
-      ) : (
-        <Dialog
-          title={t("versionsTabSync")}
-          closeLabel={t("close")}
-          onClose={() => {
-            if (!hostBusy) onClose();
-          }}
-          size="wide"
-          footer={footer}
-        >
-          {body}
-        </Dialog>
-      )}
-      {embedded && confirm ? createPortal(confirm, document.body) : confirm}
+      {body}
+      <div className="cloud-sync__footer">{footer}</div>
+      {confirm && createPortal(confirm, document.body)}
     </>
   );
 }

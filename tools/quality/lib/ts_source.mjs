@@ -17,12 +17,14 @@ export const sourceParserContract = Object.freeze({
 /**
  * `notParsed` and `syntaxErrors` start the two error messages; the absolute path follows them.
  */
-export function createSourceParser({ notParsed, syntaxErrors }) {
-  const compiler = new API({ cwd: process.cwd() });
+export function createSourceParser({ notParsed, syntaxErrors, cwd = process.cwd() }) {
+  const compiler = new API({ cwd });
   let compilerSnapshot;
   const openFiles = new Set();
   // Files the snapshot of the current check run covers; undefined outside a run.
   let runFiles;
+  // Snapshots extend() replaced: the trees parsed from them stay readable until close().
+  const kept = [];
 
   function replaceSnapshot(change) {
     const nextSnapshot = compiler.updateSnapshot(change);
@@ -46,6 +48,21 @@ export function createSourceParser({ notParsed, syntaxErrors }) {
     replaceSnapshot({ openFiles: [...files], fileChanges: { invalidateAll: true } });
     for (const file of files) openFiles.add(file);
     runFiles = files;
+  }
+
+  /**
+   * Add files to the run without loading the project again. Trees parsed before stay valid,
+   * which a further begin() does not promise.
+   */
+  function extend(paths) {
+    const files = paths.map((path) => resolve(path));
+    const next = compiler.updateSnapshot({ openFiles: files });
+    kept.push(compilerSnapshot);
+    compilerSnapshot = next;
+    for (const file of files) {
+      openFiles.add(file);
+      runFiles.add(file);
+    }
   }
 
   function end() {
@@ -85,11 +102,12 @@ export function createSourceParser({ notParsed, syntaxErrors }) {
 
   function close() {
     end();
+    for (const snapshot of kept.splice(0)) snapshot.dispose();
     compilerSnapshot?.dispose();
     compilerSnapshot = undefined;
     openFiles.clear();
     compiler.close();
   }
 
-  return { begin, end, withRunSnapshot, parse, close };
+  return { begin, extend, end, withRunSnapshot, parse, close };
 }

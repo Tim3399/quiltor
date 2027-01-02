@@ -87,18 +87,18 @@ class ShippedExampleWorldTests(unittest.TestCase):
                     current = documents.load(kind, location.database).revision
                     saved = documents.save_with_status(kind, document[field], current, location)
                     self.assertEqual(saved.revision, current + 1, kind)
-                figures = documents.load("figures", location.database).state
+                figures: dict[str, Any] = documents.load("figures", location.database).state
                 self.assertEqual(
                     {node["id"] for node in figures["nodes"]},
                     {node["id"] for node in document["storyWorld"]["nodes"]},
                 )
-                chapters = documents.load("manuscript", location.database).state["chapters"]
+                manuscript: dict[str, Any] = documents.load("manuscript", location.database).state
                 self.assertEqual(
-                    [chapter["id"] for chapter in chapters],
+                    [chapter["id"] for chapter in manuscript["chapters"]],
                     [chapter["id"] for chapter in document["manuscript"]["chapters"]],
                 )
-                boards = documents.load("storyboards", location.database).state["boards"]
-                self.assertEqual(len(boards), len(document["storyboards"]["boards"]))
+                storyboards: dict[str, Any] = documents.load("storyboards", location.database).state
+                self.assertEqual(len(storyboards["boards"]), len(document["storyboards"]["boards"]))
 
 
 if __name__ == "__main__":
