@@ -590,6 +590,7 @@ def export(page: Page, result: dict[str, Any], watch_seconds: float) -> None:
     result["pdfHead"] = answer.get("head")
     result["pdfPages"] = answer.get("pages")
     result["pdfSheets"] = RUNNING.get("sheets")
+    result["pdfWait"] = wait()
     time.sleep(watch_seconds)
     result["saveAfter"] = save().get("status")
     result["whoamiAfter"] = page.status("GET", "/api/whoami")
@@ -600,7 +601,7 @@ def export(page: Page, result: dict[str, Any], watch_seconds: float) -> None:
         payload["bookLayout"] = {**layout, **size}
         if (saved := save()).get("status") != 200:
             raise NotMeasured(f"saving the paper {width} x {height} failed: {saved}")
-        for old in ("sheets", "appkit", "lines"):
+        for old in ("sheets", "appkit", "lines", "wait"):
             RUNNING.pop(old, None)
         return page.call("POST", "/api/book.pdf", {"worldId": world}, PDF_SECONDS)
 
@@ -617,6 +618,7 @@ def break_the_words(printed: Callable[[str, float, float], dict], result: dict[s
     body = window_book.chapter()["body"]
     result["words"] = {
         "status": answer.get("status") or answer.get("error"),
+        "wait": wait(),
         **window_book.judge(RUNNING.get("lines"), body),
     }
 
@@ -638,6 +640,7 @@ def print_the_papers(printed: Callable[[str, float, float], dict], result: dict[
                     "pages": answer.get("pages"),
                     "boxes": answer.get("boxes"),
                     "appkit": RUNNING.get("appkit"),
+                    "wait": wait(),
                 }
             )
             keep(result)
@@ -671,6 +674,30 @@ def drive(window: Any, step: str, report: Path, watch_seconds: float) -> None:
         window.destroy()
 
 
+#: What a print page that is not ready is doing. Only states and counts, no text of the book and no
+#: address: the log is public. `step` says what the pagination is at, `frames` is "late" where a
+#: page that calls itself visible got no animation frame in time.
+VIEW_JS = """
+(function () {
+  var root = document.querySelector('.print-document');
+  return {
+    loaded: document.readyState,
+    visible: document.visibilityState,
+    frames: root && root.getAttribute('data-book-frames'),
+    book: Boolean(root),
+    step: root && root.getAttribute('data-book-step'),
+    sheets: document.querySelectorAll('.pagedjs_page').length,
+    fonts: document.fonts.status
+  };
+})()
+"""
+
+
+def wait() -> dict[str, Any]:
+    """What the renderer's questions to the print page have brought so far."""
+    return RUNNING.get("wait") or {"answers": 0, "view": None}
+
+
 def count_the_sheets() -> None:
     """Note how many sheets the book had when its renderer found it ready, and the lines of its long
     words. In this process only: the renderers of all three systems ask the page with the same script."""
@@ -681,16 +708,29 @@ def count_the_sheets() -> None:
         " if (answer.state === 'ready')"
         " { answer.sheets = document.querySelectorAll('.pagedjs_page').length;"
         f" answer.lines = {window_book.LINES_JS.strip()}; }}"
+        f" answer.view = {VIEW_JS.strip()};"
         " return answer; })()"
     )
 
     def render_state(value: Any) -> str:
         state = book_document.render_state(value)
+        RUNNING["wait"] = {"answers": wait()["answers"] + 1, "view": (value or {}).get("view")}
         if state == "ready":
             RUNNING["sheets"] = int(value.get("sheets"))
             RUNNING["lines"] = value.get("lines")
         return state
 
+    read_page = hidden_window.read_page
+
+    def noted_read(window: Any, expression: str, seconds: float) -> Any:
+        try:
+            return read_page(window, expression, seconds)
+        except Exception as error:
+            # Its kind only: the message could quote the page.
+            RUNNING["wait"] = {**wait(), "failed": type(error).__name__}
+            raise
+
+    setattr(hidden_window, "read_page", noted_read)  # noqa: B010 -- a stand-in
     for module in (hidden_window, wkwebview):
         setattr(module, "RENDER_STATE_JS", script)  # noqa: B010 -- a stand-in
         setattr(module, "render_state", render_state)  # noqa: B010 -- a stand-in

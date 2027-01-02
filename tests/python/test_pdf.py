@@ -314,6 +314,24 @@ class BookDocumentContractTests(unittest.TestCase):
         window.run_js.assert_called_once()
         window.destroy.assert_called_once_with()
 
+    def test_an_export_after_one_that_hung_gets_a_window_of_its_own(self):
+        """T-336-F2: nothing of the attempt that was given up is asked again."""
+        waiting, ready = (json.dumps({"value": {"state": state}}) for state in ("waiting", "ready"))
+        stuck = MagicMock(**{"run_js.return_value": waiting})
+        fresh = MagicMock(**{"run_js.return_value": ready})
+        create = MagicMock(side_effect=[stuck, fresh])
+        with patch.dict(sys.modules, webview=SimpleNamespace(create_window=create)):
+            with (
+                self.assertRaisesRegex(RuntimeError, "not ready"),
+                hidden_window.printable_window("http://127.0.0.1:1/", 0.1),
+            ):
+                self.fail("the book was never ready")
+            stuck.destroy.assert_called_once_with()
+            asked = stuck.run_js.call_count
+            with hidden_window.printable_window("http://127.0.0.1:1/", 5) as window:
+                self.assertIs(window, fresh)
+        self.assertEqual((create.call_count, stuck.run_js.call_count), (2, asked))
+
     def test_paper_geometry_rejects_missing_non_finite_and_implausible_dimensions(self):
         invalid = (
             None,
