@@ -263,6 +263,19 @@ class StepEAfterAFailedPdfTests(unittest.TestCase):
                 self.assertTrue(wrong([first, second]))
         self.assertTrue(judge(None, body)["wrong"])
 
+    def test_a_torn_word_says_whether_the_line_or_the_page_ends_there(self):
+        """T-336-F1: macOS reported a torn line, which was read as a torn page."""
+        judge = self.smoke.window_book.judge
+        body = "in der Arbeitsärztin"
+        boxes = [[["r", [[75, 6486, 4, 19]]]]]
+        rest = "r\u00adbeitsärztin"
+        line = judge(json.dumps({"parts": [["in der A", rest]], "torn": boxes}), body)
+        page = judge(json.dumps({"parts": [["in der A"], [rest]]}), body)
+        self.assertIn("line end without one hyphen", line["wrong"][0])
+        self.assertIn("page end without one hyphen", page["wrong"][0])
+        self.assertEqual((line["pageEnds"], page["pageEnds"]), (0, 1))
+        self.assertEqual((line["torn"], page["torn"]), (boxes, []))
+
     def test_what_the_policy_refuses_or_leaves_unsaid_is_red(self):
         """T-277, part 5: a web view that sends no report at all must not look like a clean one."""
         made = {"pdf": 200, "pdfHead": "%PDF-", "pdfPages": 3, "pdfSheets": 3}

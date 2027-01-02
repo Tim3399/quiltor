@@ -29,6 +29,8 @@ PAPER = {"pageFormat": "custom", "pageWidthMm": 105, "pageHeightMm": 120}
 
 #: The lines of every page's part of the chapter, read from the boxes of its letters, and whether
 #: the web view would break a German word itself. An expression, as RENDER_STATE_JS is.
+#: `torn` holds the boxes around a line that ends inside a word without a hyphen: a letter that
+#: really stands on the next line pushes its neighbour to the right, a box told wrongly does not.
 LINES_JS = """
 (function () {
   var parts = document.querySelectorAll('[data-chapter-id="lange-woerter"] .book-paragraph');
@@ -41,7 +43,20 @@ LINES_JS = """
   document.body.appendChild(probe);
   var own = probe.offsetHeight > 25;
   probe.remove();
-  return JSON.stringify({ own: own, parts: Array.from(parts).map(function (part) {
+  var torn = [];
+  function boxesAround(node, at) {
+    var found = [];
+    for (var i = Math.max(0, at - 3); i < Math.min(node.length, at + 4); i += 1) {
+      var sign = document.createRange();
+      sign.setStart(node, i);
+      sign.setEnd(node, i + 1);
+      found.push([node.data[i], Array.from(sign.getClientRects()).map(function (box) {
+        return [box.left, box.top, box.width, box.height].map(Math.round);
+      })]);
+    }
+    return found;
+  }
+  var read = Array.from(parts).map(function (part) {
     var lines = [''], bottom = NaN, node;
     var walker = document.createTreeWalker(part, NodeFilter.SHOW_TEXT);
     while ((node = walker.nextNode())) {
@@ -52,14 +67,19 @@ LINES_JS = """
         var boxes = letter.getClientRects(), box = boxes[boxes.length - 1];
         if (box && box.width && node.data[at] !== '\\u00ad' &&
             !(Math.abs(box.bottom - bottom) < box.height / 2)) {
-          if (bottom === bottom) lines.push('');
+          if (bottom === bottom) {
+            if (/[a-zäöüß]{2}$/i.test(lines[lines.length - 1].slice(-1) + node.data[at]))
+              torn.push(boxesAround(node, at));
+            lines.push('');
+          }
           bottom = box.bottom;
         }
         lines[lines.length - 1] += node.data[at];
       }
     }
     return lines;
-  }) });
+  });
+  return JSON.stringify({ own: own, parts: read, torn: torn.slice(0, 3) });
 })()
 """
 
@@ -102,7 +122,8 @@ def judge(answer: str | None, body: str) -> dict[str, Any]:
             bare = line.removesuffix(hyphen)
             broken = bare[-1:].isalpha() and after[:1].isalpha()
             if (bare != line) != broken:
-                wrong.append(f"not one hyphen between {line[-20:]!r} and {after[:20]!r}")
+                where = "page" if page_end else "line"
+                wrong.append(f"{where} end without one hyphen: {line[-20:]!r} / {after[:20]!r}")
             if broken and page_end:
                 page_ends += 1
                 before_umlaut += after[0] in "äöü"
@@ -120,6 +141,7 @@ def judge(answer: str | None, body: str) -> dict[str, Any]:
         "pageEnds": page_ends,
         "beforeUmlaut": before_umlaut,
         "ownHyphenation": read.get("own"),
+        "torn": read.get("torn") or [],
     }
 
 
