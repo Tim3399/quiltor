@@ -255,7 +255,12 @@ describe("what counts as written today", () => {
     );
     expect(history.value?.trash).toHaveLength(1);
     expect(days()).toBeUndefined();
-    press("Rückgängig");
+    // The toolbar has an undo too: this one is the notice's.
+    fireEvent.click(
+      within(document.querySelector(".design-toast") as HTMLElement).getByRole("button", {
+        name: "Rückgängig",
+      }),
+    );
     expect(body()).toBe(START);
     expect(days()).toBeUndefined();
   });

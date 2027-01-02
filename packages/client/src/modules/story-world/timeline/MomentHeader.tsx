@@ -125,13 +125,13 @@ export function MomentChapterUsage({
 }) {
   if (!chapterReferences.length) return null;
   return (
-    <div className="storyboard-chapter-usage">
+    <div className="storyboard-chapter-usage moment-note">
       <BookOpen aria-hidden="true" />
       {/* Which chapter uses the moment; why that blocks deleting stands under the delete button. */}
       <p>{timelineMomentUsageText(t, chapterReferences, false)}</p>
       {onOpenChapter && (
         <Button
-          className="storyboard-chapter-action"
+          className="storyboard-chapter-action moment-note__action"
           onClick={() => onOpenChapter(chapterReferences[0].id)}
         >
           {t("timelineOpenChapter", { chapter: chapterTitle(t, chapterReferences[0]) })}
@@ -153,14 +153,17 @@ export function MomentRangeConflict({
 }) {
   if (!conflict) return null;
   return (
-    <div className="storyboard-range-conflict" role="alert">
+    <div className="storyboard-range-conflict moment-note" role="alert">
       <AlertTriangle aria-hidden="true" />
       <p>
         <strong>{t("timelineRangeConflictTitle")}</strong>
         <span>{t("timelineRangeConflictDescription", { chapter: chapterTitle(t, conflict) })}</span>
       </p>
       {onOpenChapter && (
-        <Button className="storyboard-chapter-action" onClick={() => onOpenChapter(conflict.id)}>
+        <Button
+          className="storyboard-chapter-action moment-note__action"
+          onClick={() => onOpenChapter(conflict.id)}
+        >
           {t("timelineOpenChapter", { chapter: chapterTitle(t, conflict) })}
         </Button>
       )}

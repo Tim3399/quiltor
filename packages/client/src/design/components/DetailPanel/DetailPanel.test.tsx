@@ -146,7 +146,7 @@ describe("DetailPanel", () => {
           title="Sturmnacht"
           closeLabel="Schließen"
           onClose={close}
-          returnFocusRef={back}
+          returnFocus={() => back.current}
         >
           <DetailPanelBody>
             <input aria-label="Titel" />

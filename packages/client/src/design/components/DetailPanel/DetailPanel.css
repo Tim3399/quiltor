@@ -1,9 +1,13 @@
-/* The docked column takes the inspector width; the drawer lies over the host's work area, so
-   the host must be a positioned box (position: relative). */
+/* The docked column takes the inspector width, or the host's own column through
+   --detail-panel-width; the drawer lies over the host's work area, so the host must be a
+   positioned box (position: relative). */
 .detail-panel {
   min-width: 0;
   min-height: 0;
-  width: clamp(var(--inspector-min), var(--inspector-ideal), var(--inspector-max));
+  width: var(
+    --detail-panel-width,
+    clamp(var(--inspector-min), var(--inspector-ideal), var(--inspector-max))
+  );
   display: flex;
   flex-direction: column;
   overflow: hidden;

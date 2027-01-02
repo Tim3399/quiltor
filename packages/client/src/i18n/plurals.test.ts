@@ -69,6 +69,7 @@ const NEVER_ONE: Partial<Record<MessageKey, string>> = {
   gardenPicture: "the caller takes gardenPictureYoung or gardenPictureFirst",
   timelineMomentUsedByChapters: "the caller takes timelineMomentUsedByChapter",
   timelineMomentUsedByChapter: "the placeholder is the title of the chapter",
+  timelineMomentUsedNotePlural: "the caller takes timelineMomentUsedNote",
   wordGoalRange: "the placeholder is the end of a range",
   gardenMinimumRange: "the placeholder is the end of a range",
   manuscriptImportSplitChapter: "the placeholder is the number of the chapter",

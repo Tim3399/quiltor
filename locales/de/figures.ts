@@ -59,7 +59,6 @@ export const figures = {
   elementActions: "Elementaktionen",
   openInInspector: "Im Inspector öffnen",
   showGrid: "Raster einblenden",
-  hideGrid: "Raster ausblenden",
   figureNodeLabel: "{kind}: {name}",
   figureInspectorLabel: "Figuren-Inspector",
   inspector: "Inspector",

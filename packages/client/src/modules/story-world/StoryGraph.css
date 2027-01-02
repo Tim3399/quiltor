@@ -13,11 +13,8 @@
   position: relative;
   display: grid;
   grid-template-columns: minmax(0, 1fr) 340px;
-}
-
-/* The column is the frame's, not the panel's: a docked DetailPanel fills it at every window width. */
-.figure-layout > .detail-panel[data-presentation="docked"] {
-  width: auto;
+  /* The column is the frame's, not the panel's: a docked DetailPanel fills it at every width. */
+  --detail-panel-width: auto;
 }
 
 /* Structure on the left, canvas in the middle, controls on the right -- the same rule as
@@ -346,8 +343,8 @@
    Whatever stands on a place map (pin or card) keeps the map's own stacking: the model marks
    those wrappers `place-on-map`, and the rule of the story-node graphs does not reach them. */
 .react-flow__node:is(.react-flow__node-story, .react-flow__node-place:not(.place-on-map)):not(
-    .selected
-  ):is(:hover, :focus-within) {
+  .selected
+):is(:hover, :focus-within) {
   /* biome-ignore lint/complexity/noImportantStyles: React Flow sets z-index inline on its node wrapper. */
   z-index: var(--z-graph-node-raised) !important;
 }
