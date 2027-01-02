@@ -266,7 +266,7 @@ describe("showing and hiding element types on the figure board", () => {
     expect(note()).toHaveTextContent("Ausgeblendet: Ort, Tier");
     expect(toolbar.getByText(/2 von 4 Elementen/)).toBeInTheDocument();
 
-    fireEvent.click(within(note()).getByRole("button", { name: "Alle zeigen" }));
+    fireEvent.click(within(note() as HTMLElement).getByRole("button", { name: "Alle zeigen" }));
     expect(nodeButton("h")).toBeInTheDocument();
     expect(nodeButton("f")).toBeInTheDocument();
     expect(note()).toBeNull();
