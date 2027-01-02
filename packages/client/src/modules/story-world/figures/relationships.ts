@@ -92,15 +92,18 @@ function* nearbyCells(): Generator<{ x: number; y: number }> {
  * same coordinates. Elements are visited top-to-bottom and left-to-right, and one that has
  * room where it already stands does not move at all, so the arrangement the author built
  * survives and the result is the same on every run.
+ *
+ * A pinned card keeps its place, on the grid or off it, and the others give way to it.
  */
 export function alignNodesToGrid(nodes: FigureNode[]) {
   const order = nodes
     .map((node, index) => ({ node, index }))
+    .filter(({ node }) => !node.pinned)
     .sort(
       (left, right) =>
         left.node.y - right.node.y || left.node.x - right.node.x || left.index - right.index,
     );
-  const placed: Array<{ x: number; y: number }> = [];
+  const placed: Array<{ x: number; y: number }> = nodes.filter((node) => node.pinned);
   const positions = new Map<number, { x: number; y: number }>();
 
   for (const { node, index } of order) {

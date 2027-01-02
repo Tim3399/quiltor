@@ -378,7 +378,12 @@ export function useFigureCanvas({
   );
   const alignAllNodes = useCallback(() => {
     const { nodes } = latestStateRef.current;
-    changeState((current) => ({ ...current, nodes: alignNodesToGrid(current.nodes) }));
+    changeState((current) => {
+      // Only what the board shows: a card would give way to a map sheet the author cannot see.
+      const shown = alignNodesToGrid(current.nodes.filter(belongsOnFigureBoard));
+      const aligned = new Map(shown.map((node) => [node.id, node]));
+      return { ...current, nodes: current.nodes.map((node) => aligned.get(node.id) ?? node) };
+    });
     window.requestAnimationFrame(() => {
       updateNodeInternals(nodes.map((node) => node.id));
       // Tidying up can push cards out of the viewport. Whoever arranges wants to see the
