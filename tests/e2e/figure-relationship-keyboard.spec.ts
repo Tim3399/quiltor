@@ -85,7 +85,7 @@ for (const zoom of [0.5, 1]) {
       await expect(boardPanel, `before ${key}`).toHaveCount(0);
       await page.keyboard.press(key);
       await expect(boardPanel, `after ${key}`).toBeFocused();
-      await expect(boardPanel).toContainText(ends);
+      await expect(page.getByRole("heading", { name: ends })).toBeVisible();
       await expect(page.locator(".figure-inspector"), "the relationship fills it").toBeVisible();
       await expect(edge).toHaveClass(/\bselected\b/);
       await page.keyboard.press("Tab");

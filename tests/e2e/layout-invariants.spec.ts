@@ -846,7 +846,7 @@ test("Storyboard: a connection inside a group can be reached", async ({ page }) 
 
   // And the click arrives: selecting opens the controls for the connection.
   await page.mouse.click(spot?.x ?? 0, spot?.y ?? 0);
-  await expect(page.locator(".graph-edge-inspector--embedded")).toBeVisible();
+  await expect(page.locator(".graph-edge-inspector-panel")).toBeVisible();
 
   // The edge still lies behind the cards -- it should run underneath them, not across.
   const overTheCard = await page.evaluate((id) => {

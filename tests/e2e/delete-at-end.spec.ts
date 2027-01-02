@@ -78,8 +78,8 @@ for (const width of [1440, 390]) {
       await mockExampleWorld(page);
       await page.goto("/?world=example-world");
       await page.getByRole("button", { name: "Timeline", exact: true }).click();
-      const open = page.getByRole("button", { name: "Zeitpunkt öffnen" });
-      if (await open.isVisible()) await open.click();
+      // Narrow, the panel starts shut and the slim line offers it.
+      if (width < 820) await page.getByRole("button", { name: "Zeitpunkt öffnen" }).click();
       const panel = page.getByRole("complementary", { name: "Zeitpunkt-Inspector" });
       await expect(panel).toBeVisible();
       await expectDeleteLast(panel, /^Zeitpunkt löschen$/);
